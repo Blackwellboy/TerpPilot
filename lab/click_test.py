@@ -1,4 +1,4 @@
-"""Around a click: which of several lookalikes is meant.
+"""Around a click: which of several lookalikes is meant, and is it still the right one.
 
     python lab/click_test.py        pretend windows and a pretend model. Nothing real is opened or pressed
 """
@@ -134,5 +134,48 @@ def or_ask():
     check("the button beside the box it just filled in is the one", r.status == "done" and r.pressed == ["Add@1"], r.r)
 
 
-lookalikes(); or_ask()
+def still_the_one():
+    save, wipe, note = thing("Button", "Save", 0, 0), thing("Button", "Delete account", 90, 0), thing("ListItem", "New message", 0, 50)
+    saved = lambda window, t: window.texts.append("Saved" if t["label"] == "Save" else "Wiped")
+    class Moves(Win):                       # something is put in front of everything between the model's look and the click
+        def __init__(w, *a, when=2): super().__init__(*a); w.when = when
+        def read(w):
+            if w.reads + 1 == w.when: w.things.insert(0, dict(note))
+            return super().read()
+    r = go("save it", Moves([wipe, save]), [click(1, name="Save"), done("Saved")], press=saved); check("a row came in before the click: it follows the button", r.pressed == ["Save"] and r.status == "done", (r.r, r.pressed))
+    r = go("delete the account", Moves([save, wipe]), [click(1), done("Wiped")], press=saved); check("he is asked about the button that is then pressed", r.asked == r.pressed == ["Delete account"], (r.asked, r.pressed))
+    for when in (3, 4, 5):
+        r = go("delete the account", Moves([save, wipe, thing("Button", "Send", 200, 0)], when=when), [click(1), done("Wiped")], [click(2), done("Wiped")], press=saved); check(f"nor does it matter when that happens ({when})", r.pressed == ["Delete account"] and set(r.asked) == {"Delete account"}, (r.asked, r.pressed))
+    rows = orders(); r = go("delete order 2", Moves(rows), [click(5), gone("Order 2")], press=lambda w, t: w.things.__delitem__(slice(w.things.index(t) - 2, w.things.index(t) + 1))); check("one of several is followed by what is beside it", r.pressed == ["Delete@2"], (r.r, r.pressed))
+    class Goes(Moves):                      # his row is gone, and another one with the same button has its number
+        def read(w):
+            if w.reads + 1 == w.when: del w.things[3:6]
+            return Win.read(w)
+    r = go("delete order 2", Goes(orders()), [click(5)], [dict(do="fail", say="It is gone.")]); check("the row is gone: the one that took its place is left alone", not r.pressed and not r.asked, (r.r, r.pressed))
+    r = go("delete order 2", Goes(orders(2)), [click(5)], [dict(do="fail", say="It is gone.")]); check("also if only one is left of that name", not r.pressed and not r.asked, (r.r, r.pressed))
+    r = go("save it", Win([save, wipe]), [click(1, name="Save")], [click(0, name="Save"), done("Saved")], press=saved); check("the right name with the wrong number is caught", r.pressed == ["Save"] and "which is number 0" in r.told[1], (r.r, r.pressed, r.told[1:]))
+    r = go("do not save it", Win([thing("Button", "Don't save"), wipe]), [click(0, name="Save")], [dict(do="fail", say="No.")]); check("Save is not Don't save", not r.pressed, r.pressed)
+    was = lambda label, *more: {0: ("Button", label, None), **{n + 1: ("Button", x, None) for n, x in enumerate(more)}}
+    fine = [("Save", "Save (Ctrl+S)"), ("save", "Save"), ("Save order", "Save"), ("Add", "Add..."), ("the Send button", "Send"), ("Zoom in", "Zoom In")]
+    wrong = [("Save", "Save as", "Save"), ("Subscribe", "Unsubscribe"), ("Allow", "Block"), ("Enable", "Disable"), ("Accept all", "Reject everything"), ("Mute", "Unmute")]
+    seen = [(a, b) for a, b in fine if checks.misnamed(dict(id=0, name=a), was(b))], [x for x in wrong if not checks.misnamed(dict(id=0, name=x[0]), was(*x[1:]))]
+    check("a name may be shortened, but not be another one", seen == ([], []), seen)
+    r = go("save it", Win([dict(save, enabled=False), wipe]), [click(0)], [dict(do="fail", say="No.")]); check("a grey button is not pressed", not r.pressed and "disabled" in r.told[1], r.told[1:])
+    r = go("open the inbox", Moves([thing("Button", "Inbox (3)", 0, 0)], when=99), [click(0), done("Saved")], press=lambda w, t: w.texts.append("Saved")); w = Win([thing("Button", "Inbox (4)")]).read()
+    check("a count that moved on is still the same button", checks.follow(0, {0: ("Button", "Inbox (3)", None)}, w) == 0)
+    try: moved = checks.follow(0, {0: ("ListItem", "Order 2", None)}, Win([thing("ListItem", "Order 3")]).read())
+    except LookupError: moved = None
+    check("but order 3 is not order 2", moved is None, moved)
+    filled = Win([thing("Edit", "Ada", 0, 0, value="Ada"), save]).read(); check("a box named after what is in it is still that box", checks.follow(0, {0: ("Edit", "", None), 1: ("Button", "Save", None)}, filled) == 0)
+    r = go("fill in the second box", Moves([thing("Edit", "", 0, 0, value="", n=1), thing("Edit", "", 0, 40, value="", n=2)]), [dict(do="set", id=1, value="hi")], [dict(do="fail", say="No.")]); check("a box without a name is not guessed at after something came in", not r.r["steps"] and "Look at it again" in r.told[1], (r.r, r.told[1:]))
+
+
+def nothing_over_it():
+    items = [thing("Button", "Buy", 100, 100, n=1), thing("Edit", "Search", 0, 0, n=2)]
+    r = go("press buy", Web(items + [thing("ListItem", "lamp shade", 50, 90, 300, 60, n=3)]), [click(1)], [dict(do="fail", say="No.")]); check("a list lies over it: not pressed", not r.pressed and "lies over 'Buy'" in r.told[1], (r.pressed, r.told[1:]))
+    r = go("press buy", Web([thing("ListItem", "Lamp, 5 euros", 50, 90, 300, 60, n=3)] + items), [click(1), done("Bought")], press=lambda w, t: w.things.append(thing("Text", "Bought", 0, 300, n=9))); check("the row it is in does not lie over it", r.pressed == ["Buy"], (r.r, r.pressed))
+    r = go("press buy", Web(items + [thing("Text", "Nice lamp", 50, 60, n=3)]), [click(1), done("Bought")], press=lambda w, t: w.things.append(thing("Text", "Bought", 0, 300, n=9))); check("nothing does: pressed", r.pressed == ["Buy"] and r.status == "done", r.r)
+
+
+lookalikes(); or_ask(); still_the_one(); nothing_over_it()
 print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

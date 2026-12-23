@@ -1,4 +1,4 @@
-"""Around a click: which of several lookalikes is meant.
+"""Around a click: which of several lookalikes is meant, and is it still the right one.
 
 Plain functions on the rows of a window, so all of it can be tested without one. pilot.py calls them from few places.
 """
@@ -163,7 +163,74 @@ def question(window, ids):
 def exactly(what, step, window):
     """The question before a yes says which one it is about, if there are several."""
     name = (window.rows.get(step.get("id")) or {}).get("label") if step["do"] == "click" and what else None
-    if not name or not what.startswith(name) or window.blind:
+    if not name or not what.startswith(name) or getattr(window, "blind", False):
         return what
     one = which(window).get(step["id"])
     return f"{name}, {one}{what[len(name):]}" if one else what
+
+
+# ---- is it still the right one ---------------------------------------------
+FILLED = {"Edit", "ComboBox", "Slider", "Spinner", "Document"}          # some of these are named after what is in them
+NOT = re.compile(r"\b(don'?t|do not|not|never|un\w{3,}|dis\w{3,}|de(?=activate|select)\w+)\b", re.I)
+
+
+def names(window):
+    """What every control is, apart from its number: role, name, and which one of that name."""
+    one = {} if getattr(window, "blind", False) else which(window)
+    return {i: (r.get("role"), r.get("label"), one.get(i)) for i, r in window.rows.items()}
+
+
+def bare(text):
+    return re.sub(r"\d+", "", text or "")
+
+
+def follow(i, was, window):
+    """The number that this control has now. In an ordinary window a number is only a place in the list, so it is found again by what it was."""
+    if i not in was:
+        return i
+    role, label, one = was[i]
+    now = names(window)
+    if not label:                               # nothing to know it by but its place, and that only holds while nothing came or went
+        if len(now) == len(was) and i in now and now[i][0] == role and (not now[i][1] or role in FILLED):
+            return i
+        raise LookupError(f"the window changed, and that {role} has no name to find it by. Look at it again")
+    if now.get(i) == was[i]:
+        return i
+    same = [j for j, n in now.items() if n[:2] == (role, label)]
+    if one:                           # one of several: only what stood beside it says which. If the others are gone, it may be the one that is left, or not
+        same = [j for j in same if now[j][2] and (now[j][2] == one or (a := tokens(now[j][2]) - {"beside"}) and (b := tokens(one) - {"beside"}) and "beside" in one and "beside" in now[j][2] and (a <= b or b <= a))]
+    if len(same) == 1:
+        return same[0]
+    here = now.get(i)
+    if not same and here and here[0] == role and (role in FILLED or role not in PICKED and not one and bare(here[1]) == bare(label)):
+        return i                                # "Inbox (3)" may have become "Inbox (4)"
+    raise LookupError(f"{label!r} is not where it was, the window changed. Look at it again")
+
+
+def misnamed(step, was):
+    """The model writes the name next to the number. What is wrong if they do not belong together, or nothing."""
+    said, one = " ".join(str(step.get("name") or "").split()).casefold(), was.get(step.get("id"))
+    if not said or not one or not one[1]:
+        return None
+    label = " ".join(one[1].split()).casefold()
+    flat = lambda text: re.sub(r"[\W_]+", " ", text).strip()
+    if flat(said) == flat(label):
+        return None
+    right = [i for i, n in was.items() if n[1] and flat(n[1].casefold()) == flat(said)]
+    a, b = tokens(said), tokens(label)
+    near = (flat(said) in flat(label) or flat(label) in flat(said) or len(a & b) * 2 >= max(1, len(a | b))) and bool(NOT.search(said)) == bool(NOT.search(label))
+    if near and not right:                      # shortened, or with a word of its own
+        return None
+    return f"number {step['id']} is {one[1][:80]!r}, not {str(step['name'])[:80]!r}{f', which is number {right[0]}' if len(right) == 1 else ''}"
+
+
+def uncovered(row, window):
+    """The control on a page, or a Stop because something that popped up lies over it. Only lists and menus are known to do that here."""
+    if not row.get("web"):
+        return row
+    spot, a = window.point(row), row["at"]
+    if not (a[0] <= spot[0] <= a[2] and a[1] <= spot[1] <= a[3]):       # it was scrolled into view, so everything else moved as well
+        row = window.read().rows.get(row["id"])
+    if row is None or window.covered(row, *spot):
+        raise LookupError(f"something that popped up lies over {row['label'][:80]!r}. Pick from it or close it first" if row else "that control is gone")
+    return row
