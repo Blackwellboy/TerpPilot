@@ -1,4 +1,4 @@
-"""Around a click: which of several lookalikes is meant, and is it still the right one.
+"""Around a click: which of several lookalikes is meant, is it still the right one, and did anything come of it.
 
     python lab/click_test.py        pretend windows and a pretend model. Nothing real is opened or pressed
 """
@@ -51,7 +51,7 @@ class Web(page.Page):
     def value_of(self, r): return next((t.get("value") or "" for t in self.things if t["label"] == r["label"]), "")
 
 
-def go(goal, window, *answers, press=lambda window, row: None, yes=True, talk=(), turns=8):
+def go(goal, window, *answers, given=None, press=lambda window, row: None, yes=True, talk=(), turns=8):
     """One request. answers: what the model writes, turn by turn. Gives how it ended, the names that were pressed, what the model was told and what he was asked."""
     told, asked, pressed = [], [], []
     class Brain:
@@ -70,8 +70,9 @@ def go(goal, window, *answers, press=lambda window, row: None, yes=True, talk=()
             else: pressed.append(t["label"] + ("@" + str(t["n"]) if "n" in t else "")); out = press(window, t); return out or dict(ok=True, ms=1, data={}, image=None, text="")
         elif tool in ("press_key", "hotkey"): pressed.append(k.get("key") or "+".join(k["keys"])); press(window, dict(label=pressed[-1], role="key"))
         return dict(ok=True, ms=1, data={}, image=None, text="")
-    one = pilot.TerpPilot(Fake(call=call), Brain(), lambda what, chosen: asked.append(what) or yes)
+    one = pilot.TerpPilot(Fake(call=call), given or Brain(), lambda what, chosen: asked.append(what) or yes)
     one.touch = lambda *a, **k: None; one.reflex = lambda *a, **k: None; one.pointed = lambda g: ""
+    if given: one.guest = Fake(now=None, risk=lambda *a: None, barred=lambda s: None)
     if hasattr(window, "tap"): window.press = lambda t: press(window, t)
     r = one.run(goal, window, turns, Fake(describe=lambda w: "", current=lambda: None), talk)
     return Fake(r=r, status=r["status"], say=r["say"], pressed=window.pressed if hasattr(window, "tap") else pressed, told=told, asked=asked, one=one)
@@ -177,5 +178,54 @@ def nothing_over_it():
     r = go("press buy", Web(items + [thing("Text", "Nice lamp", 50, 60, n=3)]), [click(1), done("Bought")], press=lambda w, t: w.things.append(thing("Text", "Bought", 0, 300, n=9))); check("nothing does: pressed", r.pressed == ["Buy"] and r.status == "done", r.r)
 
 
-lookalikes(); or_ask(); still_the_one(); nothing_over_it()
+def what_came_of_it():
+    """The dangerous ones: whatever the model writes, a send, a purchase or a delete that may have worked goes out once."""
+    checks.SOON, checks.LATE = .15, .3
+    look, fail = dict(do="look"), dict(do="fail", say="I cannot tell.")
+    desk = lambda: Win([thing("Edit", "Message", 0, 0, value=""), thing("Button", "Send", 0, 40), thing("Button", "Refresh", 90, 40), thing("Button", "Mute", 180, 40, selected=False), thing("ListItem", "Ada", 0, 90, selected=True)])
+    site = lambda: Web([dict(t, n=k) for k, t in enumerate(desk().things)])
+    for where, make in (("window", desk), ("page", site)):
+        for name in ("Send", "Pay now", "Delete order", "Place order", "Add to cart", "Mute"):
+            w = make(); i = 3 if name == "Mute" else 1; w.things[i]["label"] = name
+            r = go("do it", w, *[[click(i), click(i), look]] * 6); check(f"{name} shows nothing, and is pressed once ({where})", r.pressed == [name] and len(r.asked) <= 1 and r.status != "done", (r.r, r.pressed, r.asked))
+        r = go("send it", make(), [click(1), dict(do="set", id=0, value="again")], [click(2), look], [fail]); w = "again" in str(r.r["steps"])
+        check(f"the steps behind a press that did nothing wait ({where})", not w and 'pressed "Send" and nothing changed' in r.told[1] and "steps after it did not run" in r.told[1], (r.r, r.told[1:]))
+        r = go("reload it", make(), [click(2), look], [click(2), look], [click(2), look], [fail]); check(f"a harmless one may be tried once more, not for ever ({where})", r.pressed == ["Refresh"] * 2, r.pressed)
+        late = lambda w, t: __import__("threading").Timer(.08, lambda: w.things.append(thing("ListItem", "Sent", 0, 130, n=99))).start()
+        r = go("send it", make(), [click(1), done("Sent")], press=late); check(f"what comes a moment later counts ({where})", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
+        n = [0]
+        def item(w, t): n[0] += 1; w.things.append(thing("ListItem", f"Row {n[0]}", 0, 130 + 20 * n[0], n=99 + n[0]))
+        r = go("send it two times", make(), [click(1), click(1), done("Row 2")], press=item); check(f"when it shows, the second one that he asked for goes out ({where})", r.pressed == ["Send"] * 2 and r.asked and r.status == "done", (r.r, r.pressed))
+        r = go("I sent it?", make(), [click(1), dict(do="answer", say="It is sent.")], [fail]); check(f"it cannot say that it worked when nothing shows ({where})", r.status == "fail" and r.pressed == ["Send"], r.r)
+    enter = dict(do="key", keys="enter")
+    r = go("send it", desk(), [dict(do="set", id=0, value="hi"), enter, look], [click(1), look], [enter, look], [fail]); check("enter seemed to do nothing: the Send button is not pressed as well", r.pressed == ["enter"] and len(r.asked) == 1, (r.pressed, r.asked))
+    r = go("send it", desk(), [click(1), look], [enter, look], [fail]); check("nor the other way round", r.pressed == ["Send"], r.pressed)
+    lost = lambda w, t: dict(ok=False, ms=1, data={}, image=None, text="timed out")
+    r = go("send it", desk(), *[[click(1), look]] * 4, press=lost); check("no answer from the driver is not a no: still once", r.pressed == ["Send"] and "I pressed \"Send\" once" in r.say, (r.r, r.pressed))
+    r = go("send it", desk(), [click(1), look], [click(1), look], [fail], press=lambda w, t: dict(ok=False, ms=1, data=dict(effect="refused"), image=None, text="refused")); check("a press that the driver refused may be tried again", r.pressed == ["Send"] * 2, r.pressed)
+    w = Web([thing("Button", "Send", 0, 0, n=1), thing("ListItem", "hint", 0, 0, 300, 90, n=2)])
+    r = go("send it", w, [click(1), look], [click(1), look], [fail]); check("one that never got as far as the button does not count as pressed", not r.pressed and len(r.asked) == 2, (r.pressed, r.asked))
+    r = go("take Ada", desk(), [click(4), dict(do="set", id=0, value="hi"), dict(do="done", expect=[dict(id=0, value="hi")], say="ok")]); check("a row that was selected already has nothing to show, and nothing waits for it", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
+    r = go("write to them", desk(), [click(0), dict(do="set", id=0, value="hi"), dict(do="done", expect=[dict(id=0, value="hi")], say="ok")]); check("nor does a click into a box", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
+    real, native.around, seen = native.around, lambda *a: tuple(seen), [1]
+    try: r = go("copy it", Win([thing("Button", "Copy"), thing("Edit", "Note", 0, 40, value="")]), [click(0), dict(do="set", id=1, value="hi"), dict(do="done", expect=[dict(id=1, value="hi")], say="ok")], press=lambda w, t: seen.append(2))
+    finally: native.around = real
+    check("something copied or a window that opened counts as well", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
+    import outside
+    def agent(*steps):
+        w = desk(); w.read(); return go("", w, given=(b := outside.Given(list(steps), {i: pilot.wording(r) for i, r in w.rows.items()}, None), setattr(b, "window", lambda: w))[0])
+    r = agent(click(2), dict(do="set", id=0, value="hi")); check("another program is told that its press did nothing, and where its steps ended", r.status == "fail" and "nothing changed" in r.say and len(r.r["steps"]) == 1, r.r)
+    r = agent(dict(do="set", id=0, value="hi"), click(2)); check("if that was its last step, the view tells", r.status == "answer" and len(r.r["steps"]) == 2, r.r)
+    class Stops(Win):
+        def read(w):
+            if w.reads > 3 and w.one: w.one[0].halted = True
+            return super().read()
+    w = Stops(desk().things); w.one = []; checks.LATE = 9; import threading, time; real = pilot.TerpPilot.press
+    pilot.TerpPilot.press = lambda self, *a: (w.one.append(self), real(self, *a))[1]; t = time.perf_counter()
+    try: r = go("send it", w, [click(1), look], [click(1), look])
+    finally: pilot.TerpPilot.press = real
+    check("stop also ends the waiting", r.status == "stopped" and time.perf_counter() - t < 2, (r.r, time.perf_counter() - t))
+
+
+lookalikes(); or_ask(); still_the_one(); nothing_over_it(); what_came_of_it()
 print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

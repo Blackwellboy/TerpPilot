@@ -1,10 +1,12 @@
-"""Around a click: which of several lookalikes is meant, and is it still the right one.
+"""Around a click: which of several lookalikes is meant, is it still the right one, and did anything come of it.
 
 Plain functions on the rows of a window, so all of it can be tested without one. pilot.py calls them from few places.
 """
 import re
+import time
 from collections import defaultdict
 
+import native
 import reflex
 import words
 
@@ -234,3 +236,70 @@ def uncovered(row, window):
     if row is None or window.covered(row, *spot):
         raise LookupError(f"something that popped up lies over {row['label'][:80]!r}. Pick from it or close it first" if row else "that control is gone")
     return row
+
+
+# ---- did anything come of it -----------------------------------------------
+ONCE = re.compile(r"\b(add|order|book|reserve|create|new|insert|duplicate|upload|call|start|vote|like|follow|join|donate|bid|toggle|mute|turn (?:on|off))\b", re.I)     # not asked about, and still wrong to do twice
+PRESSES = {"click", "key", "menu", "point"}
+SOON, LATE = 1.2, 3.0           # how long a press may take to show. The longer one is for what must not be done twice
+
+
+class Press:
+    """One press, and whether anything could be seen to come of it. What was seen counts as a change even if it was only a clock:
+    a press that seems to have worked is never repeated by itself, and one that seems to have done nothing is only repeated if that does no harm."""
+
+    def __init__(self, step, window, what, row):
+        do, role, on = step["do"], (row or {}).get("role"), (row or {}).get("selected")
+        self.window, self.told, self.worked = window, False, None
+        self.name = short((row or {}).get("label") or step.get("keys") or " > ".join(step.get("path") or []) or step.get("target") or "that control", 80)
+        self.key = do, role, self.name, which(window).get(step.get("id")) if row and not getattr(window, "blind", False) else None
+        self.asked = bool(what)                 # he had to say yes to it
+        self.once = self.asked or role in ("CheckBox", "Button", "SplitButton") and on is not None or do != "key" and bool(ONCE.search(self.name))
+        self.quiet = not self.once and (do == "key" or role in ("Edit", "Text", "ComboBox") or bool(on) or getattr(window, "blind", False))        # nothing has to show: a cursor, an arrow key, a row that was selected already
+        self.before, self.at = self.look(), time.perf_counter()
+
+    def look(self):
+        w = self.window
+        if hasattr(w, "tap") and not getattr(w, "blind", False):
+            get, some = lambda name, default: getattr(w, name, default), ("id", "label", "value", "selected", "enabled")
+            inside = get("url", ""), get("title", ""), [[(k, r.get(k)) for k in some] for r in [*get("tabs", ()), *get("body", w.rows.values())]]
+        else:
+            inside = w.describe()
+        return inside, native.around(w.at.get("pid"), w.at["window_id"])
+
+    def seen(self, going):
+        """Has anything changed since? Waits a little for it. going() raises when he says stop."""
+        end = self.at + (LATE if self.once else SOON)
+        while self.worked is None:
+            going()
+            last = time.perf_counter() >= end
+            try:
+                self.window.read()
+                if self.look() != self.before:
+                    self.worked = True
+            except Exception as e:              # the window cannot be read: if it is gone, that is what came of it
+                if type(e).__name__ != "Stop":
+                    raise
+                if not native.u.IsWindow(self.window.at["window_id"]):
+                    self.worked = True
+            if self.worked is None and last:
+                self.worked = False
+            if self.worked is None:
+                time.sleep(.05)
+        return self.worked
+
+    def told_as(self):
+        return (f'You pressed "{self.name}" and nothing changed that can be seen. ' +
+                ("It may have worked all the same, so do not press it again. Look for a sign of it, and if there is none, say that you cannot tell" if self.once else
+                 "It may have missed. If this one never shows anything, go on. Else try it once more or another way"))
+
+
+def again(presses, new):
+    """Why this press must not run now, or nothing. presses: those before it of which nothing came that could be seen."""
+    same = [p for p in presses if p.window.at["window_id"] == new.window.at["window_id"]]
+    for p in same:
+        if p.once and p.key == new.key or p.asked and new.asked:        # enter did not seem to send it, so now the button: that is how a message goes out twice
+            return f'"{p.name}" was pressed already and may have worked, so {"it is" if p.key == new.key else "this is"} not pressed as well. Look for a sign of it, and if there is none, end with fail and say that he should check'
+    if sum(p.key == new.key for p in same) > 1:
+        return f'"{new.name}" was pressed twice and nothing came of it. Try another way, or end with fail'
+    return None

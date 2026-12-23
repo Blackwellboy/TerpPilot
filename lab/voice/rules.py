@@ -203,6 +203,7 @@ def a_no_tells_what_was_done_already():
             def ask(b, text, on_text=None, picture=None): [on_text(json.dumps(x) + "\n") for x in (*steps, dict(do="click", id=9))]; return dict(final="", text="")
         def press(*a, element_token="", value=None, **k):
             if value is not None: rows[int(element_token[2:])]["value"] = value
+            elif element_token: rows[4]["enabled"] = True       # a press that nothing comes of would hold up the next one
             return dict(ok=True, ms=1, data={}, image=None, text="")
         one = L.TerpPilot(Fake(call=press), Brain(), lambda *a: False); one.touch = lambda *a, **k: None; one.reflex = lambda *a, **k: None; one.pointed = lambda g: ""; one.risk = lambda step, w: "Submit: x" if step.get("id") == 9 else None
         return one.run(goal, Win(), 4, Fake(describe=lambda w: "", current=lambda: None), [])["say"]
