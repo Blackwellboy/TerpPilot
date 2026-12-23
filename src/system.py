@@ -1097,6 +1097,9 @@ class System:
         gone = [p for p in paths if not os.path.exists(p)]
         if gone:
             raise Trouble(f"{os.path.basename(gone[0])} is not there any more")
+        paths = list(dict.fromkeys(paths))
+        if to and how in ("move", "copy") and len({os.path.basename(p).casefold() for p in paths}) < len(paths):       # the second would replace the first
+            raise Trouble("some of these have the same name, so they cannot all go into one folder; nothing was changed. Take them one at a time")
         self.fresh, names = time.time(), listed(os.path.basename(p) for p in paths)
         if how == "open":
             return self.open(paths[0])
