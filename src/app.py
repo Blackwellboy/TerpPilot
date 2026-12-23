@@ -15,6 +15,7 @@ The microphone belongs to the call window and is only open during a call.
 import argparse
 import asyncio
 import concurrent.futures
+import contextlib
 import ctypes
 import difflib
 import json
@@ -38,6 +39,7 @@ import page             # first: it sets up Windows' accessibility before anythi
 import chatgpt
 import extras
 import native
+import nearby
 import outside
 import parts
 import pc
@@ -150,7 +152,7 @@ class Session:
         self.data = Path(logs).parent
         self.told_front = self.seen_front = ""
         self.alone = parts.now()["voice"]["use"] == "local"      # no voice service: this PC's ears hear everything he says
-        self.ears = Ears(self.turn_here, whole=True, begins=self.begins, nothing=self.nothing) if self.alone else Ears(self.here)
+        self.ears = Ears(self.turn_here, whole=True, begins=self.begins, nothing=self.nothing, knows=self.nearby) if self.alone else Ears(self.here, knows=self.nearby)
         self.lane = threading.RLock()   # one decision at a time about whose turn it is with the latest words
         self.asked = (0.0, 0.0)         # for the trace: when he stopped talking, when the request got here
         self.outcome = None             # when, what was asked, what came of it: the last request
@@ -671,6 +673,15 @@ class Session:
             self.trying, self.tried = text, words.clean(text)
             self.claims(text, ended)
             self.jobs.put((self.epoch, text, self.recent[-8:], -1))
+
+    def nearby(self):
+        """The names he may say now, for this PC's ears only. Nothing is looked at between calls."""
+        if self.state != "live":
+            return None
+        files = getattr(self.host.addons.get("system"), "files", None)
+        with files.lock if files else contextlib.nullcontext():
+            folders = [(r[0], r[4]) for rows in list(files.dirs.values()) for r in rows if files.inside(r[0], r[1])] if files else []
+        return nearby.names([(x["app_name"], page.tab_name(x["title"])) for x in self.desktop.windows()], folders, [a["name"] for a in (self.desktop.apps or {}).values()])
 
     def begins(self):
         """He starts to say something. A model on his own PC reads slowly, so it gets the window now, and only his words once he has said them."""
