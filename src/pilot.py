@@ -100,6 +100,9 @@ More endings:
 RISK = re.compile(r"\b(delete|remove|erase|discard|clear all|empty|format|reset|uninstall|send|submit|post|publish|share|"
                   r"reply|pay|buy|purchase|checkout|check out|place order|transfer|withdraw|sell|trade|sign out|log out|"
                   r"shut ?down|restart|overwrite|replace all|install|authorize|allow|grant|trash|bin|recycle)\b", re.I)
+# The last button before money or an account is gone, in the words shops really use: Amazon's says "Place your order".
+FINAL = (r"place (?:(?:your|my|the|this|an?) )?(?:order|bid|bet)|(?:complete|finish|finali[sz]e) (?:(?:your|my|the|this) )?(?:order|purchase|payment|checkout|booking|reservation)|order now|"
+         r"(?:start|begin) (?:(?:your|my|the|a) )?(?:free )?(?:trial|subscription|membership)|(?:cancel|end) (?:(?:your|my|the|this) )?(?:subscription|membership|plan|order|booking|reservation)|close (?:(?:your|my|the|this) )?account")
 THIS = re.compile(r"\b(this|that|these|those|here|there|it|marked|selected|highlighted|mouse|cursor|pointing|hovering)\b", re.I)
 MENUISH = {"MenuItem", "MenuBar", "Menu"}
 RISKY_KEYS = re.compile(r"(^|\+)(delete|del|enter|return|f4|backspace)$", re.I)
@@ -110,11 +113,11 @@ SHELL_APP = re.compile(r"windowsterminal|wezterm|alacritty|putty|mintty|powershe
 SHELL_BOX = re.compile(r"\bterminal\b|powershell|\bpwsh\b|command prompt|\bconsole\b", re.I)       # one inside another app, as in a code editor
 # On a button these count wherever they stand, and these only as its first word: "Post" sends something, "Like Priya's post" does not.
 STRONG = re.compile(r"\b(delete|remove|erase|discard|clear all|uninstall|send|publish|pay|buy|purchase|checkout|check out|place order|"
-                    r"withdraw|sell|sign out|log out|shut ?down|overwrite|replace all|authorize|approve|deactivate|to (?:the )?(?:trash|recycle bin|bin))\b", re.I)
+                    r"withdraw|sell|sign out|log out|shut ?down|overwrite|replace all|authorize|approve|deactivate|to (?:the )?(?:trash|recycle bin|bin)|" + FINAL + r")\b", re.I)
 FIRST = re.compile(r"^\W*(?:(?:yes|ok|okay|confirm|and|permanently|now)\W+)*(empty|format|reset|submit|post|repost|share|reply|transfer|trade|"
                    r"restart|install|allow|always allow|grant|merge|push|deploy|run|trash|bin|recycle|confirm|accept|agree|tweet|swap|bid|donate|subscribe)\b", re.I)
 # In a browser a link only goes somewhere, so only the ones that do something on arrival are held.
-RISKY_LINK = re.compile(r"\b(delete|unsubscribe|sign out|log ?out|buy now|pay now|checkout|check out|place order|confirm|deactivate)\b", re.I)
+RISKY_LINK = re.compile(r"\b(delete|unsubscribe|sign out|log ?out|buy now|pay now|checkout|check out|place order|confirm|deactivate|" + FINAL + r")\b", re.I)
 SEARCHY = re.compile(r"search|\bfind\b|look ?up|filter|address bar|jump to|suche", re.I)
 MOVES = {"window", "open", "answer", "think", "tab", "go"}
 GOING = {"window", "open", "tab", "go"}
@@ -426,7 +429,7 @@ class TerpPilot:
                 return None
             return f'{name}: "{whole(self.typed[1])}"' if self.typed and self.typed[1] else name
         if step["do"] == "point":
-            return step["target"] if RISK.search(step["target"]) else None
+            return step["target"] if RISK.search(step["target"]) or STRONG.search(step["target"]) else None
         if step["do"] == "menu":
             return " > ".join(step["path"]) if RISK.search(" ".join(step["path"])) else None
         if step["do"] == "key":
