@@ -69,6 +69,7 @@ def files(top=TOP):
 
 
 TESTS.append("byname_test.py"); STRICT.add("byname")
+TESTS.append("ours_test.py"); STRICT.add("ours")
 
 
 # ---- what is found by reading ----------------------------------------------------

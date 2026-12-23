@@ -245,6 +245,16 @@ def in_view(row, frames):
     return bool(a and a["w"] > 0 and a["h"] > 0) and (not b or a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"])
 
 
+WRITTEN = {"Edit", "Document"}           # what he writes in
+SHOWN = 12000                           # characters of his texts that the brain is shown, in all fields together
+
+
+def room(rows):
+    """How much of each field's text is shown."""
+    long = sum(r["role"] in WRITTEN and not r.get("is_password") and len(str(r.get("value") or "")) > 300 for r in rows.values())
+    return max(300, SHOWN // max(1, long))
+
+
 class Window(Fresh):
     """What the driver sees in one window, as rows the brain can address."""
     kept, most = "title rows options labels text snapshot blind canvas app term".split(), 250       # most: so many controls are always given, further on only what is in view
@@ -372,7 +382,7 @@ class Window(Fresh):
 
     def describe(self):
         """Every word less is read sooner: a model at home takes most of a second for a window of 1000 words."""
-        lines, fields, trees, (skip, first, more) = [], set(), False, knobs.crowd(self)
+        lines, fields, trees, (skip, first, more), most = [], set(), False, knobs.crowd(self), room(self.rows)
         for i, e in sorted(self.rows.items(), key=lambda x: x[0] not in first):
             if e.get("is_password") or i in skip or self.spare(e) or e["role"] == "Icon" and not self.sees:
                 continue
@@ -381,7 +391,9 @@ class Window(Fresh):
             row = dict(id=i, role=e["role"], name=(e.get("label") or "")[:160])         # JSON, unlike a page: a 27B model makes far fewer mistakes with it
             for k in ("value", "range", "open", "selected"):
                 if e.get(k) not in (None, ""):
-                    row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+                    row[k] = e[k][:most if e["role"] in WRITTEN else 300] if isinstance(e[k], str) else e[k]
+            if e["role"] in WRITTEN and len(str(e.get("value") or "")) > most:
+                row["cut"] = f"only the first {most} of {len(str(e['value']))} characters are shown"
             if e.get("enabled") is False:
                 row["enabled"] = False
             if i in self.options:
@@ -1104,6 +1116,8 @@ class TerpPilot:
             if page:
                 return window.read().signature(step), has() and window.look().painted and window.sight.around(window)
             return (window.look if has() else window.read)().describe(), window.text
+        if do == "set" and row and not flow:
+            self.whole(step, row, window)
         what = None if flow else self.risk(step, window) or step.get("careful")     # careful: an add-on knows that this one needs a yes
         if anew and not what:                       # it asked before, so by now it is about something else
             raise Stop("the window changed while waiting for approval, so the approval was dropped")
@@ -1215,7 +1229,7 @@ class TerpPilot:
         elif do == "click":
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
-            had = str(row.get("value") or "") if step.get("add") else ""
+            had = self.really(row, window) if step.get("add") else ""
             text = had + " " * bool(had and not had[-1].isspace()) + str(step["value"])
             r = self.knob(knobs.put, window, row, text)
             if r["ok"] and not r["back"]:
@@ -1387,14 +1401,34 @@ class TerpPilot:
             return False
         if step["do"] == "type" and (not page or window.blind) and not any(r["role"] == "Document" for r in window.rows.values()):
             return False                            # there a new line can send it, so all of the text has to be known first
+        if step["do"] == "set" and not step.get("add") and len(str(window.value_of(box) if page else box.get("value") or "")) > room(window.rows):
+            return False                            # it takes the place of more than the brain has seen, so whole() has to look at all of it first
         if step.get("late") and (window.value_of(box) if page else box.get("value")):
             return False
         return not (runs(window, box) or effects.sheet(window))         # in a sheet it can be a formula, and that is judged as a whole
 
+    def whole(self, step, row, window):
+        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
+        had, new, most = str((window.value_of(row) if hasattr(window, "tap") else row.get("value")) or ""), str(step.get("value")), room(window.rows)
+        if row["role"] in WRITTEN and not step.get("add") and new.strip() and len(had) > most and not self.past.busy and words.strange(new, self.spoken)[0]:
+            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
+                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
+
+    @staticmethod
+    def really(row, window):
+        """What a field of a normal window holds, before something is written behind it. One that seems to be empty may only be one that could not be read."""
+        had = str(row.get("value") or "")
+        if had or row["role"] not in WRITTEN:
+            return had
+        import page
+        if (had := page.text_in(window.at["window_id"], row)) is None:
+            raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
+        return had
+
     def pour(self, step, window, flow):
         """Into a normal window: a field gets the text so far a few times a second, a cursor only what is new."""
         start, new, last, r = time.perf_counter(), "", 0.0, None
-        had = str((window.rows.get(step.get("id")) or {}).get("value") or "") if step.get("add") else ""
+        had = self.really(window.rows.get(step.get("id")) or dict(role=""), window) if step.get("add") else ""
         had += " " if had and not had[-1].isspace() else ""
         try:
             for piece in flow.pieces(self.check):

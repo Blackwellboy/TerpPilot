@@ -10,6 +10,7 @@ import datetime as dt
 import heapq
 import html
 import io
+import itertools
 import json
 import os
 import re
@@ -1665,7 +1666,14 @@ class System:
 
     def carry(self, a, b, move, did=None, new=None):
         """Move, rename or copy one thing. What is already there is never replaced without a yes, and then it goes to the Recycle Bin."""
-        same = os.path.normcase(a) == os.path.normcase(b)
+        same = os.path.normcase(a) == os.path.normcase(b) or os.path.exists(b) and os.path.samefile(a, b)
+        if same and not move:                   # a copy beside the original needs a name of its own
+            stem, end = (a, "") if os.path.isdir(a) else os.path.splitext(a)
+            b, same = next(x for x in (f"{stem} - Copy{f' ({n})' * (n > 1)}{end}" for n in itertools.count(1)) if not os.path.exists(x)), False
+        if os.path.isdir(a) and (os.path.normcase(b) + os.sep).startswith(os.path.normcase(a) + os.sep) and not same:
+            raise Trouble("a folder cannot go into itself")
+        if not same and (os.path.normcase(os.path.realpath(a)) + os.sep).startswith(os.path.normcase(os.path.realpath(b)) + os.sep):      # replacing it would throw away the very thing that is to go there
+            raise Trouble(f"it lies inside the {os.path.basename(b)} it would replace, so I left both as they are")
         if os.path.exists(b) and not same:
             if not self.host.approve(f"Replace {os.path.basename(b)} in {os.path.basename(os.path.dirname(b))}", "The old one goes to the Recycle Bin"):
                 raise Trouble(f"{os.path.basename(b)} already exists there, so I left both as they are")
@@ -1675,20 +1683,24 @@ class System:
             else:
                 undo.recycled(self.host, [b])
         size_, far = os.path.getsize(a), os.path.splitdrive(a)[0].casefold() != os.path.splitdrive(b)[0].casefold()
+        begun = False                           # only what this copy itself made may be cleared away when it fails
         try:
             if move and not far:
                 os.rename(a, b)
             elif os.path.isdir(a):
-                shutil.copytree(a, b)
+                os.mkdir(b)
+                begun = True
+                shutil.copytree(a, b, dirs_exist_ok=True)
             else:
                 with open(a, "rb") as x, open(b, "xb") as y:
+                    begun = True
                     while piece := x.read(1 << 23):
                         if self.halt:
                             raise Trouble("stopped; the original is untouched")
                         y.write(piece)
                 shutil.copystat(a, b)
         except (OSError, Trouble) as e:
-            if far or not move:
+            if begun:
                 shutil.rmtree(b, True) if os.path.isdir(b) else os.path.exists(b) and os.remove(b)
             raise e if isinstance(e, Trouble) else Trouble("another program has that file open" if getattr(e, "winerror", 0) == 32 else f"Windows said no: {e.strerror or e}")
         if not os.path.exists(b) or os.path.isfile(b) and os.path.getsize(b) != size_ or move and not far and not same and os.path.exists(a):

@@ -29,7 +29,7 @@ import privacy                                                          # noqa: 
 import reflex                                                           # noqa: E402
 import words                                                            # noqa: E402
 from fresh import Kept, changes, frame_of                               # noqa: E402
-from pilot import FIRST, STRONG, Private, Stop, Window, risky, wording        # noqa: E402
+from pilot import FIRST, STRONG, WRITTEN, Private, Stop, Window, risky, room, wording        # noqa: E402
 from native import u, w                                                 # noqa: E402
 
 comtypes.client.GetModule("UIAutomationCore.dll")
@@ -168,6 +168,24 @@ def written(el):
         return clean(el.GetCurrentPattern(10014).QueryInterface(U.IUIAutomationTextPattern).DocumentRange.GetText(4000))
     except (comtypes.COMError, ValueError, AttributeError):
         return ""
+
+
+def text_in(window_id, row):
+    """What a field in an ordinary window holds, asked of Windows itself: its text, "" if it is really empty, or None if nobody can say. The driver tells the last two the same way."""
+    try:
+        f, a = row["frame"], client()
+        found = a.ElementFromHandle(window_id).FindAll(4, a.CreateOrCondition(a.edit, a.document))
+        same = [e for e in map(found.GetElement, range(found.Length)) for b in [e.CurrentBoundingRectangle] if abs(b.left - f["x"]) + abs(b.top - f["y"]) + abs(b.right - b.left - f["w"]) + abs(b.bottom - b.top - f["h"]) < 9]
+        if len(same) != 1 or same[0].CurrentIsPassword:
+            return None
+        said = []
+        for number, kind, get in ((10014, U.IUIAutomationTextPattern, lambda p: p.DocumentRange.GetText(-1)), (10002, U.IUIAutomationValuePattern, lambda p: p.CurrentValue)):
+            p = same[0].GetCurrentPattern(number)
+            if p:
+                said.append(get(p.QueryInterface(kind)) or "")
+        return max(said, key=len) if said else None
+    except (comtypes.COMError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def rows_of(found, known, web):
@@ -634,6 +652,7 @@ class Page(Window):
             lines.append(f"Address: {q(self.url, 200)}")
         lines.append("Visible part, top to bottom:")
         body, words = [], []
+        most = room(self.rows)
         for r in self.body + [dict(role="end")]:
             if r["role"] == "Text":
                 words.append(r["label"])
@@ -647,7 +666,7 @@ class Page(Window):
             if not r["label"] and r["hint"]:
                 line += f" (called {q(r['hint'], 40)})"
             if r["value"] and r["role"] not in ("Hyperlink", "Image", "ListItem"):
-                line += f" = {q(str(r['value']), 300)}"
+                line += f" = {q(str(r['value']), most if r['role'] in WRITTEN else 300)}" + (f" (only the first {most} of {len(str(r['value']))} characters are shown)" if r["role"] in WRITTEN and len(str(r["value"])) > most else "")
             if r["selected"] is not None:
                 line += " (on)" if r["selected"] else " (off)" if r["role"] in ("CheckBox", "RadioButton", "Button") else ""
             if r.get("open") in (0, 1):         # set opens and closes it
@@ -1319,9 +1338,7 @@ class Page(Window):
             self.left = self.url, self.loading(), overlay.waiting(self.body)
         hwnd, scan = self.at["window_id"], u.MapVirtualKeyW(code, 0)
         wide = 1 << 24 if code in (33, 34, 35, 36, 37, 38, 39, 40, 46) else 0
-        u.PostMessageW(hwnd, 0x100, code, 1 | scan << 16 | wide)
-        if code in (13, 32, 8, 27, 9):
-            u.PostMessageW(hwnd, 0x102, code, 1 | scan << 16)
+        u.PostMessageW(hwnd, 0x100, code, 1 | scan << 16 | wide)       # the browser makes the letter of it itself; sending that too pressed enter twice
         u.PostMessageW(hwnd, 0x101, code, 1 | scan << 16 | wide | 3 << 30)
 
     def value_of(self, r):
