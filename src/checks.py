@@ -112,7 +112,7 @@ def order(window, ids, own):
     for i, label in getattr(window, "order", ()):
         if i in wanted:
             out[i], since = since[-3:], []
-        elif label and label != own:
+        elif label and label not in (own, getattr(window, "title", "")):
             since.append(label)
     return out
 
@@ -132,6 +132,49 @@ def hits(said, about):
     return {x for x in about if any(x == s or min(len(x), len(s)) > 3 and not (x + s).isdigit() and (x.startswith(s) or s.startswith(x)) for s in said)}
 
 
+# ---- which place he means --------------------------------------------------
+NTH = {w: n for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1)}
+SPOT = re.compile(rf"\b(?:the|my|his|her|their) (?:very )?(?:(?P<back>second|third)[ -](?:to|from the)[ -]last|(?P<nth>{'|'.join(NTH)}|\d+(?:st|nd|rd|th)|last|top|bottom))(?: \w+)?(?= (?:from|off|out|in|on|of|please)\b|[,.;!?]|$)", re.I)
+BESIDE = re.compile(r"\b(?:the )?(?:one|entry|item|row|line) (?:(?:right|just|directly) )?(?P<way>below|under|underneath|after|following|above|over|before) (?P<name>.+?)(?= (?:from|off|out|please)\b|[,.;!?]|$)", re.I)
+MANY_OF = re.compile(r"\b(all|both|every|each|everything|them|rest|others|ones|two|three|four|five|six|seven|eight|nine|ten|[2-9]|\d\d+|and|then|also|twice|times|until)\b", re.I)
+
+
+def down(window, ids):
+    """Those lookalikes from top to bottom, or nothing if they are not in one column. In a grid or in two lists nobody can say which one is the third."""
+    spots = {i: box(window.rows[i]) for i in ids}
+    if not all(spots.values()):
+        return []
+    ids = sorted(ids, key=lambda i: spots[i][1])
+    apart = all(spots[a][3] <= spots[b][1] + 2 for a, b in zip(ids, ids[1:]))
+    return ids if apart and max(spots[i][0] for i in ids) < min(spots[i][2] for i in ids) else []
+
+
+def placed(window, goal):
+    """What he means by "the last one" or "the one below Omar", counted instead of guessed: {id: its words}, one for each kind of lookalike. Empty when it cannot be counted."""
+    goal, out = NOT_THAT.sub(" ", goal), {}
+    if getattr(window, "blind", False) or not (SPOT.search(goal) or BESIDE.search(goal)):
+        return out
+    names = which(window)
+    for ids in twins(window.rows):
+        if window.rows[ids[0]]["role"] not in PRESSED or len(ids) > MANY or not (ids := down(window, ids)):
+            continue
+        at, one, by = None, SPOT.search(goal), BESIDE.search(goal)
+        if by:
+            said = tokens(by["name"])
+            here = [n for n, i in enumerate(ids) if said and names[i].startswith("beside") and said <= tokens(names[i].removeprefix("beside "))]
+            whole = [n for n in here if tokens(names[ids[n]].removeprefix("beside ")) == said]
+            here = whole if len(whole) == 1 else here
+            at = here[0] + (-1 if by["way"].lower() in ("above", "over", "before") else 1) if len(here) == 1 else None
+        elif one["back"]:
+            at = len(ids) - NTH[one["back"].lower()]
+        else:
+            word = one["nth"].lower()
+            at = 0 if word == "top" else len(ids) - 1 if word in ("last", "bottom") else NTH.get(word, int(re.match(r"\d*", word)[0] or 0)) - 1
+        if at is not None and 0 <= at < len(ids):
+            out[ids[at]] = f'"{short(window.rows[ids[at]]["label"], 40)}", {names[ids[at]]}'
+    return out
+
+
 NOT_THAT = re.compile(r"(?<!why )(?<!do )(?<!did )(?<!does )\b(?:not|instead of|rather than)\b.*?(?=[,.;!?]|\bbut\b|$)", re.I)
 INTO = re.compile(r"(\b(?:change|set|rename)\b.*?\w.*?)\bto\b[^,.;!?]*", re.I)         # "change Ada's role to viewer": what it becomes says nothing about which one
 VERBS = set("please no wait want need just get delete remove erase trash cancel send submit reply buy pay order add edit change press click tap hit push button link do go make again now thing item entry row".split())
@@ -147,7 +190,12 @@ def doubt(step, window, goal, more="", turned=False):
     if step["do"] != "click" or not goal or not row or getattr(window, "blind", False) or row["role"] not in PRESSED | (set() if hasattr(window, "tap") else PICKED):
         return None
     ids = next((x for x in twins(window.rows) if i in x), None)
-    if not ids or PLACED.search(goal) or TAME.match(row["label"]):
+    if not ids or TAME.match(row["label"]):
+        return None
+    counted = [j for j in placed(window, goal) if j in ids]
+    if counted:
+        return None if counted == [i] else ("other", counted[0])
+    if PLACED.search(goal):
         return None
     names = which(window)
     about = {j: tokens(names[j].removeprefix("beside ")) if names[j].startswith("beside") else set() for j in ids}
@@ -156,11 +204,20 @@ def doubt(step, window, goal, more="", turned=False):
         said = tokens(said) - tokens(row["label"])
         fit = {j: len(hits(said, about[j] - common)) for j in ids}
         best = [j for j in ids if fit[j] == max(fit.values())]
+        full = [j for j in best if about[j] and about[j] <= said]              # he said all of its name: "pine soap" is not "pine soap refill"
+        if len(best) > 1 and len(full) == 1 and not any(hits(said, about[j] - about[full[0]]) for j in best if j != full[0]):      # but "Lind" and "Lindt" sound the same
+            best = full
         if fit[best[0]]:
             if turned and later and i not in best:
                 break
             return None if best == [i] else ("ask", best) if i in best else ("other", best[0])
     return "ask", ids
+
+
+def in_full(step, window, goal):
+    """Did he say the whole name of the one that was picked?"""
+    name = tokens(which(window)[step["id"]].removeprefix("beside "))
+    return bool(name) and which(window)[step["id"]].startswith("beside") and name <= tokens(NOT_THAT.sub(" ", goal))
 
 
 def described(step, window, goal):
@@ -169,6 +226,15 @@ def described(step, window, goal):
     seen = set().union(*(tokens(which(window)[j]) for j in next(x for x in twins(window.rows) if step["id"] in x)))
     left = tokens(ANOTHER.sub(" ", NOT_THAT.sub(" ", goal))) - tokens(row["label"]) - VERBS
     return bool(left - hits(seen, left))
+
+
+def enough(presses, new, goal):
+    """He asked for one to go, and one is gone. "The last one" is another one now, and that is not what he meant."""
+    for p in presses:
+        if p.worked and p.asked and new.asked and p.key[:3] == new.key[:3] and p.key[3] and p.key != new.key and not MANY_OF.search(goal) and \
+                p.window.at["window_id"] == new.window.at["window_id"] and not tokens(goal) & (tokens(new.key[3] or "") - {"beside"} - tokens(p.key[3])):
+            return f'"{p.name}", {p.key[3]}, was pressed already and something changed, and he asked for one only. Do not press another one. End with done and a check that this one is gone, or with fail'
+    return None
 
 
 def question(window, ids):
