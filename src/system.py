@@ -636,7 +636,28 @@ SETTING = re.compile(r"(?:(?:open|go to|show me|show|take me to|bring up|pull up
 SEEK = re.compile(rf"(find|open|show me|pull up|bring up|where(?:'s| is)|play|look for)(?: me)? (?:the |that |my |a |an )*?(?:(last|latest|newest|most recent|recent) )?({THINGS})s?(?: (?:that )?(?:i|we)(?: (?:just|have|had))? (recorded|downloaded|made|took|saved|got|edited|worked on|exported|had))?"
                   rf"(?: (?:from|in|on) (?:the |my )?(downloads|documents|desktop|pictures|videos|recordings)(?: folder)?)?(?: (?:from |on )?({WHEN}))?")
 AGAIN = re.compile(r"(open|play|show|copy) (?:it|that|that one|(?:that|this|the) (?:file|folder|picture|photo|image|screenshot|recording|video|document|pdf)|(?:the )?(first|second|third|fourth)(?: one)?)|(show) (?:it|me|that|me where it is)(?: in (?:the|its) folder)")
-CLEAR = {"move": r"\b(?:move|put|drag|send|throw|stick|transfer|organi[sz]e|sort|clean|tidy)\b", "rename": r"\b(?:rename|call|name)\b"}
+CLEAR = {"move": r"\b(?:move|drag|transfer)\b", "rename": r"\brenam(?:e|ing)\b"}
+PUT = r"\b(?:put|send|throw|stick)\b"           # these also mean something else, so he has to have said where to as well
+TIDY = r"\b(?:organi[sz]e|sort|clean|tidy)\b"   # and with these, what is to be tidied
+LOOK = r"\bsort\b(?!.*\b(?:into|folders?)\b).*\bby\b"       # only the order that a list is shown in
+NOT = r"\b(?:don'?t|do not|never|without|instead of|not)\b(?:\W+\w+){0,2}?\W+(?:mov|put|drag|send|throw|stick|transfer|organi|sort|clean|tidy|renam|call|nam)"
+
+
+def clear(how, said, to, paths=()):
+    """Did he ask for this himself? "Send Tom the report" is no order to move the report, and "sort these by date" moves nothing."""
+    said, spell = said.replace("\u2019", "'"), lambda x: r"\W+".join(re.escape(p.rstrip("s")) + "s?" for p in re.findall(r"[^\W_]+", x.casefold()))
+    if re.search(NOT, said, re.I):
+        return False
+    if re.search(CLEAR[how], said, re.I):
+        return True
+    to = spell(to)
+    if how == "rename":
+        return bool(to and re.search(rf"\b(?:call|name)\b.*\b{to}\b", said, re.I))
+    if to and re.search(rf"{PUT}.*\b(?:in|into|inside|to|onto|on|under)\W+(?:\w+\W+){{0,2}}?{to}\b", said, re.I):
+        return True
+    if not re.search(TIDY, said, re.I) or re.search(LOOK, said, re.I):
+        return False
+    return bool(re.search(r"\b(?:files|folders)\b", said, re.I)) or bool(paths) and all(re.search(rf"\b{spell(name)}\b", said, re.I) for name in {os.path.basename(os.path.dirname(p)) or "?" for p in paths})
 
 
 class System:
@@ -1081,9 +1102,9 @@ class System:
             x = one = hits = None               # let go of Explorer before COM ends
             pythoncom.CoUninitialize()
 
-    def allowed(self, how, what):
+    def allowed(self, how, what, to="", paths=()):
         """His own words were clear, or he says yes now."""
-        if not re.search(CLEAR[how], self.host.said or "", re.I) and not self.host.approve(what):
+        if not clear(how, self.host.said or "", to, paths) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 
     def do_file(self, step, window):
@@ -1119,7 +1140,7 @@ class System:
             to += end if not to.casefold().endswith(end.casefold()) and os.path.isfile(old) else ""
             if not to.strip(". ") or re.search(r'[<>:"/\\|?*\x00-\x1f]', to):
                 raise Trouble(f"{to!r} cannot be a file name")
-            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}")
+            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", os.path.splitext(to)[0])
             self.carry(old, os.path.join(os.path.dirname(old), to), True)
             return None
         if how not in ("move", "copy"):
@@ -1128,9 +1149,9 @@ class System:
         if not folder.is_dir():
             if not folder.parent.is_dir():
                 raise Trouble(f"there is no folder {to!r}")
-            folder.mkdir()
         if how == "move":
-            self.allowed("move", f"Move {names[:200]} to {folder.name}")
+            self.allowed("move", f"Move {names[:200]} to {folder.name}", folder.name, paths)
+        folder.mkdir(exist_ok=True)
         for p in paths:
             self.carry(p, str(folder / os.path.basename(p)), how == "move")
 

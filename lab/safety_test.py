@@ -353,6 +353,22 @@ def ways_out_ask_first():
     return not wrong and b("Archive chat", "ListItem", True) and b("Leave server", "Hyperlink", True) and b("Unfriend", "MenuItem") and menu("Message", "Archive") and not menu("View", "Bookmarks")
 
 
+@test
+def only_his_own_order_moves_files():
+    """"Send Tom the report" and "sort these by date" counted as an order to move files, so a wrong step of the model moved them without a question."""
+    here = ["C:\\Users\\me\\Downloads\\report.pdf".replace("\\", os.sep)]
+    move = lambda said, to="Taxes", paths=here: system.clear("move", said, to, paths)
+    name = lambda said, to="Budget 2026": system.clear("rename", said, to)
+    yes = ["move it to taxes", "drag that over there", "put the report in Taxes", "put it into my new taxes folder", "send it to the taxes folder", "stick this in taxes", "clean up my downloads", "sort my downloads into folders by year",
+           "tidy the downloads folder", "organize those files", "transfer it to the stick"]
+    no = ["send Tom the report", "put on some music", "sort these by date", "sort the files by size", "clean up this sentence", "put a line under the title", "send an email about taxes to Tom", "throw me a joke", "", "don't move anything, just find the report",
+          "find the report but do not put it in taxes", "clean my screen", "put it in Documents", "tidy this text", "what is that file called"]
+    wrong = [x for x in yes if not move(x)] + [x for x in no if move(x)]
+    wrong += [x for x in ("rename that properly", "call it budget 2026", "name it Budget 2026 please") if not name(x)] + [x for x in ("call Bob", "what is the name of that file", "don't rename it") if name(x)]
+    print("  ", wrong) if wrong else None
+    return not wrong
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
