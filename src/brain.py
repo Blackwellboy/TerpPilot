@@ -236,7 +236,7 @@ class CodexBrain(Warm):
 
 class Web(Warm):
     """What the two brains that are reached over HTTP have in common. They start nothing and keep the conversation here."""
-    dead, stream, rules, asking, dropped = False, None, "", False, False
+    dead, stream, rules, asking, dropped, guess = False, None, "", False, False, False
 
     def warm(self, ask="Warm up. Reply with the word ok only."):
         """There is nothing to start. Only a long set of rules is worth sending ahead, so that it is already read."""
@@ -342,6 +342,11 @@ class OpenBrain(Web):
         self.room = 3 * context if context else 4 * LONG        # characters; a little under what fits, so an answer still does
         self.long = min(LONG, self.room // 2)
 
+    def at_once(self):
+        """Without thinking first, unless the setup says how much. Not every server knows that word: see ask."""
+        if "reasoning_effort" not in self.more:
+            self.more["reasoning_effort"], self.guess = "none", True
+
     @staticmethod
     def size(m):
         return len(m["content"]) if isinstance(m["content"], str) else sum(len(p.get("text", "")) or 6000 for p in m["content"])
@@ -356,7 +361,14 @@ class OpenBrain(Web):
         t = Timed(on_text)
         self.asking, self.dropped = True, False
         try:
-            self.read(t)
+            try:
+                self.read(t)
+            except Down as e:
+                if not self.guess or getattr(e.__cause__, "status_code", 0) not in (400, 422):
+                    raise
+                del self.more["reasoning_effort"]       # it does not take that word, so it is asked without
+                self.guess = False
+                self.read(t)
         except BaseException:
             self.talk.pop()                     # a question without an answer does not stay in the conversation
             raise

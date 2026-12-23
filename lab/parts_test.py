@@ -77,7 +77,7 @@ class Pretend(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.got.append((self.path, dict(self.headers), body))
-        plan = self.plan
+        plan = dict(self.plan, status=400) if self.plan.get("picky") and "reasoning_effort" in body else self.plan
         if plan.get("status"):
             out = json.dumps(dict(type="error", error=dict(type=plan.get("kind", "error"), message=plan.get("why", "no")))).encode()
             self.send_response(plan["status"]); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
@@ -128,6 +128,9 @@ def pretend():
     P.plan.update(status=401); check("a key that is not accepted", "did not accept the key" in raises(brain.Down, lambda: b.ask("Hi")))
     P.plan.clear(); P.plan.update(end="content_filter"); check("a refusal is a refusal", "qwen turned that one down" == raises(brain.Refused, lambda: b.ask("Hi")))
     P.plan.clear(); P.plan.update(say=[]); check("an empty answer is not a success", "gave no answer" in raises(brain.Down, lambda: b.ask("Hi")))
+    P.plan.clear(); b = local(); b.at_once(); b.ask("Draw"); check("a drawing is begun without thinking first", P.got[-1][2].get("reasoning_effort") == "none", P.got[-1][2])
+    b = local(effort="high"); b.at_once(); b.ask("Draw"); check("unless the setup says how much", P.got[-1][2].get("reasoning_effort") == "high", P.got[-1][2])
+    b = local(); b.at_once(); P.plan.update(picky=True); r = b.ask("Draw"); b.ask("Again"); check("a server that does not know the word is asked without it", r["text"] == "Hello." and "reasoning_effort" not in P.got[-1][2] and len(P.got[-1][2]["messages"]) == 4, P.got[-1][2])
     P.plan.clear(); check("nothing there at all", "Is it running?" in raises(brain.Down, lambda: brain.OpenBrain("qwen", "Rules.", "http://127.0.0.1:9/v1").ask("Hi")))
     b = local(sees=False); b.ask("Look", picture="AAAA"); check("a model without eyes is told so", "cannot see pictures" in P.got[-1][2]["messages"][-1]["content"], P.got[-1][2])
     b = local(); b.ask("Look", picture="AAAA"); check("a model with eyes gets the picture", P.got[-1][2]["messages"][-1]["content"][0]["image_url"]["url"].endswith("AAAA"), P.got[-1][2])
