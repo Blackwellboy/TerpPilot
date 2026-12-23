@@ -1024,6 +1024,8 @@ class System:
         late = f" I am still looking through {listed(os.path.basename(b) for b in behind)}." if behind else ""
         if not hits:
             raise Trouble(f"I found no {step.get('kind') or 'file'} like that in {step.get('in') or 'the usual folders'}" + (f"; folders that sound a little like it: {listed(near)}. Ask which one he means" if near else "") + (";" + late if late else ""))
+        if step.get("open") and name and not soundalike.same(step["words"], name):
+            raise Trouble(f"I found no folder called {step['words']}, so nothing was opened. {os.path.basename(self.found[0])} sounds like it. Ask whether he means that one")
         if step.get("open"):
             return self.open(self.found[0]) or f"Opened {os.path.basename(self.found[0])}, from {ago(hits[0][2])}."
         rows = [f"{i}. {os.path.basename(p)}, {'' if os.path.isdir(p) else size(b) + ', '}{ago(t)}, in {os.path.basename(os.path.dirname(p))}" for i, (p, b, t) in enumerate(hits[:5], 1)]

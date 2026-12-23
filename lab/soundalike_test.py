@@ -38,8 +38,13 @@ def files(names):
 asked, opened = [], []
 s = system.System.__new__(system.System); s.files, s.open = files(FOLDERS), opened.append
 s.host = Fake(said="move the inverses folder to documents", approve=lambda what, item="": asked.append(what) and False)
-s.do_find(dict(words="inverses", kind="folder", open=True), None)
-check("the folder opens, though its name was misheard", opened[0].endswith("Invoices"), opened)
+def folder(words):
+    try: s.do_find(dict(words=words, kind="folder", open=True), None); return "opened"
+    except Trouble as e: return str(e)
+said = folder("inverses"); check("a folder whose name was misheard is a question, and it names it", not opened and "Invoices sounds like it" in said and "Ask whether" in said, (said, opened))
+for words in ("london", "marble", "leaders", "guardian"): said = folder(words); check(f"{words} opens no folder that only sounds like it", not opened, (said, opened))
+for words, want in {"lan tern": "Lantern", "kayaktrips": "Kayak Trips", "invoice": "Invoices"}.items(): opened.clear(); folder(words); check(f"{words} is {want}, without a question", [x.split("\\")[-1] for x in opened] == [want], opened)
+opened[:] = ["one"]; s.do_find(dict(words="inverses", kind="folder"), None); check("it is found, by its real name", s.found[0].endswith("Invoices") and len(opened) == 1, s.found)
 try: s.allowed("move", "Move Invoices to Documents"); ok = False
 except Declined: ok = asked == ["Move Invoices to Documents"]
 check("a guessed name is never moved without a question, however clear his words were", ok, asked)
@@ -59,7 +64,13 @@ launched = []; native.launch = launched.append
 def pc_with(*apps):
     d = desktop.Desktop.__new__(desktop.Desktop); d.apps = {a: dict(name=a, launch_path=a) for a in apps}; d.installed = d.go_on = lambda: None; d.front_of = lambda x: x["app_name"]
     d.windows = lambda: [dict(window_id=1, app_name=a, title=a) for a in launched]; return d
-check("an app opens, though its name was misheard", pc_with(*APPS).open("creator") == "krita" and launched == ["krita"], launched)
+def app_(name, *apps):
+    launched.clear()
+    try: return pc_with(*apps).open(name)
+    except desktop.Stop as e: return str(e)
+for name, want, apps in (("creator", "krita", APPS), ("wood", "word", ["word", "krita"]), ("pint", "paint", ["paint"]), ("click", "clock", ["clock"]), ("audasty", "audacity", APPS)):
+    said = app_(name, *apps); check(f"{name}: it does not open {want}, it asks", not launched and want in said and "Ask him" in said, (said, launched))
+for name, want in {"spotfy": "spotify", "da vinci resolve": "davinci resolve", "disc cord": "discord"}.items(): app_(name, "spotify", *APPS); check(f"{name} is {want}, without a question", launched == [want], launched)
 launched.clear()
 for name in ("twitch", "photoshop", "teams"):
     try: pc_with(*[a for a in APPS if a != "teams"], "twist").open(name); ok = False

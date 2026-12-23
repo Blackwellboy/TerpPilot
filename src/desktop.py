@@ -235,12 +235,13 @@ class Desktop:
             return self.front_of(running[0])
         self.installed()
         near = [k for k in self.apps if k == want] or [k for k in self.apps if k.startswith(want + " ") or k.endswith(" " + want)] \
-            or [k for k in difflib.get_close_matches(want, self.apps, 3, .85) if k[0] == want[0]][:1] \
-            or want not in reflex.HOMES and [x for x in [soundalike.nearest(want, self.apps)] if x] or []        # a slip of the ear, and not Steam for Teams
+            or want not in reflex.HOMES and ([k for k in self.apps if soundalike.same(want, k)] or [k for k in self.apps if k[0] == want[0] and difflib.SequenceMatcher(None, want.replace(" ", ""), k.replace(" ", "")).ratio() > .92])[:1] or []
         if len(near) > 1:
             near.sort(key=len)
         if not near:
-            like = difflib.get_close_matches(want, self.apps, 2, .6)
+            # "wood" sounds just like Word, and "pint" is nearly Paint: what was perhaps misheard is a question
+            best = soundalike.nearest(want, self.apps)
+            like = [] if want in reflex.HOMES else list(dict.fromkeys([best] * bool(best) + difflib.get_close_matches(want, self.apps, 2, .6) + soundalike.perhaps(want, self.apps)))[:3]
             raise Stop(f"no installed app is called {name!r}" + (f"; the nearest names are {', '.join(self.apps[k]['name'] for k in like)}. Ask him before opening one of those" if like else ""))
         app, before = self.apps[near[0]], {x["window_id"] for x in self.windows()}
         native.launch(app["launch_path"])           # five times faster than the driver, which waits for the app to settle

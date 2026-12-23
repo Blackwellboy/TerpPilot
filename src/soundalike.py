@@ -1,7 +1,7 @@
 """Finds the name he meant when the ears wrote down something that only sounds like it: "tuwoomba" for "Toowoomba", "quaker" for "Quokka".
 
 Asked only after nothing carries the name he said, so words that were heard right are never touched. It answers with one name, or with
-nothing when two would fit about as well.
+nothing when two would fit about as well. That one name is still only a guess: "London" sounds like Lantern. So he is asked before it is opened.
 """
 import difflib
 import functools
@@ -55,6 +55,12 @@ def ranked(said, names):
 def perhaps(said, names):
     """Up to three names to ask him about, when no single one is sure enough."""
     return [n for much, n in ranked(said, names)[:3] if much >= NEAR]
+
+
+def same(said, name):
+    """The same name, only written apart, or one and many: "lan tern" is Lantern. Anything else is a guess: one word in forty sounds like some folder that he did not mean."""
+    a, b = (re.sub(r"[\W_]", "", x.casefold()) for x in (said, name))
+    return a.removesuffix("s") == b.removesuffix("s") != ""
 
 
 def nearest(said, names):
