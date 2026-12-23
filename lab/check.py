@@ -55,6 +55,7 @@ TESTS.insert(20, "form_test.py")
 TESTS.insert(21, "monitors_test.py")
 TESTS.append("local_test.py")
 TESTS.append("alike_test.py")
+TESTS.append("soundalike_test.py")
 
 
 def name(test): return re.sub(r"_test$", "", Path(test.split()[0]).stem)
