@@ -48,6 +48,7 @@ Do not edit `src/` for a new ability. Make an add-on: `python kit/kit.py new NAM
 |---|---|
 | `src/app.py` | the program: calls, window, timers |
 | `src/pilot.py` | runs a request: plan, act, check. The approval rules are here |
+| `src/checks.py` | around a click: is it the right one of several, is it still there |
 | `src/accounts.py`, `src/chatgpt.py` | whether Claude Code and Codex are signed in, and starting their own sign-in |
 | `src/brain.py`, `src/parts.py` | the models, and which part is used |
 | `src/voice.py`, `src/speech.py`, `src/ears.py` | live voice, local voice, speech recognition |
@@ -60,7 +61,7 @@ Do not edit `src/` for a new ability. Make an add-on: `python kit/kit.py new NAM
 
 ## Change the code
 
-- `.venv\Scripts\python -m pip install -r lab\requirements.txt` once. Then the tests that need no model and touch nothing on the screen: `lab/parts_test.py`, `lab/first_test.py`, `lab/head_test.py`, `lab/commands_test.py`, `lab/kit_test.py`, `lab/voice/rules.py`.
+- `.venv\Scripts\python -m pip install -r lab\requirements.txt` once. Then the tests that need no model and touch nothing on the screen: `lab/parts_test.py`, `lab/first_test.py`, `lab/head_test.py`, `lab/commands_test.py`, `lab/kit_test.py`, `lab/click_test.py`, `lab/voice/rules.py`.
 - Anything that opens windows runs through `lab/aside.py`, on an invisible desktop: `python lab/aside.py lab/quick.py`.
 - Never open the microphone in a test, and never test on the user's real windows or accounts.
 - A change to what needs a yes needs a test in `lab/voice/rules.py`.
