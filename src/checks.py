@@ -258,6 +258,7 @@ def uncovered(row, window):
 
 # ---- did anything come of it -----------------------------------------------
 ONCE = re.compile(r"\b(add|order|book|reserve|create|new|insert|duplicate|upload|call|start|vote|like|follow|join|donate|bid|toggle|mute|turn (?:on|off))\b", re.I)     # not asked about, and still wrong to do twice
+AGAIN = re.compile(r"\b(again|anyway|retry|resend|once more|another time)\b", re.I)     # his own words for doing it a second time
 PRESSES = {"click", "key", "menu", "point"}
 SOON, LATE = 1.2, 3.0           # how long a press may take to show. The longer one is for what must not be done twice
 
@@ -269,7 +270,7 @@ class Press:
     def __init__(self, step, window, what, row):
         do, role, on = step["do"], (row or {}).get("role"), (row or {}).get("selected")
         self.window, self.told, self.worked = window, False, None
-        self.name = short((row or {}).get("label") or step.get("keys") or " > ".join(step.get("path") or []) or step.get("target") or "that control", 80)
+        self.name = short((row or {}).get("label") or (row or {}).get("hint") or step.get("keys") or " > ".join(step.get("path") or []) or step.get("target") or "that control", 80)
         self.key = do, role, self.name, which(window).get(step.get("id")) if row and not getattr(window, "blind", False) else None
         self.asked = bool(what)                 # he had to say yes to it
         self.once = self.asked or role in ("CheckBox", "Button", "SplitButton") and on is not None or do != "key" and bool(ONCE.search(self.name))

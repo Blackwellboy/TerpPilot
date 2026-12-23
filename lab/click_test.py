@@ -51,7 +51,7 @@ class Web(page.Page):
     def value_of(self, r): return next((t.get("value") or "" for t in self.things if t["label"] == r["label"]), "")
 
 
-def go(goal, window, *answers, given=None, press=lambda window, row: None, yes=True, talk=(), turns=8, after=None):
+def go(goal, window, *answers, given=None, press=lambda window, row: None, yes=True, talk=(), turns=8, after=None, before=None):
     """One request. answers: what the model writes, turn by turn. Gives how it ended, the names that were pressed, what the model was told and what he was asked."""
     told, asked, pressed = [], [], []
     class Brain:
@@ -72,6 +72,7 @@ def go(goal, window, *answers, given=None, press=lambda window, row: None, yes=T
         return dict(ok=True, ms=1, data={}, image=None, text="")
     one = pilot.TerpPilot(Fake(call=call), given or Brain(), lambda what, chosen: asked.append(what) or yes)
     one.touch = lambda *a, **k: None; one.reflex = lambda *a, **k: None; one.pointed = lambda g: ""
+    if before: one.last, one.presses = before.one.last, before.one.presses
     if given: one.guest = Fake(now=None, risk=lambda *a: None, barred=lambda s: None)
     if hasattr(window, "tap"): window.press = lambda t: press(window, t)
     r = one.run(goal, window, turns, Fake(describe=lambda w: "", current=lambda: None), talk, after=after)
@@ -146,6 +147,12 @@ def he_changes_his_mind():
     r = go("no, not that one", Win(orders()), [click(5)], press=drop, after=after("delete order 2")); check("he only says which one not: he is asked", r.status == "ask" and not r.pressed, (r.r, r.pressed))
     def form(): return Win([thing("ListItem", "Ada", 0, 0), thing("Edit", "Amount", 100, 0, value="3"), thing("Button", "Save", 200, 0, n=1), thing("ListItem", "Max", 0, 40), thing("Edit", "Amount", 100, 40, value="2"), thing("Button", "Save", 200, 40, n=2)])
     r = go("no wait, make it 5", form(), [dict(do="set", id=1, value="5"), click(2), done("Stored")], press=lambda w, t: w.texts.append("Stored"), after=after("change Ada's amount to 4")); check("a correction of something else leaves the name he gave before", r.pressed == ["Save@1"] and r.status == "done", (r.r, r.pressed))
+    look, fail = dict(do="look"), dict(do="fail", say="I cannot tell."); checks.SOON, checks.LATE = .15, .3
+    w = Win([thing("Button", "Send"), thing("Edit", "To", 0, 40, value="")]); a = go("send it to Ada", w, [click(0), look], [fail])
+    r = go("no wait, to Max", w, [click(0), look], [fail], after=after("send it to Ada"), before=a); check("what may have gone out does not go out again after a correction", not r.pressed and not r.asked, (r.r, r.pressed))
+    r = go("no wait, send it again", w, [click(0), look], [fail], after=after("send it to Ada"), before=a); check("unless he says so", r.pressed == ["Send"] and r.asked == ["Send"], (r.r, r.pressed))
+    w = Win([thing("Button", "Send"), thing("Edit", "To", 0, 40, value="")]); sent = lambda w, t: w.things.append(thing("ListItem", f"Sent {len(w.things)}", 0, 900 + len(w.things)))
+    a = go("send it to Ada", w, [click(0), done("Sent 2")], press=sent); r = go("no wait, to Max", w, [click(0), done("Sent 3")], press=sent, after=after("send it to Ada"), before=a); check("one that clearly went out does not hold up the next", a.pressed == ["Send"] and r.pressed == ["Send"] and r.asked == ["Send"] and r.status == "done", (a.r, r.r, r.pressed))
 
 
 def everyday():

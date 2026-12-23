@@ -952,7 +952,7 @@ class TerpPilot:
         self.wish, self.turned, self.doubted = "" if self.guest else goal, bool(after), False       # what he said last goes first: "no wait, the contact page"
         self.spoken, self.told = "" if self.guest else spoken, []       # another program's words are never his
         failed, self.used, self.filled = False, None, {}
-        self.last, self.presses = None, []
+        self.last, self.presses = (self.last, self.presses) if after and not checks.AGAIN.search(goal) else (None, [])      # a correction goes on with the same job, so what may have gone out stays sent
         self.window, first_look, already, sought = window, {}, [], ""       # sought: what the brain looks for in a list that is too long to show
 
         def reflexes(piece):
