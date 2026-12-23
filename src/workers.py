@@ -734,11 +734,13 @@ class Worker:
         return f"Not moved: {', '.join(wrong)}" if wrong else f"Moved {len(plan)}, checked."
 
     def do_delete(self, paths):
-        from win32com.shell import shell, shellcon as con
+        import system
         paths = [real(p) for p in paths]
         for p in paths:
             if private(p) or p in (self.own, self.named) or not p.exists():
                 raise pc.Trouble(f"{p} is {'not yours to delete' if p.exists() else 'not there'}. Nothing was deleted.")
+        if away := next((p for p in paths if not system.has_bin(str(p))), None):
+            raise pc.Trouble(f"{away.drive or away} has no Recycle Bin, so it would be gone for good. Nothing was deleted.")
         his = [p for p in paths if not inside(p, self.own)]
         if his:
             count = sum(1 if p.is_file() else sum(len(f) for _, _, f in os.walk(p)) for p in his)
@@ -746,7 +748,7 @@ class Worker:
             if not self.ask_him(f"Let {self.name} put {count} file{'s' * (count != 1)} in the Recycle Bin", f"{names}, from {his[0].parent}"):
                 raise pc.Trouble(NO)
         for p in paths:
-            shell.SHFileOperation((0, con.FO_DELETE, str(p), None, con.FOF_ALLOWUNDO | con.FOF_NOCONFIRMATION | con.FOF_SILENT | con.FOF_NOERRORUI, None, None))
+            system.recycle(str(p))
         left = [p.name for p in paths if p.exists()]
         return f"Still there: {', '.join(left)}" if left else f"{len(paths)} in the Recycle Bin, checked."
 
