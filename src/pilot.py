@@ -515,7 +515,7 @@ class Steps:
 
 
 class TerpPilot:
-    checking, lit, spots = False, frozenset(), ()     # is this round about a check that failed; what was seen to change; where was clicked by the picture
+    checking, lit, spots, unlike = False, frozenset(), (), False     # was he saved once from a name that does not fit; is this round about a check that failed; what was seen to change; where was clicked by the picture
 
     def __init__(self, hands, brain, approve, emit=lambda kind, **f: None):
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
@@ -565,7 +565,7 @@ class TerpPilot:
                 return f'Choose "{typed}" in {box or "a drop-down"}'
         if "target" in step:                    # found by its picture. The planner's own words for it, and what it looks like, both count
             if RISK.search(str(step["target"])) or STRONG.search(str(step["target"])) or step.get("harmless") is False or do == "point" and "harmless" not in step:
-                return f"Click {step['target']}" + (f". It looks like: {step['seen']}" if step.get("seen") else "")
+                return (f'Click what I found for "{whole(self.goal)}"' if step.get("looked") else f"Click {step['target']}") + (f". It looks like: {step['seen']}" if step.get("seen") else "")
         if step["do"] == "click":
             name = window.rows[step["id"]].get("label") or ""
             name = named(window.rows[step["id"]].get("hint")) or name if nameless(window.rows[step["id"]]) else name
@@ -724,6 +724,16 @@ class TerpPilot:
             raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
         return dict(row, value=text[:-1] if text and row["role"] == "Document" and text[-1] == "\r" else text, unread=text is None)
 
+    @staticmethod
+    def pictured(ask, *what):
+        """A question about the picture. If nobody answers it, that is a no, and never the end of everything."""
+        try:
+            return ask(*what)
+        except (Stop, Halt):
+            raise
+        except Exception as e:
+            raise Stop(f"the picture of the window could not be looked at ({type(e).__name__}); use what is listed")
+
     def locate(self, step, window):
         """Something without a name, looked for in a picture of the window. Where the spot lies on a control that is listed, that control is what gets clicked,
         with everything that is checked for it. Gives the step as it will be done."""
@@ -735,7 +745,7 @@ class TerpPilot:
         window.read()
         png, (left, top) = window.photo()
         window.eyes.take(png, native.stretch(window.at["window_id"]))
-        at = window.eyes.find(target)
+        at = self.pictured(window.eyes.find, target)
         self.check()
         if at is None:
             raise Stop(f"{target!r} is not to be seen in this window. Never click something similar instead. If you can say better what it looks like, do, and leave out where it is unless you are sure; else end with fail and say that you cannot find it")
@@ -750,11 +760,13 @@ class TerpPilot:
         if row and row["role"] in PRESSED and b[3] - b[1] <= 90:       # not a whole card or row that the icon only lies on
             found.update(do="click", id=i)
         if found["do"] == "point" or nameless(row):
-            if self.goal and not window.eyes.fits(at, self.goal):
+            if self.goal and not self.pictured(window.eyes.fits, at, self.goal):
                 raise Stop(f"what was found for {target!r} does not look like what he asked for, so it was not clicked. Say what it is for in his own words, not a guess at its shape")
-            found["harmless"] = window.eyes.harmless(at)
+            found["harmless"] = self.pictured(window.eyes.harmless, at)
             if self.risk(found, window):            # his yes has to be about what is really there
-                found["seen"] = window.eyes.called(at)
+                found["seen"] = self.pictured(window.eyes.called, at)
+        elif self.risk(found, window):
+            found["seen"] = f'{row["label"][:80]}{", " * bool(one := checks.which(window).get(i))}{one or ""}'
         self.check()
         return found
 
@@ -818,7 +830,12 @@ class TerpPilot:
 
     def act(self, step, window):
         self.check()
-        if step["do"] == "point":
+        if step["do"] == "click" and "spot" not in step and self.guessed(window.rows.get(step.get("id")), window):
+            said = re.sub(r"(?i)[(\[]?\b(?:no name|unnamed|nameless|button|icon|image|link)\b[)\]]?", "", str(step.get("name") or "")).strip()
+            if not re.search(r"[^\W\d_]{3,}", said) and (self.steps or not self.goal or len(reflex.parts(self.goal)) > 1):
+                raise Stop("that control has no name, so its number is only a guess. Use point and say what it is for and next to what")
+            step = dict(do="point", target=str(step["name"])) if re.search(r"[^\W\d_]{3,}", said) else self.wanted()
+        if step["do"] == "point" and "spot" not in step:
             step = self.locate(step, window)
         do = step["do"]
         if do in ("click", "set"):
@@ -829,11 +846,11 @@ class TerpPilot:
                 raise Stop(f"{row.get('label')!r} is disabled")
             if do == "click" and row["role"] == "ComboBox":
                 raise Stop("do not open a drop-down; use set with one of its options")
-            if do == "click" and "spot" not in step and row["role"] in PRESSED and nameless(row) and not named(row.get("hint")) and window.points() and len(row.get("at") or ()) != 2:
-                raise Stop("that control has no name, so its number is only a guess. Use point and say what it is for and next to what")
-            other = do == "click" and "spot" not in step and other_number(self.goal, row.get("label"))
+            other = do == "click" and other_number(self.goal, row.get("label"))
             if other:
                 raise Stop(f"he said {other}, and that control says {row['label'][:80]!r}, so it is another one. Look for the right one with find or scroll; if it is not there, end with fail and say so")
+            if do == "click" and "spot" not in step:
+                self.fitting(row, step, window)
         page = hasattr(window, "tap")
         if do in ("click", "set") and self.unfolded and not page:      # the number was a guess: the brain had not seen yet what is in there
             raise Stop(f"the menu {self.unfolded!r} is open now, and that number was chosen before it was. Pick from what is listed now")
@@ -976,7 +993,7 @@ class TerpPilot:
             self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), whole)), window)
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
-        self.steps.append(dict({k: v for k, v in step.items() if k not in ("spot", "at", "harmless", "seen")}, ms=r["ms"]))
+        self.steps.append(dict({k: v for k, v in step.items() if k not in ("spot", "at", "harmless", "seen", "looked")}, ms=r["ms"]))
         self.used = window
         if before:
             self.responded(step, window, before)
@@ -1102,6 +1119,48 @@ class TerpPilot:
             self.past.busy = False
         self.steps.pop()                        # the undo itself is the step
 
+    def wanted(self):
+        """Look for it in the picture by his own words, not by what the planner makes of them."""
+        return dict(do="point", target=f'what to click for "{self.goal}"', looked=True)
+
+    @staticmethod
+    def guessed(row, window):
+        """Is there nothing but a number to choose this one by, and somebody who could look at it?"""
+        return bool(row and row["role"] in PRESSED and nameless(row) and not named(row.get("hint")) and window.points() and len(row.get("at") or ()) != 2)
+
+    def fitting(self, row, step, window):
+        """Asked for the scissors, the planner took "Split clip" because the scissors have no name. If a name has nothing to do with his words and there are things here
+        without one, the picture is asked once whether it can be the one."""
+        if self.unlike or self.presses or not self.goal or self.guest or self.past.busy or row["role"] not in PRESSED or not self.overlooked("fail", self.goal):
+            return
+        about = checks.tokens(f"{row.get('label') or ''} {named(row.get('hint'))} {row.get('value') or ''} {checks.which(window).get(step['id']) or ''}")
+        spot = place(row)
+        if not spot or checks.hits(checks.tokens(self.goal), about):
+            return
+        png, (left, top) = window.photo()
+        window.eyes.take(png, native.stretch(window.at["window_id"]))
+        self.unlike = True
+        try:
+            fits = self.pictured(window.eyes.fits, ((spot[0] + spot[2]) / 2 - left, (spot[1] + spot[3]) / 2 - top), self.goal)
+        except Stop:                        # nobody to ask: then the planner's word counts, as before
+            return
+        self.check()
+        if not fits:
+            raise Stop(f"{(row.get('label') or '')[:80]!r} has nothing to do with his words, and it does not look like what he asked for, so it was not clicked. Something here has no name in the list: "
+                       "use point and say what he wants. If you are sure of this one, click it again")
+
+    def sights(self, kind, goal):
+        """Before it gives up, the program looks at the picture itself. Gives the step for what it found, or nothing."""
+        window = self.window
+        if not window or not getattr(window, "points", None) or not window.points() or self.aimed or self.guest or not self.goal or words.wants_words(goal) or words.wants_advice(goal) or \
+                kind == "ask" and not self.overlooked(kind, goal):
+            return None
+        try:
+            return self.locate(self.wanted(), window)
+        except (Stop, KeyError, TypeError, ValueError) as e:
+            self.emit("note", text=f"looked at the picture before giving up: {e}"[:200])
+            return None
+
     def overlooked(self, kind, goal):
         """It gives up, but there is something here it can only find by its picture and has not looked for."""
         window = self.window
@@ -1184,7 +1243,7 @@ class TerpPilot:
         self.steps, self.waited, self.first, self.focus_ms = [], 0.0, None, 0.0
         self.halted = False
         self.halted = bool(self.halted or self.called_off() or self.guest and self.guest.now and self.guest.now.halted)       # another program's job can be over before it begins
-        self.checking, self.lit, self.spots = False, frozenset(), ()
+        self.checking, self.lit, self.spots, self.unlike = False, frozenset(), (), False
         self.aimed = {}                       # what was clicked by its picture, and whether anything changed
         self.served, self.typed, self.prior, self.meant, self.sent = 0, None, {}, None, getattr(self, "sent", 0)
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
@@ -1377,7 +1436,7 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 except Unsure as e:
-                    ending = dict(do="ask", say=str(e))
+                    ending = dict(do="ask", say=str(e), ours=True)
                 except PermissionError as e:
                     ending = dict(do="declined", say="Okay, I left it." + self.so_far("") if isinstance(e.__cause__, pc.Declined) else f"I did not do it: {str(e).split(': ')[0]}." + self.so_far(" Nothing was sent or changed."))
                 except (Stop, KeyError, TypeError, ValueError) as e:
@@ -1404,7 +1463,23 @@ class TerpPilot:
                 prompt = ("Now he said it. Goal: " if new else "The goal was misheard, and nothing was done for it yet. The goal is really: ") + f"{json.dumps(goal, ensure_ascii=False)}{turned}{advice()}{done_already()}{said if new else ''}{now}"
                 continue
             kind = (ending or {}).get("do")
-            if kind in ("ask", "fail", "think") and not trouble and not nudged and not self.aimed and not self.guest and self.overlooked(kind, goal):
+            if kind in ("ask", "fail") and not trouble and not nudged and not ending.get("ours") and (found := self.sights(kind, goal)):
+                nudged = True
+                try:
+                    what = found.get("seen") or self.pictured(self.window.eyes.called, found["at"])
+                    if kind == "ask" or self.presses:       # it has a question, or did something already: then it decides, knowing what is there
+                        trouble = (f"before you end: the program looked at a picture of the window for his words, and found this: {what!r}. If that is what he means, "
+                                   f'answer with {json.dumps(dict(do="point", target=what), ensure_ascii=False)}. Otherwise end the same way again')
+                    else:
+                        self.act(found, self.window)
+                        kind, unseen = "look", f"You found no control for it, so the program looked at a picture of the window, found {what!r} and clicked it. See whether that did what he wants. Then go on, or end"
+                except Halt:
+                    return finish("stopped", "")
+                except PermissionError as e:
+                    return finish("declined", "Okay, I left it." + self.so_far("") if isinstance(e.__cause__, pc.Declined) else f"I did not do it: {str(e).split(': ')[0]}." + self.so_far(" Nothing was sent or changed."))
+                except (Stop, KeyError, TypeError, ValueError) as e:
+                    self.emit("note", text=f"looked at the picture before giving up: {e}"[:200])
+            if kind in ("ask", "fail", "think") and not trouble and not nudged and not (ending or {}).get("ours") and not self.aimed and not self.guest and self.overlooked(kind, goal):
                 nudged = True
                 trouble = ("this window has controls without a name, and none of them was looked for by its picture yet. If one of those is what he means, use point now and say what it looks like. "
                            "Otherwise end the same way again")
