@@ -117,6 +117,19 @@ def kind(window_id):
     return name.value
 
 
+def around(pid, window_id):
+    """What a click can change outside of its window: whether that is still there, the other windows of the same program, which window is in front, and what was copied."""
+    mine, found, pid_of = c.windll.user32, [], w.DWORD()        # not "u": that one has its own idea of the arguments
+
+    def visit(h, _):
+        mine.GetWindowThreadProcessId(w.HWND(h), c.byref(pid_of))
+        if pid_of.value == pid and mine.IsWindowVisible(w.HWND(h)):
+            found.append(h)
+        return True
+    mine.EnumWindows(PROC(visit), 0)
+    return bool(u.IsWindow(w.HWND(window_id))), tuple(sorted(found)), mine.GetForegroundWindow(), mine.GetClipboardSequenceNumber()
+
+
 def under_mouse(window_id):
     """Where the mouse is, in screen pixels, when it is over this window. Otherwise nothing."""
     p = w.POINT()
