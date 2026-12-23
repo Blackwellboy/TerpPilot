@@ -674,7 +674,8 @@ class TerpPilot:
             if kind == "ask" or self.doubted:       # told once that another one fits better, and it still thinks otherwise: he decides
                 raise Unsure(checks.question(window, found if kind == "ask" else [found, step["id"]]))
             self.doubted = True
-            raise Stop(f"the user's words fit number {found} better, {checks.which(window)[found]}. Look at which one it is, or ask")
+            counted = found in checks.placed(window, self.wish)
+            raise Stop(f"the user's words fit number {found} better, {checks.which(window)[found]}. " + ("That was counted in the list, so take that one" if counted else "Look at which one it is, or ask"))
         return step
 
     def not_twice(self, step, window, what):
@@ -1211,6 +1212,10 @@ class TerpPilot:
             return f" Nothing was sent, but I had already {fields}."
         return f" Before that, I had {fields}{' and ' * bool(fields)}done {other} {'other ' * bool(fields)}step{'s' * (other != 1)}."
 
+    def took(self, window):
+        """The last press, if it took away the entry that it belongs to. It stays true in the turns after it, when the same thing is checked with other words."""
+        return self.presses[-1] if self.presses and self.presses[-1].took(window) else None
+
     def shows(self, window, expect, before=None):
         """The checks that do not hold. Decided by the host from the window, not claimed by the model."""
         page = hasattr(window, "tap")
@@ -1235,8 +1240,8 @@ class TerpPilot:
                     return same is not None and looks(was) not in map(looks, same)
                 old = [r for r in (before and looks(before.rows.get(x["changed"])), self.prior.get(x["changed"])) if r]
                 return any(r != now for r in old)
-            if isinstance(x, dict) and "gone" in x and not window.holds(x) and self.last and self.last.took(window):        # the row is gone, and a line above says which one it was
-                return bool(said := checks.tokens(x["gone"])) and said <= checks.tokens(self.last.key[3]) - {"beside"}
+            if isinstance(x, dict) and "gone" in x and not window.holds(x) and (press := self.took(window)):        # the row is gone, and a line above says which one it was
+                return bool(said := checks.tokens(x["gone"])) and said <= checks.tokens(press.key[3]) - {"beside"}
             return window.holds(x)
         while True:
             self.check()
@@ -1605,7 +1610,7 @@ class TerpPilot:
                 if self.steps and not missing and not vague and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
                 unproven, self.checking = not missing and not vague, True
-                trouble = trouble or ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (f'. The entry {self.last.key[3]} is gone from the list, though' if self.last and self.last.took(self.window) else "") if missing else
+                trouble = trouble or ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (f'. The entry {press.key[3]} is gone from the list, though' if (press := self.took(self.window)) else "") if missing else
                            "your checks already held before you started, so they prove nothing. Give a check that shows the "
                            "change, or repeat the same ending if the window shows none")
             if trouble:
