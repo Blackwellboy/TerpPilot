@@ -352,6 +352,27 @@ def what_is_replaced_goes_only_when_the_new_one_is_there():
         return wrong == [same] * 3 and fine is None and left() == (False, "new", 1, 1) and (s.binned / "plan.txt").read_text() == "old"
 
 
+@test
+def two_files_of_one_name_do_not_replace_each_other():
+    """"Move both to Taxes": two invoice.pdf from two folders. It asked to replace invoice.pdf, and what he then threw out was the first of the two."""
+    old, rename = system.recycle, os.rename
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        s = his_files(d)
+        for x in ("may", "june", "taxes"):
+            (d / x).mkdir()
+            x == "taxes" or (d / x / "invoice.pdf").write_text(x)
+        s.found = [str(d / x / "invoice.pdf") for x in ("may", "june")]
+        system.recycle = lambda p: rename(p, s.binned / os.path.basename(p))
+        try:
+            s.do_file(dict(how="move", n="all", to="taxes"), None)
+            return False
+        except pc.Trouble:
+            return all((d / x / "invoice.pdf").read_text() == x for x in ("may", "june")) and not list(s.binned.iterdir())
+        finally:
+            system.recycle = old
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
