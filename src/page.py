@@ -126,6 +126,24 @@ def written(el):
         return ""
 
 
+def text_in(window_id, row):
+    """What a field in an ordinary window holds, asked of Windows itself: its text, "" if it is really empty, or None if nobody can say. The driver tells the last two the same way."""
+    try:
+        f, a = row["frame"], client()
+        found = a.ElementFromHandle(window_id).FindAll(4, a.CreateOrCondition(a.edit, a.document))
+        same = [e for e in map(found.GetElement, range(found.Length)) for b in [e.CurrentBoundingRectangle] if abs(b.left - f["x"]) + abs(b.top - f["y"]) + abs(b.right - b.left - f["w"]) + abs(b.bottom - b.top - f["h"]) < 9]
+        if len(same) != 1 or same[0].CurrentIsPassword:
+            return None
+        said = []
+        for number, kind, get in ((10014, U.IUIAutomationTextPattern, lambda p: p.DocumentRange.GetText(-1)), (10002, U.IUIAutomationValuePattern, lambda p: p.CurrentValue)):
+            p = same[0].GetCurrentPattern(number)
+            if p:
+                said.append(get(p.QueryInterface(kind)) or "")
+        return max(said, key=len) if said else None
+    except (comtypes.COMError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def rows_of(found, known, web):
     out = []
     for i in range(found.Length):

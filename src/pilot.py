@@ -146,14 +146,24 @@ def room(rows):
     return max(300, SHOWN // max(1, long))
 
 
+def lined(text):
+    """With one kind of line end. A model that writes "\\r" in capitals puts a visible "\\R" into his text."""
+    return re.sub(r"\r*\n|\r", "\n", text)
+
+
+def ends(row, text):
+    """With the line ends of the field it goes into. An ordinary Windows box shows a bare "\\n" as no line end at all."""
+    had = str(row.get("value") or "")
+    return lined(text).replace("\n", "\n" if row["role"] != "Edit" and "\r" not in had or "\n" in had and "\r" not in had else "\r" if "\r" in had and "\n" not in had else "\r\n")
+
+
 def after(row, text):
     """All that a field holds once this is written behind what is in it, with the line ends it has already."""
     had = str(row.get("value") or "")
     if not had or row["role"] not in WRITTEN:
         return text
     text = ("" if had[-1:].isspace() or text[:1] in "\r\n ,.;:!?" else "\n" if row["role"] == "Document" or "\n" in had or "\r" in had or "\n" in text else " ") + text
-    ends = "\r\n" if "\r\n" in had else "\r" if "\r" in had else "\n"
-    return had + text.replace("\r\n", "\n").replace("\n", ends)
+    return had + ends(row, text)
 
 
 class Window:
@@ -172,6 +182,9 @@ class Window:
         d = r["data"]
         self.snapshot = d["snapshot_id"]
         self.rows = {e["element_index"]: e for e in d.get("elements", [])}
+        for e in self.rows.values():            # the text of a rich text box ends with one line end that nobody typed
+            if e["role"] == "Document" and str(e.get("value") or "")[-1:] == "\r":
+                e["value"] = e["value"][:-1]
         self.title = d.get("window_title", "")
         self.app = d.get("app_name", "")
         self.options = native.options(self.at["window_id"], self.rows)
@@ -202,7 +215,7 @@ class Window:
             row = dict(id=i, role=e["role"], name=(e.get("label") or "")[:160])
             for k in ("value", "selected"):
                 if e.get(k) not in (None, ""):
-                    row[k] = e[k][:most if e["role"] in WRITTEN else 300] if isinstance(e[k], str) else e[k]
+                    row[k] = lined(e[k][:most]) if e["role"] in WRITTEN and isinstance(e[k], str) else e[k][:300] if isinstance(e[k], str) else e[k]
             if e["role"] in WRITTEN and len(str(e.get("value") or "")) > most:
                 row["cut"] = f"only the first {most} of {len(str(e['value']))} characters are shown"
             if e.get("enabled") is False:
@@ -266,7 +279,7 @@ class Window:
             return False
         if "selected" in check:
             return bool(row.get("selected")) == bool(check["selected"])
-        return str(row.get("value", "")).casefold() == str(check.get("value")).casefold()
+        return lined(str(row.get("value", ""))).casefold() == lined(str(check.get("value"))).casefold()
 
 
 def gone(window_id):
@@ -536,6 +549,14 @@ class TerpPilot:
             raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
                        "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
 
+    def really(self, row, window, add):
+        """A field that seems to be empty may only be one that could not be read. Writing behind that would throw all of it away."""
+        import page
+        text = page.text_in(window.at["window_id"], row)
+        if text is None and add:
+            raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
+        return dict(row, value=text[:-1] if text and row["role"] == "Document" and text[-1] == "\r" else text, unread=text is None)
+
     def act(self, step, window):
         do = step["do"]
         self.check()
@@ -564,6 +585,8 @@ class TerpPilot:
                 if not now or (now["role"], now.get("label")) != (row["role"], row.get("label")):
                     raise Stop("the window changed, look at it again")
                 row = now
+            if not page and row["role"] in WRITTEN and not row.get("value") and not row.get("is_password"):
+                row = self.really(row, window, bool(step.get("add")))
             self.whole(step, row, window)
         shown = (lambda: window.read().signature(step)) if page else (lambda: window.read().describe())
         what = self.risk(step, window)
@@ -614,7 +637,7 @@ class TerpPilot:
         elif do == "click":
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
-            whole = after(row, str(step["value"])) if step.get("add") else str(step["value"])       # what is given here takes the place of all that is in the field
+            whole = after(row, str(step["value"])) if step.get("add") else ends(row, str(step["value"])) if row["role"] in WRITTEN and not self.past.busy else str(step["value"])       # what is given here takes the place of all that is in the field
             r = self.hands.call("set_value", **window.at, element_token=f"{window.snapshot}:{step['id']}", value=whole)
         elif do == "menu":
             menus = {e.get("label") for e in window.rows.values() if e["role"] == "MenuItem"}
@@ -645,7 +668,7 @@ class TerpPilot:
                 self.draft = (window.at["window_id"], box["id"], " ".join(window.value_of(box).split()))
         elif do == "click" and not (self.typed and row["role"] in ("Edit", "Text")):
             self.typed = self.typed if page else None
-        if do == "set" and row and not row.get("is_password") and row["role"] in ("Edit", "Document", "Slider", "Spinner", "ComboBox"):
+        if do == "set" and row and not row.get("is_password") and not row.get("unread") and row["role"] in ("Edit", "Document", "Slider", "Spinner", "ComboBox"):
             self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), whole)), window)
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
