@@ -128,6 +128,14 @@ def written(el):
         return ""
 
 
+def types(el):
+    """Can one type into it, or only choose?"""
+    try:
+        return bool(el.GetCurrentPattern(10014) or el.GetCurrentPattern(10032))
+    except comtypes.COMError:
+        return True
+
+
 def text_in(window_id, row):
     """What a field in an ordinary window holds, asked of Windows itself: its text, "" if it is really empty, or None if nobody can say. The driver tells the last two the same way."""
     try:
@@ -370,6 +378,8 @@ class Page(Window):
                 line += " (disabled)"
             if r["id"] in self.options:
                 line += " options " + json.dumps(self.options[r["id"]], ensure_ascii=False)[:900]
+            elif r["role"] == "ComboBox" and r.get("web") and not types(r["el"]):
+                line += " (closed: set chooses an entry, and tells you all of them if yours is not there)"
             body.append(line)
         listed = fit(body, 30000, self.want, "lines")
         self.left_out = len(body) - sum(x[:1] != "(" for x in listed)
@@ -681,7 +691,7 @@ class Page(Window):
 
     def set(self, r, value):
         """Type into a box the way a person would, so the page notices. Replaces what was there."""
-        if r["id"] in self.options:
+        if r["id"] in self.options or r["role"] == "ComboBox" and not types(r["el"]):
             return self.choose(r, value)
         if r["role"] not in ("Edit", "ComboBox", "Spinner", "Slider"):
             raise Stop(f"{r['label']!r} is not something you can type into")
@@ -734,16 +744,61 @@ class Page(Window):
         raise Stop(f"{r['label']!r} did not keep the text")
 
     def choose(self, r, value):
-        a = client()
-        kids = r["el"].FindAllBuildCache(4, a.option, a.wanted)
-        names = [kids.GetElement(i).CachedName for i in range(kids.Length)]
-        hit = next((i for i, n in enumerate(names) if n.casefold() == value.casefold()), None)
-        if hit is None:
-            raise Stop(f"{value!r} is not one of the options")
+        """One entry of a drop-down. A closed one shows no entries, so it is opened first. What the box says afterwards decides whether it worked."""
+        flat = lambda t: " ".join(str(t or "").split()).casefold()
+        shows = lambda: flat(self.value_of(r) or (self.read().rows.get(r["id"]) or {}).get("label"))
+        a, was, known, fold, own = client(), shows(), {x["id"] for x in self.body if x["role"] == "ListItem"}, None, True
+        def entries():
+            """(name, what to press, is it one of the browser's own)"""
+            kids = r["el"].FindAllBuildCache(4, a.option, a.wanted)
+            own = [(e.CachedName, e, True, bool(e.CachedIsEnabled)) for e in map(kids.GetElement, range(kids.Length))]
+            return own or [(x["label"], x, False, x["enabled"]) for x in self.read().body if x["role"] == "ListItem" and x["id"] not in known]
         try:
-            kids.GetElement(hit).GetCurrentPattern(10010).QueryInterface(U.IUIAutomationSelectionItemPattern).Select()
+            found = entries()
+            if not found:
+                p = r["el"].GetCurrentPattern(10005)
+                fold = p and p.QueryInterface(U.IUIAutomationExpandCollapsePattern)
+                if not fold:
+                    raise Stop(f"{r['label']!r} shows no entries and cannot be opened")
+                fold.Expand()
+                end, before = time.perf_counter() + 2, None
+                while time.perf_counter() < end:
+                    time.sleep(.08)
+                    self.go_on()
+                    found = entries()
+                    if found and len(found) == before:      # it is not still being filled
+                        break
+                    before = len(found)
+            hits = [x for x in found if flat(x[0]) == flat(value)]
+            if len(hits) != 1 or not hits[0][3]:
+                names = "; ".join(repr(x[0]) for x in found[:60])
+                raise Stop(f"{value!r} is there {len(hits)} times, so nothing was chosen" if len(hits) > 1 else f"{value!r} cannot be chosen now, it is greyed out" if hits else
+                           f"{value!r} is not one of the options" + (f". They are: {names}" if names else ", and none are shown"))
+            name, it, own, _ = hits[0]
+            if own:
+                it.GetCurrentPattern(10010).QueryInterface(U.IUIAutomationSelectionItemPattern).Select()
+            else:
+                self.tap(*self.point(it))
         except (comtypes.COMError, ValueError, AttributeError):
             raise Stop(f"{value!r} could not be chosen")
+        finally:
+            try:
+                end = time.perf_counter() + .5          # a list that the page made itself closes a moment after the press
+                while fold and fold.CurrentExpandCollapseState == 1:
+                    if own or time.perf_counter() > end:
+                        fold.Collapse()
+                        break
+                    time.sleep(.05)
+            except comtypes.COMError:
+                pass
+        end = time.perf_counter() + 1.5
+        while True:
+            now = shows()
+            if now == flat(name) or now != was and flat(name) in now or now.endswith(": " + flat(name)):
+                return
+            if time.perf_counter() > end:
+                raise Stop(f"{name!r} was pressed in the list, but the box shows {now[:80]!r}")
+            time.sleep(.06)
 
     def travel(self, way):
         """Back, forward or reload, the way a keyboard's own buttons ask for it. Works in the background."""

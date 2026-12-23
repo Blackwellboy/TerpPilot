@@ -561,6 +561,8 @@ class TerpPilot:
             box = (at or {}).get("label") or ""
             if SHELL_WINDOW.search(native.kind(window.at["window_id"])) or SHELL_APP.search(window.app) or SHELL_BOX.search(box):
                 return f'Type "{whole(typed)}" in {window.app or "the terminal"}'
+            if do == "set" and page and (at or {}).get("role") == "ComboBox" and len(typed.split()) <= 4 and (STRONG.match(typed) or FIRST.search(typed)):      # a page can act on what is chosen there
+                return f'Choose "{typed}" in {box or "a drop-down"}'
         if "target" in step:                    # found by its picture. The planner's own words for it, and what it looks like, both count
             if RISK.search(str(step["target"])) or STRONG.search(str(step["target"])) or step.get("harmless") is False or do == "point" and "harmless" not in step:
                 return f"Click {step['target']}" + (f". It looks like: {step['seen']}" if step.get("seen") else "")

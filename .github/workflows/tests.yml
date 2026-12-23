@@ -36,5 +36,6 @@ jobs:
       - run: python lab/picture_test.py
       - run: python lab/update_test.py
       - run: python lab/text_test.py
+      - run: python lab/drop_test.py
       - run: python lab/carry_test.py
       - run: python lab/soundalike_test.py
