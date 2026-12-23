@@ -391,6 +391,7 @@ class TerpPilot:
     def __init__(self, hands, brain, approve, emit=lambda kind, **f: None):
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
         self.halted, self.busy = False, threading.Lock()
+        self.called_off = lambda: False     # did he say stop before this job even began? "halted" starts anew with each one
         self.services = {}                  # what the HOST steps call, by name
         self.past = undo.Past()             # what he can take back
         self.host = None                    # the add-ons, if there are any
@@ -799,7 +800,8 @@ class TerpPilot:
         or until he is done, and gives his words and whether that was all of it. None: forget it. With an empty goal he has only just begun, and the brain reads the window meanwhile."""
         start = time.perf_counter()
         self.steps, self.waited, self.first, self.focus_ms = [], 0.0, None, 0.0
-        self.halted = bool(self.guest and self.guest.now and self.guest.now.halted)       # another program's job can be over before it begins
+        self.halted = False
+        self.halted = bool(self.halted or self.called_off() or self.guest and self.guest.now and self.guest.now.halted)       # another program's job can be over before it begins
         self.served, self.typed, self.prior, self.meant, self.sent = 0, None, {}, None, getattr(self, "sent", 0)
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
         self.goal = "" if self.guest else goal

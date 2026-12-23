@@ -634,7 +634,7 @@ class Session:
         self.log("here", text=text if self.mode != "hold" else "(on hold)", ms=round(1000 * (now - ended)))
         if not (self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying))) and self.moded(text, "here"):
             return
-        if words.is_stop(text) and (self.active or self.pending):
+        if words.is_stop(text) and self.going():
             self.stop()
             self.terppilot.clear.set()
             return
@@ -698,7 +698,7 @@ class Session:
             return
         text, talked = words.names(text), self.voice.hush()
         self.raw, self.wrote = text, now
-        if words.is_stop(text) and (self.active or self.pending):
+        if words.is_stop(text) and self.going():
             self.stop()
             self.terppilot.clear.set()
             return
@@ -989,7 +989,7 @@ class Session:
             return
         now, before = time.perf_counter(), seen[0]
         seen[0] = now
-        if .04 < now - before < .6 and (self.active or self.pending or self.terppilot.roll.on or self.host.busy()):
+        if .04 < now - before < .6 and (self.terppilot.roll.on or self.going()):
             seen[0] = 0.0
             self.log("escape")
             self.stop()
@@ -1023,7 +1023,7 @@ class Session:
         """The user paused. Act on a stop, or on the answer to an open question."""
         if self.terppilot.roll.on and words.is_enough(text):
             return self.enough(text)
-        if words.is_stop(text) and (self.active or self.pending):
+        if words.is_stop(text) and self.going():
             self.stop()
             self.terppilot.clear.set()
             return
@@ -1035,12 +1035,16 @@ class Session:
             if yes is not None:
                 self.answer(yes, "voice")
 
+    def going(self):
+        """Is there anything that "stop" would end? Also what goes on after its request is over: a lesson, or a PC that restarts in ten seconds."""
+        return bool(self.active or self.pending or self.host.busy())
+
     def stop(self, quiet=False):
+        self.epoch += 1             # drops anything still waiting or thinking. Before the rest: a job that begins this very moment looks at it
         self.terppilot.halted = True
         self.terppilot.brain.drop()
         self.terppilot.roll.stop()
         self.host.stop()
-        self.epoch += 1             # drops anything still waiting or thinking
         self.no_head()
         self.answer(False, "stop")
         if self.active and not quiet:
@@ -1176,6 +1180,7 @@ class Session:
                 self.outside.visit(upto)
                 continue
             self.active, self.pondering, self.last = goal, False, None
+            self.terppilot.called_off = lambda epoch=epoch: epoch != self.epoch
             if not early and not head:
                 self.push(t="working", text=goal)
             start, self.hush = time.perf_counter(), False

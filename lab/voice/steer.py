@@ -4,7 +4,7 @@
 """
 import pathlib, sys; sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from here import ROOT
-import json, os, threading, time
+import json, os, queue, threading, time
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT); sys.stdout.reconfigure(encoding="utf-8")
 import app, page, pilot
@@ -110,6 +110,36 @@ def waiting():
     check("a stop does not wait for a page that is still loading", r["status"] == "stopped" and time.perf_counter() - at < .6, (r, time.perf_counter() - at)); d.go_on(); check("and nobody else is held up afterwards", True)
 
 
-typing(); ordinary(); waiting()
+def call(brain, window=None, kind="local", busy=lambda: False, stops=lambda: None):
+    """A call with everything but the sound, the screen and the model. Requests are carried out as always."""
+    s = app.Session.__new__(app.Session); s.pushed, s.told, s.results = [], [], []
+    s.push = lambda **m: s.pushed.append(m); s.log = lambda k, **f: s.results.append(f) if k == "result" else None
+    s.voice = Fake(say=s.told.append, know=lambda t: None, kind=kind, hush=lambda: None)
+    s.jobs, s.pending, s.answered, s.active, s.state, s.epoch, s.head = queue.Queue(), None, 0.0, None, "live", 1, None
+    s.ears, s.lane, s.outcome, s.asked, s.asking = Fake(talking=False), threading.RLock(), None, (0.0, 0.0), threading.Lock()
+    s.host = Fake(stop=stops, busy=busy, heard=lambda t: None, noted=lambda g, r: None, shown=0, doing=lambda t: False, addons={}, around=lambda: "", owner=lambda do: None)
+    s.quiet, s.moved, s.file, s.last, s.goals, s.thinker = None, 0, None, None, 0, None; s.forget()
+    s.terppilot = hand(brain); s.terppilot.approve, s.terppilot.host = s.approve, s.host
+    s.desktop = Fake(current=lambda: window, describe=lambda w: "", numbers={})
+    threading.Thread(target=s.work, daemon=True).start(); return s
+def say(s, text): now = time.perf_counter(); s.turn_here(text, now - .4, now)                                                   # the local voice: this PC's ears are all there is
+def hear(s, text): s.on_voice("heard", dict(text=text, final=False)); s.on_voice("heard", dict(text=text, final=True))          # the live voice
+def idle(s, n=1): until(lambda: len(s.results) >= n, 6); return [r["status"] for r in s.results]
+
+
+def in_time():
+    did = []
+    s = call(Brain(lambda text: [dict(do="set", id=1, value="x"), dict(do="answer", say="ok")]), Win()); s.terppilot.hands = Fake(call=lambda *a, **k: did.append(a) or dict(ok=True, ms=1, text="", data={}, image=None))
+    window = s.desktop.current(); s.desktop.current = lambda: (s.stop(), window)[1]
+    s.errand("write it", 2); check("a stop between taking a request and beginning it counts", idle(s) == ["stopped"] and not did, (s.results, did))
+    s.desktop.current = lambda: window; s.errand("write it", 2); check("and the next request runs as always", idle(s, 2) == ["stopped", "answer"] and len(did) == 1, (s.results, did))
+    import system
+    for kind, stop_it in (("local", say), ("chatgpt", hear)):
+        y, cancelled = system.System.__new__(system.System), []; y.halt, y.down, y.power = False, time.time(), Fake(cancel=lambda: cancelled.append(1) or True); s = call(Brain(None), kind=kind, busy=y.busy, stops=y.stop); y.host = Fake(say=s.told.append)
+        stop_it(s, "Stop."); until(lambda: cancelled, 1); time.sleep(.05); stop_it(s, "Stop."); time.sleep(.5)
+        check(f"stop keeps the PC on after the request to restart it is over, once, {kind} voice", cancelled == [1] and s.told == ["Okay, the PC stays on."], (cancelled, s.told))
+
+
+typing(); ordinary(); waiting(); in_time()
 print(f"{sum(good)}/{len(good)}", flush=True)
 os._exit(not all(good))

@@ -664,9 +664,9 @@ class System:
 
     def stop(self):
         self.halt = True
-        if time.time() - self.down < 12:        # "stop" while the PC is about to go down
+        if self.busy():                         # "stop" while the PC is about to go down
             self.down = 0
-            self.power.cancel()
+            self.host.say("Okay, the PC stays on." if self.power.cancel() else "Windows did not let me stop that.")
 
     def close(self):
         self.clip.close()
@@ -1349,6 +1349,10 @@ class System:
         return total.most_common(n)
 
     def busy(self):
+        """Is the PC about to go down? "Stop" keeps it on."""
+        return time.time() - self.down < 12
+
+    def load(self):
         a, t = procs(), time.perf_counter()
         time.sleep(.12)
         b, real = procs(), (time.perf_counter() - t) * 1e7 * os.cpu_count()
@@ -1379,7 +1383,7 @@ class System:
     def do_pc(self, step, window):
         about = str(step.get("about") or "all").casefold()
         if about in ("cpu", "processor"):
-            return self.busy()
+            return self.load()
         if about in ("memory", "ram"):
             return self.memory()
         if about in ("gpu", "graphics", "graphics card"):
@@ -1404,7 +1408,7 @@ class System:
             card = " " + self.graphics()
         except Trouble:
             card = ""
-        return (f"{listed(hung)} is not responding. " if hung else "") + self.busy() + " " + self.memory() + card
+        return (f"{listed(hung)} is not responding. " if hung else "") + self.load() + " " + self.memory() + card
 
     def do_force_close(self, step, window):
         """End a stuck app, and what it started. Never Windows itself, and never this program."""
@@ -1436,6 +1440,7 @@ class System:
                 self.down = time.time()
                 return f"The PC {'restarts' if to == 'restart' else 'shuts down'} in ten seconds. Say stop if you changed your mind."
         elif to in ("lock", "sleep", "screen off", "cancel"):
+            self.down = 0 if to == "cancel" else self.down
             ok = dict(lock=self.power.lock, sleep=self.power.sleep, cancel=self.power.cancel).get(to, self.power.dark)()
         else:
             raise Trouble(f"I cannot {to!r} the PC")
