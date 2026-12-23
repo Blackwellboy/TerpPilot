@@ -164,6 +164,7 @@ def by_place():
     r = go("delete Scan 7", Win(files(names)), [click(37), gone("Scan 7")], press=lambda w, t: say(w, t) and None); check("a line that names what was removed does not mean that it is still there", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
     r = go("delete Scan 7", Win(files(names)), [click(37), gone("Scan 7")], [dict(do="fail", say="It is still there.")], press=lambda w, t: w.texts.append("Delete: Scan 7")); check("and if the entry is still there, it is not gone", r.status == "fail", r.r)
     r = go("delete Scan 7", Win(files(names)), [click(37), gone("Invoice 3")], [dict(do="fail", say="x")], press=lambda w, t: say(w, t) and None); check("nor does it speak for another one", r.status == "fail" and "Scan 7" in r.told[1] and "is gone from the list" in r.told[1], (r.r, r.told[1:]))
+    r = go("delete Scan 7", Win(files(names)), [click(37), done("19 files")], [gone("Scan 7")], press=lambda w, t: say(w, t) and None); check("it still counts when the first check was a wrong one", r.status == "done" and len(r.told) == 2, (r.r, r.told[1:]))
 
 
 def he_changes_his_mind():
