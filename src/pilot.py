@@ -188,6 +188,19 @@ class Unsure(Exception):
     """Two things fit what he said. The message is the question for him."""
 
 
+WRITTEN = {"Edit", "Document"}           # what he writes in
+
+
+def after(row, text):
+    """All that a field holds once this is written behind what is in it, with the line ends it has already."""
+    had = str(row.get("value") or "")
+    if not had or row["role"] not in WRITTEN:
+        return text
+    text = ("" if had[-1:].isspace() or text[:1] in "\r\n ,.;:!?" else "\n" if row["role"] == "Document" or "\n" in had or "\r" in had or "\n" in text else " ") + text
+    ends = "\r\n" if "\r\n" in had else "\r" if "\r" in had else "\n"
+    return had + text.replace("\r\n", "\n").replace("\n", ends)
+
+
 class Window:
     """What the driver sees in one window, as rows the brain can address."""
     left_out, cut = 0, False                # how many controls were not listed, and whether the driver gave up before the end
@@ -710,8 +723,8 @@ class TerpPilot:
         elif do == "click":
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
-            r = self.hands.call("set_value", **window.at, element_token=f"{window.snapshot}:{step['id']}",
-                                value=str(step["value"]))
+            whole = after(row, str(step["value"])) if step.get("add") else str(step["value"])       # what is given here takes the place of all that is in the field
+            r = self.hands.call("set_value", **window.at, element_token=f"{window.snapshot}:{step['id']}", value=whole)
         elif do == "menu":
             menus = {e.get("label") for e in window.rows.values() if e["role"] == "MenuItem"}
             with native.keep_focus(window.at["window_id"], lambda **at: self.hands.call("bring_to_front", **at)) as focus:
@@ -746,8 +759,8 @@ class TerpPilot:
                 self.draft = (window.at["window_id"], box["id"], " ".join(window.value_of(box).split()))
         elif do == "click" and not (self.typed and row["role"] in ("Edit", "Text")):
             self.typed = self.typed if page else None
-        if do == "set" and row and not row.get("is_password") and row["role"] in ("Edit", "Slider", "Spinner", "ComboBox"):
-            self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), str(step["value"]))), window)
+        if do == "set" and row and not row.get("is_password") and row["role"] in ("Edit", "Document", "Slider", "Spinner", "ComboBox"):
+            self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), whole)), window)
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
         self.steps.append(dict(step, ms=r["ms"]))
