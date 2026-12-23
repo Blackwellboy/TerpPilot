@@ -918,6 +918,11 @@ class TerpPilot:
             if over is not None:
                 raise Stop(f"{row['label']!r} lies under something else" + (f" that says {over[:80]!r}" if over else "") + ", so it was not clicked. Close that first, or choose something in it")
             before = [window.photo()[0]] * 2
+        elif do == "click" and not page and not window.blind and row["role"] in PRESSED and row.get("frame"):
+            import page as pages
+            over = pages.lies_over(window.at["window_id"], row)
+            if over is not None:
+                raise Stop(f"{row.get('label')!r} cannot be pressed now, because something lies over it" + (f" that says {over[:80]!r}" if over else "") + ". Deal with that first, or say that it is in the way")
         if "spot" in step:
             self.spots += (*step["spot"], self.marks(window)),
         if page and do in ("click", "key"):     # how things were right before it, to tell afterwards what it changed

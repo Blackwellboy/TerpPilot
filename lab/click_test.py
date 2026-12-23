@@ -255,6 +255,12 @@ def still_the_one():
 
 
 def nothing_over_it():
+    real, page.lies_over = page.lies_over, lambda hwnd, row: "Please wait" if row["label"] == "Save" else None
+    try:
+        r = go("save it", Win([thing("Button", "Save"), thing("Button", "Help", 90)]), [click(0), dict(do="look")], [dict(do="fail", say="A notice is in the way.")]); check("a button in an ordinary window that lies under something is not pressed, and it says what is in the way", not r.pressed and "Please wait" in r.told[1] and r.status == "fail", (r.r, r.told[1:]))
+        r = go("open the help", Win([thing("Button", "Save"), thing("Button", "Help", 90)]), [click(1), dict(do="look")], [dict(do="fail", say="x")]); check("one that is free is", r.pressed == ["Help"], r.pressed)
+    finally: page.lies_over = real
+    check("a window that is not there keeps nothing back", page.lies_over(7, thing("Button", "Save")) is None)
     items = [thing("Button", "Buy", 100, 100, n=1), thing("Edit", "Search", 0, 0, n=2)]
     r = go("press buy", Web(items + [thing("ListItem", "lamp shade", 50, 90, 300, 60, n=3)]), [click(1)], [dict(do="fail", say="No.")]); check("a list lies over it: not pressed", not r.pressed and "lies over 'Buy'" in r.told[1], (r.pressed, r.told[1:]))
     r = go("press buy", Web([thing("ListItem", "Lamp, 5 euros", 50, 90, 300, 60, n=3)] + items), [click(1), done("Bought")], press=lambda w, t: w.things.append(thing("Text", "Bought", 0, 300, n=9))); check("the row it is in does not lie over it", r.pressed == ["Buy"], (r.r, r.pressed))
