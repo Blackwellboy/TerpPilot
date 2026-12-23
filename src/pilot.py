@@ -298,6 +298,9 @@ class Window(Fresh):
         self.snapshot, self.tree, all_ = d["snapshot_id"], d.get("tree_markdown", ""), d.get("elements", [])
         frames = {e["element_index"]: e.get("frame") for e in all_}
         self.rows = {e["element_index"]: dict(e, value="") if e.get("is_password") else e for n, e in enumerate(all_) if n < self.most or e["role"] == "TabItem" or in_view(e, frames)}      # a tab can be pressed also where the row of them has no room for it
+        for e in self.rows.values():
+            if e["role"] == "Document" and str(e.get("value") or "")[-1:] == "\r":
+                e["value"] = e["value"][:-1]        # a rich text box always ends with one that is not in the text. Written back, it is an empty line more each time
         self.title = d.get("window_title", "")
         self.app = d.get("app_name", "")
         self.home = native.home(self.at["window_id"])
@@ -620,6 +623,15 @@ def only_more(was, now):
     """Nothing is different but a clock, or a line or two that came into a list. They are not selected, and no other words came with them. A list that fills up is another list."""
     came = now[1] - was[1]
     return was[0] == now[0] and not was[1] - now[1] and (not came or was[1] and sum(came.values()) < 4) and not any(x[3] for x in came) and not was[2] - now[2] and all(any(text in str(x[1]) for x in came) for text in now[2] - was[2])
+
+
+def joint(row, had, text):
+    """What goes between a text and what is written behind it: a line of its own where there are lines, else a space."""
+    if not had or had[-1].isspace() or text[:1] in tuple("\r\n ,.;:!?"):
+        return ""
+    if row["role"] != "Document" and not re.search(r"[\r\n]", had + text):
+        return " "
+    return "\r\n" if "\r\n" in had or not re.search(r"[\r\n]", had) else "\r" if "\r" in had else "\n"
 
 
 def looks(row):
@@ -1282,7 +1294,7 @@ class TerpPilot:
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
             had = self.really(row, window) if step.get("add") else ""
-            text = had + " " * bool(had and not had[-1].isspace()) + str(step["value"])
+            text = had + joint(row, had, str(step["value"])) + str(step["value"])
             r = self.knob(knobs.put, window, row, text)
             if r["ok"] and not r["back"]:
                 r = self.put(step, window, text)
@@ -1477,15 +1489,17 @@ class TerpPilot:
         import page
         if (had := page.text_in(window.at["window_id"], row)) is None:
             raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
-        return had
+        return had[:-1] if row["role"] == "Document" and had[-1:] == "\r" else had
 
     def pour(self, step, window, flow):
         """Into a normal window: a field gets the text so far a few times a second, a cursor only what is new."""
         start, new, last, r = time.perf_counter(), "", 0.0, None
         had = self.really(window.rows.get(step.get("id")) or dict(role=""), window) if step.get("add") else ""
-        had += " " if had and not had[-1].isspace() else ""
+        first = True
         try:
             for piece in flow.pieces(self.check):
+                if first:                       # how it goes on depends on how it begins
+                    first, had = False, had + (joint(window.rows[step["id"]], had, piece) if step.get("add") else "")
                 new += piece
                 now = time.perf_counter()
                 if now - last < (.35 if step["do"] == "set" else .12):
