@@ -148,7 +148,7 @@ class Session:
         self.data = Path(logs).parent
         self.told_front = self.seen_front = ""
         self.alone = parts.now()["voice"]["use"] == "local"      # no voice service: this PC's ears hear everything he says
-        self.ears = Ears(self.turn_here, whole=True, begins=self.begins, nothing=self.nothing, knows=self.nearby) if self.alone else Ears(self.here, knows=self.nearby)
+        self.ears = Ears(self.turn_here, whole=True, begins=self.begins, nothing=self.nothing, knows=self.nearby, trouble=self.unheard) if self.alone else Ears(self.here, knows=self.nearby)
         self.lane = threading.RLock()   # one decision at a time about whose turn it is with the latest words
         self.asked = (0.0, 0.0)         # for the trace: when he stopped talking, when the request got here
         self.outcome = None             # when, what was asked, what came of it: the last request
@@ -411,7 +411,10 @@ class Session:
         voice = voice if voice in VOICES else None
         try:
             if self.alone and not self.ears.model:
-                raise RuntimeError("This PC's own ears could not start. Type to me instead.")
+                raise RuntimeError(f"I cannot hear you, but you can type to me. {self.ears.why or 'The speech recognition did not start.'}")
+            if self.alone and (note := getattr(self.ears.model, "instead", "")):
+                self.push(t="note", text=note)
+                self.log("note", text=note)
             try:
                 answer = self.voice.start(sdp, voice, before)
             except RuntimeError as e:
@@ -685,6 +688,14 @@ class Session:
                 and getattr(self.terppilot.brain, "slow", False) and not self.unfinished("wait")):
             self.head = Head("")
             self.jobs.put((self.epoch, "", self.recent[-8:], self.head))
+
+    def unheard(self, why):
+        """He said something and nothing will come of it, so he is told."""
+        self.nothing()
+        if self.state == "live" and self.mode != "hold":
+            self.log("note", text=why)
+            self.push(t="note", text=why)
+            self.speak(why)
 
     def nothing(self):
         """It was a cough or a door."""

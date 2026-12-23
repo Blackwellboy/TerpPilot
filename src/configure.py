@@ -198,15 +198,21 @@ def ears(device):
         names = []
     if want == "parakeet":                                  # Whisper stays for subtitles, which need a time for every word
         print("    Parakeet, about 0.7 GB", end=" ", flush=True)
-        subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", PARAKEET], check=True)
-        import onnx_asr
-        from ears import Parakeet
-        onnx_asr.load_model(Parakeet.NAME, quantization="int8")
-        print("is here")
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", PARAKEET], check=True)
+            import onnx_asr
+            from ears import Parakeet
+            onnx_asr.load_model(Parakeet.NAME, quantization="int8")
+            print("is here")
+        except Exception as e:                              # no internet, or the download was refused
+            print(f"could not be downloaded ({type(e).__name__}). Whisper is used until this works: run the same command again later")
     from faster_whisper import download_model
     for n in names:
         print(f"    {n}", end=" ", flush=True)
-        download_model(n)
+        try:
+            download_model(n)
+        except Exception as e:
+            sys.exit(f"could not be downloaded ({type(e).__name__}). Check the internet connection and run the same command again.")
         print("is here")
 
 

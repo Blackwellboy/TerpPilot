@@ -40,3 +40,4 @@ jobs:
       - run: python lab/look_test.py
       - run: python lab/carry_test.py
       - run: python lab/soundalike_test.py
+      - run: python lab/hearing_test.py

@@ -107,6 +107,8 @@ def ears(s):
         t = time.perf_counter()
         model = e.load(want, s["ears"]["device"])
         where = model.model.device
+        if getattr(model, "instead", ""):
+            row("The speech model you chose", False, model.instead, "python src/configure.py --ears cpu", needed=False)
         row("Speech recognition on this PC", True, f"{'on the graphics card' if where == 'cuda' else 'on the processor'}, loads in {time.perf_counter() - t:.1f} s")
         if where != "cuda" and s["ears"]["device"] != "cpu" and shutil.which("nvidia-smi"):
             row("It could use your NVIDIA card", False, "", "install.cmd -Keep -Gpu on", needed=False)
