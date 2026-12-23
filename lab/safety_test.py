@@ -400,6 +400,20 @@ def notes_are_never_lost():
         return kept == "# My list\n\ncall the dentist\n- drives a van\n" and quiet and len(tries) == 2 and n.path.read_text("utf-8") == kept and n.all() == ["drives a van"]
 
 
+@test
+def one_enter_is_one_enter():
+    """A browser makes the letter of a key by itself. It was sent another one, so one Enter sent a form twice, after one yes."""
+    import page
+    sent, real = [], page.u
+    page.u = Fake(PostMessageW=lambda hwnd, what, code, more: sent.append((what, code)), MapVirtualKeyW=lambda code, how: 28)
+    try:
+        for name in ("enter", "space", "tab"):
+            page.Page.key(Fake(at=dict(window_id=1)), name)
+    finally:
+        page.u = real
+    return sent == [(what, code) for code in (13, 32, 9) for what in (0x100, 0x101)]
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
