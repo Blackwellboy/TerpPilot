@@ -27,7 +27,7 @@ import page                     # before comtypes: it chooses how COM works in t
 import comtypes
 import words
 from native import u
-from pc import Trouble
+from pc import Declined, Trouble
 
 k = c.WinDLL("kernel32", use_last_error=True)
 for f, args, out in ((k.CreateEventW, [c.c_void_p, w.BOOL, w.BOOL, w.LPCWSTR], w.HANDLE), (k.SetEvent, [w.HANDLE], w.BOOL), (k.CloseHandle, [w.HANDLE], w.BOOL),
@@ -429,7 +429,7 @@ After these, end with done and no expect.'''
         if not ASKED[kind].search(said):
             raise Trouble("he did not ask for this himself, so it was not done")
         if any(foreign(t, said) for t in texts) and not self.host.approve(what, "; ".join(texts)):
-            raise Trouble("he said no, so nothing was saved")
+            raise Declined("he said no, so nothing was saved")
 
     # ---- routines ----------------------------------------------------------
     def steps(self, name):
@@ -463,7 +463,7 @@ After these, end with done and no expect.'''
     def replaces(self, name, steps):
         old = self.state["routines"].get(self.names.get(key(name)), {}).get("steps")
         if old and old != steps and not self.host.approve(f"Replace {one(name)}", "; ".join(old)):
-            raise Trouble("he kept the old one")
+            raise Declined("he kept the old one")
 
     def routine(self, step, _):
         steps, name = step.get("steps"), one(step.get("name"))
@@ -493,7 +493,7 @@ After these, end with done and no expect.'''
         name = self.find(step.get("name"))
         self.his("routine", "")
         if not self.host.approve(f"Delete the routine {name}", "; ".join(self.steps(name))):
-            raise Trouble("he wants to keep it")
+            raise Declined("he wants to keep it")
         self.erase(name)
         self.show()
 
@@ -515,7 +515,7 @@ After these, end with done and no expect.'''
     def run(self, step, _):
         name, what = self.find(step.get("name")), one(step.get("with"), 200)
         if foreign(f"{name} {what}", self.host.said or "") and not self.host.approve(f"Start {name}", what):
-            raise Trouble("he said no")
+            raise Declined("he said no")
         self.begin(name, what)
 
     def begin(self, name, what=""):
@@ -634,7 +634,7 @@ After these, end with done and no expect.'''
         self.his("schedule", "")
         x = self.pick(self.state["schedules"], "request", step, "scheduled")
         if (x.get("days") or x.get("every")) and not self.host.approve(f"Take this off the schedule, {self.when(x)}", x["request"]):
-            raise Trouble("he wants to keep it")
+            raise Declined("he wants to keep it")
         self.take("schedules", [x])
         self.show()
 

@@ -81,6 +81,7 @@ DANGLING = {"should", "could", "would", "can", "will", "if", "and", "but", "or",
 CORRECTS = re.compile(r"^(?:(?:oh|uh|um|no|wait|okay|ok) )*(?:no|wait|actually|i mean|i meant|sorry|never ?mind|not that|instead|rather|don't)\b")
 UNFINISHED = {"the", "a", "an", "my", "to", "on", "of", "in", "for", "at", "with", "this", "that", "new", "um", "uh", "like"}     # more is coming
 JOINED = re.compile(r"\b(?:and|then|but)\b")
+THINGS = {"file", "folder", "document", "picture", "photo", "image", "video", "screenshot", "recording", "pdf"}      # "open that file" means one of his, not the File menu; "click file" does mean the menu
 KINDWORD = re.compile(r" (button|link|icon|page|section|option|menu|feed|timeline|screen)$")
 SAME = [{"home", "homepage", "home page"}, {"messages", "dms", "direct messages", "my dms", "chat", "inbox"}, {"notifications", "notifs", "alerts"},
         {"settings", "preferences"}, {"profile", "account", "my profile"}, {"explore", "search and explore"}, {"subs", "subscriptions"}, {"lists", "list"}]
@@ -456,6 +457,8 @@ def find(text, page, look=None, desktop=None):
         return Reflex("click", r, r["label"]) if r else None
     want, press, tab = aim[2].removesuffix(" tab"), bool(aim[1]), aim[2].endswith(" tab")
     name = re.sub(r" (?:app|website|site)$", "", want)
+    if not press and want in THINGS:
+        return None
     if not press:
         named = name in SITES or tab
         t = tab_for(name, tabs, recent) if named else None

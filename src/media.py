@@ -1044,7 +1044,8 @@ class Media:
                 raise trouble(f"there already is a {b.name} in that folder, so I renamed nothing")
         if not pointed or not re.search(r"renam|\bcall|\bnam(?:e|ing)\b", self.host.said or "", re.I):     # he did not point at these files one by one
             if not self.host.approve(f"Rename {len(files)} files in {files[0].parent.name}", f"{pairs[0][0].name} becomes {pairs[0][1].name}, and so on"):
-                raise trouble("the user said no, so nothing was renamed")
+                import pc
+                raise pc.Declined("the user said no, so nothing was renamed")
         self.swap(pairs)
         return f"Renamed {len(files)} files, {pairs[0][1].stem} to {pairs[-1][1].stem}" if len(files) > 1 else f"Renamed it to {pairs[0][1].stem}"
 

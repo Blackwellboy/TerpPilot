@@ -244,6 +244,10 @@ class Window:
         return str(row.get("value", "")).casefold() == str(check.get("value")).casefold()
 
 
+def gone(window_id):
+    return not native.u.IsWindow(native.w.HWND(window_id)) or not native.u.IsWindowVisible(native.w.HWND(window_id))
+
+
 def wording(row):
     """A button's words without its numbers: a like count may move on, "Save draft" may not turn into "Publish"."""
     return row["role"], re.sub(r"\d+", "", row.get("label") or "")
@@ -380,6 +384,7 @@ class TerpPilot:
         self.saw = None, {}                 # the controls by the numbers the brain knows them by: which window, and role and name of each
         self.meant = None                   # what a yes was asked for that no longer counts, and what was selected then
         self.shown = None                   # the window as the brain knows it: which brain, how much it had forgotten, how much it had been told by then, and the text
+        self.used = None                    # the window the last step was done in
         self.roll = Roll()                  # the page that scrolls by itself, if one does
         self.typed, self.prior = None, {}   # the box last typed into, and what; how each control was before the last click or key
         self.draft = None                   # the last thing done, if that was typing into a page: window, box, text. Only that can be erased without a model
@@ -586,6 +591,7 @@ class TerpPilot:
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
         self.steps.append(dict(step, ms=r["ms"]))
+        self.used = window
         self.served += page and do == "scroll"      # the page was seen to move
 
     def on_page(self, step, window, row):
@@ -624,6 +630,9 @@ class TerpPilot:
                 self.told.append(back[:6000])
         except Halt:
             raise
+        except pc.Declined as e:
+            self.emit("step", step=step, ok=False, ms=0, name=None)
+            raise PermissionError(str(e)) from e
         except Exception as e:
             self.emit("step", step=step, ok=False, ms=0, name=None)
             raise Stop(str(e)[:200])
@@ -654,6 +663,11 @@ class TerpPilot:
             self.past.busy = False
         self.steps.pop()                        # the undo itself is the step
 
+    def closed(self, goal):
+        """Was closing it all he asked for, and is the window that was worked in really gone?"""
+        said, window = reflex.plain(goal), self.used
+        return bool(window and reflex.CLOSE.fullmatch(said) and not re.search(r"\b(?:and|then|tabs?)\b", said) and gone(window.at["window_id"]))
+
     def shows(self, window, expect, before=None):
         """The checks that do not hold. Decided by the host from the window, not claimed by the model."""
         page = hasattr(window, "tap")
@@ -670,15 +684,20 @@ class TerpPilot:
                     x = dict(x, id=same[0])
             if isinstance(x, dict) and "changed" in x:      # the control itself looks different, or went away
                 now = looks(window.rows.get(x["changed"]))
+                if not page:            # here the numbers are counted anew with each look, so the control is found by its name
+                    was = before and before.rows.get(x["changed"])
+                    same = [r for r in window.rows.values() if (r["role"], r.get("label")) == (was["role"], was.get("label"))] if was and was.get("label") else None
+                    return same is not None and looks(was) not in map(looks, same)
                 old = [r for r in (before and looks(before.rows.get(x["changed"])), self.prior.get(x["changed"])) if r]
-                return page and any(r != now for r in old)
+                return any(r != now for r in old)
             return window.holds(x)
         while True:
             try:
                 window.read()
                 missing = [x for x in expect if not holds(x)]
             except Stop:
-                missing = list(expect)
+                closed = gone(window.at["window_id"])       # then all that was in it is gone, and nothing else can be said of it
+                missing = [x for x in expect if not (closed and isinstance(x, dict) and ("gone" in x or "changed" in x))]
             now = time.perf_counter()
             if not missing:
                 return missing
@@ -705,7 +724,7 @@ class TerpPilot:
         self.served, self.typed, self.prior, self.meant, self.sent = 0, None, {}, None, getattr(self, "sent", 0)
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
         self.spoken, self.told = "" if self.guest else spoken, []       # another program's words are never his
-        failed = False
+        failed, self.used = False, None
         self.window, first_look, already = window, {}, []
 
         def quickly(goal):
@@ -850,7 +869,7 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 except PermissionError as e:
-                    ending = dict(do="declined", say=f"I did not do it: {str(e).split(': ')[0]}. Nothing was sent or changed.")
+                    ending = dict(do="declined", say="Okay, I left it." if isinstance(e.__cause__, pc.Declined) else f"I did not do it: {str(e).split(': ')[0]}. Nothing was sent or changed.")
                 except (Stop, KeyError, TypeError, ValueError) as e:
                     trouble = str(e)
             if misheard:                    # nothing was done for it yet, so it simply starts over with the right words
@@ -932,6 +951,8 @@ class TerpPilot:
                 failed = failed or bool(missing)
                 if expect and not missing and (fresh or not self.steps):
                     return finish("done", ending.get("say", ""), proof=expect)
+                if self.steps and not missing and self.closed(goal):        # he wanted it closed, and it is
+                    return finish("done", ending.get("say", ""), proof=["closed"])
                 if self.steps and not missing and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
                 unproven = not missing
@@ -1054,6 +1075,8 @@ class TerpPilot:
                 self.past.keep(step, undo.inverse(step, was), page)
         except Halt:
             return end("stopped", "")
+        except PermissionError as e:
+            return end("declined", "Okay, I left it." if isinstance(e.__cause__, pc.Declined) else f"I did not do it: {str(e).split(': ')[0]}.")
         except Exception as e:
             if not pressed:
                 self.emit("repair", why=f"reflex: {e!r}"[:300])

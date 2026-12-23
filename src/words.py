@@ -280,6 +280,12 @@ def only_answer(text):
     return set(clean(text)) <= FILLER | AGAINST | AFTER_YES
 
 
+def instead(text):
+    """Does this no go on with something else to do? "No, just open the folder" does; "no, don't open it" and "no, leave it" do not."""
+    rest = re.sub(r"(?i)^\W*(?:(?:no|nope|nah|wait|actually)\b\W*)+", "", text)
+    return not only_answer(text) and has_order(rest) and not re.match(r"(?i)(?:please |just )*(?:don'?t|do not|never|leave|cancel|forget|stop|skip)\b", rest)
+
+
 def settles(text):
     """How many seconds of quiet mean that he is done. After half a sentence, or a sentence that only tells something, more is likely to come."""
     if re.search(r"(?i)\b(?:and|or|but|so|because|then|to|the|a|an|of|with|for|like|um|uh)\W*$", text):

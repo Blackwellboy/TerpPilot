@@ -246,7 +246,7 @@ class Agents:
         if named and not added(text, said):
             return
         if not self.host.approve(f'Send to {title[:60]} in {APPS[app]}: "{text}"', title[:60]):
-            raise pc.Trouble("he did not say yes, so nothing was sent")
+            raise pc.Declined("he did not say yes, so nothing was sent")
 
     def deliver(self, conv, text, answer, wait=2.5):
         """Hand it over, then look in the app whether it is there."""

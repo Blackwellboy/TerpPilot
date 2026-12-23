@@ -16,10 +16,11 @@ import numpy as np
 import page as pages                                                     # before comtypes: it sets how that starts
 import comtypes
 import diagram
+import native
 from brain import Refused
 from pilot import Stop
 from native import k, u, w
-from pc import Trouble
+from pc import Declined, Trouble
 
 BUTTONS = dict(left=(0x201, 0x202, 1), right=(0x204, 0x205, 2), middle=(0x207, 0x208, 16))
 HOLD = dict(shift=(16, 4), ctrl=(17, 8), control=(17, 8), alt=(18, 0))
@@ -816,7 +817,7 @@ class Strokes:
 {"do":"drag","id":7,"slide":70}               put a slider at 70 percent of its range
 {"do":"drag","points":[[x,y],...]}            press, follow this line, release
 {"do":"drag","select":"exact words"}          mark this text on the page
-{"do":"drag","act":"double","at":5}           also right (opens the right-click menu) and hover (shows what appears under the pointer)
+{"do":"drag","act":"double","at":5}           also the way to open a folder or file shown in File Explorer. Never click it and press enter. Also right (opens the right-click menu) and hover (shows what appears under the pointer)
 {"do":"drag","act":"pan","way":"right"}       look further right, left, up or down on a canvas or map; "blank" goes to an empty part of the board. {"do":"drag","act":"zoom","way":"in"} in, out or fit. {"do":"drag","act":"undo"} or redo on a canvas
 {"do":"sketch","diagram":"how DNS works, for a beginner"}    a finished diagram inside Excalidraw: anything with a topic. A designer who knows the craft picks the form, writes the title and draws it. Say what it is about in his own words, with every fact, name and number he gave or that is on the screen and belongs in it. It cannot see the screen or this talk. Never say how it should look unless he did
 {"do":"sketch","change":"add a cache in front of the database"}    changes your last diagram: more, less, simpler, other words or colours
@@ -931,7 +932,7 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
             points = [a, b]
         if step.get("real"):
             if not MINE.search(self.host.said or "") and not self.host.approve("Move your own mouse for this"):
-                raise Trouble("I left your mouse alone")
+                raise Declined("I left your mouse alone")
             return Real().stroke(points, 400, step.get("button") or "left", self.going)
         if not page:
             if len(points) > 2 or step.get("hold"):
@@ -1043,6 +1044,8 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
         raise Trouble(f"what is marked is {got[:60]!r}")
 
     def poke(self, window, act, at):
+        if act == "double" and native.kind(window.at["window_id"]) == "CabinetWClass":
+            return self.host.system.enter(window, (self.find(window, at)[1] or {}).get("label") or "")
         self.background(window)
         (x, y), row = self.find(window, at)
         pen = self.pen(window)

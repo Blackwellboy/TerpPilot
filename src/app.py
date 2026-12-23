@@ -701,7 +701,10 @@ class Session:
         if words.is_goodbye(text):
             return self.goodbye(text)
         if self.pending:
-            return self.settled(text, began)    # an answer to the question, or nothing at all
+            p = self.pending
+            self.settled(text, began)           # an answer to the question, or nothing at all
+            if not p["done"].is_set() or p["yes"] or not words.instead(text):
+                return                          # "No, just open the folder" is a no and a new request
         earlier, until = self.piece
         if earlier and began - until < 2.5:
             text = earlier + " " + text         # he only took a breath

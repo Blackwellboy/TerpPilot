@@ -23,6 +23,10 @@ class Trouble(Exception):
     pass
 
 
+class Declined(Trouble):
+    """He was asked and said no. That ends the request: the brain does not get to try the same thing again."""
+
+
 class Player:
     """A warm helper that talks to Windows' own media controls, so it works for Spotify, YouTube and anything else that plays."""
 

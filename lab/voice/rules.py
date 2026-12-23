@@ -70,6 +70,94 @@ def unclear():
     s = fresh(); t, out = asked(s); says(s, "Delete the standing mat order?"); hear(s, "Hmm, which one is that?"); time.sleep(.1); open_ = not out; s.answer(False, "test"); t.join(2); return open_
 def no():
     s = fresh(); t, out = asked(s); says(s, "Delete the standing mat order?"); hear(s, "No, delete the lamp order instead."); hand(s, "No, delete the lamp order instead."); t.join(2); return out == [False] and s.jobs.qsize() == 1
+def no_and_then_something_else():       # the local voice: what follows the no used to be lost
+    def after(text):
+        s = fresh(); s.voice = Fake(say=s.told.append, know=lambda t: None, kind="local", hush=lambda: None); t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
+        now = time.perf_counter(); s.turn_here(text, now - 1, now); t.join(2); time.sleep(2.2); return out == [False] and [s.jobs.get()[1] for _ in range(s.jobs.qsize())]
+    return (after("No, just open the folder, it's on my desktop.") == ["No, just open the folder, it's on my desktop."]
+            and all(after(x) == [] for x in ("No.", "No, leave it.", "No, don't open it.", "No, never open that.")))
+def a_no_ends_the_request():            # an add-on asked, he said no: the brain used to try the same again, up to three times
+    import pc, json as j, pilot as L
+    asked_, thought = [], []
+    class Sys:
+        DO, told = {"sys"}, lambda s, step: ""
+        def quick(s, *a): return None
+        def serve(s, step, window): asked_.append(step); raise pc.Declined("the user said no, so it was not opened")
+    class Brain:
+        def ask(b, prompt, feed): thought.append(prompt); feed(j.dumps(dict(do="sys", act="file")) + "\n" + j.dumps(dict(do="done", say="Opened.")) + "\n"); return {}
+    one, add = L.TerpPilot(None, Brain(), lambda *a: False), Sys(); one.host = Fake(owner=lambda do: add if do == "sys" else None, quick=lambda *a: None)
+    r = one.run("open the harbor folder", None, 5, Fake(describe=lambda w: "", has=lambda n: False, running=lambda n: None, elsewhere=lambda *a: None))
+    return r["status"] == "declined" and len(asked_) == len(thought) == 1 and "left it" in r["say"]
+def opens_folders_and_asks_for_programs():
+    import os, tempfile, system
+    asked_, opened = [], []; host = Fake(approve=lambda what, item="": asked_.append(what) and False, hands=None)
+    s = system.System.__new__(system.System); s.host, s.windows, s.front = host, lambda: [], lambda h: None; real, system.until, start = system.until, lambda test, *a: True, getattr(os, "startfile", None)
+    os.startfile = opened.append
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("HARBOR", "old.app.py"): os.mkdir(os.path.join(d, name)); s.open(os.path.join(d, name))
+            free = not asked_ and len(opened) == 2
+            for name in ("tool.py", "tool.exe", "tool"):
+                Path(d, name).write_text(""); 
+                try: s.open(os.path.join(d, name))
+                except system.Declined: pass
+            return free and len(opened) == 2 and asked_ == ["Run tool.py", "Run tool.exe", "Run tool"]
+    finally: system.until, os.startfile = real, start
+def the_folder_with_that_very_name():
+    import system
+    f = system.Files.__new__(system.Files); now = time.time(); f.roots, f.places, f.dirty, f.lock, f.hurry, f.ready = ["C:\\x"], {}, set(), threading.RLock(), threading.Event(), {"C:\\x": threading.Event()}; f.ready["C:\\x"].set()
+    f.dirs = {"C:\\x": [("HARBOR", "folder", 0, now - 9e6, now - 9e6), ("harbor_old", "folder", 0, now - 5, now - 5)]}
+    return [p[0][5:] for p in f.find("harbor", "folder")[0]] == ["HARBOR", "harbor_old"]
+def a_folder_without_being_told_so():
+    """The planner left out the kind, so only files were looked through, and "there is no harbor folder"."""
+    import system
+    f = Fake(places={}, find=lambda words_, kind, where, when: ([("C:\\x\\HARBOR", 0, time.time())], 1, []) if kind == "folder" else ([], 0, []))
+    s, opened = system.System.__new__(system.System), []; s.files, s.open = f, opened.append
+    s.do_find(dict(words="harbor", open=True), None); return opened == ["C:\\x\\HARBOR"]
+def proof_in_ordinary_windows():
+    """In a window without a page, "changed" never held, and one that had closed proved nothing."""
+    import native, pilot as L
+    rows = lambda *names: {i: dict(role="ListItem", label=n) for i, n in enumerate(names)}
+    class Win(L.Window):
+        def __init__(w, before, now): L.Window.__init__(w, None, 0, 0); w.rows, w.now = before, now
+        def read(w):
+            if w.now is None: raise L.Stop("cannot read the window")
+            w.rows, w.text = w.now, " ".join(r["label"] for r in w.now.values()); return w
+    one, before = L.TerpPilot(None, None, None), Win(rows("A", "HEALTH", "Z"), None); one.prior = {}
+    left = lambda now, checks: one.shows(Win(before.rows, now), checks, before)
+    real, native.u = native.u, Fake(IsWindow=lambda h: False)
+    try: closed = left(None, [dict(gone="Desktop"), dict(shows="Saved")]) == [dict(shows="Saved")]
+    finally: native.u = real
+    return closed and left(rows("one", "two"), [dict(changed=1)]) == [] and left(rows("new", "A", "HEALTH", "Z"), [dict(changed=1)]) == [dict(changed=1)] and left(rows("A"), [dict(changed=9)]) == [dict(changed=9)]
+def closed_is_proof():
+    """The X was pressed and the window was gone, and it still said "The window shows no confirmation, though"."""
+    import json, native, pilot as L
+    def ends(goal, closes=True, expect=()):
+        up = [True]; asked = []
+        class Win(L.Window):
+            def __init__(w): L.Window.__init__(w, None, 1, 7); w.app, w.title = "x.exe", "Scratch Pad"
+            def read(w):
+                if not up[0]: raise L.Stop("cannot read the window")
+                w.rows, w.text, w.snapshot = {6: dict(role="Button", label="Close")}, "Scratch Pad", "s"; return w
+            def describe(w): return "A window."
+        class Brain:
+            long, name, slow = 10 ** 9, "b", False
+            def drop(b): return True
+            def ask(b, text, on_text=None, picture=None):
+                asked.append(text); on_text(('{"do":"click","id":6}\n' if len(asked) == 1 else "") + json.dumps(dict(do="done", expect=list(expect), say="The window is closed.")) + "\n"); return dict(final="", text="")
+        def press(*a, **k): up[0] = not closes; return dict(ok=True, ms=1, data={}, image=None, text="")
+        one = L.TerpPilot(Fake(call=press), Brain(), lambda *a: True); one.touch = lambda *a, **k: None; one.risk = lambda *a: None; one.reflex = lambda *a, **k: None; one.pointed = lambda g: ""
+        r = one.run(goal, Win(), 4, Fake(describe=lambda w: "", current=lambda: None), []); return r["status"], r["say"], len(asked)
+    real, native.u = native.u, Fake(IsWindow=lambda h: False, IsWindowVisible=lambda h: False)
+    try:
+        shut = ends("close this window"), ends("please close Scratch Pad", expect=[dict(gone="Milk")]), ends("save it and close the window"), ends("press the last button")
+        native.u = Fake(IsWindow=lambda h: True, IsWindowVisible=lambda h: True); still = ends("close this window", closes=False)
+    finally: native.u = real
+    return shut[0] == shut[1] == ("done", "The window is closed.", 1) and "done" not in (shut[2][0], shut[3][0], still[0])
+def that_file_is_not_the_file_menu():
+    import reflex
+    rows = [dict(id=1, role="MenuItem", label="File", at=(0, 0, 9, 9)), dict(id=2, role="MenuItem", label="View", at=(0, 0, 9, 9))]; hit = lambda t: (reflex.find(t, Fake(), lambda: rows) or Fake(name=None)).name
+    return hit("and open that file") is hit("open the folder") is None and hit("click file") == "File" and hit("open the file menu") == "File" and hit("open view") == "View"
 def stop():
     s = fresh(); t, out = asked(s); s.active = "job"; hear(s, "Stop!"); hand(s, "Stop!"); t.join(2); return out == [False] and s.terppilot.halted and s.epoch == 2 and s.jobs.empty()
 def stop_when_idle():
@@ -364,7 +452,7 @@ def half_a_second_version_replaces_nothing():       # "No wait. Make that 4." on
             and words.caught_up(clean("actually make it 6"), clean("actually make it"))[1] is False and words.caught_up(clean("what is 40 sounds 12"), clean("what is 47 times 12"))[1])
 
 bad = 0
-TESTS = (two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, frozen_then_stopped, terminal_needs_a_yes)
+TESTS = (closed_is_proof, a_folder_without_being_told_so, no_and_then_something_else, a_no_ends_the_request, opens_folders_and_asks_for_programs, the_folder_with_that_very_name, proof_in_ordinary_windows, that_file_is_not_the_file_menu, two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, frozen_then_stopped, terminal_needs_a_yes)
 for f in TESTS:
     ok = f(); bad += not ok; print("PASS" if ok else "FAIL", f.__name__)
 print(f"{len(TESTS) - bad}/{len(TESTS)}"); sys.exit(bool(bad))
