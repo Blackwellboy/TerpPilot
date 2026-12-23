@@ -22,7 +22,7 @@ HIDDEN = {"cua-driver.exe", "textinputhost.exe", "shellexperiencehost.exe", "sea
 
 
 def plain(name):
-    return re.sub(r"[^a-z0-9]+", " ", re.sub(r"\.exe$", "", name.casefold())).strip()
+    return re.sub(r"[^a-z0-9]+", " ", re.sub(r"\.exe$", "", name.casefold()).replace("+", " plus ")).strip()     # Notepad++ is not Notepad
 
 
 class Desktop:
@@ -234,11 +234,12 @@ class Desktop:
             return self.front_of(running[0])
         self.installed()
         near = [k for k in self.apps if k == want] or [k for k in self.apps if k.startswith(want + " ") or k.endswith(" " + want)] \
-            or difflib.get_close_matches(want, self.apps, 1, .8)
+            or [k for k in difflib.get_close_matches(want, self.apps, 3, .85) if k[0] == want[0]][:1]        # a slip of the ear, and not Steam for Teams
         if len(near) > 1:
             near.sort(key=len)
         if not near:
-            raise Stop(f"no installed app is called {name!r}")
+            like = difflib.get_close_matches(want, self.apps, 2, .6)
+            raise Stop(f"no installed app is called {name!r}" + (f"; the nearest names are {', '.join(self.apps[k]['name'] for k in like)}. Ask him before opening one of those" if like else ""))
         app, before = self.apps[near[0]], {x["window_id"] for x in self.windows()}
         native.launch(app["launch_path"])           # five times faster than the driver, which waits for the app to settle
         end = time.perf_counter() + 12
