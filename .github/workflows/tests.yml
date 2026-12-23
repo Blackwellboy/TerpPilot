@@ -27,6 +27,7 @@ jobs:
       - run: python lab/head_test.py
       - run: python lab/commands_test.py
       - run: python lab/kit_test.py
+      - run: python lab/click_test.py
       - run: python lab/voice/rules.py
       - run: python lab/voice/steer.py
       - run: python lab/safety_test.py

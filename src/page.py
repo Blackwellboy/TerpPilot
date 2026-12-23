@@ -18,6 +18,7 @@ sys.coinit_flags = 0        # one shared COM apartment, so any thread may use wh
 import comtypes                                                         # noqa: E402
 import comtypes.client                                                  # noqa: E402
 
+import checks                                                           # noqa: E402
 import native                                                           # noqa: E402
 import pc
 from pilot import Stop, Window, fit                                         # noqa: E402
@@ -324,7 +325,7 @@ class Page(Window):
         if self.url:
             lines.append(f"Address: {q(self.url, 200)}")
         lines.append("Visible part, top to bottom:")
-        body, words = [], []
+        body, words, twins = [], [], checks.which(self)
         for r in self.body + [dict(role="end")]:
             if r["role"] == "Text":
                 words.append(r["label"])
@@ -337,6 +338,8 @@ class Page(Window):
             line = f"[{r['id']}] {r['role'].lower()} {q(r['label'] or '')}"
             if not r["label"] and r["hint"]:
                 line += f" (called {q(r['hint'], 40)})"
+            if r["id"] in twins:
+                line += f" ({twins[r['id']]})"
             if r["value"] and r["role"] not in ("Hyperlink", "Image", "ListItem"):
                 line += f" = {q(str(r['value']), 300)}"
             if r["selected"] is not None:
