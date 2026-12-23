@@ -692,7 +692,7 @@ class TerpPilot:
     def press(self, step, window, what):
         """Remember how things are right before a press, to tell afterwards whether anything came of it."""
         self.last = None
-        if step["do"] in checks.PRESSES and not self.past.busy and (what or step["do"] != "key"):       # an arrow key or a tab shows nothing often enough
+        if step["do"] in checks.PRESSES and not self.past.busy and (what or step["do"] != "key" or checks.saves(step)):       # an arrow key or a tab shows nothing often enough
             if step["do"] in ("menu", "key") and not hasattr(window, "tap") and not what:
                 window.read()
             self.last = checks.Press(step, window, what, window.rows.get(step.get("id")))
@@ -705,6 +705,13 @@ class TerpPilot:
             return ""
         p.told = True
         return p.told_as()
+
+    def unsaved(self):
+        """The last thing that was to save, if nothing shows that it did."""
+        for p in reversed(self.presses):
+            if p.saves or checks.SAVE.search(p.name):
+                worked = p.seen(self.check) if p is self.last else p.worked
+                return p if p.saves and not worked else None
 
     def window_is(self, window):
         return self.known[0] is not None and self.known[0] == window.at["window_id"]
@@ -980,7 +987,10 @@ class TerpPilot:
         if self.last:
             self.last.at = time.perf_counter()
         if not r["ok"] and self.last and (page or (r.get("data") or {}).get("effect") == "refused"):       # it did not get as far as pressing
-            self.presses.remove(self.last)
+            if self.last.saves:                 # it is told that the keys were refused, and must not say "saved" afterwards
+                self.last.worked, self.last.told = False, True
+            else:
+                self.presses.remove(self.last)
             self.last = None
         if not r["ok"]:
             raise Stop(r["text"][:240])
@@ -1549,6 +1559,15 @@ class TerpPilot:
             if kind == "done" and not trouble and not halves and len(self.steps) == 1 and words.goes_on(goal):      # "type it and save it", and only the typing was done
                 halves = True
                 trouble = f"only one step was done so far, and the goal has more than one part: {json.dumps(goal, ensure_ascii=False)}. Do the rest now. If that step was all of it, end the same way again"
+            if kind == "done" and not trouble:
+                try:
+                    lost = self.unsaved()
+                except Halt:
+                    return finish("stopped", "")
+                if lost and lost.told:
+                    return finish("unproven", f"I pressed {lost.name}, but nothing shows that it was saved. Please check it, or save it yourself.")
+                if lost:
+                    lost.told, trouble = True, lost.told_as()
             if kind == "done" and not trouble:
                 kind = "checked"
                 expect = [x for x in ending.get("expect") or [] if x]

@@ -68,7 +68,7 @@ def go(goal, window, *answers, given=None, press=lambda window, row: None, yes=T
             t = window.things[int(i)]
             if value is not None: t["value"] = value
             else: pressed.append(t["label"] + ("@" + str(t["n"]) if "n" in t else "")); out = press(window, t); return out or dict(ok=True, ms=1, data={}, image=None, text="")
-        elif tool in ("press_key", "hotkey"): pressed.append(k.get("key") or "+".join(k["keys"])); press(window, dict(label=pressed[-1], role="key"))
+        elif tool in ("press_key", "hotkey"): pressed.append(k.get("key") or "+".join(k["keys"])); out = press(window, dict(label=pressed[-1], role="key")); return out or dict(ok=True, ms=1, data={}, image=None, text="")
         return dict(ok=True, ms=1, data={}, image=None, text="")
     one = pilot.TerpPilot(Fake(call=call), given or Brain(), lambda what, chosen: asked.append(what) or yes)
     one.touch = lambda *a, **k: None; one.reflex = lambda *a, **k: None; one.pointed = lambda g: ""
@@ -305,6 +305,14 @@ def what_came_of_it():
         w = desk(); w.read(); return go("", w, given=(b := outside.Given(list(steps), {i: pilot.wording(r) for i, r in w.rows.items()}, None), setattr(b, "window", lambda: w))[0])
     r = agent(click(2), dict(do="set", id=0, value="hi")); check("another program is told that its press did nothing, and where its steps ended", r.status == "fail" and "nothing changed" in r.say and len(r.r["steps"]) == 1, r.r)
     r = agent(dict(do="set", id=0, value="hi"), click(2)); check("if that was its last step, the view tells", r.status == "answer" and len(r.r["steps"]) == 2, r.r)
+    keys, note = dict(do="key", keys="ctrl+s"), lambda *more: Win([thing("Edit", "Note", 0, 0, value="milk"), *more]); say = dict(do="done", expect=[dict(id=0, value="milk")], say="Saved.")
+    for name, step in (("Ctrl+S", keys), ("the Save menu", dict(do="menu", path=["File", "Save"]))):
+        r = go("save it", note(), [step, say], [say]); check(f"{name} did not get there: it does not say that it is saved", r.status == "unproven" and "nothing shows that it was saved" in r.say and "Saved." not in r.say and "Save button or menu" in r.told[1], (r.r, r.told[1:]))
+    r = go("save it", note(), [keys, say], [say], press=lambda w, t: dict(ok=False, ms=1, data=dict(effect="refused"), image=None, text="the window is not in front")); check("keys that the window refused are no save either", r.status == "unproven" and "not in front" in r.told[1], (r.r, r.told[1:]))
+    kept = lambda w, t: w.texts.append("Saved at 9:41")
+    r = go("save it", note(), [keys, done("Saved at")], press=kept); check("Ctrl+S that shows is a save", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
+    r = go("save it", note(thing("Button", "Save", 0, 40)), [keys, say], [click(1), done("Saved at")], press=lambda w, t: kept(w, t) if t["label"] == "Save" else None); check("it takes the Save button instead", r.pressed[-1] == "Save" and r.status == "done", (r.r, r.pressed))
+    r = go("copy it", note(), [dict(do="key", keys="ctrl+c"), dict(do="done", expect=[dict(id=0, value="milk")], say="ok")], [dict(do="fail", say="x")]); check("other keys are as quiet as before", not any("saved" in x for x in r.told[1:]), r.told[1:])
     class Stops(Win):
         def read(w):
             if w.reads > 3 and w.one: w.one[0].halted = True

@@ -325,6 +325,16 @@ def uncovered(row, window):
 # ---- did anything come of it -----------------------------------------------
 ONCE = re.compile(r"\b(add|order|book|reserve|create|new|insert|duplicate|upload|call|start|vote|like|follow|join|donate|bid|toggle|mute|turn (?:on|off))\b", re.I)     # not asked about, and still wrong to do twice
 AGAIN = re.compile(r"\b(again|anyway|retry|resend|once more|another time)\b", re.I)     # his own words for doing it a second time
+SAVE = re.compile(r"(?i)^\W*save\b(?! as\b)")
+
+
+def saves(step):
+    """Is this the command that saves? Its keys may never arrive at a window that is not in front."""
+    if step["do"] == "key":
+        return re.sub(r"\s", "", str(step.get("keys"))).casefold() in ("ctrl+s", "control+s")
+    return step["do"] == "menu" and bool(SAVE.search(str((step.get("path") or [""])[-1])))
+
+
 PRESSES = {"click", "key", "menu", "point"}
 SOON, LATE = 1.2, 3.0           # how long a press may take to show. The longer one is for what must not be done twice
 
@@ -341,7 +351,8 @@ class Press:
         self.asked = bool(what)                 # he had to say yes to it
         self.alike = self.same(window) if self.key[3] else []
         self.once = self.asked or role in ("CheckBox", "Button", "SplitButton") and on is not None or do != "key" and bool(ONCE.search(self.name))
-        self.quiet = not self.once and (do == "key" or role in ("Edit", "Text", "ComboBox") or bool(on) or getattr(window, "blind", False))        # nothing has to show: a cursor, an arrow key, a row that was selected already
+        self.saves = saves(step)
+        self.quiet = not self.once and not self.saves and (do == "key" or role in ("Edit", "Text", "ComboBox") or bool(on) or getattr(window, "blind", False))        # nothing has to show: a cursor, an arrow key, a row that was selected already
         self.before, self.at = self.look(), time.perf_counter()
 
     def same(self, window):
@@ -386,6 +397,8 @@ class Press:
         return self.worked
 
     def told_as(self):
+        if self.saves:
+            return f'You pressed "{self.name}" and nothing changed that can be seen, so it is not known to be saved. If there is a Save button or menu, use that. If there is none, say plainly that you could not save it'
         return (f'You pressed "{self.name}" and nothing changed that can be seen. ' +
                 ("It may have worked all the same, so do not press it again. Look for a sign of it, and if there is none, say that you cannot tell" if self.once else
                  "It may have missed. If this one never shows anything, go on. Else try it once more or another way"))
