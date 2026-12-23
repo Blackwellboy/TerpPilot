@@ -195,6 +195,13 @@ class Form:
         return "".join(f". Before, {k[:80]!r} said {v[:120]!r}" for k, v in self.had.items() if k)[:500]
 
 
+def saves(step):
+    """Is this the command that saves? A window can ignore its keys, and then everything looks as it should and nothing is on the disk."""
+    if step["do"] == "key":
+        return re.sub(r"\s", "", str(step.get("keys"))).casefold() in ("ctrl+s", "control+s")
+    return step["do"] == "menu" and bool(re.match(r"(?i)\W*save\b(?! as\b)", str((step.get("path") or [""])[-1])))
+
+
 class Press:
     """The last thing that was pressed, and the window right before it."""
 
@@ -212,6 +219,7 @@ class Press:
         self.ticks = {} if page or step["do"] != "menu" or step.get("id") is not None else knobs.ticks(self.window, step["path"])
         # A shortcut or a menu command often does its work without a trace, a button hardly ever.
         self.alone = step["do"] == "click" or step["do"] == "key" and bool(re.fullmatch(r"(?i)enter|return|space", step["keys"]))
+        self.saves = saves(step)
         self.picks = step["do"] == "click" and window.rows[step["id"]]["role"] in OPENS
         self.known, self.right = {r["id"] for r in getattr(window, "body", ())}, False       # right: can what it did be seen, though not in the words of the check
         self.only = not any(s["do"] in ACTS for s in steps)      # is it all that was done for him so far

@@ -1259,6 +1259,8 @@ class TerpPilot:
                 raise Stop(str(e))
             self.check()
         done = undo.about(self, step, window, row, bool(what))
+        if proof.saves(step) and not page and not painted and not getattr(window, "term", None):
+            window.read()                       # with what was just written into it, else that counts as something that came of the saving
         press = proof.Press(step, name or step.get("keys") or step.get("target") or " > ".join(step.get("path", ())), window, self.steps) if \
             do in ("key", "menu", "point") or do == "click" and row["role"] not in (("Edit",) if painted else ("Edit", "Text", "ComboBox")) else None
         if do in ("click", "set") or painted:
@@ -1684,7 +1686,7 @@ class TerpPilot:
                 missing, press.right = [x for x in missing if x not in right], bool(right)
                 if right and not missing:
                     return missing
-            if not missing and not (press and press.old and (press.idle or busy)):
+            if not missing and not (press and (press.old or press.saves) and (press.idle or busy)):
                 return missing
             self.check()
             if busy:
@@ -1882,7 +1884,7 @@ class TerpPilot:
         tried = None                            # how many steps had run when a check failed last
         mended, broke, came = 0, None, self.came        # how often the brain was replaced during this goal, why this time, and what its steps brought back so far
         tries, lack = [], ""                    # the checks that failed so far, each with how many steps had run by then and what he was to be told; what the last one missed
-        unproven, kept = False, True            # kept: is what the brain was told last still in its conversation
+        unproven, unsaved, kept = False, False, True            # kept: is what the brain was told last still in its conversation
         acted = False                           # has the brain done anything for it yet
 
         def said_all(real):
@@ -2198,9 +2200,15 @@ class TerpPilot:
                 press, no = (self.pressed, self.no) if expect and self.window else (None, "")
                 idle = bool(press and press.idle and not no and (press.old or missing and press.alone))
                 right = bool(press and press.right)
-                if expect and not missing and (fresh or right or len(self.steps) == len(self.ahead)) and not no and (right or not idle):
+                if press and press.saves and press.idle and not missing and not no and not right:       # the text that is to be saved stands there either way
+                    if unsaved:
+                        return finish("unproven", f"I {press.did} {press.name}, but nothing shows that it was saved. Please check it, or save it yourself.")
+                    unsaved = True
+                    trouble = f"nothing in the window changed after {press.name!r} was pressed, so it is not known to be saved. If there is a Save button or menu, use that. If there is none, say plainly that you could not save it"
+                    kind = "unsaved"
+                if kind == "checked" and expect and not missing and (fresh or right or len(self.steps) == len(self.ahead)) and not no and (right or not idle):
                     return finish("done", ending.get("say", ""), proof=expect)
-                if self.steps and not missing and unproven and not no:      # asked once already; do not pretend
+                if kind == "checked" and self.steps and not missing and unproven and not no:      # asked once already; do not pretend
                     return finish("unproven", self.honest() or plain.unshown(ending.get("say", "")))
                 if missing and tried == len(self.steps) and not no:         # nothing was done since, so a third way to say it proves no more
                     return last_look(expect)
@@ -2211,7 +2219,7 @@ class TerpPilot:
                 after = f"after {press.name!r} was pressed this came up: {json.dumps(no, ensure_ascii=False)}{self.form.before_that()}" if no else f"nothing in the window changed after {press.name!r} was pressed" if idle else closed or (
                     f"the entry {self.picked[-1]['one']} is gone from the list" if missing and self.window and self.picked and alike.took(self.picked[-1], self.window) else "") or (
                     f"in the menu {press.name!r} {'has a tick now' if tick[0] else 'has lost its tick'}" if tick else "")
-                trouble = ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (", and " + after if after else "") if missing else
+                trouble = trouble or ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (", and " + after if after else "") if missing else
                            after + ". If that means it did not work, put it right, or ask or fail and say what it says. If it did work, end the same way again" if no else
                            after + ", and your checks held before that already. It may still be at work, or have worked unseen: do not say that it failed. Look for the result somewhere else, try another way, or say that you cannot tell" if idle else
                            closed + ". If that is all there is to see of it, end the same way again" if closed else
