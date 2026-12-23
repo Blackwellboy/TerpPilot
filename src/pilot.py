@@ -105,7 +105,7 @@ FINAL = (r"place (?:(?:your|my|the|this|an?) )?(?:order|bid|bet)|(?:complete|fin
          r"(?:start|begin) (?:(?:your|my|the|a) )?(?:free )?(?:trial|subscription|membership)|(?:cancel|end) (?:(?:your|my|the|this) )?(?:subscription|membership|plan|order|booking|reservation)|close (?:(?:your|my|the|this) )?account")
 THIS = re.compile(r"\b(this|that|these|those|here|there|it|marked|selected|highlighted|mouse|cursor|pointing|hovering)\b", re.I)
 MENUISH = {"MenuItem", "MenuBar", "Menu"}
-RISKY_KEYS = re.compile(r"(^|\+)(delete|del|enter|return|f4|backspace)$", re.I)
+RISKY_KEYS = re.compile(r"(^|\+)(delete|del|(?:num(?:pad)?_?)?enter|return|f4|backspace)$", re.I)
 # Whatever is typed into a terminal can run as a command, so each piece of typing there needs a yes, not only Enter.
 # Told by the kind of window, not by its program: a normal window opened by a PowerShell script is not a terminal.
 SHELL_WINDOW = re.compile(r"^(ConsoleWindowClass|PseudoConsoleWindow|CASCADIA_HOSTING_WINDOW_CLASS|mintty|PuTTY|RegEdit_RegEdit|org\.wezfurlong\.wezterm)$", re.I)
@@ -433,12 +433,15 @@ class TerpPilot:
         if step["do"] == "menu":
             return " > ".join(step["path"]) if RISK.search(" ".join(step["path"])) else None
         if step["do"] == "key":
-            keys = step["keys"]
-            if not RISKY_KEYS.search(keys):
+            keys = re.sub(r"\s", "", step["keys"])          # "ctrl + enter" is pressed just like "ctrl+enter"
+            space = page and re.fullmatch(r"(?i)space(?:bar)?", keys)       # on a button that is a press; in a text or a video it is not
+            if not RISKY_KEYS.search(keys) and not space:
                 return None
             box, text = self.typed or ("", "")
-            if page and re.fullmatch(r"(?i)enter|return|space", keys):      # what counts is where the cursor really is
+            if page and (space or re.fullmatch(r"(?i)enter|return", keys)):      # what counts is where the cursor really is
                 r = window.read().cursor()
+                if space and (r is None or r["role"] in ("Edit", "ComboBox") or r["id"] not in window.rows):
+                    return None
                 if r is None or r["role"] not in ("Edit", "ComboBox"):
                     return self.risk(dict(do="click", id=r["id"]), window) if r and r["id"] in window.rows and r["label"] else f"Press {keys}"
                 box, text = r["label"], window.value_of(r) or text
