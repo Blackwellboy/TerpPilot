@@ -195,7 +195,7 @@ def doubt(step, window, goal, more="", turned=False):
     counted = [j for j in placed(window, goal) if j in ids]
     if counted:
         return None if counted == [i] else ("other", counted[0])
-    if PLACED.search(goal):
+    if PLACED.search(goal) or ELSEWHERE.search(goal):
         return None
     names = which(window)
     about = {j: tokens(names[j].removeprefix("beside ")) if names[j].startswith("beside") else set() for j in ids}
@@ -250,6 +250,8 @@ def follows(step, window, before):
     return bool(before) and hasattr(window, "tap") and before[-1]["at"] == window.at["window_id"] and step.get("id") not in before[-1]["ids"] and bool(before[-1]["ids"] & set(window.rows))
 
 
+ELSEWHERE = re.compile(r"\b(?:erste[nrsm]?|zweite[nrsm]?|dritte[nrsm]?|vierte[nrsm]?|f(?:ü|ue)nfte[nrsm]?|letzte[nrsm]?|obere[nrsm]?|untere[nrsm]?|n(?:ä|ae)chste[nrsm]?|premi(?:er|ère)|deuxième|troisième|derni(?:er|ère)|"
+                       r"primer[oa]?|segund[oa]|tercer[oa]?|últim[oa]|prim[oa]|second[oa]|terz[oa]|ultim[oa]|primeir[oa]|terceir[oa]|eerste|tweede|derde|laatste)\b", re.I)      # by its place too, but not counted here
 NUMBER = re.compile(r"\w+")          # the 2 in "order 2" is a name, not how many
 
 

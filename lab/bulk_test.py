@@ -202,7 +202,7 @@ def tongues(T):
     show("Zapfeln", 5); T.run("do that for all of these", dict(do="each", id=T.id("Zapfeln"))); check("five of them do not", len(T.log) == 5 and not T.asked, (T.log, T.asked))
     show("Gefällt mir"); T.run("like all of these", dict(do="each", id=T.id("Gefällt mir"))); check("twelve likes do not ask", len(T.log) == 12 and not T.asked, (T.log, T.asked))
     for said, x, presses, asks in (("have a look at this page", "Block", 0, 1), ("have a look at this page", "Gruppe verlassen", 0, 1), ("block the first one", "Block", 1, 0), ("blockier den ersten", "Block", 1, 0), ("don't block anybody", "Block", 0, 1), ("press the second button", "Unsubscribe", 0, 1)):
-        show(x, 3); T.run(said, dict(do="click", id=T.id(x))); check(f"{said!r} and a press on {x}: {asks} question", len(T.log) == presses and len(T.asked) == asks, (T.log, T.asked, T.r))
+        show(x, 3); T.run(said, dict(do="click", id=T.id(x, "second" in said))); check(f"{said!r} and a press on {x}: {asks} question", len(T.log) == presses and len(T.asked) == asks, (T.log, T.asked, T.r))
 
 
 def native(T):

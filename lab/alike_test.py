@@ -145,6 +145,7 @@ def by_place():
     """ "The last one": a model miscounts in a long list, and once one is gone, another one is the last."""
     def files(names): return [x for k, name in enumerate(names) for x in (thing("ListItem", name, 0, 30 * k), thing("Button", "Delete", 400, 30 * k, n=name))]
     def drop(w, t): k = w.things.index(t); del w.things[k - 1:k + 1]
+    r = go("lösch die letzte", Win(files(["One", "Two", "Three"])), [click(5), gone("Three")], press=drop); check("a place said in another language is no reason to ask", r.pressed == ["Delete@Three"] and r.status == "done", (r.r, r.pressed))
     names = [f"Invoice {n}" for n in range(1, 19)] + ["Scan 7", "Scan 17"]
     r = go("delete the last one", Win(files(names)), [click(37), gone("Scan 7")], [click(39), gone("Scan 17")], press=drop)
     check("the last one of twenty is counted by the program", r.pressed == ["Delete@Scan 17"] and r.status == "done" and "number 39" in r.told[0], (r.r, r.pressed, r.told[0][:200]))
