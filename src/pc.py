@@ -249,7 +249,9 @@ class Timers:
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.list, ensure_ascii=False), "utf-8")
+        new = self.path.with_suffix(".new")         # whole or not at all
+        new.write_text(json.dumps(self.list, ensure_ascii=False), "utf-8")
+        new.replace(self.path)
 
     def add(self, seconds, what):
         seconds = float(seconds)
@@ -261,7 +263,10 @@ class Timers:
 
     def cancel(self, what):
         with self.lock:
-            hit = [t for t in self.list if str(what).casefold() in t["what"].casefold()] or (self.list if len(self.list) == 1 else [])
+            want = str(what).casefold().strip()
+            hit = [t for t in self.list if want == t["what"].casefold()][-1:] or [t for t in self.list if want in t["what"].casefold()]
+            if not hit and set(re.findall(r"[a-z]+", want)) <= {"the", "my", "that", "this", "it", "one", "last", "timer", "reminder", "alarm"}:
+                hit = self.list                 # "cancel the timer" fits the only one there is, "cancel the pasta timer" does not
             if len(hit) != 1:
                 raise Trouble("I could not tell which timer you mean" if self.list else "no timer is running")
             self.list.remove(hit[0])
@@ -277,6 +282,12 @@ class Timers:
                 due = [t for t in self.list if t["at"] <= time.time()]
                 if due:
                     self.list = [t for t in self.list if t not in due]
-                    self.save()
+                    try:
+                        self.save()
+                    except OSError:             # another program has the file open for a moment. Ringing matters more, and this thread has to live
+                        pass
             for t in due:
-                self.ring(t["what"], time.time() - t["at"])
+                try:
+                    self.ring(t["what"], time.time() - t["at"])
+                except Exception:               # one that cannot be said must not silence the others
+                    pass

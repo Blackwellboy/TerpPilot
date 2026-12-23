@@ -33,7 +33,7 @@ def inverse(step, was=None):
     if do == "forget":
         return dict(do="remember", note=step.get("note"))
     if do == "timer":
-        return dict(do="timer", cancel=step.get("for") or "") if step.get("minutes") is not None else None
+        return dict(do="timer", cancel=step.get("for") or "Timer") if step.get("minutes") is not None else None
     if do == "habit":
         return (dict(do="habit", act="delete", name=step.get("name")) if act in ("routine", "keep") else dict(do="habit", act="unschedule", what=step.get("request")) if act == "schedule" else
                 dict(do="habit", act="unwatch", what=step.get("what")) if act == "watch" else None)
