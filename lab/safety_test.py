@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT)
 import app              # first: it loads the others in the right order
-import desktop, native, pc, pilot, system, undo
+import desktop, native, pc, pilot, system, undo, workers
 
 TESTS = []
 test = TESTS.append
@@ -212,6 +212,36 @@ def what_he_named_is_listed_however_far_down_it_is():
     page = pilot.fit(lines, 30000, "the harbor link", "lines")
     return (row not in plain and "more controls are not listed" in plain and row in long and '"id": 0,' in long and "words he said" in long and len(long) < 49500
             and row in short and "not listed" not in short and page[-1] == lines[-1] and sum(map(len, page)) < 30200)
+
+
+def an_agent(folder):
+    """A background agent with no model behind it, whose folder is `folder`/own and who may work in `folder`."""
+    a = workers.Worker.__new__(workers.Worker)
+    a.own, a.named, a.name, a.kept, a.changed, a.yes, a.claude = folder / "own", folder, "Ada", {}, [], set(), None
+    a.own.mkdir()
+    a.mine, a.ask_him = lambda p: True, lambda *x: True
+    return a
+
+
+@test
+def an_agent_never_moves_two_files_to_one_name():
+    """Two pictures called 1.jpg from two folders, moved to one folder: the second took the place of the first, and it said "Moved 2, checked"."""
+    real, inside = workers.real, workers.inside
+    workers.real, workers.inside = Path, lambda p, f: Path(f) in (Path(p), *Path(p).parents)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            a = an_agent(d)
+            for x in ("may", "june", "all"):
+                (d / x).mkdir()
+                x == "all" or (d / x / "1.jpg").write_text(x)
+            try:
+                a.do_move([{"from": str(d / x / "1.jpg"), "to": str(d / "all")} for x in ("may", "june")])
+            except pc.Trouble:
+                pass
+            return [(d / x / "1.jpg").read_text() for x in ("may", "june")] == ["may", "june"]
+    finally:
+        workers.real, workers.inside = real, inside
 
 
 if __name__ == "__main__":

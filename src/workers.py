@@ -715,6 +715,8 @@ class Worker:
                 raise pc.Trouble("His files stay out of your folder. To work with one, name it in `use`. Nothing was moved.")
             if not a.exists() or b.exists() or a == self.named:
                 raise pc.Trouble(f"{f'{b} is already there' if b.exists() else f'{a} cannot be moved, or is not there'}. Nothing was moved.")
+            if os.path.normcase(b) in {os.path.normcase(x) for _, x in plan}:       # the second would take the place of the first
+                raise pc.Trouble(f"Two of them would both be {b}. Nothing was moved.")
             plan.append((a, b))
             out += [str(p.parent) for p in (a, b) if not self.mine(p)]
         if out and not self.ask_him(f"Let {self.name} move {len(plan)} file{'s' * (len(plan) != 1)} outside its own folder", ", ".join(sorted(set(out)))[:180]):
