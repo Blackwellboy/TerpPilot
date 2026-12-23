@@ -80,8 +80,31 @@ def adding():
     w = Note("a\r\nb"); t = Talk(w); t.ask("add c", [put("c\nd", add=True), done("c")]); check("with the line ends that it has", w.now == "a\r\nb\r\nc\r\nd", w.now)
 
 
+def long_text():
+    many = "\n".join(f"line {n} is about the garden" for n in range(120)); w = Note(many); t = Talk(w); t.ask("swap two lines", fail)
+    check("a page of text is shown whole", knows(*t.seen[0]), last(t.seen[0][0])[-200:])
+    book = "\n".join(f"line {n} is about the garden and the sea" for n in range(1500)); half = book[:9000].upper()
+    for role in ("Edit", "Document"):
+        w = Note(book); w.role = role; t = Talk(w); r = t.ask("make it capitals", [put(half), done("LINE 1 ")], fail)
+        check(f"a text too long to show says so ({role})", "characters" in str(line.findall(last(t.seen[0][0]))) and str(len(book)) in last(t.seen[0][0]), last(t.seen[0][0])[-200:])
+        check(f"and half of it is never written over all of it ({role})", w.now == book and r.status == "fail" and "characters" in last(t.seen[1][0]), (len(w.now), r.status))
+    w = Note(book); t = Talk(w); t.ask("add the end", [put("the end", add=True), done("the end")]); check("adding to it works", w.now == book + "\nthe end", w.now[-60:])
+    w = Note(book); t = Talk(w); t.ask("clear all of it", [put(""), dict(do="done", expect=[dict(id=3, value="")], say="ok")]); check("clearing it works", w.now == "", len(w.now))
+    t.one.take_back(); check("and undo brings all of it back", w.now == book, len(w.now))
+    w = Note(book); t = Talk(w); t.ask("replace all of it with see you tomorrow", [put("See you tomorrow."), done("See you")]); check("so does putting his own words there instead", w.now == "See you tomorrow.", len(w.now))
+    row = dict(id=5, role="Edit", label="Text", value=book, plain=False, enabled=True, is_password=False, focused=False, selected=None, hint="", web=True, el=None, at=(0, 0, 9, 9))
+    web = page.Page.__new__(page.Page); pilot.Window.__init__(web, None, 1, 8)
+    web.body, web.rows, web.options, web.tabs, web.url, web.title, web.labels, web.text = [row], {5: row}, {}, [], "https://a.example/", "A", [], book; web.read = lambda: web; wrote = []
+    web.set, web.add, web.value_of = lambda r, v: wrote.append(v), lambda r, v: wrote.append("+" + v), lambda r: book
+    t.one.spoken, t.one.last, t.one.presses = "make it capitals", None, []; out = []
+    for step in (put(half, 5), put("the end", 5, add=True)):
+        try: t.one.act(step, web)
+        except pilot.Stop as e: out.append(str(e))
+    check("the same on a page", str(len(book)) in web.describe() and wrote == ["+the end"] and len(out) == 1 and "characters" in out[0], (out, [x[:40] for x in wrote], web.describe()[-90:]))
+
+
 if __name__ == "__main__":
-    for f in (adding,):
+    for f in (adding, long_text,):
         try: f()
         except Exception as e: check(f.__name__, False, repr(e))
     print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

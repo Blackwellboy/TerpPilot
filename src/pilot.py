@@ -189,6 +189,13 @@ class Unsure(Exception):
 
 
 WRITTEN = {"Edit", "Document"}           # what he writes in
+SHOWN = 12000                           # characters of his texts that the brain is shown, in all fields together
+
+
+def room(rows):
+    """How much of each field's text is shown."""
+    long = sum(r["role"] in WRITTEN and not r.get("is_password") and len(str(r.get("value") or "")) > 300 for r in rows.values())
+    return max(300, SHOWN // max(1, long))
 
 
 def after(row, text):
@@ -243,7 +250,7 @@ class Window:
         self.labels, self.text = [], "\n".join(t for t, *_ in lines)
 
     def describe(self):
-        lines, twins = [], {} if self.blind else checks.which(self)
+        lines, twins, most = [], {} if self.blind else checks.which(self), room(self.rows)
         for i, e in self.rows.items():
             if e.get("is_password"):
                 continue
@@ -252,7 +259,9 @@ class Window:
                 row["which"] = twins[i]
             for k in ("value", "selected"):
                 if e.get(k) not in (None, ""):
-                    row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+                    row[k] = e[k][:most if e["role"] in WRITTEN else 300] if isinstance(e[k], str) else e[k]
+            if e["role"] in WRITTEN and len(str(e.get("value") or "")) > most:
+                row["cut"] = f"only the first {most} of {len(str(e['value']))} characters are shown"
             if e.get("enabled") is False:
                 row["enabled"] = False
             if i in self.options:
@@ -637,6 +646,13 @@ class TerpPilot:
         except LookupError as e:
             raise Stop(e.args[0])
 
+    def whole(self, step, row, window):
+        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
+        had, new, most = str(row.get("value") or ""), str(step.get("value")), room(window.rows)
+        if row["role"] in WRITTEN and not step.get("add") and new.strip() and len(had) > most and not self.past.busy and not checks.tokens(new) <= checks.tokens(self.spoken):
+            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
+                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
+
     def act(self, step, window):
         do = step["do"]
         self.check()
@@ -665,6 +681,8 @@ class TerpPilot:
             row = window.rows[step["id"]]
             if row.get("enabled") is False:
                 raise Stop(f"{row.get('label')!r} is disabled")
+        if do == "set":
+            self.whole(step, row, window)
         shown = (lambda: window.read().signature(step)) if page else (lambda: window.read().describe())
         what = checks.exactly(self.risk(step, window), step, window)
         self.not_twice(step, window, what)
