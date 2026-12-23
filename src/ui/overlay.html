@@ -121,9 +121,9 @@ const DRAW = {
   ink(p, g, bare) {
     const lines = p.p.map(trace), total = lines.reduce((a, l) => a + l.long, 0), all = make("g", p.a ? { opacity: p.a } : {}, g), els = [];
     if (bare) for (const [wide, a] of [[9, .05], [5, .08]]) els.push(make("path", { fill: "none", stroke: `rgba(8,10,4,${a})`, "stroke-width": wide * S, "stroke-linejoin": "round" }, all));
-    els.push(make("path", bare ? { stroke: EDGE[p.c] || EDGE.lime, "stroke-width": 2 * S, "stroke-linejoin": "round", "paint-order": "stroke" } : {}, all));
-    els[els.length - 1].dataset.tone = p.c;
-    els[els.length - 1].style.fill = TONES[p.c] || TONES.lime;
+    els.push(make("path", bare ? { stroke: p.rim || EDGE[p.c] || EDGE.lime, "stroke-width": 2 * S, "stroke-linejoin": "round", "paint-order": "stroke" } : {}, all));
+    if (!p.col) els[els.length - 1].dataset.tone = p.c;                // the outline of a picture stays dark
+    els[els.length - 1].style.fill = p.col || TONES[p.c] || TONES.lime;
     const on = 3.4 * p.w + 3 * S, off = 2.6 * p.w + 2 * S;
     return t => {
       let left = total * pen(t), d = "";
@@ -140,8 +140,8 @@ const DRAW = {
   fill(p, g, bare) {
     const pts = p.p.map(f => { const o = []; for (let i = 0; i < f.length; i += 2) o.push([f[i], f[i + 1]]); return o; });
     const e = make("path", { "fill-opacity": p.a }, g), write = q => e.setAttribute("d", q.map(o => "M" + o.map(v => R(v[0]) + " " + R(v[1])).join("L") + "Z").join(""));
-    e.dataset.tone = p.c;
-    e.style.fill = TONES[p.c] || TONES.lime;
+    if (!p.keep) e.dataset.tone = p.c;                                 // black and white parts, such as eyes, keep their colour
+    e.style.fill = p.col || TONES[p.c] || TONES.lime;
     if (p.solid) for (const [k, v] of [["stroke", EDGE[p.c]], ["stroke-width", 2 * S], ["paint-order", "stroke"]]) e.setAttribute(k, v);
     if (p.sweep) return t => { const k = ease(t); write(pts.map(([a, b, c, d]) => [a, [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], [d[0] + (c[0] - d[0]) * k, d[1] + (c[1] - d[1]) * k], d])); };
     write(pts);

@@ -817,8 +817,6 @@ def wrong(elements, new):
 
 # ---- Paint ------------------------------------------------------------------
 PAINT = "MSPaintApp"
-PAPER = """
-This time it goes onto a white page in Paint, not onto the screen: white means black ink there and is the main one. Use the other tones, with fill, only where the thing really has that colour."""
 INTO = re.compile(r"\b(?:in|on|into|onto|inside|with|using)(?: of)? (?:the |my )?(?:ms |microsoft )?paint\b(?! ?brush)", re.I)
 OPENS = re.compile(r"\b(?:open|start|launch|run|pull up|bring up|get)(?: up)?(?: me)? (?:the |my )?(?:ms |microsoft )?paint\b(?! ?brush)", re.I)
 OVER = re.compile(r"\b(?:on|over|across) (?:the|my) (?:screen|desktop)\b", re.I)
@@ -844,19 +842,20 @@ def painted(groups, size):
     pen = ImageDraw.Draw(image)
     for p in (p for g_ in groups for p in g_["parts"]):
         if p["k"] == "text":
-            pen.text((fine * p["x"], fine * p["y"]), p["v"], fill=INK[p["c"]], font=ImageFont.truetype("segoeui.ttf", fine * p["s"]), anchor=dict(start="ls", middle="ms", end="rs")[p["at"]])
+            pen.text((fine * p["x"], fine * p["y"]), p["v"], fill=p.get("col") or INK[p["c"]], font=ImageFont.truetype("segoeui.ttf", fine * p["s"]), anchor=dict(start="ls", middle="ms", end="rs")[p["at"]])
         if p["k"] not in ("ink", "fill"):
             continue
         for line in p["p"]:
             points = [(fine * a, fine * b) for a, b in zip(line[::2], line[1::2])]
             if p["k"] == "fill":
-                if p["c"] != "white" and len(points) > 2:
-                    pen.polygon(points, fill=FILL[p["c"]][1])
+                if (p.get("col") or p["c"] != "white") and len(points) > 2:
+                    pen.polygon(points, fill=p.get("col") or FILL[p["c"]][1])
                 continue
             thick = max(2 * fine, round(fine * p["w"]))
-            pen.line(points, fill=INK[p["c"]], width=thick, joint="curve")
-            for a, b in (points[0], points[-1]):
-                pen.ellipse((a - thick / 2, b - thick / 2, a + thick / 2, b + thick / 2), fill=INK[p["c"]])
+            ink = p.get("col") or INK[p["c"]]
+            pen.line(points, fill=ink, width=thick, joint="curve")
+            for a, b in points if thick > 5 * fine else (points[0], points[-1]):       # a wide line would show cracks where it bends
+                pen.ellipse((a - thick / 2, b - thick / 2, a + thick / 2, b + thick / 2), fill=ink)
     out = io.BytesIO()
     image.resize(size, Image.LANCZOS).save(out, "PNG")
     return out.getvalue()
@@ -1160,9 +1159,10 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
             coming.put(self.even(shapes, wide, high))
             coming.put(None)
         else:
-            ask = scene.PICTURE % dict(what=json.dumps(what, ensure_ascii=False), W=units[0], H=units[1]) + PAPER
+            ask = scene.PICTURE % dict(what=json.dumps(what, ensure_ascii=False), W=units[0], H=units[1])
             threading.Thread(target=self.write_picture, args=(ask, coming), daemon=True).start()
-        first, drawn = image, 0
+        first, drawn, waiting, over = image, 0, [], False
+        paper = scene.sheet(size)               # what the page should look like by now
         try:
             while True:
                 try:
@@ -1170,18 +1170,31 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
                 except queue.Empty:
                     self.going()
                     continue
-                if more is None:
-                    break
                 if isinstance(more, Exception):
                     self.host.log("note", text=f"the picture ended early: {more!r}"[:200])
-                    if drawn:
-                        break
-                    raise Trouble(str(more) if isinstance(more, Refused) else "I could not think of a way to draw that")
+                    if not drawn and not waiting:
+                        raise Trouble(str(more) if isinstance(more, Refused) else "I could not think of a way to draw that")
                 self.going()
-                groups = ink.place(more)
-                if any(p["k"] in ("ink", "text") for g_ in groups for p in g_["parts"]):
-                    image = self.lay(h, painted(groups, size), image, page)
-                    drawn += 1
+                over = more is None or isinstance(more, Exception)
+                waiting += [] if over else [g_ for g_ in ink.place(more) if any(p["k"] in ("ink", "fill", "text") for p in g_["parts"])]
+                if not over and not coming.empty():
+                    continue                    # it writes faster than Paint pastes, so what is ready goes in together
+                # Small things, such as eyes, wait for something bigger: too few pixels would change to see that the paste is there.
+                if waiting:
+                    png = painted(waiting, size)
+                    then, new = scene.laid(paper, png)
+                    enough = new * much * much > 120
+                    if enough or over and new:
+                        try:
+                            image, there = self.lay(h, png, image, page), True
+                        except Trouble:
+                            if enough:
+                                raise
+                            now = self.still(h, page)       # undo goes by the count, so one that did not land must not be in it: his own last step would go instead
+                            image, there = now, self.other(now, image, scene.place_of(paper, then, page, much)) > 0
+                        drawn, waiting, paper = drawn + there, [], then
+                if over:
+                    break
         finally:
             if drawn:                           # also when he said stop: what is there can still be taken back
                 self.let_go(window)
@@ -1231,6 +1244,8 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
             end = time.perf_counter() + 2
             while self.other(now := picture(h)[0], before, page) <= 40 and time.perf_counter() < end:
                 time.sleep(.03)
+            if self.other(now, first, page) <= 40:      # all of it is gone: what comes next is his own
+                break
         self.pages.pop(n)
         if self.other(now, first, page) > 40:
             raise Trouble("Paint did not take all of my drawing back")
@@ -1277,7 +1292,7 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
 
     def write_picture(self, ask, coming):
         """The model's lines as shapes, one step of the drawing at a time."""
-        held = ""
+        held, all_ = "", []
 
         def feed(more):
             nonlocal held
@@ -1286,14 +1301,15 @@ Dragging never touches his own mouse. Add "real":true only if he says to use his
             held += more
             while "\n" in held:
                 line, held = held.split("\n", 1)
-                try:
-                    if shapes := json.loads(line[line.index("{"):], strict=False).get("draw"):
-                        coming.put(shapes)
-                except (ValueError, AttributeError):        # one garbled step; the others still count
-                    pass
+                if shapes := scene.drawn(line):
+                    all_.extend(shapes)
+                    coming.put(shapes)
         try:
             self.host.brain("art").ask(ask, feed)
             feed("\n")
+            if scene.eyeless(all_):
+                self.host.brain("art").ask(scene.EYES, feed)
+                feed("\n")
             coming.put(None)
         except Exception as e:
             coming.put(e)

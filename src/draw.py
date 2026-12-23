@@ -892,6 +892,9 @@ class Lesson:
             ask = scene.PICTURE % dict(what=json.dumps(self.topic, ensure_ascii=False), W=self.units[0], H=self.units[1]) if self.free else ARTIST % dict(topic=json.dumps(self.topic, ensure_ascii=False), place=place, W=self.units[0], H=self.units[1], marks=marks, **self.type())
             self.host.brain("art" if self.free else "deep").ask(ask, self.feed, picture)
             self.feed("\n")
+            if self.free and scene.eyeless([s for b in self.beats for s in b["shapes"]]):
+                self.host.brain("art").ask(scene.EYES, self.feed)
+                self.feed("\n")
         except Exception as e:
             if self.over.is_set():                              # stopped: nothing to say about it
                 try:                                            # ready for the next one, unless the whole program is closing
@@ -902,6 +905,8 @@ class Lesson:
                 self.host.log("note", text=f"lesson: {e!r}"[:300])
                 if not any(b["shapes"] for b in self.beats):
                     self.host.say("I could not draw that one.")
+        if self.free and self.beats:
+            self.beats[-1]["done"] = True
         self.ended = True
 
     def type(self):
@@ -918,7 +923,12 @@ class Lesson:
             self.wrote = round(1000 * (time.perf_counter() - self.asked))
         for n, part in enumerate(piece.split("\n")):
             if n:
-                self.read(True)
+                if self.free and "{" not in self.line:          # one part of a picture. They all belong to one beat, so none waits for another
+                    if found := scene.drawn(self.line):
+                        self.beats = self.beats or [dict(say=None, shapes=[], done=False, opening=True)]
+                        self.beats[-1]["shapes"] += found
+                else:
+                    self.read(True)
                 self.line, self.taken = "", 0
             self.line += part
         if "}" in piece or '"' in piece:

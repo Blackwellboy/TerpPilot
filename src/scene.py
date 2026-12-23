@@ -7,6 +7,7 @@
 Only arithmetic: no windows, no models. A model's small mistakes are repaired and what cannot be read is skipped, never raised.
 Every shape becomes a few kinds of parts that ui/overlay.html draws: ink (pen lines), fill, text, pane (a dark plate) and spot.
 """
+import json
 import math
 import re
 from functools import lru_cache
@@ -23,14 +24,60 @@ AROUND = {"ring", "underline", "mark", "cross", "tick", "point", "badge", "spot"
 NODES = {"box", "ellipse", "diamond", "cylinder", "cloud", "note"}
 SIZES = dict(xs=17, s=21, m=25, l=36, xl=54, xxl=120, small=21, medium=25, large=36, big=54, huge=120)          # meant to be read in a stream or a short clip too
 
-PICTURE = """Draw this on the user's screen: %(what)s
-It goes straight onto what is on the screen, as line art by a very good illustrator: few, sure, flowing strokes, instantly recognisable, with character. No board, no title, no labels unless the words are asked for.
+PICTURE = """You draw pictures as a children's book illustrator does: simple bold shapes in flat colours with a dark outline, and everyone sees at once what it is.
 
-Answer with JSON lines only, no prose, no code fence. One line per step of the drawing, the big outline first, details last, 3 to 6 lines, 1 to 3 shapes each:
-{"draw":[{"k":"path","d":[["M300 200 C 340 120 ...","lime","fill"],["M310 260 C ...","white"]]}]}
-All numbers are units of the space you have: x from 0 to %(W)d, y from 0 (top) to %(H)d, the same length both ways. Fill that space. Each outline is an SVG path with a tone (lime, white, red, amber, blue, violet, grey) and optionally "fill" for a light tint. Use smooth curves (C, S, Q, A), up to about 14 segments an outline, 6 to 16 outlines in all. Lime is the main ink.
-Also there, when they fit: {"k":"free","points":[[x,y],...]}, {"k":"arrow","from":[x,y],"to":[x,y]}, {"k":"text","x":..,"y":..,"text":"...","size":"xl"}.
-Do not plan or reason first. Your reply starts right now with the characters {"draw":"""
+One part a line, from the back to the front, because a later part covers what is under it:
+name | shape | colour
+
+Shapes, in units, y runs down:
+circle X Y R
+ellipse X Y RX RY, and a fifth number turns it, in degrees clockwise
+box X Y WIDTH HEIGHT, and a fifth number rounds its corners
+poly X Y X Y X Y ...    straight sides, closed
+blob X Y X Y X Y ...    a soft closed outline through 5 to 14 points, in order around it: bodies, heads, leaves, hair
+curve X Y X Y X Y ...    a flowing open line through 3 to 8 points: tails, smiles, whiskers, stems
+text X Y HEIGHT words    X Y is the middle of the words; only when words are asked for
+Colours: black white grey brown tan pink red orange yellow green blue purple, also light or dark, such as light blue. Every closed shape is filled with its colour and gets its outline by itself.
+After the colour: "thick 20" makes a curve that wide, for tails, legs, arms and stems. "mirror 500" draws the part a second time, flipped over the upright line x = 500: eyes, ears, arms, wheels. "plain" leaves the outline off: spots, cheeks, shine, and to join two parts into one.
+
+First comes one line that starts with "plan |": the view that shows it best (animals from the side or sitting and facing you, people from the front, vehicles from the side), then the features that tell it from everything similar, and where the main parts go. Then draw every one of those features. 10 to 22 parts. Make what is typical big. Everything holds together: a tail, leg, arm, neck or handle begins inside the part it belongs to, and the head overlaps the body. A face gets eyes, each a white shape with a black pupil in it or one big black dot with a small white glint, and a nose and mouth of its kind. Fill the space, and keep every number inside it.
+
+A penguin, in a space of 1000 by 700:
+plan | from the front; black egg body, white belly, orange beak and feet, flippers out; body around 500 380, face around 500 210
+feet | ellipse 430 645 70 24 | orange | mirror 500
+flippers | blob 345 300 270 400 240 490 290 480 360 400 | dark grey | mirror 500
+body | blob 500 60 620 110 665 260 690 430 640 590 500 645 360 590 310 430 335 260 380 110 | dark grey
+belly | ellipse 500 440 130 180 | white
+face | ellipse 452 210 68 74 | white | mirror 500
+middle of the face | ellipse 500 235 56 40 | white | plain
+eyes | circle 458 200 19 | black | mirror 500
+glints | circle 464 193 6 | white | plain | mirror 500
+cheeks | circle 418 252 16 | pink | plain | mirror 500
+beak | poly 462 235 538 235 500 285 | orange
+
+A pickup truck, in a space of 1000 by 700:
+plan | from the side, driving right; cab with a window in the middle, open bed behind, bonnet in front, two big wheels; body from x 90 to 910, wheels on y 540
+bed | box 90 330 400 190 14 | red
+cab | poly 440 520 440 170 640 170 730 340 730 520 | red
+bonnet | box 700 335 210 185 30 | red
+window | poly 480 210 620 210 685 340 480 340 | light blue
+door | box 475 355 190 150 10 | red
+door handle | box 490 385 45 12 6 | black
+bumper | box 880 480 50 35 10 | grey
+headlight | ellipse 890 390 18 26 | yellow
+tyres | circle 260 540 88 | black | mirror 505
+hubs | circle 260 540 42 | light grey | mirror 505
+road | curve 50 632 500 630 950 632 | grey | thick 8
+
+Answer with such lines only, no other words, no code fence. Now draw this, in a space of %(W)d by %(H)d: %(what)s
+Your reply starts right now with: plan |"""
+EYES = """There is a head but there are no eyes in what you drew. If it has a face, write the lines for its eyes, in the same way and in the right place on that head, and nothing else. If it is a thing without a face, write only: none"""
+PAINTS = dict(black="#26262b", white="#ffffff", grey="#a9adb5", brown="#9a6338", tan="#e3bd8b", pink="#f7a8b8", red="#e5484d", orange="#f58a2c", yellow="#ffd23f", green="#58b368", blue="#4a90d9", purple="#9068c8")
+LIKE = dict(gray="grey", silver="grey", gold="yellow", golden="yellow", violet="purple", lilac="purple", lime="green", teal="green", olive="green", cyan="blue", navy="dark blue", turquoise="blue", sky="light blue", beige="tan",
+            cream="light yellow", ivory="white", skin="light tan", peach="light orange", amber="orange", magenta="pink", crimson="red", maroon="dark red", chestnut="brown", charcoal="dark grey")
+LINE = PAINTS["black"]
+SORTS = re.compile(r"\s*(circle|ellipse|oval|box|rect|rectangle|poly|polygon|triangle|blob|curve|line|text|path|(?=[Mm]\s*[-\d]))\b[\s:(]*(.*)", re.S | re.I)
+NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)"
 
 
 # ---- words ----------------------------------------------------------------
@@ -203,6 +250,18 @@ def svg(d):
             out[-1] += round_arc(now, to, v)[1:]
         now = to
     return [line for line in out if len(line) > 1]
+
+
+def ringed(points):
+    """The same soft line through some points as smooth() draws, but closed: no corner where it began."""
+    p = [q for q, r in zip(points, points[1:] + points[:1]) if q != r]
+    n = len(p)
+    if n < 3:
+        return points
+    whole = smooth([p[-2], p[-1]] + p + [p[0], p[1]])
+    a = next(i for i, q in enumerate(whole) if math.dist(q, p[0]) < 1e-6)
+    b = max(i for i, q in enumerate(whole) if math.dist(q, p[0]) < 1e-6)
+    return whole[a:b] + [p[0]]
 
 
 def round_arc(a, b, v):
@@ -423,6 +482,50 @@ def pair(v):
         return num(v[0]), num(v[1])
 
 
+def drawn(line):
+    """The shapes in one line of an artist: parts of a picture as PICTURE asks for them, or JSON. What is garbled does not take the rest of the line with it."""
+    fields = [f.strip(" \t`*") for f in line.strip().strip("|").split("|")]
+    if "{" not in line:
+        return [dict(k="art", part=fields[0], d=fields[1], look=" ".join(fields[2:]))] if len(fields) > 1 and SORTS.match(fields[1]) else []
+    try:
+        found = json.loads(line[line.index("{"):], strict=False)
+        return found.get("draw") or []
+    except ValueError:
+        out, at = [], line.find('{"k"')
+        while at >= 0:
+            try:
+                one, end = json.JSONDecoder(strict=False).raw_decode(line, at)
+                out.append(one)
+            except ValueError:
+                end = at + 1
+            at = line.find('{"k"', end)
+        return out
+
+
+def eyeless(shapes):
+    """A picture with a head or a face whose parts have no eyes among them. Its own artist can say best whether that is right."""
+    names = " , ".join(str(s.get("part") or "") for s in shapes if isinstance(s, dict)).casefold()
+    return bool(re.search(r"\b(?:heads?|faces?|snout|muzzle)\b", names)) and not re.search(r"eye(?!brow|lash|lid)|pupil|glasses|goggles|visor|mask", names)
+
+
+def paint(words):
+    """The first colour in these words, as (r, g, b), or nothing."""
+    words = str(words).casefold()
+    if m := re.search(r"#([0-9a-f]{6})\b", words):
+        return tuple(int(m[1][i:i + 2], 16) for i in (0, 2, 4))
+    m = re.search(r"\b(?:(light|pale|dark|deep)[ -]?)?(%s)\b" % "|".join([*PAINTS, *LIKE]), words)
+    if not m:
+        return None
+    if m[2] in LIKE:
+        shade, _, name = LIKE[m[2]].rpartition(" ")
+    else:
+        shade, name = "", m[2]
+    c = tuple(int(PAINTS[name][i:i + 2], 16) for i in (1, 3, 5))
+    for how in (shade, m[1]):
+        c = tuple(round(v + (255 - v) * .5) for v in c) if how in ("light", "pale") else tuple(round(v * .6) for v in c) if how in ("dark", "deep") else c
+    return c
+
+
 def name_of(s):
     """The frame its numbers belong to: the window when it is about something there, else the screen."""
     return str(s.get("in") or ("window" if isinstance(s.get("on"), (str, int)) else "screen"))
@@ -441,7 +544,7 @@ def clean(shape):
     k = KINDS.get(k, k)
     if k in ("bar", "line", "pie", "candle", "candles") and "data" in s:
         s["type"], k = k, "chart"
-    if k not in NODES | AROUND | {"arrow", "line", "free", "path", "text", "flow", "chart", "math", "erase", "clear", "board"}:
+    if k not in NODES | AROUND | {"arrow", "line", "free", "path", "text", "art", "flow", "chart", "math", "erase", "clear", "board"}:
         k = next((v for x, v in (("tex", "math"), ("nodes", "flow"), ("data", "chart"), ("d", "path"), ("points", "free"), ("on", "ring"), ("from", "arrow")) if x in s),
                  "box" if num(s.get("w")) and num(s.get("h")) else "text" if s.get("text") else None)
     if k is None:
@@ -749,6 +852,47 @@ class Scene:
             parts += self.text((x0 + x1) / 2, y1 + 14 * self.e + len(rows) * size * .62, rows, size, t=260)
         parts[0]["rect"] = (x0, y0, x1, y1)
         return parts
+
+    def do_art(self, s):
+        """One part of a picture: a shape in plain numbers, filled with its colour so that it covers what is behind it, and outlined."""
+        m, look = SORTS.match(str(s["d"])), str(s.get("look") or "")
+        sort, rest = (m[1] or "path").casefold(), m[2]
+        v = [float(n) for n in re.findall(NUMBER, rest)]
+        _, _, _, fw, fh = self.frame(s)
+        ux, uy = self.unit(name_of(s))
+        k, w, color = fw / ux, max(2.2 * self.scale, .0058 * min(fw, fh)), paint(look)
+        tone, hexed = next((TONE_WORDS[t] for t in re.findall(r"[a-z]+", look.casefold()) if t in TONE_WORDS), "white"), lambda c: "#%02x%02x%02x" % c
+        if sort == "text":
+            words = re.sub(r"^(?:\s*,?\s*%s){3}\s*" % NUMBER, "", rest).strip(" \"'")
+            x, y = self.xy(s, v[0], v[1])
+            size = min(v[2] * k, .96 * fw * v[2] * k / wide(words, v[2] * k, 700))
+            return [dict(p, col=hexed(color) if color else LINE) for p in self.text(x, y, [words], size, tone, weight=700)]
+        points = list(zip(v[::2], v[1::2]))
+        if sort in ("circle", "ellipse", "oval"):
+            rx, ry, turn = v[2], v[3] if sort != "circle" and len(v) > 3 else v[2], math.radians(v[4]) if sort != "circle" and len(v) > 4 else 0
+            found, closed = [[(v[0] + x * math.cos(turn) - y * math.sin(turn), v[1] + x * math.sin(turn) + y * math.cos(turn)) for x, y in arc(0, 0, rx, ry)]], True
+        elif sort in ("box", "rect", "rectangle"):
+            found, closed = [round_box(*v[:4], v[4] if len(v) > 4 else 0)], True
+        elif sort in ("poly", "polygon", "triangle"):
+            found, closed = [points + points[:1]], True
+        elif sort == "path":
+            found = svg(rest)
+            closed = all(math.dist(line[0], line[-1]) < .06 * max(b - a for a, b in ((min(q), max(q)) for q in zip(*line))) for line in found)
+        else:
+            closed = sort == "blob" or len(points) > 3 and points[0] == points[-1]
+            found = [ringed(points) if closed else points if sort == "line" else smooth(points)]
+        if flip := re.search(r"mirror(?:ed)?\D{0,6}(%s)?" % NUMBER, look):
+            axis = float(flip[1]) if flip[1] else ux / 2
+            found = found + [[(2 * axis - x, y) for x, y in line] for line in found]
+        found = [[self.xy(s, *p) for p in line] for line in found if len(line) > 1]
+        thick = re.search(r"(?:thick|wide|width)\D{0,6}(%s)" % NUMBER, look)
+        thick = max(w, float(thick[1]) * k) if thick else w
+        pen = lambda line, c, much, **more: dict(self.ink(line, tone, ms=240, **more), w=round(much, 2), col=c, rim="#ffffff" if c == LINE else LINE)
+        if not closed:                          # a wide line gets an outline too, unless it is black itself
+            c = hexed(color) if color else LINE
+            return ([pen(found, LINE, thick + 2 * w)] if thick > 3 * w and c != LINE else []) + [pen(found, c, thick)]
+        parts = [dict(self.fill(line, tone, 1), col=hexed(color), keep=max(color) - min(color) < 12 and (color[0] < 60 or color[0] > 240)) for line in found] if color else []
+        return parts if parts and re.search(r"\bplain\b", look) else parts + [pen(found, LINE, w)]
 
     def do_text(self, s):
         e = self.e
@@ -1094,6 +1238,28 @@ def box_of_all(parts):
 
 def around_all(b):
     return min(x[0] for x in b), min(x[1] for x in b), max(x[2] for x in b), max(x[3] for x in b)
+
+
+def sheet(size):
+    from PIL import Image
+    return Image.new("RGB", size, "white")
+
+
+def laid(paper, png):
+    """This sheet with the picture on it, and how many of its pixels look clearly different now."""
+    import io
+    from PIL import Image, ImageChops
+    top, new = Image.open(io.BytesIO(png)).convert("RGBA"), paper.copy()
+    new.paste(top, (0, 0), top)
+    r, g, b = ImageChops.difference(paper, new).split()
+    return new, sum(ImageChops.lighter(ImageChops.lighter(r, g), b).histogram()[61:])
+
+
+def place_of(paper, then, page, much):
+    """Where in the window these two sheets differ: the page is at this place and enlarged this much."""
+    from PIL import ImageChops
+    a, b, x, y = ImageChops.difference(paper, then).getbbox()
+    return max(page[0], int(page[0] + a * much) - 2), max(page[1], int(page[1] + b * much) - 2), min(page[2], int(page[0] + x * much) + 3), min(page[3], int(page[1] + y * much) + 3)
 
 
 def lines(groups):
