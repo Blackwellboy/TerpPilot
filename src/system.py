@@ -856,6 +856,7 @@ BACK = re.compile(r"(?:undo|reverse|revert) (?:the |that |my )?(?:clean ?(?:up|i
 CLEAR = {"copy": r"\b(?:cop(?:y|ies)|duplicate|back ?up|put|save|send|export|transfer|throw|stick)\b", "power": r"\b(?:lock|sleep|screens?|monitors?|displays?|standby|off|cancel|stop|don't|abort|undo)\b",
          "mic": r"\b(?:mic|microphone|mute|unmute|hear)\b", "record": r"\b(?:record\w*|film|capture|stop|pause|resume|go on|continue)\b",
          "text": r"\b(?:cop(?:y|ied)|clipboard|cut|grab|put|save|paste)\b", "move": r"\b(?:move|put|drag|send|throw|stick|transfer|organi[sz]e|sort|clean|tidy)\b", "rename": r"\b(?:rename|call|name)\b"}
+NOT = re.compile(r"\b(?:don'?t|do not|never|without|instead of|not)\b(?:\W+\w+){0,2}?\W+(?:mov|put|drag|send|throw|stick|transfer|organi|sort|clean|tidy|renam|call|nam)", re.I)     # "leave it, do not move it" has the word in it too
 
 
 class System:
@@ -1437,7 +1438,7 @@ class System:
 
     def allowed(self, how, what, to=""):
         """His own words were clear, or he says yes now. That includes where to: a file's name or a page can ask for that as well."""
-        if (self.guess is not None and self.guess is self.found or not re.search(CLEAR[how], self.host.said or "", re.I) or words.strange(to, self.host.said or "")[0]) and not self.host.approve(what):
+        if (self.guess is not None and self.guess is self.found or how in ("move", "rename") and NOT.search((self.host.said or "").replace("\u2019", "'")) or not re.search(CLEAR[how], self.host.said or "", re.I) or words.strange(to, self.host.said or "")[0]) and not self.host.approve(what):
             raise Trouble("the user said no, so nothing was changed")
 
     def do_file(self, step, window):
