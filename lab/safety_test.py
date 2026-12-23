@@ -244,6 +244,28 @@ def an_agent_never_moves_two_files_to_one_name():
         workers.real, workers.inside = real, inside
 
 
+@test
+def an_agent_deletes_nothing_for_good():
+    """On a USB stick there is no Recycle Bin. An agent's delete was final there, after he had said yes to "put it in the Recycle Bin"."""
+    had, real, inside = {x: sys.modules.get(x) for x in ("win32com", "win32com.shell")}, workers.real, workers.inside
+    old = system.k
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d, "only.txt")
+        f.write_text("only one")
+        a = an_agent(Path(d))
+        gone = Fake(SHFileOperation=lambda op: Path(op[1 + 1]).unlink())        # what Windows does on such a drive
+        workers.real, workers.inside, system.k = Path, lambda p, x: Path(x) in (Path(p), *Path(p).parents), Fake(GetDriveTypeW=lambda drive: 2)
+        sys.modules["win32com.shell"] = Fake(shell=gone, shellcon=Fake(FO_DELETE=3, FOF_ALLOWUNDO=64, FOF_NOCONFIRMATION=16, FOF_SILENT=4, FOF_NOERRORUI=1024))
+        try:
+            a.do_delete([str(f)])
+            return False
+        except pc.Trouble as e:
+            return f.exists() and "Recycle Bin" in str(e)
+        finally:
+            workers.real, workers.inside, system.k = real, inside, old
+            sys.modules.update({x: m for x, m in had.items() if m is not None})
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
