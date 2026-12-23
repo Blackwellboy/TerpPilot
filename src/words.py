@@ -64,6 +64,15 @@ def is_scrap(text):
     return len(said) == 1 and said[0] in SCRAPS
 
 
+THEN = re.compile(r"(?:\b(?:and|then)\b|,)(?: (?:and|then|also|please|just|there|in it|can you|could you))* (?:draw|sketch|paint|write|type|put|add|make|create|set|start|play|pause|search|find|look|go|open|close|click|press|scroll|read|tell|show|send|save|copy|paste|fill|turn|move|change|rename|delete|remove|pick|select|calculate|check|give|summarize|explain)\b", re.I)
+
+
+def goes_on(text):
+    """"Open Paint and draw me a mouse": there is more to do once the window is up."""
+    m = THEN.search(text := re.sub(r"(?i)^\W*(?:(?:no|nah|nope|okay|ok|yes|yeah|wait|actually|hey|alright|cool|so|and|then|just|please|instead)\b\W*)+", "", text or ""))
+    return bool(m and len(clean(text[:m.start()])) > 1)                 # "No, just open the folder" is one thing
+
+
 def wants_words(text):
     """Is part of the request something to be told, or only something to be done?"""
     return "?" in text and not re.match(r"(?i)\W*(?:(?:hey|terp|ok|okay|and|so)\W+)*(?:can|could|would|will) you\b", text) or bool(re.search(

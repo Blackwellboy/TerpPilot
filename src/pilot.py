@@ -379,6 +379,9 @@ class TerpPilot:
         self.services = {}                  # what the HOST steps call, by name
         self.past = undo.Past()             # what he can take back
         self.host = None                    # the add-ons, if there are any
+        self.filled = {}                    # the fields filled in for this job, and with what
+        self.unfolded = ""                  # the menu that was clicked open since the brain last looked
+        self.served, self.steps = 0, []     # how many of the steps the host itself saw to have worked
         self.guest = None                   # set while the job is another program's: what that one may do, see outside.py
         self.goal = self.spoken = ""        # his own words for this job, and with what he said before it
         self.told = []                      # what the add-ons have found out for the brain
@@ -501,6 +504,8 @@ class TerpPilot:
             if do == "click" and row["role"] == "ComboBox":
                 raise Stop("do not open a drop-down; use set with one of its options")
         page = hasattr(window, "tap")
+        if do in ("click", "set") and self.unfolded and not page:      # the number was a guess: the brain had not seen yet what is in there
+            raise Stop(f"the menu {self.unfolded!r} is open now, and that number was chosen before it was. Pick from what is listed now")
         if page and do in ("click", "key"):     # pages change by themselves: judge the button as it is now, not as the brain last saw it
             now = window.read().rows
             if do == "click":
@@ -580,6 +585,8 @@ class TerpPilot:
         if not r["ok"]:
             raise Stop(r["text"][:240])
         self.draft = None
+        if do == "click" and not page and row["role"] == "MenuItem":
+            self.unfolded = name or "you clicked"
         if do in ("set", "type"):
             self.typed = (name or "", str(step.get("value", step.get("text"))))
             box = (window.rows.get(step["id"]) if do == "set" else window.read().cursor()) if page and not window.blind else None
@@ -593,6 +600,8 @@ class TerpPilot:
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
         self.steps.append(dict(step, ms=r["ms"]))
         self.used = window
+        if do == "set" and not self.past.busy:
+            self.filled[window.at["window_id"], step["id"]] = name or "a field", None if (row or {}).get("is_password") else str(step["value"])
         self.served += page and do == "scroll"      # the page was seen to move
 
     def on_page(self, step, window, row):
@@ -669,6 +678,17 @@ class TerpPilot:
         said, window = reflex.plain(goal), self.used
         return bool(window and reflex.CLOSE.fullmatch(said) and not re.search(r"\b(?:and|then|tabs?)\b", said) and gone(window.at["window_id"]))
 
+    def so_far(self, nothing):
+        """What was done before he said no: that part stays as it is, so he has to know."""
+        other = sum(s["do"] not in ("set", "scroll", "open", "go", "tab") for s in self.steps)
+        if not self.filled and not other:
+            return nothing
+        said = [name if value is None else f"{name}: {json.dumps(' '.join(value.split())[:60], ensure_ascii=False)}" for name, value in self.filled.values()]
+        fields = f"filled in {', '.join(said[:-1])}{' and ' * (len(said) > 1)}{said[-1]}" if said else ""
+        if not other:
+            return f" Nothing was sent, but I had already {fields}."
+        return f" Before that, I had {fields}{' and ' * bool(fields)}done {other} {'other ' * bool(fields)}step{'s' * (other != 1)}."
+
     def shows(self, window, expect, before=None):
         """The checks that do not hold. Decided by the host from the window, not claimed by the model."""
         page = hasattr(window, "tap")
@@ -726,7 +746,7 @@ class TerpPilot:
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
         self.goal = "" if self.guest else goal
         self.spoken, self.told = "" if self.guest else spoken, []       # another program's words are never his
-        failed, self.used = False, None
+        failed, self.used, self.filled = False, None, {}
         self.window, first_look, already = window, {}, []
 
         def quickly(goal):
@@ -789,7 +809,7 @@ class TerpPilot:
         prompt = (f"Goal: {json.dumps(goal, ensure_ascii=False)}{advice()}{done_already()}{said}\n" + (little + points() if little else f"\n{view}{points()}{place}") if goal else
                   'He has just begun to say something. This is how it looks now, so that you know it when he is done. Reply with {"do":"look"} only.\n' + (little or "\n" + view + place))
         repairs = calls = 0
-        unproven, kept = False, True            # kept: is what the brain was told last still in its conversation
+        unproven, halves, kept = False, False, True            # halves: was it asked already whether one step was all of it. kept: is what the brain was told last still in its conversation
 
         def said_all(real):
             """He is done talking. What needs no model is done right now, whatever the brain is still reading."""
@@ -811,6 +831,7 @@ class TerpPilot:
             if self.halted:                 # nothing more is asked for something he stopped
                 return finish("stopped", "")
             calls += 1
+            self.unfolded = ""
             lines, trouble, ending, misheard = queue.Queue(), None, None, None
             threading.Thread(target=self.think, args=(prompt, lines), daemon=True).start()
             if head:                        # it thinks while he may still be talking
@@ -872,7 +893,7 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 except PermissionError as e:
-                    ending = dict(do="declined", say="Okay, I left it." if isinstance(e.__cause__, pc.Declined) else f"I did not do it: {str(e).split(': ')[0]}. Nothing was sent or changed.")
+                    ending = dict(do="declined", say="Okay, I left it." + self.so_far("") if isinstance(e.__cause__, pc.Declined) else f"I did not do it: {str(e).split(': ')[0]}." + self.so_far(" Nothing was sent or changed."))
                 except (Stop, KeyError, TypeError, ValueError) as e:
                     trouble = str(e)
             if misheard:                    # nothing was done for it yet, so it simply starts over with the right words
@@ -931,12 +952,15 @@ class TerpPilot:
                     self.served += 1            # the host itself saw it come up
                     self.emit("step", step=ending, ok=True, ms=round(1000 * (time.perf_counter() - t)), name=name)
                     self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
-                    if ending.get("say"):       # the host itself saw the tab, page or window come up
+                    if ending.get("say") and not (kind != "go" and words.goes_on(goal)):       # the host itself saw the tab, page or window come up, and that was all of it
                         return finish("done", ending["say"], proof=[kind])
                 except Halt:
                     return finish("stopped", "")
                 except (Stop, OSError) as e:
                     trouble = str(e)
+            if kind == "done" and not trouble and not halves and len(self.steps) == 1 and words.goes_on(goal):      # "type it and save it", and only the typing was done
+                halves = True
+                trouble = f"only one step was done so far, and the goal has more than one part: {json.dumps(goal, ensure_ascii=False)}. Do the rest now. If that step was all of it, end the same way again"
             if kind == "done" and not trouble:
                 kind = "checked"
                 expect = [x for x in ending.get("expect") or [] if x]
@@ -956,6 +980,9 @@ class TerpPilot:
                     return finish("done", ending.get("say", ""), proof=expect)
                 if self.steps and not missing and self.closed(goal):        # he wanted it closed, and it is
                     return finish("done", ending.get("say", ""), proof=["closed"])
+                if self.steps and not missing and self.served == len(self.steps):      # nothing new to see in the window, but every step was read back by the host itself
+                    say = ending.get("say", "")
+                    return finish("done", say or self.plainly(), proof=["read back"], quick=not say)
                 if self.steps and not missing and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
                 unproven = not missing
@@ -1087,6 +1114,7 @@ class TerpPilot:
             return end("fail", f"That did not work: {str(e)[:160]}.")       # it may have gone out, so the brain must not do it again unseen
         self.first, self.draft = self.first or spent(), None
         self.steps.append(dict(step, ms=spent(), name=hit.name))
+        self.served += hit.kind not in ("click", "tab")         # seen to come up, or read back; what a click led to is for the check at the end
         self.emit("step", step=step, ok=True, ms=spent(), name=hit.name)
         if not moved:
             return end("done", f"I pressed {hit.name[:60]}, but nothing on the page changed.", quick=False)
