@@ -1135,6 +1135,8 @@ class System:
             b, same = next(x for x in (f"{stem} - Copy{f' ({n})' * (n > 1)}{end}" for n in itertools.count(1)) if not os.path.exists(x)), False
         if os.path.isdir(a) and (os.path.normcase(b) + os.sep).startswith(os.path.normcase(a) + os.sep) and not same:
             raise Trouble("a folder cannot go into itself")
+        if not same and (os.path.normcase(os.path.realpath(a)) + os.sep).startswith(os.path.normcase(os.path.realpath(b)) + os.sep):      # replacing it would throw away the very thing that is to go there
+            raise Trouble(f"it lies inside the {os.path.basename(b)} it would replace, so I left both as they are")
         if os.path.exists(b) and not same:
             if not self.host.approve(f"Replace {os.path.basename(b)} in {os.path.basename(os.path.dirname(b))}", "The old one goes to the Recycle Bin"):
                 raise Declined(f"{os.path.basename(b)} already exists there, so I left both as they are")
