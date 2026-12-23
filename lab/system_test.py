@@ -89,7 +89,7 @@ class Power:
 class Host:
     def __init__(s, pids=(), hands=None):
         s.said, s.yes, s.asked, s.spoke, s.hands = "", True, [], [], hands; s.desktop = types.SimpleNamespace(only=set(pids), numbers={}, front=None, open=s.no); s.desktop.allowed = lambda p: p in s.desktop.only
-        import pilot; s.terppilot = pilot.TerpPilot.__new__(pilot.TerpPilot); s.terppilot.typed = None
+        import pilot; s.terppilot = pilot.TerpPilot.__new__(pilot.TerpPilot); s.terppilot.typed = s.terppilot.guest = None
     def no(s, name): raise RuntimeError("not installed")
     def approve(s, what, item=""): s.asked.append(what); return s.yes
     def say(s, t): s.spoke.append(t)
@@ -233,7 +233,7 @@ try:
     import lab_chrome as lc, page
     (ROOT / "page.html").write_text('''<title>paste lab</title><p id=p>The quick brown fox jumps.</p><input id=i aria-label="Name"><textarea id=t aria-label="Note" rows=4></textarea><input id=c aria-label="Terminal input"><input id=s type=password aria-label="Secret" value=zzz>
 <script>getSelection().setBaseAndExtent(p.firstChild,4,p.firstChild,19)</script>''', "utf-8")
-    pid, hwnd = lc.reuse(hands, "file:///the temp folder, terppilot-lab/system/page.html"); H.desktop.only |= {pid}; P = page.Page(hands, pid, hwnd); P.app = "chrome.exe"; time.sleep(1); P.read(); box = lambda n: next(r for r in P.read().body if r["label"] == n)
+    pid, hwnd = lc.reuse(hands, (ROOT / "page.html").as_uri()); H.desktop.only |= {pid}; P = page.Page(hands, pid, hwnd); P.app = "chrome.exe"; time.sleep(1); P.read(); box = lambda n: next(r for r in P.read().body if r["label"] == n)
     check("the selected text of a web page", lambda: do("read", P) == "quick brown fox", 150); check("copy it", lambda: do("copy", P) is None and S.clip.past[0] == "quick brown fox", 150)
     S.clip.text("older words"); S.clip.text("line one\nline two"); P.tap(*P.point(box("Name"))); time.sleep(.3)
     check("paste into the box with the cursor", lambda: do("paste", P, n=2) is None and P.value_of(box("Name")) == "older words", 400)
@@ -246,7 +246,7 @@ finally:
     S.close(); forms.kill(); hands.close(); import lab_chrome as lc; lc.stop()
     import win32api, win32security as sec          # take the test's own file out of his Recycle Bin again
     me = sec.ConvertSidToStringSid(sec.GetTokenInformation(sec.OpenProcessToken(win32api.GetCurrentProcess(), 8), sec.TokenUser)[0])
-    for e in Path(f"U:/$Recycle.Bin/{me}").glob("$I*"):
+    for e in Path(f"{D.drive}/$Recycle.Bin/{me}").glob("$I*"):
         try:
             if str(D).casefold() in e.read_bytes()[28:].decode("utf-16-le", "replace").casefold(): e.with_name("$R" + e.name[2:]).unlink(True); e.unlink()
         except OSError: pass
