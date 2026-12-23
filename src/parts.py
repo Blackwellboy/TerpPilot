@@ -16,7 +16,7 @@ MODELS = dict(claude=("claude-sonnet-5-6", "claude-opus-5-6"), chatgpt=("gpt-6.2
 MIND = dict(use=str, model=str, effort=str, maker=str, address=str, key=str, context=int, sees=bool, extra=dict)
 FIELDS = dict(brain=MIND, thinker=MIND, voice=dict(use=str, name=str), ears=dict(use=str, device=str), addons=dict(use=list, leave_out=list, extra=list))
 CHOICES = {("brain", "use"): BRAINS, ("thinker", "use"): BRAINS, ("brain", "maker"): ("anthropic", "openai"), ("thinker", "maker"): ("anthropic", "openai"),
-           ("voice", "use"): ("chatgpt", "local", "none"), ("ears", "use"): ("auto", "large", "small", "tiny", "off"), ("ears", "device"): ("auto", "gpu", "cpu")}
+           ("voice", "use"): ("chatgpt", "local", "none"), ("ears", "use"): ("auto", "large", "small", "tiny", "parakeet", "off"), ("ears", "device"): ("auto", "gpu", "cpu")}
 
 
 class Wrong(RuntimeError):
@@ -119,7 +119,7 @@ def told(setup=None, whose="your"):
         return f"{called(m['model'])}, {where}"
     return dict(brain=one(s["brain"]), thinker=one(s["thinker"]),
                 voice=dict(chatgpt=f"ChatGPT live voice, on {whose} plan", local=f"speech on {whose} own PC", none="off, typing only")[s["voice"]["use"]],
-                ears=dict(auto="the best this PC can run", large="the large model", small="the small model", tiny="the smallest model", off="off")[s["ears"]["use"]])
+                ears=dict(auto="the best this PC can run", large="the large model", small="the small model", tiny="the smallest model", parakeet="Parakeet, on the processor", off="off")[s["ears"]["use"]])
 
 
 def about(setup=None):

@@ -44,6 +44,7 @@
 [ears]                          # hears short commands on this PC
 # use = "auto"                  # the large model with a graphics card, a small one without
 # use = "small"                 # or "large", "tiny", "off"
+# use = "parakeet"              # quicker than "small" without a graphics card. Then once: .venv\Scripts\python src\configure.py --ears cpu
 # device = "auto"               # or "gpu", "cpu"
 
 
