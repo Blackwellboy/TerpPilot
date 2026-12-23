@@ -248,8 +248,9 @@ def an_agent_never_moves_two_files_to_one_name():
 def an_agent_deletes_nothing_for_good():
     """On a USB stick there is no Recycle Bin. An agent's delete was final there, after he had said yes to "put it in the Recycle Bin"."""
     had, real, inside = {x: sys.modules.get(x) for x in ("win32com", "win32com.shell")}, workers.real, workers.inside
-    old = system.k
+    old, shut = system.k, workers.PRIVATE
     with tempfile.TemporaryDirectory() as d:
+        workers.PRIVATE = []                    # Windows keeps its scratch folders in AppData, where an agent deletes nothing anyway
         f = Path(d, "only.txt")
         f.write_text("only one")
         a = an_agent(Path(d))
@@ -262,7 +263,7 @@ def an_agent_deletes_nothing_for_good():
         except pc.Trouble as e:
             return f.exists() and "Recycle Bin" in str(e)
         finally:
-            workers.real, workers.inside, system.k = real, inside, old
+            workers.real, workers.inside, system.k, workers.PRIVATE = real, inside, old, shut
             sys.modules.update({x: m for x, m in had.items() if m is not None})
 
 
