@@ -75,7 +75,7 @@ now = rows[:7] + ['{"id": 6, "name": "row six"}'] + rows[8:]
 told = pilot.changes("\n".join(rows), "\n".join(now))
 check("only what changed is told", told and "row six" in told and "row 6" not in told and "row 7" not in told, told)
 check("nothing changed", pilot.changes("a\nb", "a\nb") == "The window is as described before.", "")
-l, window, log, done = make(steps); l.pointed = lambda g: ""
+l, window, log, done = make(steps); l.pointed = lambda g: ""; window.describe = lambda: "A window." + "\nrow" * 1200
 ask = lambda goal: (l.run(goal, window, 8, desk, []), log[-1][1])[1]
 first, second = ask("five mats"), ask("five mats"); l.brain.cut = 1; third, fourth = ask("five mats"), ask("five mats"); l.sent += 40000; fifth = ask("five mats"); l.brain.slow = False; sixth = ask("five mats")
 check("a second request in the same window does not send it again", "A window." in first and "A window." not in second and "as described before" in second, (first, second))

@@ -356,6 +356,9 @@ AGAIN = 30000       # characters of changes and talk after which a brain gets th
 FIELD = re.compile(r'\{"id": \d+, "role": "(?:Edit|Document)"|\[\d+\] edit ')
 
 
+BRIEF = 4000        # characters. A window this short is told in full at the start of each request: that costs next to nothing and leaves nothing to mix up
+
+
 def changes(before, now):
     """What is different between two descriptions of a window, or nothing if that is too much to be of use."""
     old, new = before.split("\n"), now.split("\n")
@@ -1076,7 +1079,7 @@ class TerpPilot:
                   " Work out what he wants now: his last words count, and of what he asked before only what they leave as it was. Where that is not what the window shows now, put it right. Ids in those steps are out of date.")
         slow, place = getattr(self.brain, "slow", False), places()
         advice = lambda: '\nHe asks for advice, so leave it to {"do":"think"}.' if slow and desktop and words.wants_advice(goal) else ""      # a small model likes to answer these off the top of its head
-        little = self.little(view + place, slow)
+        little = self.little(view + place, slow, first=True)
         prompt = (f"Goal: {json.dumps(goal, ensure_ascii=False)}{turned}{advice()}{done_already()}{said}\n" + (little + points() if little else f"\n{view}{points()}{place}") if goal else
                   'He has just begun to say something. This is how it looks now, so that you know it when he is done. Reply with {"do":"look"} only.\n' + (little or "\n" + view + place))
         repairs = calls = 0
@@ -1577,14 +1580,20 @@ class TerpPilot:
         extra = self.steps and self.host and self.host.owner(self.steps[-1]["do"])
         return extra.told(self.steps[-1]) + "." if extra else ""
 
-    def little(self, now, may=True):
+    def where(self):
+        """Which window this is, and on a page which address, without the part after # that only says where in it."""
+        w = self.window
+        return w and (w.at["window_id"], (getattr(w, "url", "") or "").split("#")[0])
+
+    def little(self, now, may=True, first=False):
         """The window as it is now, told as what changed since this brain saw it last. Nothing if it has to be told in full."""
-        last, cut = self.shown, getattr(self.brain, "cut", 0)
+        last, cut, here = self.shown, getattr(self.brain, "cut", 0), self.where()
+        may = may and last and last[4] == here and not (first and len(now) < BRIEF)      # another window can have the very same title, and so can another page
         less = may and last and last[:2] == (self.brain, cut) and self.sent - last[2] < AGAIN and changes(last[3], now) or None
         if less and getattr(self.brain, "forgets", lambda n: False)(len(less) + 6000):         # to take this question in it would drop its oldest talk, and with it perhaps what this points to
             less = None
         self.leans = (now, self.broken) if less else None
-        self.shown = self.brain, cut, last[2] if less else self.sent + len(now), now
+        self.shown = self.brain, cut, last[2] if less else self.sent + len(now), now, here
         return less
 
     def lose(self):

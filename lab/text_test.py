@@ -86,24 +86,39 @@ def in_a_row():
             if text is not None: w.now = text
             t.ask(goal, answer)
         check(f"every question holds the text: {name}", t.seen and all(knows(m, now) for m, now in t.seen), [(now, last(m)[-300:]) for m, now in t.seen if not knows(m, now)])
-    w = Note("milk", more=60); t = Talk(w); t.ask("read it", fail); t.ask("read it", fail)
+    w = Note("milk", more=120); t = Talk(w); t.ask("read it", fail); t.ask("read it", fail)
     check("and the rest of the window is still not sent twice", "Style 30" in last(t.seen[0][0]) and "Style 30" not in last(t.seen[1][0]) and "as described before" in last(t.seen[1][0]), last(t.seen[1][0]))
-    w = Note("milk", more=60); t = Talk(w); r = t.ask("write eggs and tea", [put("eggs"), dict(do="look")], [put("eggs tea"), done("eggs tea")])
+    w = Note("milk", more=120); t = Talk(w); r = t.ask("write eggs and tea", [put("eggs"), dict(do="look")], [put("eggs tea"), done("eggs tea")])
     check("so does a question in the middle of a request", len(r.told) == 2 and all(knows(m, now) for m, now in r.told) and r.status == "done", [last(m)[-300:] for m, _ in r.told])
+
+
+def another():
+    """Another window or tab with the very same title is not the one described before."""
+    for name, more in (("short", 0), ("long", 120)):
+        a, b = Note("milk", more=more), Note("milk", more=more); b.at = dict(pid=1, window_id=8); t = Talk(a); t.ask("read it", fail)
+        t.window = b; t.ask("read it", fail); told = last(t.seen[-1][0])
+        check(f"a second window with one title is told in full ({name})", "as described before" not in told and '"File"' in told and knows(*t.seen[-1]), told[:300])
+        b.now = "eggs"; t.window = a; t.ask("read it", fail); t.window = b; t.ask("read it", fail); check(f"and so is going back and forth ({name})", all("as described before" not in last(m) and knows(m, now) for m, now in t.seen), [last(m)[:200] for m, _ in t.seen])
+        a, b = Note("milk", more=more), Note("eggs", more=more); b.at = dict(pid=1, window_id=8); t = Talk(a)
+        desk = Fake(describe=lambda w: "", current=lambda: t.window, view=lambda n, show=False: setattr(t, "window", b) or b); t.answers = [[dict(do="window", window=2)], fail]; t.one.run("read the other one", a, 6, desk, ())
+        check(f"also in the middle of a request ({name})", len(t.seen) == 2 and "as described before" not in last(t.seen[1][0]) and knows(*t.seen[1]), last(t.seen[-1][0])[:300])
+    n = Note("milk", more=120); n.url = "https://a.example/one"; t = Talk(n); t.ask("read it", fail); n.url += "#part"; t.ask("read it", fail); same = last(t.seen[-1][0]); n.url = "https://a.example/two"; t.ask("read it", fail)
+    check("another address under one title is told in full, another place on the same page is not", "as described before" in same and "as described before" not in last(t.seen[-1][0]) and "Style 30" in last(t.seen[-1][0]), (same[:200], last(t.seen[-1][0])[:200]))
+    n = Note("milk"); t = Talk(n); t.ask("read it", fail); t.ask("read it", fail); check("a short window is told in full with every request", "as described before" not in last(t.seen[-1][0]), last(t.seen[-1][0])[:200])
 
 
 def forgotten():
     """What "as described before" points to has to be there still."""
-    w = Note("milk", more=60); t = Talk(w, room=9000, rules="R" * 15000); wrong = []
+    w = Note("milk", more=120); t = Talk(w, room=9000, rules="R" * 15000); wrong = []
     for n in range(14):
         t.ask(f"read it {n} " + "x" * 700, fail)
         m = t.seen[-1][0]
         if not any("Style 30" in x["content"] for x in m[1:]): wrong.append((n, len(m)))
     check("the brain forgets its oldest talk, and never the window it is pointed to", t.brain.cut and not wrong, (t.brain.cut, wrong))
-    w = Note("milk", more=60); t = Talk(w); t.fail = 1; t.ask("read it"); t.ask("read it", fail)
+    w = Note("milk", more=120); t = Talk(w); t.fail = 1; t.ask("read it"); t.ask("read it", fail)
     check("a question that broke off is not pointed to", "Style 30" in last(t.seen[-1][0]), last(t.seen[-1][0]))
-    w = Note("milk", more=60); t = Talk(w); w.read(); w.want = ""                    # stop, and the next request comes while the old question is still on its way
-    t.one.sent = 0; t.one.busy.acquire(); first = t.one.little(w.describe()); lines = pilot.queue.Queue()
+    w = Note("milk", more=120); t = Talk(w); w.read(); w.want = ""                    # stop, and the next request comes while the old question is still on its way
+    t.one.sent, t.one.window = 0, w; t.one.busy.acquire(); first = t.one.little(w.describe()); lines = pilot.queue.Queue()
     second = t.one.little(w.describe())
     th = threading.Thread(target=t.one.think, args=("Goal: read it\n" + (second or w.describe()), lines), daemon=True); th.start(); time.sleep(.05)
     t.one.lose() if hasattr(t.one, "lose") else setattr(t.one, "shown", None)          # the old one breaks off now
@@ -143,7 +158,7 @@ def long_text():
 
 
 if __name__ == "__main__":
-    for f in (in_a_row, forgotten, adding, long_text,):
+    for f in (in_a_row, another, forgotten, adding, long_text,):
         try: f()
         except Exception as e: check(f.__name__, False, repr(e))
     print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))
