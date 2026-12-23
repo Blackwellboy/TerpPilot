@@ -509,7 +509,7 @@ class Files:
         kind = str(kind or "").casefold()
         kind = next((CALLED.get(x, x) for x in (kind, kind.removesuffix("s")) if x in CALLED or x in KINDS), kind)
         ends = KINDS.get(kind, {kind} if kind else set())
-        want = [x for x in re.findall(r"[a-z0-9]+", str(words or "").casefold()) if x not in ("the", "a", "my", "that", "file", "called", "named", "about", "i", "of", "for")]
+        want = [x for x in re.findall(r"[a-z0-9]+", str(words or "").casefold()) if x not in LOOSE]
         a, b = span(when) if when else (0, 1e12)
         roots = [str(p) for p in self.where(where)] if where else self.roots
         self.hurry.set()
@@ -629,6 +629,8 @@ BRIGHT = re.compile(r"(?:(?:set|turn|put) )?(?:the |my )?(?:screen |monitor )?br
 SETTING = re.compile(r"(?:(?:open|go to|show me|show|take me to|bring up|pull up) )?(?:up )?(?:the |my )?(windows )?(.+?) settings?(?: (?:page|menu))?")
 SEEK = re.compile(rf"(find|open|show me|pull up|bring up|where(?:'s| is)|play|look for)(?: me)? (?:the |that |my |a |an )*?(?:(last|latest|newest|most recent|recent) )?({THINGS})s?(?: (?:that )?(?:i|we)(?: (?:just|have|had))? (recorded|downloaded|made|took|saved|got|edited|worked on|exported|had))?"
                   rf"(?: (?:from|in|on) (?:the |my )?(downloads|documents|desktop|pictures|videos|recordings)(?: folder)?)?(?: (?:from |on )?({WHEN}))?")
+LOOSE = {"the", "a", "my", "that", "file", "called", "named", "about", "i", "of", "for"}         # words around a name, not part of one
+FOLDER = re.compile(r"(?:open|show me|show|go to|bring up|pull up)(?: up)? (?:the |my )?(?!new |this |that |first |last |latest )(.+?) folder")
 AGAIN = re.compile(r"(open|play|show|copy) (?:it|that|that one|(?:that|this|the) (?:file|folder|picture|photo|image|screenshot|recording|video|document|pdf)|(?:the )?(first|second|third|fourth)(?: one)?)|(show) (?:it|me|that|me where it is)(?: in (?:the|its) folder)")
 CLEAR = {"move": r"\b(?:move|put|drag|send|throw|stick|transfer|organi[sz]e|sort|clean|tidy)\b", "rename": r"\b(?:rename|call|name)\b"}
 
@@ -1473,6 +1475,14 @@ class System:
         """An app name exactly as he said it, if it is plain which open window that is. "this" is the current one."""
         return "" if re.fullmatch(IT, name) else re.sub(r"^(?:the|my) ", "", name) if self.match(re.sub(r"^(?:the|my) ", "", name)) else None
 
+    def only_folder(self, name):
+        """Is there exactly one folder called just this in his usual places? Asked while he talks, so it only looks at what is known already."""
+        flat = lambda x: re.sub(r"[^a-z0-9]+", "", x.casefold())
+        if not name.isascii() or not flat(name) or LOOSE & set(name.split()):       # find() passes over these, and would take another folder for it
+            return False
+        with self.files.lock:
+            return sum(flat(os.path.basename(d)) == flat(name) for d in self.files.dirs) == 1
+
     def quick(self, text, window):
         t = " ".join(text.split())
         if not t or len(t) > 110:
@@ -1482,6 +1492,8 @@ class System:
                 if step["act"] == "record" and not any(x[2].casefold() == self.obs[0] for x in self.windows()):
                     return None                 # the brain can open OBS first
                 return dict(step, do="sys")
+        if window is None and (m := FOLDER.fullmatch(t)) and self.only_folder(m[1]):       # nothing in front that the words could be about, and one folder of that very name
+            return dict(do="sys", act="find", kind="folder", words=m[1], open=True)
         if m := SNAP.fullmatch(t):
             what, to = (m[1], m[2]) if m[1] else ("it", m[3]) if m[3] else (m[5], "centre")
             app = self.named(what)

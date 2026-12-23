@@ -184,6 +184,17 @@ def a_request_said_just_before_a_question_is_kept():
     return kept == ["Open Spotify and play some jazz"] and asked and none == []
 
 
+@test
+def a_folder_by_name_with_no_window_open():
+    """With nothing open, "open the harbor folder" was left to the model, which looked for an app or for a window."""
+    s, sep = system.System.__new__(system.System), os.sep
+    s.windows, s.found = lambda: [], []
+    s.files = Fake(lock=threading.RLock(), places={}, dirs=dict.fromkeys(sep + x.replace("/", sep) for x in ("docs", "docs/Harbor", "docs/Harbor old", "docs/Twice", "pics/Twice", "docs/File", "docs/\u043b\u0435\u0442\u043e")))
+    step = dict(do="sys", act="find", kind="folder", words="harbor", open=True)
+    return (s.quick("open the harbor folder", None) == s.quick("show me my harbor folder", None) == step and s.quick("open the harbor folder", object()) is None
+            and not any(s.quick(x, None) for x in ("open the twice folder", "open the lake folder", "open harbor", "open that folder", "open my file folder", "open the \u043b\u0435\u0442\u043e folder")))
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
