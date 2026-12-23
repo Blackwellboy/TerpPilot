@@ -72,6 +72,45 @@ done = lambda *shows: dict(do="done", expect=[dict(shows=s) for s in shows], say
 fail = [dict(do="fail", say="The window is empty.")]
 
 
+def in_a_row():
+    for name, first, steps in [
+      ("nothing changed", "milk", [("read it", None, fail), ("make it capitals", None, fail)]),
+      ("he typed in between", "milk", [("read it", None, fail), ("make it capitals", "milk\neggs", fail), ("swap two lines", "eggs\nmilk", fail)]),
+      ("another program cleared it", "milk", [("read it", None, fail), ("read it", "", fail), ("read it", "milk", fail)]),
+      ("a step changed it", "milk", [("make it capitals", None, [put("MILK"), done("MILK")]), ("read it", None, fail)]),
+      ("a step changed it and it was put back", "milk", [("clear it", None, [put(""), dict(do="done", expect=[dict(id=3, value="")], say="ok")]), ("make it capitals", "milk", fail)]),
+      ("it was empty first", "", [("read it", None, fail), ("write milk", None, [put("milk"), done("milk")]), ("add two things", None, fail)]),
+    ]:
+        w = Note(first); t = Talk(w)
+        for goal, text, answer in steps:
+            if text is not None: w.now = text
+            t.ask(goal, answer)
+        check(f"every question holds the text: {name}", t.seen and all(knows(m, now) for m, now in t.seen), [(now, last(m)[-300:]) for m, now in t.seen if not knows(m, now)])
+    w = Note("milk", more=60); t = Talk(w); t.ask("read it", fail); t.ask("read it", fail)
+    check("and the rest of the window is still not sent twice", "Style 30" in last(t.seen[0][0]) and "Style 30" not in last(t.seen[1][0]) and "as described before" in last(t.seen[1][0]), last(t.seen[1][0]))
+    w = Note("milk", more=60); t = Talk(w); r = t.ask("write eggs and tea", [put("eggs"), dict(do="look")], [put("eggs tea"), done("eggs tea")])
+    check("so does a question in the middle of a request", len(r.told) == 2 and all(knows(m, now) for m, now in r.told) and r.status == "done", [last(m)[-300:] for m, _ in r.told])
+
+
+def forgotten():
+    """What "as described before" points to has to be there still."""
+    w = Note("milk", more=60); t = Talk(w, room=9000, rules="R" * 15000); wrong = []
+    for n in range(14):
+        t.ask(f"read it {n} " + "x" * 700, fail)
+        m = t.seen[-1][0]
+        if not any("Style 30" in x["content"] for x in m[1:]): wrong.append((n, len(m)))
+    check("the brain forgets its oldest talk, and never the window it is pointed to", t.brain.cut and not wrong, (t.brain.cut, wrong))
+    w = Note("milk", more=60); t = Talk(w); t.fail = 1; t.ask("read it"); t.ask("read it", fail)
+    check("a question that broke off is not pointed to", "Style 30" in last(t.seen[-1][0]), last(t.seen[-1][0]))
+    w = Note("milk", more=60); t = Talk(w); w.read(); w.want = ""                    # stop, and the next request comes while the old question is still on its way
+    t.one.sent = 0; t.one.busy.acquire(); first = t.one.little(w.describe()); lines = pilot.queue.Queue()
+    second = t.one.little(w.describe())
+    th = threading.Thread(target=t.one.think, args=("Goal: read it\n" + (second or w.describe()), lines), daemon=True); th.start(); time.sleep(.05)
+    t.one.lose() if hasattr(t.one, "lose") else setattr(t.one, "shown", None)          # the old one breaks off now
+    t.one.busy.release(); th.join(5)
+    check("nor one that breaks off while the next one waits", second and "Style 30" in last(t.seen[-1][0]), last(t.seen[-1][0])[:300])
+
+
 def adding():
     w = Note("milk\neggs"); t = Talk(w); r = t.ask("add bread and tea", [put("bread\ntea", add=True), done("bread")])
     check("add writes after what is there", w.now == "milk\neggs\nbread\ntea", w.now)
@@ -104,7 +143,7 @@ def long_text():
 
 
 if __name__ == "__main__":
-    for f in (adding, long_text,):
+    for f in (in_a_row, forgotten, adding, long_text,):
         try: f()
         except Exception as e: check(f.__name__, False, repr(e))
     print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

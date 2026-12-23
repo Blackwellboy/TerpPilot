@@ -351,6 +351,10 @@ class OpenBrain(Web):
     def size(m):
         return len(m["content"]) if isinstance(m["content"], str) else sum(len(p.get("text", "")) or 6000 for p in m["content"])
 
+    def forgets(self, more):
+        """Would it have to drop some of its talk to take in this much more?"""
+        return sum(map(self.size, self.talk)) + more > self.room
+
     def ask(self, text, on_text=None, picture=None):
         if picture and not self.sees:
             text, picture = text + "\n(There is a picture with this, but you cannot see pictures. If the answer needs it, say so.)", None

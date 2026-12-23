@@ -161,6 +161,8 @@ def fit(lines, most, want, what):
         return lines
     said, keep, size = checks.tokens(want) - PLAIN, set(), 200
     hits = [(len(checks.hits(said, checks.tokens(re.sub(r'^\[\d+\] |"id": \d+, |"role": "\w+", ', "", x)))), n) for n, x in enumerate(lines)] if said else []
+    named = {n for score, n in hits if score}
+    hits += [(.5, n) for n, x in enumerate(lines) if FIELD.match(x) and n not in named]         # and then the text fields
     for score, n in sorted(hits, key=lambda x: (-x[0], x[1])):
         if not score or size + len(lines[n]) > most // 2:       # the start of the window says what it is about, so half is for that
             break
@@ -351,17 +353,23 @@ PIECE = 200         # characters typed into an ordinary window before looking wh
 AGAIN = 30000       # characters of changes and talk after which a brain gets the whole window once more
 
 
+FIELD = re.compile(r'\{"id": \d+, "role": "(?:Edit|Document)"|\[\d+\] edit ')
+
+
 def changes(before, now):
     """What is different between two descriptions of a window, or nothing if that is too much to be of use."""
     old, new = before.split("\n"), now.split("\n")
+    fields = [x for x in new if FIELD.match(x)]         # told again each time: he, a step or another program may have changed them back and forth, and "as before" was taken for empty
     had, has = set(old), set(new)
     came, place = [x for x in new if x not in had], lambda x: (re.match(r'\W*"?(?:id|window)?"?\W*\d+|[A-Z][a-z ]+:', x) or [x])[0]
     known = set(map(place, came))
     went = [x for x in old if x not in has and place(x) not in known]       # a line with the same number takes the place of the old one
-    if old[0] != new[0] or sum(map(len, came + went)) > .6 * len(now):
+    still = [x for x in fields if x in had]
+    if old[0] != new[0] or sum(map(len, came + went + still)) > .6 * len(now):
         return None
     return ("The window is as described before" + (", except for this." if came or went else ".") +
-            ("\nThese are new, or take the place of what had their number:\n" + "\n".join(came) if came else "") + ("\nNot there any more:\n" + "\n".join(went) if went else ""))
+            ("\nThese are new, or take the place of what had their number:\n" + "\n".join(came) if came else "") + ("\nNot there any more:\n" + "\n".join(went) if went else "") +
+            ("\nThese text fields hold this now:\n" + "\n".join(still) if still else ""))
 
 
 def mend(line):
@@ -461,6 +469,7 @@ class TerpPilot:
     def __init__(self, hands, brain, approve, emit=lambda kind, **f: None):
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
         self.halted, self.busy = False, threading.Lock()
+        self.leans, self.broken = None, 0       # the window that a short question points back to, and how many questions broke off
         self.called_off = lambda: False     # did he say stop before this job even began? "halted" starts anew with each one
         self.services = {}                  # what the HOST steps call, by name
         self.past = undo.Past()             # what he can take back
@@ -1572,12 +1581,19 @@ class TerpPilot:
         """The window as it is now, told as what changed since this brain saw it last. Nothing if it has to be told in full."""
         last, cut = self.shown, getattr(self.brain, "cut", 0)
         less = may and last and last[:2] == (self.brain, cut) and self.sent - last[2] < AGAIN and changes(last[3], now) or None
+        if less and getattr(self.brain, "forgets", lambda n: False)(len(less) + 6000):         # to take this question in it would drop its oldest talk, and with it perhaps what this points to
+            less = None
+        self.leans = (now, self.broken) if less else None
         self.shown = self.brain, cut, last[2] if less else self.sent + len(now), now
         return less
 
+    def lose(self):
+        """A question that broke off is not in the brain's memory."""
+        self.shown, self.broken = None, self.broken + 1
+
     def think(self, prompt, lines):
         """Turns the model's stream into complete steps as early as possible."""
-        steps = Steps()
+        steps, leans = Steps(), self.leans
 
         def feed(text):
             for step in steps.add(text):
@@ -1586,11 +1602,13 @@ class TerpPilot:
         self.sent += len(prompt)        # how much the brain has been told so far; long memories are slow
         try:
             with self.busy:             # after a stop, let the old answer run out before asking again
+                if leans and leans[1] != self.broken:       # the question it points to broke off meanwhile
+                    prompt += "\nThe window in full, as it is now:\n" + leans[0]
                 self.thought = self.brain.ask(prompt, feed)
                 if not getattr(self.brain, "dropped", False):       # cut off in the middle, the last line is half a step
                     for step in steps.end():
                         lines.put(("step", step))
             lines.put(("end", None))
         except Exception as e:
-            self.shown = None               # a question that broke off is not in its memory
+            self.lose()
             lines.put(("error", e))
