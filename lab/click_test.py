@@ -137,6 +137,31 @@ def or_ask():
     check("the button beside the box it just filled in is the one", r.status == "done" and r.pressed == ["Add@1"], r.r)
 
 
+def by_place():
+    """ "The last one": a model miscounts in a long list, and once one is gone, another one is the last."""
+    def files(names): return [x for k, name in enumerate(names) for x in (thing("ListItem", name, 0, 30 * k), thing("Button", "Delete", 400, 30 * k, n=name))]
+    def drop(w, t): k = w.things.index(t); del w.things[k - 1:k + 1]
+    names = [f"Invoice {n}" for n in range(1, 19)] + ["Scan 7", "Scan 17"]
+    r = go("delete the last one", Win(files(names)), [click(37), gone("Scan 7")], [click(39), gone("Scan 17")], press=drop)
+    check("the last one of twenty is counted by the program", r.pressed == ["Delete@Scan 17"] and r.status == "done" and "number 39" in r.told[0], (r.r, r.pressed, r.told[0][:200]))
+    r = go("delete the last one", Win(files(names)), [click(39), gone("Invoice")], [click(37), gone("Scan 7")], press=drop)
+    check("and once it is gone, the next last one stays", r.pressed == ["Delete@Scan 17"] and len(r.asked) == 1, (r.r, r.pressed, r.asked))
+    r = go("delete Scan 7 and Scan 17", Win(files(names)), [click(37), dict(do="look")], [click(37), gone("Scan 17")], press=drop); check("two that he named both go", r.pressed == ["Delete@Scan 7", "Delete@Scan 17"], (r.r, r.pressed))
+    for said, want in (("delete the fourth one", "Invoice 4"), ("delete the 2nd entry", "Invoice 2"), ("delete the top one", "Invoice 1"), ("remove the second to last one", "Scan 7"), ("delete the one below Scan 7", "Scan 17"), ("delete the entry right above invoice 12", "Invoice 11"), ("delete the one after invoice 1", "Invoice 2")):
+        w = Win(files(names)).read(); found = [w.things[i]["n"] for i in checks.placed(w, said)]; check(f"{said}: {want}", found == [want], found)
+    for said in ("delete invoice 4", "delete the last invoice from May", "delete the one below invoice 99", "delete the thirtieth one", "delete the one above invoice 1"):
+        w = Win(files(names)).read(); found = [w.things[i]["n"] for i in checks.placed(w, said)]; check(f"{said}: not counted", not found or said.startswith("delete the last invoice"), found)
+    grid = Win([thing("Button", "Delete", 100 * (k % 3), 30 * (k // 3), n=k) for k in range(9)]).read(); check("in a grid nobody can say which is the third", not checks.placed(grid, "delete the third one"))
+    alike = ["Pine soap", "Pine soap refill", "Budget draft", "Old budget draft", "Rosa Lind", "Rosa Lindt"]; at = lambda name: 2 * alike.index(name) + 1
+    for said, want in (("delete pine soap", "Pine soap"), ("delete the budget draft", "Budget draft"), ("delete old budget draft", "Old budget draft"), ("delete Rosa Lind", "Rosa Lind")):
+        r = go(said, Win(files(alike)), [click(at(want)), gone("x")], press=drop); check(f"{said}: he said all of its name, so only the yes is asked", r.pressed[:1] == [f"Delete@{want}"] and r.asked[:1] == [f'Delete, beside "{want}"'], (r.r, r.pressed, r.asked))
+    r = go("delete the pine one", Win(files(alike)), [click(1)], press=drop); check("half of a name that fits two is still a question", r.status == "ask" and not r.pressed, r.r)
+    w = Win([dict(t, label="Follow") if t["role"] == "Button" else t for t in files(alike)]); r = go("follow Rosa Lind", w, [click(9)]); check("names that sound the same are a question where nothing else is asked", r.status == "ask" and not r.pressed, r.r)
+    w = Win(files(alike)); read = w.read
+    def titled(): read(); w.title = "My list"; w.order = [(None, "My list")] + w.order; [t.pop("frame", None) for t in w.rows.values()]; return w
+    w.read = titled; w.read(); w.rows = {i: r for i, r in w.rows.items() if r["role"] == "Button"}; w.apart = (None,); check("the title of the window is not the name of the first one", "My list" not in checks.which(w)[1], checks.which(w))
+
+
 def he_changes_his_mind():
     drop = lambda w, t: w.things.__delitem__(slice(w.things.index(t) - 2, w.things.index(t) + 1))
     r = go("no wait, order 3", Win(orders()), [click(5)], [click(8), gone("Order 3")], press=drop, talk=["user: delete order 2"]); check("what he said last goes first, and the one from before is not a second fit", r.pressed == ["Delete@3"] and r.asked == ['Delete, beside "Order 3, 7 mats"'], (r.r, r.asked, r.pressed))
@@ -270,5 +295,5 @@ def what_came_of_it():
     check("stop also ends the waiting", r.status == "stopped" and time.perf_counter() - t < 2, (r.r, time.perf_counter() - t))
 
 
-lookalikes(); or_ask(); he_changes_his_mind(); everyday(); still_the_one(); nothing_over_it(); what_came_of_it()
+lookalikes(); or_ask(); by_place(); he_changes_his_mind(); everyday(); still_the_one(); nothing_over_it(); what_came_of_it()
 print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

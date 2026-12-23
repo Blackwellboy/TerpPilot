@@ -544,6 +544,11 @@ class TerpPilot:
             self.emit("note", text=f"marked: {e!r}"[:200])
         return "\n" + "\n".join(out) if out else ""
 
+    def counted(self, goal):
+        """A model is bad at counting lines, and the program is not."""
+        found = checks.placed(self.window, goal) if self.window is not None and self.window.rows else {}
+        return "\n" + "\n".join(f"Counted from the top, the one he means by its place is number {i}: {what}." for i, what in list(found.items())[:4]) if found else ""
+
     def touch(self, row, **how):
         """Outline what is about to be pressed, so he sees it happen."""
         try:
@@ -582,7 +587,7 @@ class TerpPilot:
                 raise Stop(f"that control now says {window.rows[i].get('label')!r}")
         if self.wish and (open_ := checks.doubt(step, window, self.wish, " ".join([self.goal, self.spoken] + [f"{n} {v or ''}" for n, v in self.filled.values()]), self.turned)):
             kind, found = open_
-            if kind == "ask" and checks.described(step, window, self.wish) and self.risk(step, window):
+            if kind == "ask" and (checks.described(step, window, self.wish) or checks.in_full(step, window, self.wish)) and self.risk(step, window):
                 return step                         # he is asked before it runs anyway, and that question says which one it is
             if kind == "ask" or self.doubted:       # told once that another one fits better, and it still thinks otherwise: he decides
                 raise Unsure(checks.question(window, found if kind == "ask" else [found, step["id"]]))
@@ -597,7 +602,8 @@ class TerpPilot:
         if self.last and not self.last.quiet:
             self.last.seen(self.check)
         left = [p for p in self.presses if p.worked is False]
-        why = left and checks.again(left, checks.Press(step, window, what, window.rows.get(step.get("id"))))
+        new = (left or self.presses and what) and checks.Press(step, window, what, window.rows.get(step.get("id")))
+        why = left and checks.again(left, new) or new and not self.turned and checks.enough(self.presses, new, self.goal)
         if why:
             raise Stop(why)
 
@@ -961,7 +967,7 @@ class TerpPilot:
             self.known = self.window.at["window_id"], checks.names(self.window)
             return self.window.describe()
 
-        points = lambda: "" if self.guest or not desktop else self.pointed(goal)
+        points = lambda: "" if self.guest else ("" if not desktop else self.pointed(goal)) + self.counted(goal)
         places = lambda: "\n" + desktop.describe(self.window) if desktop else ""
         said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk else ""
         try:
