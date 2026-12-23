@@ -80,6 +80,23 @@ def the_app_he_named_and_no_other():
             and opens("Spotfy", "Spotify") == "Spotify" and opens("disc cord", "Discord") == "Discord" and opens("Chrome", "Google Chrome") == "Google Chrome")
 
 
+@test
+def another_site_gets_a_tab_of_its_own():
+    """With a form half filled in on one .co.uk site, "open the BBC" went there in the same tab. The same from Gmail or a Google document to a Google search."""
+    def goes(here, there):
+        d, went = desktop.Desktop.__new__(desktop.Desktop), []
+        d.windows, d.opener = lambda: [], lambda url: went.append("new tab") or (_ for _ in ()).throw(pilot.Stop("enough"))
+        page_ = Fake(app="chrome.exe", url=here, read=lambda: None, visit=lambda url: went.append("same tab"))
+        try:
+            d.go(there, False, page_)
+        except pilot.Stop:
+            pass
+        return went
+    new = [("https://www.amazon.co.uk/checkout", "https://www.bbc.co.uk/"), ("https://mail.google.com/mail/u/0/", "https://www.google.com/search?q=x"), ("https://docs.google.com/document/d/1", "https://www.google.com/search?q=x"), ("https://a.github.io/", "https://b.github.io/")]
+    same = [("https://www.youtube.com/watch?v=1", "https://youtube.com/results?search_query=x"), ("https://twitter.com/home", "https://x.com/explore"), ("https://m.youtube.com/", "https://www.youtube.com/")]
+    return all(goes(*x) == ["new tab"] for x in new) and all(goes(*x) == ["same tab"] for x in same)
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
