@@ -200,6 +200,14 @@ def lies_over(window_id, row):
         front = u.GetWindow(hwnd, 6)            # the dialog that it waits for
         if not front or front == window_id:
             return None
+        try:                                    # what is in that dialog is read with this window, and it is what can be pressed now
+            a, f = client(), row["frame"]
+            found = a.ElementFromHandle(front).FindAll(4, a.CreatePropertyCondition(NAME, row.get("label") or ""))
+            for b in (found.GetElement(i).CurrentBoundingRectangle for i in range(min(found.Length, 200))):
+                if all(abs(p - q) <= 3 for p, q in zip((b.left, b.top, b.right, b.bottom), (f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"]))):
+                    return lies_over(front, row)
+        except (comtypes.COMError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
         u.GetWindowTextW(w.HWND(front), name, 200)
         return name.value.strip() or "a dialog"
     try:

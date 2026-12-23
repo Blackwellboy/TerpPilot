@@ -41,7 +41,9 @@ def main():
             r = press(name); check(f"{name} is pressed", r[0] == [name], r)
         r = press("Under"); check("one under a notice is not, and it says what is in the way", not r[0] and "Please wait" in r[1], r)
         r = press("Dialog"); check("this one opens a dialog", r[0] == ["Dialog"], r); time.sleep(.5); d.front = here
-        r = press("Free"); check("while that waits for an answer, nothing behind it is pressed", not r[0] and "Save changes?" in r[1], r)
+        r = press("Free"); check("while that waits for an answer, nothing behind it is pressed", not r[0] and "Save changes?" in r[1], r); d.front = here
+        r = press("Keep"); check("but the button in that dialog is", r[0] == ["Keep"], r); time.sleep(.4); d.front = here
+        r = press("Free"); check("and then the one behind it again", r[0] == ["Free"], r)
     finally:
         p.kill(); h.close()
     print("all right" if not bad else f"{len(bad)} wrong"); sys.stdout.flush(); os._exit(bool(bad))
