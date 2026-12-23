@@ -7,7 +7,7 @@ import sys, tempfile
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT); sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-import page, pilot, system                                          # page first, as in app.py
+import page, pilot, strokes, system                                          # page first, as in app.py
 from pc import Trouble
 
 bad = []
@@ -57,6 +57,18 @@ def enter():
             page.Page.key(Fake(at=dict(window_id=1), stir=lambda: None), name)
     finally:
         page.u = real
+    held, real = [], strokes.u
+    for down in (0, 0x8000):                    # nothing else is down; he holds shift just then, so the keys go another way
+        held.append([])
+        strokes.u = Fake(PostMessageW=lambda hwnd, *m: held[-1].append(m[:2]), SendMessageTimeoutW=lambda hwnd, *m: held[-1].append(m[:2]), GetAsyncKeyState=lambda m: down, GetWindowThreadProcessId=lambda *a: 1,
+                         AttachThreadInput=lambda *a: 1, GetKeyboardState=lambda a: 1, SetKeyboardState=lambda a: 1)
+        try:
+            pen = strokes.Pen(1)
+            pen.letters = True
+            pen.send([(0x100, 32, 1), (0x100, 32, 1 | 1 << 30), (0x101, 32, 1)])
+        finally:
+            strokes.u = real
+    check("a key that is held gives one letter each time, not two", held == [[(0x100, 32), (0x100, 32), (0x101, 32)], [(0x100, 32), (0x102, 32), (0x100, 32), (0x102, 32), (0x101, 32)]], held)
     check("a key is sent once, the browser makes the letter itself", sent == [(what, code) for code in (32, 9, 8) for what in (0x100, 0x101)], sent)
 
 

@@ -84,6 +84,7 @@ class Pen:
 
     def __init__(self, hwnd, show=lambda x, y, down: None, going=lambda: None):
         self.hwnd, self.show, self.going, self.shown, self.stuck, self.trip = hwnd, show, going, 0, False, None
+        self.letters = False                    # a browser makes the letter of a posted key itself, and of a sent one it does not
         self.queued = False                     # a normal window: its lists look for the release among what is still waiting, so there nothing may overtake
 
     def look(self):
@@ -120,6 +121,8 @@ class Pen:
                 try:
                     for m in messages:
                         u.PostMessageW(self.hwnd, *m) if self.queued else u.SendMessageTimeoutW(self.hwnd, *m, 2, 800, c.byref(out))
+                        if self.letters and not self.queued and m[0] == 0x100 and m[1] in (13, 32, 8, 27, 9):
+                            u.SendMessageTimeoutW(self.hwnd, 0x102, m[1], m[2], 2, 800, c.byref(out))
                     for _ in range(3 * self.queued):
                         time.sleep(.01)         # what is asked overtakes what is posted, so not just once
                         u.SendMessageTimeoutW(self.hwnd, 0, 0, 0, 2, 800, c.byref(out))
@@ -1481,12 +1484,11 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
             if "EDIT" in kind(hwnd).upper() and u.GetWindowLongW(hwnd, -16) & 0x20:
                 raise Trouble(HIS)              # a password box
         same, base = self.unchanged(window), 1 | u.MapVirtualKeyW(code, 0) << 16 | (1 << 24 if code in range(33, 41) or code == 46 else 0)
-        letter = [(0x102, code, base)] if page and code in (13, 32, 8, 27, 9) else []
         pen = Pen(hwnd, self.show, self.going)
         pen.look()
-        pen.queued = not page
-        going = self.keep(held.Held(window.at["window_id"], hwnd, name, pen.send, [(0x100, code, base)] + letter, [(0x101, code, base | 3 << 30)],
-                                    [(0x100, code, base | 1 << 30)] + letter, seconds, **self.watch(window)), name, same)
+        pen.queued, pen.letters = not page, page
+        going = self.keep(held.Held(window.at["window_id"], hwnd, name, pen.send, [(0x100, code, base)], [(0x101, code, base | 3 << 30)],
+                                    [(0x100, code, base | 1 << 30)], seconds, **self.watch(window)), name, same)
         if going is None and same():
             raise Trouble(f"{self.did}, but nothing in the window changed. Some programs only take keys while they are in front")
         return going
