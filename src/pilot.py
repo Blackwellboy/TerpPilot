@@ -482,10 +482,13 @@ class TerpPilot:
         """A web address can carry things out. Which words in it did the user not say?"""
         said = set(re.findall(r"[a-z0-9]+", spoken.casefold()))
         parts = urlsplit(url)
-        own = [v for _, v in parse_qsl(parts.query)] + [unquote(parts.path), unquote(parts.fragment)] + (parts.hostname or "").split(".")[:-2]
+        pairs = parse_qsl(parts.query, keep_blank_values=True)          # "?secret" has no value and is carried out just the same
+        own = [v for _, v in pairs] + [n for n, v in pairs if not v] + [unquote(parts.path), unquote(parts.fragment)] + (parts.hostname or "").split(".")[:-2]
         said |= {"www", "search", "results", "home", "watch"}
-        new = [x for x in re.findall(r"[^\s/+,&=?.:_-]+", " ".join(own).casefold()) if x not in said]
-        odd = [x for x in new if "@" in x or len(x) > 24 or len(x) > 7 and re.search(r"\d", x) and re.search(r"[a-z]", x)]
+        split = lambda some: [x for x in re.findall(r"[^\s/+,&=?.:_-]+", " ".join(some).casefold()) if x not in said]
+        strange = lambda x: "@" in x or len(x) > 24 or len(x) > 7 and re.search(r"\d", x) and re.search(r"[a-z]", x)
+        new = split(own) + [x for x in split(n for n, v in pairs if v) if strange(x)]           # "search_query" is the site's word, "hunter2password" is not
+        odd = [x for x in new if strange(x)]
         return new if odd or len(new) > 6 else []
 
     def pointed(self, goal):
