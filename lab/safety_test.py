@@ -1,0 +1,73 @@
+"""Things that must never go wrong quietly: his files, his money, the right field, the right app. No model, no window: only the rules.
+
+    python lab/safety_test.py
+"""
+from here import ROOT
+import json, os, sys, tempfile, threading, time
+from pathlib import Path
+from types import SimpleNamespace as Fake
+sys.path.insert(0, ROOT)
+import app              # first: it loads the others in the right order
+import pc, system
+
+TESTS = []
+test = TESTS.append
+
+
+@test
+def a_copy_beside_the_original_leaves_the_original():
+    """"Make a copy of that file in Downloads", and it was in Downloads: copying failed, and the clean-up deleted the original for good."""
+    s = system.System.__new__(system.System)
+    s.host, s.found = Fake(approve=lambda *a: False, said="make a copy of it in there"), []
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        (d / "report.txt").write_text("only one")
+        (d / "Photos").mkdir()
+        (d / "Photos" / "1.txt").write_text("only one")
+        s.files, s.found = Fake(dirty=set(), where=lambda to: [d]), [str(d / "report.txt"), str(d / "Photos")]
+        for _ in range(2):
+            s.do_file(dict(how="copy", n="all", to="downloads"), None)
+        there = sorted(x.name for x in d.iterdir())
+        return (there == ["Photos", "Photos - Copy", "Photos - Copy (2)", "report - Copy (2).txt", "report - Copy.txt", "report.txt"]
+                and all((d / x).read_text() == "only one" for x in ("report.txt", "report - Copy.txt", "Photos/1.txt", "Photos - Copy (2)/1.txt")))
+
+
+@test
+def a_failed_copy_clears_away_only_its_own():
+    """A file that somebody else put there in the same moment is not ours to delete. And a folder does not go into itself."""
+    s = system.System.__new__(system.System)
+    s.host, s.found, s.files = Fake(approve=lambda *a: False), [], Fake(dirty=set())
+    with tempfile.TemporaryDirectory() as d:
+        a, b = Path(d, "a.txt"), Path(d, "b.txt")
+        a.write_text("mine"), b.write_text("theirs")
+        Path(d, "box").mkdir()
+        real, seen = os.path.exists, [0]
+        def exists(p):                          # not there when it is asked, there a moment later
+            seen[0] += str(p) == str(b)
+            return real(p) and not (str(p) == str(b) and seen[0] == 1)
+        os.path.exists = exists
+        try:
+            s.carry(str(a), str(b), False)
+            return False
+        except pc.Trouble:
+            pass
+        finally:
+            os.path.exists = real
+        try:
+            s.carry(str(Path(d, "box")), str(Path(d, "box", "box")), False)
+            return False
+        except pc.Trouble:
+            return a.read_text() == "mine" and b.read_text() == "theirs" and Path(d, "box").is_dir()
+
+
+if __name__ == "__main__":
+    bad = 0
+    for f in TESTS:
+        try:
+            ok, why = f(), ""
+        except Exception as e:
+            ok, why = False, repr(e)[:200]
+        bad += not ok
+        print("PASS" if ok else "FAIL", f.__name__, why)
+    print(f"{len(TESTS) - bad}/{len(TESTS)}")
+    sys.exit(bool(bad))
