@@ -14,8 +14,8 @@ import words
 PRESSED = {"Button", "SplitButton", "CheckBox", "RadioButton"}          # what does something when it is pressed; a link only leads somewhere
 PICKED = {"ListItem", "DataItem", "TreeItem"}
 PLACED = re.compile(r"\b(first|last|top|bottom|upper|lower|next|previous|other|left|right(?! now| away)|middle|newest|latest|oldest|recent|nearest|closest|cheapest|biggest|largest|smallest|highest|lowest|longest|"
-                    r"shortest|best|worst|all|every|each|both|any|either|whichever|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|this|these|those|marked|selected|highlighted)\b", re.I)
-TAME = re.compile(r"\W*(next|previous|back|close|dismiss|cancel|search|ok|okay|skip|menu|more|show more|see more|load more|refresh|got it)\b(?: page| results)?\W*$", re.I)      # pressing the other one does no harm, so nobody is asked
+                    r"shortest|best|worst|all|every|each|both|any|either|whichever|second|third|fourth|fifth|some|something|anything|random|whatever|\d+(?:st|nd|rd|th)|this|these|those|marked|selected|highlighted)\b", re.I)
+TAME = re.compile(r"\W*(next|previous|back|close|dismiss|cancel|search|ok|okay|skip|menu|more|show more|see more|load more|refresh|got it|expand|collapse|details|show details|info)\b(?: page| results)?\W*$", re.I)      # pressing the other one does no harm, so nobody is asked
 MANY = 300              # more of one name than this are only counted
 
 
@@ -133,13 +133,15 @@ def hits(said, about):
 
 
 NOT_THAT = re.compile(r"(?<!why )(?<!do )(?<!did )(?<!does )\b(?:not|instead of|rather than)\b.*?(?=[,.;!?]|\bbut\b|$)", re.I)
+INTO = re.compile(r"(\b(?:change|set|rename)\b.*?\w.*?)\bto\b[^,.;!?]*", re.I)         # "change Ada's role to viewer": what it becomes says nothing about which one
+VERBS = set("please no wait want need just get delete remove erase trash cancel send submit reply buy pay order add edit change press click tap hit push button link do go make again now thing item entry row".split())
 ANOTHER = re.compile(r"\b(one|ones|instead|not that|not this|wrong)\b", re.I)
 
 
 def doubt(step, window, goal, more="", turned=False):
     """Is it settled which of the lookalikes he means? Nothing if it is. Else ("other", id): his words fit that one better. Or ("ask", ids): they fit all of these.
     turned: with these words he changed what he had asked for (more), so the old ones may settle it but never speak for another one."""
-    goal = NOT_THAT.sub(" ", goal)
+    goal = INTO.sub(r"\1 ", NOT_THAT.sub(" ", goal))
     i = step.get("id")
     row = window.rows.get(i)
     if step["do"] != "click" or not goal or not row or getattr(window, "blind", False) or row["role"] not in PRESSED | (set() if hasattr(window, "tap") else PICKED):
@@ -159,6 +161,14 @@ def doubt(step, window, goal, more="", turned=False):
                 break
             return None if best == [i] else ("ask", best) if i in best else ("other", best[0])
     return "ask", ids
+
+
+def described(step, window, goal):
+    """Did he say something about it that no name here fits? "The car one" may well be "Vehicle insurance", and the model can know that."""
+    row = window.rows[step["id"]]
+    seen = set().union(*(tokens(which(window)[j]) for j in next(x for x in twins(window.rows) if step["id"] in x)))
+    left = tokens(ANOTHER.sub(" ", NOT_THAT.sub(" ", goal))) - tokens(row["label"]) - VERBS
+    return bool(left - hits(seen, left))
 
 
 def question(window, ids):

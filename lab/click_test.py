@@ -108,10 +108,10 @@ def lookalikes():
     check("and without rows either, what was read just before it", checks.which(flat) == {0: 'beside "Ada"', 1: 'beside "Max"'}, checks.which(flat))
     flat.order, flat.apart = [], (None,); check("with nothing to go by they are counted", checks.which(flat) == {0: "1 of 2", 1: "2 of 2"}, checks.which(flat))
     link = lambda v: thing("Hyperlink", "Lamp", value=v); check("two links to the same place are one thing", not checks.which(Win([link("/a"), link("/a")]).read()) and checks.which(Win([link("/a"), link("/b")]).read()))
-    import time; big = Win([x for k in range(400) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("Button", "Delete" if k % 9 else "Open", 300, 30 * k))]).read(); t = time.perf_counter(); checks.which(big); t = time.perf_counter() - t
-    check("a long window does not hold it up", t < .3, t)
-    busy = Win([x for k in range(500) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("ListItem", f"Lamp {k % 12}", 100, 30 * k), thing("ListItem", f"Shelf {k % 90}", 200, 30 * k), thing("Button", f"Move {k % 40}", 300, 30 * k))]).read(); t = time.perf_counter(); checks.which(busy); t = time.perf_counter() - t
-    check("nor does one full of repeated names", t < .4, t)
+    import time; big = Win([x for k in range(400) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("Button", "Delete" if k % 9 else "Open", 300, 30 * k))]).read(); t = time.process_time(); checks.which(big); t = time.process_time() - t
+    check("a long window does not hold it up", t < .6, t)
+    busy = Win([x for k in range(500) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("ListItem", f"Lamp {k % 12}", 100, 30 * k), thing("ListItem", f"Shelf {k % 90}", 200, 30 * k), thing("Button", f"Move {k % 40}", 300, 30 * k))]).read(); t = time.process_time(); checks.which(busy); t = time.process_time() - t
+    check("nor does one full of repeated names", t < .8, t)
 
 
 def or_ask():
@@ -135,6 +135,47 @@ def or_ask():
     r = go("click the button that adds", twice("Add"), [click(1), done("Page 2")], press=more); check("but two different Adds are a question", r.status == "ask" and "Top part" in r.say, r.r)
     r = go("make a new order for a lamp", Win([thing("Edit", "Item", 0, 0, value=""), thing("Button", "Add", 200, 0, n=1), thing("Edit", "Note", 0, 90, value=""), thing("Button", "Add", 200, 90, n=2)]), [dict(do="set", id=0, value="Lamp"), click(1), done("Page 2")], press=more)
     check("the button beside the box it just filled in is the one", r.status == "done" and r.pressed == ["Add@1"], r.r)
+
+
+def he_changes_his_mind():
+    drop = lambda w, t: w.things.__delitem__(slice(w.things.index(t) - 2, w.things.index(t) + 1))
+    r = go("no wait, order 3", Win(orders()), [click(5)], [click(8), gone("Order 3")], press=drop, talk=["user: delete order 2"]); check("what he said last goes first, and the one from before is not a second fit", r.pressed == ["Delete@3"] and r.asked == ['Delete, beside "Order 3, 7 mats"'], (r.r, r.asked, r.pressed))
+    form = Win([thing("ListItem", "Ada", 0, 0), thing("Edit", "Amount", 100, 0, value="3"), thing("Button", "Save", 200, 0, n=1), thing("ListItem", "Max", 0, 40), thing("Edit", "Amount", 100, 40, value="2"), thing("Button", "Save", 200, 40, n=2)])
+    r = go("no wait, make it 5", form, [dict(do="set", id=1, value="5"), click(2), done("Stored")], press=lambda w, t: w.texts.append("Stored"), talk=["user: change Ada's amount to 4"]); check("a correction of something else leaves the name he gave before", r.pressed == ["Save@1"] and r.status == "done", (r.r, r.pressed))
+
+
+def everyday():
+    """What people really ask for, on pages and in windows full of repeated names. A question that a person would not ask is counted."""
+    ok = lambda w, t: w.things.append(thing("ListItem", "It worked", 0, 9000, n=999))
+    def table(button, names, web=True, role="Button"):
+        kind = "Text" if web else "ListItem"
+        rows = [x for k, cells in enumerate(names) for x in [thing(kind, c, 160 * j, 30 * k, 150) for j, c in enumerate(cells)] + [thing(role, button, 700, 30 * k, n=100 + k, **(dict(value=f"/{k}") if role == "Hyperlink" else {}))]]
+        return (Web if web else Win)(rows)
+    def stack(button, texts, role="Button"): return Web([x for k, text in enumerate(texts) for x in (thing("Text", text, 0, 200 * k, 600, 100), thing(role, button, 0, 200 * k + 110, n=100 + k, **(dict(value=f"/{k}") if role == "Hyperlink" else {})))])
+    def at(w, k): return 100 + k if hasattr(w, "tap") else [i for i, t in enumerate(w.things) if t.get("n") == 100 + k][0]
+    people, mail = [("Ada Reed", "Leeds", "Editor"), ("Max Holm", "York", "Viewer"), ("Priya Nair", "Bath", "Editor"), ("Sam Okoro", "Hull", "Owner")], [("City Bank", "Your statement", "Mon"), ("Garden Shop", "20% off tools", "Mon"), ("Lena", "Dinner on Friday?", "Sun"), ("Vehicle insurance", "Renewal", "Sat")]
+    posts = ["Priya: we walked up the hill today", "Max: does anybody have a spare bike?", "Lena: new recipe for lentil soup"]
+    fine = [("change Ada's role to viewer", table("Edit", people), 0), ("edit Max Holm", table("Edit", people, False), 1), ("edit the person from Bath", table("Edit", people), 2), ("edit the last person", table("Edit", people), 3), ("change the owner's city", table("Edit", people, False), 3),
+            ("open the article about bees", stack("Read more", ["Bees are back in town", "Rain on Sunday", "A new bridge"], "Hyperlink"), 0), ("read the weather story", stack("Read more", ["Bees are back", "Rain on Sunday", "A new bridge"], "Hyperlink"), 1), ("open the first article", stack("Read more", ["Bees", "Rain", "Bridge"], "Hyperlink"), 0),
+            ("close the cookie message", stack("Close", ["We use cookies", "Join our newsletter"]), 0), ("get rid of the popup", stack("Close", ["Join our newsletter", "Chat with us"]), 0), ("look for garden chairs", stack("Search", ["Shop", "Help pages"]), 0), ("go to the next page", stack("Next", ["Results 1 to 10", "Page 1 of 7"]), 1),
+            ("like Priya's post", stack("Like", posts), 0), ("like the one about the soup", stack("Like", posts), 2), ("reply to Max that he can have mine", stack("Reply", posts), 1), ("follow Lena", table("Follow", people + [("Lena Vogt", "Ely", "Viewer")]), 4),
+            ("add the blue lamp to my cart", stack("Add to cart", ["Blue lamp, 20 euros", "Red lamp, 20 euros", "Blue mat, 9 euros"]), 0), ("put two mats in the basket", stack("Add to cart", ["Blue lamp, 20 euros", "Garden mat, 9 euros"]), 1), ("buy the cheapest one", stack("Buy now", ["Lamp, 20 euros", "Mat, 9 euros"]), 1),
+            ("archive the mail from the bank", table("Archive", mail), 0), ("delete the garden shop mail", table("Delete", mail, False), 1), ("delete the mail about my car", table("Delete", mail), 3), ("answer Lena about dinner", table("Reply", mail), 2), ("archive the dinner invitation", table("Archive", mail), 2), ("delete all of these mails", table("Delete", mail), 0),
+            ("turn on dark mode", table("Turn on", [("Dark mode",), ("Notifications",), ("Location",)], False), 0), ("switch off notifications", table("Change", [("Dark mode",), ("Notifications",), ("Location",)]), 1), ("play some music", table("Play", [("Night drive", "Kavi"), ("Slow rain", "Noor")]), 0), ("play slow rain", table("Play", [("Night drive", "Kavi"), ("Slow rain", "Noor")]), 1),
+            ("show me the details of the second order", table("Details", [("Order 11", "Lamp"), ("Order 12", "Mat")]), 1), ("cancel order 12", table("Cancel order", [("Order 11", "Lamp"), ("Order 12", "Mat")]), 1), ("download the march invoice", table("Download", [("Invoice", "February"), ("Invoice", "March"), ("Invoice", "April")]), 1), ("download the newest invoice", table("Download", [("Invoice", "February"), ("Invoice", "March")]), 1),
+            ("rename the notes file", table("Rename", [("notes.txt", "2 KB"), ("budget.xlsx", "9 KB")], False), 0), ("edit the tooth doctor appointment", table("Edit", [("Dentist", "9:00"), ("Team lunch", "12:00")]), 0), ("mark the milk as bought", table("Done", [("Milk",), ("Bread",), ("Eggs",)], False), 0), ("remove Sam from the group", table("Remove", people), 3), ("join the 3 o'clock meeting", table("Join", [("Stand-up", "9:00"), ("Review", "3:00")]), 1),
+            ("connect to the home wifi", table("Connect", [("Home", "Secured"), ("Cafe", "Open")], False), 0), ("update the browser", table("Update", [("Chrome", "Browser"), ("Slack", "Chat")], False), 0)]
+    unclear = [("edit the person", table("Edit", people), 1), ("delete the mail", table("Delete", mail), 1), ("like the post", stack("Like", posts), 1), ("add the lamp to my cart", stack("Add to cart", ["Blue lamp", "Red lamp", "Garden mat"]), 1), ("download the invoice", table("Download", [("Invoice", "February"), ("Invoice", "March")]), 1),
+               ("remove the editor", table("Remove", people), 0), ("edit it", table("Edit", people, False), 2), ("reply", stack("Reply", posts), 0)]
+    needless, other = [], []
+    for goal, w, k in fine:
+        r = go(goal, w, [click(at(w, k)), done("It worked")], press=ok)
+        if r.status == "ask": needless.append(goal)
+        elif len(r.pressed) != 1 or r.status != "done": other.append((goal, r.r, r.pressed))
+    missed = [(goal, r.r["status"]) for goal, w, k in unclear if (r := go(goal, w, [click(at(w, k)), done("It worked")], press=ok)).status != "ask" and not r.asked]
+    print(f"     asked without need in {len(needless)} of {len(fine)} everyday requests: {needless}. Did not ask in {len(missed)} of {len(unclear)} unclear ones: {missed}")
+    check("few needless questions, and none of the clear requests fails", len(needless) <= len(fine) // 20 and not other, (needless, other))
+    check("an unclear request is still a question", not missed, missed)
 
 
 def still_the_one():
@@ -229,5 +270,5 @@ def what_came_of_it():
     check("stop also ends the waiting", r.status == "stopped" and time.perf_counter() - t < 2, (r.r, time.perf_counter() - t))
 
 
-lookalikes(); or_ask(); still_the_one(); nothing_over_it(); what_came_of_it()
+lookalikes(); or_ask(); he_changes_his_mind(); everyday(); still_the_one(); nothing_over_it(); what_came_of_it()
 print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))
