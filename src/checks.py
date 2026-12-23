@@ -338,9 +338,21 @@ class Press:
         self.name = short((row or {}).get("label") or step.get("keys") or " > ".join(step.get("path") or []) or step.get("target") or "that control", 80)
         self.key = do, role, self.name, which(window).get(step.get("id")) if row and not getattr(window, "blind", False) else None
         self.asked = bool(what)                 # he had to say yes to it
+        self.alike = self.same(window) if self.key[3] else []
         self.once = self.asked or role in ("CheckBox", "Button", "SplitButton") and on is not None or do != "key" and bool(ONCE.search(self.name))
         self.quiet = not self.once and (do == "key" or role in ("Edit", "Text", "ComboBox") or bool(on) or getattr(window, "blind", False))        # nothing has to show: a cursor, an arrow key, a row that was selected already
         self.before, self.at = self.look(), time.perf_counter()
+
+    def same(self, window):
+        """What tells the lookalikes of the pressed one apart, as they are now."""
+        names = which(window)
+        return sorted(names.get(i) or "" for i, r in window.rows.items() if (r["role"], short(r.get("label") or "", 80)) == self.key[1:3])
+
+    def took(self, window):
+        """Did the press take away the entry it belongs to, and only that one? A line that says "Removed: Pine soap" still has its name in it."""
+        one = self.key[3] or ""
+        return one.startswith("beside") and self.alike.count(one) == 1 and len(self.alike) > 2 and window.at["window_id"] == self.window.at["window_id"] and \
+            not getattr(window, "blind", False) and self.same(window) == [x for x in self.alike if x != one]
 
     def look(self):
         w = self.window

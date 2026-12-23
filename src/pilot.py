@@ -882,6 +882,8 @@ class TerpPilot:
                     return same is not None and looks(was) not in map(looks, same)
                 old = [r for r in (before and looks(before.rows.get(x["changed"])), self.prior.get(x["changed"])) if r]
                 return any(r != now for r in old)
+            if isinstance(x, dict) and "gone" in x and not window.holds(x) and self.last and self.last.took(window):        # the row is gone, and a line above says which one it was
+                return bool(said := checks.tokens(x["gone"])) and said <= checks.tokens(self.last.key[3]) - {"beside"}
             return window.holds(x)
         while True:
             try:
@@ -1174,7 +1176,7 @@ class TerpPilot:
                 if self.steps and not missing and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
                 unproven = not missing
-                trouble = ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) if missing else
+                trouble = ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (f'. The entry {self.last.key[3]} is gone from the list, though' if self.last and self.last.took(self.window) else "") if missing else
                            "your checks already held before you started, so they prove nothing. Give a check that shows the "
                            "change, or repeat the same ending if the window shows none")
             if trouble:

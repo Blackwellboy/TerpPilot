@@ -160,6 +160,10 @@ def by_place():
     w = Win(files(alike)); read = w.read
     def titled(): read(); w.title = "My list"; w.order = [(None, "My list")] + w.order; [t.pop("frame", None) for t in w.rows.values()]; return w
     w.read = titled; w.read(); w.rows = {i: r for i, r in w.rows.items() if r["role"] == "Button"}; w.apart = (None,); check("the title of the window is not the name of the first one", "My list" not in checks.which(w)[1], checks.which(w))
+    say = lambda w, t, extra=0: (drop(w, t), w.texts.append(f"Delete: {t['n']}"))
+    r = go("delete Scan 7", Win(files(names)), [click(37), gone("Scan 7")], press=lambda w, t: say(w, t) and None); check("a line that names what was removed does not mean that it is still there", r.status == "done" and len(r.told) == 1, (r.r, r.told[1:]))
+    r = go("delete Scan 7", Win(files(names)), [click(37), gone("Scan 7")], [dict(do="fail", say="It is still there.")], press=lambda w, t: w.texts.append("Delete: Scan 7")); check("and if the entry is still there, it is not gone", r.status == "fail", r.r)
+    r = go("delete Scan 7", Win(files(names)), [click(37), gone("Invoice 3")], [dict(do="fail", say="x")], press=lambda w, t: say(w, t) and None); check("nor does it speak for another one", r.status == "fail" and "Scan 7" in r.told[1] and "is gone from the list" in r.told[1], (r.r, r.told[1:]))
 
 
 def he_changes_his_mind():
