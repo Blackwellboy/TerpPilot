@@ -148,7 +148,7 @@ class Desktop:
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or re.search(r"[\s\"<>|^`]", parts.geturl()):
             raise Stop("that is not a web address I can open")
         browsers = lambda: [x for x in self.windows() if x["app_name"].casefold() in BROWSERS]
-        site = lambda host: ".".join((host or "").casefold().removeprefix("www.").split(".")[-2:]).replace("twitter.com", "x.com")
+        site = lambda host: re.sub(r"^(?:www|m|mobile)\.", "", (host or "").casefold()).replace("twitter.com", "x.com")       # all of the name: bbc.co.uk is not amazon.co.uk, and a search is not his mail
         if current is not None and hasattr(current, "visit") and current.app.casefold() in BROWSERS:
             current.read()
             if site(urlsplit(current.url).hostname) == site(parts.hostname):        # already on this site: stay in the same tab
