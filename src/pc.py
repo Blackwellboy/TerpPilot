@@ -209,28 +209,39 @@ class Notes:
 
     def all(self):
         try:
-            return [x[2:].strip() for x in self.path.read_text("utf-8").splitlines() if x.startswith("- ")]
-        except OSError:
+            return [self.note(x) for x in self.path.read_text("utf-8").splitlines() if self.note(x)]
+        except (OSError, ValueError):
             return []
 
-    def save(self, notes):
+    note = staticmethod(lambda line: line[2:].strip() if line.startswith("- ") else "")
+
+    def lines(self):
+        """All of the file, before it is written again. He writes in it too, so what cannot be read is not written over, and lines that are no notes stay."""
+        try:
+            return self.path.read_text("utf-8").splitlines()
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):
+            raise Trouble("I cannot read the file with my notes just now, so I left it as it is")
+
+    def save(self, lines):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         new = self.path.with_suffix(".new")
-        new.write_text("".join(f"- {n}\n" for n in notes), "utf-8")
+        new.write_text("".join(x + "\n" for x in lines), "utf-8")
         new.replace(self.path)
 
     def add(self, note):
         note = re.sub(r"\s+", " ", str(note)).strip()[:400]
         if not note:
             raise Trouble("there was nothing to remember")
-        old = self.all()
-        if note.casefold() not in [n.casefold() for n in old]:
-            self.save(old + [note])
+        old = self.lines()
+        if note.casefold() not in [self.note(x).casefold() for x in old]:
+            self.save(old + ["- " + note])
 
     def drop(self, note):
         """Forget one note, given word for word."""
-        old = self.all()
-        left = [n for n in old if n.casefold() != str(note).strip().casefold()]
+        old = self.lines()
+        left = [x for x in old if not self.note(x) or self.note(x).casefold() != str(note).strip().casefold()]
         if len(left) == len(old):
             raise Trouble(f"there is no note {str(note)[:80]!r}")
         self.save(left)
