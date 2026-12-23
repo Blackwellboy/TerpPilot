@@ -106,10 +106,12 @@ def lookalikes():
     check("without places on the screen, the row it is in tells", checks.which(inside) == {1: 'beside "Row 0"', 3: 'beside "Row 1"'}, checks.which(inside))
     flat = Win([dict(role="Button", label="Open"), dict(role="Button", label="Open")]).read(); flat.order = [(None, "Ada"), (0, "Open"), (None, "Max"), (1, "Open")]
     check("and without rows either, what was read just before it", checks.which(flat) == {0: 'beside "Ada"', 1: 'beside "Max"'}, checks.which(flat))
-    flat.order = []; check("with nothing to go by they are counted", checks.which(flat) == {0: "1 of 2", 1: "2 of 2"}, checks.which(flat))
+    flat.order, flat.apart = [], (None,); check("with nothing to go by they are counted", checks.which(flat) == {0: "1 of 2", 1: "2 of 2"}, checks.which(flat))
     link = lambda v: thing("Hyperlink", "Lamp", value=v); check("two links to the same place are one thing", not checks.which(Win([link("/a"), link("/a")]).read()) and checks.which(Win([link("/a"), link("/b")]).read()))
     import time; big = Win([x for k in range(400) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("Button", "Delete" if k % 9 else "Open", 300, 30 * k))]).read(); t = time.perf_counter(); checks.which(big); t = time.perf_counter() - t
     check("a long window does not hold it up", t < .3, t)
+    busy = Win([x for k in range(500) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("ListItem", f"Lamp {k % 12}", 100, 30 * k), thing("ListItem", f"Shelf {k % 90}", 200, 30 * k), thing("Button", f"Move {k % 40}", 300, 30 * k))]).read(); t = time.perf_counter(); checks.which(busy); t = time.perf_counter() - t
+    check("nor does one full of repeated names", t < .4, t)
 
 
 def or_ask():

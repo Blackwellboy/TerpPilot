@@ -4,6 +4,7 @@ Plain functions on the rows of a window, so all of it can be tested without one.
 """
 import re
 import time
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
 import native
@@ -15,7 +16,7 @@ PICKED = {"ListItem", "DataItem", "TreeItem"}
 PLACED = re.compile(r"\b(first|last|top|bottom|upper|lower|next|previous|other|left|right(?! now| away)|middle|newest|latest|oldest|recent|nearest|closest|cheapest|biggest|largest|smallest|highest|lowest|longest|"
                     r"shortest|best|worst|all|every|each|both|any|either|whichever|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|this|these|those|marked|selected|highlighted)\b", re.I)
 TAME = re.compile(r"\W*(next|previous|back|close|dismiss|cancel|search|ok|okay|skip|menu|more|show more|see more|load more|refresh|got it)\b(?: page| results)?\W*$", re.I)      # pressing the other one does no harm, so nobody is asked
-MANY = 60               # more of one name than this are only counted
+MANY = 300              # more of one name than this are only counted
 
 
 def box(row):
@@ -44,19 +45,21 @@ def owned(ids, rows, things):
     line, above, spots = defaultdict(list), defaultdict(list), {i: box(rows[i]) for i in ids}
     if not all(spots.values()):
         return line, above
-    inside = lambda a, b: a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]
+    down = sorted((a[1], i) for i, a in spots.items())
+    tops, tall = [y for y, _ in down], max(a[3] - a[1] for a in spots.values())
     for label, b in things:
-        if sum(inside(a, b) for a in spots.values()) > 1:       # a panel around several of them tells nothing
+        gap = lambda i: max(spots[i][0] - b[2], b[0] - spots[i][2], 0)
+        near = [i for _, i in down[bisect_left(tops, b[1] - tall):bisect_right(tops, b[3])]]
+        if len(near) > 1 and sum(b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3] for a in (spots[i] for i in near)) > 1:      # a panel around several of them tells nothing
             continue
-        gap = lambda a: max(a[0] - b[2], b[0] - a[2], 0)
-        level = [i for i, a in spots.items() if min(a[3], b[3]) - max(a[1], b[1]) > .5 * min(a[3] - a[1], b[3] - b[1])]
+        level = near and [i for i in near if min(spots[i][3], b[3]) - max(spots[i][1], b[1]) > .5 * min(spots[i][3] - spots[i][1], b[3] - b[1])]
         if level:
-            i = min(level, key=lambda i: gap(spots[i]))
-            line[i].append((gap(spots[i]), b[0], label))
+            i = min(level, key=gap)
+            line[i].append((gap(i), b[0], label))
         else:
-            under = [i for i, a in spots.items() if a[1] >= b[3] - 4 and not gap(a)]
-            if under:
-                i = min(under, key=lambda i: spots[i][1])
+            k = bisect_left(tops, b[3] - 4)
+            i = next((i for _, i in down[k:k + 30] if not gap(i)), None)
+            if i is not None:
                 above[i].append((spots[i][1] - b[3], b[0], label))
     return line, above
 
@@ -64,14 +67,20 @@ def owned(ids, rows, things):
 def which(window):
     """For every control that says the same as another one, what tells it apart: {id: 'beside "Order 2, 5 mats"'}, or its place among them."""
     rows, out = window.rows, {}
+    if getattr(window, "apart", (None,))[0] is rows:        # asked for several times between two looks
+        return window.apart[1]
+    window.apart = rows, out
     groups = twins(rows)
     if not groups:
         return out
+    place = {}
     shown = list(getattr(window, "body", None) or rows.values())
     things = [(r["label"], b) for r in shown if r.get("label") and r["role"] not in ("TitleBar", "TabItem") and not r.get("is_password") and (b := box(r))]
+    for n, (label, _) in enumerate(things):
+        place[label] = n
     for ids in groups:
         names = {}
-        if len(ids) <= MANY:
+        if len(ids) <= MANY and (rows[ids[0]]["role"] in PRESSED or len(groups) * len(things) < 60000):         # in a very full window only the buttons
             own = rows[ids[0]]["label"]
             line, above = owned(ids, rows, [t for t in things if t[0] != own])
             before = order(window, ids, own)
@@ -90,7 +99,6 @@ def which(window):
         for i in ids:
             line_, above_, before_, over_ = names.get(i, [[]] * 4)
             best = over_[:1] or line_[:3] or above_[:1] or before_[:3]
-            place = {x: n for n, x in enumerate(t[0] for t in things)}
             said[i] = short(", ".join(sorted(dict.fromkeys(best), key=lambda x: place.get(x, 0))))
         for n, i in enumerate(ids):
             clear = said[i] and list(said.values()).count(said[i]) == 1
