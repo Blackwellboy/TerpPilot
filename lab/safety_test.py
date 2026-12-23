@@ -66,6 +66,7 @@ def the_app_he_named_and_no_other():
     def opens(name, *apps):
         d, started = desktop.Desktop.__new__(desktop.Desktop), []
         d.numbers, d.apps, d.front_of = {}, None, lambda x: x["title"]
+        d.go_on = lambda: None
         d.hands = Fake(call=lambda tool, **k: dict(data=dict(apps=[dict(name=a, launch_path=a) for a in apps])))
         d.windows = lambda: [dict(window_id=9, app_name=a, title=a) for a in started]
         real, native.launch = native.launch, started.append
@@ -193,6 +194,24 @@ def a_folder_by_name_with_no_window_open():
     step = dict(do="sys", act="find", kind="folder", words="harbor", open=True)
     return (s.quick("open the harbor folder", None) == s.quick("show me my harbor folder", None) == step and s.quick("open the harbor folder", object()) is None
             and not any(s.quick(x, None) for x in ("open the twice folder", "open the lake folder", "open harbor", "open that folder", "open my file folder", "open the \u043b\u0435\u0442\u043e folder")))
+
+
+@test
+def what_he_named_is_listed_however_far_down_it_is():
+    """A long list is cut to fit the model. The row he named was cut with the rest, and a click then went to something else or nowhere."""
+    v = pilot.Window(None, 0, 0)
+    v.title, v.text, v.labels, v.options = "Files", "", [], {}
+    v.rows = {n: dict(role="ListItem", label="Harbor invoice" if n == 2900 else f"Report number {n} " + "x" * 40) for n in range(3000)}
+    row = '"id": 2900,'
+    plain = v.describe()
+    v.want = "please open the harbor invoice"
+    long = v.describe()
+    v.rows = {n: r for n, r in v.rows.items() if n < 20 or n == 2900}
+    short = v.describe()
+    lines = ["a" * 90 for _ in range(400)] + ['[9] link "Harbor"']
+    page = pilot.fit(lines, 30000, "the harbor link", "lines")
+    return (row not in plain and "more controls are not listed" in plain and row in long and '"id": 0,' in long and "words he said" in long and len(long) < 49500
+            and row in short and "not listed" not in short and page[-1] == lines[-1] and sum(map(len, page)) < 30200)
 
 
 if __name__ == "__main__":

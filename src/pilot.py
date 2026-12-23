@@ -120,6 +120,9 @@ FIRST = re.compile(r"^\W*(?:(?:yes|ok|okay|confirm|and|permanently|now)\W+)*(emp
 # In a browser a link only goes somewhere, so only the ones that do something on arrival are held.
 RISKY_LINK = re.compile(r"\b(delete|unsubscribe|sign out|log ?out|buy now|pay now|checkout|check out|place order|confirm|deactivate|" + FINAL + r")\b", re.I)
 SEARCHY = re.compile(r"search|\bfind\b|look ?up|filter|address bar|jump to|suche", re.I)
+# Words in a request, or in every row of a list, that do not tell one row from another.
+PLAIN = set("the and for with this that them then from into onto please can you could would click press open show find select choose pick scroll down look get set turn "
+            "button link menu item listitem text tab window page list row box edit name role true false selected enabled value".split())
 MOVES = {"window", "open", "answer", "think", "tab", "go"}
 GOING = {"window", "open", "tab", "go"}
 ACTIONS = {"click", "set", "menu", "key", "point", "scroll", "type"}
@@ -150,8 +153,27 @@ def heeding(check, *things):
             t.go_on = lambda: None
 
 
+def fit(lines, most, want, what):
+    """As many lines as there is room for. If a list is cut, a fifth of the room goes to later lines with his words in them, so that what he named is there however far down it is."""
+    if sum(map(len, lines)) <= most:
+        return lines
+    said = {x for x in re.findall(r"\w{3,}", (want or "").casefold()) if x not in PLAIN}
+    hits = {n: len(said.intersection(re.findall(r"\w{3,}", line.casefold()))) for n, line in enumerate(lines)} if said else {}
+    size, first = 0, 0
+    while size + len(lines[first]) <= most * (.8 if any(hits.values()) else 1):
+        size, first = size + len(lines[first]), first + 1
+    late = []
+    for n in sorted((n for n in range(first, len(lines)) if hits.get(n)), key=lambda n: -hits[n]):
+        if size + len(lines[n]) <= most:
+            size += len(lines[n])
+            late.append(n)
+    left = len(lines) - first - len(late)
+    return lines[:first] + ([f"({left} more {what} are not listed" + ("; these further down have words he said:)" if late else ")")] if left else []) + [lines[n] for n in sorted(late)]
+
+
 class Window:
     """What the driver sees in one window, as rows the brain can address."""
+    want = ""                               # what he asked for, so a list too long to show in full keeps that part of it
 
     def __init__(self, hands, pid, window_id, memory=None, eyes=None):
         self.hands, self.at = hands, dict(pid=pid, window_id=window_id)
@@ -202,12 +224,7 @@ class Window:
             if i in self.options:
                 row["options"] = self.options[i][:60]
             lines.append(json.dumps(row, ensure_ascii=False))
-        size = 0
-        for n, line in enumerate(lines):            # a huge window: keep the first part, and say so
-            size += len(line)
-            if size > 48000:
-                lines[n:] = [f"({len(lines) - n} more controls are not listed)"]
-                break
+        lines = fit(lines, 48000, self.want, "controls")
         return (f"Window: {json.dumps(self.title, ensure_ascii=False)}\nControls:\n" + "\n".join(lines) +
                 ("\nThis window has no readable controls. The rows are the text visible in its picture; click works on them. "
                  "Icons are not listed: use point for those." if self.blind else "") +
@@ -878,6 +895,7 @@ class TerpPilot:
             if self.window is None:
                 return "No window is open in front."
             self.window.read()
+            self.window.want = goal
             seen = first_look.setdefault(self.window.at["window_id"], Window(None, 0, 0))
             if seen.snapshot is None:
                 seen.rows, seen.text, seen.snapshot, seen.url = self.window.rows, self.window.text, True, getattr(self.window, "url", "")

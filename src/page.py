@@ -20,7 +20,7 @@ import comtypes.client                                                  # noqa: 
 
 import native                                                           # noqa: E402
 import pc
-from pilot import Stop, Window                                         # noqa: E402
+from pilot import Stop, Window, fit                                         # noqa: E402
 from native import u, w                                                 # noqa: E402
 
 comtypes.client.GetModule("UIAutomationCore.dll")
@@ -348,13 +348,7 @@ class Page(Window):
             if r["id"] in self.options:
                 line += " options " + json.dumps(self.options[r["id"]], ensure_ascii=False)[:900]
             body.append(line)
-        size = 0
-        for n, line in enumerate(body):
-            size += len(line)
-            if size > 30000:
-                body[n:] = [f"({len(body) - n} more lines are not listed)"]
-                break
-        return "\n".join(lines + body)
+        return "\n".join(lines + fit(body, 30000, self.want, "lines"))
 
     def signature(self, step):
         """What a yes covers here: this page, this control, and what has been typed. Not the video playing next to it."""
