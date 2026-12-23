@@ -1167,6 +1167,10 @@ class TerpPilot:
             raise Stop("the window changed while waiting for approval, so the approval was dropped")
         if what and page and do == "click" and not painted:
             getattr(window, "reach", bool)(row)     # raises if something lies over it: then there is nothing to ask him yet
+        if do == "click" and not page and not painted and row["role"] in alike.PRESSED and row.get("frame"):       # pressed by its number it would work all the same, and nobody could press it by hand
+            import page as pages
+            if (over := pages.lies_over(window.at["window_id"], row)) is not None:
+                raise Stop(f"{row.get('label')!r} cannot be pressed now, because something lies over it" + (f" that says {over[:80]!r}" if over else "") + ". Deal with that first, or say that it is in the way")
         if what:
             time.sleep(.06)
             seen = shown()
