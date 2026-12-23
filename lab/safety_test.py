@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT)
 import app              # first: it loads the others in the right order
-import pc, system
+import desktop, native, pc, pilot, system, undo
 
 TESTS = []
 test = TESTS.append
@@ -58,6 +58,26 @@ def a_failed_copy_clears_away_only_its_own():
             return False
         except pc.Trouble:
             return a.read_text() == "mine" and b.read_text() == "theirs" and Path(d, "box").is_dir()
+
+
+@test
+def the_app_he_named_and_no_other():
+    """"Open Teams" on a PC without it started Steam and said so as if it were right. And "Open Notepad" could start Notepad++."""
+    def opens(name, *apps):
+        d, started = desktop.Desktop.__new__(desktop.Desktop), []
+        d.numbers, d.apps, d.front_of = {}, None, lambda x: x["title"]
+        d.hands = Fake(call=lambda tool, **k: dict(data=dict(apps=[dict(name=a, launch_path=a) for a in apps])))
+        d.windows = lambda: [dict(window_id=9, app_name=a, title=a) for a in started]
+        real, native.launch = native.launch, started.append
+        try:
+            return d.open(name)
+        except pilot.Stop as e:
+            return str(e)
+        finally:
+            native.launch = real
+    return ("no installed app" in opens("Teams", "Steam") and "Steam" in opens("Teams", "Steam") and "no installed app" in opens("Slack", "Stack")
+            and all(opens("Notepad", *x) == "Notepad" and opens("Notepad++", *x) == opens("notepad plus plus", *x) == "Notepad++" for x in (("Notepad", "Notepad++"), ("Notepad++", "Notepad")))
+            and opens("Spotfy", "Spotify") == "Spotify" and opens("disc cord", "Discord") == "Discord" and opens("Chrome", "Google Chrome") == "Google Chrome")
 
 
 if __name__ == "__main__":
