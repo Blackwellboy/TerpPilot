@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import native
 import page
 import reflex
+import soundalike
 from pilot import Stop, Window
 
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "chromium.exe", "arc.exe"}
@@ -234,7 +235,8 @@ class Desktop:
             return self.front_of(running[0])
         self.installed()
         near = [k for k in self.apps if k == want] or [k for k in self.apps if k.startswith(want + " ") or k.endswith(" " + want)] \
-            or [k for k in difflib.get_close_matches(want, self.apps, 3, .85) if k[0] == want[0]][:1]        # a slip of the ear, and not Steam for Teams
+            or [k for k in difflib.get_close_matches(want, self.apps, 3, .85) if k[0] == want[0]][:1] \
+            or want not in reflex.HOMES and [x for x in [soundalike.nearest(want, self.apps)] if x] or []        # a slip of the ear, and not Steam for Teams
         if len(near) > 1:
             near.sort(key=len)
         if not near:

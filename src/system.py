@@ -23,6 +23,7 @@ import native
 import page                                 # sets up COM and the accessibility client the same way everywhere
 import pc
 import reflex
+import soundalike
 from pc import Declined, Trouble
 
 # handles of its own, so the types set here change nothing for the other parts
@@ -533,6 +534,12 @@ class Files:
         best = sorted(found.items(), key=lambda x: x[1][:2], reverse=True)
         return [(p, n, t) for p, (_, t, n) in best[:8]], len(best), behind
 
+    def folders(self, where=None):
+        """The names of all folders in his usual ones, or in one of them."""
+        roots = [str(p) for p in self.where(where)] if where else self.roots
+        with self.lock:
+            return list(dict.fromkeys(r[0] for d, rows in self.dirs.items() if any((d + "\\").startswith(r + "\\") for r in roots) for r in rows if self.inside(r[0], r[1])))
+
     def where(self, name):
         """The folders a name means: a usual one, a full path, "documents/taxes", or a folder of that name inside the usual ones."""
         name = str(name).strip().strip("\"'")
@@ -658,6 +665,8 @@ class System:
     {"do":"sys","act":"power","to":"lock"}        lock, sleep, screen off, restart, shut down, cancel. "force close" with "app" for a stuck app
     {"do":"sys","act":"settings","to":"bluetooth"}  a Windows settings page
     After clipboard, read, find and pc end with look: the answer comes next turn.'''
+
+    guess = None                                # what was found, when it is only called something that sounds like his words
 
     def __init__(self, host, clip=None, sound=None, power=None, where=None, wait=3):
         self.host, self.clip, self.sound, self.power = host, clip or Clip(), sound or Sound(), power or Power()
@@ -1002,10 +1011,19 @@ class System:
         hits, n, behind = self.files.find(step.get("words"), kind, where, step.get("when"))
         if not hits and not kind:               # he said no kind, and no file is called that: perhaps a folder is
             hits, n, behind = self.files.find(step.get("words"), "folder", where, step.get("when"))
+        name, near = None, []
+        if not hits and not behind and step.get("words") and kind in ("", "folder"):       # nothing is called that, but perhaps it was only misheard
+            called = self.files.folders(where)
+            name = soundalike.nearest(step["words"], called)
+            if name:
+                hits, n, behind = self.files.find(name, "folder", where, step.get("when"))
+            else:
+                near = soundalike.perhaps(step["words"], called)
         self.found, self.fresh = [p for p, *_ in hits], time.time()
+        self.guess = self.found if name else None
         late = f" I am still looking through {listed(os.path.basename(b) for b in behind)}." if behind else ""
         if not hits:
-            raise Trouble(f"I found no {step.get('kind') or 'file'} like that in {step.get('in') or 'the usual folders'}" + (";" + late if late else ""))
+            raise Trouble(f"I found no {step.get('kind') or 'file'} like that in {step.get('in') or 'the usual folders'}" + (f"; folders that sound a little like it: {listed(near)}. Ask which one he means" if near else "") + (";" + late if late else ""))
         if step.get("open"):
             return self.open(self.found[0]) or f"Opened {os.path.basename(self.found[0])}, from {ago(hits[0][2])}."
         rows = [f"{i}. {os.path.basename(p)}, {'' if os.path.isdir(p) else size(b) + ', '}{ago(t)}, in {os.path.basename(os.path.dirname(p))}" for i, (p, b, t) in enumerate(hits[:5], 1)]
@@ -1085,7 +1103,7 @@ class System:
 
     def allowed(self, how, what):
         """His own words were clear, or he says yes now."""
-        if not re.search(CLEAR[how], self.host.said or "", re.I) and not self.host.approve(what):
+        if (self.guess is not None and self.guess is self.found or not re.search(CLEAR[how], self.host.said or "", re.I)) and not self.host.approve(what):      # a name that was only guessed is never clear
             raise Declined("the user said no, so nothing was changed")
 
     def do_file(self, step, window):
