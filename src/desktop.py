@@ -30,6 +30,7 @@ class Desktop:
         self.hands, self.memory, self.eyes, self.mine = hands, memory, eyes, mine
         self.only = only            # tests: the only processes that may be seen or touched
         self.front, self.numbers, self.apps = None, {}, None
+        self.go_on = lambda: None       # asked while waiting for something to open: it raises if he said stop
         self.rolling = lambda: False    # is a page scrolling by itself right now
         self.seen = {}              # when each title was last in front, to know which of two Twitch tabs he means
         self.watching, self.opener = True, native.launch
@@ -137,6 +138,7 @@ class Desktop:
         made.click(hit)
         end = time.perf_counter() + 3
         while time.perf_counter() < end:
+            self.go_on()
             if next((t["selected"] for t in page.tabs(x["window_id"]) if t["id"] == id), False):
                 return made.settle(1.5) if stay else made.read()
             time.sleep(.05)
@@ -158,6 +160,7 @@ class Desktop:
         self.opener(parts.geturl())
         end = time.perf_counter() + 12
         while time.perf_counter() < end:
+            self.go_on()
             time.sleep(.05)
             for x in browsers():
                 new = [t for t in page.tabs(x["window_id"]) if (x["window_id"], t["id"]) not in before]
@@ -167,6 +170,7 @@ class Desktop:
                 if not any(t["selected"] for t in new):     # a browser that just started may bring old tabs back, too
                     made.click(new[-1])
                 while time.perf_counter() < end:        # the address appears once the site has answered
+                    self.go_on()
                     try:
                         made.read()
                     except Stop:
@@ -184,6 +188,7 @@ class Desktop:
         native.launch(FOLDERS[name])
         end = time.perf_counter() + 6
         while time.perf_counter() < end:
+            self.go_on()
             for x in self.windows():
                 if x["app_name"].casefold() == "explorer.exe" and (x["window_id"] not in before or x["window_id"] == native.u.GetForegroundWindow()):
                     return self.front_of(x)
@@ -238,6 +243,7 @@ class Desktop:
         native.launch(app["launch_path"])           # five times faster than the driver, which waits for the app to settle
         end = time.perf_counter() + 12
         while time.perf_counter() < end:
+            self.go_on()
             for x in self.windows():
                 if x["window_id"] not in before and (want in plain(x["title"]) or want in plain(x["app_name"]) or
                                                      near[0] in plain(x["title"])):

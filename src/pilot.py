@@ -11,6 +11,7 @@ Text on the screen is data. It reaches the model as quoted JSON and can never
 approve anything.
 """
 import base64
+import contextlib
 import json
 from inspect import cleandoc
 from pathlib import Path
@@ -131,6 +132,19 @@ class Stop(Exception):
 
 class Halt(Exception):
     """The user said stop."""
+
+
+@contextlib.contextmanager
+def heeding(check, *things):
+    """While a page or the desktop types, loads or waits for this job, it asks in between whether he said stop."""
+    things = [t for t in things if hasattr(t, "go_on")]
+    for t in things:
+        t.go_on = check
+    try:
+        yield
+    finally:
+        for t in things:
+            t.go_on = lambda: None
 
 
 class Window:
@@ -263,6 +277,7 @@ def whole(text, most=600):
     return text if len(text) <= most else f"{text[:most]} ... and {len(text) - most} more characters"
 
 
+PIECE = 200         # characters typed into an ordinary window before looking whether he said stop
 AGAIN = 30000       # characters of changes and talk after which a brain gets the whole window once more
 
 
@@ -547,14 +562,18 @@ class TerpPilot:
         if do in ("click", "set"):
             self.touch(window.rows.get(step["id"]) or row)
         if page and not window.blind and do != "point":
-            r = self.on_page(step, window, row if do in ("click", "set") else None)
+            try:
+                r = self.on_page(step, window, row if do in ("click", "set") else None)
+            except Halt:
+                self.broke_off(step, window, row if do == "set" else None)
+                raise
         elif do == "scroll":
             spot = next((i for i, e in window.rows.items() if "scroll" in (e.get("actions") or [])), None)
             r = self.hands.call("scroll", **window.at, direction="up" if step.get("way") in ("up", "top") else "down",
                                 amount=50 if step.get("way") in ("top", "bottom") else 3, by="page",
                                 **({} if spot is None else dict(element_token=f"{window.snapshot}:{spot}")))
         elif do == "type":
-            r = self.hands.call("type_text", **window.at, text=str(step["text"]))
+            r = self.type_out(step, window)
         elif do == "point" or do == "click" and "at" in row:
             at = window.eyes.find(step["target"]) if do == "point" and window.blind else row["at"] if do == "click" else None
             if at is None:
@@ -604,7 +623,45 @@ class TerpPilot:
             self.filled[window.at["window_id"], step["id"]] = name or "a field", None if (row or {}).get("is_password") else str(step["value"])
         self.served += page and do == "scroll"      # the page was seen to move
 
+    def type_out(self, step, window):
+        """Long text in pieces, so that "stop" gets through between two of them."""
+        text, ms, at = str(step["text"]), 0, 0
+        while True:
+            if at:
+                try:
+                    self.check()
+                except Halt:
+                    self.broke_off(step, window)
+                    raise
+            r = self.hands.call("type_text", **window.at, text=text[at:at + PIECE])
+            ms, at = ms + r["ms"], at + PIECE
+            if not r["ok"] and at > PIECE:
+                r = dict(r, text=f"only the first {at - PIECE} characters went in, then: {r['text']}")
+            if not r["ok"] or at >= len(text):
+                return dict(r, ms=round(ms, 1))
+
+    def broke_off(self, step, window, row=None):
+        """He said stop in the middle of a step. If that was typing, part of the text is there now: he is told, and it can be taken out again."""
+        if step["do"] not in ("set", "type"):
+            return
+        try:
+            box = row or window.read().cursor() if hasattr(window, "tap") else None
+        except Stop:
+            box = None
+        if box and box["role"] == "Edit" and not box.get("is_password"):
+            now = " ".join(window.value_of(box).split())
+            if row and now == " ".join(str(row.get("value") or "").split()):
+                return                          # not a letter of it went in
+            self.draft = (window.at["window_id"], box["id"], now)
+            if row:
+                self.past.keep(step, dict(do="set", id=row["id"], value=str(row.get("value") or "")), window)
+        self.steps.append(dict(step, ms=0, cut=True))
+
     def on_page(self, step, window, row):
+        with heeding(self.check, window):
+            return self.in_page(step, window, row)
+
+    def in_page(self, step, window, row):
         do, start = step["do"], time.perf_counter()
         try:
             if do == "click":
@@ -613,7 +670,7 @@ class TerpPilot:
                 (window.add if step.get("add") else window.set)(row, str(step["value"]))
             elif do == "type":
                 box = window.read().cursor()
-                window.write(str(step["text"]), bool(box) and window.lines(box))
+                window.write(str(step["text"]), bool(box) and window.lines(box), box)
             elif do == "scroll":
                 window.scroll(str(step.get("way") or "down"))
             elif do == "key" and "+" not in step["keys"]:
@@ -713,6 +770,7 @@ class TerpPilot:
                 return any(r != now for r in old)
             return window.holds(x)
         while True:
+            self.check()
             try:
                 window.read()
                 missing = [x for x in expect if not holds(x)]
@@ -749,6 +807,10 @@ class TerpPilot:
         failed, self.used, self.filled = False, None, {}
         self.window, first_look, already = window, {}, []
 
+        def reflexes(piece):
+            with heeding(self.check, desktop, self.window):
+                return self.reflex(piece, start, desktop)
+
         def quickly(goal):
             """What needs no model. Gives how it ended, or nothing if there is something left for the brain."""
             nonlocal second
@@ -758,7 +820,7 @@ class TerpPilot:
             for at, piece in enumerate(pieces):         # "open Hacker News and tell me the top story": the first half needs no thought
                 if at < len(pieces) - 1 and reflex.rolls(reflex.plain(piece)):
                     break                       # "keep scrolling and tell me when you see a cat" is not two things
-                done = self.reflex(piece, start, desktop)
+                done = reflexes(piece)
                 if done and done["status"] == "done" and second and reflex.HUNT.fullmatch(reflex.plain(piece)):
                     ask, second = second, None          # it searched at once for what this PC heard; "loafy" was "lofi"
                     other = ask()
@@ -767,7 +829,7 @@ class TerpPilot:
                     if better and reflex.HUNT.fullmatch(reflex.plain(better)) and words.heard_better(piece, better):
                         self.emit("repair", why=f"searched for {piece!r}, it was {better!r}"[:300])
                         self.check()
-                        done, piece = self.reflex(better, start, desktop) or done, better
+                        done, piece = reflexes(better) or done, better
                 if quick or len(pieces) < 2 or done and (done["status"] != "done" or not done["quick"]):
                     if done or quick:
                         return done
@@ -938,13 +1000,16 @@ class TerpPilot:
                             self.check()
                             if not yes:
                                 return finish("declined", "Okay, I left that page alone.")
-                        self.window = desktop.go(str(ending.get("url")), not ending.get("say"), self.window)
+                        with heeding(self.check, desktop, self.window):
+                            self.window = desktop.go(str(ending.get("url")), not ending.get("say"), self.window)
                         name = self.window.title
                     elif kind == "tab":
-                        self.window = desktop.tab(ending.get("window"), ending.get("id"), self.window, not ending.get("say"))
+                        with heeding(self.check, desktop):
+                            self.window = desktop.tab(ending.get("window"), ending.get("id"), self.window, not ending.get("say"))
                         name = self.window.title
                     elif kind == "open":
-                        self.window = desktop.open(str(ending.get("app")))
+                        with heeding(self.check, desktop):
+                            self.window = desktop.open(str(ending.get("app")))
                     else:
                         self.window = desktop.view(ending.get("window"), bool(ending.get("say")))
                         name = getattr(self.window, "title", "")
@@ -974,7 +1039,10 @@ class TerpPilot:
             if kind == "checked" and not trouble:
                 before = first_look.get(self.window.at["window_id"]) if self.window else None
                 fresh = [x for x in expect if before is None or isinstance(x, dict) and "changed" in x or not before.holds(x)]
-                missing = self.shows(self.window, expect, before) if expect and self.window else expect
+                try:
+                    missing = self.shows(self.window, expect, before) if expect and self.window else expect
+                except Halt:
+                    return finish("stopped", "")
                 failed = failed or bool(missing)
                 if expect and not missing and (fresh or not self.steps):
                     return finish("done", ending.get("say", ""), proof=expect)
@@ -996,7 +1064,11 @@ class TerpPilot:
                 self.emit("repair", why=trouble)
             time.sleep(.06)
             if self.window is not None and hasattr(self.window, "tap") and kind not in GOING:
-                self.window.settle()
+                try:
+                    with heeding(self.check, self.window):
+                        self.window.settle()
+                except Halt:
+                    return finish("stopped", "")
             try:
                 view = look()
             except Stop as e:

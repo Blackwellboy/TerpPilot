@@ -28,3 +28,4 @@ jobs:
       - run: python lab/commands_test.py
       - run: python lab/kit_test.py
       - run: python lab/voice/rules.py
+      - run: python lab/voice/steer.py

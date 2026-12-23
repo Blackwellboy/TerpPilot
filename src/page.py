@@ -36,6 +36,7 @@ SCROLLS = 30058
 CANSELECT, CANINVOKE, CANTYPE, CANFOCUS = 30036, 30031, 30149, 30009
 WANTED = (RUNTIME, RECT, KIND, NAME, FOCUS, ENABLED, AUTO, PASSWORD, VALUE, PICKED, TOGGLE, CANSELECT, CANINVOKE, CANTYPE, CANFOCUS)
 MODERN = "Chrome_WidgetWin_"
+PIECE = 60                              # characters typed before looking whether he said stop
 THIN = 6                                # fewer things than this on a web page: probably not described yet
 KEYS = dict(enter=13, tab=9, escape=27, esc=27, space=32, backspace=8, delete=46, up=38, down=40, left=37, right=39,
             pageup=33, pagedown=34, home=36, end=35, f5=116, f11=122)
@@ -206,6 +207,7 @@ class Page(Window):
     """Same as a Window for the brain: rows with ids. Only what is visible on the page is listed."""
     settle_for = 2.5
     url, title, body, tabs, doc = "", "", (), (), None              # until it has been read
+    go_on = staticmethod(lambda: None)                              # asked between two pieces of typing and while waiting: it raises if he said stop, see pilot.heeding
 
     def read(self):
         """Right after a tab is switched to, a browser says the page is empty for up to a few seconds, until it has described it.
@@ -587,17 +589,33 @@ class Page(Window):
         except comtypes.COMError:
             return False
 
-    def write(self, text, many):
-        """Type. A new line is shift+enter where the box has lines, because a bare enter sends in many chats; elsewhere it is a space."""
+    def write(self, text, many, box=None):
+        """Type. A new line is shift+enter where the box has lines, because a bare enter sends in many chats; elsewhere it is a space.
+        box: where it goes, so that no more is on its way than "stop" can still hold back."""
         parts = text.replace("\r", "").split("\n")
         if not many:
-            return self.chars(" ".join(parts))
+            return self.pour(" ".join(parts), box)
         for n, part in enumerate(parts):
             if n:
                 time.sleep(.05)
                 self.chord("shift+enter")
                 time.sleep(.03)
-            self.chars(part)
+            self.pour(part, box)
+
+    def pour(self, text, box=None):
+        """Long text goes in piece by piece. All of it at once lies in the window's queue, and then no "stop" can reach it any more."""
+        for at in range(0, len(text), PIECE):
+            self.go_on()
+            was = self.value_of(box) if box and len(text) > PIECE else None
+            self.chars(text[at:at + PIECE])
+            if was is None or at + PIECE >= len(text):
+                continue
+            end = time.perf_counter() + .25
+            while self.value_of(box) == was:        # the next piece once this one shows
+                if time.perf_counter() > end:
+                    box = None                      # this box does not say, or not in time: go on without asking
+                    break
+                time.sleep(.01)
 
     def add(self, r, value):
         """Type after what is already in the box."""
@@ -608,7 +626,7 @@ class Page(Window):
             self.chord("ctrl+end")
             time.sleep(.15)
             value = ("" if had[-1:].isspace() or value[:1] in "\n ,.;:!?" else "\n" if self.lines(r) else " ") + value
-        self.write(value, self.lines(r))
+        self.write(value, self.lines(r), r)
         want, end = " ".join(value.split()), time.perf_counter() + 1.2 + len(value) / 1000
         while time.perf_counter() < end:
             time.sleep(.03)
@@ -666,7 +684,7 @@ class Page(Window):
                 except (comtypes.COMError, ValueError, AttributeError):
                     return self.put(r, value)
             if flat:
-                self.write(flat, many)
+                self.write(flat, many, r)
             elif had:
                 self.key("backspace")
             now, since, end = None, 0, time.perf_counter() + 1 + len(flat) / 1000
@@ -747,6 +765,7 @@ class Page(Window):
         self.key("enter")
         end = time.perf_counter() + 10
         while time.perf_counter() < end:
+            self.go_on()
             time.sleep(.05)
             try:
                 self.steady()
@@ -864,6 +883,7 @@ class Page(Window):
         """After a click the next page may still be on its way. Wait until two looks in a row agree."""
         end, last, same = time.perf_counter() + (wait or self.settle_for), None, 0
         while time.perf_counter() < end:
+            self.go_on()
             time.sleep(.12)
             try:
                 self.read()

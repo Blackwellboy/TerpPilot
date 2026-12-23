@@ -17,6 +17,7 @@
 .venv\Scripts\python lab\commands_test.py
 .venv\Scripts\python lab\kit_test.py
 .venv\Scripts\python lab\voice\rules.py
+.venv\Scripts\python lab\voice\steer.py
 ```
 
 These need no model and touch nothing on your screen. For changes to how it works in windows, also run `python lab/aside.py lab/quick.py`. It uses an invisible desktop.
