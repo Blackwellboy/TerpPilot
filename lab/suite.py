@@ -78,7 +78,10 @@ def main():
     eyes = None
     if any(n in BOARD for n in only):
         from eyes import Eyes, Reader, Pointer
-        pointer = Pointer(); eyes = Eyes(Reader(), pointer); eyes.pointer.point(__import__("PIL.Image").Image.new("RGB", (800, 450)), "Click the icon.")
+        seer = parts.points({}, setup["brain"], parts.FILE)
+        if not seer:
+            sys.exit("the board has buttons without names: it needs a local model that sees (sees = true)")
+        eyes = Eyes(Reader(), Pointer(seer["model"], seer["address"], extra=seer.get("extra")))
     try:
         for rep in range(reps):
             for name in only:

@@ -92,23 +92,19 @@ def c_title(window_id):
 
 
 class LazyEyes:
-    """Loads text recognition only when a window needs it."""
+    """Loads text recognition, and the model that points, only when a window needs them."""
 
-    def __init__(self, tell):
-        self.tell, self.real = tell, None
+    def __init__(self, tell, pointer=None):
+        self.tell, self.real, self.pointer = tell, None, pointer        # pointer: who finds things by their picture. None: nobody
 
-    def look(self, png, stretch):
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
         if self.real is None:
-            from eyes import Eyes, Reader
-            self.real = Eyes(Reader())
-        return self.real.look(png, stretch)
-
-    def find(self, target):
-        return self.real.find(target)           # None: no pointing model comes with the public version
-
-    @property
-    def scale(self):
-        return self.real.scale
+            from eyes import Eyes, Pointer
+            p = self.pointer
+            self.real = Eyes(pointer=Pointer(p["model"], p["address"], p.get("key") and os.environ.get(p["key"]), p.get("extra")) if p else None)
+        return getattr(self.real, name)
 
 
 class Head:
@@ -166,7 +162,7 @@ class Session:
         self.hands = Hands("terppilot-live")
         self.hands.call("set_agent_cursor_enabled", enabled=False)
         self.own, self.asking = {window_pid, os.getpid()}, threading.Lock()       # programs that are us, never a target
-        self.desktop = Desktop(self.hands, DATA / "menus", LazyEyes(lambda t: self.push(t="note", text=t)),
+        self.desktop = Desktop(self.hands, DATA / "menus", LazyEyes(lambda t: self.push(t="note", text=t), parts.now()["pointer"]),
                                mine=lambda pid: pid in self.own, only=only)
         self.desktop.more = self.around
         self.notes = pc.Notes(self.data / "memory.md")

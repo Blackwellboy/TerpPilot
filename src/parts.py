@@ -14,9 +14,9 @@ FILE = Path(os.environ.get("TERPPILOT_SETUP") or HERE.parent / "data" / "setup.t
 BRAINS = ("claude", "chatgpt", "api", "local")
 MODELS = dict(claude=("claude-sonnet-5-6", "claude-opus-5-6"), chatgpt=("gpt-6.2-sol", "gpt-6.3-astra"), anthropic=("claude-sonnet-5-6", "claude-opus-5-6"))      # who plans, who thinks
 MIND = dict(use=str, model=str, effort=str, maker=str, address=str, key=str, context=int, sees=bool, extra=dict)
-FIELDS = dict(brain=MIND, thinker=MIND, voice=dict(use=str, name=str), ears=dict(use=str, device=str), addons=dict(use=list, leave_out=list, extra=list))
+FIELDS = dict(brain=MIND, thinker=MIND, voice=dict(use=str, name=str), ears=dict(use=str, device=str), pointer=dict(use=str, address=str, model=str, key=str, extra=dict), addons=dict(use=list, leave_out=list, extra=list))
 CHOICES = {("brain", "use"): BRAINS, ("thinker", "use"): BRAINS, ("brain", "maker"): ("anthropic", "openai"), ("thinker", "maker"): ("anthropic", "openai"),
-           ("voice", "use"): ("chatgpt", "local", "none"), ("ears", "use"): ("auto", "large", "small", "tiny", "parakeet", "off"), ("ears", "device"): ("auto", "gpu", "cpu")}
+           ("voice", "use"): ("chatgpt", "local", "none"), ("ears", "use"): ("auto", "large", "small", "tiny", "parakeet", "off"), ("ears", "device"): ("auto", "gpu", "cpu"), ("pointer", "use"): ("auto", "off")}
 
 
 class Wrong(RuntimeError):
@@ -46,12 +46,26 @@ def read(path=None):
     out = {t: dict(said.get(t, {})) for t in FIELDS}
     out["brain"] = mind(out["brain"], 0, path)
     out["thinker"] = mind(out["thinker"], 1, path) if out["thinker"].get("use") else thinks(out["thinker"], out["brain"], path)
+    out["pointer"] = points(out["pointer"], out["brain"], path)
     out["voice"].setdefault("use", "chatgpt")
     out["ears"].setdefault("use", "auto")
     out["ears"].setdefault("device", "auto")
     if out["voice"]["use"] == "local" and out["ears"]["use"] == "off":
         raise Wrong(f"{path.name}: the local voice needs this PC's ears, and [ears] is off")
     return out
+
+
+def points(own, brain, path):
+    """Who finds things by their picture. A local brain that sees does it itself; anything else only when it is named here, because it is sent pictures of his windows."""
+    if own.get("use") == "off":
+        return None
+    if own.get("address"):
+        if not own.get("model"):
+            raise Wrong(f"{path.name}: say in [pointer] which model to use, as model = \"...\"")
+        if own.get("key", "").startswith(("sk-", "sk_")):
+            raise Wrong(f"{path.name}: that is a key itself. Put it in an environment variable, and only the variable's name here")
+        return {k: own[k] for k in ("address", "model", "key", "extra") if k in own}
+    return {k: brain[k] for k in ("address", "model", "extra") if k in brain} if brain["use"] == "local" and brain["sees"] else None
 
 
 def thinks(own, brain, path):

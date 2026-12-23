@@ -37,7 +37,7 @@ Steps:
 {"do":"set","id":8,"value":"text"}         replace the text of a field, or choose an option of a drop-down
 {"do":"menu","path":["File","Export"]}     choose a menu command by its labels
 {"do":"key","keys":"ctrl+s"}               only when no control does the job
-{"do":"point","target":"the printer icon"} only in a window without readable controls: click something that has no text of its own
+{"do":"point","target":"the trash can in the row of Sam"}  only where the window says that point works: click something that has no name in the list, such as an icon. Say what it is for or shows, in his words, and next to what. Do not guess its shape. It is looked for in a picture of the window
 {"do":"look"}                              stop here and get the updated window
 Endings (exactly one, always the last line):
 {"do":"done","expect":[...],"say":"..."}   expect: 1-3 checks that hold only if the goal worked, and that did not hold before. Each check is one of
@@ -64,6 +64,7 @@ You run the user's whole PC. The open windows, their browser tabs, what is playi
 
 More steps:
 {"do":"scroll","way":"down"}               down, up, top or bottom. Look after it only if you need to read what came up.
+{"do":"find","text":"Part 612"}           in a page, scrolls straight to the control or words that say this, however far down. Use it when what he names is not listed, then look
 {"do":"type","text":"..."}                 type where the cursor already is, for dictation.
 {"do":"pc","act":"volume","to":30}         also without "to": louder, quieter, mute, unmute. These change the video in front if there is one, else the PC; add "of":"pc" when they mean the whole computer. Also play, pause, next, previous (whatever is playing), minimize, maximize, restore, close (the current window), close tab (the tab that is showing), back, forward, reload (the page that is showing), move with "to": main, other, left or right (puts the current window on that screen), keep scrolling with "to": down or up (the page moves by itself until they say stop), stop scrolling
 {"do":"timer","minutes":10,"for":"pasta"}  a timer or reminder; "seconds" works too. Work out the minutes yourself if they give a clock time. {"do":"timer","cancel":"pasta"} drops one.
@@ -127,7 +128,9 @@ PLAIN = set("the and for with this that them then from into onto please can you 
 MOVES = {"window", "open", "answer", "think", "tab", "go"}
 GOING = {"window", "open", "tab", "go"}
 ENDS = {"look", "done", "ask", "fail", "think"}
-ACTIONS = {"click", "set", "menu", "key", "point", "scroll", "type"}
+PRESSED = {"Button", "Hyperlink", "CheckBox", "RadioButton", "MenuItem", "TabItem", "SplitButton", "Image"}
+NO_NAMES = "\nPoint works in this window. Never click a control without a name by its number: use point for it, and for icons that are not listed."
+ACTIONS = {"click", "set", "menu", "key", "point", "scroll", "find", "type"}
 HOST = {"pc", "timer", "remember", "forget", "feedback", "undo"}        # done and read back by this program
 FRAME = {"TitleBar", "MenuBar"}
 LATER = {"item", "erase", "full", "unfull", "app on", "move", "close", "close tab", "site", "search", "roll", "pace"}      # reflexes with more than one press, or about whole windows
@@ -253,6 +256,18 @@ class Window:
             self.see()
         return self
 
+    def points(self):
+        """Is there somebody who can find things here by their picture?"""
+        return bool(getattr(self.eyes, "pointer", None))
+
+    def photo(self):
+        """A picture of this window as it is now. Gives it, and where on the screen its top left corner is."""
+        r = self.hands.call("get_window_state", **self.at, include_accessibility_tree=False, max_image_dimension=0)
+        if not r["ok"] or not r["image"]:
+            raise Stop("cannot see the window: " + r["text"][:200])
+        b = r["data"].get("window_bounds") or {}
+        return base64.b64decode(r["image"]), (b.get("x", 0), b.get("y", 0))
+
     def see(self):
         """No readable controls: use the picture instead. Every line of text becomes a row that can be clicked."""
         r = self.hands.call("get_window_state", **self.at, include_accessibility_tree=False, max_image_dimension=0)
@@ -287,7 +302,7 @@ class Window:
         return (f"Window: {json.dumps(self.title, ensure_ascii=False)}\nControls:\n" + "\n".join(lines) +
                 ("\n(There is more in this window than could be read in time.)" if self.cut else "") +
                 ("\nThis window has no readable controls. The rows are the text visible in its picture; click works on them. "
-                 "Icons are not listed: use point for those." if self.blind else "") +
+                 "Icons are not listed" + (": use point for those." if self.points() else ".") if self.blind else NO_NAMES if self.points() else "") +
                 "\nOther text: " + json.dumps(self.labels, ensure_ascii=False)[:8000] +
                 "".join("\nMenu command: " + json.dumps(p, ensure_ascii=False) for p in self.known()))
 
@@ -340,6 +355,24 @@ class Window:
 
 def gone(window_id):
     return not native.u.IsWindow(native.w.HWND(window_id)) or not native.u.IsWindowVisible(native.w.HWND(window_id))
+
+
+def nameless(row):
+    """Nothing to go by: no name, or only a sign from an icon font. What the page's own code calls it may still say something."""
+    return not re.sub(r"[\s\ue000-\uf8ff]", "", row.get("label") or "")
+
+
+def other_number(goal, label):
+    """ "Order part 612", and the control says "Order part 61": the number he said, when this is the same thing with another one."""
+    said, has = (re.findall(r"\d+", t or "") for t in (goal, label))
+    names = set(re.findall(r"[^\W\d_]{2,}", (label or "").casefold()))
+    return said[0] if said and has and names and not set(said) & set(has) and names <= set(re.findall(r"[^\W\d_]{2,}", goal.casefold())) else None
+
+
+def place(row):
+    """Where a control is on the screen: left, top, right, bottom. Or nothing."""
+    at, f = row.get("at") or (), row.get("frame")
+    return at if len(at) == 4 else (f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"]) if f else None
 
 
 def wording(row):
@@ -482,6 +515,8 @@ class Steps:
 
 
 class TerpPilot:
+    checking, lit, spots = False, frozenset(), ()     # is this round about a check that failed; what was seen to change; where was clicked by the picture
+
     def __init__(self, hands, brain, approve, emit=lambda kind, **f: None):
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
         self.halted, self.busy = False, threading.Lock()
@@ -526,8 +561,12 @@ class TerpPilot:
             box = (at or {}).get("label") or ""
             if SHELL_WINDOW.search(native.kind(window.at["window_id"])) or SHELL_APP.search(window.app) or SHELL_BOX.search(box):
                 return f'Type "{whole(typed)}" in {window.app or "the terminal"}'
+        if "target" in step:                    # found by its picture. The planner's own words for it, and what it looks like, both count
+            if RISK.search(str(step["target"])) or STRONG.search(str(step["target"])) or step.get("harmless") is False or do == "point" and "harmless" not in step:
+                return f"Click {step['target']}" + (f". It looks like: {step['seen']}" if step.get("seen") else "")
         if step["do"] == "click":
-            name = window.rows[step["id"]].get("label") or named(window.rows[step["id"]].get("hint"))
+            name = window.rows[step["id"]].get("label") or ""
+            name = named(window.rows[step["id"]].get("hint")) or name if nameless(window.rows[step["id"]]) else name
             role = window.rows[step["id"]]["role"]
             if role in ("Text", "Edit", "ComboBox"):
                 return None
@@ -539,8 +578,6 @@ class TerpPilot:
             if not STRONG.search(name) and not FIRST.search(name):
                 return None
             return f'{name}: "{whole(self.typed[1])}"' if self.typed and self.typed[1] else name
-        if step["do"] == "point":
-            return step["target"] if RISK.search(step["target"]) or STRONG.search(step["target"]) else None
         if step["do"] == "menu":
             return " > ".join(step["path"]) if RISK.search(" ".join(step["path"])) else None
         if step["do"] == "key":
@@ -677,13 +714,6 @@ class TerpPilot:
         except LookupError as e:
             raise Stop(e.args[0])
 
-    def whole(self, step, row, window):
-        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
-        had, new, most = str(row.get("value") or ""), str(step.get("value")), room(window.rows)
-        if row["role"] in WRITTEN and not step.get("add") and new.strip() and len(had) > most and not self.past.busy and not checks.tokens(new) <= checks.tokens(self.spoken):
-            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
-                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
-
     def really(self, row, window, add):
         """A field that seems to be empty may only be one that could not be read. Writing behind that would throw all of it away."""
         import page
@@ -692,9 +722,103 @@ class TerpPilot:
             raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
         return dict(row, value=text[:-1] if text and row["role"] == "Document" and text[-1] == "\r" else text, unread=text is None)
 
-    def act(self, step, window):
-        do = step["do"]
+    def locate(self, step, window):
+        """Something without a name, looked for in a picture of the window. Where the spot lies on a control that is listed, that control is what gets clicked,
+        with everything that is checked for it. Gives the step as it will be done."""
+        target = str(step["target"])
+        if not window.points():
+            raise Stop("things cannot be looked for by their picture here; use what is listed")
+        if self.aimed.get(target) is False:           # a second click could undo the first, or send something twice
+            raise Stop(f"{target!r} was clicked already and nothing visible changed, so it is not clicked again. End now and say that")
+        window.read()
+        png, (left, top) = window.photo()
+        window.eyes.take(png, native.stretch(window.at["window_id"]))
+        at = window.eyes.find(target)
         self.check()
+        if at is None:
+            raise Stop(f"{target!r} is not to be seen in this window. Never click something similar instead. If you can say better what it looks like, do, and leave out where it is unless you are sure; else end with fail and say that you cannot find it")
+        x, y = left + at[0], top + at[1]
+        if self.checking and any(abs(x - a) < 14 and abs(y - b) < 14 and was == self.marks(window) for a, b, was in self.spots):
+            raise Stop(f"{target!r} was clicked already, and is not clicked again: that could undo it or count twice. End now, and say that you clicked it")
+        under = [(i, r, b) for i, r in window.rows.items() for b in [place(r)] if b and b[0] <= x < b[2] and b[1] <= y < b[3]]
+        if any(r.get("is_password") for _, r, _ in under):
+            raise Stop("that is a password box")
+        i, row, b = min(under, key=lambda u: (u[2][2] - u[2][0]) * (u[2][3] - u[2][1]), default=(None, None, None))
+        found = dict(step, spot=(x, y), at=at)
+        if row and row["role"] in PRESSED and b[3] - b[1] <= 90:       # not a whole card or row that the icon only lies on
+            found.update(do="click", id=i)
+        if found["do"] == "point" or nameless(row):
+            if self.goal and not window.eyes.fits(at, self.goal):
+                raise Stop(f"what was found for {target!r} does not look like what he asked for, so it was not clicked. Say what it is for in his own words, not a guess at its shape")
+            found["harmless"] = window.eyes.harmless(at)
+            if self.risk(found, window):            # his yes has to be about what is really there
+                found["seen"] = window.eyes.called(at)
+        self.check()
+        return found
+
+    def responded(self, step, window, before):
+        """After a click: did anything in the window change, and was it at the spot itself? What moves by itself does not count."""
+        named, there = "target" not in step, None
+        if named:
+            there = place(window.rows.get(step["id"]) or {})
+        elif "spot" in step:
+            x, y = step["spot"]
+            there = x - 16, y - 16, x + 16, y + 16
+        try:
+            left, top = window.photo()[1]
+            there = there and (max(0, there[0] - left - 6), max(0, there[1] - top - 6), there[2] - left + 6, there[3] - top + 6)
+        except Stop:
+            there = None
+        def differs(box=None):
+            try:
+                return window.eyes.changed(before, window.photo()[0], box)
+            except Stop:                    # the window went away
+                return box is None
+        end = time.perf_counter() + (.5 if named else 1.5)
+        while True:
+            time.sleep(.12)
+            changed = differs()
+            if changed:                     # a button that flashes while it is pressed says nothing
+                time.sleep(.15)
+                changed = differs()
+            if changed or time.perf_counter() > end:
+                break
+        near = bool(changed and there and differs(there))
+        if near:        # what has no number cannot be named in a check, so then any control stands for it
+            if self.last:                   # a heart that fills in is an answer too
+                self.last.worked = True
+            self.lit = self.lit | {step["id"] if step.get("id") is not None else "spot"} | ({"spot"} if not named else set())
+        if named:
+            return
+        self.aimed[str(step["target"])] = changed
+        self.served += near             # something elsewhere can also be "please sign in first", so that still has to be checked
+        if not changed:
+            self.told.append(f"{step['target']} was clicked, but nothing visible changed in this window. Do not click it again, and do not say that it worked.")
+
+    @staticmethod
+    def marks(window):
+        """What the window says, without its clocks and counters: is it still as it was?"""
+        rows = getattr(window, "body", None) or window.rows.values()
+        return getattr(window, "url", ""), tuple((r["role"], re.sub(r"\d+", "", r.get("label") or ""), r.get("selected"), r.get("enabled")) for r in rows)
+
+    @staticmethod
+    def free(row, window):
+        """What lies over a control, or nothing."""
+        over = getattr(window, "over", None)
+        return over(row, *window.point(row)) if over else None
+
+    def whole(self, step, row, window):
+        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
+        had, new, most = str(row.get("value") or ""), str(step.get("value")), room(window.rows)
+        if row["role"] in WRITTEN and not step.get("add") and new.strip() and len(had) > most and not self.past.busy and not checks.tokens(new) <= checks.tokens(self.spoken):
+            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
+                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
+
+    def act(self, step, window):
+        self.check()
+        if step["do"] == "point":
+            step = self.locate(step, window)
+        do = step["do"]
         if do in ("click", "set"):
             row = window.rows.get(step.get("id"))
             if row is None:
@@ -703,6 +827,11 @@ class TerpPilot:
                 raise Stop(f"{row.get('label')!r} is disabled")
             if do == "click" and row["role"] == "ComboBox":
                 raise Stop("do not open a drop-down; use set with one of its options")
+            if do == "click" and "spot" not in step and row["role"] in PRESSED and nameless(row) and not named(row.get("hint")) and window.points() and len(row.get("at") or ()) != 2:
+                raise Stop("that control has no name, so its number is only a guess. Use point and say what it is for and next to what")
+            other = do == "click" and "spot" not in step and other_number(self.goal, row.get("label"))
+            if other:
+                raise Stop(f"he said {other}, and that control says {row['label'][:80]!r}, so it is another one. Look for the right one with find or scroll; if it is not there, end with fail and say so")
         page = hasattr(window, "tap")
         if do in ("click", "set") and self.unfolded and not page:      # the number was a guess: the brain had not seen yet what is in there
             raise Stop(f"the menu {self.unfolded!r} is open now, and that number was chosen before it was. Pick from what is listed now")
@@ -756,17 +885,38 @@ class TerpPilot:
                 raise Stop("that control is gone")
             row = window.rows.get(step.get("id"))
         name = (window.rows.get(step.get("id")) or {}).get("label")
+        before = None
+        if "spot" in step:                      # looking took a moment, and a yes takes longer
+            if page:
+                window.hover(*(round(v) for v in step["spot"]))        # so that lighting up under the mouse is not taken for an answer
+                time.sleep(.06)
+            before = [window.eyes.image, window.photo()[0]]
+            if not window.eyes.same(before[1], step["at"]):
+                raise Stop("the window moved while it was looked at, so nothing was clicked. Look again")
+            name = step["target"] if nameless(window.rows.get(step.get("id")) or {}) else name
+        elif do == "click" and page and not window.blind and row.get("web") and row["role"] in PRESSED and hasattr(window.eyes, "changed"):
+            over = self.free(row, window)
+            if over is not None:
+                raise Stop(f"{row['label']!r} lies under something else" + (f" that says {over[:80]!r}" if over else "") + ", so it was not clicked. Close that first, or choose something in it")
+            before = [window.photo()[0]] * 2
+        if "spot" in step:
+            self.spots += (*step["spot"], self.marks(window)),
         if page and do in ("click", "key"):     # how things were right before it, to tell afterwards what it changed
             self.prior = {i: looks(r) for i, r in window.rows.items()}
         self.press(step, window, what)
         if do in ("click", "set"):
             self.touch(window.rows.get(step["id"]) or row)
+        elif "spot" in step:
+            x, y = (round(v) for v in step["spot"])
+            self.touch(dict(at=(x - 16, y - 16, x + 16, y + 16)))
         if page and not window.blind and do != "point":
             try:
                 r = self.on_page(step, window, row if do in ("click", "set") else None)
             except Halt:
                 self.broke_off(step, window, row if do == "set" else None)
                 raise
+        elif do == "find":
+            raise Stop("find works only in pages; scroll here")
         elif do == "scroll":
             spot = next((i for i, e in window.rows.items() if "scroll" in (e.get("actions") or [])), None)
             r = self.hands.call("scroll", **window.at, direction="up" if step.get("way") in ("up", "top") else "down",
@@ -775,10 +925,12 @@ class TerpPilot:
         elif do == "type":
             r = self.type_out(step, window)
         elif do == "point" or do == "click" and "at" in row:
-            at = window.eyes.find(step["target"]) if do == "point" and window.blind else row["at"] if do == "click" else None
-            if at is None:
-                raise Stop("nothing on screen matches " + json.dumps(step.get("target")))
-            r = self.hands.call("click", target=dict(kind="window", **window.at), x=round(at[0]), y=round(at[1]))
+            at, start = step["at"] if do == "point" else row["at"], time.perf_counter()
+            if page and not window.blind:
+                window.tap(*(round(v) for v in step["spot"]))
+                r = dict(ok=True, ms=round(1000 * (time.perf_counter() - start), 1), text="")
+            else:
+                r = self.hands.call("click", target=dict(kind="window", **window.at), x=round(at[0]), y=round(at[1]))
         elif do == "click":
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
@@ -822,11 +974,13 @@ class TerpPilot:
             self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), whole)), window)
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
-        self.steps.append(dict(step, ms=r["ms"]))
+        self.steps.append(dict({k: v for k, v in step.items() if k not in ("spot", "at", "harmless", "seen")}, ms=r["ms"]))
         self.used = window
+        if before:
+            self.responded(step, window, before)
         if do == "set" and not self.past.busy:
             self.filled[window.at["window_id"], step["id"]] = name or "a field", None if (row or {}).get("is_password") else str(step["value"])
-        self.served += page and do == "scroll"      # the page was seen to move
+        self.served += page and do in ("scroll", "find")      # the page was seen to move
 
     def type_out(self, step, window):
         """Long text in pieces, so that "stop" gets through between two of them."""
@@ -878,6 +1032,8 @@ class TerpPilot:
                 window.write(str(step["text"]), bool(box) and window.lines(box), box)
             elif do == "scroll":
                 window.scroll(str(step.get("way") or "down"))
+            elif do == "find":
+                self.told.append("found, and now on the screen: " + window.find(step["text"])[:200])
             elif do == "key" and "+" not in step["keys"]:
                 window.key(step["keys"])
             elif do == "key":
@@ -944,6 +1100,12 @@ class TerpPilot:
             self.past.busy = False
         self.steps.pop()                        # the undo itself is the step
 
+    def overlooked(self, kind, goal):
+        """It gives up, but there is something here it can only find by its picture and has not looked for."""
+        window = self.window
+        return bool(window and getattr(window, "points", None) and window.points() and not (kind == "think" and (words.wants_words(goal) or words.wants_advice(goal))) and
+                    (window.blind or any(r["role"] in PRESSED and nameless(r) and not named(r.get("hint")) for r in window.rows.values())))
+
     def closed(self, goal):
         """Was closing it all he asked for, and is the window that was worked in really gone?"""
         said, window = reflex.plain(goal), self.used
@@ -951,7 +1113,7 @@ class TerpPilot:
 
     def so_far(self, nothing):
         """What was done before he said no: that part stays as it is, so he has to know."""
-        other = sum(s["do"] not in ("set", "scroll", "open", "go", "tab") for s in self.steps)
+        other = sum(s["do"] not in ("set", "scroll", "find", "open", "go", "tab") for s in self.steps)
         if not self.filled and not other:
             return nothing
         said = [name if value is None else f"{name}: {json.dumps(' '.join(value.split())[:60], ensure_ascii=False)}" for name, value in self.filled.values()]
@@ -974,6 +1136,8 @@ class TerpPilot:
                 same = [i for i, n in there.items() if n == name]
                 if there.get(x["id"]) != name and len(same) == 1:
                     x = dict(x, id=same[0])
+            if isinstance(x, dict) and "changed" in x and (x["changed"] in self.lit or "spot" in self.lit and "target" in (self.steps or [{}])[-1]):       # seen in the picture: a star can fill in without the page saying a word
+                return True
             if isinstance(x, dict) and "changed" in x:      # the control itself looks different, or went away
                 now = looks(window.rows.get(x["changed"]))
                 if not page:            # here the numbers are counted anew with each look, so the control is found by its name
@@ -1018,6 +1182,8 @@ class TerpPilot:
         self.steps, self.waited, self.first, self.focus_ms = [], 0.0, None, 0.0
         self.halted = False
         self.halted = bool(self.halted or self.called_off() or self.guest and self.guest.now and self.guest.now.halted)       # another program's job can be over before it begins
+        self.checking, self.lit, self.spots = False, frozenset(), ()
+        self.aimed = {}                       # what was clicked by its picture, and whether anything changed
         self.served, self.typed, self.prior, self.meant, self.sent = 0, None, {}, None, getattr(self, "sent", 0)
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
         asked = after["goals"] + after["waiting"] if after else []      # still his own words, and a correction can be about any of it
@@ -1115,6 +1281,7 @@ class TerpPilot:
                   'He has just begun to say something. This is how it looks now, so that you know it when he is done. Reply with {"do":"look"} only.\n' + (little or "\n" + view + place))
         repairs = calls = 0
         unproven, halves, kept, looked = False, False, True, False     # looked: was it sent back once, because its proof fitted any change. halves: was it asked already whether one step was all of it. kept: is what the brain was told last still in its conversation
+        nudged = False                          # was it told already that it has not looked at the picture
 
         def said_all(real):
             """He is done talking. What needs no model is done right now, whatever the brain is still reading."""
@@ -1235,6 +1402,10 @@ class TerpPilot:
                 prompt = ("Now he said it. Goal: " if new else "The goal was misheard, and nothing was done for it yet. The goal is really: ") + f"{json.dumps(goal, ensure_ascii=False)}{turned}{advice()}{done_already()}{said if new else ''}{now}"
                 continue
             kind = (ending or {}).get("do")
+            if kind in ("ask", "fail", "think") and not trouble and not nudged and not self.aimed and not self.guest and self.overlooked(kind, goal):
+                nudged = True
+                trouble = ("this window has controls without a name, and none of them was looked for by its picture yet. If one of those is what he means, use point now and say what it looks like. "
+                           "Otherwise end the same way again")
             if kind == "answer" and failed and not trouble:
                 trouble = "you said this was done and the check failed, so end with done and a check that holds now, or with fail"
             if kind in ("declined", "ask", "fail", "answer") and not trouble:
@@ -1315,7 +1486,7 @@ class TerpPilot:
                     return finish("done", say or self.plainly(), proof=["read back"], quick=not say)
                 if self.steps and not missing and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
-                unproven = not missing and not vague
+                unproven, self.checking = not missing and not vague, True
                 trouble = trouble or ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (f'. The entry {self.last.key[3]} is gone from the list, though' if self.last and self.last.took(self.window) else "") if missing else
                            "your checks already held before you started, so they prove nothing. Give a check that shows the "
                            "change, or repeat the same ending if the window shows none")

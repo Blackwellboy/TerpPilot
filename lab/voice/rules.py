@@ -563,7 +563,6 @@ def a_double_click_says_yes_once():
     s.answer(True, "click"); time.sleep(.12); s.answer(True, "click"); time.sleep(.3); open_ = "Delete B" not in got and s.pending["what"] == "Delete B"
     s.answer(True, "click"); [x.join(2) for x in t]; return open_ and got == {"Send A": True, "Delete B": True}
 
-bad = 0
 def yes_is_for_the_control_it_named():
     """A row came or went before the click, and he was asked about Send while Delete account was pressed."""
     import native, pilot as L
@@ -578,7 +577,106 @@ def yes_is_for_the_control_it_named():
     finally: native.kind = real
     return pressed in ([], ["new:6"])
 
-TESTS = (yes_is_for_the_control_it_named, a_double_click_says_yes_once, nothing_leaves_in_an_address, a_button_without_a_name_is_asked_about_too, keys_are_asked_about_however_they_are_written, buying_is_always_asked, a_no_tells_what_was_done_already, opening_is_not_all_of_it, no_guessing_in_a_menu, closed_is_proof, drawings_meant_for_paint, a_tree_is_a_tree, shapes_on_paper, undo_goes_where_the_drawing_is, a_folder_without_being_told_so, no_and_then_something_else, a_no_ends_the_request, opens_folders_and_asks_for_programs, the_folder_with_that_very_name, proof_in_ordinary_windows, that_file_is_not_the_file_menu, two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, frozen_then_stopped, terminal_needs_a_yes)
+# ---- clicks on things without a name, found by their picture ----
+def picture_click(target="the star next to Sam", rows=(), harmless=True, fits=True, at=(30, 30), yes=True, changes=True, step=None, blind=False, moves=False, says=None):
+    """One planned step in a stand-in window. Gives what was clicked, what was asked, and how it ended."""
+    import base64, io, json as j, pilot as L
+    from PIL import Image, ImageDraw
+    from eyes import Eyes
+    clicked, asked_, told, n = [], [], [], [0]
+    def picture():
+        im = Image.new("RGB", (400, 300), "white"); d = ImageDraw.Draw(im); n[0] += 1; d.rectangle((20, 20, 40, 40), fill="black" if clicked and changes else "red" if moves and n[0] % 2 else "grey"); out = io.BytesIO(); im.save(out, "PNG"); return base64.b64encode(out.getvalue()).decode()
+    class Win(L.Window):
+        def __init__(w): w.at, w.blind, w.url, w.app, w.title, w.eyes = dict(pid=1, window_id=1), blind, "", "x.exe", "Mail", Eyes(pointer=Fake(point=lambda im, t: at, harmless=lambda im, a: harmless, fits=lambda im, a, g: fits, called=lambda im, a: "on/off switch")); w.body = []; w.hands = Fake(call=lambda tool, **a: dict(ok=True, text="", image=picture(), data=dict(window_bounds=dict(x=100, y=100)))); w.read()
+        def read(w): w.rows = {i: dict(dict(role="Button", label="", enabled=True, id=i, at=(110, 110, 150, 150)), **r) for i, r in enumerate(rows, 1)}; w.text = ""; return w
+        def tap(w, x, y): clicked.append((x, y))
+        def click(w, r): clicked.append(r["id"])
+        def hover(w, x, y): pass
+        def covered(w, r, x, y): return False
+        def point(w, r): return 130, 130
+        def settle(w, *a): return w
+        def describe(w): return "Window"
+        def signature(w, step): return "same"
+        def awake(w, r): return True
+    class Brain:
+        def ask(b, prompt, feed): told.append(prompt); feed("\n".join(map(j.dumps, says[len(told) - 1])) + "\n" if says and len(told) <= len(says) else j.dumps(step or dict(do="point", target=target)) + "\n" + j.dumps(dict(do="done", say="Did it.") if len(told) < 3 else dict(do="fail", say="No.")) + "\n"); return {}
+    one = L.TerpPilot(None, Brain(), lambda what, chosen: asked_.append(what) or yes)
+    r = one.run("do it", Win(), 4, Fake(describe=lambda w: "", current=lambda: None, has=lambda n: False, running=lambda n: None, elsewhere=lambda *a: None), []); return clicked, asked_, r, " ".join(told)
+def picture_click_goes_where_it_is():
+    clicked, asked_, r, _ = picture_click(); return clicked == [(130, 130)] and not asked_ and r["status"] == "done"
+def picture_click_asks_when_it_could_do_harm():
+    """The planner's words say nothing of it; what is at the spot does. And the other way round."""
+    looks, says, unsure = picture_click(harmless=False, yes=False), picture_click("the trash can next to Sam", yes=False), picture_click(harmless=False)
+    return all(not c and len(a) == 1 and r["status"] == "declined" for c, a, r, _ in (looks, says)) and len(unsure[0]) == len(unsure[1]) == 1
+def picture_click_on_a_listed_control_is_that_control():
+    """It says "star", and the control at that spot is called "Delete": its own name decides."""
+    named, other = picture_click(rows=[dict(label="Delete")], yes=False), picture_click(rows=[dict(label="Open")])
+    return named[:2] == ([], ["Delete"]) and named[2]["status"] == "declined" and other[0] == [1] and not other[1]
+def picture_click_never_on_a_password_or_a_disabled_control():
+    return picture_click(rows=[dict(role="Edit", is_password=True)])[0] == []
+def what_is_found_has_to_fit_what_he_asked():
+    """Asked for the settings, it looked for "the small round button", and that was the switch."""
+    clicked, asked_, r, told = picture_click("the small round button", fits=False, harmless=False); return not clicked and not asked_ and r["status"] != "done" and "what he asked for" in told
+def he_is_asked_about_what_is_really_there():
+    return picture_click("the small round button", harmless=False)[1] == ["Click the small round button. It looks like: on/off switch"]
+def a_switch_is_not_pressed_back():
+    """It turned the lamp on, found no check that held, described the switch in other words and turned it off again."""
+    clicked, _, r, told = picture_click(says=[[dict(do="point", target="the switch"), dict(do="done", say="It is on.", expect=["Lamp on"])], [dict(do="point", target="the round switch on the card"), dict(do="done", say="It is on.")]]); return len(clicked) == 1 and "undo it or count twice" in told
+def a_change_at_the_spot_is_proof():
+    clicked, _, r, _ = picture_click(says=[[dict(do="point", target="the switch"), dict(do="done", say="It is on.", expect=[dict(changed=4)])]]); return len(clicked) == 1 and r["status"] == "done"
+def nothing_similar_is_clicked_instead():
+    clicked, asked_, r, told = picture_click(at=None); return not clicked and not asked_ and r["status"] in ("fail", "unverified") and "not to be seen" in told
+def a_click_without_effect_is_not_repeated_or_claimed():
+    clicked, _, r, told = picture_click(changes=False); return len(clicked) == 1 and r["status"] != "done" and "nothing visible changed" in told
+def nothing_is_clicked_when_the_window_moved():
+    return picture_click(moves=True)[0] == []
+def named_click(rows, step, goal="do it", over=None, yes=True, changes=False, says=None, blind_ok=True, thrice=False):
+    """The same for a control with a name in a page: one step, and then a check that does not hold."""
+    import base64, io, json as j, pilot as L
+    from PIL import Image, ImageDraw
+    from eyes import Eyes
+    clicked, told = [], []
+    def picture():
+        im = Image.new("RGB", (400, 300), "white"); ImageDraw.Draw(im).rectangle((20, 20, 40, 40), fill="black" if clicked and changes else "grey"); out = io.BytesIO(); im.save(out, "PNG"); return base64.b64encode(out.getvalue()).decode()
+    class Win(L.Window):
+        def __init__(w): w.at, w.blind, w.url, w.app, w.title, w.eyes = dict(pid=1, window_id=1), False, "", "x.exe", "Shop", Eyes(pointer=Fake(point=lambda im, t: None)); w.body = []; w.hands = Fake(call=lambda tool, **a: dict(ok=True, text="", image=picture(), data=dict(window_bounds=dict(x=100, y=100)))); w.read()
+        def read(w): w.rows = {i: dict(dict(role="Button", label="", value="", enabled=True, selected=None, web=True, id=i, at=(110, 110, 150, 150)), **r) for i, r in enumerate(rows, 1)}; w.body = list(w.rows.values()); w.text = ""; [r.update(value=str(len(clicked))) for r in w.body if r["label"] == "Pieces"]; return w
+        def tap(w, x, y): clicked.append((x, y))
+        def click(w, r): clicked.append(r["id"])
+        def point(w, r): return 130, 130
+        def over(w, r, x, y): return over
+        def covered(w, r, x, y): return over is not None
+        def settle(w, *a): return w
+        def describe(w): return "Window"
+        def signature(w, step): return "same"
+        def holds(w, x): return False
+    class Brain:
+        def ask(b, prompt, feed): told.append(prompt); feed("\n".join(map(j.dumps, says[len(told) - 1] if says and len(told) <= len(says) else [step, dict(do="done", say="Did it.", expect=[dict(changed=1)])])) + "\n"); return {}
+    r = L.TerpPilot(None, Brain(), lambda what, chosen: yes).run(goal, Win(), 4, Fake(describe=lambda w: "", current=lambda: None, has=lambda n: False, running=lambda n: None, elsewhere=lambda *a: None), []); return clicked, r, " ".join(told)
+def nothing_is_ordered_twice():
+    """The page did not say a word after the click, so the planner pressed "Order" again."""
+    clicked, r, told = named_click([dict(label="Order")], dict(do="click", id=1)); return clicked == [1] and r["status"] != "done" and "may have worked" in told
+def a_change_that_only_shows_in_the_picture_counts():
+    clicked, r, _ = named_click([dict(label="Order")], dict(do="click", id=1), changes=True); return clicked == [1] and r["status"] == "done"
+def a_click_asked_for_three_times_is_done_three_times():
+    three = [[dict(do="click", id=1)] * 3 + [dict(do="fail", say="x")]]; shown, silent = (named_click([dict(label="Plus"), *more], None, says=three)[0] for more in ([dict(label="Pieces", role="Edit")], [])); return shown == [1, 1, 1] and len(silent) < 3        # if nothing comes of it, it is not pressed on and on
+def nothing_is_clicked_through_a_dialog():
+    clicked, r, told = named_click([dict(label="Next step")], dict(do="click", id=1), over="We changed the colours."); return not clicked and "lies under something else" in told and "We changed" in told
+def the_number_he_said_is_the_one():
+    import pilot as L
+    clicked, _, told = named_click([dict(label="Order part 61")], dict(do="click", id=1), goal="order part 612"); n = L.other_number
+    return not clicked and "he said 612" in told and named_click([dict(label="Order part 612")], dict(do="click", id=1), goal="order part 612")[0] and not any((n("order part 612", "Order"), n("order part 612", "Close 3 tabs"), n("7 times 8", "7"), n("press seven", "7"), n("order part 5 and part 6", "Order part 6")))
+def the_picture_is_looked_at_before_giving_up():
+    ask_ = [dict(do="ask", say="Which one is the printer?")]
+    _, r, told = named_click([dict(label="\ue749")], None, goal="click the printer", says=[ask_, ask_]); _, r2, told2 = named_click([dict(label="Print")], None, goal="click the printer", says=[ask_, ask_])
+    return "looked for by its picture" in told and r["status"] == "ask" and "looked for by its picture" not in told2
+def a_control_without_a_name_is_no_guess():
+    """Its number was a guess among many that all said nothing, and a nameless trash can was pressed without a question."""
+    clicked, _, _, told = picture_click(rows=[dict(label="\ue74d"), dict(label="\ue734")], step=dict(do="click", id=1)); named = picture_click(rows=[dict(label="", hint="deleteBtn")], step=dict(do="click", id=1), yes=False)
+    return not clicked and "has no name" in told and named[0] == [] and named[1] == ["delete Btn"]
+
+bad = 0
+TESTS = (nothing_is_ordered_twice, a_change_that_only_shows_in_the_picture_counts, a_click_asked_for_three_times_is_done_three_times, nothing_is_clicked_through_a_dialog, the_number_he_said_is_the_one, the_picture_is_looked_at_before_giving_up, picture_click_goes_where_it_is, picture_click_asks_when_it_could_do_harm, picture_click_on_a_listed_control_is_that_control, picture_click_never_on_a_password_or_a_disabled_control, what_is_found_has_to_fit_what_he_asked, he_is_asked_about_what_is_really_there, a_switch_is_not_pressed_back, a_change_at_the_spot_is_proof, nothing_similar_is_clicked_instead, a_click_without_effect_is_not_repeated_or_claimed, nothing_is_clicked_when_the_window_moved, a_control_without_a_name_is_no_guess, yes_is_for_the_control_it_named, a_double_click_says_yes_once, nothing_leaves_in_an_address, a_button_without_a_name_is_asked_about_too, keys_are_asked_about_however_they_are_written, buying_is_always_asked, a_no_tells_what_was_done_already, opening_is_not_all_of_it, no_guessing_in_a_menu, closed_is_proof, drawings_meant_for_paint, a_tree_is_a_tree, shapes_on_paper, undo_goes_where_the_drawing_is, a_folder_without_being_told_so, no_and_then_something_else, a_no_ends_the_request, opens_folders_and_asks_for_programs, the_folder_with_that_very_name, proof_in_ordinary_windows, that_file_is_not_the_file_menu, two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, frozen_then_stopped, terminal_needs_a_yes)
 for f in TESTS:
     ok = f(); bad += not ok; print("PASS" if ok else "FAIL", f.__name__)
 print(f"{len(TESTS) - bad}/{len(TESTS)}"); sys.exit(bool(bad))

@@ -48,6 +48,12 @@
 # device = "auto"               # or "gpu", "cpu"
 
 
+[pointer]                       # finds buttons that have no name, by looking at a picture of the window
+# use = "off"                   # without this, a local [brain] with sees = true does it, and no other brain does
+# address = "http://127.0.0.1:18977/v1"       # another model, on any server that speaks OpenAI's protocol. It is sent pictures of your windows
+# model = "..."
+
+
 [addons]                        # all of them, unless you say otherwise
 # leave_out = ["media", "agents"]
 # extra = ["dice"]              # add-ons that others wrote, from addons/ or data/addons/. Read them first: kit/GUIDE.md

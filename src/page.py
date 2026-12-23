@@ -21,7 +21,7 @@ import comtypes.client                                                  # noqa: 
 import checks                                                           # noqa: E402
 import native                                                           # noqa: E402
 import pc
-from pilot import Stop, Window, fit, room, WRITTEN                                         # noqa: E402
+from pilot import NO_NAMES, PRESSED, Stop, Window, fit, nameless, room, WRITTEN                                         # noqa: E402
 from native import u, w                                                 # noqa: E402
 
 comtypes.client.GetModule("UIAutomationCore.dll")
@@ -342,7 +342,8 @@ class Page(Window):
             lines += [f"[{t['id']}] tab {q(t['label'], 90)}" + (" (showing)" if t["selected"] else "") for t in self.tabs]
         if self.url:
             lines.append(f"Address: {q(self.url, 200)}")
-        lines.append("Visible part, top to bottom:")
+        down = depth(self.doc) if self.doc else None
+        lines.append("Visible part, top to bottom" + (" (the page goes on below, find looks there too):" if down is not None and down < 99 else ":"))
         body, words, twins, most = [], [], checks.which(self), room(self.rows)
         for r in self.body + [dict(role="end")]:
             if r["role"] == "Text":
@@ -353,7 +354,7 @@ class Page(Window):
                 words = []
             if r["role"] == "end" or r.get("is_password"):
                 continue
-            line = f"[{r['id']}] {r['role'].lower()} {q(r['label'] or '')}"
+            line = f"[{r['id']}] {r['role'].lower()} {'(no name)' if nameless(r) and r['role'] in PRESSED else q(r['label'] or '')}"
             if not r["label"] and r["hint"]:
                 line += f" (called {q(r['hint'], 40)})"
             if r["id"] in twins:
@@ -372,7 +373,7 @@ class Page(Window):
             body.append(line)
         listed = fit(body, 30000, self.want, "lines")
         self.left_out = len(body) - sum(x[:1] != "(" for x in listed)
-        return "\n".join(lines + listed)
+        return "\n".join(lines + listed) + (NO_NAMES if self.points() else "")
 
     def signature(self, step):
         """What a yes covers here: this page, this control, and what has been typed. Not the video playing next to it."""
@@ -837,7 +838,70 @@ class Page(Window):
             if o["role"] in ("ListItem", "MenuItem") and o["id"] != r["id"] and b[0] <= x <= b[2] and b[1] <= y <= b[3] and \
                     not (not later and a[0] >= b[0] - 4 and a[1] >= b[1] - 4 and a[2] <= b[2] + 4 and a[3] <= b[3] + 4):
                 return True
-        return False
+        return self.over(r, x, y) is not None
+
+    def over(self, r, x, y):
+        """What lies over a control at this spot, such as a dialog or a banner: its words, or nothing when the control is free. The page itself is asked,
+        so the window need not be in front. When it cannot say, the control counts as free, as it did before this was asked."""
+        kid = u.FindWindowExW(w.HWND(self.at["window_id"]), None, "Chrome_RenderWidgetHostHWND", None)
+        if not kid or not r.get("web"):
+            return None
+        near = lambda a, b: all(abs(p - q) <= 3 for p, q in zip(a, b))
+        inside = lambda a, b: a[0] >= b[0] - 3 and a[1] >= b[1] - 3 and a[2] <= b[2] + 3 and a[3] <= b[3] + 3
+        def lies(a):
+            left, top, wide, high = a.accLocation(0)
+            return left, top, left + wide, top + high
+        try:
+            b = r["el"].CurrentBoundingRectangle
+            mine, root = (b.left, b.top, b.right, b.bottom), c.POINTER(U.IAccessible)()
+            c.oledll.oleacc.AccessibleObjectFromWindow(w.HWND(kid), c.c_ulong(0xFFFFFFFC), c.byref(U.IAccessible._iid_), c.byref(root))
+            root.accHitTest(x, y)           # the first answer can be from memory; the second one is looked up
+            time.sleep(.02)
+            hit = root.accHitTest(x, y)
+            if not hasattr(hit, "accName"):
+                return None
+            there, up = lies(hit), hit
+            if inside(there, mine):
+                return None
+            for _ in range(6):              # something small in it can stick out
+                up = up.accParent
+                if not hasattr(up, "accName"):
+                    break
+                if near(lies(up), mine):
+                    return None
+            walker, el = client().RawViewWalker, r["el"]
+            for _ in range(12):             # what it lies in does not lie over it
+                el = walker.GetParentElement(el)
+                if not el:
+                    break
+                b = el.CurrentBoundingRectangle
+                if near((b.left, b.top, b.right, b.bottom), there):
+                    return None
+            return (hit.accName(0) or "").strip()
+        except (comtypes.COMError, OSError, AttributeError, TypeError, ValueError):
+            return None
+
+    def find(self, text):
+        """Scroll to the control or words that say this, however far down they are. Gives what they say."""
+        words = " ".join(str(text).split())
+        if not self.doc or not words:
+            raise Stop("nothing can be looked for in this window")
+        whole = re.compile(r"(?<!\w)" + re.escape(words) + r"(?!\w)", re.I)         # "part 61" is not "part 612"
+        try:
+            found = self.doc.FindAll(4, client().CreatePropertyConditionEx(30005, words, 3))
+            hits = [e for e in (found.GetElement(i) for i in range(min(found.Length, 400))) if whole.search(e.CurrentName or "")]
+            hits.sort(key=lambda e: (ROLES.get(e.CurrentControlType, "Text") == "Text", len(e.CurrentName)))
+            for e in hits[:5]:
+                p = e.GetCurrentPattern(10017)
+                if p:
+                    p.QueryInterface(U.IUIAutomationScrollItemPattern).ScrollIntoView()
+                    time.sleep(.2)
+                    self.read()
+                    if not e.CurrentIsOffscreen:
+                        return e.CurrentName.strip()
+        except comtypes.COMError:
+            pass
+        raise Stop(f"{words!r} is nowhere on this page, not further down either. It may be worded differently")
 
     def seek(self, r, text):
         """Search with the page's own search box. Says whether it took the words; what came of it is for the caller to see."""
