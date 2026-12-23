@@ -266,6 +266,30 @@ def an_agent_deletes_nothing_for_good():
             sys.modules.update({x: m for x, m in had.items() if m is not None})
 
 
+@test
+def an_agent_changes_nothing_it_has_no_copy_of():
+    """The copy of the original failed once, because the file was open. The agent tried again, and that time wrote over it with no copy kept."""
+    with tempfile.TemporaryDirectory() as d:
+        f, a, copy, inside = Path(d, "plan.txt"), an_agent(Path(d)), workers.shutil.copy2, workers.inside
+        f.write_text("his")
+        workers.inside = lambda p, x: Path(x) in (Path(p), *Path(p).parents)
+        def locked(*_):
+            raise PermissionError("open in another program")
+        workers.shutil.copy2 = locked
+        try:
+            for _ in range(2):
+                try:
+                    a.keep(f)
+                    return False                # it may go on and write, and nothing was kept
+                except PermissionError:
+                    pass
+            workers.shutil.copy2 = copy
+            a.keep(f)
+            return a.kept[f].read_text() == "his" and a.changed == [f]
+        finally:
+            workers.shutil.copy2, workers.inside = copy, inside
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:

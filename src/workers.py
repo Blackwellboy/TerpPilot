@@ -625,12 +625,13 @@ class Worker:
         """The original of a file of his, before the first change."""
         if inside(path, self.own) or path in self.kept:
             return
-        self.kept[path] = None
-        self.changed.append(path)
+        copy = None
         if path.is_file():
-            self.kept[path] = copy = self.own / "before" / f"{len(self.kept)}-{path.name}"
+            copy = self.own / "before" / f"{len(self.kept) + 1}-{path.name}"
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, copy)
+        self.kept[path] = copy                  # only once the copy is there: if it fails, the next try must not go on without one
+        self.changed.append(path)
 
     # -- its own tools --
     def do_run(self, command, why="", use=(), outside=False, seconds=120):
