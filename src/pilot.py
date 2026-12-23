@@ -256,6 +256,11 @@ def wording(row):
     return row["role"], re.sub(r"\d+", "", row.get("label") or "")
 
 
+def named(hint):
+    """The words in what a page calls a control inside, "sendButton" or "btn-delete_all", for one that has no name."""
+    return " ".join(re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", str(hint or "")))
+
+
 def looks(row):
     return row and (row.get("label"), row.get("value"), row.get("selected"), row.get("enabled"))
 
@@ -416,7 +421,7 @@ class TerpPilot:
             if SHELL_WINDOW.search(native.kind(window.at["window_id"])) or SHELL_APP.search(window.app) or SHELL_BOX.search(box):
                 return f'Type "{whole(typed)}" in {window.app or "the terminal"}'
         if step["do"] == "click":
-            name = window.rows[step["id"]].get("label") or ""
+            name = window.rows[step["id"]].get("label") or named(window.rows[step["id"]].get("hint"))
             role = window.rows[step["id"]]["role"]
             if role in ("Text", "Edit", "ComboBox"):
                 return None
