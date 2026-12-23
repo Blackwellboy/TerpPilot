@@ -317,6 +317,41 @@ def what_is_inside_a_folder_does_not_replace_it():
             system.recycle = old
 
 
+@test
+def what_is_replaced_goes_only_when_the_new_one_is_there():
+    """"Replace it", and the new file was open in another program: the old one was in the Recycle Bin by then and nothing in its place."""
+    old, rename = system.recycle, os.rename
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        s, here = his_files(d), d / "here"
+        here.mkdir()
+        new, there = d / "plan.txt", here / "plan.txt"
+        left = lambda: (new.exists() and new.read_text(), there.exists() and there.read_text(), len(list(here.iterdir())), len(list(s.binned.iterdir())))
+        def fails(move, name):
+            """What is left after a try in which this went wrong."""
+            new.write_text("new"), there.write_text("old")
+            def renames(a, b):
+                if name == "open" and str(a) == str(new):
+                    raise PermissionError(13, "open in another program")
+                rename(a, b)
+            def bins(p):
+                if name == "no bin":
+                    raise pc.Trouble("no Recycle Bin")
+                rename(p, s.binned / os.path.basename(p))
+            os.rename, system.recycle = renames, bins
+            try:
+                s.carry(str(new), str(there), move)
+                return None
+            except pc.Trouble:
+                return left()
+            finally:
+                os.rename, system.recycle = rename, old
+        same = ("new", "old", 1, 0)
+        wrong = [fails(True, "open"), fails(True, "no bin"), fails(False, "no bin")]
+        fine = fails(True, "")
+        return wrong == [same] * 3 and fine is None and left() == (False, "new", 1, 1) and (s.binned / "plan.txt").read_text() == "old"
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:

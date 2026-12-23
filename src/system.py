@@ -14,6 +14,7 @@ import shutil
 import struct
 import threading
 import time
+import uuid
 import winreg
 from ctypes import wintypes as w
 from pathlib import Path
@@ -1134,7 +1135,7 @@ class System:
 
     def carry(self, a, b, move):
         """Move, rename or copy one thing. What is already there is never replaced without a yes, and then it goes to the Recycle Bin."""
-        same = os.path.normcase(a) == os.path.normcase(b) or os.path.exists(b) and os.path.samefile(a, b)
+        same, into = os.path.normcase(a) == os.path.normcase(b) or os.path.exists(b) and os.path.samefile(a, b), None
         if same and not move:                   # a copy beside the original needs a name of its own
             stem, end = (a, "") if os.path.isdir(a) else os.path.splitext(a)
             b, same = next(x for x in (f"{stem} - Copy{f' ({n})' * (n > 1)}{end}" for n in itertools.count(1)) if not os.path.exists(x)), False
@@ -1145,7 +1146,7 @@ class System:
         if os.path.exists(b) and not same:
             if not self.host.approve(f"Replace {os.path.basename(b)} in {os.path.basename(os.path.dirname(b))}", "The old one goes to the Recycle Bin"):
                 raise Declined(f"{os.path.basename(b)} already exists there, so I left both as they are")
-            recycle(b)
+            into, b = b, os.path.join(os.path.dirname(b), f"~{uuid.uuid4().hex[:12]}{os.path.splitext(b)[1]}")       # the old one goes only once the new one is there
         size_, far, self.halt = os.path.getsize(a), os.path.splitdrive(a)[0].casefold() != os.path.splitdrive(b)[0].casefold(), False
         begun = False                           # only what this copy itself made may be cleared away when it fails
         try:
@@ -1169,6 +1170,17 @@ class System:
             raise e if isinstance(e, Trouble) else Trouble("another program has that file open" if getattr(e, "winerror", 0) == 32 else f"Windows said no: {e.strerror or e}")
         if not os.path.exists(b) or os.path.isfile(b) and os.path.getsize(b) != size_ or move and not far and not same and os.path.exists(a):
             raise Trouble("it did not arrive as it should")
+        if into:
+            try:
+                recycle(into)
+                os.rename(b, into)
+            except (OSError, Trouble) as e:     # back to how it was
+                if move and not far:
+                    os.rename(b, a)
+                else:
+                    shutil.rmtree(b, True) if os.path.isdir(b) else os.remove(b)
+                raise e if isinstance(e, Trouble) else Trouble(f"Windows said no: {e.strerror or e}")
+            b = into
         if move and far:
             if os.path.isdir(a):
                 raise Trouble("I copied the folder to the other drive and left the old one where it is")
