@@ -578,6 +578,8 @@ class TerpPilot:
                 raise Stop(f"that control now says {window.rows[i].get('label')!r}")
         if self.wish and (open_ := checks.doubt(step, window, self.wish, " ".join([self.goal, self.spoken] + [f"{n} {v or ''}" for n, v in self.filled.values()]), self.turned)):
             kind, found = open_
+            if kind == "ask" and checks.described(step, window, self.wish) and self.risk(step, window):
+                return step                         # he is asked before it runs anyway, and that question says which one it is
             if kind == "ask" or self.doubted:       # told once that another one fits better, and it still thinks otherwise: he decides
                 raise Unsure(checks.question(window, found if kind == "ask" else [found, step["id"]]))
             self.doubted = True
