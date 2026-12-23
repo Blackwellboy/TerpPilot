@@ -290,6 +290,33 @@ def an_agent_changes_nothing_it_has_no_copy_of():
             workers.shutil.copy2, workers.inside = copy, inside
 
 
+def his_files(folder, yes=True):
+    """The part of the add-on that moves files, with a Recycle Bin that is a folder."""
+    s = system.System.__new__(system.System)
+    s.found, s.files, s.host, s.binned = [], Fake(dirty=set(), where=lambda to: [folder / to]), Fake(approve=lambda *a: yes, said="move copy rename"), folder / "bin"
+    s.binned.mkdir()
+    return s
+
+
+@test
+def what_is_inside_a_folder_does_not_replace_it():
+    """Unpacked twice: Photos/Photos. "Move the inner one up" threw the outer one away, and the inner one with it."""
+    old = system.recycle
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        s = his_files(d)
+        system.recycle = lambda p: os.rename(p, s.binned / os.path.basename(p))
+        (d / "Photos" / "Photos").mkdir(parents=True)
+        (d / "Photos" / "Photos" / "1.jpg").write_text("only one")
+        try:
+            s.carry(str(d / "Photos" / "Photos"), str(d / "Photos"), True)
+            return False
+        except pc.Trouble:
+            return (d / "Photos" / "Photos" / "1.jpg").exists()
+        finally:
+            system.recycle = old
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
