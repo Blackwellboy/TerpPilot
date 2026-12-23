@@ -106,10 +106,12 @@ def lookalikes():
     check("without places on the screen, the row it is in tells", checks.which(inside) == {1: 'beside "Row 0"', 3: 'beside "Row 1"'}, checks.which(inside))
     flat = Win([dict(role="Button", label="Open"), dict(role="Button", label="Open")]).read(); flat.order = [(None, "Ada"), (0, "Open"), (None, "Max"), (1, "Open")]
     check("and without rows either, what was read just before it", checks.which(flat) == {0: 'beside "Ada"', 1: 'beside "Max"'}, checks.which(flat))
-    flat.order = []; check("with nothing to go by they are counted", checks.which(flat) == {0: "1 of 2", 1: "2 of 2"}, checks.which(flat))
+    flat.order, flat.apart = [], (None,); check("with nothing to go by they are counted", checks.which(flat) == {0: "1 of 2", 1: "2 of 2"}, checks.which(flat))
     link = lambda v: thing("Hyperlink", "Lamp", value=v); check("two links to the same place are one thing", not checks.which(Win([link("/a"), link("/a")]).read()) and checks.which(Win([link("/a"), link("/b")]).read()))
     import time; big = Win([x for k in range(400) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("Button", "Delete" if k % 9 else "Open", 300, 30 * k))]).read(); t = time.perf_counter(); checks.which(big); t = time.perf_counter() - t
     check("a long window does not hold it up", t < .3, t)
+    busy = Win([x for k in range(500) for x in (thing("ListItem", f"Order {k}", 0, 30 * k), thing("ListItem", f"Lamp {k % 12}", 100, 30 * k), thing("ListItem", f"Shelf {k % 90}", 200, 30 * k), thing("Button", f"Move {k % 40}", 300, 30 * k))]).read(); t = time.perf_counter(); checks.which(busy); t = time.perf_counter() - t
+    check("nor does one full of repeated names", t < .4, t)
 
 
 def or_ask():
@@ -227,5 +229,26 @@ def what_came_of_it():
     check("stop also ends the waiting", r.status == "stopped" and time.perf_counter() - t < 2, (r.r, time.perf_counter() - t))
 
 
-lookalikes(); or_ask(); still_the_one(); nothing_over_it(); what_came_of_it()
+def too_much_to_list():
+    many = lambda: [thing("Button", f"Product number {k} with quite a long name to fill the list", 0, 30 * k) for k in range(1200)] + [thing("Button", "Export report", 0, 40000)]
+    saved = lambda w, t: w.things.append(thing("Text", "Exported", 0, 50000))
+    for where, make in (("window", lambda: Win(many())), ("page", lambda: Web([dict(t, n=k) for k, t in enumerate(many())]))):
+        r = go("export the report", make(), [click(1200, name="Export report"), done("Exported")], press=saved)
+        check(f"the button he names is listed, however far down ({where})", "Export report" in r.told[0] and "are not listed here" in r.told[0] and len(r.told[0]) < 40000 and r.status == "done", (r.r, len(r.told[0])))
+        r = go("make a file of it", make(), [dict(do="look", **{"for": "export"})], [click(1200), done("Exported")], press=saved)
+        check(f"and the model can look for one ({where})", "Export report" not in r.told[0] and "Export report" in r.told[1] and r.status == "done", (r.r, len(r.told)))
+    lines = [f"[{k}] button \"Thing {k}\"" for k in range(100)]
+    check("a window that fits is listed as it is", pilot.fit(lines, 10 ** 6, "thing 99", "lines") is lines)
+    cut = pilot.fit(lines, 600, "thing 99 please", "lines"); check("the order stays, and it says where some are left out", cut[0] == lines[0] and cut[-1] == lines[99] and "not listed" in cut[-2] and sum(map(len, cut)) <= 600, cut)
+    check("words that fit everything do not push out the start", pilot.fit(lines, 600, "thing", "lines")[0] == lines[0])
+    w, asked = Win([thing("Button", "Save")]), []
+    class Hands:
+        def call(self, tool, **k): asked.append(k); return dict(ok=True, ms=1, image=None, text="", data=dict(snapshot_id="s", truncated=True, window_title="T", app_name="x.exe", elements=[dict(thing("Button", "Save"), element_index=0)], tree_markdown='- [0] Button "Save"\n  - Text "Ada"'))
+    real, native.options = native.options, lambda *a: {}
+    try: w = pilot.Window(Hands(), 1, 7).read()
+    finally: native.options = real
+    check("the driver is asked for more than its usual 250 controls, and says when there was more", asked[0].get("max_elements", 0) > 1000 and w.cut and "more in this window" in w.describe() and w.order == [(0, "Save"), (None, "Ada")] and w.labels == ["Ada"], (asked, w.order, w.labels))
+
+
+lookalikes(); or_ask(); still_the_one(); nothing_over_it(); what_came_of_it(); too_much_to_list()
 print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

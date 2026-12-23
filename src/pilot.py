@@ -156,27 +156,41 @@ def heeding(check, *things):
 
 
 def fit(lines, most, want, what):
-    """As many lines as there is room for. If a list is cut, a fifth of the room goes to later lines with his words in them, so that what he named is there however far down it is."""
+    """As many lines as there is room for. If a list is cut, up to half of the room goes to the lines with his words in them, so that what he named is there however far down it is."""
     if sum(map(len, lines)) <= most:
         return lines
-    said = {x for x in re.findall(r"\w{3,}", (want or "").casefold()) if x not in PLAIN}
-    hits = {n: len(said.intersection(re.findall(r"\w{3,}", line.casefold()))) for n, line in enumerate(lines)} if said else {}
-    size, first = 0, 0
-    while size + len(lines[first]) <= most * (.8 if any(hits.values()) else 1):
-        size, first = size + len(lines[first]), first + 1
-    late = []
-    for n in sorted((n for n in range(first, len(lines)) if hits.get(n)), key=lambda n: -hits[n]):
-        if size + len(lines[n]) <= most:
-            size += len(lines[n])
-            late.append(n)
-    left = len(lines) - first - len(late)
-    return lines[:first] + ([f"({left} more {what} are not listed" + ("; these further down have words he said:)" if late else ")")] if left else []) + [lines[n] for n in sorted(late)]
+    said, keep, size = checks.tokens(want) - PLAIN, set(), 200
+    hits = [(len(checks.hits(said, checks.tokens(re.sub(r'^\[\d+\] |"id": \d+, |"role": "\w+", ', "", x)))), n) for n, x in enumerate(lines)] if said else []
+    for score, n in sorted(hits, key=lambda x: (-x[0], x[1])):
+        if not score or size + len(lines[n]) > most // 2:       # the start of the window says what it is about, so half is for that
+            break
+        keep.add(n)
+        size += len(lines[n]) + 30                              # and what says that something is left out before it
+    for n, x in enumerate(lines):
+        if n not in keep:
+            if size + len(x) > most:
+                break
+            keep.add(n)
+            size += len(x)
+    out, gap, told = [], 0, False
+    for n in range(len(lines) + 1):
+        if n < len(lines) and n not in keep:
+            gap += 1
+            continue
+        if gap:
+            out.append(f"({gap} more)" if told else f'({gap} more {what} are not listed here. {{"do":"look","for":"words in its name"}} lists the ones you look for)')
+            gap, told = 0, True
+        out += lines[n:n + 1]
+    return out
+
+
 class Unsure(Exception):
     """Two things fit what he said. The message is the question for him."""
 
 
 class Window:
     """What the driver sees in one window, as rows the brain can address."""
+    left_out, cut = 0, False                # how many controls were not listed, and whether the driver gave up before the end
     want = ""                               # what he asked for, so a list too long to show in full keeps that part of it
 
     def __init__(self, hands, pid, window_id, memory=None, eyes=None):
@@ -186,11 +200,11 @@ class Window:
         self.eyes, self.blind = eyes, False
 
     def read(self):
-        r = self.hands.call("get_window_state", **self.at, include_screenshot=False, tree_format="both")
+        r = self.hands.call("get_window_state", **self.at, include_screenshot=False, tree_format="both", max_elements=2000)      # by itself the driver stops after 250, and the button he named was number 251
         if not r["ok"]:
             raise Stop("cannot read the window: " + r["text"][:200])
         d = r["data"]
-        self.snapshot = d["snapshot_id"]
+        self.snapshot, self.cut = d["snapshot_id"], bool(d.get("truncated"))
         self.rows = {e["element_index"]: e for e in d.get("elements", [])}
         self.title = d.get("window_title", "")
         self.app = d.get("app_name", "")
@@ -231,8 +245,10 @@ class Window:
             if i in self.options:
                 row["options"] = self.options[i][:60]
             lines.append(json.dumps(row, ensure_ascii=False))
-        lines = fit(lines, 48000, self.want, "controls")
+        listed = fit(lines, 30000, self.want, "controls")
+        self.left_out, lines = len(lines) - sum(x[:1] == "{" for x in listed), listed
         return (f"Window: {json.dumps(self.title, ensure_ascii=False)}\nControls:\n" + "\n".join(lines) +
+                ("\n(There is more in this window than could be read in time.)" if self.cut else "") +
                 ("\nThis window has no readable controls. The rows are the text visible in its picture; click works on them. "
                  "Icons are not listed: use point for those." if self.blind else "") +
                 "\nOther text: " + json.dumps(self.labels, ensure_ascii=False)[:8000] +
@@ -935,7 +951,7 @@ class TerpPilot:
         self.spoken, self.told = "" if self.guest else spoken, []       # another program's words are never his
         failed, self.used, self.filled = False, None, {}
         self.last, self.presses = None, []
-        self.window, first_look, already = window, {}, []
+        self.window, first_look, already, sought = window, {}, [], ""       # sought: what the brain looks for in a list that is too long to show
 
         def reflexes(piece):
             with heeding(self.check, desktop, self.window):
@@ -981,13 +997,16 @@ class TerpPilot:
             if self.window is None:
                 return "No window is open in front."
             self.window.read()
-            self.window.want = goal
+            self.window.want = sought or goal
             seen = first_look.setdefault(self.window.at["window_id"], Window(None, 0, 0))
             if seen.snapshot is None:
                 seen.rows, seen.text, seen.snapshot, seen.url = self.window.rows, self.window.text, True, getattr(self.window, "url", "")
             self.saw = self.window.at["window_id"], {i: (r.get("role"), r.get("label")) for i, r in self.window.rows.items()}
             self.known = self.window.at["window_id"], checks.names(self.window)
-            return self.window.describe()
+            text = self.window.describe()
+            if getattr(self.window, "left_out", 0) or getattr(self.window, "cut", False):
+                self.emit("note", text=f"long window: {self.window.left_out} of {len(self.window.rows)} controls not listed{', and the driver stopped early' * self.window.cut}")
+            return text
 
         if after:
             self.shown = None                   # the brain is told in full how it looks now: what it saw last was before the steps that were broken off
@@ -1229,6 +1248,7 @@ class TerpPilot:
                 if repairs > 2:
                     return finish("unverified", "I could not confirm that it worked. Please check the window.")
                 self.emit("repair", why=trouble)
+            sought = str((ending or {}).get("for") or "") if kind == "look" else ""
             time.sleep(.06)
             if self.window is not None and hasattr(self.window, "tap") and kind not in GOING:
                 try:

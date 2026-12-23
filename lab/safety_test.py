@@ -210,7 +210,7 @@ def what_he_named_is_listed_however_far_down_it_is():
     short = v.describe()
     lines = ["a" * 90 for _ in range(400)] + ['[9] link "Harbor"']
     page = pilot.fit(lines, 30000, "the harbor link", "lines")
-    return (row not in plain and "more controls are not listed" in plain and row in long and '"id": 0,' in long and "words he said" in long and len(long) < 49500
+    return (row not in plain and "more controls are not listed" in plain and row in long and '"id": 0,' in long and "lists the ones you look for" in long and len(long) < 31500
             and row in short and "not listed" not in short and page[-1] == lines[-1] and sum(map(len, page)) < 30200)
 
 

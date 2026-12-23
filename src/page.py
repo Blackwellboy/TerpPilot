@@ -351,7 +351,9 @@ class Page(Window):
             if r["id"] in self.options:
                 line += " options " + json.dumps(self.options[r["id"]], ensure_ascii=False)[:900]
             body.append(line)
-        return "\n".join(lines + fit(body, 30000, self.want, "lines"))
+        listed = fit(body, 30000, self.want, "lines")
+        self.left_out = len(body) - sum(x[:1] != "(" for x in listed)
+        return "\n".join(lines + listed)
 
     def signature(self, step):
         """What a yes covers here: this page, this control, and what has been typed. Not the video playing next to it."""
