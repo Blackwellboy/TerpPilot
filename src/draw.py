@@ -230,7 +230,12 @@ class Draw:
                 with self.lock:
                     self.making -= 1
                 self.tell()
+        easel = getattr(getattr(self.host, "strokes", None), "easel", None)
+        paper = easel and easel.meant(window, self.host.goal)
         if step.get("picture"):
+            if paper:                           # whatever the planner chose: he asked for it in Paint
+                step["in"] = "Paint"            # so that undo looks for it there
+                return easel.paint(window, str(step["picture"]))
             self.make_way(step)
             return self.picture(str(step["picture"]), step, window)
         if self.goes(step):
@@ -243,6 +248,9 @@ class Draw:
         shapes = shapes if isinstance(shapes, list) else [shapes]
         given = {x: step[x] for x in ("weight", "tone", "size") if step.get(x) and step is not shapes[0]}          # said once for all of them
         shapes = [dict(given, **s) if isinstance(s, dict) else s for s in shapes]
+        if paper and not any(isinstance(s, dict) and ("on" in s or s.get("in")) for s in shapes):
+            step["in"] = "Paint"
+            return easel.paint(window, shapes=shapes)
         self.make_way(shapes)
         marks = window is not None and all(scene.name_of(scene.clean(s) or {}) == "window" for s in shapes)         # these go where their things are, whatever he calls that screen
         made, missing = self.show(shapes, window, wait=True, screen=(self.screen(window) if marks else self.place(step, window))["id"])
@@ -1032,6 +1040,8 @@ class Draw:
         return "You have drawn on the screen: " + (", ".join(big or names) or "a sketch") + "."
 
     def told(self, step):
+        if step.get("in") == "Paint":
+            return f"Drew {str(step.get('picture') or 'it')[:80]} in Paint"
         if step.get("explain"):
             return "Drawing " + str(step.get("title") or step["explain"])[:80]
         if step.get("diagram") or step.get("change"):

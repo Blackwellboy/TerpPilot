@@ -58,10 +58,16 @@ HOLDS = re.compile(r"\W*(?:(?:press|click|tap|push|touch) (?:and|&) hold|(?:long
 AWAY = re.compile(r"(?:(?:take|clear|wipe) (?:%s) (?:away|off|out|down)(?: again)?|(?:remove|delete|erase|undo|clear|get rid of|take (?:away|off|down)) (?:%s))(?: (?:again|from (?:the|my) board|off (?:the|my) board))?" % ((r"(?:the |that |this |your )?(?:last |latest |whole |new )?(?:one|diagram|drawing|chart|graph|sketch|funnel|flow ?chart|time ?line|mind ?map|road ?map|visual|comparison|tree)(?: (?:that )?you (?:just )?(?:drew|made|did))?",) * 2), re.I)
 
 
+IN_PAINT = re.compile(r"\b(?:in|on|into|onto|inside|with|using)(?: of)? (?:the |my )?(?:ms |microsoft )?paint\b(?! ?brush)", re.I)
+ABOUT = re.compile(r"\btree (?:of|about|for|showing|that shows|that explains|explaining|to show|to explain|comparing)\b", re.I)
+
+
 def asked(text, window=None):
     """What a whole diagram is wanted of, when the sentence says so itself. In Excalidraw it goes onto his board, everywhere else over the screen."""
     m = DRAW.fullmatch(text.strip())
-    if not m or LEAN.search(m["what"]) or len(text) > 220 or "excalidraw" in (getattr(window, "url", "") or ""):
+    if not m or LEAN.search(m["what"]) or len(text) > 220 or "excalidraw" in (getattr(window, "url", "") or "") or IN_PAINT.search(text):
+        return None
+    if m["form"].casefold() == "tree" and not ABOUT.search(text):         # a real one, with apples on it or on a hill
         return None
     return m["what"] + ("" if m["form"].casefold() in ("diagram", "visual", "graph") else f" (as a {m['form']})")
 
@@ -866,11 +872,14 @@ class Strokes:
 {"do":"sketch","diagram":"how DNS works, for a beginner"}  a finished diagram inside Excalidraw: anything with a topic. Say what it is about in his own words, with every fact, name and number he gave or that is on the screen and belongs in it: the designer sees neither the screen nor this talk. Never say how it should look unless he did
 {"do":"sketch","change":"add a cache in front of the database"}  changes your last diagram: simpler, other colours
 {"do":"sketch","scene":[...]}  only for a few plain shapes he describes one by one ("draw a red circle"). Same shapes as draw
-Sketch only when Excalidraw is the current window or he names it; otherwise draw.
+{"do":"sketch","picture":"a cat"}  draws it on the page inside Paint, and opens Paint if it has to: anything he wants drawn in Paint, or while Paint is the current window. Never a tool of Paint for that
+Sketch only when Excalidraw or Paint is the current window or he names it; otherwise draw.
 Add "real":true only if he says to use his mouse. After drag and sketch end with done and no expect: they are read back for you.'''
 
     def __init__(self, host):
         self.host, self.halt, self.drew, self.did = host, False, "", ""
+        from easel import Easel                 # which needs what is in here
+        self.easel = Easel(self)
         self.mine = []                          # the last drawings: which window, what they are called on the board, and where they were put
         self.last = None                        # the last diagram: what was asked, its script and its title
         threading.Thread(target=self.warm, daemon=True).start()
@@ -922,9 +931,10 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         return (f["x"] + f["w"] / 2, f["y"] + f["h"] / 2), row
 
     def serve(self, step, window):
-        if window is None:
+        mine, easel = step["do"] == "drag" and step.get("act") == "undo" and step.get("mine"), self.easel
+        if window is None and not (mine and easel.pages) and not (step["do"] == "sketch" and easel.meant(window, self.host.goal)):       # Paint is opened for it
             raise Trouble("there is no window in front to do that in")
-        if shut := gaming.closed(window.at["window_id"]):       # this hand and this eye do not go through the driver, which would have refused
+        if window is not None and (shut := gaming.closed(window.at["window_id"])):      # this hand and this eye do not go through the driver, which would have refused
             raise Trouble(shut)
         self.halt, me = False, k.GetCurrentThread()
         k.SetThreadPriority(me, 2)              # a busy PC must not make the hand stutter
@@ -936,8 +946,11 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 return self.pan(window, str(step.get("way") or "blank"))
             if act == "zoom":
                 return self.zoom(window, str(step.get("way") or "in"))
-            if act == "undo" and step.get("mine"):
-                return self.unsketch(window)
+            if mine:
+                at = easel.drawn_in(window)
+                if at is None and easel.pages and not any(window is not None and m[0] == window.at["window_id"] for m in self.mine):
+                    at = len(easel.pages) - 1           # Paint was opened for it, and another window was current then
+                return self.unsketch(window) if at is None else easel.unpaint(at)
             if act in ("undo", "redo"):
                 return self.undo(window, act)
             if act == "let go":
@@ -1017,6 +1030,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
 
     # ---- dragging
     def drag(self, step, window, asked=False):
+        if kind(window.at["window_id"]) == "MSPaintApp":
+            raise Trouble("Paint takes no strokes from here. Use sketch, with picture for a thing or with scene for plain shapes. No tool or colour has to be picked first")
         page = hasattr(window, "tap")
         if step.get("file") or kind(window.at["window_id"]) == "CabinetWClass":
             return self.files(step, window)
@@ -1617,11 +1632,19 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
 
     def sketch(self, step, window):
         """Draws in an empty part of the board, then has Excalidraw say what is there now."""
+        if step.get("picture"):
+            if not self.easel.meant(window, self.host.goal) and self.host.goal:
+                raise Trouble("he did not ask for this in Paint: use draw with the same picture or with shapes, it goes over the screen")
+            step["in"] = "Paint"
+            return self.easel.paint(window, str(step["picture"]))
         if step.get("diagram") or step.get("change"):
             return self.diagram(step, window)
         shapes = step.get("scene") or step.get("shapes") or step.get("items")
         if not shapes:
             raise Trouble("there is nothing to draw")
+        if self.easel.meant(window, self.host.goal):
+            step["in"] = "Paint"
+            return self.easel.paint(window, shapes=shapes)
         self.background(window)
         if "excalidraw" not in (window.url or window.steady().url):
             raise Trouble("I can only draw inside Excalidraw so far; I can draw on the screen instead")
@@ -1984,6 +2007,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
     def quick(self, text, window):
         if step := self.press_said(text, window):
             return step
+        if self.easel.drawn_in(window) is not None and (AWAY.fullmatch(text.strip()) or re.fullmatch(r"undo(?: (?:that|it|this))?", text.strip())):
+            return dict(do="drag", act="undo", mine=True)
         if not CANVAS.search(getattr(window, "url", "") or ""):
             return None
         if "excalidraw" in window.url and (what := asked(text)):
@@ -2007,6 +2032,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         return down + f"Your last diagram in Excalidraw: {self.last['title']!r}. A sketch with change changes it; "+'{"do":"drag","act":"undo","mine":true} takes all of it away, which the Undo button of the page does not.' if self.last else down
 
     def told(self, step):
+        if step.get("in") == "Paint":
+            return f"Drew {str(step.get('picture') or 'it')[:80]} in Paint"
         if step["do"] == "sketch":
             return f"Drew {self.drew or 'it'} in Excalidraw"
         act = step.get("act")

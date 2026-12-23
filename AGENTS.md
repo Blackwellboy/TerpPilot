@@ -63,6 +63,7 @@ Do not edit `src/` for a new ability. Make an add-on: `python kit/kit.py new NAM
 | `src/desktop.py`, `src/page.py`, `src/hands.py` | windows, web pages, clicks and typing |
 | `src/host.py`, `src/extras.py` | built-in abilities, and add-ons from others |
 | `src/configure.py`, `src/doctor.py`, `src/install.ps1`, `get.ps1` | setup, update and health check |
+| `src/easel.py` | drawing on the page inside Paint |
 | `src/ui/`, `src/shell/` | what is on the screen |
 | `VERSION`, `CHANGELOG.md` | which version this is, and what is new in it. Only the owner publishes one, with `lab/release.py` |
 | `lab/`, `kit/`, `docs/`, `results/` | tests, add-on kit, guides, scores |

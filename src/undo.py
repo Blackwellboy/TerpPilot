@@ -272,7 +272,9 @@ def after(me, step, window, known):
 
 def by_addon(me, step, window, do, act):
     add, again = me.past.add, lambda **back: lambda: me.serve(back, window)
-    if do == "draw":
+    if step.get("in") == "Paint":
+        add("drawing", "Took my drawing off the page.", again(do="drag", act="undo", mine=True), do="sketch")
+    elif do == "draw":
         def wipe():
             if not getattr(me.host.draw, "made", True):
                 raise Gone("My drawing is gone already.")
