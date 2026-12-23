@@ -4,7 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 from here import ROOT
 sys.path[:0] = [ROOT]; sys.stdout.reconfigure(encoding="utf-8")
-import page, desktop, native, soundalike, system
+import page                                    # noqa: F401  before comtypes
+import desktop, native, soundalike, system
 from pc import Trouble
 good = bad = 0
 

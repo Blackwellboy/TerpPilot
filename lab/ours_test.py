@@ -115,7 +115,7 @@ def behind():
 
 def saving():
     """ctrl+s that the program ignores: the text stands there either way, and nothing is on the disk."""
-    from alike_test import Web, Win, done, go, thing
+    from alike_test import Win, done, go, thing
     keep, pilot.TerpPilot.shortcut = pilot.TerpPilot.shortcut, lambda me, keys, window, *more: me.hands.call("hotkey", keys=keys.split("+"))
     form = lambda: Win([thing("Edit", "Text", 0, 0, value="milk"), thing("Text", "Not saved", 0, 90)])
     steps = [dict(do="set", id=0, value="milk eggs"), dict(do="key", keys="ctrl+s"), done("milk eggs", say="Saved.")]
