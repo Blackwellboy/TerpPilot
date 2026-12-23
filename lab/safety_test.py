@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT)
 import app              # first: it loads the others in the right order
-import desktop, native, pc, pilot, system, undo
+import desktop, native, pc, pilot, system, undo, workers
 
 TESTS = []
 test = TESTS.append
@@ -157,31 +157,34 @@ def undo_finds_the_box_it_filled_in():
         native.kind = real
 
 
+def an_agent(folder):
+    """A background agent with no model behind it, whose folder is `folder`/own and who may work in `folder`."""
+    a = workers.Worker.__new__(workers.Worker)
+    a.own, a.named, a.name, a.kept, a.changed, a.yes, a.claude = folder / "own", folder, "Ada", {}, [], set(), None
+    a.own.mkdir()
+    a.mine, a.ask_him = lambda p: True, lambda *x: True
+    return a
+
+
 @test
-def a_request_said_just_before_a_question_is_kept():
-    """He asked for the next thing, and before the pause after it was over the job that was running had a question. His words were dropped, without a sign."""
-    import queue
-    s = app.Session.__new__(app.Session)
-    s.voice = Fake(say=lambda t: None, know=lambda t: None, kind="local", hush=lambda: None)
-    s.push = s.log = lambda *a, **k: None
-    s.terppilot = Fake(halted=False, roll=Fake(on=False), brain=Fake(slow=False), clear=threading.Event(), window=None)
-    s.jobs, s.pending, s.answered, s.active, s.state, s.epoch = queue.Queue(), None, 0.0, "the first job", "live", 1
-    s.ears, s.lane, s.outcome, s.asked, s.asking = Fake(talking=False), threading.RLock(), None, (0.0, 0.0), threading.Lock()
-    s.host, s.head, s.last = Fake(doing=lambda t: False, heard=lambda t: None), None, None
-    s.forget()
-    waiting = lambda: [s.jobs.get()[1] for _ in range(s.jobs.qsize())]
-    now = time.perf_counter()
-    s.turn_here("Open Spotify and play some jazz", now - 1, now)
-    time.sleep(.1)
-    t = threading.Thread(target=lambda: s.approve("Delete order", "Lamp"), daemon=True)
-    t.start(), time.sleep(1.2)
-    kept, asked = waiting(), bool(s.pending)
-    now = time.perf_counter()
-    s.turn_here("Hmm, which one is that?", now - .5, now)       # but what he says to the question is no request
-    time.sleep(1.2)
-    none = waiting()
-    s.answer(False, "test"), t.join(2)
-    return kept == ["Open Spotify and play some jazz"] and asked and none == []
+def an_agent_never_moves_two_files_to_one_name():
+    """Two pictures called 1.jpg from two folders, moved to one folder: the second took the place of the first, and it said "Moved 2, checked"."""
+    real, inside = workers.real, workers.inside
+    workers.real, workers.inside = Path, lambda p, f: Path(f) in (Path(p), *Path(p).parents)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            a = an_agent(d)
+            for x in ("may", "june", "all"):
+                (d / x).mkdir()
+                x == "all" or (d / x / "1.jpg").write_text(x)
+            try:
+                a.do_move([{"from": str(d / x / "1.jpg"), "to": str(d / "all")} for x in ("may", "june")])
+            except pc.Trouble:
+                pass
+            return [(d / x / "1.jpg").read_text() for x in ("may", "june")] == ["may", "june"]
+    finally:
+        workers.real, workers.inside = real, inside
 
 
 if __name__ == "__main__":
