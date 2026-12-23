@@ -136,6 +136,26 @@ class Halt(Exception):
     """The user said stop."""
 
 
+WRITTEN = {"Edit", "Document"}           # what he writes in
+SHOWN = 12000                           # characters of his texts that the brain is shown, in all fields together
+
+
+def room(rows):
+    """How much of each field's text is shown."""
+    long = sum(r["role"] in WRITTEN and not r.get("is_password") and len(str(r.get("value") or "")) > 300 for r in rows.values())
+    return max(300, SHOWN // max(1, long))
+
+
+def after(row, text):
+    """All that a field holds once this is written behind what is in it, with the line ends it has already."""
+    had = str(row.get("value") or "")
+    if not had or row["role"] not in WRITTEN:
+        return text
+    text = ("" if had[-1:].isspace() or text[:1] in "\r\n ,.;:!?" else "\n" if row["role"] == "Document" or "\n" in had or "\r" in had or "\n" in text else " ") + text
+    ends = "\r\n" if "\r\n" in had else "\r" if "\r" in had else "\n"
+    return had + text.replace("\r\n", "\n").replace("\n", ends)
+
+
 class Window:
     """What the driver sees in one window, as rows the brain can address."""
 
@@ -175,14 +195,16 @@ class Window:
         self.labels, self.text = [], "\n".join(t for t, *_ in lines)
 
     def describe(self):
-        lines = []
+        lines, most = [], room(self.rows)
         for i, e in self.rows.items():
             if e.get("is_password"):
                 continue
             row = dict(id=i, role=e["role"], name=(e.get("label") or "")[:160])
             for k in ("value", "selected"):
                 if e.get(k) not in (None, ""):
-                    row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+                    row[k] = e[k][:most if e["role"] in WRITTEN else 300] if isinstance(e[k], str) else e[k]
+            if e["role"] in WRITTEN and len(str(e.get("value") or "")) > most:
+                row["cut"] = f"only the first {most} of {len(str(e['value']))} characters are shown"
             if e.get("enabled") is False:
                 row["enabled"] = False
             if i in self.options:
@@ -506,6 +528,14 @@ class TerpPilot:
             pass
 
     # ---- hands ------------------------------------------------------------
+    def whole(self, step, row, window):
+        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
+        said = lambda text: set(re.findall(r"[^\W_]+", re.sub(r"['\u2019]", "", text.casefold())))
+        had, new, most = str(row.get("value") or ""), str(step.get("value")), room(window.rows)
+        if row["role"] in WRITTEN and not step.get("add") and new.strip() and len(had) > most and not self.past.busy and not said(new) <= said(self.spoken):
+            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
+                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
+
     def act(self, step, window):
         do = step["do"]
         self.check()
@@ -528,6 +558,13 @@ class TerpPilot:
                 if wording(now[step["id"]]) != wording(row):
                     raise Stop(f"that control now says {now[step['id']].get('label')!r}")
                 row = now[step["id"]]
+        if do == "set":
+            if step.get("add") and not page:                # he may have typed since it was read, and what is in there now has to stay
+                now = window.read().rows.get(step["id"])
+                if not now or (now["role"], now.get("label")) != (row["role"], row.get("label")):
+                    raise Stop("the window changed, look at it again")
+                row = now
+            self.whole(step, row, window)
         shown = (lambda: window.read().signature(step)) if page else (lambda: window.read().describe())
         what = self.risk(step, window)
         if what:
@@ -577,8 +614,8 @@ class TerpPilot:
         elif do == "click":
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
-            r = self.hands.call("set_value", **window.at, element_token=f"{window.snapshot}:{step['id']}",
-                                value=str(step["value"]))
+            whole = after(row, str(step["value"])) if step.get("add") else str(step["value"])       # what is given here takes the place of all that is in the field
+            r = self.hands.call("set_value", **window.at, element_token=f"{window.snapshot}:{step['id']}", value=whole)
         elif do == "menu":
             menus = {e.get("label") for e in window.rows.values() if e["role"] == "MenuItem"}
             with native.keep_focus(window.at["window_id"], lambda **at: self.hands.call("bring_to_front", **at)) as focus:
@@ -608,8 +645,8 @@ class TerpPilot:
                 self.draft = (window.at["window_id"], box["id"], " ".join(window.value_of(box).split()))
         elif do == "click" and not (self.typed and row["role"] in ("Edit", "Text")):
             self.typed = self.typed if page else None
-        if do == "set" and row and not row.get("is_password") and row["role"] in ("Edit", "Slider", "Spinner", "ComboBox"):
-            self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), str(step["value"]))), window)
+        if do == "set" and row and not row.get("is_password") and row["role"] in ("Edit", "Document", "Slider", "Spinner", "ComboBox"):
+            self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), whole)), window)
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
         self.steps.append(dict(step, ms=r["ms"]))
