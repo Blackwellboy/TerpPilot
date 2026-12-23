@@ -745,7 +745,8 @@ class Session:
             if self.piece != (text, ended):
                 return
             head, self.head = self.head, None
-            if epoch != self.epoch or self.state != "live" or self.pending:
+            asks = self.pending                 # a question that came up after these words is not what they were about: they are the next request
+            if epoch != self.epoch or self.state != "live" or asks and ended > asks["since"]:
                 return head and head.over(None)
             self.piece = ("", 0.0)
         self.push(t="heard", text=text, final=True)
@@ -1056,7 +1057,7 @@ class Session:
     def ask_him(self, what, chosen, who=""):
         item = chosen[:600] if isinstance(chosen, str) else ", ".join(c for c in chosen if c)[:200]
         question = (f"{who} wants something. " if who else "") + self.question(what, item)
-        p = dict(what=what, item=item, who=who, question=question, asked=1, at=time.perf_counter(), heard=None, put=None, done=threading.Event(), yes=False)
+        p = dict(what=what, item=item, who=who, question=question, asked=1, at=(now := time.perf_counter()), since=now, heard=None, put=None, done=threading.Event(), yes=False)
         if self.mode == "hush":             # it asks with the card alone, so a spoken yes counts from now on
             p["put"] = p["at"]
         self.pending = p
