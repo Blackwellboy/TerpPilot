@@ -127,11 +127,36 @@ def forgotten():
 
 
 def adding():
+    real, page.text_in = page.text_in, lambda *a: ""        # nothing real is opened here: an empty field is empty
     w = Note("milk\neggs"); t = Talk(w); r = t.ask("add bread and tea", [put("bread\ntea", add=True), done("bread")])
     check("add writes after what is there", w.now == "milk\neggs\nbread\ntea", w.now)
     t.one.past.done and t.one.take_back(); check("and undo takes only that out again", w.now == "milk\neggs", w.now)
     w = Note(""); t = Talk(w); t.ask("add bread", [put("bread", add=True), done("bread")]); check("into an empty one as well", w.now == "bread", w.now)
     w = Note("a\r\nb"); t = Talk(w); t.ask("add c", [put("c\nd", add=True), done("c")]); check("with the line ends that it has", w.now == "a\r\nb\r\nc\r\nd", w.now)
+
+    w = Note("milk\neggs"); t = Talk(w); read = w.read      # the driver says the same about a field that it cannot read as about an empty one
+    def silent(): read(); w.rows[w.box].pop("value"); return w
+    w.read = silent; page.text_in = lambda *a: None; r = t.ask("add bread", [put("bread", add=True), done("bread")], fail)
+    check("a field that cannot be read is not taken for an empty one", w.now == "milk\neggs" and r.status == "fail" and "cannot be read" in last(t.seen[1][0]), (w.now, r.status))
+    page.text_in = lambda *a: "milk\neggs"; t = Talk(w); t.ask("add bread", [put("bread", add=True), done("bread")]); check("and if Windows itself can read it, nothing is lost", w.now == "milk\neggs\nbread", w.now); page.text_in = lambda *a: ""
+
+    w = Note("milk"); t = Talk(w); w.read(); w.now = "milk, and what he typed since"; t.one.window, t.one.spoken = w, "add bread"
+    try: t.one.act(put("bread", add=True), w)
+    except pilot.Stop as e: w.now += f" | {e}"
+    check("and keeps what he typed in the meantime", w.now == "milk, and what he typed since bread", w.now)
+    page.text_in = real
+
+
+def rich():
+    said = dict(ok=True, ms=1, image=None, text="", data=dict(snapshot_id="s", elements=[dict(element_index=0, role="Document", label="Text", value="a\rb\r\r")]))
+    w = pilot.Window(Fake(call=lambda *a, **k: json.loads(json.dumps(said))), 1, 7); real, pilot.native.options = pilot.native.options, lambda *a: {}
+    try: w.read()
+    finally: pilot.native.options = real
+    check("the line end that a rich text box adds is not his", w.rows[0]["value"] == "a\rb\r", w.rows)
+
+    for was, role in (("a\rb", "Document"), ("a\r\nb", "Edit"), ("a\nb", "Edit")):       # in capitals its line ends came back as a visible "\\R"
+        w = Note(was); w.role = role; t = Talk(w); r = t.ask("write c and d instead", [put("c\nd"), dict(do="done", expect=[dict(id=3, value="c\nd")], say="ok")])
+        check(f"the model sees one kind of line end, and the field keeps its own ({was!r})", knows(t.seen[0][0], "a\nb") and w.now == was.replace("a", "c").replace("b", "d") and r.status == "done", (w.now, r.status, last(t.seen[0][0])[-90:]))
 
 
 def long_text():
@@ -158,7 +183,7 @@ def long_text():
 
 
 if __name__ == "__main__":
-    for f in (in_a_row, another, forgotten, adding, long_text,):
+    for f in (in_a_row, another, forgotten, adding, rich, long_text):
         try: f()
         except Exception as e: check(f.__name__, False, repr(e))
     print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))
