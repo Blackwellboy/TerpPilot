@@ -258,7 +258,7 @@ class Window:
 
     def points(self):
         """Is there somebody who can find things here by their picture?"""
-        return bool(getattr(self.eyes, "pointer", None))
+        return bool(getattr(getattr(self, "eyes", None), "pointer", None))
 
     def photo(self):
         """A picture of this window as it is now. Gives it, and where on the screen its top left corner is."""
@@ -1149,6 +1149,19 @@ class TerpPilot:
             raise Stop(f"{(row.get('label') or '')[:80]!r} has nothing to do with his words, and it does not look like what he asked for, so it was not clicked. Something here has no name in the list: "
                        "use point and say what he wants. If you are sure of this one, click it again")
 
+    def proved(self):
+        """After a click by the picture, "something changed" is no proof: that may just as well have been the wrong thing. Does the picture show what he asked for?"""
+        if not any("target" in s for s in self.steps):
+            return True
+        if not self.spots or not self.goal:
+            return False
+        try:
+            png, (left, top) = self.used.photo()
+            x, y, _ = self.spots[-1]
+            return self.pictured(self.used.eyes.proves, png, (x - left, y - top), self.goal)
+        except Stop:
+            return False
+
     def sights(self, kind, goal):
         """Before it gives up, the program looks at the picture itself. Gives the step for what it found, or nothing."""
         window = self.window
@@ -1534,7 +1547,9 @@ class TerpPilot:
             if kind == "done" and not trouble:
                 kind = "checked"
                 expect = [x for x in ending.get("expect") or [] if x]
-                if self.served and not expect and self.served == len(self.steps):
+                changed_only = all(isinstance(x, dict) and "changed" in x for x in expect)          # also when there is no check at all
+                unshown = self.steps and changed_only and not self.proved()
+                if self.served and not expect and self.served == len(self.steps) and not unshown:
                     say, back = ending.get("say", ""), " ".join(self.told)
                     if not back or not words.wants_words(goal):
                         return finish("done", say or (back if len(back) < 240 else "") or self.plainly(), proof=["read back"], quick=not say and not back)
@@ -1549,7 +1564,9 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 failed = failed or bool(missing)
-                vague = after and not looked and self.steps and expect and not missing and all(isinstance(x, dict) and "changed" in x for x in expect)
+                if unshown and not missing and looked:
+                    return finish("unproven", "I clicked it, but I cannot see in the window whether that did what you wanted.")
+                vague = unshown and not missing or after and not looked and self.steps and expect and not missing and all(isinstance(x, dict) and "changed" in x for x in expect)
                 if vague:                       # it pressed Story, and said that the contact page was open
                     looked = True
                     trouble = ("that shows that something changed, not that it is what he wants now. See what the window shows, put it right if that is something else, "
@@ -1558,10 +1575,10 @@ class TerpPilot:
                     return finish("done", ending.get("say", ""), proof=expect)
                 if self.steps and not missing and self.closed(goal):        # he wanted it closed, and it is
                     return finish("done", ending.get("say", ""), proof=["closed"])
-                if self.steps and not missing and self.served == len(self.steps):      # nothing new to see in the window, but every step was read back by the host itself
+                if self.steps and not missing and not vague and self.served == len(self.steps):      # nothing new to see in the window, but every step was read back by the host itself
                     say = ending.get("say", "")
                     return finish("done", say or self.plainly(), proof=["read back"], quick=not say)
-                if self.steps and not missing and unproven:     # asked once already; do not pretend
+                if self.steps and not missing and not vague and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
                 unproven, self.checking = not missing and not vague, True
                 trouble = trouble or ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) + (f'. The entry {self.last.key[3]} is gone from the list, though' if self.last and self.last.took(self.window) else "") if missing else

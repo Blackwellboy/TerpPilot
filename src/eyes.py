@@ -59,6 +59,11 @@ class Eyes:
     def fits(self, at, goal):
         return self.pointer.fits(self.image, (at[0] / self.scale, at[1] / self.scale), goal)
 
+    def proves(self, png, at, goal):
+        """Does the picture after a click show that what he asked for has happened?"""
+        from PIL import Image
+        return self.pointer.proves(Image.open(io.BytesIO(png)).convert("RGB"), at, goal)
+
     def called(self, at):
         return self.pointer.called(self.image, (at[0] / self.scale, at[1] / self.scale))
 
@@ -141,6 +146,11 @@ class Pointer:
         """The planner describes what it is looking for before it has seen it: asked for the settings, it said "the small round button", and that was the switch."""
         said = self.ask(self.ringed(image, at), f"Somebody asked for this: {json.dumps(goal, ensure_ascii=False)}. The red circle marks one thing in the window.\n"
                         "A: clicking it is what was asked for, or a step on the way there.\nB: something else in this window is meant, or clicking it does something that was not asked for.\nAnswer with one letter.", 8)
+        return said.strip()[:2].upper().rstrip(".:) ") == "A"
+
+    def proves(self, image, at, goal):
+        said = self.ask(self.ringed(image, at), f"Somebody asked for this: {json.dumps(goal, ensure_ascii=False)}. The thing in the red circle was just clicked, and this is how the window looks now.\n"
+                        "A: the picture shows that what was asked for has happened.\nB: something else happened.\nC: the picture does not show whether it happened.\nAnswer with one letter.", 8)
         return said.strip()[:2].upper().rstrip(".:) ") == "A"
 
     def called(self, image, at):

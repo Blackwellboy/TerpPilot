@@ -587,7 +587,7 @@ def picture_click(target="the star next to Sam", rows=(), harmless=True, fits=Tr
     def picture():
         im = Image.new("RGB", (400, 300), "white"); d = ImageDraw.Draw(im); n[0] += 1; d.rectangle((20, 20, 40, 40), fill="black" if clicked and changes else "red" if moves and n[0] % 2 else "grey"); out = io.BytesIO(); im.save(out, "PNG"); return base64.b64encode(out.getvalue()).decode()
     class Win(L.Window):
-        def __init__(w): w.at, w.blind, w.url, w.app, w.title, w.eyes = dict(pid=1, window_id=1), blind, "", "x.exe", "Mail", Eyes(pointer=Fake(point=lambda im, t: at, harmless=lambda im, a: harmless, fits=lambda im, a, g: fits, called=lambda im, a: "on/off switch")); w.body = []; w.hands = Fake(call=lambda tool, **a: dict(ok=True, text="", image=picture(), data=dict(window_bounds=dict(x=100, y=100)))); w.read()
+        def __init__(w): w.at, w.blind, w.url, w.app, w.title, w.eyes = dict(pid=1, window_id=1), blind, "", "x.exe", "Mail", Eyes(pointer=Fake(point=lambda im, t: at, harmless=lambda im, a: harmless, fits=lambda im, a, g: fits, proves=lambda im, a, g: True, called=lambda im, a: "on/off switch")); w.body = []; w.hands = Fake(call=lambda tool, **a: dict(ok=True, text="", image=picture(), data=dict(window_bounds=dict(x=100, y=100)))); w.read()
         def read(w): w.rows = {i: dict(dict(role="Button", label="", enabled=True, id=i, at=(110, 110, 150, 150)), **r) for i, r in enumerate(rows, 1)}; w.text = ""; return w
         def tap(w, x, y): clicked.append((x, y))
         def click(w, r): clicked.append(r["id"])

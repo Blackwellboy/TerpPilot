@@ -111,5 +111,17 @@ def instead_of_a_number():
     w = Win([icon(0), ("Button", "Scissors", (100, 20, 120, 40))], e := Eye({})); w.press = words("Cut"); r = go("click the scissors", w, [dict(do="click", id=2), done("Cut")]); check("a name that fits costs no look", r.status == "done" and not e.asked, (r.r, e.asked))
 
 
-by_itself(); asks_first(); instead_of_a_number()
+def what_proves_it():
+    point, only = dict(do="point", target="scissors"), [dict(do="done", say="Cut.", expect=[dict(changed=2)])]
+    w = Win([icon(0), icon(1)], e := Eye(dict(scissors=at(1)))); r = go("click the scissors", w, [point] + only); check("it changed at the spot, and the picture shows what he wanted: done", r.status == "done" and "proof" in e.asked and len(r.told) == 1, (r.r, e.asked))
+    w = Win([icon(0), icon(1)], Eye(dict(scissors=at(1)), proof=False)); r = go("click the scissors", w, [point] + only, only)
+    check("something changed, but nothing shows that it was the right thing: not called done", r.status == "unproven" and "cannot see" in r.say and "not that it is what he wants" in r.told[1] and len(r.pressed) == 1, (r.r, r.pressed))
+    for how, end in (("without a check", dict(do="done", say="Cut.")), ("without a word", dict(do="done"))):
+        w = Win([icon(0), icon(1)], Eye(dict(scissors=at(1)), proof=False)); r = go("click the scissors", w, [point, end], [end]); check(f"nor {how}", r.status == "unproven" and len(r.pressed) == 1, r.r)
+    w = Win([icon(0), icon(1)], e := Eye(dict(scissors=at(1)), proof=False)); w.press = words("Cut in two"); r = go("click the scissors", w, [point] + only, [done("Cut in two")]); check("words that came with the click are proof", r.status == "done", r.r)
+    w = Win([icon(0), icon(1)], e := Eye(dict(scissors=at(1)), proof=False)); w.press = words("Cut in two"); r = go("click the scissors", w, [point, done("Cut in two")]); check("and cost no second look", r.status == "done" and "proof" not in e.asked, (r.r, e.asked))
+    w = Win([("Button", "Scissors", (100, 20, 120, 40))], e := Eye({}, proof=False)); r = go("click the scissors", w, [dict(do="click", id=1), dict(do="done", say="Cut.", expect=[dict(changed=1)])]); check("a click on a control with a name is judged as before", r.status == "done" and "proof" not in e.asked, (r.r, e.asked))
+
+
+by_itself(); asks_first(); instead_of_a_number(); what_proves_it()
 print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))
