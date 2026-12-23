@@ -20,7 +20,7 @@ import comtypes.client                                                  # noqa: 
 
 import native                                                           # noqa: E402
 import pc
-from pilot import Stop, Window                                         # noqa: E402
+from pilot import Stop, Window, room, WRITTEN                                         # noqa: E402
 from native import u, w                                                 # noqa: E402
 
 comtypes.client.GetModule("UIAutomationCore.dll")
@@ -121,7 +121,7 @@ def clean(value):
 def written(el):
     """What is in an editor that does not offer its text the usual way."""
     try:
-        return clean(el.GetCurrentPattern(10014).QueryInterface(U.IUIAutomationTextPattern).DocumentRange.GetText(4000))
+        return clean(el.GetCurrentPattern(10014).QueryInterface(U.IUIAutomationTextPattern).DocumentRange.GetText(100_000))
     except (comtypes.COMError, ValueError, AttributeError):
         return ""
 
@@ -322,7 +322,7 @@ class Page(Window):
         if self.url:
             lines.append(f"Address: {q(self.url, 200)}")
         lines.append("Visible part, top to bottom:")
-        body, words = [], []
+        body, words, most = [], [], room(self.rows)
         for r in self.body + [dict(role="end")]:
             if r["role"] == "Text":
                 words.append(r["label"])
@@ -336,7 +336,8 @@ class Page(Window):
             if not r["label"] and r["hint"]:
                 line += f" (called {q(r['hint'], 40)})"
             if r["value"] and r["role"] not in ("Hyperlink", "Image", "ListItem"):
-                line += f" = {q(str(r['value']), 300)}"
+                long = r["role"] in WRITTEN and len(str(r["value"])) > most
+                line += f" = {q(str(r['value']), most if r['role'] in WRITTEN else 300)}" + (f" (only the first {most} of {len(str(r['value']))} characters are shown)" if long else "")
             if r["selected"] is not None:
                 line += " (on)" if r["selected"] else " (off)" if r["role"] in ("CheckBox", "RadioButton", "Button") else ""
             if r["focused"]:
