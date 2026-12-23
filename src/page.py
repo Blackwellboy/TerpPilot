@@ -815,12 +815,12 @@ class Page(Window):
         return False
 
     def covered(self, r, x, y):
-        """Is a list that popped up, such as search suggestions, lying over this spot?"""
-        a = r["at"]
+        """Is a list that popped up, such as search suggestions, lying over this spot? The row that a button is in comes before it, so what comes later and is around it lies over it."""
+        a, later = r["at"], False
         for o in self.body:
-            b = o["at"]
+            b, later = o["at"], later or o["id"] == r["id"]
             if o["role"] in ("ListItem", "MenuItem") and o["id"] != r["id"] and b[0] <= x <= b[2] and b[1] <= y <= b[3] and \
-                    not (a[0] >= b[0] - 4 and a[1] >= b[1] - 4 and a[2] <= b[2] + 4 and a[3] <= b[3] + 4):
+                    not (not later and a[0] >= b[0] - 4 and a[1] >= b[1] - 4 and a[2] <= b[2] + 4 and a[3] <= b[3] + 4):
                 return True
         return False
 

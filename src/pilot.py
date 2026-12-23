@@ -32,7 +32,7 @@ from roll import Roll
 SYSTEM = """You are the planner of a desktop assistant. You get the user's goal and the current controls of ONE window. You answer with JSON lines only: one JSON object per line, no prose, no code fence. Each line runs the moment you finish writing it, so put them in order and never write a line you might take back.
 
 Steps:
-{"do":"click","id":5}                      press a button, select a row, tick or untick a box
+{"do":"click","id":5,"name":"Save"}        press a button, select a row, tick or untick a box. name: what that number is called in the list
 {"do":"set","id":8,"value":"text"}         replace the text of a field, or choose an option of a drop-down
 {"do":"menu","path":["File","Export"]}     choose a menu command by its labels
 {"do":"key","keys":"ctrl+s"}               only when no control does the job
@@ -431,6 +431,7 @@ class TerpPilot:
         self.past = undo.Past()             # what he can take back
         self.host = None                    # the add-ons, if there are any
         self.filled = {}                    # the fields filled in for this job, and with what
+        self.known = None, {}               # what each number was when the brain last looked: which window, and role, name and which one of that name
         self.unfolded = ""                  # the menu that was clicked open since the brain last looked
         self.served, self.steps = 0, []     # how many of the steps the host itself saw to have worked
         self.guest = None                   # set while the job is another program's: what that one may do, see outside.py
@@ -567,7 +568,16 @@ class TerpPilot:
         return dict(row, value=text[:-1] if text and row["role"] == "Document" and text[-1] == "\r" else text, unread=text is None)
 
     def sure(self, step, window):
-        """The brain's own step, looked at once more before it runs. Asks him if his words fit several things of that name."""
+        """The brain's own step, looked at once more before it runs: is that number still what the brain took it for?
+        Asks him if his words fit several things of that name."""
+        was, i = self.known[1] if self.window_is(window) else {}, step.get("id")
+        if step["do"] in ("click", "set") and i in was and not getattr(window, "blind", False) and not self.unfolded:
+            if step["do"] == "click" and (wrong := checks.misnamed(step, was)):
+                raise Stop(wrong)
+            if not hasattr(window, "tap"):
+                step = dict(step, id=self.follow(i, was, window))
+            elif i in window.rows and wording(window.rows[i]) != wording(dict(role=was[i][0], label=was[i][1])):
+                raise Stop(f"that control now says {window.rows[i].get('label')!r}")
         if self.wish and (open_ := checks.doubt(step, window, self.wish, " ".join([self.goal, self.spoken] + [f"{n} {v or ''}" for n, v in self.filled.values()]), self.turned)):
             kind, found = open_
             if kind == "ask" or self.doubted:       # told once that another one fits better, and it still thinks otherwise: he decides
@@ -575,6 +585,16 @@ class TerpPilot:
             self.doubted = True
             raise Stop(f"the user's words fit number {found} better, {checks.which(window)[found]}. Look at which one it is, or ask")
         return step
+
+    def window_is(self, window):
+        return self.known[0] is not None and self.known[0] == window.at["window_id"]
+
+    @staticmethod
+    def follow(i, was, window):
+        try:
+            return checks.follow(i, was, window)
+        except LookupError as e:
+            raise Stop(e.args[0])
 
     def act(self, step, window):
         do = step["do"]
@@ -598,20 +618,24 @@ class TerpPilot:
                 if wording(now[step["id"]]) != wording(row):
                     raise Stop(f"that control now says {now[step['id']].get('label')!r}")
                 row = now[step["id"]]
+        elif do in ("click", "set") and not getattr(window, "blind", False):       # its number is only a place in a list that may have grown or shrunk since it was read
+            was = checks.names(window)
+            step = dict(step, id=self.follow(step["id"], was, window.read()))
+            row = window.rows[step["id"]]
+            if row.get("enabled") is False:
+                raise Stop(f"{row.get('label')!r} is disabled")
         if do == "set":
-            if step.get("add") and not page:                # he may have typed since it was read, and what is in there now has to stay
-                now = window.read().rows.get(step["id"])
-                if not now or (now["role"], now.get("label")) != (row["role"], row.get("label")):
-                    raise Stop("the window changed, look at it again")
-                row = now
             if not page and row["role"] in WRITTEN and not row.get("value") and not row.get("is_password"):
                 row = self.really(row, window, bool(step.get("add")))
             self.whole(step, row, window)
         shown = (lambda: window.read().signature(step)) if page else (lambda: window.read().describe())
         what = checks.exactly(self.risk(step, window), step, window)
         if what:
+            this = checks.names(window).get(step.get("id"))
             time.sleep(.06)
             seen = shown()
+            if not page and do in ("click", "set") and checks.names(window).get(step["id"]) != this:       # he is asked about what will be pressed, and nothing else
+                raise Stop(f"{(this or ('', ''))[1]!r} is not where it was, the window changed. Look at it again")
             chosen = [e.get("label") for e in window.rows.values() if e.get("selected") and e["role"] in ("ListItem", "DataItem", "TreeItem")]
             meant, self.meant = self.meant, None
             if meant and meant[0] == what and meant[1] and meant[1] != chosen:      # somebody selected another row meanwhile, and the brain did not notice
@@ -701,7 +725,7 @@ class TerpPilot:
         do, start = step["do"], time.perf_counter()
         try:
             if do == "click":
-                window.click(row)
+                window.click(checks.uncovered(row, window))
             elif do == "set":
                 (window.add if step.get("add") else window.set)(row, str(step["value"]))
             elif do == "type":
@@ -716,8 +740,8 @@ class TerpPilot:
             else:
                 raise Stop("this window has no menu bar; use the controls that are listed")
             return dict(ok=True, ms=round(1000 * (time.perf_counter() - start), 1), text="")
-        except Stop as e:
-            return dict(ok=False, ms=round(1000 * (time.perf_counter() - start), 1), text=str(e))
+        except (Stop, LookupError) as e:
+            return dict(ok=False, ms=round(1000 * (time.perf_counter() - start), 1), text=str(e.args[0] if e.args else e))
 
     def serve(self, step, window):
         """Sound, timers, memory. The service does it, reads it back, and raises if it did not take."""
@@ -893,6 +917,7 @@ class TerpPilot:
             if seen.snapshot is None:
                 seen.rows, seen.text, seen.snapshot, seen.url = self.window.rows, self.window.text, True, getattr(self.window, "url", "")
             self.saw = self.window.at["window_id"], {i: (r.get("role"), r.get("label")) for i, r in self.window.rows.items()}
+            self.known = self.window.at["window_id"], checks.names(self.window)
             return self.window.describe()
 
         points = lambda: "" if self.guest or not desktop else self.pointed(goal)
