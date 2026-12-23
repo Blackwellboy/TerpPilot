@@ -233,6 +233,14 @@ def an_agent_changes_nothing_it_has_no_copy_of():
             workers.shutil.copy2, workers.inside = copy, inside
 
 
+def his_files(folder, yes=True):
+    """The part of the add-on that moves files, with a Recycle Bin that is a folder."""
+    s = system.System.__new__(system.System)
+    s.found, s.files, s.host, s.binned = [], Fake(dirty=set(), where=lambda to: [folder / to]), Fake(approve=lambda *a: yes, said="move copy rename"), folder / "bin"
+    s.binned.mkdir()
+    return s
+
+
 @test
 def what_is_replaced_goes_only_when_the_new_one_is_there():
     """"Replace it", and the new file was open in another program: the old one was in the Recycle Bin by then and nothing in its place."""
