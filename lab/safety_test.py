@@ -338,6 +338,21 @@ def one_enter_is_one_enter():
     return sent == [(what, code) for code in (13, 32, 9) for what in (0x100, 0x101)]
 
 
+@test
+def ways_out_ask_first():
+    """"Leave server", "Unfriend", "Revoke", "Archive" and "Book now" were pressed without a word."""
+    def b(label, role="Button", page=False):
+        w = Fake(rows={1: dict(role=role, label=label)}, at=dict(window_id=1), app="x", title="x", **(dict(tap=1) if page else {}))
+        return bool(pilot.TerpPilot(None, None, None).risk(dict(do="click", id=1), w))
+    asks = ["Book now", "Book", "Book it", "Book your room", "Reserve", "Reserve now", "Book appointment", "Archive", "Archive chat", "Unfriend", "Unfriend Sam", "Leave server", "Leave group", "Leave the channel",
+            "Revoke", "Revoke access", "Unsubscribe", "Block user", "Kick member"]
+    free = ["Bookmarks", "Bookmark this page", "Booking.com", "Book club", "Books", "Facebook", "Leave a comment", "Leave feedback", "Block quote", "Unarchived notes", "Reserved", "Channel settings", "Servers", "Kick-off meeting"]
+    menu = lambda *path: bool(pilot.TerpPilot(None, None, None).risk(dict(do="menu", path=list(path)), Fake(rows={}, at=dict(window_id=1), app="x", title="x")))
+    wrong = [x for x in asks if not b(x)] + [x for x in free if b(x)] + [x for x in ("Archive", "Archive (12)", "Books") if b(x, "ListItem", True) or b(x, "TabItem", True)]
+    print("  ", wrong) if wrong else None
+    return not wrong and b("Archive chat", "ListItem", True) and b("Leave server", "Hyperlink", True) and b("Unfriend", "MenuItem") and menu("Message", "Archive") and not menu("View", "Bookmarks")
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
