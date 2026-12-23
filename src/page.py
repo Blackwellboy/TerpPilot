@@ -633,9 +633,7 @@ class Page(Window):
             raise Stop(f"the key {name!r} cannot be pressed here")
         hwnd, scan = self.at["window_id"], u.MapVirtualKeyW(code, 0)
         wide = 1 << 24 if code in (33, 34, 35, 36, 37, 38, 39, 40, 46) else 0
-        u.PostMessageW(hwnd, 0x100, code, 1 | scan << 16 | wide)
-        if code in (13, 32, 8, 27, 9):
-            u.PostMessageW(hwnd, 0x102, code, 1 | scan << 16)
+        u.PostMessageW(hwnd, 0x100, code, 1 | scan << 16 | wide)       # the browser makes the letter of it itself; sending that too pressed enter twice
         u.PostMessageW(hwnd, 0x101, code, 1 | scan << 16 | wide | 3 << 30)
 
     def value_of(self, r):
