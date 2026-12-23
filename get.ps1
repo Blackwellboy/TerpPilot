@@ -36,6 +36,9 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
         git clone --depth 1 "$repo.git" $to
         if ($LASTEXITCODE -ne 0) { return Stop-Here 'That did not work. The lines above say why.' }
     }
+    elseif (-not $new -and (Test-Path (Join-Path $to 'CHANGES-FROM-UPSTREAM.md'))) {
+        return Stop-Here "This is a changed version of TerpPilot, and updating would put the original over it. Nothing was changed. CHANGES-FROM-UPSTREAM.md in $to says where this version comes from."
+    }
     else {
         Say "Getting TerpPilot into $to"
         $temp = Join-Path ([IO.Path]::GetTempPath()) ('terppilot-' + [Guid]::NewGuid().ToString('N'))
