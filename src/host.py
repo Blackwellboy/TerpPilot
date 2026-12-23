@@ -18,6 +18,7 @@ ADDONS = dict(draw="Draw", strokes="Strokes", agents="Agents", workers="Workers"
 FITS = [
     ("draw", '"Explain this", "show me what", "what is wrong here": draw, not answer, whenever something is on the screen to point at. draw says it out loud as well.'),
     ("draw", '"What is this page for", "what am I looking at", "walk me through this": explain, with about screen. Marks of their own only for a certain thing he wants circled or pointed at.'),
+    ("strokes", "A thing to draw while Paint is the current window, or \"in Paint\", \"on Paint\": sketch with picture, so that it lands in Paint. draw only puts it over the screen, where Paint does not have it."),
     ("workers", "Tidying or sorting files starts at once with a background agent, and nothing is deleted that way. Do not ask how."),
     ("system", '"This part", "this sentence", "this word" in something he wrote is the marked text: read it with sys first, then paste the new wording over it. Never rewrite the whole box for it.'),
     ("", "Closing the other tabs of this window: right-click the tab that is showing, look, then Close other tabs. Never go through the tabs one by one."),
@@ -102,6 +103,7 @@ class Host:
 
     terppilot = property(lambda self: self.s.terppilot)
     said = property(lambda self: getattr(self.s.terppilot, "spoken", ""))
+    goal = property(lambda self: getattr(self.s.terppilot, "goal", ""))
     live = property(lambda self: self.s.state == "live")
 
     def say(self, text, exact=False):

@@ -40,7 +40,7 @@ def check(what, ok, more=""):
 
 
 class Host:
-    said, asked, seen, notes = "", [], [], []
+    goal, said, asked, seen, notes = "", "", [], [], []
     def push(self, t, **d): self.seen.append((time.perf_counter(), t, d))
     def log(self, kind, **d): self.notes.append(d); print("   note:", d)
     def approve(self, what, item=""): self.asked.append(what); return False

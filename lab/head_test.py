@@ -65,6 +65,11 @@ l.reflex = lambda goal, *a, **k: dict(status="done", say="", steps=[], quick=Tru
 threading.Timer(.1, over("volume up"), (l, head)).start(); start = time.time()
 r = l.run("", window, 8, desk, [], head=lambda known: head.wait(known, lambda: False))
 check("what needs no model does not wait for the reading", time.time() - start < .5 and r and r["status"] == "done", (time.time() - start, r))
+for first, script in [("", [(.2, over(both))]), ("five", [(.05, more(both)), (.2, over(both))])]:
+    l, window, log, done = make(steps); head = app.Head(first); l.pointed = lambda g: ""; l.act = lambda step, w: done.append(l.goal)
+    threading.Thread(target=lambda: [(time.sleep(wait), what(l, head)) for wait, what in script], daemon=True).start()
+    l.run(first, window, 8, desk, [], head=lambda known: head.wait(known, lambda: False))
+    check(f"a step knows all he said, begun with {first!r}", done == [both] * 2, done)         # a drawing goes to Paint because of these words
 rows = ["Window: x"] + ['{"id": %d, "name": "row %d"}' % (i, i) for i in range(40)]
 now = rows[:7] + ['{"id": 6, "name": "row six"}'] + rows[8:]
 told = pilot.changes("\n".join(rows), "\n".join(now))

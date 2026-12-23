@@ -380,7 +380,8 @@ class TerpPilot:
         self.past = undo.Past()             # what he can take back
         self.host = None                    # the add-ons, if there are any
         self.guest = None                   # set while the job is another program's: what that one may do, see outside.py
-        self.spoken, self.told = "", []     # his own words for this job; what the add-ons have found out for the brain
+        self.goal = self.spoken = ""        # his own words for this job, and with what he said before it
+        self.told = []                      # what the add-ons have found out for the brain
         self.saw = None, {}                 # the controls by the numbers the brain knows them by: which window, and role and name of each
         self.meant = None                   # what a yes was asked for that no longer counts, and what was selected then
         self.shown = None                   # the window as the brain knows it: which brain, how much it had forgotten, how much it had been told by then, and the text
@@ -723,6 +724,7 @@ class TerpPilot:
         self.halted = bool(self.guest and self.guest.now and self.guest.now.halted)       # another program's job can be over before it begins
         self.served, self.typed, self.prior, self.meant, self.sent = 0, None, {}, None, getattr(self, "sent", 0)
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
+        self.goal = "" if self.guest else goal
         self.spoken, self.told = "" if self.guest else spoken, []       # another program's words are never his
         failed, self.used = False, None
         self.window, first_look, already = window, {}, []
@@ -794,6 +796,7 @@ class TerpPilot:
             nonlocal head, start
             head, start = None, time.perf_counter()
             self.roll.stop()
+            self.goal = real
             done = quickly(real)
             if done:
                 self.brain.drop()
@@ -876,7 +879,7 @@ class TerpPilot:
                 if goal:
                     self.emit("repair", why=f"heard {goal!r}, it was {misheard!r}"[:300])
                 new, goal, spoken = not goal, misheard, misheard + " " + spoken
-                self.spoken = spoken
+                self.goal, self.spoken = "" if self.guest else goal, spoken
                 if not (fresh and kept) or already:     # he talked for a while, or "open the shop and ..." led to another window
                     if not already:
                         first_look.clear()

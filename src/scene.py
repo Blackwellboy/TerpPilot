@@ -23,6 +23,15 @@ AROUND = {"ring", "underline", "mark", "cross", "tick", "point", "badge", "spot"
 NODES = {"box", "ellipse", "diamond", "cylinder", "cloud", "note"}
 SIZES = dict(xs=17, s=21, m=25, l=36, xl=54, xxl=120, small=21, medium=25, large=36, big=54, huge=120)          # meant to be read in a stream or a short clip too
 
+PICTURE = """Draw this on the user's screen: %(what)s
+It goes straight onto what is on the screen, as line art by a very good illustrator: few, sure, flowing strokes, instantly recognisable, with character. No board, no title, no labels unless the words are asked for.
+
+Answer with JSON lines only, no prose, no code fence. One line per step of the drawing, the big outline first, details last, 3 to 6 lines, 1 to 3 shapes each:
+{"draw":[{"k":"path","d":[["M300 200 C 340 120 ...","lime","fill"],["M310 260 C ...","white"]]}]}
+All numbers are units of the space you have: x from 0 to %(W)d, y from 0 (top) to %(H)d, the same length both ways. Fill that space. Each outline is an SVG path with a tone (lime, white, red, amber, blue, violet, grey) and optionally "fill" for a light tint. Use smooth curves (C, S, Q, A), up to about 14 segments an outline, 6 to 16 outlines in all. Lime is the main ink.
+Also there, when they fit: {"k":"free","points":[[x,y],...]}, {"k":"arrow","from":[x,y],"to":[x,y]}, {"k":"text","x":..,"y":..,"text":"...","size":"xl"}.
+Do not plan or reason first. Your reply starts right now with the characters {"draw":"""
+
 
 # ---- words ----------------------------------------------------------------
 @lru_cache(8)

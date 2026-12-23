@@ -18,6 +18,8 @@ def before(step):
 def inverse(step, was=None):
     """The step that takes this one back, or nothing."""
     do, act = step["do"], step.get("act")
+    if do == "draw" and step.get("in") == "Paint":
+        return dict(do="drag", act="undo", mine=True)
     if do == "draw":
         return None if step.get("undo") or step.get("clear") else dict(do="draw", undo=True)
     if do == "sketch":
