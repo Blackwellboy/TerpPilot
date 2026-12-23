@@ -97,6 +97,42 @@ def another_site_gets_a_tab_of_its_own():
     return all(goes(*x) == ["new tab"] for x in new) and all(goes(*x) == ["same tab"] for x in same)
 
 
+@test
+def the_timer_he_means():
+    """"Cancel the pasta timer", which had rung already, took away the reminder to call somebody and said it was done."""
+    with tempfile.TemporaryDirectory() as d:
+        def left(what, *names):
+            t = pc.Timers(Path(d) / "timers.json", lambda *a: None)
+            t.list = [dict(at=9e9 + n, what=x) for n, x in enumerate(names)]
+            try:
+                t.cancel(what)
+            except pc.Trouble:
+                return "kept"
+            return [x["what"] for x in t.list]
+        back = undo.inverse(dict(do="timer", minutes=10))["cancel"]         # taking back a timer without a name said "that is not a time I can set"
+        return (left("pasta", "to call the bank") == "kept" and left("pasta", "pasta", "tea") == ["tea"] and left("timer", "pasta") == [] == left("the timer", "tea")
+                and left("tea", "green tea", "black tea") == "kept" and left(back, "Timer", "pasta timer") == ["pasta timer"])
+
+
+@test
+def timers_ring_after_a_bad_moment():
+    """The file was in use once, and from then on no timer rang any more."""
+    rang, real, calls = [], pc.Timers.save, [0]
+    def save(t):
+        calls[0] += 1
+        if calls[0] == 2:
+            raise PermissionError("in use")
+        real(t)
+    with tempfile.TemporaryDirectory() as d:
+        pc.Timers.save, quiet, threading.excepthook = save, threading.excepthook, lambda a: None
+        try:
+            t = pc.Timers(Path(d) / "timers.json", lambda what, late: rang.append(what))
+            t.add(1, "one"), time.sleep(1.5), t.add(1, "two"), time.sleep(1.5)
+        finally:
+            pc.Timers.save, threading.excepthook = real, quiet
+    return rang == ["one", "two"]
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
