@@ -32,3 +32,4 @@ jobs:
       - run: python lab/safety_test.py
       - run: python lab/picture_test.py
       - run: python lab/update_test.py
+      - run: python lab/carry_test.py
