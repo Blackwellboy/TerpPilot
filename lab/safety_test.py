@@ -133,6 +133,30 @@ def timers_ring_after_a_bad_moment():
     return rang == ["one", "two"]
 
 
+@test
+def undo_finds_the_box_it_filled_in():
+    """The name was typed and saved, a new row came up, and "undo" wrote the old name into another box."""
+    real, native.kind = native.kind, lambda h: "Form"
+    def back(*after):
+        class Win(pilot.Window):
+            def __init__(w): pilot.Window.__init__(w, None, 1, 7); w.app, w.snapshot, w.now = "x.exe", "s", {1: dict(role="Edit", label="Name", value="Ann"), 2: dict(role="Edit", label="City", value="Leeds")}; w.read()
+            def read(w): w.rows = w.now; return w
+        pressed, win = [], Win()
+        one = pilot.TerpPilot(Fake(call=lambda tool, element_token="", value=None, **k: (pressed.append((element_token, value)), dict(ok=True, ms=1, text=""))[1]), None, None)
+        one.act(dict(do="set", id=1, value="Bob"), win)
+        win.now = {n: dict(role=r, label=l, value=v) for n, (r, l, v) in enumerate(after, 1)}
+        try:
+            one.serve(dict(do="undo"), win)
+        except pilot.Stop as e:
+            return "left" if "which box" in str(e) else str(e)
+        return pressed[-1]
+    try:
+        return (back(("Edit", "Search", ""), ("Edit", "Name", "Bob"), ("Edit", "City", "Leeds")) == ("s:2", "Ann") and back(("Edit", "Name", "Bob"), ("Edit", "City", "Leeds")) == ("s:1", "Ann")
+                and back(("Edit", "Name", ""), ("Edit", "Name", "Bob")) == ("s:2", "Ann") and back(("Edit", "City", "Leeds"),) == "left" and back(("Edit", "Name", "Bob"), ("Edit", "Name", "Bob")) == "left")
+    finally:
+        native.kind = real
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:

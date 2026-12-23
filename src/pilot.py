@@ -609,7 +609,7 @@ class TerpPilot:
         elif do == "click" and not (self.typed and row["role"] in ("Edit", "Text")):
             self.typed = self.typed if page else None
         if do == "set" and row and not row.get("is_password") and row["role"] in ("Edit", "Slider", "Spinner", "ComboBox"):
-            self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or "")), window)
+            self.past.keep(step, dict(do="set", id=step["id"], value=str(row.get("value") or ""), box=None if page else (row["role"], row.get("label"), str(step["value"]))), window)
         elif do == "click" and page and row and row["role"] not in ("Edit", "Text", "ComboBox"):
             self.past.keep(step, dict(do="click", id=step["id"], was=looks(row), url=getattr(window, "url", ""), name=row["label"]), window)
         self.steps.append(dict(step, ms=r["ms"]))
@@ -680,6 +680,14 @@ class TerpPilot:
                 back = dict(do="click", id=back["id"])
             else:
                 raise Stop(f"I pressed {back['name'][:60]!r}, and that cannot be taken back from here")
+        box = back.pop("box", None)
+        if box:                                 # in an ordinary window a new row gives every box below it another number
+            window.read()
+            same = [i for i, r in window.rows.items() if (r["role"], r.get("label")) == box[:2]]
+            ours = [i for i in same if str(window.rows[i].get("value") or "").strip() == box[2].strip()]
+            if len(ours) != 1 and len(same) != 1:
+                raise Stop(f"I cannot tell any more which box {box[1] or 'that'!r} was, so I left it")
+            back["id"] = (ours if len(ours) == 1 else same)[0]
         self.past.busy = True
         try:
             (self.act if back["do"] in ACTIONS else self.serve)(back, window)
