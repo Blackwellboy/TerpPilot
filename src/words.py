@@ -36,6 +36,41 @@ def is_enough(text):
     return bool(ENOUGH.match(" ".join(clean(text)))) or is_stop(text)
 
 
+# "No wait, the contact page instead", said while it works: that is about what it is doing, and does not wait for the end of it.
+OH = r"(?:(?:oh|uh|um|uhm|er|hmm|hey|okay|ok|well|sorry|shit|terp ?pilot|terp|please) )*"
+WAVERS = re.compile(rf"^{OH}(?:(?:no|oh) )*(?:wait|hang on|hold up|no no)(?: (?:no|wait|hang on|hold up|a (?:sec|second|minute|moment)|stop|actually|terp ?pilot|terp))*$")
+# After these a few words are enough: "no wait, the contact page".
+TURNS = re.compile(rf"^{OH}(?:(?:no|nope|nah)(?: (?:no|nope|sorry|actually))* (?:wait|i (?:said|meant|mean))|(?:wait|hang on|hold up)(?: (?:wait|no|sorry|actually))* (?:no|i (?:said|meant)|actually)|wait|hang on|hold up|(?:actually )?i (?:meant|said)|sorry i mean|"
+                   r"no (?:not|sorry)|not (?:that|this)(?: (?:one|page|tab|window))?(?: (?:no|but))?|(?:that's |it's )?(?:the )?wrong(?: (?:one|page|tab|window|button|site))?|change of plans?|scratch that|on second thought|rather|"
+                   r"(?:never ?mind|cancel|stop|forget)(?: (?:it|that))?|no|nope|nah|actually)(?: (?:wait|no|actually|sorry|please|just))* (?=\S)")
+SOFT = re.compile(rf"^{OH}(?:no|nope|nah|actually|stop|cancel|forget(?: (?:it|that))?|never ?mind|wait|hang on|hold up|rather)(?: (?:no|please|just|sorry))* ")       # these begin other things as well, so what follows has to ask for something
+MORE = re.compile(r"\b(?:also|too|as well|after that|afterwards|once (?:you're|it's|that's)|when (?:you're|it's|that's)|in addition|besides)\b")
+LEAVE = re.compile(r"^(?:please |just )*(?:(?:don't|do not|never|leave|keep going|go on|go ahead(?! and)|continue|carry on|for|until|till|that's (?:fine|good|okay|ok|right)|it's (?:fine|good|okay|ok|right)|problem|worries|thanks|thank|rush|need|idea|way|matter)\b|(?:you|you're|i'm|it|he|she|they|we)\b)")
+ASKING = re.compile(r"^(?:what|what's|who|who's|how|why|where|where's|when|is|are|did|does|do you|should)\b")
+
+
+def wavers(text):
+    """"No, wait": he does not want it to go on like this, and has not said yet what he wants."""
+    return bool(WAVERS.match(" ".join(clean(text))))
+
+
+def corrects(text):
+    """Does he change what is being done right now, and say into what? "Also open my notes" is one more thing, and "wait for it to load" is neither."""
+    parts = [] if wavers(text) or is_stop(text) else [" ".join(clean(p)) for p in re.split(r"[.!?;\u2014]+\s*", text)]
+    for at in range(len(parts)):
+        said = " ".join(p for p in parts[at:] if p)
+        m = TURNS.match(said)
+        rest = said[m.end():] if m else said
+        if not said or MORE.search(rest) or ASKING.match(rest) or LEAVE.match(rest):
+            continue
+        order = has_order(rest) or rest.startswith("go ")
+        if re.search(r"\binstead\b", rest) and (order or m or len(rest.split()) < 9):
+            return True
+        if m and (order or len(rest.split()) < 9 and (not SOFT.fullmatch(m[0]) or re.match(rf"(?:the|to|in|on|at|with|make|{COUNT})\b", rest) and not re.search(r"\b(?:stop|cancel|forget|is|are|was|were|looks?|sounds?)\b", said))):
+            return True
+    return False
+
+
 SMALL = {"a", "an", "the", "to", "is", "are", "am", "my", "me", "i", "i'm", "for", "like", "of", "in", "on", "at", "it", "its", "it's", "that", "this", "can", "could", "would", "will", "what's", "what", "do", "does", "be", "or", "from", "with", "up",
          "yeah", "no", "yes", "okay", "ok", "right", "here", "there", "now", "then", "about", "some", "s", "we", "we're", "going"}
 DIGITS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}

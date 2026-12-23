@@ -7,7 +7,7 @@ from here import ROOT
 import json, os, queue, threading, time
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT); sys.stdout.reconfigure(encoding="utf-8")
-import app, page, pilot
+import app, page, pilot, words
 good = []
 
 
@@ -114,7 +114,7 @@ def call(brain, window=None, kind="local", busy=lambda: False, stops=lambda: Non
     """A call with everything but the sound, the screen and the model. Requests are carried out as always."""
     s = app.Session.__new__(app.Session); s.pushed, s.told, s.results = [], [], []
     s.push = lambda **m: s.pushed.append(m); s.log = lambda k, **f: s.results.append(f) if k == "result" else None
-    s.voice = Fake(say=s.told.append, know=lambda t: None, kind=kind, hush=lambda: None)
+    s.voice = Fake(say=s.told.append, know=lambda t: None, kind=kind, hush=lambda: None, sure=True)
     s.jobs, s.pending, s.answered, s.active, s.state, s.epoch, s.head = queue.Queue(), None, 0.0, None, "live", 1, None
     s.ears, s.lane, s.outcome, s.asked, s.asking = Fake(talking=False), threading.RLock(), None, (0.0, 0.0), threading.Lock()
     s.host = Fake(stop=stops, busy=busy, heard=lambda t: None, noted=lambda g, r: None, shown=0, doing=lambda t: False, addons={}, around=lambda: "", owner=lambda do: None)
@@ -140,6 +140,84 @@ def in_time():
         check(f"stop keeps the PC on after the request to restart it is over, once, {kind} voice", cancelled == [1] and s.told == ["Okay, the PC stays on."], (cancelled, s.told))
 
 
-typing(); ordinary(); waiting(); in_time()
+def told_apart():
+    """Changing what is being done, or something else: one more request, a remark, or a word that only begins the same way."""
+    for text in ("no wait, go to the contact page instead", "No, wait. Go to the contact page instead.", "go to the contact page instead", "Actually make that five.", "No, the contact page.", "I meant the contact page", "no I said Leek soup",
+                 "wrong page, go to contact", "never mind, open my notes", "stop, play the next one", "Stop. Go to the contact page.", "not that one, the blue one", "Okay. No wait, search for pancakes.", "uh no sorry I meant Sam", "actually the second one",
+                 "no not the story page the contact page", "no, to Priya", "scratch that, write hello", "can you open the other one instead?", "no, delete the lamp order instead"):
+        if not words.corrects(text): check(f"a correction: {text}", False)
+    for text in ("also open my notes", "and then open my notes", "open my notes", "No wait, also add a lamp", "wait for it to load", "wait until it's done and then tell me", "no problem", "no thanks", "no, that's fine", "no, leave it", "No, don't open it.", "no, keep going", "no, go ahead", "wait, yes, do it",
+                 "actually that's good", "actually the weather is nice", "actually I like this page", "stop the music", "stop scrolling", "cancel the timer for pasta", "stop", "no", "no wait", "wait, what's that?", "what should I do instead?", "That's wrong.", "actually yes",
+                 "no it's the weather app that is slow", "when you're done, open the contact page instead of the story page", "scroll down"):
+        if words.corrects(text): check(f"no correction: {text}", False)
+    check("only waiting", all(map(words.wavers, ("no wait", "Wait, wait.", "hang on", "no no no"))) and not any(map(words.wavers, ("no", "wait for it", "actually", "no wait the contact page", "okay"))))
+
+
+class Site(Web):
+    """A small website. Its pages have the same links, each with new numbers, and a new page takes a moment."""
+    PAGES = ("Home", "Recipes", "Story", "Contact")
+    def __init__(self): super().__init__(); self.place, self.first, self.pressed, self.title = "Home", 10, [], "Home"; self.go("Home")
+    def go(self, name): self.place, self.first, self.title, self.url, self.text = name, self.first + 10, name, f"https://shop.example/{name.lower()}", f"{name} page. Home Recipes Story Contact"
+    @property
+    def rows(self): return {self.first + n: dict(id=self.first + n, role="Hyperlink", label=name, value="/" + name.lower(), enabled=True, selected=None, at=(0, n, 9, n + 1), focused=False) for n, name in enumerate(self.PAGES)}
+    def describe(self): return f"Window: {self.title}\nAddress: {self.url}\n" + "\n".join(f'[{i}] hyperlink "{r["label"]}"' for i, r in self.rows.items())
+    def click(self, r): self.pressed.append(r["label"]); threading.Timer(.03, self.go, (r["label"],)).start()
+    def settle(self, wait=None): time.sleep(.08); return self
+    def id(self, name): return self.first + self.PAGES.index(name)
+
+
+def wanders(site, second):
+    """A model that goes round the site for the first request, and does second(text, how often it was asked for it) for the other one."""
+    n = []
+    def says(text):
+        if '"look at every recipe' in text.split("\n")[0] or "Continue with the same goal" in text and not n:
+            time.sleep(.05); return [dict(do="click", id=site.id("Recipes" if site.place != "Recipes" else "Home")), dict(do="look")]
+        n.append(text); return second(text, len(n))
+    return Brain(says)
+
+
+ROUND, OTHER = "look at every recipe and tell me the best one", "No wait, go to the contact page instead."
+def right(site): return lambda text, n: [dict(do="click", id=site.id("Contact")), dict(do="done", say="The contact page is open.", expect=[dict(address="/contact")])]
+def begun(brain, site, kind="local", first=ROUND):
+    s = call(brain, site, kind); s.jobs.put((s.epoch, first, [], None)); until(lambda: len(site.pressed) > 1 or brain.wait); return s
+
+
+def changes_mind():
+    for name, tell in dict(spoken=say, typed=lambda s, text: s.wrote_in(text), live=lambda s, text: (hear(s, text), s.on_voice("handoff", dict(id="x", text=text, talk=[])))).items():
+        site = Site(); brain = wanders(site, right(site)); s = begun(brain, site, "chatgpt" if name == "live" else "local"); before = len(site.pressed); tell(s, OTHER)
+        got = idle(s, 2); after = site.pressed[before:]
+        check(f"the job ends at once and the other one is done, {name}", got == ["stopped", "done"] and site.place == "Contact" and after.count("Contact") == 1 and len(after) < 3, (got, site.place, after))
+        ask = next((x for x in brain.asked if x.startswith('Goal: "No wait')), ""); check(f"the model is told what he had asked and what ran of it, {name}", ROUND in ask and '"do": "click"' in ask and f"Address: {site.url}" not in ask and "Address: https://shop.example/" in ask, ask[:900])
+        check(f"nothing is said about the stop, {name}", s.told == [] or s.told == ["The contact page is open."], s.told)
+    site = Site(); wrong = lambda text, n: [dict(do="click", id=site.id("Story")), dict(do="done", say="I opened the contact page.", expect=[dict(changed=site.id("Story"))])] if n == 1 else right(site)(text, n)
+    brain = wanders(site, wrong); s = begun(brain, site); say(s, OTHER); got = idle(s, 2)
+    check("it pressed Story and said the contact page was open: that does not pass, and it is put right", got == ["stopped", "done"] and site.pressed[-2:] == ["Story", "Contact"] and s.results[-1]["say"] == "The contact page is open.", (got, site.pressed, s.results))
+    site = Site(); brain = wanders(site, right(site)); s = begun(brain, site); s.jobs.put((s.epoch, "open my notes", [], None)); say(s, OTHER); idle(s, 2)
+    check("what was waiting is not lost", s.jobs.empty() and any("open my notes" in x and "has not begun" in x for x in brain.asked), brain.asked[-1][:600])
+    site = Site(); brain = wanders(site, right(site)); s = begun(brain, site); say(s, "Also open my notes."); time.sleep(1.2); going = s.active == ROUND and not s.results; queued = s.jobs.qsize(); s.stop(); idle(s)
+    check("one more request waits for its turn", going and queued == 1, (going, queued, s.results))
+    site = Site(); brain = wanders(site, right(site)); s = begun(brain, site); say(s, "No, wait."); idle(s); n = len(site.pressed); time.sleep(.3); still = len(site.pressed) == n; say(s, "Go to the contact page."); got = idle(s, 2)
+    check("no wait, and only then what he wants", still and got == ["stopped", "done"] and site.place == "Contact" and any(ROUND in x and "contact page" in x.split(chr(10))[0] for x in brain.asked), (still, got, site.pressed))
+    site = Site(); brain = wanders(site, lambda text, n: (time.sleep(.5), [dict(do="click", id=site.id("Story")), dict(do="look")])[1] if '"No, the story' in text.split("\n")[0] else right(site)(text, n)); s = begun(brain, site); say(s, "No, the story page."); until(lambda: s.active == "No, the story page."); time.sleep(.1); s.asked = (0, 0); say(s, "No, the contact page."); got = idle(s, 3)
+    check("he changes it twice", got == ["stopped", "stopped", "done"] and site.place == "Contact" and all(x in brain.asked[-1] for x in (ROUND, "No, the story page.")), (got, site.pressed, brain.asked[-1][:500]))
+    site = Site(); brain = wanders(site, right(site)); s = begun(brain, site); say(s, "Stop."); idle(s); s.jobs.put((s.epoch, "go to the contact page", [], None)); idle(s, 2)
+    check("after a plain stop the next request stands on its own", ROUND not in brain.asked[-1] and s.told[0].startswith("Stopped."), (brain.asked[-1][:300], s.told))
+
+
+def never_a_yes():
+    """A question is open when he changes his mind: nothing goes out, and the new job has to ask again."""
+    class Shop(Site):
+        PAGES = ("Home", "Delete lamp order", "Delete mat order")
+        def settle(self, wait=None): return self
+    site = Shop(); one = lambda name, end: [dict(do="click", id=site.id(name)), dict(do="done", say=end, expect=[dict(address="/delete")])]
+    brain = Brain(lambda text: one("Delete lamp order", "Gone.") if "lamp" in text.split("\n")[0] and "instead" not in text.split("\n")[0] else one("Delete mat order", "Gone."))
+    s = call(brain, site); del s.terppilot.risk; s.jobs.put((s.epoch, "delete the lamp order", [], None)); until(lambda: s.pending); s.pending["put"] = time.perf_counter() - 1
+    first = s.pending["what"]; say(s, "No wait, delete the mat order instead."); until(lambda: s.pending and s.pending["what"] != first, 4); again = s.pending and s.pending["what"]
+    check("a change of mind is a no to the open question, and the new thing is asked about", first == "Delete lamp order" and again == "Delete mat order" and not site.pressed, (first, again, site.pressed)); s.answer(False, "test")
+    idle(s, 2); check("still nothing was pressed", not site.pressed, site.pressed)
+    s = call(Brain(None), Site()); s.active, s.terppilot.guest = "agent: tidy up", True; check("another program's job is not his to be corrected", not s.turn_round(OTHER) and s.broken is None)
+
+
+typing(); ordinary(); waiting(); in_time(); told_apart(); changes_mind(); never_a_yes()
 print(f"{sum(good)}/{len(good)}", flush=True)
 os._exit(not all(good))

@@ -388,6 +388,7 @@ class Session:
         self.trying, self.held_over, self.tried = "", None, ""   # a short command being tried before the voice passed it on; what the voice passed on meanwhile
         self.saying = ""                                        # what the voice is saying, or said last
         self.claim, self.owed, self.piece, self.playing = None, 0.0, ("", 0.0), 0.0     # see here()
+        self.about = self.broken = None                         # what the job that is going on puts right, and the job that he broke off last: see turn_round()
         self.no_head()
         self.promised = 0.0                     # when the voice was last told that the thinker has a question of his
         self.mode, self.typed, self.turned = "", [], 0.0                          # see set_mode(); what was dictated so far
@@ -619,7 +620,7 @@ class Session:
             return
         with self.lane:
             text = self.unsaid()
-            if not text or words.clean(text) == self.tried or self.claim or not reflex.shaped(text) or words.is_stop(text):
+            if not text or words.clean(text) == self.tried or self.claim or self.unfinished(text) or not reflex.shaped(text) or words.is_stop(text):
                 return
             self.trying, self.tried = text, words.clean(text)
             self.asked, self.fired = (self.ear - .3, now), now
@@ -646,6 +647,8 @@ class Session:
             return                              # the voice service's words were faster this time, and it is done
         if self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying)):
             return                              # the voice itself, picked up by the microphone
+        if self.turn_round(text) or self.unfinished(text):
+            return                              # it has stopped already; what he wants instead comes through the voice, with all he said
         if earlier and began - until < (1.6 if self.voice.kind == "chatgpt" and words.wants_advice(earlier + " " + text) else .8):
             text, self.owed = earlier + " " + text, 0.0     # "I think we should ... go back": one sentence, and not a command
         self.piece = (text, ended)
@@ -672,7 +675,7 @@ class Session:
     def begins(self):
         """He starts to say something. A model on his own PC reads slowly, so it gets the window now, and only his words once he has said them."""
         if (self.state == "live" and self.mode != "hold" and not (self.playing or self.active or self.pending or self.head or self.piece[0]) and self.jobs.empty()
-                and getattr(self.terppilot.brain, "slow", False)):
+                and getattr(self.terppilot.brain, "slow", False) and not self.unfinished("wait")):
             self.head = Head("")
             self.jobs.put((self.epoch, "", self.recent[-8:], self.head))
 
@@ -704,18 +707,21 @@ class Session:
             return
         if self.terppilot.roll.on and words.is_enough(text):
             return self.enough(text)
+        earlier, until = self.piece
+        turned = not (earlier and began - until < 2.5) and self.turn_round(text)       # else he corrects what he was just saying, and that has not begun
+        if turned and words.wavers(text):
+            return
         if words.is_stop(text) or talked and words.is_enough(text):
             self.piece, self.recent = ("", 0.0), (self.recent + [("user", text)])[-8:]
             self.no_head()
             return                              # it only had to be quiet
         if words.is_goodbye(text):
             return self.goodbye(text)
-        if self.pending:
+        if self.pending and not turned:
             p = self.pending
             self.settled(text, began)           # an answer to the question, or nothing at all
             if not p["done"].is_set() or p["yes"] or not words.instead(text):
                 return                          # "No, just open the folder" is a no and a new request
-        earlier, until = self.piece
         if earlier and began - until < 2.5:
             text = earlier + " " + text         # he only took a breath
         self.piece = (text, ended)
@@ -723,7 +729,7 @@ class Session:
         quick = reflex.shaped(reflex.gist(text)) or words.is_complaint(text)
         if self.head and (quick and not self.head.text or self.head.more(text)):
             pass                                # what needs no model waits for the end, it does not send one thinking
-        elif not self.active and self.jobs.empty() and not quick:
+        elif not self.active and self.jobs.empty() and not quick and not self.unfinished(text):
             self.head = Head(text)              # it can think while it waits to see whether that was all of it
             self.asked = (ended, time.perf_counter())
             self.jobs.put((self.epoch, text, (self.recent + [("user", text)])[-8:], self.head))
@@ -763,7 +769,7 @@ class Session:
         self.recent = (self.recent + [("user", text)])[-8:]
         if words.is_complaint(text):
             self.complaint(text)
-        lately = self.outcome and time.time() - self.outcome[0] < 10
+        lately = self.outcome and time.time() - self.outcome[0] < 10 and not self.unfinished(text)
         if words.only_complaint(text) or lately and (words.is_remark(text) or words.is_scrap(text)) or words.only_answer(text) and time.perf_counter() - self.answered < 8:
             return head and head.over(None)
         self.push(t="job", text=text)
@@ -909,7 +915,7 @@ class Session:
         text = text.lstrip(" .,;:!?\u2014-")
         self.handed, self.since, self.taken, self.kept = said, [], len(self.turn), ""
         self.phrase, self.began = len(self.turn), None      # what comes next is judged on its own
-        if self.outcome and time.time() - self.outcome[0] < 10 and words.is_remark(text):
+        if self.outcome and time.time() - self.outcome[0] < 10 and words.is_remark(text) and not self.unfinished(text):
             return self.log("remark", text=text)        # about what was just done
         if words.only_complaint(text):      # it is written down already, and there is nothing to do
             return self.log("complaint", text=text)
@@ -932,7 +938,7 @@ class Session:
             self.quiet.cancel()
         if phrase:
             self.began = self.began or time.perf_counter()
-            stop = words.is_stop(phrase)
+            stop = words.is_stop(phrase) or words.wavers(phrase) or words.corrects(phrase)
             if stop and self.active:
                 self.terppilot.clear.clear()       # freeze first, decide in a moment: it may still become "stop the music"
             else:
@@ -940,7 +946,7 @@ class Session:
             if final:
                 self.settled(phrase, self.began)
             else:
-                self.quiet = threading.Timer(.35 if stop else .7, self.pause, (phrase, self.began, len(turn)))
+                self.quiet = threading.Timer(.35 if words.is_stop(phrase) or words.wavers(phrase) else .7, self.pause, (phrase, self.began, len(turn)))
                 self.quiet.daemon = True
                 self.quiet.start()
         if final:
@@ -964,7 +970,7 @@ class Session:
     def overdue(self):
         """A request only the hands can do, that the voice should have passed on by now and did not. Otherwise nothing."""
         now, text = time.perf_counter(), self.unsaid()
-        if self.state != "live" or self.pending or self.trying or not text or words.only_answer(text) or not words.has_order(text):
+        if self.state != "live" or self.pending or self.trying or not text or words.only_answer(text) or not (words.has_order(text) or self.unfinished(text)):
             return None
         if self.host.doing(text):               # it is on its way already: these words are spent
             self.taken, self.kept = len(self.turn), ""
@@ -1027,6 +1033,8 @@ class Session:
             self.stop()
             self.terppilot.clear.set()
             return
+        self.turn_round(text)
+        self.terppilot.clear.set()
         if words.is_goodbye(text):
             return self.goodbye(text)
         p = self.pending
@@ -1039,7 +1047,35 @@ class Session:
         """Is there anything that "stop" would end? Also what goes on after its request is over: a lesson, or a PC that restarts in ten seconds."""
         return bool(self.active or self.pending or self.host.busy())
 
-    def stop(self, quiet=False):
+    def in_line(self):
+        """What else he asked for that has not begun yet."""
+        with self.jobs.mutex:
+            return [text for epoch, text, _, upto in self.jobs.queue if epoch == self.epoch and text and not isinstance(upto, (outside.Job, Head))]
+
+    def turn_round(self, text):
+        """"No wait, the contact page": what it is doing ends right now, not when it is through with it. Says whether that was so.
+        What he wants instead is his next request, and that one is told what was broken off. A question that was open is answered with no."""
+        if words.wavers(text) and not self.active and self.host.busy():
+            self.stop()
+            return True
+        if not self.active or getattr(self.terppilot, "guest", None) or not (words.wavers(text) or words.corrects(text)):
+            return False
+        if time.perf_counter() - self.asked[1] < 2 and words.clean(text) == words.clean(self.active)[:len(words.clean(text))]:
+            return False                        # the other listener comes with the words that this very job was made of
+        self.log("turned", text=text, was=self.active)
+        self.stop(quiet=True, how="wait" if words.wavers(text) else "turn")
+        self.terppilot.clear.set()
+        return True
+
+    def unfinished(self, text):
+        """The job that these words are about, if he broke one off just now. After a plain "stop" they have to say so, after "no wait" whatever comes next is about it."""
+        b = self.broken
+        return b if b and time.time() - b["at"] < 15 and (b["how"] != "stop" or words.corrects(text)) else None
+
+    def stop(self, quiet=False, how="stop"):
+        if self.active and not getattr(self.terppilot, "guest", None):       # another program's words are never his
+            was = self.about or dict(goals=[], steps=[], waiting=[])        # he can change his mind twice
+            self.broken = dict(goals=was["goals"] + [self.active], steps=was["steps"], waiting=was["waiting"] + self.in_line(), at=time.time(), how=how)
         self.epoch += 1             # drops anything still waiting or thinking. Before the rest: a job that begins this very moment looks at it
         self.terppilot.halted = True
         self.terppilot.brain.drop()
@@ -1125,6 +1161,14 @@ class Session:
             self.log("note", text=str(e))
 
     # ---- work -------------------------------------------------------------
+    def wrote_in(self, text):
+        """Typed into the capsule. "Stop" and "no wait, the other one" count at once there, too."""
+        if words.is_stop(text) and self.going():
+            return self.stop()
+        if self.turn_round(text) and words.wavers(text):
+            return
+        self.errand(text)
+
     def errand(self, text, wait=300):
         """One request that did not come from the call: typed into the capsule, or a line of a routine. Gives what came of it."""
         back = queue.Queue()
@@ -1184,13 +1228,17 @@ class Session:
             if not early and not head:
                 self.push(t="working", text=goal)
             start, self.hush = time.perf_counter(), False
+            after = None if early or head or errand and not words.corrects(goal) else self.unfinished(goal)      # not a line of a routine
+            self.about = after
+            if after:
+                self.broken = None
             slow = threading.Timer(4, lambda: self.active == (head.text if head else goal) and time.time() > self.host.shown and not self.pending and not self.pondering and self.speak(random.choice(WAIT)))
             slow.daemon = True
             if not head:                        # otherwise once he is done talking
                 slow.start()
             try:
                 go = lambda: self.terppilot.run(goal, self.desktop.current(), 8, self.desktop, [f"{who}: {t}" for who, t in talk if t], early,
-                                             **(dict(second=lambda: self.second(goal)) if upto == "whole" else dict(head=lambda known: self.all_said(head, known, slow)) if head else {}))
+                                             **(dict(after=after) if after else dict(second=lambda: self.second(goal)) if upto == "whole" else dict(head=lambda known: self.all_said(head, known, slow)) if head else {}))
                 r = go()
                 if head:
                     if not r:                   # that was nothing to act on
@@ -1242,9 +1290,13 @@ class Session:
             if errand:
                 errand.put(dict(r, status="stopped" if stopped else r["status"]))
             if stopped:
-                say = stopped_after(r.get("steps") or [])
-                self.push(t="result", status="stopped", text=say, ms=took)
-                if self.state == "live":
+                say, b = stopped_after(r.get("steps") or []), self.broken
+                mine = b and b["goals"][-1] == goal
+                if mine:
+                    b["steps"] = b["steps"] + (r.get("steps") or [])
+                other = mine and b["how"] == "turn"
+                self.push(t="result", status="stopped", text="Stopped for what you want instead." if other else say, ms=took)
+                if self.state == "live" and not other:
                     self.speak(say)
             else:
                 self.push(t="result", status=r["status"], text=r["say"], ms=took)
@@ -1563,7 +1615,7 @@ class Server:
         if s is None:
             return
         if kind == "type" and str(d.get("text") or "").strip():
-            threading.Thread(target=s.errand, args=(str(d["text"]).strip()[:4000],), daemon=True).start()
+            threading.Thread(target=s.wrote_in, args=(str(d["text"]).strip()[:4000],), daemon=True).start()
         elif kind == "stop":
             s.stop()
         elif kind == "answer":

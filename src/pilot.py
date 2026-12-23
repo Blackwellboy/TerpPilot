@@ -792,19 +792,22 @@ class TerpPilot:
             time.sleep(.05)
 
     # ---- loop -------------------------------------------------------------
-    def run(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None):
+    def run(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, after=None):
         """Carry out one goal. With a desktop, the brain may also change windows, open apps and answer questions.
         With quick, only what needs no model is done; otherwise nothing happens and nothing is returned.
         second() gives the goal as another listener wrote it down, if that one heard something else that matters. It is asked just before the brain's first step.
         head() means that he may not be done talking: the brain thinks already, and nothing at all is done for it yet. head(goal) waits until he said more than that,
-        or until he is done, and gives his words and whether that was all of it. None: forget it. With an empty goal he has only just begun, and the brain reads the window meanwhile."""
+        or until he is done, and gives his words and whether that was all of it. None: forget it. With an empty goal he has only just begun, and the brain reads the window meanwhile.
+        after: he changed his mind while something ran, and this is what he said. What he had asked for (goals), what ran of it (steps), what else was waiting (waiting)."""
         start = time.perf_counter()
         self.steps, self.waited, self.first, self.focus_ms = [], 0.0, None, 0.0
         self.halted = False
         self.halted = bool(self.halted or self.called_off() or self.guest and self.guest.now and self.guest.now.halted)       # another program's job can be over before it begins
         self.served, self.typed, self.prior, self.meant, self.sent = 0, None, {}, None, getattr(self, "sent", 0)
         spoken = goal + " " + " ".join(t for t in talk if not t.startswith("assistant:"))    # his words, not ours or a page's
-        self.goal = "" if self.guest else goal
+        asked = after["goals"] + after["waiting"] if after else []      # still his own words, and a correction can be about any of it
+        spoken = " ".join([spoken] + asked)
+        self.goal = "" if self.guest else " ".join(asked + [goal])
         self.spoken, self.told = "" if self.guest else spoken, []       # another program's words are never his
         failed, self.used, self.filled = False, None, {}
         self.window, first_look, already = window, {}, []
@@ -839,7 +842,9 @@ class TerpPilot:
                     break
                 already.append(piece)
             return done if already and len(already) == len(pieces) else None
-        if desktop and not self.guest and not head:
+        if after and quick:
+            return None
+        if desktop and not self.guest and not head and not after:       # "no wait, the other one" is only half of it, so it is never a short command
             done = quickly(goal)
             if done or quick:
                 return done
@@ -857,6 +862,16 @@ class TerpPilot:
             self.saw = self.window.at["window_id"], {i: (r.get("role"), r.get("label")) for i, r in self.window.rows.items()}
             return self.window.describe()
 
+        if after:
+            self.shown = None                   # the brain is told in full how it looks now: what it saw last was before the steps that were broken off
+            try:
+                with heeding(self.check, self.window):
+                    if hasattr(self.window, "settle"):
+                        self.window.settle()    # the last press may still be on its way
+            except Halt:
+                return dict(status="stopped", say="", steps=[], calls=0, repairs=0, first_action_ms=None, total_ms=0, focus_ms=0)
+            except Stop:
+                pass
         points = lambda: "" if self.guest or not desktop else self.pointed(goal)
         places = lambda: "\n" + desktop.describe(self.window) if desktop else ""
         said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk else ""
@@ -867,13 +882,17 @@ class TerpPilot:
                 raise
             view = f"The window in front cannot be read ({e})."
         done_already = lambda: f"\nThis part of it was done just now, do only the rest: {json.dumps(already, ensure_ascii=False)}" if already else ""
+        turned = ("" if not after else f"\nThese words change something he asked for just before: {json.dumps(after['goals'], ensure_ascii=False)}. That was broken off when he said them. "
+                  f"Of it, these steps had run: {json.dumps([{k: v for k, v in s.items() if k not in ('ms', 'say', 'expect')} for s in after['steps']], ensure_ascii=False)}." +
+                  (f" He also asked for this, and it has not begun: {json.dumps(after['waiting'], ensure_ascii=False)}. Do that too, unless his last words are about it." if after["waiting"] else "") +
+                  " Work out what he wants now: his last words count, and of what he asked before only what they leave as it was. Where that is not what the window shows now, put it right. Ids in those steps are out of date.")
         slow, place = getattr(self.brain, "slow", False), places()
         advice = lambda: '\nHe asks for advice, so leave it to {"do":"think"}.' if slow and desktop and words.wants_advice(goal) else ""      # a small model likes to answer these off the top of its head
         little = self.little(view + place, slow)
-        prompt = (f"Goal: {json.dumps(goal, ensure_ascii=False)}{advice()}{done_already()}{said}\n" + (little + points() if little else f"\n{view}{points()}{place}") if goal else
+        prompt = (f"Goal: {json.dumps(goal, ensure_ascii=False)}{turned}{advice()}{done_already()}{said}\n" + (little + points() if little else f"\n{view}{points()}{place}") if goal else
                   'He has just begun to say something. This is how it looks now, so that you know it when he is done. Reply with {"do":"look"} only.\n' + (little or "\n" + view + place))
         repairs = calls = 0
-        unproven, halves, kept = False, False, True            # halves: was it asked already whether one step was all of it. kept: is what the brain was told last still in its conversation
+        unproven, halves, kept, looked = False, False, True, False     # looked: was it sent back once, because its proof fitted any change. halves: was it asked already whether one step was all of it. kept: is what the brain was told last still in its conversation
 
         def said_all(real):
             """He is done talking. What needs no model is done right now, whatever the brain is still reading."""
@@ -978,7 +997,7 @@ class TerpPilot:
                 else:
                     now = "The window is as described before."
                 now = points() + "\n" + now
-                prompt = ("Now he said it. Goal: " if new else "The goal was misheard, and nothing was done for it yet. The goal is really: ") + f"{json.dumps(goal, ensure_ascii=False)}{advice()}{done_already()}{said if new else ''}{now}"
+                prompt = ("Now he said it. Goal: " if new else "The goal was misheard, and nothing was done for it yet. The goal is really: ") + f"{json.dumps(goal, ensure_ascii=False)}{turned}{advice()}{done_already()}{said if new else ''}{now}"
                 continue
             kind = (ending or {}).get("do")
             if kind == "answer" and failed and not trouble:
@@ -1019,7 +1038,7 @@ class TerpPilot:
                     self.served += 1            # the host itself saw it come up
                     self.emit("step", step=ending, ok=True, ms=round(1000 * (time.perf_counter() - t)), name=name)
                     self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
-                    if ending.get("say") and not (kind != "go" and words.goes_on(goal)):       # the host itself saw the tab, page or window come up, and that was all of it
+                    if ending.get("say") and not after and not (kind != "go" and words.goes_on(goal)):       # the host itself saw the tab, page or window come up, and that was all of it
                         return finish("done", ending["say"], proof=[kind])
                 except Halt:
                     return finish("stopped", "")
@@ -1046,7 +1065,12 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 failed = failed or bool(missing)
-                if expect and not missing and (fresh or not self.steps):
+                vague = after and not looked and self.steps and expect and not missing and all(isinstance(x, dict) and "changed" in x for x in expect)
+                if vague:                       # it pressed Story, and said that the contact page was open
+                    looked = True
+                    trouble = ("that shows that something changed, not that it is what he wants now. See what the window shows, put it right if that is something else, "
+                               "and end with a check that only holds in the right place: its address, or words that are only there")
+                elif expect and not missing and (fresh or not self.steps):
                     return finish("done", ending.get("say", ""), proof=expect)
                 if self.steps and not missing and self.closed(goal):        # he wanted it closed, and it is
                     return finish("done", ending.get("say", ""), proof=["closed"])
@@ -1055,8 +1079,8 @@ class TerpPilot:
                     return finish("done", say or self.plainly(), proof=["read back"], quick=not say)
                 if self.steps and not missing and unproven:     # asked once already; do not pretend
                     return finish("unproven", ending.get("say", "") + " The window shows no confirmation, though.")
-                unproven = not missing
-                trouble = ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) if missing else
+                unproven = not missing and not vague
+                trouble = trouble or ("these checks do not hold: " + json.dumps(missing, ensure_ascii=False) if missing else
                            "your checks already held before you started, so they prove nothing. Give a check that shows the "
                            "change, or repeat the same ending if the window shows none")
             if trouble:
