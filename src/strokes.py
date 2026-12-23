@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+from functools import cached_property
 
 import numpy as np
 
@@ -878,11 +879,14 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
 
     def __init__(self, host):
         self.host, self.halt, self.drew, self.did = host, False, "", ""
-        from easel import Easel                 # which needs what is in here
-        self.easel = Easel(self)
         self.mine = []                          # the last drawings: which window, what they are called on the board, and where they were put
         self.last = None                        # the last diagram: what was asked, its script and its title
         threading.Thread(target=self.warm, daemon=True).start()
+
+    @cached_property
+    def easel(self):
+        from easel import Easel                 # which needs what is in here
+        return Easel(self)
 
     def warm(self):
         try:

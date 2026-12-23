@@ -3,7 +3,6 @@
     python lab/easel_test.py
 """
 import io
-import json
 import sys
 from types import SimpleNamespace as Fake
 
