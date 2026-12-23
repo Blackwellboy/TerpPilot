@@ -566,10 +566,15 @@ def binned(path):
         return False
 
 
+def has_bin(path):
+    """USB sticks and network drives have none, and Windows then deletes for good without a word."""
+    return k.GetDriveTypeW(os.path.splitdrive(path)[0] + "\\") == 3
+
+
 def recycle(path):
     """Into the Recycle Bin, never past it. A drive without one is refused, and afterwards the bin itself is asked."""
     drive = os.path.splitdrive(path)[0] + "\\"
-    if k.GetDriveTypeW(drive) != 3:
+    if not has_bin(path):
         raise Trouble(f"{drive} has no Recycle Bin, so it would be gone for good. I left it")
 
     class Op(c.Structure):
