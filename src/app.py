@@ -1123,6 +1123,8 @@ class Session:
 
     def answer(self, yes, how):
         p = self.pending
+        if p and yes and how == "click" and time.perf_counter() - p["since"] < .25:
+            return                              # the second half of a double click on the question before: nobody has read this one yet
         if p and not p["done"].is_set():
             p["yes"], self.answered = bool(yes), time.perf_counter()
             self.log("answer", yes=bool(yes), how=how)
