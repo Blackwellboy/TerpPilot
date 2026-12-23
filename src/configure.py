@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -22,6 +23,7 @@ import parts
 
 SERVERS = (("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080), ("vLLM", 8000))
 ROOM = 32768                    # tokens. The rules alone are about 12,000
+PARAKEET = "onnx-asr>=0.13,<0.14"       # runs Parakeet on the ONNX Runtime that faster-whisper brings along
 OWN = "terppilot-"              # what the copies that this program makes in Ollama are called
 
 
@@ -191,9 +193,16 @@ def ears(device):
     if device == "gpu" and want == "small":                 # only small because no card was known
         parts.FILE.write_text(parts.FILE.read_text("utf-8").replace('[ears]\nuse = "small"', '[ears]\nuse = "auto"'), "utf-8")
         want = "auto"
-    names = dict(large=["distil-large-v3"], small=["small.en"], tiny=["tiny.en"], off=[]).get(want) or (["distil-large-v3", "base.en"] if device == "gpu" else ["base.en"])
+    names = dict(large=["distil-large-v3"], small=["small.en"], tiny=["tiny.en"], parakeet=["base.en"], off=[]).get(want) or (["distil-large-v3", "base.en"] if device == "gpu" else ["base.en"])
     if want == "off":
         names = []
+    if want == "parakeet":                                  # Whisper stays for subtitles, which need a time for every word
+        print("    Parakeet, about 0.7 GB", end=" ", flush=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", PARAKEET], check=True)
+        import onnx_asr
+        from ears import Parakeet
+        onnx_asr.load_model(Parakeet.NAME, quantization="int8")
+        print("is here")
     from faster_whisper import download_model
     for n in names:
         print(f"    {n}", end=" ", flush=True)

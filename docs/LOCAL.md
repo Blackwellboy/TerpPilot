@@ -127,6 +127,7 @@ You can mix. A local brain with ChatGPT's live voice sounds better and keeps you
 | Ten seconds before anything happens | The model thinks first, or part of it is on the processor. Check `ollama ps`, try `effort = "low"`, or use a smaller model |
 | It says done, but it is not | Too small a model, or thinking is off and yours needs it. Delete the `effort` line, or go one size up |
 | It mishears you | `install.cmd -Keep -Gpu on` with an NVIDIA card, or `use = "large"` under `[ears]` |
+| It hears you slowly, and the graphics card is taken | `use = "parakeet"` under `[ears]`, then once `.venv\Scripts\python src\configure.py --ears cpu`. It runs on the processor and takes about 1.5 GB of memory |
 | It starts in the middle of your sentence | After about a second of silence it takes your sentence as finished. Just go on: what you add counts as a change |
 | Diagrams come out empty or odd | They are the hardest thing it does. Give `[thinker]` a bigger model |
 

@@ -12,6 +12,7 @@ import queue
 import re
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -33,9 +34,43 @@ NOTHING = re.compile(r"(?i)(?:(?:thank you|thanks)(?: (?:so|very) much)?(?: for 
 MODELS = dict(large="distil-large-v3", small="small.en", tiny="tiny.en")
 
 
+class Parakeet:
+    """NVIDIA's Parakeet TDT 0.6B v2 on the processor. Whisper always reads half a minute of sound, this one only as much as was said,
+    so a short command takes it a fraction of the time. It answers in the shape faster-whisper does, so nobody who asks has to know which one it is.
+
+    By itself it hears "yeah" and "okay" in coughs and keyboards, and a "yeah" can answer an open question. So the small voice detector that
+    comes with faster-whisper listens as well, for about 5 ms, and without a voice there are no words."""
+    NAME = "nemo-parakeet-tdt-0.6b-v2"
+    VOICE = .8                                  # in the lab real words had .93 or more
+
+    def __init__(self, threads=6):
+        import onnx_asr
+        import onnxruntime
+        from faster_whisper.vad import get_vad_model
+        self.voice = get_vad_model()
+        how = onnxruntime.SessionOptions()
+        how.intra_op_num_threads = threads
+        self.reads = onnx_asr.load_model(self.NAME, quantization="int8", sess_options=how, providers=["CPUExecutionProvider"]).with_timestamps()
+        self.model = SimpleNamespace(device="cpu")
+
+    def transcribe(self, sound, **_):
+        """One stretch of sound, one piece of text. How sure it was is the mean over its word pieces, as with Whisper."""
+        sound = np.asarray(sound, np.float32)
+        voice = np.sort(np.ravel(self.voice(np.pad(sound, (0, -len(sound) % FRAME)))))[-4:] if len(sound) >= 4 * FRAME else np.zeros(1)
+        if voice.mean() < self.VOICE:           # its best eighth of a second
+            return [], None
+        got = self.reads.recognize(sound)
+        if not got.text.strip():
+            return [], None
+        return [SimpleNamespace(text=got.text, start=float((got.timestamps or [0])[0]), end=len(sound) / RATE, no_speech_prob=0.0, compression_ratio=1.0,
+                                avg_logprob=float(np.mean(got.logprobs)) if got.logprobs else 0.0)], None
+
+
 def load(use="auto", device="auto"):
     """auto: the large model on a graphics card, a small one without. Only models that are already on this PC are used; nothing is downloaded here."""
     os.environ.setdefault("HF_HUB_OFFLINE", "1")            # only models that are already here
+    if use == "parakeet":
+        return Parakeet()
     found = importlib.util.find_spec("torch")
     lib = Path(found.submodule_search_locations[0]) / "lib" if found else None
     if lib and lib.is_dir():                                # the graphics card's libraries, without starting torch itself

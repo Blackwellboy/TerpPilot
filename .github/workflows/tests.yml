@@ -23,6 +23,7 @@ jobs:
           cache: pip
       - run: pip install -r lab/requirements.txt
       - run: python lab/parts_test.py
+      - run: python lab/engines_test.py
       - run: python lab/first_test.py
       - run: python lab/head_test.py
       - run: python lab/commands_test.py

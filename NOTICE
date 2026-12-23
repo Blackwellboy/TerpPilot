@@ -42,5 +42,8 @@ Nothing below is included in this repository. You install it yourself, under its
   Speech models, downloaded from Hugging Face by faster-whisper
     distil-large-v3, base.en                MIT
 
+  Speech model that you can choose instead, downloaded from Hugging Face by onnx-asr (MIT)
+    Parakeet TDT 0.6B v2 by NVIDIA          CC BY 4.0, https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2, converted to ONNX and int8 by istupakov
+
 The author's private version can also point at things in windows that have no readable controls or text. It uses a research-preview
 vision model with mixed upstream licences and heads trained on it. Neither is part of this release.
