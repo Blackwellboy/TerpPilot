@@ -289,6 +289,32 @@ def two_files_of_one_name_do_not_replace_each_other():
             system.recycle = old
 
 
+@test
+def notes_are_never_lost():
+    """The file of notes was open elsewhere for a moment: it counted as empty, and the next "remember" wrote one note over all of them. His own lines in it went too."""
+    with tempfile.TemporaryDirectory() as d:
+        n = pc.Notes(Path(d, "memory.md"))
+        n.add("likes tea")
+        n.path.write_text("# My list\n" + n.path.read_text("utf-8") + "\ncall the dentist\n", "utf-8")
+        n.add("drives a van")
+        n.drop("Likes tea")
+        kept = n.path.read_text("utf-8")
+        read, tries = Path.read_text, []
+        def locked(self, *a, **b):
+            raise PermissionError("open in another program")
+        Path.read_text = locked
+        try:
+            for f in (lambda: n.add("new"), lambda: n.drop("drives a van")):
+                try:
+                    f()
+                except pc.Trouble:
+                    tries.append(1)
+            quiet = n.all() == []
+        finally:
+            Path.read_text = read
+        return kept == "# My list\n\ncall the dentist\n- drives a van\n" and quiet and len(tries) == 2 and n.path.read_text("utf-8") == kept and n.all() == ["drives a van"]
+
+
 if __name__ == "__main__":
     bad = 0
     for f in TESTS:
