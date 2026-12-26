@@ -1,7 +1,57 @@
 import AVFoundation
+import Foundation
 import Speech
 import Testing
 @testable import TerpCore
+
+@Suite struct SpeechModelPreparation {
+    @Test func failureIdentifiesTheLanguageAndAllowsRetry() async throws {
+        let locale = Locale(identifier: "fr_FR")
+        var ready: Locale?
+        do {
+            ready = try await Ears.prepareModel(.fr, locale: locale) { _ in
+                throw NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet,
+                              userInfo: [NSLocalizedDescriptionKey: "private download details"])
+            }
+            Issue.record("A failed download was marked ready")
+        } catch let error as Down {
+            #expect(error.description.contains("French speech model"))
+            #expect(error.description.contains("internet") && error.description.contains("Talk"))
+            #expect(!error.description.contains("microphone") && !error.description.contains("private download details"))
+        }
+        #expect(ready == nil)
+        var installed: Locale?
+        ready = try await Ears.prepareModel(.fr, locale: locale) { installed = $0 }
+        #expect(installed == locale && ready == locale)
+    }
+
+    @Test func unsupportedLanguageNeverRequestsAnInstall() async throws {
+        do {
+            _ = try await Ears.prepareModel(.zh, locale: nil) { _ in Issue.record("Unexpected download") }
+            Issue.record("An unsupported language was marked ready")
+        } catch let error as Down {
+            #expect(error.description.contains("Mandarin Chinese") && error.description.contains("another language"))
+        }
+    }
+
+    @Test(arguments: ["task", "download", "user", "cancelled before returning"])
+    func cancellationIsNotAnInstallationFailure(_ cause: String) async throws {
+        let preparation = Task {
+            try await Ears.prepareModel(.en, locale: Locale(identifier: "en_US")) { _ in
+                switch cause {
+                case "task": throw CancellationError()
+                case "download": throw URLError(.cancelled)
+                case "user": throw CocoaError(.userCancelled)
+                default: withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        }
+        do {
+            _ = try await preparation.value
+            Issue.record("A cancelled preparation was marked ready")
+        } catch is CancellationError {}
+    }
+}
 
 @Suite struct AppleDictationWindow {
     /// What the analyzer asks for on a Mac. On macOS 27 it ends the program when it is given Float32.
