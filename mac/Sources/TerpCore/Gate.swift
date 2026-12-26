@@ -76,10 +76,12 @@ public enum Gate {
     private static let asidePunctuation = Rule(#"[()\[\].;!?—]"#)
     private static let draftRequest = #"(?:(?:and|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#
     private static let keepDraft = Rule(#"(?:^|, ?)\#(draftRequest)"#, .caseInsensitive)
-    // "But" can be inside an if-clause. Split only when it introduces
-    // a separate draft instruction. Bare "just in case" states no condition.
-    private static let sentenceEnd = Rule(#"(?:[.;!?—]+|\b(?:but|however)\b,?(?= \#(draftRequest)))\s*"#, .caseInsensitive)
-    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case(?= [\p{L}\p{N}])|provided|should)\b"#
+    // A contrast or "either way" starts a new scope only when it leads
+    // to a draft instruction. "If you try but it fails" stays together.
+    private static let sentenceEnd = Rule(#"(?:[.;!?—]+|\b(?:but|however|either way)\b,?(?= \#(draftRequest)))\s*"#, .caseInsensitive)
+    // "In case" needs a continuation, possibly after a parenthetical
+    // phrase between commas. Bare "just in case" supplies no condition.
+    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case(?=(?:,[^,]+,)? [\p{L}\p{N}])|provided|should)\b"#
     private static let beforeDraft = Rule(#"(?:^|, ?| (?:and|but|however) )\#(draftCondition)"#, .caseInsensitive)
     private static let afterDraft = Rule(#"\b\#(draftCondition)"#, .caseInsensitive)
     private static let nextClause = Rule(#"\b(?:and|or|but|however|then|so|to|while|because|since)\b"#, .caseInsensitive)
