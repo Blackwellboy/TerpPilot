@@ -496,6 +496,23 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(!refused("Send", now) && refused("Send Later", now) && refused("Archive", now))
         #expect(!refused("Send", "Don't tap Send Later. Don't leave it in drafts. Send now."))
     }
+    @Test func anExplanationOrFallbackLeavesImmediateSendSubjectToApproval() {
+        let s = Fake(form), enter = Step(["do": "key", "keys": "return"])
+        s.at = 1; s.rows[0].value = "Hello"
+        for goal in ["Don’t tap Send Later or it will schedule the message. Send it now.",
+                     "Don’t tap Send Later. Send it now. Keep it as a draft if sending fails.",
+                     "Don't click Send Later. If sending fails, leave it in drafts. Send it now.",
+                     "Don't click Send Later. Keep it unsent unless I approve sending now."] {
+            #expect(refused("Send Later", goal) && !refused("Send", goal))
+            #expect(Gate.ruledOut(enter, s, goal: goal) == nil)
+            #expect(Gate.risk(enter, s, typed: nil) != nil)
+            #expect(Gate.risk(Step(["do": "click", "id": 2]), s, typed: nil) != nil)
+        }
+        for goal in ["Don't tap Send Later or at all. If I ask, save it as a draft.",
+                     "Don't tap Send Later or tonight.", "Don't tap Send Later. Keep it as a draft."] {
+            #expect(refused("Send", goal) && Gate.ruledOut(enter, s, goal: goal) != nil)
+        }
+    }
     @Test func pressingTheFocusedControlHonorsItsName() {
         let s = Fake([Row(id: 1, kind: .button, label: "Send Later…"), Row(id: 2, kind: .area, label: "Send Later"),
                       Row(id: 3, kind: .button, label: "Send"), Row(id: 4, kind: .button, label: "Archive")])

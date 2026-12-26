@@ -66,10 +66,12 @@ public enum Gate {
     private static let phrase = modifiers + #"(?:\#(delayedButton)|\#(indirect)\#(modifiers)\#(action))"#
     private static let hold = Pat(no + phrase)
     private static let another = Pat(phrase)
-    // "Send Later or Archive" names controls. "Send later or at all"
-    // gives a time instead, so the refusal covers every way to send.
-    private static let orAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) "#)
-    private static let keepDraft = Rule(#"(?:^|[.;,!?—] ?)(?:(?:and|but|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#, .caseInsensitive)
+    // "Or it will schedule the message" explains a button. Only a time
+    // or an outright refusal like "or at all" extends this to sending now.
+    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:at all|ever|(?:at )?any ?time|(?:right )?now|today|tonight|tomorrow|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))\b"#)
+    private static let sentenceEnd = Rule(#"[.;!?—]+\s*"#)
+    private static let conditional = Rule(#"\b(?:if|unless|when|otherwise|in case|provided|should)\b"#, .caseInsensitive)
+    private static let keepDraft = Rule(#"(?:^|, ?)(?:(?:and|but|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#, .caseInsensitive)
     private static let alternative = Rule(#"\bjust "# + phrase, .caseInsensitive)
     private static let afterObject = Rule(#"\b(?!please\b)[\w'’-]+ (?:please )?just "# + phrase, .caseInsensitive)
     // Allow an object between verbs. A comma alone starts a new command
@@ -81,9 +83,9 @@ public enum Gate {
         func stem(_ m: Pat.Hit) -> String {
             let word = m.groups.dropFirst().compactMap { $0 }.first?.lowercased() ?? ""
             if word == "send later" {
-                if keepDraft.has(text) { return "send" }
-                if let link = orAfterLater.find(text, from: m.end, here: true),
-                   another.find(text, from: link.end, here: true) == nil { return "send" }
+                if timeAfterLater.find(text, from: m.end, here: true) != nil { return "send" }
+                // Saving a draft if delivery fails still permits the attempt.
+                if sentenceEnd.split(text).contains(where: { keepDraft.has($0) && !conditional.has($0) }) { return "send" }
             }
             return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
         }
