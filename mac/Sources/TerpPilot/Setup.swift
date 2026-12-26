@@ -172,18 +172,50 @@ final class Shortcut {
     private var queued: [ObjectIdentifier] = [], last = Date.distantPast
     private var speechConfig = SpeechServerConfig(), speechKey = "", ttsCooldownUntil = Date.distantPast
     private var remoteQueue: [RemoteItem] = [], playing: Playback?
+    // Capture only this identifier when work starts, never a key or URL.
+    // A helper may finish off the main thread before its notice is delivered.
+    private nonisolated let revision = Locked(wrappedValue: UUID())
+    nonisolated var replyID: UUID { revision.wrappedValue }
+    var wakeReplies = WakeReplies()
     private var sounding = false
     override init() { super.init(); mouth.delegate = self }
 
     func configureSpeechServer(_ config: SpeechServerConfig, key: String) {
-        let changed = config.ttsEnabled != speechConfig.ttsEnabled || config.effectiveTTSAddress != speechConfig.effectiveTTSAddress
-            || config.ttsModel != speechConfig.ttsModel || config.ttsVoice != speechConfig.ttsVoice || key != speechKey
+        let changed = config.ttsEnabled != speechConfig.ttsEnabled ||
+            !config.effectiveTTSAddress.utf8.elementsEqual(speechConfig.effectiveTTSAddress.utf8) ||
+            config.ttsModel != speechConfig.ttsModel || config.ttsVoice != speechConfig.ttsVoice || !key.utf8.elementsEqual(speechKey.utf8)
+        guard changed else { return }
+        discardRemote()
         speechConfig = config
         speechKey = key
-        guard changed else { return }
         ttsCooldownUntil = .distantPast
-        discardRemote()
+        invalidateReplies()
         updateSounding()
+    }
+
+    private func invalidateReplies() {
+        wakeReplies.clear()
+        revision.wrappedValue = UUID()
+    }
+
+    /// Stop also withdraws text not yet handed to a player. An ordinary
+    /// pause between jobs must keep deferred replies from the same call.
+    func stopReplies() {
+        invalidateReplies()
+        hush()
+    }
+
+    func currentNotices(_ notices: [(text: String, voice: UUID?)]) -> String {
+        let current = replyID
+        return notices.compactMap { $0.voice == current ? $0.text : nil }.joined(separator: ". ")
+    }
+
+    func result(_ text: String, from captured: UUID?, voice: String, _ t: Tongue, speed: Double,
+                wakeCall: Int?, listening: Bool) -> UUID? {
+        guard captured == replyID else { return nil }
+        if let wakeCall, wakeReplies.hold(text, by: t, call: wakeCall, listening: listening) { return wakeReplies.last }
+        say(text, voice: voice, t, speed: speed)
+        return nil
     }
 
     static func all(_ t: Tongue) -> [AVSpeechSynthesisVoice] {

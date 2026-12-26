@@ -211,6 +211,59 @@ import TerpCore
         ends.last?(false)
         check("a current failure falls back in order and unmutes once",
               here.suffix(2) == ["reply", "continued"] && edges.suffix(2) == [true, false] && sent.count == 7)
+
+        // Wake results can wait upstream of the player. Deliver a late
+        // callback both ways, directly and while a follow-up is still live.
+        let pending = Voice()
+        var delivered: [String] = []
+        pending.localForTest = { delivered.append("local " + $0) }
+        pending.playbackForTest = { text, address, _, _ in
+            delivered.append(address + " " + text)
+            return Task { @MainActor in }
+        }
+        func result(_ text: String, _ route: UUID, held: Bool) -> UUID? {
+            pending.result(text, from: route, voice: "", .en, speed: 1, wakeCall: held ? 7 : nil, listening: held)
+        }
+        func revoked(_ label: String, change: () -> Void) {
+            let captured = pending.replyID
+            let queued = result("private", captured, held: true)
+            change()
+            let late = result("delayed", captured, held: true)
+            _ = result("direct", captured, held: false)
+            let drained = pending.wakeReplies.take(call: 7, listening: false)
+            let notices = pending.currentNotices([("old", captured), ("fresh", pending.replyID)])
+            check(label, queued != nil && late == nil && drained.isEmpty && delivered.isEmpty && notices == "fresh")
+        }
+        revoked("enabling server speech cannot forward a deferred Apple reply") {
+            pending.configureSpeechServer(first, key: "one")
+        }
+        second.ttsEnabled = true
+        revoked("a different reply destination cannot inherit a wake reply") {
+            pending.configureSpeechServer(second, key: "one")
+        }
+        revoked("key rotation revokes queued and unfinished replies") {
+            pending.configureSpeechServer(second, key: "two")
+        }
+        revoked("changing the voice model revokes pending text") {
+            second.ttsModel = "other"
+            pending.configureSpeechServer(second, key: "two")
+        }
+        revoked("opting out and back in cannot revive the original reply") {
+            pending.configureSpeechServer(SpeechServerConfig(), key: "")
+            pending.configureSpeechServer(second, key: "two")
+        }
+        revoked("Stop also withdraws an in-flight result") { pending.stopReplies() }
+        let current = pending.replyID
+        let held = result("kept", current, held: true)
+        pending.configureSpeechServer(second, key: "two")
+        second.enabled = true
+        second.address = "https://transcription.invalid/v1"
+        pending.configureSpeechServer(second, key: "two")
+        let kept = pending.wakeReplies.take(call: 7, listening: false)
+        _ = result("fresh", current, held: false)
+        check("unchanged speech and transcription-only edits preserve replies",
+              held != nil && kept.map(\.text) == ["kept"] && delivered == ["\(b) fresh"])
+        pending.stopReplies()
     }
 
     /// Session state and the exact review text, without reading a file,
