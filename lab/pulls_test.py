@@ -17,13 +17,19 @@ ASKED = {
     "how this": "How is this thread's PR doing?|How is the PR for this thread going?|What's the status of the PR of the current thread?",
     "how the login thread": "What's the status of the PR for the login thread, please?|How is the login thread's PR doing?",
     "merged 133": "Is 133 merged yet?|Has 133 been merged?|Did they merge 133?|Did they merge PR 133 yet?|Is pull request one thirty three merged yet?|Has PR 133 landed?|Did PR 133 get merged?",
-    "merged the login thread": "Is the login thread's PR merged?", "merged all": "Were any of my PRs merged today?|Are my PRs merged yet?",
+    "merged the login thread": "Is the login thread's PR merged?", "merged all": "Are my PRs merged yet?",
+    "merged_today all": "Were any of my PRs merged today?|Which PRs got merged today?|How many PRs were merged today?",
+    "merged_today 133": "Was PR 133 merged today?|Did they merge PR 133 today?|Did they merge 133 today?",
     "checks 133": "Hey, are the checks green on PR 133?|How are the checks on PR 133 doing?|Did the checks pass on PR 133?|Is PR 133 green?", "checks all": "Are my PRs green?", "red 133": "Is PR 133 failing?|Did the checks fail on PR 133?",
     "checks this": "Did the checks pass?|Are the checks green?", "over this": "Are the checks done?|Have the checks finished?", "red this": "Are the checks failing?|Did the checks fail?", "over 133": "Are the checks done on PR 133?|Did the checks on PR 133 finish?", "clash it": "Does the PR have conflicts?|Are there conflicts on the PR?", "clash 12": "Are there any merge conflicts on PR 12?", "clash all": "Do any of my pull requests have conflicts?",
     "review it": "Has anyone reviewed the PR?|Is the PR reviewed yet?", "approved it": "Is the PR approved?|Has the PR been approved yet?|Did anyone approve the PR?", "ready 133": "Can we merge PR 133?|Is PR 133 ready to merge?", "ready it": "Is that PR ready to merge?|Can the PR be merged now?",
     "thread 133": "Which thread is PR 133 from?|Which chat does PR 133 belong to?|Which thread made PR 133?", "open 133": "Open PR 133.|Show me pull request 133 on GitHub.", "open it": "Show me the PR.|Open the PR in the browser.",
     "wait 133 merged": "Tell me when P.R. 133 is merged.|Let me know when they merge PR 133.|Let me know once PR 133 has been merged.|Tell me when 133 is merged.", "wait all merged": "Tell me when my PRs are merged.",
-    "wait 133 checks": "Tell me when the checks on PR 133 are green.|Let me know when the checks are done on PR 133.|Tell me when PR 133 is green.", "wait this checks": "Let me know when the checks are done.", "wait it review": "Tell me when someone approves the PR.",
+    "wait 133 green": "Tell me when the checks on PR 133 are green.|Let me know when the checks pass on PR 133.|Tell me when PR 133 is green.",
+    "wait 133 checks": "Let me know when the checks are done on PR 133.|Tell me when the checks on PR 133 finish.",
+    "wait this checks": "Let me know when the checks are done.", "wait this green": "Let me know when the checks are green.", "wait this red": "Tell me if the checks fail.",
+    "wait it approved": "Tell me when someone approves the PR.|Let me know when the PR is approved.",
+    "wait it review": "Tell me when someone reviews the PR.|Let me know when the PR is reviewed.",
     "wait 133 red": "Ping me if the checks fail on PR 133.",
     "which all red": "Which of my PRs are failing?|Which PRs are broken?", "which all ready": "Which PRs are ready to merge?", "which all open": "How many PRs do I have open?|What PRs are open?|Do I have any open PRs?|Which pull requests do I have?", "which all clash": "Which PRs have conflicts?",
     "which all approved": "Which of my PRs are approved?", "which all merged": "Which PRs got merged?", "which all draft": "Which of my PRs are drafts?", "which all running": "Which PRs are still running?"}
@@ -76,6 +82,14 @@ def words():
                        ("was merged", dict(state="merged")), ("was closed 1 day ago and not merged", dict(state="closed", closed=now - 90000))):
         check(f"it {want}", pulls.stands({**at, **more}, now) == want, pulls.stands({**at, **more}, now))
     name = lambda p: str(p["n"])
+    for either, positive, field, good, bad in (("checks", "green", "checks", "passing", "failing"), ("review", "approved", "review", "approved", "changes-requested")):
+        for state in ("", bad, good):
+            p = dict(at, **{field: state})
+            check(f"{positive} and {either} with {state!r}", (pulls.came(p, positive), pulls.came(p, either)) == (state == good, bool(state)))
+        for state in ("merged", "closed"):
+            check(f"{state} ends the wait for {positive}", pulls.came(dict(at, state=state, **{field: bad}), positive))
+    check("a green wait mentions passing even with conflicts", pulls.news(dict(at, clash=True, free=False), {"green"}, now, "It") == "It has green checks. It has conflicts.")
+    check("the approval of a draft still matters", pulls.news(dict(at, draft=True, review="approved"), {"approved"}, now, "It") == "It is approved. It is a draft with green checks.")
     for until, want, more in (("checks", "It has green checks. It has conflicts.", dict(clash=True, free=False)), ("review", "It is approved. It is a draft with green checks.", dict(review="approved", draft=True)), ("checks", "It is green, and nothing stands in its way.", {}), ("review", "It is green and approved, and nothing stands in its way.", dict(review="approved")),
                               ("checks", "It has a failed check.", dict(checks="failing")), ("review", "It has a review that asks for changes.", dict(review="changes-requested")), ("merged", "It was merged 2 hours ago.", dict(state="merged", merged=now - 7300)), ("checks", "It was closed and not merged.", dict(state="closed"))):
         got = pulls.news(dict(at, **more), {until}, now, "It"); check(f"he waited for {until}, and hears of that first: {want}", got == want, got)
@@ -89,6 +103,24 @@ def words():
                             ("nonsense", "Pull request 7 is green, and nothing stands in its way.", {}), ("ready", "Yes. Pull request 7 is green, and nothing stands in its way.", {}), ("ready", "No. Pull request 7 has conflicts.", dict(clash=True, free=False)),
                             ("ready", "Not yet. Pull request 7 has checks that are still running.", dict(checks="pending")), ("ready", "Yes. Pull request 7 was merged." if False else "Pull request 7 was merged.", dict(state="merged")), ("how", "Pull request 7 is green, and nothing stands in its way. T3 Code last looked at it 40 minutes ago.", dict(at=now - 2400))):
         got = pulls.single({**at, **more}, ask, now, name); check(f"{ask}: {want}", got == want, got)
+
+    # Yesterday's merge is recent even at 00:01, but never happened today.
+    midnight = time.mktime((2025, 5, 7, 0, 0, 0, 0, 0, -1))
+    now = midnight + 60
+    today = dict(at, state="merged", merged=midnight)
+    yesterday = dict(today, n=8, merged=midnight - 1)
+    unknown = dict(today, n=9, merged=0)
+    check("today includes midnight", pulls.single(today, "merged_today", now, name) == "Yes. Pull request 7 was merged today.")
+    check("yesterday was recent, but not today", pulls.single(yesterday, "merged_today", now, name) == "No. Pull request 8 was merged before today." and "8 was merged since yesterday." in pulls.every([yesterday], now, name))
+    check("both are in the last week", pulls.those([today, yesterday], "merged", now, name) == "2 were merged in the last week: 7 and 8.")
+    for stamp in (0, now + 1):
+        p = dict(unknown, merged=stamp)
+        for answer in (pulls.single(p, "merged_today", now, name), pulls.those([p], "merged", now, name)):
+            check("a merge without a usable date is not a negative", "cannot tell" in answer and "9" in answer and "None" not in answer, answer)
+    got = pulls.merges([today, yesterday, unknown], now, name, today=True)
+    check("list only today's merges and name unknowns separately", got == "1 was merged today: 7. T3 Code shows 9 as merged, but I cannot tell whether that was today.", got)
+    got = pulls.those([dict(at, checks="failing", at=now), dict(at, n=8, at=now - 7200)], "red", now, name)
+    check("the non-matching one was last seen hours ago", "2 hours ago" in got, got)
 
 
 def addresses():
@@ -154,6 +186,24 @@ def asks():
     try: privacy.names.hides = lambda app, title="": "it" if title == helper else ""; got = hears("How are my PRs doing?"); check("nor is one that a private helper of a thread opened", "77" not in got and quick(a, "Is 77 merged yet?", g) is None and "Hidden" not in a.about_pulls() and "no thread" in says(lambda: a.serve(dict(act="pulls", of=77, ask="wait"), g)) and not a.eyes, got); privacy.names.hides = lambda app, title="": "it" if "Hidden" in title else ""; got = hears("How are my PRs doing?"); check("or one with a private name itself", "77" not in got and "8 (" in got, got)
     finally: privacy.names.hides = hides
     key = "ghp_" + "abcdefghij0123456789" * 2; have(a1=[pull(8, checksState="failing", watch=dict(failedChecks=[key]))]); got = hears("Did the checks fail on PR 8?"); h.asked = "is my PR ok"; check("no key in the name of a check is said, or gets to the brain", got.startswith("Yes. A check failed") and key not in got + a.about_pulls() + hears("How are my PRs doing?"), got)
+    secret_check = "Nightly private project"
+    public_check = "Windows integration"
+    have(a1=[pull(8, checksState="failing", watch=dict(failedChecks=[secret_check, public_check]))])
+    try:
+        privacy.names.hides = lambda app, title="": "it" if secret_check in title else ""
+        got = hears("Did the checks fail on PR 8?")
+        check("a private check name stays out of speech without concealing a failure",
+              got.startswith("Yes. A check failed") and public_check in got and secret_check not in got + hears("How are my PRs doing?"), got)
+        h.asked = "How are my PRs doing?"
+        context = a.about_pulls()
+        check("the planner needs the result, not arbitrary check names",
+              "failed check" in context and secret_check not in context and public_check not in context, context)
+        have(a1=[pull(8, checksState="failing", watch=dict(failedChecks=[secret_check]))])
+        got = hears("Did the checks fail on PR 8?")
+        check("an entirely private list of check names can still report failure",
+              got.startswith("Yes. A check failed") and secret_check not in got + a.about_pulls(), got)
+    finally:
+        privacy.names.hides = hides
     have(a1=[pull(8, seen=9000)]); check("none is failing, as far as it was looked at", (got := hears("Which of my PRs are failing?")) == "None of your pull requests in T3 Code is failing. T3 Code last looked at it 2 hours ago.", got)
     a.look(); h.asked = "have the thread for PR 8 fix the comments"; around = a.around(); check("the brain hears of them when he speaks of one", '8 "Fix the login"' in around and '"act":"pulls"' in around and "Login page" in around, around[-900:]); h.asked = "open the price list"; h.said = ""; a.wondered = 0.0; check("and only when he does", '"act":"pulls"' not in a.around())
     for t in list(W.threads): t["pullRequests"] = []
@@ -221,8 +271,93 @@ Ask Claude whether the PR has any conflicts | Ask Claude if there are comments o
 Tell Claude the PR passed | Tell Claude the PR failed | Tell Claude the PR is green | Tell Claude the PR can be merged | Ask Claude if the PR is ready | Ask Claude whether the PR has passed CI | Ask Claude for an update on PR 133 | Ask Claude how much longer the PR will take"""
 
 
+def changing_targets():
+    """A title is no replacement for a link. Approval and window focus can take time."""
+    name, original, hides = "the thread for PR 133", W.threads, privacy.names.hides
+    try:
+        W.threads = [dict(t) for t in original]
+        root = next(t for t in W.threads if t["id"] == "b2")
+        W.threads[0]["title"] = "PR 133 thread"
+        bare = dict(pull(133), snapshot=None)
+        have(b2=[bare])
+        a, h, g, opened, shown = made()
+        for why, links in (("pending link", dict(b2=[bare])), ("pending helper", dict(c3=[pull(133)], s1=[bare])),
+                           ("two repositories on one thread", dict(b2=[pull(133), pull(133, repo="someone/other")])),
+                           ("two roots", dict(b2=[pull(133)], c3=[pull(133)]))):
+            have(**links)
+            got = says(lambda: a.serve(dict(act="go", to=name)))
+            check(f"{why}: no window or thread opened", isinstance(got, str) and not shown and not opened, (got, shown, opened))
+        have(b2=[dict(bare, source="stack-dismissed")])
+        check("a dismissed link does not obscure a real title", a.find(name)["id"] == "a1")
+        many = [t3.thread(f"other-{i}", "Other", i) for i in range(90)]
+        W.threads.extend(many)
+        have(e5=[bare])
+        check("an unsynced owner below the panel limit also rules out a title", isinstance(says(lambda: a.find(name)), str))
+        have(e5=[pull(133, state="merged", mergedAt=iso(12 * 86400))])
+        check("a completed old link still owns the number", a.find(name)["id"] == "e5")
+        del W.threads[-len(many):]
+        have(b2=[pull(133)])
+        h.desktop.open = lambda _: have(c3=[pull(133)]) or g
+        got = says(lambda: a.serve(dict(act="go", to=name)))
+        check("a different owner after bringing the app forward: no thread opened", isinstance(got, str) and not shown, (got, shown))
+
+        def hide(word):
+            privacy.names.hides = lambda app, title="": word if word in title else ""
+
+        for change, act in (
+                ("moved", lambda: have(c3=[pull(133)])),
+                ("ambiguous", lambda: have(b2=[pull(133)], c3=[pull(133)])),
+                ("not synced", lambda: have(b2=[bare])),
+                ("new repository", lambda: have(b2=[pull(133, repo="someone/other")])),
+                ("new host", lambda: have(b2=[dict(pull(133), host="git.test")])),
+                ("new project", lambda: root.update(projectId="p2")),
+                ("new thread title", lambda: root.update(title="Another thread")),
+                ("private thread", lambda: hide("Firefox")),
+                ("private PR", lambda: hide("Fix the login")),
+                ("private helper", lambda: hide("A helper")),
+                ("helper replaced by root", lambda: have(c3=[pull(133)])),
+                ("alias and PR, moved", lambda: have(c3=[pull(133)])),
+                ("title now has a competing link", lambda: have(b2=[pull(133)])),
+                ("read fails", lambda: setattr(ad, "list", lost)),
+                ("Stop during recheck", lambda: setattr(ad, "list", stopped)),
+                ("closes at send", lambda: setattr(ad, "send", lost)),
+                ("alias and PR, unchanged", lambda: None),
+                ("only checks changed", lambda: have(b2=[pull(133, checksState="pending")]))):
+            root.update(title="Fix the Firefox menu", projectId="p1")
+            privacy.names.hides = hides
+            owner = "s1" if "helper" in change else "b2"
+            have(**({} if change.startswith("title now") else {owner: [pull(133)]}))
+            a, h, g, *_ = made("ask the thread for PR 133 to run the tests")
+            ad, sent, approved = a.hub["t3"], [], []
+
+            def stopped(limit, read=ad.list):
+                rows = read(limit)
+                a.stop()
+                return rows
+
+            def lost(*args, **kwargs):
+                raise t3.NotOpen("t3: T3 Code is not open")
+
+            def approve(*args, **kwargs):
+                approved.append(True)
+                act()
+                return True
+
+            h.approve = approve
+            ad.send = lambda row, *args, **kwargs: sent.append(row["id"]) or {}
+            a.seen, a.follow = lambda *args: "landed", lambda *args, **kwargs: None
+            names = [name, "the Firefox menu thread in T3 Code"] if change.startswith("alias") else [name]
+            got = says(lambda: a.serve(dict(act="ask", to=names, text="Run the tests."), g))
+            want = ["b2"] if change in ("only checks changed", "alias and PR, unchanged") else []
+            check(f"{change} during approval: same visible destination or nothing", approved == [True] and sent == want and not a.kept and
+                  (change != "private thread" or "Firefox" not in str(got)), (got, approved, sent, a.kept))
+    finally:
+        W.threads, privacy.names.hides = original, hides
+
+
 def goes():
     """"The thread for PR 133", wherever a thread can be named."""
+    changing_targets()
     have(b2=[pull(133)], c3=[pull(140, "Prices")]); a, h, g, opened, shown = made(at="a1")
     for text, to in (("Go to the thread for PR 133", "b2"), ("Open the PR 140 thread", "c3"), ("Take me to the thread that made pull request one thirty three", "b2")):
         shown.clear(); s = quick(a, text, g); got = s and says(lambda: a.serve(s, g)); check(f'"{text}"', shown == [to] and got is None, (s, got, shown))
@@ -403,7 +538,118 @@ def waits():
     finally: agents.pc.others = real
 
 
+def watch_queue():
+    """Only an in-memory queue. A restart loses everything except what save actually wrote."""
+    from unittest.mock import patch
+
+    class Queue:
+        data, blocked = None, False
+
+        def put(self, text):
+            if self.blocked:
+                raise PermissionError("busy")
+            self.data = text.encode() if text else None
+
+        def unlink(self, missing_ok):
+            self.put(None)
+
+    queue, news, now = Queue(), [], time.time()
+    pending = dict(host="github.com", repo="someone/lamp-shop", n=133, at=now - 120, state="open",
+                   checks="pending", review="", draft=False, behind=False, clash=False, failed=[], free=True)
+    green = dict(pending, at=now - 5, checks="passing", review="approved")
+
+    def restart():
+        a = object.__new__(agents.Agents)
+        a.host = SimpleNamespace(say=news.append, log=lambda *a, **k: None)
+        a.file, a.open, a.kept, a.off, a.lock = queue, {}, [], threading.Event(), threading.RLock()
+        a.keep_peeping = a.letgo = lambda: None
+        a.shy, a.called = lambda p: False, lambda p, *a: "PR 133"
+        a.look = lambda **k: [dict(ok=True, rows=[dict(pulls=[snapshot])])]
+        a.was = a.left()
+        return a
+
+    def ask(until, p=pending):
+        return a.wait_for_pull([p], until, time.time(), a.called, a.pull_turn)
+
+    with patch.object(agents.pc, "others", return_value=False), patch.object(agents.pc, "bytes_of", lambda f: f.data), \
+            patch.object(agents.pc, "keep", lambda f, text: f.put(text)):
+        a = restart()
+        for until in ("checks", "review", "green", "approved"):
+            ask(until)
+        snapshot = dict(pending, at=now - 40)
+        a.peep_once()
+        a = restart()
+        for age in (7200, 60):
+            snapshot = dict(green, at=now - age)
+            a.peep_once()
+            check(f"an older snapshot ({age}s) cannot end a watch after restart", not news and len(a.eyes) == 4, news)
+        snapshot = dict(pending, at=now - 20, checks="failing", review="changes-requested")
+        a.peep_once()
+        check("a failure and a requested change end only the two general waits",
+              len(news) == 1 and "failed" in news[0] and {e["until"] for e in a.eyes} == {"green", "approved"}, news)
+        a = restart()
+        snapshot = green
+        a.peep_once()
+        check("the successful rerun and approval end the other two together", len(news) == 2 and "approved" in news[-1]
+              and "green" in news[-1] and not a.eyes and queue.data is None, news)
+
+        news.clear()
+        ask("green", dict(green, at=now - 7200))
+        check("a stale green result is not a fresh answer", len(a.eyes) == 1)
+        answer = ask("green", green)
+        a.peep_once()
+        check("an immediate answer also clears the matching notification", "nothing to wait for" in answer
+              and not news and not restart().eyes, answer)
+
+        queue.blocked = True
+        try:
+            answer = ask("checks")
+        except agents.pc.Trouble as e:
+            answer = str(e)
+        check("a failed write does not promise a watch", "could not save" in answer and not a.eyes, answer)
+        queue.blocked = False
+        ask("checks")
+        turn = a.pull_turn
+        queue.blocked = True
+        answer = a.serve(dict(act="drop"))
+        check("a blocked cancellation warns about restart and stops in memory",
+              "restart" in answer and not a.eyes and queue.data is not None, answer)
+        queue.blocked = False
+        a.peep_once()
+        try:
+            a.wait_for_pull([pending], "checks", now, a.called, turn)
+        except agents.pc.Trouble:
+            pass
+        check("retry persists the cancellation and an old lookup cannot undo it", not a.eyes and not restart().eyes and not news)
+
+        ask("checks")
+        a.host.say = lambda text: (news.append(text), setattr(queue, "blocked", True))
+        a.peep_once()
+        check("the last write can fail after the notification", len(news) == 1 and queue.data is not None)
+        queue.blocked = False
+        a.peep_once()
+        check("retry only the write, never the notification", len(news) == 1 and not restart().eyes)
+
+        other = dict(open=[dict(conv=dict(app="claude", id="a"), receipt=dict(text="message"), since=now)],
+                     kept=[dict(app="codex", name="other", id="b", text="later", answer=True, at=now)])
+        queue.put(json.dumps(other))
+        a = restart()
+        ask("checks")
+        original = a.look
+        def cancel(**kw):
+            answer = original(**kw)
+            # The poll began before this newer wait. Its reply must not consume it.
+            ask("checks", dict(pending, at=now - 2))
+            return answer
+        a.look = cancel
+        a.peep_once()
+        check("a poll cannot finish a newer wait", len(news) == 1 and len(a.eyes) == 1)
+        a.look, snapshot = original, dict(green, at=now - 1)
+        a.peep_once()
+        check("ordinary messages and answers survive the PR watch unchanged", len(news) == 2 and json.loads(queue.data) == other)
+
+
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 0), t3.Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); t3.home(PORT)
-    sentences(); words(); addresses(); asks(); goes(); waits()
+    sentences(); words(); addresses(); asks(); goes(); waits(); watch_queue()
     print("pulls: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

@@ -218,8 +218,11 @@ class T3Adapter(Adapter):
         for t in all_:                          # what its subagent opened belongs to the thread itself. "in": where it was really found, for that one can be private
             found = [" ".join(str(x or "").split()) for x in (t.get("title"), (homes.get(t.get("projectId")) or {}).get("title"))]
             root = (t.get("lineage") or {}).get("rootThreadId") if self._inside(t) else t["id"]
-            linked.setdefault(root, set()).update(p["number"] for p in t.get("pullRequests") or [] if isinstance(p.get("number"), int))
-            pulls.setdefault(root, []).extend(dict(p, **{"in": found}) for p in self._pulls(t))
+            # Keep one number per link. A second link on a helper may still be
+            # unsynced even when the root already has a snapshot for that number.
+            linked.setdefault(root, []).extend(p["number"] for p in t.get("pullRequests") or []
+                                               if p.get("source") != "stack-dismissed" and type(p.get("number")) is int)
+            pulls.setdefault(root, []).extend(dict(p, _source=(t["id"], t.get("projectId")), **{"in": found}) for p in self._pulls(t))
         for t in all_:
             if self._inside(t):
                 continue
@@ -243,7 +246,7 @@ class T3Adapter(Adapter):
         out, line = [], lambda x: " ".join(str(x or "").split())
         for p in t.get("pullRequests") or []:
             s = p.get("snapshot")
-            if not s or not isinstance(p.get("number"), int) or p.get("source") == "stack-dismissed":
+            if not s or type(p.get("number")) is not int or p.get("source") == "stack-dismissed":
                 continue
             checks = s.get("checksState")
             out.append({"host": line(p.get("host")), "repo": line(p.get("repository")), "n": p["number"], "url": line(p.get("url")), "title": line(s.get("title")), "state": s.get("state") or "open", "draft": bool(s.get("isDraft")),

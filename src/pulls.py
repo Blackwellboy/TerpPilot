@@ -9,6 +9,7 @@
 T3 Code looks at them by itself every few minutes and keeps what it saw beside the thread. So nothing here goes to the internet, and what people wrote there is not known.
 """
 import re
+from datetime import date
 from urllib.parse import unquote
 
 import words
@@ -29,7 +30,7 @@ WHOSE = [(kind, re.compile(p)) for kind, p in (
     ("name", rf"\b(?P<name>(?:the|my) (?:\w+ ){{1,6}}?(?:thread|chat|session))s? {PR}\b"),
     ("all", rf"\b(?:(?:all|any|each|both) (?:of )?)?(?:(?:the|my|our|these|those) )?(?:(?:open|current|other) )?{SOME}\b"),
     ("it", rf"\b(?:the|that|this|my|our) {PR}\b"),
-    ("n", rf"(?<=is |as |id ){NUMBER}(?= (?:been |get |got |already )*merged\b)"), ("n", rf"(?<=when ){NUMBER}(?= (?:is|gets|was|has been) merged\b)"), ("n", rf"(?<=merge |erged ){NUMBER}(?: yet)?$"))]
+    ("n", rf"(?<=is |as |id ){NUMBER}(?= (?:been |get |got |already )*merged\b)"), ("n", rf"(?<=when ){NUMBER}(?= (?:is|gets|was|has been) merged\b)"), ("n", rf"(?<=merge |erged ){NUMBER}(?={END}$)"))]
 CHECKS = r"(?:(?:ci|github) )?(?:checks?|tests?|ci|c i|build|pipeline)"
 GREEN = r"(?:green|passing|pass|passed|through|ok|okay)"
 OVER = r"(?:done|finish(?:ed)?|completed?)"      # which is no word on how they went
@@ -66,7 +67,7 @@ PAGE = re.compile(r"(?i)/(?:pulls?|merge_requests|pull-?requests?)/\d")         
 COUNT = r"(?:\d+|hundred|thousand|" + "|".join(w for w in words.DIGITS if w != "one") + ")"
 FIGURE = re.compile(rf"\b(?:(?:number|no|hash) one|one (?:one|oh|o)|(?<!\bone )(?<!\boh )(?<!\bo )(?:(?:one|oh|o) )*{COUNT})(?: (?:{COUNT}|(?<!\d )one|oh|o|and(?= {COUNT})))*\b")         # "the menu 2 one" is no 21
 THEM = re.compile(rf"\b(?:{PR}|{SOME})\b(?: (?:numbers?|hash|no))?(?P<of>(?: (?:also|{DIGIT})\b)+)")         # with their numbers, in what listed() gives
-KNOWN = ("how", "merged", "checks", "over", "red", "clash", "review", "approved", "ready", "which", "wait", "thread", "open")
+KNOWN = ("how", "merged", "merged_today", "checks", "over", "red", "clash", "review", "approved", "ready", "which", "wait", "thread", "open")
 KINDS = {"open": "open", "green": "green", "passing": "green", "approved": "approved", "running": "running", "pending": "running", "merged": "merged", "landed": "merged"}
 RECENT, OLD = 86400, 900                        # seconds: merged so short ago it is still news; looked at so long ago that he should know
 
@@ -178,6 +179,18 @@ def number(said):
     return None
 
 
+def wait_kind(kind, clause):
+    """Only the condition, after the thread's name has been taken out."""
+    if kind == "checks":
+        if re.search(rf"\b{RED}\b", clause):
+            return "red"
+        if re.search(rf"\b{GREEN}\b", clause):
+            return "green"
+    if kind == "review" and re.search(r"\bapprove[ds]\b", clause):
+        return "approved"
+    return kind
+
+
 def asked(text):
     """What he wants to know: {"ask": "how", "of": "all"}. of: a number, "all", "it", "this" for the thread that is open, or the name of a thread. The words come without punctuation."""
     text = " ".join(spaced(text).replace("'", "").split())
@@ -187,7 +200,7 @@ def asked(text):
     if m := ARE_THEY.fullmatch(text):
         return dict(ask=kind_of("checks", m), of="this", bare=True)
     if (m := WAIT.fullmatch(text)) and CHECKS_DONE.fullmatch(m["until"]):
-        return dict(ask="wait", until="red" if re.search(rf"\b{RED}\b", m["until"]) else "checks", of="this", bare=True)
+        return dict(ask="wait", until=wait_kind("checks", m["until"]), of="this", bare=True)
     for kind, how in WHOSE:
         if m := how.search(text):
             break
@@ -197,19 +210,22 @@ def asked(text):
     if not of:
         return None
     rest = f"{text[:m.start()]}@{text[m.end():]}"
+    today = "today" in rest.split()
     if kind == "all" and (w := WHICH.fullmatch(rest)) and (w["which"] or re.search(r"how many|\b(?:have|got|are there)\b", rest)):
+        if re.fullmatch(IN, w["which"] or ""):
+            return dict(ask="merged_today", of=of) if today else dict(ask="which", of=of, which="merged")
         said = (w["which"] or "open").split()
         return dict(ask="which", of="all", which=next((KINDS[t] for t in said if t in KINDS), "clash" if "conflict" in said[-1] else "red" if re.fullmatch(RED, said[0]) else "ready" if said[0] == "ready" else "draft"))
     if w := WAIT.fullmatch(rest):
         until = next((ask for ask, how in UNTIL if how.fullmatch(w["until"])), None)
-        return until and dict(ask="wait", until=until, of=of)
+        return until and dict(ask="wait", until=wait_kind(until, w["until"]), of=of)
     if FROM.fullmatch(rest):
         return dict(ask="thread", of=of)
     if kind != "all" and OPENS.fullmatch(rest):
         return dict(ask="open", of=of)
     for ask, how in ASKS:
         if q := how.fullmatch(rest):
-            return dict(ask=kind_of(ask, q), of=of)
+            return dict(ask="merged_today" if ask == "merged" and today else kind_of(ask, q), of=of)
     return None
 
 
@@ -327,7 +343,7 @@ def leads_to(p):
 
 def stands(p, now):
     if p["state"] == "merged":
-        return f"was merged{' ' + since(p['merged'], now) if p['merged'] else ''}"
+        return f"was merged{' ' + since(p['merged'], now) if 0 < p['merged'] <= now else ''}"
     if p["state"] == "closed":
         return f"was closed{' ' + since(p['closed'], now) if p['closed'] else ''} and not merged"
     checks = {"failing": "a failed check" + (f", {p['failed'][0]}" if len(p["failed"]) == 1 else ""), "pending": "checks that are still running"}.get(p["checks"])
@@ -350,7 +366,11 @@ def stands(p, now):
 def news(p, until, now, it):
     """What he waited for has happened: that comes first, also where something else is more pressing by now. until: what that was, of came() below."""
     how = stands(p, now)
-    first = ["has green checks"] * ("checks" in until and p["checks"] == "passing" and "green" not in how) + ["is approved"] * ("review" in until and p["review"] == "approved" and "approved" not in how)
+    first = []
+    if ("checks" in until or "green" in until) and p["checks"] == "passing" and "green" not in how:
+        first.append("has green checks")
+    if ("review" in until or "approved" in until) and p["review"] == "approved" and "approved" not in how:
+        first.append("is approved")
     return f"{it} {both(first)}. It {how}." if first and p["state"] == "open" else f"{it} {how}."
 
 
@@ -373,7 +393,7 @@ def names(ps, full, called):
 def every(ps, now, called, whose="Your threads have"):
     """called: how one is named to him. What needs him comes first, and with a few of them each has its title."""
     opened = [p for p in ps if p["state"] == "open"]
-    new = [p for p in ps if p["state"] == "merged" and now - p["merged"] < RECENT]
+    new = [p for p in ps if p["state"] == "merged" and p["merged"] and 0 <= now - p["merged"] < RECENT]
     if not opened:
         return "None of your pull requests in T3 Code is open." + (f" {names(new, len(new) < 3, called)} {'was' if len(new) == 1 else 'were'} merged since yesterday." if new else "")
     few, bad = len(opened) < 4, [p for p in opened if troubled(p)]
@@ -394,23 +414,52 @@ def every(ps, now, called, whose="Your threads have"):
     return " ".join(out) + old(opened, now)
 
 
+def merges(ps, now, called, today=False):
+    """Today starts at local midnight. A missing date proves neither inclusion nor exclusion."""
+    span = "today" if today else "in the last week"
+    some, unknown = [], []
+    for p in ps:
+        if p["state"] != "merged":
+            continue
+        at = p["merged"]
+        if not 0 < at <= now:
+            unknown.append(p)
+        elif (date.fromtimestamp(at) == date.fromtimestamp(now) if today else now - at < 7 * RECENT):
+            some.append(p)
+    out = []
+    if some:
+        out.append(f"{len(some)} {'was' if len(some) == 1 else 'were'} merged {span}: {names(some, True, called)}.")
+    if unknown:
+        out.append(f"T3 Code shows {names(unknown, True, called)} as merged, but I cannot tell whether that was {span}.")
+    if not out:
+        out.append(f"None of your pull requests in T3 Code was merged {span}.")
+    return " ".join(out) + old(ps, now)
+
+
 def those(ps, which, now, called):
     """"Which of my pull requests are failing"."""
-    is_it = {"open": lambda p: p["state"] == "open", "merged": lambda p: p["state"] == "merged" and now - p["merged"] < 7 * RECENT, "red": lambda p: p["checks"] == "failing", "green": lambda p: p["checks"] == "passing",
+    if which == "merged":
+        return merges(ps, now, called)
+    is_it = {"open": lambda p: p["state"] == "open", "red": lambda p: p["checks"] == "failing", "green": lambda p: p["checks"] == "passing",
              "clash": lambda p: p["clash"], "ready": ready, "approved": lambda p: p["review"] == "approved", "draft": lambda p: p["draft"], "running": lambda p: p["checks"] == "pending"}[which]
-    some = [p for p in ps if (which == "merged" or p["state"] == "open") and is_it(p)]
+    opened = [p for p in ps if p["state"] == "open"]
+    some = [p for p in opened if is_it(p)]
     one = len(some) == 1
-    what = {"open": "open", "merged": "merged in the last week", "red": "failing", "green": "green", "clash": "in conflict", "ready": "ready to be merged", "approved": "approved", "draft": "a draft" if one else "drafts", "running": "waiting for checks"}[which]
+    what = {"open": "open", "red": "failing", "green": "green", "clash": "in conflict", "ready": "ready to be merged", "approved": "approved", "draft": "a draft" if one else "drafts", "running": "waiting for checks"}[which]
     if not some:
-        return f"None of your pull requests in T3 Code {'was' if which == 'merged' else 'is'} {'a draft' if which == 'draft' else what}." + ("" if which in ("merged", "open") else old([p for p in ps if p["state"] == "open"], now))
-    return f"{len(some)} {'was' if one and which == 'merged' else 'were' if which == 'merged' else 'is' if one else 'are'} {what}: {names(some, True, called)}." + ("" if which == "merged" else old(some, now))
+        return f"None of your pull requests in T3 Code is {'a draft' if which == 'draft' else what}." + old(opened, now)
+    return f"{len(some)} {'is' if one else 'are'} {what}: {names(some, True, called)}." + old(opened, now)
 
 
 def single(p, ask, now, called):
     """The yes or no that he asked for, and how it stands."""
     opened, how = p["state"] == "open", stands(p, now)
     it, say = f"Pull request {called(p)}", lambda text: dated(text, p, now)
-    if ask == "merged":
+    if ask == "merged_today" and p["state"] == "merged":
+        if not 0 < p["merged"] <= now:
+            return merges([p], now, called, today=True)
+        return f"Yes. {it} was merged today." if date.fromtimestamp(p["merged"]) == date.fromtimestamp(now) else f"No. {it} was merged before today."
+    if ask in ("merged", "merged_today"):
         return say(f"{'Yes' if p['state'] == 'merged' else 'Not yet' if opened else 'No'}. {it} {how}.")
     if not opened or ask not in ("checks", "red", "over", "clash", "review", "approved", "ready"):
         return say(f"{it} {how}.")
@@ -429,13 +478,14 @@ def single(p, ask, now, called):
 
 # ---- waiting for something ---------------------------------------------------
 def came(p, until):
-    """Has it happened? Also when it went another way, for then waiting is over too."""
+    """Only closing or merging ends every wait. A failed check may pass on a retry."""
     if p["state"] != "open":
-        return True
-    return {"merged": False, "red": p["checks"] == "failing", "checks": p["checks"] in ("passing", "failing"), "review": p["review"] in ("approved", "changes-requested")}[until]
+        return p["state"] in ("merged", "closed")
+    return {"merged": False, "red": p["checks"] == "failing", "green": p["checks"] == "passing", "checks": p["checks"] in ("passing", "failing"),
+            "approved": p["review"] == "approved", "review": p["review"] in ("approved", "changes-requested")}[until]
 
 
 STEP = """{"do":"agent","act":"pulls","of":133,"ask":"how"}  tells him how it stands: checks, reviews, conflicts, merged. of: its number, also "133 in lamp-shop" when two repositories have it, or several [133, 134], "all", "it" for the one just spoken of, "this" for that of the open thread, or the name of a thread.
-"ask":"wait","until":"merged" tells him when that happens. until: merged, checks, red, review. "ask":"open" opens it in his browser.
+"ask":"merged_today" checks for a merge today. "ask":"wait","until":"merged" tells him when that happens. until: merged, checks (finished), green (passed), red (failed), review (either decision), approved (approval only). "ask":"open" opens it in his browser.
 What people wrote there it does not know. For comments, or work on it, ask the thread: "to":["the thread for PR 133 in T3 Code"]."""
-WAITS_FOR = {"merged": "is merged", "red": "has a failed check", "checks": "has its checks done", "review": "is reviewed"}
+WAITS_FOR = {"merged": "is merged", "red": "has a failed check", "green": "has green checks", "checks": "has its checks done", "review": "is reviewed", "approved": "is approved"}
