@@ -182,12 +182,16 @@ class Several:
         return bool(bits) and len(bits) in ends
 
 
+class Clause(str):
+    """The translated command with the spelling of this one clause, before punctuation was stripped."""
+
+
 class Words:
     """One language, made ready for comparing."""
 
     def __init__(self, of):
         import reflex                           # not above: it needs words.py, and that needs this file
-        d = ALL[of]
+        self.of, d = of, ALL[of]
         self.says, self.cards, self.about, self.gaps = ([(re.compile(re.escape(k).replace(r"\{\}", "(.+?)"), re.S), v) for k, v in sorted(d.get(kind, {}).items(), key=lambda x: -len(x[0].replace("{}", "")))] for kind in ("says", "cards", "about", "gaps"))
         polite, yes = row(d["please"]), either(d["yes"])
         self.polite = {plain(x) for x in d["please"]}
@@ -471,6 +475,12 @@ class Words:
             for p, d in zip(out, done):
                 if reflex.LITERAL.search(p) and (d or reflex.LITERAL.match(p)) and not self.command(tidy(reflex.LITERAL.sub(reflex.HELD, p))):
                     return [(text, False)]
+        if self.of == "zh":
+            # 点击«十四号» and 点击十四号 translate alike. The numbers on the screen need the distinction.
+            for i, d in enumerate(done):
+                if d and d.startswith(("click ", "right click ")):
+                    done[i] = Clause(d)
+                    done[i].original = out[i]
         return [(d or p.strip(" ,;"), bool(d)) for d, p in zip(done, out)]
 
 
@@ -558,6 +568,8 @@ def en(text):
     if code == "en":
         return text
     got = turned(code, text)
+    if len(got) == 1 and isinstance(got[0][0], Clause):
+        return got[0][0]                        # keep the spelling of a single translated clause
     return " and ".join(p for p, _ in got) if got and all(ok for _, ok in got) else text
 
 
