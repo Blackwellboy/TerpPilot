@@ -274,6 +274,62 @@ def test_whose_window(full):
     assert own("libreoffice-writer") == "libreoffice-writer" and own("libreoffice") is None and own("nobody") is None and own("", "firefox") == "firefox"
 
 
+def test_unique_window_owner(full, pc):
+    calculator = full.get("org.gnome.Calculator")
+    assert full.unique_owner("GNOME-Calculator.desktop") is calculator
+    assert full.unique_owner("org.gnome.Calculator") is calculator
+    assert full.unique_owner("libreoffice") is None
+    full.learn("new-window", calculator)
+    assert full.owner(0, "new-window") is calculator and full.unique_owner("new-window") is None
+    pc("helper", "Name=Helper", "Exec=env SPECIAL=yes gnome-calculator --other", "NoDisplay=true")
+    pc("script", "Name=Script", "Exec=python3", exec="python3")
+    full.refresh(force=True)
+    assert full.owner(0, "gnome-calculator").id == calculator.id
+    assert full.unique_owner("gnome-calculator") is None
+    assert full.unique_owner("python3") is None
+
+
+def test_main_window_and_shortcuts(full, pc, monkeypatch):
+    monkeypatch.setattr(A, "desktops", lambda: ["kde"])
+    pc("kcm_activities", "Name=Activities", "Exec=systemsettings kcm_activities", "NoDisplay=true")
+    assert full.unique_owner("systemsettings.desktop").id == "systemsettings"
+    pc("kcm_other", "Name=Other", "Exec=systemsettings kcm_other", "NoDisplay=true", "StartupWMClass=SystemSettings")
+    full.refresh(force=True)
+    assert full.unique_owner("systemsettings") is None
+
+
+@pytest.mark.parametrize("program,shortcut,args", [
+    ("konsole", "work-terminal", "--profile Work"),
+    ("konsole", "kcm_activities", "kcm_activities"),
+    ("systemsettings", "work-settings", "kcm_activities"),
+    ("systemsettings", "kcm_activities", "kcm_other"),
+    ("systemsettings", "kcm_activities", "kcm_activities --profile Work"),
+    ("systemsettings", "kcm_activities", "--profile Work"),
+])
+def test_hidden_launch_modes_are_not_settings_modules(pc, program, shortcut, args):
+    pc(program, "Name=Main")
+    pc(shortcut, "Name=Work", f"Exec={program} {args}", "NoDisplay=true")
+    apps = Apps()
+    assert apps.owner(0, program).id == program
+    assert apps.unique_owner(program) is None
+
+
+def test_steam_main_window_only(full, pc):
+    pc("steam", "Name=Steam", "Exec=steam %U", "StartupWMClass=Steam")
+    pc("racer", "Name=Racer", "Exec=steam -applaunch 42", "StartupWMClass=Racer")
+    assert full.unique_owner("Steam").id == "steam"
+    assert full.unique_owner("Racer") is None and full.unique_owner("42") is None
+    pc("other", "Name=Other", "Exec=steam steam://rungameid/43", "StartupWMClass=Steam")
+    full.refresh(force=True)
+    assert full.unique_owner("steam") is None
+
+
+@pytest.mark.parametrize("command", ["steam -applaunch 42", "steam steam://rungameid/42", "steam --other"])
+def test_steam_name_does_not_authorize_a_game(full, pc, command):
+    pc("steam", "Name=Steam", f"Exec={command}", "StartupWMClass=Steam")
+    assert full.get("steam") and full.unique_owner("Steam") is None
+
+
 def test_a_window_that_calls_itself_something_else(full):
     assert full.owner(0, "chrome-for-testing") is None
     full.learn("Chrome-For-Testing", full.get("google-chrome"))

@@ -23,6 +23,7 @@ from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
 from .. import core
+from ..words import starter
 from . import models
 
 RATE, WINDOW = 16000, 512               # the model that tells voices looks at 32 ms at a time
@@ -72,6 +73,8 @@ def patience(text: str) -> float:
         return .6
     if SHORT.fullmatch(said):
         return .3
+    if starter(text):
+        return 2.0
     if re.search(r"(?:…|\.\.\.|[-–])\s*$", text) and not said.endswith("dot"):
         return 1.6
     if HANGS.search(said) and not ENDS.search(said) and not text.rstrip().endswith("?"):

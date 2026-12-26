@@ -30,6 +30,16 @@ def test_more_to_come(text):
     assert ears.patience(text) >= 1.1
 
 
+@pytest.mark.parametrize("text", ["I want you.", "Can you?", "How about?", "Could you please…"])
+def test_pause_before_a_request(text):
+    assert 1.5 < ears.patience(text) <= 2
+
+
+@pytest.mark.parametrize("text", ["I want you to open Notes.", "Can you open Notes?", "How about tomorrow?", "Type I want you.", "Cancel!"])
+def test_complete_requests_stay_quick(text):
+    assert ears.patience(text) <= .7
+
+
 @pytest.mark.parametrize("text", ["Thank you.", "Thanks for watching!", "[Music]", "(static)", "you", "Mm-hmm.", "Uh, um.", "...", "♪ la la ♪", "Subtitles by the Amara.org community"])
 def test_nothing_was_said(text):
     assert ears.tidy(text) == ""
@@ -221,6 +231,20 @@ def test_waits_when_it_trails_off(hearing):
     e, got = hearing(lambda s: "Send it to the" if s < 2 else "Send it to the printer.")
     feed(e, sound(1, .0005) + sound(1, .1) + sound(.9, .0005) + sound(.8, .1) + sound(1.5, .0005))
     assert until(lambda: [x for x in got if x[1]]) == [("Send it to the printer.", True)]
+
+
+@pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?")])
+def test_continues_after_a_pause_before_the_verb(hearing, lead, complete):
+    e, got = hearing(lambda s: lead if s < 2 else complete)
+    feed(e, sound(1, .0005) + sound(1, .1) + sound(1.1, .0005) + sound(.8, .1) + sound(1.5, .0005))
+    assert (lead, False) in got
+    assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
+
+
+def test_a_lead_in_is_eventually_final(hearing):
+    e, got = hearing(lambda s: "Can you?")
+    feed(e, sound(.5, .0005) + sound(.8, .1) + sound(2.5, .0005))
+    assert until(lambda: [x for x in got if x[1]]) == [("Can you?", True)]
 
 
 def test_only_noise_in_it(hearing):

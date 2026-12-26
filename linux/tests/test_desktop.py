@@ -322,6 +322,97 @@ def test_open(desk):
     assert desk.window_of("beta").app == "Beta" and desk.comp.list[0].app == "Alpha"
 
 
+@pytest.mark.parametrize("mode", ["launch", "running", "executable", "shared executable", "unrelated", "ambiguous", "class collision",
+                                  "settings", "terminal profile", "steam", "steam game", "changed class", "browser", "folder"])
+def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
+    from fake import FakeBrain, FakeServices
+    from terp import apps
+    from terp.pilot import Pilot
+
+    comp = Comp()
+    store = Store(comp)
+    desk = D.LinuxDesktop(comp, apps=store, spi=False)
+    monkeypatch.setattr(apps, "desktops", lambda: ["kde"])
+    monkeypatch.setattr(store, "_defaults_stamp", lambda: ())
+    calculator = App("org.kde.kcalc", "KCalc", exec=["kcalc"], names=("kcalc",))
+    store.list.append(calculator)
+    request = "the calculator"
+    if mode in ("executable", "shared executable"):
+        # This Store has no files to scan. Supply the program index as on GNOME,
+        # where neither the desktop ID nor its suffix names this window.
+        gnome = App("org.gnome.Calculator", "Calculator", exec=["gnome-calculator"], names=("calculator",))
+        store.list.append(gnome)
+        store._programs[gnome.program] = [gnome]
+        if mode == "shared executable":
+            other = App("org.example.Other", "Other", exec=["gnome-calculator", "--other"], hidden=True)
+            store.list.append(other)
+            store._programs[gnome.program].append(other)
+        store.then = lambda a, u: comp.add("gnome-calculator", bundle="gnome-calculator")
+    elif mode == "settings":
+        request = "settings"
+        main = App("systemsettings", "System Settings", exec=["systemsettings"], names=("system settings",))
+        shortcut = App("kcm_activities", "Activities", exec=["systemsettings", "kcm_activities"], hidden=True)
+        store.list.extend([main, shortcut])
+        store._programs["systemsettings"] = [main, shortcut]
+        store.then = lambda a, u: comp.add(a.name, bundle="systemsettings")
+    elif mode == "terminal profile":
+        request = "Konsole"
+        main = App("konsole", "Konsole", exec=["konsole"], names=("konsole",))
+        work = App("work-terminal", "Work Terminal", exec=["konsole", "--profile", "Work"], hidden=True)
+        store.list.extend([main, work])
+        store._programs["konsole"] = [main, work]
+        comp.add("Konsole", title="Work Terminal", bundle="konsole")
+    elif mode in ("steam", "steam game"):
+        request = "Steam" if mode == "steam" else "Racer"
+        store.list.append(App("steam", "Steam", exec=["/usr/bin/steam", "%U"], names=("steam",), wmclass="Steam"))
+        store.list.append(App("racer", "Racer", exec=["steam", "steam://rungameid/42"], names=("racer",), wmclass="Racer"))
+    elif mode == "running":
+        comp.add("KCalc", bundle="org.kde.kcalc")
+    elif mode == "unrelated":
+        # A newly learned window name is not proof of a launch.
+        store.learn("different", calculator)
+        comp.add("Other", bundle="different")
+    elif mode == "ambiguous":
+        comp.add("KCalc", bundle="kcalc")
+        comp.add("KCalc", bundle="org.kde.kcalc")
+    elif mode == "class collision":
+        store.list.append(App("other", "Another Tool", wmclass="KCalc"))
+    elif mode == "browser":
+        request = "Fox"
+    elif mode == "folder":
+        request = "Downloads"
+        files = App("files", "Downloads", names=("downloads",))
+        store.list.append(files)
+        monkeypatch.setattr(store, "folder", lambda name: Path("Downloads"))
+        monkeypatch.setattr(store, "show", lambda path, token: store.start(files))
+
+    class CloseOnly(FakeServices):
+        def serve(self, step, screen):
+            assert step == dict(do="pc", act="close")
+            screen.window("close")
+            return super().serve(step, screen)
+
+    brain = FakeBrain()
+    p = Pilot(desk, CloseOnly(), lambda: brain, lambda web: brain)
+    p._rest = lambda _: p._check()
+    assert p.run("Open " + request, quick=mode == "running").status == "done"
+    assert len(comp.list) >= 1
+    if mode == "terminal profile":
+        assert not store.started and len(comp.list) == 1
+        p.approve = lambda question: pytest.fail("ask which app before offering to close the terminal")
+    if mode == "changed class":
+        # The desktop can reuse its cached Screen while the compositor
+        # reports the same display name and a different application id.
+        comp.list[0].bundle = "another-tool"
+    monkeypatch.setattr(store, "find", lambda *a, **kw: pytest.fail("resolved again after open"))
+    result = p.run("Shut it down")
+    assert not brain.asked and not p.wrong
+    if mode in ("launch", "running", "executable", "settings", "steam"):
+        assert result.status == "done" and not comp.list and p.services.did == [dict(do="pc", act="close")]
+    else:
+        assert result.status == "ask" and comp.list and not p.services.did
+
+
 def test_open_waits_for_a_slow_one(desk):
     desk.apps.then = lambda a, u: threading.Timer(.2, lambda: desk.comp.add(a.name, front=False)).start()
     desk.comp.add("Beta")
