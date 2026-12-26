@@ -224,6 +224,29 @@ private final class SkillMCPProbe: MCPHost, Sendable {
         #expect(b.asked.map { $0.contains("PRIVATE_CALENDAR_BODY") } == expected)
     }
 
+    @Test func quotedGuideNamesStayBoundToTheDirectRead() async throws {
+        let dir = try makeSkillDir(["calendar": "PRIVATE_CALENDAR_BODY", "Calendar Skill": "PRIVATE_LOCAL_BODY"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for (goal, name, content) in [
+            ("Read my local guide ‘Calendar Skill’.", "Calendar Skill", "PRIVATE_LOCAL_BODY"),
+            (#"Read the "calendar" skill"#, "calendar", "PRIVATE_CALENDAR_BODY"),
+            ("Search YouTube for skills and read the ‘calendar’ skill", "calendar", "PRIVATE_CALENDAR_BODY")
+        ] {
+            let approvals = SkillApprovals()
+            let desk = Desk(Fake(form))
+            let step = #"{"do":"skill","name":"\#(name)"}"#
+            let (p, b) = pilot(desk, [step, #"{"do":"answer","say":"Ready."}"#])
+            p.configureSkills(SkillIndex(directory: dir), destination: destination)
+            p.approve = { approvals.add($0); return true }
+            let result = await p.run(goal, direct: true)
+            let question = try #require(Gate.skillQuestion(names: [name], destination: destination, contents: true))
+            #expect(result?.status == .answer)
+            #expect(approvals.all == [question])
+            #expect(b.asked.map { $0.contains(content) } == [false, true])
+            #expect(desk.did.count == (goal.hasPrefix("Search") ? 1 : 0))
+        }
+    }
+
     @Test func queriesTitlesAndOtherGuidesCannotAuthorizeASkillStep() async throws {
         let dir = try guides()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -234,6 +257,9 @@ private final class SkillMCPProbe: MCPHost, Sendable {
             ("Search YouTube for “skills and read the calendar skill” and summarize it", read),
             ("Search skills on YouTube and read the article “The calendar skill”", read),
             ("Read the article “How to use the calendar skill”", read),
+            ("Read my local guide ‘SkyLens’.", read),
+            ("Read my local guide ‘calendar’.", search),
+            ("Read the article ‘Calendar Skill’.", read),
             (mixed, search),
             (mixed, #"{"do":"skill","name":"SkyLens"}"#)
         ] {
