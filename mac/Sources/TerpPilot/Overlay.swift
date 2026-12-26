@@ -7,6 +7,15 @@ import TerpCore
 @MainActor @Observable final class Overlay {
     struct Touch: Identifiable, Equatable { let id = UUID(); var rect: CGRect, amber: Bool }
     struct Ring: Identifiable, Equatable { let id = UUID(); var rect: CGRect, name: String }
+    struct Readout: Identifiable {
+        let id = UUID()
+        let count: FolderCount
+        let origin: CGPoint
+        let center: CGPoint
+        let width: CGFloat
+    }
+    private(set) var readout: Readout?
+    @ObservationIgnored private var dismissReadout: Task<Void, Never>?
     private(set) var touch: Touch?
     private(set) var rings: [Ring] = []
     struct Badge: Identifiable, Equatable { let id: Int; var rect: CGRect }
@@ -36,6 +45,34 @@ import TerpCore
             }
         }
         panels.forEach { $0.orderFrontRegardless() }
+    }
+
+    /// Use the existing click-through panel on one display. Its content is
+    /// never a screenshot, a chat transcript, or text from the planner.
+    @discardableResult func showCount(_ count: FolderCount, barAtTop: Bool) -> Bool {
+        guard let display = NSScreen.main ?? NSScreen.screens.first, let first = NSScreen.screens.first else { return false }
+        let visible = display.visibleFrame, frame = display.frame
+        guard visible.width >= 220, visible.height >= 130 else { return false }
+        let inset = min(visible.height / 2, barAtTop ? 172 : 76)
+        let item = Readout(count: count, origin: CGPoint(x: frame.minX, y: first.frame.height - frame.maxY),
+                           center: CGPoint(x: visible.midX - frame.minX, y: frame.maxY - visible.maxY + inset),
+                           width: min(470, visible.width - 32))
+        ready()
+        dismissReadout?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) { readout = item }
+        dismissReadout = Task { [weak self, id = item.id] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            guard let self, self.readout?.id == id else { return }
+            withAnimation(.easeOut(duration: 0.32)) { self.readout = nil }
+            self.dismissReadout = nil
+            self.tidy()
+        }
+        return true
+    }
+    func hideCount() {
+        guard readout != nil else { return }
+        dismissReadout?.cancel(); dismissReadout = nil; readout = nil
+        tidy()
     }
 
     /// With "Reduce motion" on, things only fade.
@@ -73,7 +110,7 @@ import TerpCore
     }
     @ObservationIgnored private var gridding: Task<Void, Never>?
     @ObservationIgnored private var counting: Task<Void, Never>?
-    func clear() { withAnimation(.easeOut(duration: 0.25)) { rings = []; touch = nil; at = nil; badges = []; cells = [] }; tidy() }
+    func clear() { hideCount(); withAnimation(.easeOut(duration: 0.25)) { rings = []; touch = nil; at = nil; badges = []; cells = [] }; tidy() }
     /// Only the circles.
     func unmark() { withAnimation(.easeOut(duration: 0.2)) { rings = [] }; tidy() }
     func rest(_ after: Double = 0.9) {
@@ -86,7 +123,7 @@ import TerpCore
             tidy()
         }
     }
-    private func tidy() { Task { try? await Task.sleep(for: .seconds(0.6)); if at == nil, touch == nil, rings.isEmpty, badges.isEmpty, cells.isEmpty { panels.forEach { $0.close() }; panels = []; screens = "" } } }     // as large as the screens, so not kept
+    private func tidy() { Task { try? await Task.sleep(for: .seconds(0.6)); if at == nil, touch == nil, rings.isEmpty, badges.isEmpty, cells.isEmpty, readout == nil { panels.forEach { $0.close() }; panels = []; screens = "" } } }     // as large as the screens, so not kept
 }
 
 struct Glass: View {
@@ -110,6 +147,21 @@ struct Glass: View {
                 let x: CGFloat = max(14, b.rect.minX - origin.x), top: CGFloat = b.rect.height > 44 ? b.rect.minY + 10 : b.rect.midY
                 Number(id: b.id).position(x: x, y: max(12, top - origin.y))          // on its left edge, so that the name stays readable
                     .transition(still ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+            }
+            if let item = overlay.readout, item.origin == origin {
+                VStack(spacing: 5) {
+                    Text("\(item.count.place.capitalized) · Visible items")
+                        .font(.system(size: 15, weight: .medium)).foregroundStyle(Look.lime)
+                    Text(item.count.totals)
+                        .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(Look.ink)
+                }
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: item.width)
+                .background(Look.solid, in: .rect(cornerRadius: 20))
+                .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Look.lime.opacity(0.45), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
+                .position(item.center).transition(.opacity).id(item.id)
             }
             if let at = overlay.at {
                 Arrow().fill(Look.lime).stroke(Look.solid, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
