@@ -57,6 +57,116 @@ private final class TabServices: Services {
 }
 
 @Suite struct BrowserDestination {
+    @Test(arguments: ["edge", "safari", "chrome", "history", "missing", "other bundle", "unchanged", "unselected", "stop"])
+    func watchedNewTabMustBeTheBrowsersOwnCommand(_ mode: String) async throws {
+        let s = browser([]), service = TabServices(), (p, brain) = pilot(Desk(s), [], service)
+        if mode != "safari" { s.app = "Microsoft Edge"; s.bundle = "com.microsoft.edgemac" }
+        if mode == "other bundle" { s.bundle = "test.lookalike" }
+        if mode == "chrome" { s.app = "Google Chrome"; s.bundle = "com.google.Chrome" }
+        s.menus = [["File", "New Tab"]]
+        if mode != "missing" { s.commands["cmd+t"] = mode == "history" ? "History/New Tab" : "File/New Tab" }
+        s.rows = [Row(id: 1, kind: .tab, label: "Original", selected: true)]
+        let w = try Watch(s, .shows("Uploaded"), goal: "open a new tab")
+        var clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        s.onRead = { page in
+            guard page.rows.count == 1, !service.did.isEmpty || !page.chromePaths.isEmpty else { return }
+            if mode == "unchanged" { return }
+            page.rows[0].selected = mode == "unselected"
+            page.rows.append(Row(id: 2, kind: .tab, label: "New Tab", selected: mode != "unselected"))
+        }
+        if mode == "stop" { s.onNativeTabs = { page in p.halt(); return page.tabs } }
+        let result = await p.follow(w)
+        let sent = ["edge", "safari", "unchanged", "unselected"].contains(mode)
+        #expect(service.did == (sent ? ["new tab"] : []))
+        #expect(s.did == (mode == "chrome" ? ["Chrome New Tab"] : []) && brain.asked.isEmpty)
+        if ["edge", "safari", "chrome"].contains(mode) { #expect(result?.status == .done) }
+        else {
+            #expect(result?.steps.isEmpty == true)
+            if sent { #expect(result?.status == .unproven) }
+            else if mode == "stop" { #expect(result?.status == .stopped) }
+            else { #expect(result?.status == .fail) }
+        }
+    }
+
+    @Test(arguments: ["cached", "same URL", "same site", "before click", "while waiting", "during reservation"])
+    func theWatchedTabComesFromTheFreshArmingRead(_ mode: String) async throws {
+        let s = browser([]), service = TabServices(), (p, brain) = pilot(Desk(s), [], service)
+        s.rows = [Row(id: 1, kind: .tab, label: "A", selected: true),
+                  Row(id: 2, kind: .tab, label: "B", selected: false)]
+        var live = 1
+        s.onRead = { page in
+            page.rows[0].selected = live == 0
+            page.rows[1].selected = live == 1
+        }
+        let goal = mode == "before click" ? "click Done and switch to the next tab" : "switch to the next tab"
+        let w = try Watch(s, .shows("Uploaded"), goal: goal)
+        if mode == "during reservation" {
+            live = 0
+            #expect(throws: Trouble.self) { try w.beforeArming() }
+            return
+        }
+        try w.beforeArming()
+        if mode == "while waiting" {
+            live = 0
+            s.rows.append(Row(id: 3, kind: .text, label: "Uploaded", web: true))
+            #expect(w.look() == .nothing && w.look() == .nothing)
+            return
+        }
+        if mode == "same URL" { live = 0 }
+        if mode == "before click" {
+            live = 0
+            s.rows.append(Row(id: 3, kind: .button, label: "Done", web: true))
+        }
+        if mode == "same site" { s.url = "https://shop.example/another" }
+        s.rows[0].selected = true; s.rows[1].selected = false // Old cache, independent of the live tab.
+        service.onAction = { _ in live = 0 }
+        let result = await p.follow(w)
+        #expect(service.did == (mode == "cached" ? ["next tab"] : []) && brain.asked.isEmpty && s.did.isEmpty)
+        #expect(result?.status == (mode == "cached" ? .done : .fail))
+    }
+
+    @Test(arguments: ["open", "click", "type", "extra", "unconfirmed", "stop", "ambiguous"])
+    func onlyAnIndependentOpenCanFollowAWatchedTabChange(_ mode: String) async throws {
+        let s = browser([]), desk = Desk(s), service = TabServices(), (p, brain) = pilot(desk, [], service)
+        s.rows = [Row(id: 1, kind: .tab, label: "A", selected: true),
+                  Row(id: 2, kind: .tab, label: "B", selected: false)]
+        let notes = Fake([])
+        notes.key = 3; desk.apps.insert("notes")
+        if mode != "ambiguous" { desk.exactApps["notes"] = ("test.notes", 1) }
+        desk.onOpen = { [weak desk] _ in desk?.front = notes; return notes }
+        var clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        service.onAction = { _ in
+            guard mode != "unconfirmed" else { return }
+            s.rows[0].selected = false; s.rows[1].selected = true
+            s.rows.append(Row(id: 4, kind: .button, label: "Done", web: true))
+            if !["click", "type"].contains(mode) { s.url = "https://destination.example/" }
+            if mode == "stop" { p.halt() }
+        }
+        let next = switch mode {
+        case "click": "click Done"
+        case "type": "type hello"
+        case "extra": "open Notes and click Done"
+        default: "open Notes"
+        }
+        let queued = Locked<Watch?>(wrappedValue: nil)
+        p.emit = { if case .watch(let w) = $0 { queued.wrappedValue = w } }
+        let armed = await p.run("When it says Uploaded, switch to the next tab and " + next)
+        #expect(armed?.status == .done && service.did.isEmpty && desk.did.isEmpty)
+        let w = try #require(queued.wrappedValue)
+        s.rows.append(Row(id: 3, kind: .text, label: "Uploaded", web: true))
+        #expect(w.look() == .nothing)
+        guard case .happened = w.look() else { Issue.record("The upload did not trigger the watch"); return }
+        let result = await p.follow(w)
+        #expect(service.did == ["next tab"] && brain.asked.isEmpty && s.did.isEmpty && notes.did.isEmpty)
+        #expect(desk.did == (mode == "open" ? ["open notes"] : []))
+        if mode == "open" { #expect(result?.status == .done && result?.steps.count == 2) }
+        else if mode == "unconfirmed" { #expect(result?.status == .unproven) }
+        else if mode == "stop" { #expect(result?.status == .stopped) }
+        else { #expect(result?.status == .fail) }
+    }
+
     @Test func relativeTabsBelongToTheWatchedWindow() {
         for goal in ["next tab", "go one more tab to the left", "go to the last tab", "next tab in Safari",
                      "switch to the next tab and open Notes", "open a new tab"] {

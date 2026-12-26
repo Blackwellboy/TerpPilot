@@ -370,7 +370,8 @@ public final class Pilot: @unchecked Sendable {
         openedHere = nil
         startedIn = lock.withLock { conversation }
         if let w = Self.followTarget {
-            do { try w.requireTarget(screen) }
+            // Check before any earlier clause too, e.g. “click Done and switch tabs”.
+            do { try w.requireTarget(screen); try w.watch.requireTabSource(); try check() }
             catch is Halt { return finish(.stopped, "", aloud: false) }
             catch { return finish(.fail, plainly(error)) }
         }
@@ -578,12 +579,14 @@ public final class Pilot: @unchecked Sendable {
             if tried == nil, parts.count == 1, part != goal, !halted { tried = await reflex(goal, quick: quick, directCount: directCount) }          // "Fertig" may also be what the button says
             guard let done = tried else { break }
             if done.status != .done { return done }
-            // A successful Close can legitimately leave some unrelated window in front.
-            // Only one final, independent Open can proceed without the watched window.
-            if Self.followTarget != nil, i + 1 < parts.count, ran.count == count + 1,
-               ran.last?.act == "pc", ran.last?.string("act") == "close" {
-                guard i + 2 == parts.count else { return finish(.fail, "I stopped after the close request.") }
-                return await openAfterClose(parts[i + 1])
+            // A verified tab change or Close ends the watched context. Only
+            // one final independent Open can proceed beyond that boundary.
+            if let follow = Self.followTarget, i + 1 < parts.count {
+                let close = ran.count == count + 1 && ran.last?.act == "pc" && ran.last?.string("act") == "close"
+                if close || follow.changedTab {
+                    guard i + 2 == parts.count else { return finish(.fail, "I stopped before acting in another window or tab.") }
+                    return await openAfterTransition(parts[i + 1], afterClose: close)
+                }
             }
             already.append(part)
             if already.count == parts.count { return done }
@@ -668,8 +671,10 @@ public final class Pilot: @unchecked Sendable {
     private final class Follow: @unchecked Sendable {
         let watch: Watch
         @Locked var opened: OpenedApp? = nil
+        @Locked var changedTab = false
         init(_ watch: Watch) { self.watch = watch }
         func requireTarget(_ s: Screen?) throws {
+            guard !changedTab else { throw Trouble("I stopped before acting in another tab") }
             guard let opened else { return try watch.requireTarget(s) }
             guard !watch.cancelled else { throw Halt() }
             guard let s, s.key == opened.key, s.bundle == opened.bundle, s.app == opened.name, !s.isBrowser, !s.isClosed else {
@@ -733,15 +738,15 @@ public final class Pilot: @unchecked Sendable {
         return OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
     }
 
-    private func openAfterClose(_ part: String) async -> Outcome {
+    private func openAfterTransition(_ part: String, afterClose: Bool) async -> Outcome {
         do {
             try check()
             guard let source = screen, let desk = desktop as? WatchDesktop, !part.contains("/"), !part.contains(":"),
                   case .app(let name)? = Reflexes.find(part, screen: nil, desktop: desk, rows: { [] }),
-                  Words.joined(part) == "open " + name else { return finish(.fail, "I stopped after the close request.") }
+                  Words.joined(part) == "open " + name else { return finish(.fail, "I stopped before acting in another window or tab.") }
             // macOS may accept Close before displaying a Save sheet. Never inspect the new foreground.
             let end = Date().addingTimeInterval(0.6)
-            while !desk.confirmedClosed(source) {
+            while afterClose && !desk.confirmedClosed(source) {
                 try check()
                 guard Date() < end else { throw Trouble("I couldn't confirm that the window closed") }
                 try await Task.sleep(for: .milliseconds(40))
@@ -828,6 +833,7 @@ public final class Pilot: @unchecked Sendable {
                 try screen?.scroll(to); note("Scrolled \(to)")
             case .chromeTab:
                 try await newChromeTab()
+                Self.followTarget?.changedTab = true
                 note("Opened a new Chrome tab")
             case .app(let name):
                 openedHere = try openApp(name)
@@ -947,6 +953,7 @@ public final class Pilot: @unchecked Sendable {
         }
         try check()
         guard front(), !s.isClosed else { throw Trouble("the Chrome window changed") }
+        try Self.followTarget?.watch.requireTabSource()
         try checkFollowTarget()
         try check()
         try s.pressChromeNewTab(path)
@@ -1907,9 +1914,6 @@ public final class Pilot: @unchecked Sendable {
             if chess && window.isBrowser { return !page.isEmpty && page == window.currentPage }
             return window.host == home
         }
-        func stillPlaying() throws {
-            if chess && !sameGame(s) { throw Halt() }
-        }
         if chess && s.isBrowser && page.isEmpty { return finish(.unproven, "I couldn't identify the chess page. Please open the match first.") }
         // Bind the page before asking. Check both sides of every capture,
         // including a retry after an unchanged thumbnail.
@@ -1957,11 +1961,17 @@ public final class Pilot: @unchecked Sendable {
                 board = ChessMatch.Board(now, s.rows)
             }
             guard sameGame(s) else { return away(moves) }
+            if chess && board.hasAdjacentTable && s.partial {
+                return finish(.unproven, "I couldn't verify the whole chessboard.")
+            }
             // Don't consume a result from a sidebar. It may appear on the board later.
             let result = progress.observed(board.localResults(replacing: lastStatus), moved: changed && chess, at: began.duration(to: clock.now))
             changed = false
             if chess {
                 if let held = pending {
+                    if held.first.confirmAtAnchor && (s.partial || !board.confirmAtAnchor && board.recordedPly == 0) {
+                        return finish(.unproven, "I couldn't confirm the result on the chessboard.")
+                    }
                     guard let shared = board.sharedResult(held.line, ending: s.partial ? .unknown : held.ending,
                                                          replacing: lastStatus, pending: held.first, middle: held.middle) else {
                         return finish(.unproven, "I couldn't confirm the result on the chessboard.")
@@ -1980,12 +1990,13 @@ public final class Pilot: @unchecked Sendable {
                     }
                     pending = (shared.line, held.first, board, shared.ending, mate, score)
                 } else if let result, moves > 0 {
+                    if board.confirmAtAnchor && s.partial { return finish(.unproven, "I couldn't read the whole result.") }
                     let ending: ChessMatch.Ending = s.partial ? .unknown : board.candidateEnding(result, replacing: lastStatus)
                     let mate = recap && !s.partial && ChessMatch.winShown(goal, result, side: side, ending: ending) ? board.matingMove(result, replacing: lastStatus, after: earlierPly) : nil
                     let score: String? = wantsScore && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
                         earlierScores?.contains($0) == false ? $0 : nil
                     } : nil
-                    if mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
+                    if !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
                         return reportMatch(result, ending: ending, mate: nil, score: nil)
                     }
                     // Allow two fresh readings to clear a stale turn label. Also
@@ -2005,7 +2016,7 @@ public final class Pilot: @unchecked Sendable {
                 } else if !lastStatus.hasStatus && board.hasStatus {
                     lastStatus = board
                 }
-                lastStatus.rememberHistory(board)
+                if pending == nil { lastStatus.rememberHistory(board) }
                 if pending == nil && misplaced == 0 && board.needsSide {
                     if direct && moves == 0 && !s.partial && board.canAskSide && sameGame(s) {
                         let question = SideQuestion(goal: goal, key: s.key, bundle: s.bundle, page: page, board: board)
@@ -2015,8 +2026,8 @@ public final class Pilot: @unchecked Sendable {
                     }
                     return finish(.ask, "Are you playing White or Black? I need to know which side is yours before moving.")
                 }
-                if recap && pending == nil { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
-                if wantsScore && pending == nil {
+                if recap && pending == nil && misplaced == 0 { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
+                if wantsScore && pending == nil && misplaced == 0 {
                     if s.partial { earlierScores = nil }
                     else { earlierScores?.formUnion(board.localScores(replacing: lastStatus)) }
                 }
@@ -2050,6 +2061,11 @@ public final class Pilot: @unchecked Sendable {
             emit(.thinking); trouble = ""; turn += 1
             var ending: Step?, made = 0, waited = false
             var handoff: (Sight, ChessMatch.Board)?
+            let plannedFrame = chess && board.hasAdjacentTable ? now.frame : nil
+            func stillPlaying() throws {
+                if chess && !sameGame(s) { throw Halt() }
+                if let plannedFrame, !Self.lies(s, plannedFrame) { throw Halt() }
+            }
             let (stream, over) = try listen(brain, q, sees ? now.image : nil)
             defer { over() }
             for await piece in stream {
@@ -2065,14 +2081,27 @@ public final class Pilot: @unchecked Sendable {
                 if step.act != "note", !sameGame(s) { brain.stop(); return away(moves + made) }
                 // Two clicks may select a piece and its destination. Once the board
                 // advances, the remainder of that answer belongs to the old position.
-                if chess, made > 0 || waited, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
-                    for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                // A new game can replace the live board in the same tab
+                // while the model is thinking, even before the first click.
+                if chess, made > 0 || waited || board.hasBoundHistory, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
+                    if made > 0 || waited {
+                        for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                    }
                     guard let view = try await gameView(s) else { brain.stop(); return finish(.fail, "I can't see the game any more.") }
-                    try? s.read()
-                    try stillPlaying()
+                    // A partial AX tree can hide a second board or preserve
+                    // the old move buttons after a same-tab game change.
+                    let read = (try? s.read()) != nil
+                    guard sameGame(s) else { throw Halt() }
                     try check()
+                    if board.hasAdjacentTable && (!read || s.partial) {
+                        brain.stop()
+                        return finish(.unproven, "I couldn't verify the chessboard before moving.")
+                    }
                     let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
-                    if current.waiting || current.lostTurn || current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
+                    // A verified resize preserves the game, not the places
+                    // chosen by the old plan. Start again on this capture.
+                    if now.frame != view.frame || current.waiting || current.lostTurn ||
+                        current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
                         handoff = (view, current)
                         brain.stop()
                         break
@@ -2182,12 +2211,11 @@ public final class Pilot: @unchecked Sendable {
     private func sourceTabs(_ s: Screen, retryAll: Bool = false) throws -> [Row] {
         guard Self.followTarget != nil else { return try s.readTabs(retryAll: retryAll) }
         try checkFollowTarget()
-        let page = s.currentPage, selected = s.tabs.filter { $0.selected == true }.map(\.id)
+        let page = s.currentPage
         let original = try s.readTabs(retryAll: retryAll)
         try check()
         try checkFollowTarget()
-        guard !page.isEmpty, page == s.currentPage,
-              selected.isEmpty || selected == original.filter({ $0.selected == true }).map(\.id) else {
+        guard !page.isEmpty, page == s.currentPage else {
             throw Trouble("the watched tab changed")
         }
         // Prefer just the native controls for the final check on a long page.
@@ -2204,6 +2232,11 @@ public final class Pilot: @unchecked Sendable {
     // An accepted menu command or shortcut doesn't establish a tab change. Keep
     // the next destination locked until the expected tab is selected.
     private func changeTab(_ step: Step, to act: String, send: (Screen) throws -> Void) async throws {
+        try await verifyTabChange(step, to: act, send: send)
+        Self.followTarget?.changedTab = true
+    }
+
+    private func verifyTabChange(_ step: Step, to act: String, send: (Screen) throws -> Void) async throws {
         guard let s = screen, s.isBrowser, !s.isClosed, Reflexes.BrowserScope.tabAction(step, s) == act else {
             throw Trouble("I couldn't verify the requested tab action")
         }
@@ -2221,6 +2254,12 @@ public final class Pilot: @unchecked Sendable {
             try await newChromeTab()
             return
         }
+        if act == "new tab", Self.followTarget != nil, bundle != "com.apple.Safari" {
+            guard bundle == "com.microsoft.edgemac", let path = s.command(Chord([.cmd], "t")),
+                  Reflexes.BrowserScope.tabCommand(path, in: bundle) == act else {
+                throw Trouble("I couldn't verify the browser's New Tab shortcut")
+            }
+        }
         if step.act == "pc", let chord = Reflexes.BrowserScope.tabKeys[act], let path = s.command(chord),
            Reflexes.BrowserScope.tabCommand(path, in: bundle) != act {
             throw Trouble("That shortcut is assigned to a different command")
@@ -2237,6 +2276,7 @@ public final class Pilot: @unchecked Sendable {
               (ids.count > 1 || act == "new tab")) else {
             throw Trouble("I couldn't verify the selected tab")
         }
+        try Self.followTarget?.watch.requireTabSource()
         try checkFollowTarget()
         try check()
         do { try send(s) }
@@ -2765,6 +2805,10 @@ public final class Pilot: @unchecked Sendable {
                     }
                     else if Self.going.contains(step.act) || Self.endings.contains(step.act) { ending = step }
                     else { trouble = "unknown step \(step.act.cut(90).json)" }
+                    if Self.followTarget?.changedTab == true {
+                        brain.stop()
+                        return finish(.ask, "I changed tabs. What should I do here?")
+                    }
                     if ran.count > priorSteps && matchesBrowser {
                         completedBrowsers += 1
                         openedWindow = nil
