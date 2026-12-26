@@ -184,7 +184,8 @@ public final class Watch: Identifiable, @unchecked Sendable {
     private func selectionAfterRead() throws -> Int? {
         let strip: [Row]
         if screen.partial {
-            guard let native = try screen.readNativeTabs(), !native.isEmpty else { throw Trouble("I couldn't verify the watched tab") }
+            guard let native = try screen.readNativeTabs(), !native.isEmpty, agrees(screen.tabs, with: native)
+            else { throw Trouble("I couldn't verify the watched tab") }
             strip = native
         } else { strip = screen.tabs }
         return try selectedTab(strip)
@@ -228,27 +229,42 @@ public final class Watch: Identifiable, @unchecked Sendable {
         guard let source = tabSource, source.hidden else { return try s.readTabs(retryAll: retryAll) }
         try requireTarget(s)
         try s.read()
-        return try completeSafariRead(s, source)
+        guard let strip = try safariTabs(s, source) else { throw Trouble("the watched page changed") }
+        return strip
     }
 
-    private func completeSafariRead(_ s: Screen, _ source: TabSource) throws -> [Row] {
+    private func agrees(_ seen: [Row], with native: [Row]) -> Bool {
+        let ids = Set(seen.map(\.id))
+        return native.filter { ids.contains($0.id) }.elementsEqual(seen, by: { $0.id == $1.id && $0.selected == $1.selected })
+    }
+
+    /// nil means another document is in front. Wait for the original during a
+    /// poll, but never arm or act on the other page. Missing evidence is an error.
+    private func safariTabs(_ s: Screen, _ source: TabSource) throws -> [Row]? {
         try requireTarget(s)
+        if let document = identity(nil, on: s), document != source.identity { return nil }
         if s.partial {
-            let seen = s.tabs, ids = Set(seen.map(\.id))
-            if let document = identity(nil, on: s), document != source.identity { throw Trouble("the watched page changed") }
-            // An empty native strip is distinct from a failed scan. It cannot
-            // establish the active document, nor override an observed tab.
-            guard let native = try s.readNativeTabs(),
-                  native.filter({ ids.contains($0.id) }).elementsEqual(seen, by: { $0.id == $1.id && $0.selected == $1.selected })
+            let seen = s.tabs
+            guard let native = try s.readNativeTabs(), agrees(seen, with: native)
             else { throw Trouble("I couldn't verify the watched tab") }
-            _ = try selectedTab(native)
+            let selected = try selectedTab(native)
             try requireTarget(s)
             try s.readAll()
             try requireTarget(s)
-            guard !s.partial, native.elementsEqual(s.tabs, by: { $0.id == $1.id && $0.selected == $1.selected })
+            if let document = identity(nil, on: s), document != source.identity { return nil }
+            if s.partial {
+                // An empty strip needs a complete page. A visible selection
+                // must occur in the same scan as the original web area.
+                let rows = s.tabs
+                guard let selected, identity(nil, on: s) == source.identity,
+                      rows.contains(where: { $0.id == selected && $0.selected == true }), agrees(rows, with: native)
+                else { throw Trouble("I couldn't verify the watched tab") }
+                return native
+            }
+            guard native.elementsEqual(s.tabs, by: { $0.id == $1.id && $0.selected == $1.selected })
             else { throw Trouble("I couldn't verify the watched tab") }
         }
-        guard identity(nil, on: s) == source.identity else { throw Trouble("the watched page changed") }
+        guard identity(nil, on: s) == source.identity else { throw Trouble("I couldn't verify the watched page") }
         return s.tabs
     }
 
@@ -314,17 +330,24 @@ public final class Watch: Identifiable, @unchecked Sendable {
             try screen.read()
             if away { sure = 0; return .nothing }
             // In a large window the ordinary look ends before all of it was read. Then a long one now and then, and at once to be sure of something.
+            var verifiedStrip: [Row]?
             let missing = screen.partial && !sees
             if missing || (screen.partial && tabSource?.hidden == true) {
                 guard !missing || sure > 0 || Date().timeIntervalSince(whole) >= (presses ? min(2, Watch.pause) : Watch.pause) else { return .nothing }
                 whole = Date()          // also after one that failed, the next waits its turn
-                if let source = tabSource, source.hidden { _ = try completeSafariRead(screen, source) }
-                else { try screen.readAll() }
+                if let source = tabSource, source.hidden {
+                    guard let strip = try safariTabs(screen, source) else {
+                        missed = 0; sure = 0; return .nothing
+                    }
+                    verifiedStrip = strip
+                } else { try screen.readAll() }
                 if away { sure = 0; return .nothing }
             }
             if tabSource != nil {
-                let selected = try selectionAfterRead()
-                guard !away, sameSelection(selected) else { sure = 0; return .nothing }
+                let selected: Int?
+                if let verifiedStrip { selected = try selectedTab(verifiedStrip) }
+                else { selected = try selectionAfterRead() }
+                guard !away, sameSelection(selected) else { missed = 0; sure = 0; return .nothing }
             }
             missed = 0
         } catch { missed += 1; sure = 0; return missed > (presses ? 25 : 4) ? .lost("I can't see \(app) any more, so I don't know whether it finished") : .nothing }
