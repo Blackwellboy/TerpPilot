@@ -340,8 +340,11 @@ class ProjectChanged(LookupError):
     """Only fixed messages here. A mismatch must not disclose the other project."""
 
 
-SESSION_HEAD = (r"(?:(?:can|could|would) you )?(?:please )?(?:watch|monitor|manage|handle|take care of|keep (?:watching|monitoring|an eye on))"
-                r" (?:all )?(?:(?:the|my) )?(?:(codex|claude|t3(?: code)?) )?(?:sessions|threads|chats)\b")
+# Allow speech fillers only in the command, never strip words from the project name.
+SESSION_GAP = r"(?:,? (?:uh|um|uhm|erm),?)? "
+SESSION_HEAD = (r"(?:(?:hey )?terp ?pilot,? )?(?:(?:can|could|would) you )?(?:please,? )?"
+                r"(watch|monitor|manage|handle|take care of|keep (?:watching|monitoring|an eye on))" + SESSION_GAP +
+                rf"(?:all{SESSION_GAP})?(?:(?:the|my){SESSION_GAP})?(?:(codex|claude|t3(?: code)?){SESSION_GAP})?(?:sessions|threads|chats)\b")
 
 
 def project_scope(goal):
@@ -354,16 +357,16 @@ def project_scope(goal):
         return None
     prefix = SESSION_HEAD + r" (?:in|for|on) (?:the |my )?"
     name = r"""("[^"]{1,80}"|'[^']{1,80}'|«[^»]{1,80}»|[\w][\w.-]*(?: [\w][\w.-]*){0,6})"""
-    match = re.fullmatch(prefix + r"(?:project (?:named |called )?" + name + "|" + name + r" project),? (" + UNTIL.pattern + r")[.!?]?", text, re.I)
+    match = re.fullmatch(prefix + r"(?:project (?:named |called )?" + name + "|" + name + r" project),? (" + UNTIL.pattern + r")(?:,? please)?[.!?]?", text, re.I)
     if match:
-        app, before, after, duration = match.groups()
+        verb, app, before, after, duration = match.groups()
         raw = before or after
         quoted = raw[0] in ('"', "'", "«")
         # Do not interpret a second command or a list as part of the name.
         if (UNTIL.fullmatch(duration.rstrip(".!?")) and (quoted or not re.search(
                 r"\b(?:and|or|also|except|but|then|only|until|while|for|unless|if)\b", raw, re.I))):
             name = raw[1:-1].strip() if quoted else raw
-            scope = ProjectWatch(name, app.lower().split()[0] if app else None, bool(MANAGE.search(order(goal))))
+            scope = ProjectWatch(name, app.lower().split()[0] if app else None, bool(MANAGE.fullmatch(verb)))
             if scope.path and (not quoted or name not in goal or scope.app not in ("codex", "claude") or scope.manage):
                 return ProjectWatch("", None, False)
             return scope
@@ -482,14 +485,15 @@ def remit(mode, goal, step):
         return "watch the window only. Use look wait. Do not change anything"
     if mode == "sessions":
         if step.get("do") == "agent":
-            if project_scope(goal) and (step.get("act") in ("more", "check", "ask") or any(step.get(k) for k in ("from", "pack", "folder"))):
+            scope = project_scope(goal)
+            if scope and (step.get("act") in ("more", "check", "ask") or any(step.get(k) for k in ("from", "pack", "folder"))):
                 return "this watch is limited to one project. Use status and an exact session title"
             if step.get("act") in ("status", "waiting", "read", "more"):
                 return ""
             # The check tool starts another worker. Reading status does not need one.
             if step.get("act") == "check" and REVIEW.search(order(goal)):
                 return ""
-            if step.get("act") in ("send", "ask") and MANAGE.search(order(goal)):
+            if step.get("act") in ("send", "ask") and (scope.manage if scope else MANAGE.search(order(goal))):
                 return ""
         elif step.get("do") in ("look", "answer", "ask", "fail", "done"):
             return ""
@@ -667,7 +671,7 @@ class Watch:
             if not self.scope.name:
                 raise ProjectChanged("Which one project should I watch? Say its exact name.")
         self.local_alerts = bool(self.agents and (status_only(goal) or self.scope and not self.scope.manage))
-        self.managing = bool(self.agents and not self.local_alerts and MANAGE.search(order(goal)))
+        self.managing = bool(self.agents and not self.local_alerts and (self.scope.manage if self.scope else MANAGE.search(order(goal))))
         self.outage, self.resumed, self.alerts = None, False, set()
         self.announcement = ""
         self.delay = 10 if self.agents else 1
@@ -736,7 +740,7 @@ class Watch:
                                         for name, rows in self.portions.items()}}
         # A manage request can reach look wait before asking for any status.
         # Offer existing alerts once, without replaying an action already taken.
-        self.review_pending = bool(self.agents and not previous and not first and MANAGE.search(order(goal))
+        self.review_pending = bool(self.managing and not previous and not first
                                    and not any(step.get("do") == "agent" for step in s.terppilot.steps)
                                    and any(state == "needs_you" for rows in self.last.values() for _, state, _ in rows))
         self.poll_at = time.monotonic() + self.delay

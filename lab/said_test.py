@@ -379,6 +379,24 @@ def world(follow=False):
 
 
 STEP = []           # the whole step behind the last word in DID
+ATLAS = {key("Watch my Codex sessions for project Atlas until I say stop."): ("codex", False),
+         key("Manage my sessions for project Atlas until I say stop"): (None, True)}
+
+
+def atlas(s, said, app_id, manage):
+    """Only the guide's project examples have this folder open. A title alone is a decoy."""
+    codex = s.host.agents.hub["codex"]
+    target = dict(app="codex", id="build", title="Compiler fix", extra=r"C:\work\Atlas",
+                  state=agents_test.IDLE, status="idle", updated=time.time(), steps=1)
+    other = dict(target, id="invoice", title="Atlas", extra=r"C:\work\Billing", state=agents_test.NEEDS_YOU, status="active")
+    with patch.object(codex, "list", lambda limit: [dict(other), dict(target)][:limit]):
+        s.written(said)
+    w = s.standing
+    check(f"only the verified Atlas session: {said}",
+          w and w.scope and w.scope.app == app_id and w.scope.home == ("folder", "c:/work/atlas")
+          and w.managing == manage and w.local_alerts != manage
+          and {n: rows for n, rows in w.last.items() if rows} == {"codex": {("build", agents_test.IDLE, None)}}
+          and not ASKED and not HEARD, (w and w.last, ASKED, soak.seen))
 
 
 def before(s, page="social", what=None):
@@ -400,8 +418,11 @@ def before(s, page="social", what=None):
 
 def say(s, said, k=None, page="social"):
     """(what it did at once, was the planner asked, what he saw) for one sentence in the moment it belongs to."""
-    before(s, *MOMENT.get(k or key(said), (page, None))); [x.clear() for x in (DID, STEP, HEARD, ASKED, soak.seen)]
-    if k == key("Weck mich morgen um halb acht."):
+    scene = k or key(said)
+    before(s, *MOMENT.get(scene, (page, None))); [x.clear() for x in (DID, STEP, HEARD, ASKED, soak.seen)]
+    if scene in ATLAS:
+        atlas(s, said, *ATLAS[scene])
+    elif k == key("Weck mich morgen um halb acht."):
         # "Tomorrow" after midnight needs a question. Try the guide's example in the daytime.
         morning = time.mktime((*time.localtime()[:3], 10, 0, 0, 0, 0, -1))
         with patch.object(when, "time", Fake(time=lambda: morning)):
@@ -410,9 +431,9 @@ def say(s, said, k=None, page="social"):
         s.written(said)
     if hasattr(s, "ran") and not s.ran.wait(10):
         raise AssertionError(f"not all the steps of {said!r} came back")
-    # A local session watch starts in the worker, outside serve(). Count
-    # it only when the watch is live and the user got the matching result.
-    if s.standing and s.standing.local_alerts:
+    # A quiet project can also start in the worker without a planner.
+    # Count it only when the watch is live and the user got the matching result.
+    if s.standing and (s.standing.local_alerts or s.standing.scope and s.standing.managing and not HEARD):
         announced = any(m.get("t") == "result" and m.get("status") == "watching" for m in soak.seen)
         check(f"watching locally without a planner: {said}", announced and not HEARD and not DID, (DID, soak.seen))
         DID.append("watch sessions"); STEP.append(("watch", s.standing.kind))

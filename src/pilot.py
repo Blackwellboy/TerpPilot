@@ -3237,14 +3237,35 @@ class TerpPilot:
                     return finish("stopped", "")
                 if self.halted or self.gone() or left_target():
                     return finish("stopped", "")
-            if (mode == "sessions" and not (head or went or begun or calls or self.steps)
-                    and (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage
-                         or getattr(returning, "partial_notice", False)) and not said_more()):
+            if mode == "sessions" and not (head or went or begun or calls or self.steps) and not said_more():
                 # Still use the normal session handoff for cancellation,
                 # feedback and spoken alerts. No prompt or screenshot.
                 if self.halted or self.gone():
                     return finish("stopped", "")
-                return finish("waiting", returning.announcement if returning else "")
+                if (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage
+                        or getattr(returning, "partial_notice", False)):
+                    return finish("waiting", returning.announcement if returning else "")
+                if not returning and self.session_scope and self.session_scope.manage:
+                    # A quiet project needs no decision yet. Carry this exact
+                    # read into Watch so a question arriving now wakes it.
+                    part = getattr(self.host, "addons", {}).get("agents")
+                    if part:
+                        hub, incomplete = part.hub, set()
+                        try:
+                            seen = horizon.sessions(part, scope=self.session_scope, incomplete=incomplete)
+                        except (LookupError, ConnectionError) as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            return finish("fail", str(e) if isinstance(e, horizon.ProjectChanged)
+                                          else "I couldn't verify the sessions in that project.")
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        if self.host.addons.get("agents") is not part or part.hub is not hub:
+                            return finish("fail", "The project session connection changed.")
+                        if (not incomplete and any(seen.values()) and not said_more()
+                                and all(state in ("idle", "working") for rows in seen.values() for _, state, _ in rows)):
+                            self.first_sessions, self.session_live = (part, seen), set(seen)
+                            return finish("waiting", "")
             # Also check after a voice correction, before any planner call.
             if not self.separate_project():
                 return finish("fail", "I couldn't start a separate conversation. Please try again.")
