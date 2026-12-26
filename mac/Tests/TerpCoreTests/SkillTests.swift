@@ -271,6 +271,17 @@ private final class SkillMCPProbe: MCPHost, Sendable {
         #expect(Reflexes.parts("Read the ‘Books’ skill then open James’ notes") == ["Read the ‘Books’ skill", "open James’ notes"])
     }
 
+    @Test func inchMarksCannotBorrowAnAuthorsOpeningQuote() {
+        for query in [#"'Unbox and play on a 27" monitor' by "Dell""#,
+                      #"‘Unbox and play on a 27" monitor’ by "Dell""#,
+                      #"'Unbox and play on a 27.5" monitor' by "Dell""#,
+                      #""Unbox and play in 2026" by 'Dell'"#] {
+            let search = "Search YouTube for \(query)"
+            #expect(Reflexes.parts(search) == [search])
+            #expect(Reflexes.parts(search + " then open Mail") == [search, "open Mail"])
+        }
+    }
+
     @Test func paddingInsideQuotesDoesNotTurnTitlesIntoCommands() {
         for title in ["' Come and Play'", "'Come and Play '", "'  Come and Play  '", "‘ Come and Play ’",
                       "'\tO'Neil's Come and Play\t'", "' James' travels and read the calendar skill and tell me more '"] {
