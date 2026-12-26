@@ -99,6 +99,8 @@ public enum Reflexes {
         (#"close (?:this|that|the) tab"#, pc("close tab")), (#"close (?:it|this|that|the window|this window)"#, pc("close")),
         (#"(?:go to (?:the )?|switch to (?:the )?|the )?next tab"#, pc("next tab")),
         (#"(?:go to (?:the )?|switch to (?:the )?|the )?(?:previous|last) tab"#, pc("previous tab")),
+        (#"(?:go|switch) (?:one|1)(?: more)? tab (?:to the )?right"#, pc("next tab")),
+        (#"(?:go|switch) (?:one|1)(?: more)? tab (?:to the )?left"#, pc("previous tab")),
         (#"(?:open (?:a )?)?new tab"#, pc("new tab")),
         (#"(?:turn on |switch to |go |enable )?dark mode(?: on)?"#, pc("dark mode")), (#"(?:turn on |switch to |go |enable )?light mode(?: on)?|turn off dark mode"#, pc("light mode")),
         (#"(?:take (?:a )?)?screen ?shot(?: (?:this|that|it))?"#, pc("screenshot")), (#"lock (?:the |my )?(?:screen|mac|computer)"#, pc("lock")),
@@ -403,6 +405,8 @@ public enum Reflexes {
     public static func shaped(_ text: String) -> Bool {
         let said = plain(text), w = said.split(separator: " ").map(String.init)
         if said.isEmpty { return false }
+        // "Go one tab to the right" may still end in "in Safari".
+        if said.hasPrefix("go ") || said.hasPrefix("switch "), case .step = fixedNavigation(said) { return false }
         if let k = Knacks.asked(text) { return !FilesKnack.isCount(k) && !unfinished.contains(w.last!) && !Knacks.open(k, said) }
         if Film.complete(said) || spelled(text) != nil || rolls(said) || paces.full(said) != nil { return true }
         if fixed.contains(where: { $0.0.full(said) != nil }) || longer(said) { return true }
@@ -522,6 +526,42 @@ public enum Reflexes {
             return args["act"]
         }
 
+        // A page control or a similarly named item under History is not a
+        // native tab command. Resolve the full path, including its browser.
+        static func tabCommand(_ path: [String], in bundle: String) -> String? {
+            guard path.count == 2 else { return nil }
+            if ["com.apple.Safari", "com.google.Chrome"].contains(bundle), AXScreen.newTabMenus.contains(path) {
+                return "new tab"
+            }
+            switch (bundle, path[0], path[1]) {
+            case ("com.apple.Safari", "Window", "Show Next Tab"),
+                 ("com.apple.Safari", "Fenster", "Nächsten Tab anzeigen"),
+                 ("com.apple.Safari", "Fenster", "Nächsten Tab einblenden"),
+                 ("com.google.Chrome", "Tab", "Select Next Tab"): return "next tab"
+            case ("com.apple.Safari", "Window", "Show Previous Tab"),
+                 ("com.apple.Safari", "Fenster", "Vorherigen Tab anzeigen"),
+                 ("com.apple.Safari", "Fenster", "Vorherigen Tab einblenden"),
+                 ("com.google.Chrome", "Tab", "Select Previous Tab"): return "previous tab"
+            default: return nil
+            }
+        }
+
+        static let tabKeys = ["new tab": Chord([.cmd], "t"), "next tab": Chord([.ctrl], "tab"),
+                              "previous tab": Chord([.ctrl, .shift], "tab")]
+        static func tabAction(_ step: Step, _ screen: Screen?) -> String? {
+            if step.act == "pc" { return step.string("act") }
+            guard let s = screen, s.isBrowser, !s.isClosed else { return nil }
+            if step.act == "menu", let path = step.raw["path"] as? [String] {
+                return tabCommand(path, in: s.bundle)
+            }
+            guard step.act == "key", let chord = Chord(step.string("keys") ?? ""),
+                  let path = s.command(chord), let act = tabCommand(path, in: s.bundle) else { return nil }
+            // The shortcut and its menu item must agree on the same direction.
+            if chord == tabKeys[act] || (act == "next tab" && chord == Chord([.cmd, .shift], "]"))
+                || (act == "previous tab" && chord == Chord([.cmd, .shift], "[")) { return act }
+            return nil
+        }
+
         // Only a successful effect belonging to this clause can release the
         // next destination. Looking, switching windows or a failed click cannot.
         func matches(_ step: Step, _ screen: Screen?) -> Bool {
@@ -537,7 +577,7 @@ public enum Reflexes {
             }
             switch fixedNavigation(command) {
             case .step(let args):
-                return act == args["act"]
+                return Self.tabAction(step, screen) == args["act"]
             case .page(let page) where page != "reload": return act == page
             case .scroll(let way): return step.act == "scroll" && (step.string("way") ?? "down") == way
             default: break
