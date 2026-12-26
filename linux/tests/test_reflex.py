@@ -211,9 +211,14 @@ def test_paused_type_preserves_the_boundary_between_verb_and_words():
 
 @pytest.mark.parametrize("prefix,rest,written", [
     ("Type", "Send it to team@example.com.", "Send it to team@example.com."),
+    ("Type", "Send it to ada+notes@example.org.", "Send it to ada+notes@example.org."),
+    ("Type", "Go to https://example.org/C++.", "Go to https://example.org/C++."),
     ("Type", "I live in the U.S.", "I live in the U.S."),
     ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
+    ("Write", "Press Enter", "Press Enter"),
+    ("Write", "Press Enter!", "Press Enter!"),
     ("Write", "down hello world", "hello world"),
+    ("Write", 'down "directions to the airport"', "directions to the airport"),
     ("Type", "the words happy birthday", "happy birthday"),
     ("Write", '"like a pirate"', "like a pirate"),
     ("Write", '"down hello world"', "down hello world"),
@@ -221,6 +226,8 @@ def test_paused_type_preserves_the_boundary_between_verb_and_words():
     ("Write", 'down "hello world"', "hello world"),
     ("Type", 'the words "happy birthday!"', "happy birthday!"),
     ("Type", '"hello to notes.txt"', "hello to notes.txt"),
+    ("Type", '"hello to C++.txt."', "hello to C++.txt."),
+    ("Type", '"Thanks. Click Save changes."', "Thanks. Click Save changes."),
     ("Type", '"Close the window and press Enter"', "Close the window and press Enter"),
 ])
 def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
@@ -229,14 +236,26 @@ def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
 
 @pytest.mark.parametrize("prefix,rest", [
     ("Write", "like a pirate"),
+    ("Write", "down directions to the airport"),
+    ("Write", "down directions to the airport."),
     ("Type", "Thanks! Open Firefox"),
+    ("Type", "Thanks! Click Save draft."),
+    ("Write", "Press Enter and click Save draft"),
     ("Type", "hello to notes.txt"),
+    ("Type", "hello to C++.txt."),
+    ("Write", "hello to draft(2).md!"),
+    ("Type", "hello into copy#1.csv"),
     ("Write", "down hello to notes.txt"),
     ("Type", "the words hello and press Enter"),
     ("Type", '"hello" and send it'),
 ])
 def test_paused_type_ambiguous_or_mixed_is_not_a_shortcut(prefix, rest):
     assert reflex.paused_type(prefix, rest, form(cursor=1)) is None
+
+
+def test_paused_type_with_visible_button_does_not_paste_a_second_command():
+    s = Screen(rows(("field", "Message"), ("button", "Save changes")), cursor=1)
+    assert reflex.paused_type("Type", "Thanks. Click Save changes.", s) is None
 
 
 # ---- what has to be left to somebody who thinks ----

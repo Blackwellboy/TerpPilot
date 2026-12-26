@@ -627,10 +627,15 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     ("two commands", "Write", "Close the window and press Enter"),
     ("destination", "Write", "hello to notes.txt"), ("composition", "Write", "a poem about spring"),
     ("composition", "Write", "like a pirate"),
+    ("composition", "Write", "down directions to the airport"),
     ("two commands", "Type", "Thanks! Open Firefox"),
+    ("two commands", "Type", "Thanks. Click Save changes."),
+    ("two commands", "Write", "Press Enter and click Save changes"),
     ("two commands", "Type", "the words hello and press Enter"),
     ("two commands", "Type", '"hello" and send it'),
     ("destination", "Type", "hello to notes.txt"),
+    ("destination", "Write", "hello to C++.txt."),
+    ("destination", "Type", "hello to draft(2).md!"),
     ("password", "Write", "down hello world"),
     ("terminal", "Type", "the words happy birthday"),
     ("dispatch", "Type", "Send it to team@example.com."),
@@ -644,9 +649,14 @@ def test_paused_type_is_literal_and_bound_to_the_original_window(change, prefix,
 
 @pytest.mark.parametrize("prefix,final,written", [
     ("Type", "Send it to team@example.com.", "Send it to team@example.com."),
+    ("Type", "Send it to ada+notes@example.org.", "Send it to ada+notes@example.org."),
     ("Type", "I live in the U.S.", "I live in the U.S."),
     ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
     ("Write", "down hello world", "hello world"),
+    ("Write", "Press Enter", "Press Enter"),
+    ("Write", 'down "directions to the airport"', "directions to the airport"),
+    ("Type", '"Thanks. Click Save changes."', "Thanks. Click Save changes."),
+    ("Write", '"hello to C++.txt."', "hello to C++.txt."),
     ("Type", "the words happy birthday", "happy birthday"),
     ("Type", "out of stock", "out of stock"),
     ("Write", '"like a pirate"', "like a pirate"),
@@ -663,7 +673,7 @@ def _paused_type(change, prefix, final, written):
     from terp.pilot import Pilot as RealPilot
 
     # The compositor distinguishes the windows despite identical PID, app and title.
-    original, twin = [FakeScreen([row(1, "area", "Message")], key=i) for i in (1, 2)]
+    original, twin = [FakeScreen([row(1, "area", "Message"), row(2, "button", "Save changes")], key=i) for i in (1, 2)]
     original.at = twin.at = 1
     if change == "terminal":
         original.app = twin.app = "Terminal"

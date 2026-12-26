@@ -644,12 +644,12 @@ def _writing_to_file(text: str) -> bool:
         # Ordinary addresses and dotted initials are part of the sentence.
         if re.fullmatch(r"(?i)(?:[^@/\\]+@[^@/\\]+|https?://\S+|(?:[a-z]\.)+[a-z]|\d{1,2}/\d{1,2}(?:/\d{2,4})?)", word):
             continue
-        if word.casefold() in ("file", "document") or "/" in word or "\\" in word or re.fullmatch(r"[\w.-]+\.\w+", word):
+        if word.casefold() in ("file", "document") or "/" in word or "\\" in word or re.fullmatch(r"\S+\.\w+", word):
             return True
     return False
 
 
-def _another_instruction(text: str) -> bool:
+def _another_instruction(text: str, screen) -> bool:
     if _THEN.search(text):
         return True
     # A second imperative can be a real shortcut. A word such as “open”
@@ -658,7 +658,7 @@ def _another_instruction(text: str) -> bool:
         tail = clean(text[m.start(1):])
         if (_FIRM.match(plain(text[:m.start()])) or _keys(tail)
                 or re.fullmatch(r"(?:open|close|switch to|click) (?:the )?[\w.-]+(?: app| window| tab)?", tail)
-                or match(tail)):
+                or tail.startswith("click ") or match(tail, screen=screen)):
             return True
     return False
 
@@ -674,11 +674,15 @@ def paused_type(prefix: str, rest: str, screen) -> Step | None:
     modifier = re.match(r"(?i)(the words?|down)[:,]?\s+(.+)", what)
     if modifier and (verb == "write" or modifier[1].lower() != "down"):
         what = modifier[2]
-    if not _QUOTED.fullmatch(what.strip(" .!")) and (_writing_to_file(what) or _another_instruction(what)):
+    if not _QUOTED.fullmatch(what.strip(" .!")) and (_writing_to_file(what) or _another_instruction(what, screen)):
         return None
     # “Write” ... “Close the window” is a literal. A style or composition
     # request such as “like a pirate” still needs clarification.
-    write = verb == "write" and not modifier and not _FIRM.match(clean(what))
+    # “Down” is part of the verb, not proof that what follows is literal.
+    # A lone key command is a valid example to dictate, never a key to send.
+    exact = modifier and modifier[1].casefold() != "down"
+    said = clean(what)
+    write = verb == "write" and not exact and not (_FIRM.match(said) or _keys(said))
     step = _type_words(what, screen, lambda: screen.rows, write, prefix.rstrip().endswith(":"))
     return Step(step) if step and step["do"] == "type" else None
 
