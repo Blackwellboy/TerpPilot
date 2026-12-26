@@ -313,8 +313,8 @@ def after_install(monkeypatch):
     present, opened = set(), []
 
     class Mic:
-        def __init__(self, *_):
-            self.open = False
+        def __init__(self, feed, *_):
+            self.open, self.feed = False, feed
 
         def start(self):
             opened.append(self)
@@ -426,10 +426,14 @@ def test_release_during_recognizer_load(monkeypatch, after_install, mode):
         voice = app.parts.voice
         assert until(lambda: opened and _dispatch(app) == "loading", 1)
         for frame in sound(.3, .0005) + sound(.6, .0005 if mode == "silence" else .1):
-            voice._frame(frame)
+            opened[0].feed(frame)
         app.pressed -= 1
         app._key_up(None)
         assert until(lambda: voice.doing == ("" if mode == "silence" else "reading"), 1)
+        assert until(lambda: not opened[0].open, 1) and not voice.ears.ready.is_set()
+        captured = voice.count
+        opened[0].feed(sound(.02, .2)[0])  # a final packet arriving after the cutoff
+        assert voice.count == captured
         if mode == "stop":
             app._stop()
         else:
@@ -437,11 +441,15 @@ def test_release_during_recognizer_load(monkeypatch, after_install, mode):
             app._tick()
         if mode == "finish":
             assert app.open and app.settling and not said
+            drained = threading.Event()
+            voice.line.put(voice._open)  # a queued reopen must not resume capture
+            voice.line.put(drained.set)
+            assert drained.wait(1) and len(opened) == 1 and not opened[0].open
             app.released -= 7
             load.set()
             assert until(lambda: _dispatch(app) == "reading", 1)
             app._tick()
-            assert app.open and app.settling and not said
+            assert app.open and app.settling and not said and not any(m.open for m in opened)
         else:
             assert not app.open and not opened[0].open
             if mode == "timeout":
@@ -453,13 +461,61 @@ def test_release_during_recognizer_load(monkeypatch, after_install, mode):
         assert until(lambda: voice.ears.ready.is_set() and voice.ears.jobs.idle, 1)
         if mode == "finish":
             assert until(lambda: _dispatch(app) == "listening", 1)
+            assert voice.ears.model.asked == 1
         _dispatch(app)
         app._tick()
-        assert not app.open and not opened[0].open
+        assert not app.open and not any(m.open for m in opened)
         assert said == (["Open Firefox"] if mode == "finish" else [])
     finally:
         load.set()
         read.set()
+
+
+@pytest.mark.parametrize("release_first", [False, True])
+def test_cold_hold_cannot_end_a_new_hands_free_call(monkeypatch, after_install, release_first):
+    app, opened = after_install
+    load, alarms = threading.Event(), []
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert load.wait(4)
+            super().__init__(lambda _: "")
+
+    def timer(delay, fire):
+        return SimpleNamespace(start=lambda: alarms.append(fire))
+
+    monkeypatch.setattr(ears, "Local", Local)
+    monkeypatch.setattr(talk.threading, "Timer", timer)
+    try:
+        app._key_down(None)
+        voice = app.parts.voice
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        app.pressed -= 1
+        app._key_up(None)
+        assert opened[0].open  # last-word grace
+        if release_first:
+            alarms[0]()
+            assert not opened[0].open
+        app._stop()
+        app._key_down(None)
+        assert until(lambda: len(opened) == 2 and opened[1].open, 1)
+        app.pressed = time.monotonic()  # tap, not another hold
+        app._key_up(None)
+        if not release_first:
+            alarms[0]()
+            assert voice.held and opened[1].open
+        alarms[1]()
+        assert app.open and not app.settling and not voice.held and opened[1].open
+        frame = sound(.02, .1)[0]
+        start = voice.count
+        opened[0].feed(frame)
+        assert voice.count == start
+        opened[1].feed(frame)
+        assert voice.count == start + 1
+        load.set()
+        assert voice.ears.ready.wait(1) and opened[1].open
+    finally:
+        load.set()
 
 
 @pytest.mark.parametrize("stage", ["load", "warm"])

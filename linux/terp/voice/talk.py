@@ -163,6 +163,7 @@ class Talk:
         self.tell = dict(heard=heard, level=level, state=state, note=note, cut=cut, half=half)
         self.lock, self.turns = threading.RLock(), threading.Lock()
         self.live = self.muted = self.held = self.paused = self.cold_hold = False
+        self._capture_done = False
         self._release: threading.Timer | None = None
         self.trouble, self.shown, self.doing, self.levelled = "", "off", "", 0.0
         self.echo, self.cancel, self.before = Echo(), Cancel(), collections.deque(maxlen=20)
@@ -269,6 +270,7 @@ class Talk:
     def start(self) -> None:
         if self.live or self.closed:
             return
+        self._capture_done = False
         self.live, self.muted, self.trouble, self.doing = True, False, "", ""
         self.warm()
         self._show()
@@ -278,6 +280,7 @@ class Talk:
         with self.lock:
             self._release = None
             self.live = self.held = self.cold_hold = False
+            self._capture_done = False
             self.answers = 0
         self.trouble = self.doing = ""
         self.tongue.hush()
@@ -335,13 +338,22 @@ class Talk:
             self.line.put(self._open)
         self._show()
 
-    def release(self) -> None:
+    def release(self, pushed: bool = False) -> None:
         def later():                                    # and let go on the last word
+            stream = None
             with self.lock:
                 if self._release is timer:
                     self._release = None
                     self.held = False
+                    if pushed and self.cold_hold:
+                        # Stop just this capture. _shut_mic would also discard
+                        # the held audio still waiting for its first read.
+                        self._capture_done = True
+                        stream = self.mic
+                        self.before.clear()
                     self.ears.hold(False)
+            if stream:
+                stream.stop()
         with self.lock:
             if not self.held or self._release is not None:
                 return
@@ -373,7 +385,7 @@ class Talk:
     # ---- the microphone
 
     def _wanted(self) -> bool:
-        return (self.live or self.held or bool(self.answers)) and self.settings["ears"] != "off" and not self._local_failure()
+        return (self.live or self.held or bool(self.answers)) and not self._capture_done and self.settings["ears"] != "off" and not self._local_failure()
 
     def _open(self) -> None:
         with self.turns:
@@ -383,10 +395,19 @@ class Talk:
             if self.live and self.settings["echo"] != "off" and self.settings["voice"] != "off" and self.cancel.start(device):
                 device = Cancel.EAR
                 self.tongue.speaker.sink = Cancel.MOUTH
-            self.mic = mic_.Mic(self._frame, self._trouble, device)
-            self.mic.start()
+
+            def frame(data: bytes) -> None:
+                with self.lock:
+                    if self.mic is stream and stream.open and self._wanted():
+                        self._frame(data)
+
+            with self.lock:
+                if not self._wanted():                  # released during echo setup
+                    return
+                self.mic = stream = mic_.Mic(frame, self._trouble, device)
+                stream.start()
             if not self._wanted():                      # hung up meanwhile
-                self.mic.stop()
+                stream.stop()
 
     def _shut_mic(self) -> None:
         m = self.mic

@@ -473,8 +473,9 @@ class Assistant:
         self.pushing = False
         if cancel:
             return self._hang_up()              # no release timer and no final transcription
-        self._voice("release")
-        if time.monotonic() - self.pressed <= PUSH:
+        pushed = time.monotonic() - self.pressed > PUSH
+        self._voice("release", pushed)
+        if not pushed:
             return
         self.end_after = self.settling = True                                  # the last word may still be on its way
         self.released = time.monotonic()
