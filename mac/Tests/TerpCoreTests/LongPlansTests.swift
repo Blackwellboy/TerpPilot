@@ -66,6 +66,23 @@ import Testing
         #expect(resumed.verified == 0)
     }
 
+    @Test func restoringThenEditingAnotherFieldCanPauseAgain() async {
+        let manual = #"{"do":"set","id":1,"value":"Manual"}"# + "\n" + #"{"do":"look"}"#
+        let restore = #"{"do":"set","id":1,"value":"Default"}"# + "\n" + #"{"do":"look"}"#
+        let idle = Array(stalled.dropFirst(2))
+        let s = form()
+        s.rows[0] = Row(id: 1, kind: .popup, label: "Mode", value: "Default")
+        let plan = [manual] + idle + [restore, edits[1]] + idle + [manual]
+        let (p, _) = pilot(Desk(s), plan)
+        let first = await p.run("Choose Manual, restore Default, then fill the other rows with Ada.", direct: true)
+        #expect(first?.say.contains("keep going") == true)
+        let second = await p.run("keep going", direct: true)
+        #expect(second?.say.contains("3 edits") == true && second?.say.contains("keep going") == true)
+        #expect(s.rows[0].value == "Default" && s.rows[1].value == "Ada")
+        let third = await p.run("keep going", direct: true)
+        #expect(third?.status == .ask && s.did.count == 3 && s.rows[0].value == "Default")
+    }
+
     @Test func popupReadbackMustBeExactAndCyclingDoesNotEarnTime() throws {
         let s = Fake([Row(id: 1, kind: .popup, label: "Size", value: "Small")])
         var progress = PlanProgress()

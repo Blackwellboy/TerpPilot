@@ -221,13 +221,15 @@ struct PlanProgress {
         // makes it unsafe to suggest an automatic continuation of this plan.
         guard verified > 0, let lastForm, let screen, Form(screen) == lastForm,
               ran.allSatisfy({ ["set", "type", "click", "focus", "scroll"].contains($0.act) }),
-              ran.filter({ ["set", "type", "click"].contains($0.act) }).count == verified else { return nil }
-        return Pause(goal: goal, checked: (prior?.checked ?? 0) + verified,
+              ran.filter({ ["set", "type", "click"].contains($0.act) }).count == checked else { return nil }
+        return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
                      expires: now.addingTimeInterval(300), form: lastForm, marks: order, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }))
     }
 
     private var recent: Set<Mark> = []
     private var order: [Mark] = []
+    // A verified restore is part of the edit history. It never buys time.
+    private var checked = 0
     private(set) var verified = 0
     private(set) var last = 0
     private var refreshed = 0
@@ -260,8 +262,9 @@ struct PlanProgress {
 
     mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false) {
         guard let screen else { return }
+        let before = checked
         for edit in edits where edit.matches(screen) { credit(edit, turn: turn) }
-        if resumable && last == turn { lastForm = Form(screen) }
+        if resumable && checked > before { lastForm = Form(screen) }
     }
 
     mutating func accepted(_ edit: Edit, by live: LiveForm, turn: Int) {
@@ -270,10 +273,18 @@ struct PlanProgress {
     }
 
     private mutating func credit(_ edit: Edit, turn: Int) {
-        guard recent.insert(edit.mark.credit).inserted else { return }
-        order.append(edit.mark)
-        if order.count > 512 { recent.remove(order.removeFirst().credit) }
-        last = turn; verified += 1
+        let mark = edit.mark
+        if recent.insert(mark.credit).inserted {
+            last = turn; verified += 1
+        } else {
+            guard mark.choice != nil, !order.contains(mark) else { return }
+        }
+        checked += 1
+        order.append(mark)
+        if order.count > 512 {
+            let expired = order.removeFirst().credit
+            if !order.contains(where: { $0.credit == expired }) { recent.remove(expired) }
+        }
     }
 
     mutating func shouldRefresh(_ turn: Int) -> Bool {
