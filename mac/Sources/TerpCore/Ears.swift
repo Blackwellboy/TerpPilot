@@ -298,12 +298,34 @@ public final class Ears: @unchecked Sendable {
 
     /// Makes sure the speech model is on this Mac. macOS downloads it once.
     public static func prepare(_ tongue: Tongue = .en) async throws {
+        try Task.checkCancellation()
         if readyLock.withLock({ readyLocales[tongue] != nil }) { return }
         guard SpeechTranscriber.isAvailable else { throw Down("This Mac cannot turn speech into text by itself. You can still type.") }
-        guard let l = await locale(tongue) else { throw Down("macOS cannot turn spoken \(tongue.english) into text on this Mac. You can still type, or choose another language in Settings.") }
-        let t = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
-        if let r = try await AssetInventory.assetInstallationRequest(supporting: [t]) { try await r.downloadAndInstall() }
+        let l = try await prepareModel(tongue, locale: await locale(tongue)) { language in
+            let t = SpeechTranscriber(locale: language, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
+            let request = try await AssetInventory.assetInstallationRequest(supporting: [t])
+            if let request {
+                try Task.checkCancellation()
+                try await request.downloadAndInstall()
+            }
+        }
         readyLock.withLock { readyLocales[tongue] = l }
+    }
+
+    /// Talk has not opened the microphone yet. Only a successful install can populate the locale cache.
+    static func prepareModel(_ tongue: Tongue, locale: Locale?, install: (Locale) async throws -> Void) async throws -> Locale {
+        try Task.checkCancellation()
+        guard let locale else { throw Down("macOS cannot turn spoken \(tongue.english) into text on this Mac. You can still type, or choose another language in Settings.") }
+        do {
+            try await install(locale)
+        } catch {
+            if Task.isCancelled || SpeechServer.isCancellation(error) || (error as? CocoaError)?.code == .userCancelled {
+                throw CancellationError()
+            }
+            throw Down("macOS couldn't prepare the \(tongue.english) speech model. Check your internet connection and start Talk again. You can still type.")
+        }
+        try Task.checkCancellation()
+        return locale
     }
 
     private func listen(for sid: UInt64) async throws -> AVAudioFormat {
