@@ -33,6 +33,7 @@ import pc
 import privacy
 import pulse
 import reflex
+import soundalike
 import terminal
 import tidy
 import undo
@@ -706,6 +707,12 @@ class Files:
         with self.lock:
             return list(self.dirs.items()), bool(late or self.rest)
 
+    def folders(self, where=None):
+        """The names of all folders in his usual ones, or in one of them."""
+        roots = [str(p) for p in self.where(where)] if where else self.roots
+        with self.lock:
+            return list(dict.fromkeys(r[0] for d, rows in self.dirs.items() if any((d + "\\").startswith(r + "\\") for r in roots) for r in rows if self.inside(r[0], r[1])))
+
     def find(self, words="", kind="", where=None, when=None, deep=False):
         """The best matches first, [(path, bytes, time)], how many there are, and the folders that were still being looked through.
         By name first. When no name fits, or with deep, by what is in the files. self.how says which it was, when that is worth saying."""
@@ -1114,6 +1121,7 @@ BACK = re.compile(r"(?:undo|reverse|revert) (?:the |that |my )?(?:clean ?(?:up|i
 CLEAR = {"copy": r"\b(?:cop(?:y|ies)|duplicate|back ?up|put|save|send|export|transfer|throw|stick)\b", "power": r"\b(?:lock|sleep|(?<!on )(?<!on my )(?<!on the )(?<!on this )(?<!on that )(?:screens?|monitors?|displays?)|standby|off|cancel|stop|don't|abort|undo)\b",
          "mic": r"\b(?:mic|microphone|mute|unmute|(?<!you )(?<!you still )(?<!you even )hear)\b", "record": r"\b(?:record\w*|film|capture|stop|pause|resume|go on|continue)\b",
          "text": r"\b(?:cop(?:y|ied)|clipboard|cut|grab|put|save|paste)\b", "move": r"\b(?:move|put|drag|send|throw|stick|transfer|organi[sz]e|sort|clean|tidy)\b", "rename": r"\b(?:rename|call|name)\b"}
+NOT = re.compile(r"\b(?:don'?t|do not|never|without|instead of|not)\b(?:\W+\w+){0,2}?\W+(?:mov|put|drag|send|throw|stick|transfer|organi|sort|clean|tidy|renam|call|nam)", re.I)     # "leave it, do not move it" has the word in it too
 
 
 class System:
@@ -1135,6 +1143,8 @@ class System:
     {"do":"sys","act":"power","to":"lock"}  or sleep, screen off, restart, shut down, cancel. "force close" with "app" for a stuck app
     {"do":"sys","act":"settings","to":"bluetooth"}  a Windows settings page
     After clipboard, read, find and pc end with look: the answer comes next turn.'''
+
+    guess = None                        # the last find, if its name only sounded like what he said
 
     def __init__(self, host, clip=None, sound=None, power=None, where=None, wait=3, display=None, used=None):
         self.host, self.clip, self.sound, self.power, self.display = host, clip or Clip(), sound or Sound(), power or Power(), display or Display()
@@ -1658,11 +1668,22 @@ class System:
                 hits, n, behind = dirs
             else:
                 self.files.how = guess
+        name, near = None, []
+        if not hits and not behind and step.get("words") and kind in ("", "folder"):       # nothing is called that, but perhaps it was only misheard
+            called = self.files.folders(where)
+            name = soundalike.nearest(step["words"], called)
+            if name:
+                hits, n, behind = self.files.find(name, "folder", where, step.get("when"))
+            else:
+                near = soundalike.perhaps(step["words"], called)
         self.every, self.fresh = [p for p, *_ in hits], time.time()
         self.found, how = self.every[:8], self.files.how
+        self.guess = self.found if name else None
         late = f" I am still looking through {listed(os.path.basename(b) for b in behind)}." if behind else ""
         if not hits:
-            raise Trouble(f"I found no {step.get('kind') or 'file'} like that in {step.get('in') or 'the usual folders'}" + (";" + late if late else "") + (f"; {how}" if how else ""))
+            raise Trouble(f"I found no {step.get('kind') or 'file'} like that in {step.get('in') or 'the usual folders'}" + (f"; folders that sound a little like it: {listed(near)}. Ask which one he means" if near else "") + (";" + late if late else "") + (f"; {how}" if how else ""))
+        if step.get("open") and name and not soundalike.same(step["words"], name):
+            raise Trouble(f"I found no folder called {step['words']}, so nothing was opened. {os.path.basename(self.found[0])} sounds like it. Ask whether he means that one")
         if step.get("open") and not how.startswith("not all"):          # a guess is told, not opened
             return self.open(self.found[0]) or f"Opened {os.path.basename(self.found[0])}, from {ago(hits[0][2])}."
         rows = [f"{i}. {os.path.basename(p)}, {'' if os.path.isdir(p) else size(b) + ', '}{ago(t)}, in {os.path.basename(os.path.dirname(p))}" for i, (p, b, t) in enumerate(hits[:5], 1)]
@@ -1754,6 +1775,7 @@ class System:
         said, rule = self.host.said or "", re.compile(CLEAR[how], re.I)
         now = getattr(self.host, "order", "") or said
         clear = disguise.ordered(rule, now) or to and not words.strange(to, now)[0] and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
+        clear = clear and not (self.guess is not None and self.guess is self.found or how in ("move", "rename") and NOT.search(now.replace("\u2019", "'")))
         if (not clear or words.strange(to, said)[0]) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 

@@ -58,10 +58,16 @@ def known():
     return out
 
 
+def shared(folder):
+    """A folder of Windows with many programs in it. An anti-cheat leaves its own folder there too, and that says nothing about the others."""
+    all_ = [os.environ.get(x) for x in ("LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "USERPROFILE")]
+    return folder in [Path(x) for x in all_ if x] + [Path(all_[0] or "C:/", "Programs"), Path(all_[0] or "C:/").parent / "LocalLow"]
+
+
 def guarded(file):
     """Does it come with an anti-cheat? Its folder lies beside the game or one or two above."""
     up = list(Path(file).parents)[:3]
-    return any((p / name).is_dir() for p in up[:1] + [p for p in up[1:] if len(p.parts) > 2] for name in ("EasyAntiCheat", "BattlEye"))       # not all of Program Files
+    return any((p / name).is_dir() for p in up[:1] + [p for p in up[1:] if len(p.parts) > 2] if not shared(p) for name in ("EasyAntiCheat", "BattlEye"))       # not all of Program Files
 
 
 class Games:

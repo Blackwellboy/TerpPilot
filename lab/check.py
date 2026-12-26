@@ -84,6 +84,8 @@ TESTS.insert(21, "monitors_test.py")
 
 TESTS.append("questions_test.py")       # a yes that comes too soon
 TESTS.insert(1, "nearby_test.py")          # with "window" it clicks through the settings page in a Chrome
+TESTS.append("alike_test.py"); ELSEWHERE["cover"] = "a hidden desktop"
+TESTS.append("soundalike_test.py")
 
 
 def name(test): return re.sub(r"_test$", "", Path(test.split()[0]).stem)
@@ -108,6 +110,7 @@ def files(top=TOP):
 
 TESTS.append("byname_test.py"); STRICT.add("byname")
 TESTS.append("lesson_test.py"); STRICT.add("lesson")          # its page, desk and whole parts need Chrome and a hidden desktop
+TESTS.append("ours_test.py"); STRICT.add("ours")
 
 
 # ---- what is found by reading ----------------------------------------------------
