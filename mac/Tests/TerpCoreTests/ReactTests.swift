@@ -132,6 +132,41 @@ private final class Awaited: @unchecked Sendable {
 }
 
 @Suite struct ReactJobs {
+    @Test func stopDuringTheFinalReading() async throws {
+        let s = Fake(form), d = Desk(s), (p, _) = pilot(d, [])
+        let w = try Watch(s, .shows("Uploaded"), goal: "open Calculator")
+        let reminder = try Watch(s, .shows("Uploaded"))
+        #expect(w.canAct && !reminder.canAct)
+        s.rows.append(text(301, "Uploaded"))
+        #expect(w.look() == .nothing && reminder.look() == .nothing)
+        s.onRead = { _ in w.drop() }
+        #expect(w.look() == .nothing && w.cancelled)
+        #expect(came(reminder.look()) != nil)
+        #expect(await p.follow(w)?.status == .stopped)
+        #expect(d.did.isEmpty && s.did.isEmpty)
+    }
+    @Test func stopWhileReservingSpace() async {
+        for goal in ["when it says Uploaded, open Calculator", "when the stream goes live, open Calculator", "press Claim the moment it appears"] {
+            let s = Fake(form), d = Desk(s)
+            let (p, _) = pilot(d, [#"{"do":"watch","shows":"LIVE"}"# + "\n" + #"{"do":"done"}"#]), log = Awaited(p)
+            p.room = { [weak p] _ in p?.halt(); return true }
+            let out = await p.run(goal)
+            #expect(out?.status == .stopped && log.watches.isEmpty)
+            #expect(s.did.isEmpty && d.did.isEmpty)
+            p.room = { _ in true }
+            #expect(await p.run("when it says Uploaded, open Calculator")?.status == .done)
+            #expect(log.watches.count == 1)
+        }
+    }
+    @Test func aDroppedPressCannotRetry() throws {
+        let s = Fake(form), w = try Watch(s, .there("Claim"))
+        #expect(w.canAct)
+        s.rows.append(key(301, "Claim"))
+        s.onRead = { _ in w.drop() }
+        #expect(w.look() == .nothing)
+        s.onRead = { _ in }
+        #expect(w.look() == .nothing && s.pressed.isEmpty)
+    }
     @Test func itOnlyWaits() async throws {
         let s = Fake(form), d = Desk(s), (p, b) = pilot(d, []), log = Awaited(p), t = "As soon as it says Uploaded, open Calculator"
         #expect(await p.run(t, quick: true) == nil); #expect(log.watches.isEmpty)

@@ -415,7 +415,7 @@ private struct HelperRow: View {
             if !h.active {
                 HStack(spacing: 8) {
                     if h.readable {
-                        if terp.speaking { Button("Stop reading") { terp.stop() }.buttonStyle(Pill(tall: 30)) } else { Button("Read aloud") { terp.read(h) }.buttonStyle(Pill(tall: 30)) }
+                        if terp.speaking { Button("Stop reading") { terp.stopReading() }.buttonStyle(Pill(tall: 30)) } else { Button("Read aloud") { terp.read(h) }.buttonStyle(Pill(tall: 30)) }
                         Button("Save as text") { terp.save(h) }.buttonStyle(Pill(tall: 30))
                     }
                     Spacer(minLength: 8)

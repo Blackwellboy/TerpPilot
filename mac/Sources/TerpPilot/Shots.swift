@@ -197,6 +197,36 @@ import TerpCore
                 let accepted = await old
                 check("an expired \(route) cannot approve between timer ticks", answered && !accepted && t.line == "Leaving it")
             }
+            // Use the real Stop paths with inert watches and an isolated store.
+            for route in ["voice", "escape", "approval"] {
+                let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                let reminder = Watch(picture: "Finished", "Build")
+                t.pretend(.asleep, open: false, "", watches: [pending, reminder])
+                t.stopReading()
+                t.awayFromKeyboard()
+                check("narration and idle screen lock leave the requested follow-up in place",
+                      !pending.cancelled && t.watches.contains { $0.id == pending.id })
+                switch route {
+                case "voice": t.said("stop", spoken: true)
+                case "escape":
+                    let now = Date()
+                    t.escape(at: now)
+                    check("one Escape leaves the watch alone", !pending.cancelled)
+                    t.escape(at: now.addingTimeInterval(0.2))
+                default:
+                    async let asked = t.pretendAsk("Send: “Hi”")
+                    await wait(1) { t.phase == .holding }
+                    t.said("stop", spoken: true)
+                    if t.phase == .holding { t.reply(false) }
+                    let accepted = await asked
+                    check("Stop declines the pending approval", !accepted)
+                }
+                let late = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                t.register(late)
+                check("\(route) cancels deferred actions and keeps reminders", pending.cancelled && late.cancelled &&
+                      !reminder.cancelled && t.watches.map(\.id) == [reminder.id])
+                t.remove(reminder)
+            }
             // The card and its controls use German. Approval still belongs to
             // the original action, including after a wrong spoken answer.
             t.prefs.language = .de

@@ -195,7 +195,7 @@ import TerpCore
         Task.detached(priority: .utility) { Knacks.warm() }          // or the first request would wait for it
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"), object: nil, queue: .main) { _ in MainActor.assumeIsolated { Keys.learn() } }
         // Nobody is there to talk to: the microphone closes, and nothing waits for a yes.
-        let away: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.waker.close(); if self.job != nil || self.speaking || self.dictating || self.phase == .holding { self.stop() }; self.hangUp() } }
+        let away: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.waker.close(); self.awayFromKeyboard(); self.hangUp() } }
         // The numbers belong to the window they were made for.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } } } }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.permits.look(); self?.listenForEscape() } }
@@ -210,10 +210,20 @@ import TerpCore
         // Escape twice ends everything, in whichever app the mouse is being moved. The Escape that Terp presses in a game does not count.
         let twice: (NSEvent) -> Void = { [weak self] e in
             guard e.keyCode == 53, !e.isARepeat, e.cgEvent?.getIntegerValueField(.eventSourceUserData) != Fingers.mark else { return }
-            MainActor.assumeIsolated { guard let self else { return }; if Date().timeIntervalSince(self.escaped) < 0.7, self.job != nil || self.pilot.rolling || self.speaking || self.dictating { self.stop() }; self.escaped = Date() }
+            MainActor.assumeIsolated { self?.escape(at: Date()) }
         }
         self.twice = twice; listenForEscape()
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { twice($0); return $0 }          // in Terp's own windows
+    }
+
+    private var canStop: Bool {
+        job != nil || pilot.rolling || speaking || dictating || phase == .holding ||
+            watches.contains(where: \.canAct) || waiting.contains { $0.after != nil }
+    }
+
+    func escape(at now: Date) {
+        if (0..<0.7).contains(now.timeIntervalSince(escaped)), canStop { stop() }
+        escaped = now
     }
 
     /// macOS passes on keys pressed in other apps only to one that was trusted when it asked for them. So it is asked for again once Accessibility is allowed.
@@ -549,15 +559,15 @@ import TerpCore
         guard prefs.ready else { return show("home") }
         lastWord = Date()
         let known = tongue.command(t)                          // the English for it, if it is a short command in the user's language
+        if tongue.isStop(t) { return stop() }
         if phase == .holding {
             beginning.clear()
             let yes = tongue.verdict(t, to: wants), own = job != nil && guest == nil          // a question for another program is not about what the user asked for
             if yes != true, own, let m = Slips.merged(t, into: doing) { asked = m.goal; fixing = m; instead = true; waiting = [Next(goal: m.goal)] + waiting.filter(\.alone); return reply(false) }          // "make that four": a no, and what is meant
             guard let yes else { return put(line, answerHint) }
-            if !yes, !tongue.onlyAnswer(t), !tongue.isStop(t) { instead = true; asked = t; waiting = [Next(goal: t)] + waiting.filter(\.alone) }        // "no, send it to Ada instead"
+            if !yes, !tongue.onlyAnswer(t) { instead = true; asked = t; waiting = [Next(goal: t)] + waiting.filter(\.alone) }        // "no, send it to Ada instead"
             return reply(yes)
         }
-        if tongue.isStop(t) { return stop() }
         if dictating {
             if Words.endsDictation(known) { dictating = false; return tell("Dictation is off", aloud: false) }
             return write(t)
@@ -774,6 +784,7 @@ import TerpCore
         if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say) }          // asked for out loud, so it is said also when the voice is off
         if !speaking { finishPush() }
     }
+    func stopReading() { voice.hush() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -835,13 +846,30 @@ import TerpCore
     @ObservationIgnored private var unasked = false              // the job that runs began by itself, so what is dictated meanwhile still goes where it was said
     private func steps(of r: Routine, due: Bool = false) -> [Next] { runs += 1; return r.goals.map { Next(goal: $0, of: runs, due: due) } }
 
-    func stop() {
-        for w in watches where w.presses { remove(w) }      // nothing is pressed after a "stop"
+    func awayFromKeyboard() {
+        // Locking an idle Mac pauses the checks. It does not withdraw an
+        // earlier request for a follow-up when the owner is back.
+        if job != nil || speaking || dictating || phase == .holding { interrupt(cancelActions: false) }
+    }
+
+    func stop() { interrupt(cancelActions: true) }
+
+    private func interrupt(cancelActions: Bool) {
+        for w in watches where (cancelActions ? w.canAct : w.presses) { remove(w) }
+        for n in waiting { n.after?.drop() }
         late += Turns.lost(waiting); waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; heard = ""; tried = ""; aiming = nil; if open { ears.cut() }
         if pen { hangUp() }
         halting = job != nil; voice.hush(); pilot.stopRolling(); pilot.halt(); pilot.dropChoice()
         if phase == .holding { reply(false) }
         if job == nil { overlay.clear(); put(open ? ui("Stopped") : "") } else { line = ui("Stopping"); yours = false }
+    }
+
+    func register(_ w: Watch) {
+        // The worker emits its event asynchronously. Stop can run before
+        // delivery even after the worker has checked the available space.
+        if w.cancelled || (w.canAct && (halting || pilot.halted || locked)) { w.drop(); return }
+        for o in watches where o.same(as: w) { remove(o) }
+        watches.append(w)
     }
 
     private func on(_ e: Pilot.Event) {
@@ -857,7 +885,7 @@ import TerpCore
         case .said(let s):
             guard phase == .working, !halting, guest == nil, fixing == nil else { return }
             streamed += (streamed.isEmpty ? "" : " ") + s; line = streamed; sub = ""; yours = false; shownAt = Date(); speak(s, by: tongue)
-        case .watch(let w): for o in watches where o.same(as: w) { remove(o) }; watches.append(w)
+        case .watch(let w): register(w)
         case .drop(let w): remove(w)
         case .unwatch: for w in watches { w.drop() }; watches = []; waiting.removeAll { $0.after != nil }
         case .released: overlay.release()
@@ -1004,7 +1032,7 @@ import TerpCore
                 case .happened(let t):
                     let w = watches.first { $0.id == id }
                     watches.removeAll { $0.id == id }; NSSound(named: "Glass")?.play(); announce(t)
-                    guard let w, let goal = w.goal else { break }
+                    guard let w, !w.cancelled, let goal = w.goal else { break }
                     if locked { late.append("I did not do this, because the Mac was locked: \(goal.cut(80))") } else { waiting.append(Next(goal: goal, after: w)) }          // after what is still to be done
                 case .lost(let t): watches.removeAll { $0.id == id }; announce(t + ".")
                 }
