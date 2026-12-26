@@ -17,6 +17,7 @@ def rules():
     import accounts, app, bell, parts, silent, tongue
     check, until = S.check, S.until
     for on, said, want in ((False, "Be silent from now on.", True), (False, "please stay silent always", True), (False, "From now on, be silent", True), (False, "okay, turn on silent mode", True), (False, "no sound from now on", True),
+                           (False, "Would you please be silent from now on?", True), (False, "Um, be silent from now on.", True), (False, "Be silent from now on, thanks.", True), (False, "Would you tell her to be silent from now on?", None),
                            (False, "be silent", None), (False, "be quiet from now on", None), (False, "tell Ada to be silent from now on", None), (False, "turn on Silent Hill from now on", None), (False, "talk to me again", None),
                            (True, "Talk to me again.", False), (True, "you can talk again", False), (True, "turn silent off", False), (True, "talk to me about Rome", None), (True, "you can talk to my sister", None), (True, "turn off the silent alarm", None)):
         silent.on = on; check(f"{said!r} while it is {'on' if on else 'off'}: {want}", silent.wish(said) is want, silent.wish(said))

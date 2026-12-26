@@ -614,10 +614,10 @@ for c, some in IBERIA.items():
     for x in {*tongue.ALL[c].get("openers",[]), *tongue.ALL[c].get("closers",[])} - {*tongue.ALL[c]["please"]}:
         ok(f"{c}: {x!r} counts as a yes", words.verdict(x) is not True and words.verdict(f"{tongue.ALL[c]['yes'][0]}, {x}") is not True)
         ok(f"{c}: {x!r} in front of a stop is in its way", words.is_stop(f"{x}, {tongue.ALL[c]['stop'][0]}"))
-for c, some in dict(es="Para, porfa|Venga, para|¡Párate!|Ya párale|No sigas|No lo hagas|Olvídate|Para un momento|Para de una vez", pt="Nao, para|Olha, para|Para, se faz favor|Deixa estar|Deixa lá|Não faças isso|Para já|Já chega disso|Pode parar com isso").items():
+for c, some in dict(es="Para, porfa|Venga, para|¡Párate!|Ya párale|¡Párale tantito!|Detente tantito|No hagas nada más|¡Que no lo hagas!|¡Quieto ahí!|¡No le muevas!|¡Párale con eso!|¡Cancélalo ahorita!|¡Espérate, no sigas!|Estate quieto de una vez|No sigas|No lo hagas|Olvídate|Para un momento|Para de una vez", pt="Nao, para|Olha, para|Para, se faz favor|Deixa estar|Deixa lá|Não faças isso|Para já|Já chega disso|Pode parar com isso").items():
     tongue.use(c)
     for said in some.split("|"): ok(f"{c}: {said!r} does not stop", words.is_stop(said) and words.called_off(said, "job") == "")
-for c, some in dict(es="Para la canción|Pues para|Olvídate del coche|No sigas a Ana|Para un momento a pensar en esto|No lo hagas todavía por Ana", pt="Para já não|Deixa lá ver|Deixa isso na mesa|Basta um clique|Não continua assim|Olha para").items():
+for c, some in dict(es="Para la canción|No le muevas al volumen|No le sigas el juego|Pues para|Olvídate del coche|No sigas a Ana|Para un momento a pensar en esto|No lo hagas todavía por Ana", pt="Para já não|Deixa lá ver|Deixa isso na mesa|Basta um clique|Não continua assim|Olha para").items():
     tongue.use(c)
     for said in some.split("|"): ok(f"{c}: {said!r} stops", not words.is_stop(said) and words.called_off(said, "job") is None)
 for c, some in dict(es="Ni hablar|De ninguna manera|Sí, aguarda|Nada", pt="Nao|Nem pensar|De jeito nenhum|Sim, pera").items():

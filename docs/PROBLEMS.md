@@ -47,7 +47,7 @@ It was made on one PC: Windows 11, an NVIDIA card, a screen at 150%. For the PCs
 | AMD or Intel graphics, or none | With a plan or a key you need no card. This PC then hears on the processor, with a smaller speech model, as on GitHub's machines, where setup is tested. For a model of your own, see [LOCAL.md](LOCAL.md#1-pick-a-model) |
 | Small screen, large text, or scaling up to 300% | The bar and the settings shrink to fit, and long answers scroll |
 | Several monitors | Windows and marks go to the one you name. If one is unplugged, the settings window comes back to one that is there. Monitors with different scaling were only tried with stand-ins |
-| Another keyboard layout | The keys for a call and for typing move away from letters that you write with AltGr. [The dictation key does not](COMMANDS.md#the-keys) |
+| Another keyboard layout | Calls, typing and dictation avoid AltGr characters on loaded keyboards. [Settings shows any fallback](COMMANDS.md#the-keys). |
 | No administrator password | Setup needs none for TerpPilot itself. Microsoft's Visual C++ runtime does, if it is missing, and hearing on this PC does not load without it: ask whoever manages the PC |
 | A company's PC | A proxy in Windows' settings is used, also one that a script names. Where PowerShell scripts are not allowed, setup says so and stops |
 | A virtual PC, or yours over Remote Desktop | Windows gives no picture while the Remote Desktop window is minimized, so keep it open. For the microphone, see [It does not hear me](#talking-to-it) |
@@ -94,7 +94,7 @@ Most often the driver of the graphics card did that. TerpPilot then starts the b
 ## Talking to it
 
 **Nothing happens when I press Ctrl+Alt+L.**
-Give it a moment after the start: the first time, models have to load. If another program owns that key, or your keyboard writes a letter of your language with AltGr+L, as Polish ones do, TerpPilot takes **Ctrl+Alt+J**; Settings shows which one it is, or "Taken by another program" when both are gone. "Talk" on the bar does the same.
+Give it a moment on the first start while the models load. If another program needs the shortcut or AltGr+L types a character such as Polish ł, TerpPilot tries **Ctrl+Alt+J**. Check **Settings → Keys** for the active shortcut. If neither key is available, choose another letter or use **Talk** on the bar.
 
 **It does not hear me.**
 In Windows Settings, Privacy and security, Microphone, allow desktop apps to use it. Then choose the right microphone under System, Sound. Over Remote Desktop, the microphone stays on the PC you sit at until you allow it: close the connection, and in Remote Desktop Connection choose Show Options, Local Resources, Remote audio, Settings, Record from this computer. If the bar says "The microphone did not open", close other programs that may be using it. If it says "Your microphone is silent", look for a mute switch on the microphone or headset.

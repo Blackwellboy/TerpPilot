@@ -167,6 +167,67 @@ def timers():
     got = habits.Habits.listed(h)["timers"][0]; check("and one that comes back says so", got["at"] == at and got["about"].startswith("Every day at "), got)
 
 
+def change_keys():
+    """Another program owns both typing keys. Only our own threads get a message."""
+    import ctypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    take, give, used, came, back = u.RegisterHotKey, u.UnregisterHotKey, {}, [], []
+    writes, blocked = app.writes, "KH"
+    def register(w, i, how, code):
+        if chr(code) in blocked or chr(code) in used: return False
+        used[chr(code)] = k.GetCurrentThreadId(), i
+        return True
+    def release(w, i):
+        back.append(set(used))
+        del used[next(x for x in used if used[x] == (k.GetCurrentThreadId(), i))]
+        return True
+    def stop():
+        for tid, i in used.values(): u.PostThreadMessageW(tid, 0x12, 0, 0)
+        used.clear()
+    u.RegisterHotKey, u.UnregisterHotKey, app.writes = register, release, lambda key: False
+    try:
+        server = app.Server(logs=OUT / "keys/calls"); server.settings["press"] = "Alt + Ctrl + P"
+        server.shortcuts(came.append)
+        check("both typing keys taken", server.keys == dict(name="Ctrl + Alt + L", write=""))
+        server.set(typekey="U"); server.set(callkey="U"); server.set(callkey="P"); server.set(callkey="!")
+        check("another key works, neither it nor the answer key can be taken", set(used) == {"L", "U"} and app.access.beside.write == "Ctrl + Alt + U", used)
+        server.session = types.SimpleNamespace(state="live"); server.set(callkey="B")
+        check("the call keeps its own key", set(used) == {"L", "U"})
+        tid, i = used["L"]
+        server.session = None; server.change_keys()
+        check("the new key was taken before the old one was given back", back == [{"B", "L", "U"}], back)
+        u.PostThreadMessageW(tid, 0x312, i, ord("L") << 16)       # still on its way from the old one
+        check("when it ends the old key is free and the bar knows both", set(used) == {"B", "U"} and any(m == dict(t="key", name="Ctrl + Alt + B", write="Ctrl + Alt + U") for _, m in server.seen.queue))
+        for letter in "BU":
+            tid, i = used[letter]; u.PostThreadMessageW(tid, 0x312, i, ord(letter) << 16)
+        check("one action each", until(lambda: "write" in came and "toggle" in came) and sorted(came) == ["toggle", "write"], came)
+        stop(); again = app.Server(logs=server.logs); again.shortcuts(came.append)
+        check("the choices survive a restart", again.keys == server.keys, again.keys)
+        for letter, setting, owner, fallback in (("U", "callkey", "typing", "K"), ("B", "typekey", "calls", "L")):
+            stop()
+            logs = OUT / setting / "calls"
+            pc.keep(logs.parent / "settings.json", json.dumps(dict(callkey="B", typekey="U")))
+            blocked = letter
+            running = app.Server(logs=logs); running.shortcuts(came.append)
+            before, keys = used.copy(), running.keys.copy()
+            blocked = ""       # the other program gives it back while we are using the fallback
+            running.set(**{setting: letter})
+            check(f"the key saved for {owner} cannot be taken while its fallback works", fallback in used and letter not in used and used == before and running.keys == keys, used)
+            check(f"the note explains who owns {letter}", any(m["t"] == "note" and f"Ctrl + Alt + {letter}" in m["text"] and owner in m["text"] for _, m in running.seen.queue))
+            stop(); restored = app.Server(logs=logs); restored.shortcuts(came.append)
+            check(f"the key saved for {owner} returns on restart", restored.keys == server.keys and (restored.settings["callkey"], restored.settings["typekey"]) == ("B", "U"), restored.keys)
+            other = "typekey" if setting == "callkey" else "callkey"
+            blocked, before = "F", used.copy()
+            restored.set(**{other: "F"})
+            check(f"failed registration leaves {owner} untouched", used == before and restored.settings[other] == letter, used)
+            blocked = ""
+            restored.set(**{other: "F"}); restored.set(**{setting: letter})
+            check(f"changing the key for {owner} first frees {letter}", set(used) == {"F", letter} and restored.settings[setting] == letter, used)
+    finally:
+        stop()
+        u.RegisterHotKey, u.UnregisterHotKey, app.writes = take, give, writes
+
+
 def pages():
     """Every button of the list on the left has its page, and every page its button. A merge lost one once, and nobody saw it."""
     text = (Path(app.__file__).parent / "ui/panel.html").read_text("utf-8"); buttons = re.findall(r'<button data-page="(\w+)"', text); drawn = re.findall(r"(?m)^(\w+)\(\)\{", text[text.index("const V={"):]); known = re.findall(r"'(\w+)'", re.search(r"page=\[(.+?)\]\.includes", text)[1])
@@ -188,7 +249,8 @@ def opening():
             await self.shut.wait(); raise StopAsyncIteration
 
     async def go(hears, early=False):
-        s, known, asked = object.__new__(app.Server), threading.Event(), []; s.others, s.session, s.settings = {}, None, dict(language="en", talk=True); s.latest = {("settings", None): dict(t="settings", language="de")}
+        s, known, asked = object.__new__(app.Server), threading.Event(), []; s.others, s.session, s.settings = {}, None, dict(language="en", talk=True, callkey="L", typekey="U", hold="Ctrl+Alt+D"); s.latest = {("settings", None): dict(t="settings", language="de")}
+        s.keys, s.holds = dict(name="Ctrl + Alt + L", write="Ctrl + Alt + K"), types.SimpleNamespace(name="Ctrl+Alt+G")
         s.saw, s.asks, s.program = lambda d: None, asked.append, None
         def other_ears():
             known.wait(5)
@@ -203,6 +265,8 @@ def opening():
         await asyncio.sleep(.05); w.shut.set(); await run
         return before, w.got[n:], asked, s.others
     before, after, asked, _ = asyncio.run(go(True))
+    check("active fallbacks leave the saved letters alone", before and before[0]["typekey"] == "U" and before[0]["activehold"] == "Ctrl+Alt+G"
+          and before[0]["hold"] == "Ctrl+Alt+D" and set(before[0]["keyissues"]) == {"hold", "typekey"}, before)
     check("a new settings window has its settings before anybody knows what this PC can hear", before and before[0]["talk"] is True and before[0]["tongues"] and "ears" not in before[0], before); check("and is answered as well", asked == [dict(t="history")], asked)
     check("the ears come by themselves, with nothing that could undo what he changed meanwhile", after == [dict(t="settings", ears=True)], after)
     check("a speech library that does not load: it hears no other language, and the window works", asyncio.run(go(ImportError("no library")))[1] == [dict(t="settings", ears=False)])
@@ -211,4 +275,4 @@ def opening():
 
 
 if __name__ == "__main__":
-    pages(); opening(); rows(); cut_lines(); order(); answers(); again(); jobs(); coming_up(); timers(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    pages(); opening(); rows(); cut_lines(); order(); answers(); again(); jobs(); coming_up(); timers(); change_keys(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

@@ -34,6 +34,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Change your mind in the middle.** The old steps are dropped, and it goes on with what you meant. Try this: "No, the other one."
 - **Cover the words and test me.** On a web page the key words go under small covers. Each one goes when you say it, and what you missed comes back later. Try this: "Cover the important words and test me."
 - **What you missed, once.** Your PC slept, TerpPilot was closed or a question stood open: it asks about everything that was due in one question, instead of doing it late in silence or forgetting it. Try this: "What's waiting?"
+- **Choose the letters for calls and typing.** In the settings under Keys, when another program has Ctrl+Alt+L or Ctrl+Alt+K. Try this: "Open your settings."
 - **Routines go on where they stopped.** They can also wait, decide and ask, and be changed and taught by voice. A long request with three parts or more is done the same way, step by step. Try this: "Where did you stop?"
 - **Your phone as a remote.** Pair it in the settings, then talk or type on a page that your PC serves in your own network. It is off until you switch it on, and a yes is still only given on the PC. Try this: "What is on my screen?"
 - **TerpPilot for Linux, in `linux/`.** Early: tried on virtual desktops only, not yet on a real PC, with a real microphone or with a real model's answers. Try this: "Open the calculator."
@@ -97,8 +98,10 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Undo leaves alone what you changed yourself since.** What you typed in the box and a file you added to stay as they are. The newest request in the History says what Undo can try to put back, and the small Undo beside the bar stays its full eight seconds.
 - **Stop always frees the model.** If Claude or ChatGPT was running but said nothing any more, every later request waited behind it. After ten seconds it is replaced now.
 - "Undo that" says what cannot be taken back, such as forms that went out, and no longer undoes something older instead.
+- **The end of a sentence counts for the short commands as well.** "Search for lunch spots on Maps", "search the files on my laptop for payroll" and "search for bread recipes later" no longer end up in the search box of the page in front. "Stopp amal", "Fermati un attimo" and others stop a job too, and "wait, not that one" belongs to the job that is running.
 - After a crash in the middle of a long list, the question before the next try says how many of its rows went into that form already.
 - **A number in a name is that number.** Invoice 142 is not opened or read out when you said invoice 42, the timer for room 120 goes on when you cancel the one for room 12, and a tab, an app, a watch or an entry on a list called 2.3 is not taken for 2.2. A message from rider142 is not read out when you ask for rider42.
+- **A tick is not a save.** "Choose Friday, set the note to lunch and save it" could end with "Saved" although Save was never pressed. It checks that now when there was a tick or a choice among the steps as well, and also whether the last field you named is still empty.
 - "Copy for a report" says where in the program it went wrong, with the version. It never holds a name, a path or a text of yours.
 - It only plays 2048 on a page that is a 2048.
 - It understands more of how people talk, in six languages: words taken back, several requests in one breath, half sentences, stutters, an accent, spoken addresses, "one point five hours". A television in the room holds it up for less long. No real voices were used to check this, only written sentences.

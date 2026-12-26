@@ -13,9 +13,9 @@ import words
 
 on = False
 LASTS = r"(?:from (?:now|here) on|always|for good|forever|permanently|all the time|until i (?:say|tell you)(?: otherwise| so)?)"
-ON = re.compile(words.START + rf"(?:(?:be|stay|keep|remain|go) (?:completely |totally )?silent {LASTS}|{LASTS} (?:be|stay|keep|remain) (?:completely |totally )?silent"
+ON = re.compile(words.BEGINS + rf"(?:(?:be|stay|keep|remain|go) (?:completely |totally )?silent {LASTS}|{LASTS} (?:be|stay|keep|remain) (?:completely |totally )?silent"
                 r"|(?:turn|switch) on (?:the )?silent(?: mode)?|(?:turn|switch) (?:the )?silent(?: mode)? on"
-                rf"|(?:make )?no (?:more )?sounds?(?: at all)? {LASTS}|{LASTS} (?:make )?no (?:more )?sounds?)(?: please)?$")
+                rf"|(?:make )?no (?:more )?sounds?(?: at all)? {LASTS}|{LASTS} (?:make )?no (?:more )?sounds?)(?: please| thanks| thank you)?$")
 ALONE = re.compile(words.START + r"(?:(?:be|stay|keep|go) silent|silent(?: mode)?)(?: please)?$")
 OFF = re.compile(words.START + r"(?:talk to me(?: again)?|you can (?:talk|speak)(?: to me)?(?: again)?|start (?:talking|speaking)(?: to me)? again"
                  r"|(?:turn|switch) off (?:the )?silent(?: mode)?|(?:turn|switch) (?:the )?silent(?: mode)? off|(?:stop being|end|leave) silent(?: mode)?)(?: now| please)*$")

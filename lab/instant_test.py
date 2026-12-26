@@ -68,13 +68,17 @@ check("Search by itself is no half sentence", not words.trails("Search.") and no
 check("a place that begins with Google is no search", at_once("Google Maps") == [("go", reflex.HOMES["google maps"])], at_once("Google Maps"))
 for text, what in {"search for lofi hip hop": "lofi hip hop", "search YouTube for lofi": "lofi", "search up lofi": "lofi", "search lofi on YouTube": "lofi", "google best pizza in miami": "best pizza in miami", "look for youtube": "youtube", "search for up the hill": "up the hill", "search for this is america": "this is america"}.items():
     got = at_once(text); check("a real search is still one: " + text, got[0] and got[0][0] in ("search", "site") and got[0][1].endswith("results for " + what), got)
-for text in ("search my files for the lease", "Search my computer for the lease.", "search all my files for lease", "search through my downloads for the invoice", "search the code for todo", "search our chat for the address", "search downloads for the invoice",
+for text in ("search for a timeout in the logs", "search for retry tokens in the terminal", "search for RetryPolicy in our codebase", "search for the build number in my terminal output", "search for RetryPolicy in VS Code",
+             "search my files for the lease", "Search my computer for the lease.", "search all my files for lease", "search through my downloads for the invoice", "search the code for todo", "search our chat for the address", "search downloads for the invoice",
              "search my bank statements for rent", "search my medical records for allergies", "search for my saved passwords", "search for my passport number", "search for my credit card number", "search for my account number", "search for our routing number", "look for rent in my statements",
              "look for my tax return", "look for my lease in my documents", "search for the photo from Rome in my pictures", "search for a file called lease", "search for emails from Ana", "search for my favorite band", "search my name"):
     check("his own things are not put into the search box of a website: " + text, at_once(text) == [None], at_once(text))
 import tongue
 for code, text, want in (("de", "Such nach meinem Mietvertrag", None), ("de", "Suche nach einer Datei namens Mietvertrag", None), ("de", "Suche nach Flügen nach Oslo", "results for flügen nach oslo"), ("es", "Busca en mis archivos el contrato", None),
-                         ("es", "Busca al médico en los contactos", None),
+                         ("de", "Such nach Mails von der Hausverwaltung", None), ("de", "Such nach E-Mails vom Steuerbüro", None), ("de", "Such nach Nachrichten von der Kita", None),
+                         ("de", "Such nach Lohnzettel im Posteingang", None), ("de", "Such nach Befund in den Mails", None), ("de", "Such nach Verträgen in den Downloads", None),
+                         ("de", "Such nach Kundennummer im Chat", None), ("de", "Such nach Diagnose in den Dokumenten", None), ("de", "Such nach Nachrichten aus Wien", "results for nachrichten aus wien"),
+                         ("es", "Busca al médico en los contactos", None), ("pt", "Busca resultados no Gmail", None),
                          ("es", "Busca en internet un fontanero", "google results for un fontanero"), ("fr", "Cherche des vols pour Oslo", "results for des vols pour oslo"), ("it", "Cerca voli per Oslo", "results for voli per oslo")):
     tongue.use(code); got = reflex.find(tongue.en(text), Page(), desktop=Desktop()); check("and in the other languages: " + text, (got and got.name) == want, got)
 tongue.use("en")
@@ -92,7 +96,7 @@ for text, what in (("search for Outlook for Mac", "outlook for mac"), ("look for
 check("nor is what he wants looked up in a program he has", reflex.find("search discord for the address", Page(), desktop=Has()) is None and reflex.find("search gifts for dad", Page(), desktop=Has()).name == "results for gifts for dad")
 for text, what in {"search the web for lease": "lease", "search the internet for lease law": "lease law"}.items():
     got = at_once(text); check("the web is the web, and not this site: " + text, got == [("site", "google results for " + what)], got)
-for text in ("search the best recipe for lasagna", "search for jobs in computer science", "search for videos of cats", "search for documents about the moon landing", "search for a way to clean the drive", "search windows for sale", "search table for two", "search my heart will go on"):
+for text in ("search for retry patterns in Python", "search the best recipe for lasagna", "search for jobs in computer science", "search for videos of cats", "search for documents about the moon landing", "search for a way to clean the drive", "search windows for sale", "search table for two", "search my heart will go on"):
     got = at_once(text); check("and all else is searched where he is: " + text, got[0] and got[0][0] == "search", got)
 class Wiki(Page):
     tabs = [tab(20, "Cat - Wikipedia", True), tab(22, "Home / X")]; url = "https://en.wikipedia.org/wiki/Cat"
@@ -222,7 +226,7 @@ for text, want in {"Close Spotify, sorry, close Discord": ["close discord"], "Op
                    "Remind me in ten minutes to say sorry to Anna": ["timer 10 minutes, to say sorry to Anna"], "Scratch that.": ["erase erase"]}.items():
     got = does_first(text); check("what he means is clear, so it is done at once: " + text, got == want, got)
 FORM = "Put 5 in the quantity of the lamp and save it"
-for text in ("Never mind the last part.", "Actually, never mind the saving.", "Sorry, put 6.", "I mean six.", "Not the lamp, the desk."): check("a change to what is being done: " + text, words.goes_on(FORM, text))
+for text in ("Never mind the last part.", "Actually, never mind the saving.", "Sorry, put 6.", "I mean six.", "I meant open the second one.", "I mean click that one.", "Not the lamp, the desk."): check("a change to what is being done: " + text, words.goes_on(FORM, text))
 for text in ("Never mind.", "Never mind the last part, stop.", "Stop.", "Open Spotify.", "Thanks."): check("  and this is none: " + text, not words.goes_on(FORM, text))
 
 # ---- talk that ends in the name of a button ----------------------------------------------------

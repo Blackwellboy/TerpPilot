@@ -49,6 +49,7 @@ MODEL = [
     "turn the volume to eighty and open Spotify, no make that twenty", "open Discord and open Spotify, scratch that, just Spotify", "close this tab and open Spotify actually no don't do any of that",
     "close the tab and open Discord, never mind, keep the tab", "search for cats, no, dogs, and open the first one",
     # all of it is for later
+    "Set a timer for twenty minutes for the pasta, not now", "Set a timer for ten minutes for tea not now please", "Remind me in an hour to call Sam, not now.",
     "open Netflix and turn the volume to 40 when I say movie night", "mute it and close this tab every night at eleven", "open Discord and turn the volume to 30 whenever I say stream mode", "open Netflix and turn the volume to 40, call that movie night",
     # what stands in front is no chatter
     "Don't do it yet. Close the calculator.", "Don't do anything yet. Close this tab.", "Wait until I say go. Close the calculator.", "Hold off for a second. Close this tab.", "Not yet. Close the calculator.", "Under no circumstances. Close the calculator.",
@@ -59,7 +60,17 @@ MODEL = [
     'Open Disc. "Open Discord."', 'Close this tab. "Close this tab."', 'Search for cats. "Close this tab."',
     "And then my boss goes. Close the calculator.", "He was like. Open Discord.", "For example. Close the calculator.", "I didn't say. Close the calculator.",
     "no full screen", "no full screen please", "okay no full screen", "no scrolling", "no mute", "no alarm tomorrow at 7", "no timer for ten minutes",
+    # names of his own things, even with a change of language halfway through
+    "search mis correos for the dentist invoice", "search for invoice en mi correo", "search my correo for dentist", "search in mis files for contrato", "search for contrato en mis archivos",
+    "search in my mensajes for recibo", "search for payslip en mis emails", "search en mi carpeta de trabajo for nómina", "search correo en Gmail for the rent",
+    "search mis fotos for dentist", "search en mi computadora for the receipt", "search mi Gmail for bills", "search my Gmail for bills",
     # searches
+    "search the files on my laptop for payroll", "search the documents in my downloads for invoices",
+    "search for lunch spots on Maps", "search Maps for a pharmacy",
+    "Search for bread recipes later", "Google train times later please", "Close the calculator and open Spotify later.",
+    "Search for payroll in my files later today", "Search for a timeout in the logs later tonight", "Search for bread recipes later this afternoon, please.",
+    "Close the calculator and open Spotify later today.", "Close the calculator and open Spotify later this evening, thanks.",
+    'Search for "payroll" in my files later this morning.',
     "Search for cats. Please don't.", "Google the concert, please do not do that.", "Search YouTube for cats only if I say go", "Search for cats unless I say stop", "Google train times when I say go",
     "Search for cats only if you see the warning.", "Google train times only when the tab opens.",
     "search for cats, I mean dogs", "Search for Bitcoin, no, Ethereum.", "Search for Bitcoin. No wait, Ethereum.", "search for cats, scratch that, dogs", "search for cats, never mind", "google best pizza in Miami no wait Tampa", "Search YouTube for dinosaurs. No, sharks.",
@@ -74,6 +85,7 @@ MODEL = [
     "Repeat after me. Close the calculator.", "Say I say party. Open Discord.", "Let's say he calls. Close the calculator.", "I don't want you to do this. Close the calculator.", "You should never do this. Close the calculator.", "As he said. Close the calculator.",
     "go to to-do", "start recording", "start YouTube",
     # taken back at the very end
+    "Search receta de arroz, mejor no", "search for tickets, olvídalo", "search for train fares, déjalo", "close the calculator and open Discord, mejor no",
     "pause the video, never mind", "turn the volume to fifty. No. Stop.", "mute it, no, don't", "open Discord, actually no", "close the calculator... forget it",
     # another name, not another spelling
     "Click Christina", "Open Contacts"]
@@ -101,10 +113,13 @@ AT_ONCE |= {
     "hey can you hear me, can you open Discord": ["app discord"], "close the calculator and open Discord, thanks": ["close calculator", "app discord"],
     "start Word": ["app word"], "start up the calculator": ["app calculator"], "fire up Discord please": ["app discord"], "open Discord and start Spotify": ["app discord", "app spotify"],
     'Search for "Please Don\'t"': ["search results for Please Don't"], 'Search for "If I Say Go"': ["search results for If I Say Go"],
+    'Search for "See You Later"': ["search results for See You Later"],
+    'Search for "Later Today"': ["search results for Later Today"], 'Search for "See You Later Tonight"': ["search results for See You Later Tonight"],
+    "Search for 28 Weeks Later": ["search results for 28 weeks later"], "Search for later life insurance": ["search results for later life insurance"],
     "search here for refund": ["search results for refund"], "google search cats": ["site google results for cats"], "google search for cats": ["site google results for cats"], "google for cats": ["site google results for cats"], "google search console": ["site google results for search console"], "No. Full screen.": ["full full screen"]}
 for x in ("hold on by wilson phillips", "leave the door open", "keep the faith", "just kidding rowling", "oops I did it again", "that's it I'm done", "Yeah Yeah Yeahs", "stop",
-          "show and tell", "plug and play drivers", "point and click games", "no country for old men", "No Doubt", "love actually trailer", "sorry by justin bieber", "never mind by nirvana", "wait wait don't tell me podcast", "Actually Romantic", "i mean it lyrics", "salt and pepper",
-          "If Only", "Please Don't Go", "If I Say Go", "Don't Look Up", "28 Days Later", "copy and paste in vim", "the web summit", "cats or dogs", "new tab page extension", "this is america", "the error function"):
+          "mejor no", "olvídalo", "show and tell", "plug and play drivers", "pause and play icons", "pause and play buttons", "point and click games", "no country for old men", "No Doubt", "love actually trailer", "sorry by justin bieber", "never mind by nirvana", "wait wait don't tell me podcast", "Actually Romantic", "i mean it lyrics", "salt and pepper",
+          "If Only", "Please Don't Go", "If I Say Go", "Don't Look Up", "28 Days Later", "copy and paste in vim", "the web summit", "cats or dogs", "new tab page extension", "this is america", "the error function", "mi gente", "receta de chilaquiles"):
     AT_ONCE["Search for " + x] = ["search results for " + x.lower()]
 AT_ONCE |= {"Search the web for free icon packs.": ["site google results for free icon packs"], "search Amazon for a used thinkpad": ["site amazon results for a used thinkpad"], "search for lofi and play the first one": ["search results for lofi", "model"]}
 

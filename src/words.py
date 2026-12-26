@@ -1417,11 +1417,11 @@ def quotes(text):
 
 
 # A new sentence that is still about the one before it: "and make it urgent", "no, make that five", "send it".
-ABOUT_IT = re.compile(r"^(?:(?:um|uh|oh|please|just|actually) )*(?:(?:and|or|but|with|for|to|no|not|wait|sorry|oops|whoops|actually|instead|except|make it|make that)\b|(?!is\b|was\b|does\b|did\b)\w+ (?:it|that|them|those)\b)")
+ABOUT_IT = re.compile(r"^(?:(?:um|uh|oh|please|just|actually) )*(?:(?:and|or|but|with|for|to|no|not|wait|sorry|oops|whoops|actually|instead|except|i meant?|make it|make that)\b|(?!is\b|was\b|does\b|did\b)\w+ (?:it|that|them|those)\b)")
 
 
 # What is not to be done belongs to what is being done: "don't save it", "but please do not press send". "Don't worry", "don't forget the milk" and what he wants kept to from now on ("don't look at this site") do not
-DONT = re.compile(r"(?:(?:um|uh|oh|okay|ok|hey|wait|well|no|but|and|so|please|just|actually) )*(?:don't|dont|do not) (?!.*\b(?:(?:when|whenever|if) i|from now on|any ?more|ever|yourself|with windows)\b)"
+DONT = re.compile(r"(?:(?:um|uh|oh|okay|ok|hey|wait|well|no|but|and|so|please|just|actually|(?:hold|hang) on(?: a (?:second|sec|moment|minute))?) )*(?:don't|dont|do not) (?!.*\b(?:(?:when|whenever|if) i|from now on|any ?more|ever|yourself|with windows)\b)"
                   r"(?!(?:you|we|they|i|he|she|worry|mind|bother|forget|know|think|even|care|ask|be|stop|panic|sweat|laugh|talk|disturb|get me wrong|do (?:it|that|this)$|look|listen|watch|track|remember|limit|read|check my|(?:tell|let) (?:me|us)|(?:un)?mute)\b)\w")
 
 
@@ -1433,8 +1433,8 @@ def goes_on(first, second):
     """He was silent for a second or two in between. Is the second part more of the same request? Not if it stands by itself: another order, a question, an answer, or what a listener says."""
     said = " ".join(clean(second))
     dont = "?" not in second and (DONT.match(said) or LESS.match(said))
-    kept = dont or len(said.split()) > 2 and re.match(r"(?:(?:but|and|no|actually|please|just) )*(?:don't|dont|not)\b", said)       # "but don't send it": no answer to anything, and the most important half
-    if not said or not LESS.match(said) and any(is_stop(" ".join(said.split()[:n])) for n in range(1, 5)) or only_answer(second) and not kept or is_um(second) or is_nod(second) or is_goodbye(second) or mode(second) or only_complaint(second) or blames(second) and called_off(second) is not None:
+    kept = dont or len(said.split()) > 2 and re.match(r"(?:(?:but|and|no|wait|actually|please|just) )*(?:don't|dont|not)\b", said)       # "but don't send it": no answer to anything, and the most important half
+    if not said or not dont and any(is_stop(" ".join(said.split()[:n])) for n in range(1, 5)) or only_answer(second) and not kept or is_um(second) or is_nod(second) or is_goodbye(second) or mode(second) or only_complaint(second) or blames(second) and called_off(second) is not None:
         return False
     if settles(first) >= 1.8:
         return True                             # "find me a", "the invoice in": whatever comes is the rest of it

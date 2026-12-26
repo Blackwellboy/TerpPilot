@@ -113,11 +113,12 @@ ITEMS = [(re.compile(r"//(?:www\.|m\.)?youtube\.com"), re.compile(r"youtube\.com
          (re.compile(r"//(?:www\.)?reddit\.com"), re.compile(r"/comments/(\w+)"))]
 # "Search for cats, I mean dogs", "Bitcoin, no, Ethereum", "close the tab and open Discord, wait no, don't close it". With a mark in front of it one such word is enough; without one it can be a title: "No Doubt", "Actually Romantic"
 TAKEN = re.compile(r"(?:[,;.!?\u2026\u2013\u2014]|\s-)[\s.\"\u201d]*(?:(?:uh|um|uhm|er|oh|ah|and|but|or|well|okay|ok|hmm)\b[\s,.]*)*(?:(?:no|nope|nah)\b(?! (?:rush|hurry|worries|problem))|wait\b|actually\b|i mean\b(?! it\b)|i meant\b|sorry\b|scratch that\b|never ?mind\b|not\b|"
-                   r"forget (?:it|that|about)\b|don['\u2019]?t\b(?! worry)|do not\b|make (?:that|it) (?:an? )?\w+\W*$|or rather\b|rather\b|instead\b|"
+                   r"(?:mejor no|olv[ií]dalo|d[eé]jalo)\W*$|forget (?:it|that|about)\b|don['\u2019]?t\b(?! worry)|do not\b|make (?:that|it) (?:an? )?\w+\W*$|or rather\b|rather\b|instead\b|"
                    r"just kidding\b|kidding\b|on second thoughts?\b|(?:hang|hold) on\b|w?oops\b|cancel (?:that|it|the)\b|stop\W*$|(?:leave|keep) (?:it|that|this|the|them)\b)|"
                    r"\b(?:no,? wait|wait,? no|oh,? wait\b|(?:just|i'm|only) kidding\W*$|on second thoughts?\b|or rather\b|scratch that|i mean(?! it\b)|i meant|actually,? (?:no|don['\u2019]?t|not)|no (?:in|on|for) \w+\W*$|(?<!for )(?<!search )never ?mind\W*$)", re.I)
 # "Open Netflix and turn the volume to 40 when I say movie night", "... every night at eleven": what stands at the end is about all of it, so none of it is for now
-ALL_LATER = re.compile(r"\b(?:(?:whenever|each time|every ?time) i\b|(?:when|if|once|as soon as) i(?:'m)? (?:say|get|come|leave|start|finish|wake|press|hit|type|call|go|sit|am|done|back|home|ready)\b|(?:every|each) (?:single )?(?:other )?(?:day|night|morning|evening|afternoon|week|weekday|weekend|hour|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b|(?:and )?call (?:that|this|it|all that) (?!off\b|in\b|back\b|up\b)\w+)", re.I)
+LATER_SUFFIX = r"later(?:\s+(?:today|tonight|this\s+(?:morning|afternoon|evening)))?(?:,?\s+(?:please|thanks|thank\s+you))?\W*$"
+ALL_LATER = re.compile(rf"\b(?:{LATER_SUFFIX}|(?:whenever|each time|every ?time) i\b|(?:when|if|once|as soon as) i(?:'m)? (?:say|get|come|leave|start|finish|wake|press|hit|type|call|go|sit|am|done|back|home|ready)\b|(?:every|each) (?:single )?(?:other )?(?:day|night|morning|evening|afternoon|week|weekday|weekend|hour|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b|(?:and )?call (?:that|this|it|all that) (?!off\b|in\b|back\b|up\b)\w+)", re.I)
 ENGINES = {"youtube": "https://www.youtube.com/results?search_query=", "twitter": "https://x.com/search?q=", "x": "https://x.com/search?q=", "google": "https://www.google.com/search?q=",
            "reddit": "https://www.reddit.com/search/?q=", "github": "https://github.com/search?q=", "twitch": "https://www.twitch.tv/search?term=", "amazon": "https://www.amazon.com/s?k="}
 WHERE = "|".join(ENGINES)
@@ -274,7 +275,7 @@ NO_NAME = re.compile(r"\b(?:\w|said|says|say|the|my|an|this|that|your|no|not|don
 # ... but these are: "set a push up timer", "a check in timer for ten minutes"
 COMPOUND = re.compile(r"\b(?:check ?(?:in|up|out)|start up|make ?up|push ?ups?|stop motion|show ?time|open house|take ?off)\b")
 # He takes it back or says it again in the same breath: "to call mom, no, at six", "for the pasta, make that twelve", "never mind". "To say no to the raffle", "for the no knead bread" and "I mean it" are what it is about
-TURNED = re.compile(r"\b(?:(?<!\bto )(?<!\bsay )never ?mind|scratch that|on second thought|i meant|i mean(?! it\b)|(?<!\bto )(?<!\bthe )actually|no don't|or rather|make (?:it|that)(?= (?:\d|at\b|for\b|in\b|a (?:quarter|half)\b|half\b|quarter\b|" + "|".join([*NUMBERS, *TENS]) + r"\b)))\b|\b(?<!\bto )(?:forget|cancel) (?:it|that|about it)$|"
+TURNED = re.compile(r"\bnot(?: now)?$|\b(?:(?<!\bto )(?<!\bsay )never ?mind|scratch that|on second thought|i meant|i mean(?! it\b)|(?<!\bto )(?<!\bthe )actually|no don't|or rather|make (?:it|that)(?= (?:\d|at\b|for\b|in\b|a (?:quarter|half)\b|half\b|quarter\b|" + "|".join([*NUMBERS, *TENS]) + r"\b)))\b|\b(?<!\bto )(?:forget|cancel) (?:it|that|about it)$|"
                     r"(?<!\bsay)(?<!\bsays)(?<!\bsaid)(?<!\bsaying)(?<!\bthe)(?<!\ba)(?<!'s)(?<!\bis)(?<!\bare)(?<!\bhas)(?<!\bhave)(?<!\bwith)(?<!\bmy)(?<!\bi'm)(?<!\bam)(?<!\bso)(?<!\bfeel) (?:no|nope|sorry|oops)\b|(?<!\bto)(?<!\bthe)(?<!\ba)(?<!'t)(?<!\bi)(?<!'ll)(?<!\bwill)(?<!\bcan)(?<!\bshould) (?:wait|hold on)(?! (?:for|in|at|on|by|until|till|with|here|there|times?|list)\b)\b|"
                     r"\b(?:to to|the the|a a)\b|\b(?:or|not) at (?=\d|(?:" + "|".join(NUMBERS) + r")\b)")
 # A second one without its unit: "for the soup, twelve for the rice", "to pick up Emma, at five to pick up Liam"
@@ -331,7 +332,7 @@ LENGTHS = [(re.compile(x), y) for x, y in ((r"\b(?:an? )?quarter of an hour\b", 
 
 def quiet_for(text):
     """"Be quiet for ten minutes": how many seconds, or nothing. The marks he puts are kept: "for five minutes, two hours would be too long" is five minutes."""
-    said = re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", words.hushed(text))         # 1,000 is a thousand, and 1.5 is one and a half
+    said = re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", words.hushed(smooth(text)))         # 1,000 is a thousand, and 1.5 is one and a half
     said, marks, parts = re.sub(r"(\d)[.,](\d)", r"\1point\2", said), set(), []
     for part in re.split(r"[,;:.!?\u2026\u2014]+", said):
         part = " ".join(words.clean(part))
@@ -631,7 +632,7 @@ ITS_OWN = (r"(?:(?:open|click|play|read|tell|give|pick|choose|select|close|pause
            r"what(?:'s| is| are) the\b|summari[sz]e (?:it|that|this|them|the)\b|go (?:to|back)\b|switch (?:to|back)\b|look (?:at|up|for)\b|scroll (?:up|down|to)\b|turn (?:it|the (?:volume|sound|music)|up|down)\b|(?:add|put) (?:it|that|them) (?:to|on|in|into)\b|let me know\b)")
 AFTER_HUNT = re.compile(rf"[\s,.;]*(?:{THEN_ON}(?={SOFTLY}(?:{AFTER_SEARCH}|{ITS_OWN}|search (?:for|up|on)\b|google\b))|\b(?:and )?then\b,?\s+(?={SOFTLY}(?:close|pause|play|open|mute|go|start|stop|make|set|put)\b)|,\s+(?={SOFTLY}{ITS_OWN}))", re.I)
 # "Show and tell", "point and click": a name, not two requests. "Stop and go back" is none.
-PAIR = re.compile(r"\b(?:show and tell|wait and see|plug and play|point and click|press and play|stop and (?:go|start|look|read|think)|start and stop|open and close|give and take|look and see|kiss and make up|pick and (?:choose|select)|"
+PAIR = re.compile(r"\b(?:show and tell|wait and see|plug and play|point and click|press and play|pause and play (?:icons?|buttons?|symbols?)|stop and (?:go|start|look|read|think)|start and stop|open and close|give and take|look and see|kiss and make up|pick and (?:choose|select)|"
                   r"set and start|cut and make)\b(?! (?:it|that|this|them|the|me|my|a|an|to|back)\b)", re.I)
 BUTTON = re.compile(r"(?:click|press|tap|hit|push)\b")      # "click Save and close" is one button, "click save and close the window" is two things
 ONE_BUTTON = re.compile(r"\s*and (?:open|go|read|write|close|show|find|type|give|like|check|look|see|start|post|send|reply|delete|buy|follow)(?=\W*(?:please\W*)?(?:$|\b(?:and|then)\b))", re.I)
@@ -1250,15 +1251,19 @@ _KEPT = (r"(?:files?|folders?|documents?|docs?|pdfs?|spreadsheets?|sheets?|downl
 # More places to look in, but "the man in the window" and "food on the table" are none
 _SPOT = rf"(?:(?!the (?:windows?|table|net)\b){_MINE} (?:\w+ )?(?:{_KEPT}|web|internet|net|site|website|phone|channel|server|notepad|windows?|app|list|table|settings))"
 # What is his, or here on this PC, and any other place that is not the box in front. In the search box of the site he happens to be on, his words would only be shown to strangers
-PRIVATE = re.compile(rf"(?:(?:all|through|across|in|inside|on|of) )*(?:{_SPOT}|files|documents|downloads|messages|e ?mails?|mails?) for .+|.+ (?:in|on|inside|from|under|through|across) (?:(?:all|of) )*(?:{_SPOT}|documents|downloads)|"
+PRIVATE = re.compile(rf"(?:(?:all|through|across|in|inside|on|of) )*(?:{_SPOT}|files|documents|downloads|messages|e ?mails?|mails?)(?: (?:on|in|inside|under) {_MINE} (?:\w+ )?{_KEPT})? for .+|.+ (?:in|on|inside|from|under|through|across) (?:(?:all|of) )*(?:{_SPOT}|documents|downloads)|"
+                     rf".+ (?:in|inside|from|through) (?:{_MINE} (?:\w+ )?(?:logs?|terminals?|output|code ?base)|vs ?code|visual studio code)|"
+                     rf".*\b(?:(?:mis?|nuestr[oa]s?) {_KEPT}|(?:my|our|mis?|nuestr[oa]s?|en (?:el|la|los|las)) (?:correos?|mensajes?|archivos?|carpetas?|documentos?|contactos?|fotos?|computadoras?|calendario|historial)|(?:en|mi|my|our|nuestr[oa]) (?:gmail|outlook|whatsapp|telegram))\b.*|"
                      rf"(?:(?:an?|any|some|all|{_MINE}) )*(?:files?|folders?|documents?|e ?mails?|mails?|messages?) (?:called|named|from|to|i|we|that|with)\b.*|(?:my|our) (?:\w+ )?{_KEPT}\b.*|"
                      r"my (?:own|name|address|favou?rite|last|latest|old|new|first|next|current|city|town|street|school|company)\b.*")
 
 # The same in the five other languages, where the words after "search for" stay as he said them. One of these is enough, and the brain looks at the rest
-THEIRS = re.compile(r"(?i)\b(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?|datei(?:en)?|ordner|mis?|nuestr[oa]s?|archivos?|carpetas?|mon|ma|mes|nos|notre|fichiers?|dossiers?|meus?|minhas?|noss[oa]s?|arquivos?|ficheiros?|pastas?|"
+THEIRS = re.compile(r"(?i)\b(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?|datei(?:en)?|ordner|"
+                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen)|auf der festplatte|"
+                    r"mis?|nuestr[oa]s?|archivos?|carpetas?|mon|ma|mes|nos|notre|fichiers?|dossiers?|meus?|minhas?|noss[oa]s?|arquivos?|ficheiros?|pastas?|"
                     r"mi[oae]|miei|nostr[oaie]|file|cartell[ae]|en los contactos)\b")
 
-NAMES = "|".join(sorted(map(re.escape, HOMES), key=len, reverse=True))
+NAMES = "|".join(sorted(map(re.escape, [*HOMES, "maps"]), key=len, reverse=True))
 ABROAD = r"(?:(?: dot)? (?:com|org|net|tv|co uk|uk|us|de|ca))?"
 OWN = r"(?:the |my |our |this |that )(?:whole )?(?:web|internet|page|site|website|app|folder|files|e ?mails?|mails?|inbox|drive|computer|pc|history|messages|chats?)"
 # "Search eBay for shoes", "search the web for lamps", "search for boots on bestbuy.com": he says where, and that is not known here. Typed into the box in front, it would be the wrong site.
@@ -1283,6 +1288,8 @@ def hunt(text, page, look, tabs, recent, desktop):
     what, site = next(g for g in (m[2], m[4], m[6], m[9]) if g), next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
     what = re.sub(r"^(?:(?:um|uh|uhm) )+(?=\w)", "", what)
     what = re.sub(r"\b(the|a|an|that|this|some|my) (?:(?:um|uh|uhm) )*(?:\1 |(?<=m |h ))(?=\w)", r"\1 ", what) if tongue.code == "en" else what         # "the, um, the dinosaur song"
+    if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
+        return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
     if TAKEN.search(text) or MEANT.search(text) or POINTED.fullmatch(what) or what in POINTED_TOO or MORE.search(what) or ELSEWHERE.fullmatch(what) or re.search(r"\b(?:search for|(?:can|could|would) you|(?<= )(?:please (?:don'?t|do not)|only (?:if|when)|(?:if|when|unless) i (?:say|ask|tell|nod)))\b", what):
         return None                                 # he changed his mind on the way, or it has to be read first, or it is two things
     if not site and ((at := re.fullmatch(r".+ (?:on|in) (?:the )?([\w ]+)", what)) and at[1] in HOMES and at[1] not in {*ENGINES, "wikipedia"} or m[4] and re.match(r"(?:(?:in|on|through) )?(?:(?:the|my|our|this|these|those) (?:\w+ )?(?:logs?|code|code ?base|docs?|documentation|manual|wiki|registry|settings|terminal|output|library|playlists?|channel|server|store|app|transcript|chat|thread|results?|list|table|sheet)|online) for \w", what)

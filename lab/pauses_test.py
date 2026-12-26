@@ -182,6 +182,7 @@ def rule():
     more = ["and make it urgent", "No, make that five.", "with four shelves", "the red one", "Actually, make it 6.", "for Priya", "but only the first two", "but don't send it", "Not that one.", "do not save it", "Don't send it. Save it as a draft."]
     alone = ["Open the calculator.", "Then open the calculator.", "Is Priya in that list?", "And what time is it?", "Never mind.", "Never mind, go back.", "Cancel that and go home.", "Thanks.", "Yes.", "No.", "No, don't.", "Yes, do it.", "Okay.", "Mhm.", "Um.", "Stop.", "I'm back.", ""]
     bad = [x for x in more if not words.goes_on("Add an order for a lamp.", x)] + [x for x in alone if words.goes_on("Add an order for a lamp.", x)] + [x for x in ("red lamp", "who won the race", "open door") if not words.goes_on("Search for the", x)]
+    bad += [t for t in ("Hold on, don't close it.", "Hang on, do not save it.", "Hold on a second, don't send it.") if not (words.corrects(t) and words.goes_on("Finish the form.", t))]
     check("what belongs to the sentence before", not bad, bad)
 
 

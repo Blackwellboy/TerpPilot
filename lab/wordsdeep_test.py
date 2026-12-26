@@ -160,6 +160,7 @@ def takes_back():
     check("stop, everybody", words.stops_all("stop everything") and words.stops_all("Stop everybody, open Paint") and not words.stops_all("stop") and not words.stops_all("stop, then cancel everything on Friday"))
     every("he goes on with something else", "No, the other one|No, just open the folder|No, Anna|wait, the blue one|actually make it five|sorry, Friday|no, five|no, at five|no, for Anna|no, Friday's".split("|"), words.instead)
     every("he does not", "no|no, leave it|no, don't open it|no, I'm on the phone|no, in a minute|no, that's the wrong one|no, keep it|No. No!|".split("|"), lambda t: not words.instead(t))
+    every("wait, not that points back at the running job", ["Wait, not that.", "Wait, not that one.", "Wait, not this one."], lambda t: words.corrects(t) and words.goes_on("Open the first one.", t))
     every("this corrects what runs", "No, the other one|wait, the blue one|actually make it five|don't save it|but please do not press send|I meant Friday|not that one|no, five".split("|"), words.corrects)
     every("this does not", "no problem|no worries|not bad|no idea|not really|don't worry|don't forget the milk|open Paint|yes|no|".split("|"), lambda t: not words.corrects(t))
 

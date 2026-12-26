@@ -37,6 +37,34 @@ def put(name, text="old"):
     p = ROOT / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text, "utf-8"); return p
 
 
+def rename_wait():
+    """The real handle below proves the collision. Here the clock proves how long we retry."""
+    for release in (.65, float("inf")):
+        now, attempts, files = 0, [], {"a.txt": "a", "b.txt": "b"}
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+        def rename(a, b):
+            if b == "2.txt":
+                attempts.append(now)
+                if len(attempts) > 100: raise AssertionError("rename did not stop")
+                if now <= release:
+                    busy = PermissionError(13, "in use")
+                    busy.winerror = 32
+                    raise busy
+            files[b] = files.pop(a)
+        clock = types.SimpleNamespace(monotonic=lambda: now, sleep=advance)
+        disk = types.SimpleNamespace(path=os.path, getpid=os.getpid, rename=rename)
+        with mock.patch.object(pc, "time", clock), mock.patch.object(tidy, "os", disk):
+            said = failed(lambda: tidy.rename([("a.txt", "1.txt"), ("b.txt", "2.txt")]))
+        if release == .65:
+            check("a scanner holds the second file through 0.65 seconds: both names and contents survive",
+                  said is None and len(attempts) > 2 and .65 < now <= 1.1 and files == {"1.txt": "a", "2.txt": "b"}, (said, attempts, files))
+        else:
+            check("a scanner never lets go: stop after a second and restore both originals",
+                  said and "renamed nothing" in said and 1 <= now <= 1.1 and files == {"a.txt": "a", "b.txt": "b"}, (said, attempts, files))
+
+
 def held():
     p = put("settings.json"); scanned(p)
     check("a scanner holds a settings file for more than half a second: the new one is written all the same", failed(lambda: pc.keep(p, "new")) is None and p.read_text() == "new", p.read_text())
@@ -178,7 +206,7 @@ def sealed():
 
 
 if __name__ == "__main__":
-    for part in [held, guarded, advice, taken, sealed]:
+    for part in [rename_wait, held, guarded, advice, taken, sealed]:
         try: part()
         except Exception as e: check(f"{part.__name__} runs to its end", False, repr(e))
     [t.join() for t in KEPT]

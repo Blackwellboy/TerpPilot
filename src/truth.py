@@ -217,27 +217,48 @@ def did(steps):
 
 
 def field_gap(goal, job, out):
-    """After filling in several fields, check the last one requested before suggesting Save.
+    """After filling in several fields, also with a tick or a choice between them, check the last one requested before suggesting Save.
     If Save was already pressed, use the snapshot from just before it. A form can clear itself on saving."""
     parts = NEXT.split(goal)
     if len(parts) < 2:
         return None
     save = re.fullmatch(r"(?i)save(?: it| the changes)?[.!]?", parts[-1].strip())
-    press = job.pressed
-    pressed = save and job.steps[-1]["do"] == "click" and press and press.name.casefold() == "save"
+    press, roles = job.pressed, getattr(job, "deed_roles", ())
+    pressed = (save and job.steps[-1]["do"] == "click" and press and press.name.casefold() == "save"
+               and len(roles) == len(job.deeds) == len(job.steps) and roles[-1] in ("Button", "SplitButton", "MenuItem", "Hyperlink")
+               and str(job.deeds[-1]).startswith("pressed "))
     sets = job.steps[:-1] if pressed else job.steps
-    if len(sets) < 2 or (out and not pressed) or any(s["do"] != "set" or SAVE.search(str(s.get("value"))) for s in sets):
+    if len(sets) < 2:
+        return None
+    # "Send a copy" can be a tick. A button can stay down too, so the words alone never suffice.
+    mixed = any(s["do"] == "click" for s in sets)
+    if mixed and (len(roles) != len(job.steps) or len(job.deeds) != len(job.steps) or not set(roles[:len(sets)]) <= BOXES | {"Edit"}):
+        return None
+    for i, step in enumerate(sets):
+        if step["do"] == "set" and not SAVE.search(str(step.get("value"))):
+            continue
+        if step["do"] != "click" or roles[i] not in TICKS or not str(job.deeds[i]).startswith(("turned ", "chose ")):
+            return None
+    if out and not pressed and not (mixed and save):
         return None
     rows = press.rows if pressed else job.window.rows
     last = re.split(r"[,;]\s*(?=set )", parts[-2 if save else -1].casefold().strip(" .!"))[-1]
     if (fill := re.fullmatch(r"set (?:the )?(.+?) to (.+)", last)) and fill[2] not in ("empty", "blank", "nothing", "empty string", "an empty string") and not any(last in str(s.get("value")).casefold() for s in sets):
-        fields = [r for r in rows.values() if r["role"] == "Edit" and (r.get("label") or "").casefold() == fill[1]]
-        if len(fields) == 1 and (r := fields[0]).get("value") == "" and r["label"] not in job.touched and r.get("enabled") is not False and not r.get("is_password"):
+        fields = [(i, r) for i, r in rows.items() if r["role"] in ("Edit", "ComboBox") and (r.get("label") or "").casefold() == fill[1]]
+        if len(fields) == 1 and fields[0][1]["role"] == "ComboBox":
+            # Only a known option of this box. A list read after Save may belong to a new form.
+            i, box = fields[0]
+            options = box.get("options") or (() if pressed else getattr(job.window, "options", {}).get(i, ()))
+            if box.get("selected") or not any(str(o).casefold() == fill[2] for o in options):
+                fields = []
+        # A tick or a radio choice can have the same label as the field.
+        written = {s.get("id") for s in sets if s["do"] == "set"}
+        if len(fields) == 1 and fields[0][0] not in written and (r := fields[0][1]).get("value") == "" and r.get("enabled") is not False and not r.get("is_password"):
             if pressed:
                 return "", f"I pressed Save while {r['label']} was still empty.", False
-            return f"the user asked to set {quoted([r['label']])} too, but it is empty. If something is missing, do it now. If not, end the same way again", f"{r['label']} is still empty.", False
+            return "" if out else f"the user asked to set {quoted([r['label']])} too, but it is empty. If something is missing, do it now. If not, end the same way again", f"{r['label']} is still empty.", False
     if save and not pressed and any(r["role"] == "Button" and (r.get("label") or "").casefold() == "save" and r.get("enabled") is not False and r.get("selected") is None for r in rows.values()):
-        return "the user asked to save, but only fields were filled in. If it still needs saving, do that now. If not, end the same way again", "I filled in the fields, but I did not press Save.", False
+        return "" if out else "the user asked to save, but Save was not pressed. If it still needs saving, do that now. If not, end the same way again", "I did not press Save.", False
     return None
 
 

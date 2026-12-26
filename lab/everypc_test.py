@@ -303,6 +303,82 @@ check("another drive without a copy receipt keeps the original", lambda: contest
 check("an edit to the original before the move finishes stays", lambda: contested_move("source"))
 check("Stop before removing the original cancels a move across drives", lambda: contested_move("stop"))
 
+def locked_move(change):
+    """A real pair of scratch files. Simulate a filesystem whose clock hasn't ticked."""
+    root = Path(tempfile.mkdtemp(dir=HOME))
+    a, b = root / "old.txt", root / "new.txt"
+    data = b"x" * (512 * 1024) + b"mine"
+    edit = data[:-4] + b"edit"
+    if "grow" in change: edit = data + b"added"
+    a.write_bytes(data)
+    named = "stream" in change
+    side = lambda p: Path(str(p) + ":fixture")
+    if named: side(a).write_bytes(b"mine")
+    s, did, called, reads = mine(), [], [], []
+    pour, info, read = system.poured, system.k.GetFileInformationByHandleEx, system.k.ReadFile
+    def fixed_clock(h, kind, out, length):
+        if change == "unknown streams" and kind == 7:
+            return False
+        ok = info(h, kind, out, length)
+        if ok and kind == 0:
+            out._obj[2] = out._obj[3] = 133750000000000000
+        return ok
+    def interrupt(x, y, stopped):
+        receipt = pour(x, y, stopped)
+        if named:
+            if "source" in change: side(a).write_bytes(b"edit")
+            if "copy" in change: side(b).write_bytes(b"edit")
+        else:
+            if "source" in change: a.write_bytes(edit)
+            if "copy" in change: b.write_bytes(edit)
+        if "cancel" in change: s.halt = True
+        return receipt
+    def reading(*args):
+        reads.append(True)
+        if change == "unreadable": return False
+        if change == "mid-read" and len(reads) == 2: s.halt = True
+        return read(*args)
+    def refuse_delete(*args):
+        called.append(True)
+        return False
+    with instead((system.os, "rename", other_drive), (system, "poured", interrupt),
+                 (system.k, "GetFileInformationByHandleEx", fixed_clock), (system.k, "ReadFile", reading)):
+        if change in ("equal", "equal streams", "mid-read"):
+            reason = said(lambda: s.carry(str(a), str(b), True, did))
+        else:
+            with instead((system.k, "SetFileInformationByHandle", refuse_delete)):
+                reason = said(lambda: s.carry(str(a), str(b), True, did))
+    if change in ("equal", "equal streams"):
+        return (not a.exists() and b.read_bytes() == data and len(did) == 1 and len(reads) >= 4
+                and (not named or side(b).read_bytes() == b"mine"))
+    if change == "mid-read":
+        return "stopped" in reason and not did and a.read_bytes() == data and not b.exists() and len(reads) >= 6
+    if named:
+        return (not did and not called and reason != "it did not refuse"
+                and a.read_bytes() == b.read_bytes() == data
+                and side(a).read_bytes() == (b"edit" if "source" in change else b"mine")
+                and side(b).read_bytes() == (b"edit" if "copy" in change else b"mine"))
+    return (not did and not called and (reads or "grow" in change) and reason != "it did not refuse"
+            and a.read_bytes() == (edit if "source" in change else data)
+            and b.read_bytes() == (edit if "copy" in change else data))
+
+
+for instant in ("source", "copy", "cancel source", "cancel copy", "unreadable", "equal", "mid-read",
+                "grow copy", "cancel grow copy", "stream source", "cancel stream copy", "equal streams", "unknown streams"):
+    check(f"across drives with identical timestamps, compare both files before deletion ({instant})",
+          lambda: locked_move(instant))
+
+
+def read_again():
+    root = Path(tempfile.mkdtemp(dir=HOME))
+    a, b = root / "old.txt", root / "new.txt"
+    a.write_bytes(b"mine"); b.write_bytes(b"mine")
+    with system.copy_handle(a, stable=True) as source, system.copy_handle(b, stable=True) as target:
+        return (system.same_contents(source, target, lambda: False)
+                and system.same_contents(source, target, lambda: False))
+check("a retry rewinds both locked files", read_again)
+
+
 def source_test(change, tag=0):
     root = Path(tempfile.mkdtemp(dir=HOME))
     a, b = root / "old.txt", root / "new.txt"

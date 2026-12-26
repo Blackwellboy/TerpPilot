@@ -313,7 +313,15 @@ class Press:
         self.step, self.name, self.typed = step, " ".join(name.split())[:60], [flat(t) for _, t in sets if len(flat(t)) > 2]
         self.home = getattr(window, "home", None)           # the window a dialog belongs to
         self.window, self.was, self.words, self.place = window.at["window_id"], state(window), {flat(t) for t in said(window)}, self.spot(window)
-        self.rows, self.url = window.rows if page else {i: dict(r, value=dict(sets).get(i, r.get("value"))) for i, r in window.rows.items()}, getattr(window, "url", "")
+        self.rows, self.url = {}, getattr(window, "url", "")
+        # Save can clear the form or replace its choices. Native and web
+        # drop-downs can keep their choices separately from the row.
+        written, choices = dict(sets), getattr(window, "options", {})
+        for i, row in window.rows.items():
+            before = dict(row) if page else dict(row, value=written.get(i, row.get("value")))
+            if row["role"] == "ComboBox":
+                before["options"] = tuple(row.get("options") or choices.get(i) or ())
+            self.rows[i] = before
         self.answered, self.since, self.begun = False, None, False             # a chat with an AI has taken the message and is working on its answer; since when it stands there; and has an answer begun
         self.filled = {i: flat(r.get("value")) for i, r in self.rows.items()
                        if r["role"] == "Edit" and flat(r.get("value")) and any(t in flat(r.get("value")) for t in self.typed)}

@@ -644,7 +644,7 @@ def boxes():
         return got
     # a key nobody has; that it was pressed is only told to the thread that waits for it
     seen = []; key = dictate.Key("Ctrl+Alt+Shift+F24", seen.append); check("the key is taken", key.name, "Ctrl+Alt+Shift+F24"); check("and can be changed", key.change("Ctrl+Alt+Shift+F23"), "Ctrl+Alt+Shift+F23"); check("nonsense leaves the old one", key.change("Shift+Q"), "Ctrl+Alt+Shift+F23")
-    dictate.native.u.PostThreadMessageW(key.thread, 0x312, 7, 0); check("down, and up", later(lambda: list(seen), [True, False]), [True, False])
+    dictate.native.u.PostThreadMessageW(key.thread, 0x312, key.number, 0); check("down, and up", later(lambda: list(seen), [True, False]), [True, False])
     try:
         k = desk.Desk("pad", "pad.ps1"); x = next(x for x in h.call("list_windows")["data"]["windows"] if x["pid"] == k.pid and x["title"])
         def window(): made = Window(h, k.pid, x["window_id"]); made.app = "pad"; return made
