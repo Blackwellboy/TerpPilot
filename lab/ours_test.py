@@ -6,7 +6,7 @@ from here import ROOT
 import sys
 from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT); sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-import page, pilot                                          # page first, as in app.py
+import page, pilot, proof                                   # page first, as in app.py
 
 bad = []
 
@@ -57,8 +57,25 @@ def behind():
     check("nor does reading and writing back make an empty line more each time", w.rows[0]["value"] == "milk\r", w.rows)
 
 
+def saving():
+    """ctrl+s that the program ignores: the text stands there either way, and nothing is on the disk."""
+    from alike_test import Win, done, go, thing
+    keep, pilot.TerpPilot.shortcut = pilot.TerpPilot.shortcut, lambda me, keys, window, *more: me.hands.call("hotkey", keys=keys.split("+"))
+    form = lambda: Win([thing("Edit", "Text", 0, 0, value="milk"), thing("Text", "Not saved", 0, 90)])
+    steps = [dict(do="set", id=0, value="milk eggs"), dict(do="key", keys="ctrl+s"), done("milk eggs", say="Saved.")]
+    def put(window, t): t["role"] == "key" and window.things[1].update(label="Saved")
+    try:
+        r = go("add eggs and save it", form(), steps, press=put)
+        check("saved, and the window shows it", r.status == "done" and r.say == "Saved." and len(r.told) == 1, (r.r, r.told[1:]))
+        r = go("add eggs and save it", form(), steps, [done("milk eggs", say="Saved.")])
+        check("nothing shows that it was saved: he hears that", r.status == "unproven" and "nothing shows that it was saved" in r.say and "Save button or menu" in r.told[1], (r.r, r.told[1:]))
+    finally:
+        pilot.TerpPilot.shortcut = keep
+    check("Save as is another thing", [proof.saves(x) for x in (dict(do="key", keys="Ctrl + S"), dict(do="menu", path=["File", "Save"]), dict(do="menu", path=["File", "Save as..."]), dict(do="key", keys="ctrl+a"))] == [True, True, False, False])
+
+
 if __name__ == "__main__":
-    for f in (texts, behind):
+    for f in (texts, behind, saving):
         try:
             f()
         except Exception as e:
