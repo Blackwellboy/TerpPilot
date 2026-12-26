@@ -129,6 +129,40 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         #expect(gap.lostTurn && !gap.canSuggest && gap.notation.isEmpty)
     }
 
+    @Test(arguments: ["Previous game:", "LAST MATCH.", "Other game :", "Past match…", "Game history:", "Move history", "Analysis", "Replay", "Game review"])
+    func aHistoryHeadingDisqualifiesOnlyItsOwnColumn(_ heading: String) {
+        let rows = splitChessRows(frame)
+        let buttons = Array(rows.dropFirst(64))
+        let score = "1. d4 d5"
+        let live = board([score], side: [heading], rows: buttons)
+        #expect(live.canSuggest && live.notation == ["1.d4 d5"])
+        let misplaced = board([heading, score], rows: buttons)
+        #expect(misplaced.lostTurn && !misplaced.canSuggest && misplaced.notation.isEmpty)
+        #expect(board([heading, score]).notation.isEmpty)
+        #expect(board([], side: [heading], rows: rows).lostTurn)
+        let overGrid = Sight(image: nil, lines: [line("Your turn"), line(heading, 480)], frame: frame)
+        #expect(ChessMatch.Board(overGrid, rows).lostTurn)
+
+        let label = Row(id: 101, kind: .button, label: heading, frame: line("").at)
+        let cells = ["1.", "d4", "d5"].enumerated().map {
+            Row(id: 102 + $0.offset, kind: .button, label: $0.element, frame: line("").at.offsetBy(dx: 0, dy: 200))
+        }
+        #expect(board([], side: [heading], rows: cells).notation == ["1.d4 d5"])
+        #expect(board([], rows: [label] + cells).lostTurn)
+        let value = Row(id: 105, kind: .text, label: "", value: heading, frame: label.frame)
+        let view = Sight(image: nil, lines: [line("Your turn"), line(score)], frame: frame)
+        let changed = ChessMatch.Board(view, [value] + buttons, tracking: live)
+        #expect(changed.lostTurn && !changed.advanced(from: live) && changed.notation.isEmpty)
+        let result = Sight(image: nil, lines: [line("White won")], frame: frame)
+        #expect(ChessMatch.Board(result, [label], tracking: live).localResults(replacing: live).isEmpty)
+    }
+
+    @Test func aLabelledSidebarCannotAdvanceAnUnboundBoard() {
+        let start = board([], side: ["Previous game:", "1. d4 d5"])
+        let later = board([], side: ["Previous game:", "1. d4 d5 2. c4 e6"])
+        #expect(!later.advanced(from: start) && later.recordedPly == 0)
+    }
+
     @Test func aResultCanReplaceTheTurnInADraggedWindowWithTheScoreStillVisible() {
         let start = board([], rows: splitChessRows(frame))
         let moved = frame.offsetBy(dx: 1420, dy: -450)

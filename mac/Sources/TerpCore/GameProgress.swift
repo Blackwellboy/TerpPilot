@@ -511,9 +511,13 @@ enum ChessMatch {
             }
         }
         private var liveMove: LastMove?, otherMove: LastMove?
-        private var previousHeadings: [Slot] = []
-        private static let otherPanel = Rule(#"(?:(?:previous|last|other|past) (?:game|match)|(?:(?:game|move) )?history|analysis|game review|replay)[:.]?"#, .caseInsensitive)
-        private var hasOtherPanel = false
+        private static let otherPanel = Rule(#"(?:(?:previous|last|other|past) (?:game|match)|(?:(?:game|move) )?history|analysis|game review|replay)(?: *[:.?!…：–—-]+)?"#, .caseInsensitive)
+        private var otherHeadings: [Slot] = []
+        // A heading can be several rows above its moves. An unrelated
+        // sidebar is harmless only when we can locate it in another column.
+        private func markedAsHistory(_ slot: Slot) -> Bool {
+            otherHeadings.contains { $0.x == nil || slot.x == nil || $0.sameColumn(slot) }
+        }
         private var advancedAlone = false
         private(set) var confirmAtAnchor = false
         private var needsHistory = false
@@ -756,7 +760,7 @@ enum ChessMatch {
         // all 64 named buttons in a single, visible grid, in either orientation.
         private static let square = Rule(#"(?:square )?([a-h][1-8])"#, .caseInsensitive)
         private func adjacentTable(_ sight: Sight, _ rows: [Row], _ groups: [ClosedRange<Int>], at turn: CGRect) -> AdjacentTable? {
-            guard let first = groups.first, let last = groups.last, !hasOtherPanel,
+            guard let first = groups.first, let last = groups.last,
                   !turn.isEmpty, sight.frame.contains(turn),
                   let moves = movesByPly(), !moves.isEmpty, moves.count == recordedPly,
                   groups.reduce(0, { $0 + $1.count - 1 }) == moves.count,
@@ -782,6 +786,7 @@ enum ChessMatch {
             }
             let grid = a.union(h), index = rows[first.lowerBound].frame
             guard (grid.minX...grid.maxX).contains(turn.midX),
+                  !otherHeadings.contains(where: { (grid.minX...grid.maxX).contains($0.bounds.midX) }),
                   grid.insetBy(dx: 0, dy: -2 * unit).intersects(turn) else { return nil }
             var bounds = CGRect.null
             for group in groups {
@@ -792,6 +797,7 @@ enum ChessMatch {
                 for i in group {
                     let f = rows[i].frame
                     guard !f.isEmpty, sight.frame.contains(f), f.midX > right, f.minX - right <= unit,
+                          otherHeadings.isEmpty || !markedAsHistory(Slot(f, sight)),
                           abs(f.midY - marker.midY) <= marker.height / 2 else { return nil }
                     bounds = bounds.union(f)
                     right = f.maxX
@@ -813,15 +819,26 @@ enum ChessMatch {
             for line in sight.lines {
                 read(line.text, at: Slot(line.at, sight))
             }
-            for row in rows where row.kind == .text {
-                let slot = Slot(row.frame, sight, row.id)
-                read(row.label, at: slot); read(row.value, at: slot)
+            for row in rows {
+                if row.kind == .text {
+                    let slot = Slot(row.frame, sight, row.id)
+                    read(row.label, at: slot); read(row.value, at: slot)
+                } else if row.kind == .button && Self.otherPanel.full(row.name.flat) != nil {
+                    otherHeadings.append(Slot(row.frame, sight, row.id))
+                }
             }
             let anchors = prior.flatMap { $0.hasTurn ? $0.active : nil } ?? active
             historyColumn = prior?.historyColumn
             var competingButtons = false
-            if prior?.adjacent != nil || !groups.isEmpty {
-                hasOtherPanel = hasOtherPanel || rows.contains { $0.kind == .button && Self.otherPanel.full($0.name.flat) != nil }
+            if let anchor = historyColumn ?? anchors.first, !otherHeadings.isEmpty {
+                let markedButtons = groups.contains { group in
+                    Slot(rows[group.lowerBound].frame, sight).sameColumn(anchor) &&
+                    group.contains { markedAsHistory(Slot(rows[$0].frame, sight)) }
+                }
+                if markedAsHistory(anchor) || markedButtons {
+                    self = Board(displacedFrom: prior ?? self)
+                    return
+                }
             }
             if historyColumn == nil, let anchor = anchors.first {
                 let separate = hasTurn && groups.contains(where: {
@@ -832,11 +849,10 @@ enum ChessMatch {
                 // Never split one run of AX buttons across the two columns,
                 // or let a new score replace a previously bound side table.
                 let local = records.dropFirst(separate ? splitCount : 0)
-                let cleared = !hasTurn && groups.isEmpty && history.isEmpty && !hasOtherPanel
+                let cleared = !hasTurn && groups.isEmpty && history.isEmpty && otherHeadings.isEmpty
                 if prior?.adjacent == nil, anchors.allSatisfy({ $0.near(anchor) }),
                    local.contains(where: { $0.slot.sameColumn(anchor) }),
-                   !separate || (records.prefix(splitCount).allSatisfy({ !$0.slot.sameColumn(anchor) }) &&
-                                  !previousHeadings.contains(where: { $0.sameColumn(anchor) })) {
+                   !separate || records.prefix(splitCount).allSatisfy({ !$0.slot.sameColumn(anchor) }) {
                     historyColumn = anchor
                     competingButtons = separate
                 } else if !cleared, prior?.adjacent != nil || separate {
@@ -858,12 +874,11 @@ enum ChessMatch {
                 records.removeAll { !$0.slot.sameColumn(historyColumn) }
                 history.removeAll { !$0.slot.sameColumn(historyColumn) }
                 let current = latest.flatMap(LastMove.init)
-                if competingButtons && (current == nil || notation.isEmpty) {
+                if history.contains(where: { markedAsHistory($0.slot) }) || competingButtons && (current == nil || notation.isEmpty) {
                     self = Board(displacedFrom: prior ?? self)
                     return
                 }
                 if let prior {
-                    let previous = previousHeadings.contains { $0.near(historyColumn) }
                     // A new board can have a turn but no moves. After a
                     // displacement, even a bare winner needs the history back.
                     let missing = prior.hasBoundHistory && hasTurn && results.isEmpty
@@ -875,7 +890,7 @@ enum ChessMatch {
                     confirmAtAnchor = detached && current == nil && !prior.needsHistory && prior.advancedAlone &&
                         !hasTurn && scores.isEmpty && endings.count == 1 &&
                         endings.values.joined().allSatisfy { $0.replaces(historyColumn) }
-                    if previous || (prior.needsHistory || missing || (detached && !confirmAtAnchor)) && current == nil {
+                    if (prior.needsHistory || missing || (detached && !confirmAtAnchor)) && current == nil {
                         self = Board(displacedFrom: prior)
                         return
                     }
@@ -899,6 +914,10 @@ enum ChessMatch {
                 }
                 liveMove = current ?? prior?.liveMove
                 otherMove = distant ?? prior?.otherMove
+            } else if adjacent == nil && !otherHeadings.isEmpty {
+                // An unbound sidebar cannot advance a stationary live board.
+                records = records.filter { !markedAsHistory($0.slot) }
+                history = history.filter { !markedAsHistory($0.slot) }
             }
             // Use the original turn position for both ownership and stale
             // labels over a result. A second board may show the opposite turn.
@@ -924,8 +943,7 @@ enum ChessMatch {
             }
             let line = raw.flat
             guard raw.utf8.count <= 160 || Self.numbered.has(line) else { return }
-            if line.lowercased() == "previous game" { previousHeadings.append(slot) }
-            if Self.otherPanel.full(line) != nil { hasOtherPanel = true }
+            if Self.otherPanel.full(line) != nil { otherHeadings.append(slot) }
             if opponent.full(line) != nil { turns.append((slot, false, nil)) }
             if ours.full(line) != nil { turns.append((slot, true, nil)) }
             if let colour = colourTurn.full(line)?[1]?.lowercased() {
