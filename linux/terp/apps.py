@@ -922,6 +922,22 @@ class Apps:
 
     # -- windows --
 
+    def unique_owner(self, bundle: str) -> App | None:
+        """Installation evidence only. A shared program or class can't identify a follow-up target."""
+        n = bundle.lower().removesuffix(".desktop")
+        if not n or n in _WRAPPERS or re.fullmatch(r"python[\d.]*", n):
+            return None
+        self.refresh()
+        with self._lock:
+            # owner() can prefer a visible launcher, a shorter command or a learned name.
+            # Keep all contenders here, including hidden entries and duplicate WM classes.
+            matches = set(self._programs.get(n, ()))
+            for a in self._all.values():
+                key = a.id.lower()
+                if n in (key, key.rsplit(".", 1)[-1], a.wmclass.lower()) or key == n.replace(" ", "-"):
+                    matches.add(a)
+            return next(iter(matches)) if len(matches) == 1 else None
+
     def owner(self, pid: int = 0, *names: str) -> App | None:
         """The app a window belongs to: by its app id or its class, whatever is known, and by its process."""
         self.refresh()

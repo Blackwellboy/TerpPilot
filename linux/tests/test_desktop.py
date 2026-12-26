@@ -322,7 +322,7 @@ def test_open(desk):
     assert desk.window_of("beta").app == "Beta" and desk.comp.list[0].app == "Alpha"
 
 
-@pytest.mark.parametrize("mode", ["launch", "running", "unrelated", "ambiguous", "class collision",
+@pytest.mark.parametrize("mode", ["launch", "running", "executable", "shared executable", "unrelated", "ambiguous", "class collision",
                                   "changed class", "browser", "folder"])
 def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     from fake import FakeBrain, FakeServices
@@ -337,7 +337,18 @@ def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     calculator = App("org.kde.kcalc", "KCalc", exec=["kcalc"], names=("kcalc",))
     store.list.append(calculator)
     request = "the calculator"
-    if mode == "running":
+    if mode in ("executable", "shared executable"):
+        # This Store has no files to scan. Supply the program index as on GNOME,
+        # where neither the desktop ID nor its suffix names this window.
+        gnome = App("org.gnome.Calculator", "Calculator", exec=["gnome-calculator"], names=("calculator",))
+        store.list.append(gnome)
+        store._programs[gnome.program] = [gnome]
+        if mode == "shared executable":
+            other = App("org.example.Other", "Other", exec=["gnome-calculator", "--other"], hidden=True)
+            store.list.append(other)
+            store._programs[gnome.program].append(other)
+        store.then = lambda a, u: comp.add("gnome-calculator", bundle="gnome-calculator")
+    elif mode == "running":
         comp.add("KCalc", bundle="org.kde.kcalc")
     elif mode == "unrelated":
         # A newly learned window name is not proof of a launch.
@@ -375,7 +386,7 @@ def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     monkeypatch.setattr(store, "find", lambda *a, **kw: pytest.fail("resolved again after open"))
     result = p.run("Shut it down")
     assert not brain.asked and not p.wrong
-    if mode in ("launch", "running"):
+    if mode in ("launch", "running", "executable"):
         assert result.status == "done" and not comp.list and p.services.did == [dict(do="pc", act="close")]
     else:
         assert result.status == "ask" and comp.list and not p.services.did
