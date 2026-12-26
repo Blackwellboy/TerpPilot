@@ -143,6 +143,10 @@ def beneath(text):
 def matched(said, heard):
     """The time of each word of his request, from what these ears heard. The voice service may have written some of it another way."""
     names, m = [(bare(x[0]) or [""])[0] for x in heard], len(said)
+    if 1 < m < len(names) and heard[-m][1] - heard[-m - 1][2] > PAUSE and all(heard[i][1] - heard[i - 1][2] <= PAUSE for i in range(1 - m, 0)):
+        alike = {"that": "this", "those": "these", "there": "here"}
+        if all(alike.get(x, x) == alike.get(y, y) for x, y in zip(names[-m:], said)):
+            names[-m:] = said                 # "delete this" again, heard as "delete that": the old exact match must not win
 
     def same(first, end):
         """[(which word he said, which one was heard)], from the end, because the last time he said it counts."""
@@ -812,7 +816,10 @@ class Pointat:
             return plan if these and self.can(plan := Bag(what=these, **more)) else None
         what = self.sure(got.refs[0])
         if cmd.side:
-            what = self.beyond(what[0], cmd.side) if len(what) == 1 else []
+            beside = self.beyond(what[0], cmd.side) if len(what) == 1 else []
+            if cmd.act in ("delete", "close") and any(t.role != "TabItem" and t.label != what[0].label for t in beside):
+                return None                     # the button below Delete can be Archive
+            what = beside
         if not what or cmd.act == "copy" and len(what) == 1 and not self.text(what[0], cmd.noun) or any(t.role == "Window" and (getattr(it := self.win(t.top, None), "tabs", ()) or str(getattr(it, "app", "")).casefold() in reflex.BROWSERS) for t in what):       # "close this" on a page can be its tab and all of the browser. By its name as well: the window in front is not read here, and a full screen video hides the tabs
             return None
         if cmd.to:
@@ -1057,6 +1064,9 @@ class Pointat:
             if not text.strip():
                 raise Trouble("there are no words in that to put anywhere")
             there.read()
+            if self.read:
+                self.read.rows.pop(id(there), None)       # while the outline was up, another box may have taken its number
+            to = self.now(to, there)
             L.act(dict(do="set", id=to.id, value=text, **(dict(add=True) if (there.rows.get(to.id) or {}).get("value") else {})), there)
             return f"Put {short(text)} into {where}."
         r = w.RECT()

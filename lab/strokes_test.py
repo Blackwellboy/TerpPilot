@@ -286,6 +286,13 @@ def sliders():
 def longlist():
     """A row dragged to one that was far out of sight. When the page does nothing with it, nobody says that it is there."""
     import strokes; from types import SimpleNamespace as N
+    row = dict(id=1, role="ListItem", label="Film", value="", at=(0, 0, 100, 38))
+    target = dict(row, id=2, label="Edit", at=(0, 120, 100, 158))
+    s, page = object.__new__(strokes.Strokes), N(body=[row, target])
+    s.rolled = lambda *a: lambda: (0, 0)
+    look = s.landed(N(steady=lambda: page), row, target, "after", "down", N(before=None, slow=0))
+    page.body = [dict(row, at=(120, 120, 220, 158)), target]
+    check("after a card, but it landed beside it in another column: he is told", "did not land" in str(look(1)))
     def dropped(edge, got, moves, gone=False, cost=.02, into=False):
         """A list of 100 rows of which 15 are to be seen. moves: the page does it. gone: the list has no rows but those in sight, so the first cannot be brought back. into: it goes into the other one, and out of the list."""
         names, top = [f"Task {i}" for i in range(100)], [0]

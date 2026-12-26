@@ -17,7 +17,7 @@ def fresh():
     s = Session.__new__(Session)
     s.pushed, s.told = [], []
     s.push = lambda **m: s.pushed.append(m)
-    s.voice, s.terppilot = Fake(say=s.told.append, know=lambda t: None, kind="chatgpt"), Fake(coming=lambda: None, halted=False, sent=0, brain=Fake(long=10 ** 9, drop=lambda: False, slow=False), clear=threading.Event(), roll=Rolling())
+    s.voice, s.terppilot = Fake(say=s.told.append, know=lambda t: None, kind="chatgpt", sure=True), Fake(coming=lambda: None, halted=False, sent=0, brain=Fake(long=10 ** 9, drop=lambda: False, slow=False), clear=threading.Event(), roll=Rolling())
     s.jobs, s.pending, s.answered, s.active, s.state, s.epoch = queue.Queue(), None, 0.0, None, "live", 1
     s.ears = Fake(talking=False, since=0.0, level=.08, feed=lambda data: None); s.lane = threading.RLock(); s.outcome, s.asked, s.log = None, (0.0, 0.0), lambda *a, **k: None
     s.host, s.asking = Fake(stop=lambda: None, busy=lambda: False, heard=lambda t: None, noted=lambda g, r: None, shown=0, doing=lambda t: False, awaits=lambda t: False, addons={}, around=lambda: ''), threading.Lock()
@@ -169,7 +169,7 @@ def no():
     s = fresh(); t, out = asked(s); says(s, "Delete the standing mat order?"); hear(s, "No, delete the lamp order instead."); hand(s, "No, delete the lamp order instead."); t.join(2); return out == [False] and s.jobs.qsize() == 1
 def no_and_then_something_else():       # the local voice: what follows the no used to be lost
     def after(text):
-        s = fresh(); s.voice = Fake(say=s.told.append, know=lambda t: None, kind="local", hush=lambda: None, go_on=lambda: None); t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
+        s = fresh(); s.voice = Fake(say=s.told.append, know=lambda t: None, kind="local", sure=True, hush=lambda: None, go_on=lambda: None); t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
         now = time.perf_counter(); s.turn_here(text, now - 1, now); t.join(2); time.sleep(2.2); return out == [False] and [s.jobs.get()[1] for _ in range(s.jobs.qsize())]
     return (after("No, just open the folder, it's on my desktop.") == ["No, just open the folder, it's on my desktop."]
             and all(after(x) == [] for x in ("No.", "No, leave it.", "No, don't open it.", "No, never open that.")))
@@ -1445,7 +1445,9 @@ def only_he_goes_on_with_a_routine():      # what a page says can reach a model,
     steps = ["open OBS", "write Sam that we are live", "open Twitch"]; h, asked_, did, yes = habits.Habits.__new__(habits.Habits), [], [], [False]
     h.state = dict(routines={"stream mode": dict(steps=list(steps))}, course=course.new("stream mode", steps)); h.running, h.sign, h.which, h.own, h.lately, h.lesson = set(), "a" * 16, None, False, ("", 0), Fake(begin=lambda name: did.append("lesson"), do=lambda edit: did.append("lesson"), state="")
     course.mark(h.state["course"], 0, "done"); course.stop(h.state["course"], 1, "failed", "it did not load"); h.host = Fake(said="go on with stream mode", addons={}, approve=lambda what, item="": asked_.append((what, item)) or yes[0])
-    h.pick_up, h.start, h.store = lambda how, at=None: did.append(how), lambda *a: did.append("long"), lambda *a, **k: did.append("edit")
+    def pick_up(how, at=None, *, ask_again):
+        did.append((how, at, ask_again))
+    h.pick_up, h.start, h.store = pick_up, lambda *a: did.append("long"), lambda *a, **k: did.append("edit")
     h.forget_run = lambda run: did.append("forget" if run is h.state["course"] else "wrong run")
     def serve(step):
         try: h.serve(dict(step, do="habit"))
@@ -1454,11 +1456,12 @@ def only_he_goes_on_with_a_routine():      # what a page says can reach a model,
     no = [serve(dict(x, **sign)) for x in ways for sign in signs]; ok = did == [] and set(no) == {pc.Declined} and len(asked_) == len(no)
     if not ok: return print("   ", no, asked_, did)
     go_on, all_ = asked_[0][1], asked_[3 * len(signs)][1]; ok = ok and steps[1] in go_on and steps[2] in go_on and steps[0] not in go_on and all(x in all_ for x in steps) and "Left out" not in go_on + all_ and "Left out: " + steps[1] in asked_[len(signs)][1]       # exactly what would be done
-    yes[0] = True; ok = ok and [serve(x) for x in ways] == [None] * 7 and did == [x["how"] for x in ways]; did.clear(); asked_.clear()
+    # Approving a model's request to resume does not answer a paused step's own question.
+    yes[0] = True; ok = ok and [serve(x) for x in ways] == [None] * 7 and did == [(x["how"], x["step"], True) for x in ways[:-1]] + ["forget"]; did.clear(); asked_.clear()
     made = [dict(act="edit", edit=dict(act="remove", name="stream mode", step=1)), dict(act="long", steps=["pay the rent"]), dict(act="lesson", start="rent"), dict(act="lesson", edit=dict(act="done"))]
     ok = ok and {serve(dict(x, **sign)) for x in made for sign in signs} == {pc.Trouble} and did == asked_ == []       # refused, also when he would say yes to anything
     guest = outside.Outside.__new__(outside.Outside); guest.s = Fake(host=Fake(owner=lambda do: h if do == "habit" else None)); ok = ok and all("no step" in str(guest.barred(dict(x, do="habit"))) for x in [*ways, *made, dict(act="run", name="stream mode")])
-    his = [serve(h.sure(x.pop("act"), **x)) for x in map(dict, [ways[0], *made[:3]])]; ok = ok and his == [None] * 4 and did == ["resume", "edit", "long", "lesson"] and not asked_       # his own words need no second yes
+    his = [serve(h.sure(x.pop("act"), **x)) for x in map(dict, [ways[0], *made[:3]])]; ok = ok and his == [None] * 4 and did == [("resume", 1, False), "edit", "long", "lesson"] and not asked_       # his own words need no second yes
     h.host.said = ""; ok = ok and serve(h.sure("long", steps=["pay the rent"])) is pc.Trouble and len(did) == 4
     return ok or print("   ", no, asked_, did, his)
 def a_file_goes_only_where_he_agreed():

@@ -34,6 +34,7 @@ import overlay
 import reflex
 import scene
 import system
+import tongue
 import undo
 import words
 from borrow import Clip, QUIET
@@ -1505,6 +1506,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                     pass
                 rows, me, it = seen()
             if edge and me and it:
+                if not over(me, it, 1 - n):     # level with it in the next column is not before or after it
+                    return "it did not land there: it is somewhere else on the page now" if moved(me) else self.nothing(got)
                 line = sorted((r for r in rows if r["role"] == it["role"] and over(r, it, 1 - n)), key=lambda r: mid(r, n))
                 if len(line) > 1 and any(r is me for r in line):
                     i, j = [next(i for i, r in enumerate(line) if r is x) for x in (me, it)]
@@ -1602,7 +1605,7 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 if not isinstance(to, str):
                     raise
         if not place:
-            return self.filed(paths, str(to), here)
+            return self.filed(paths, str(to), here, step)
         names, url = ", ".join(os.path.basename(p) for p in paths), getattr(window, "url", "")
         where = lambda: (next((r["label"] for r in [row or {}] + self.under(window, place) if r.get("label")), ""), getattr(window, "title", "") or window.app)
         on, title = where()
@@ -1660,7 +1663,7 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 raise Trouble(f"{what!r} is there more than once")
         raise Trouble(f"I do not see a file {what!r} in an open folder window")
 
-    def filed(self, paths, to, here):
+    def filed(self, paths, to, here, step=None):
         """What dragging from one folder window to another does: moved on the same drive, copied to another one."""
         s, want = self.host.system, to.strip().casefold()
         beside = {d for p in paths if here and want and os.path.isdir(d := os.path.join(os.path.dirname(p), to.strip()))}
@@ -1675,16 +1678,47 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         paths = [p for p in paths if os.path.normcase(os.path.dirname(p)) != os.path.normcase(folder)]
         if not paths:
             raise Trouble("it is in that folder already")
-        move = os.path.splitdrive(paths[0])[0].casefold() == os.path.splitdrive(folder)[0].casefold()
-        names = ", ".join(os.path.basename(p) for p in paths)
-        what = f"{'Move' if move else 'Copy'} {names[:200]} to {os.path.basename(folder) or folder}"
-        if here:
-            s.allowed("move", what)
-        elif not self.host.approve(what):       # he may have meant a place on the page
-            raise Declined("the user said no, so nothing was moved")
-        for p in paths:
-            self.going()
-            s.carry(p, os.path.join(folder, os.path.basename(p)), move, stopped=lambda: self.halt)
+        if any(words.shown(p) != p for p in [folder, *paths]):
+            # The card removes invisible marks and collapses whitespace.
+            raise Trouble("I cannot show those paths exactly for approval, so I left the files in place")
+        drive = os.path.splitdrive(folder)[0].casefold()
+        plan = [(p, os.path.join(folder, os.path.basename(p)), os.path.splitdrive(p)[0].casefold() == drive) for p in paths]
+        if len({os.path.normcase(dest) for _, dest, _ in plan}) != len(plan):
+            raise Trouble("two files would have the same name there, so I left them in place")
+        moves = sum(move for _, _, move in plan)
+        names = ", ".join(map(os.path.basename, paths))
+        if 0 < moves < len(plan) or len(names) > 200:
+            # Even in Explorer, "drag" alone does not approve a mixture of moves and copies.
+            moving, copying = tongue.card("Move"), tongue.card("Copy")
+            lines = [f"{moving if move else copying} {p}" for p, _, move in plan]
+            if len("\n".join(lines)) > 30000:   # the approval card would leave out part of the list
+                raise Trouble("too many files to show together for approval, so please choose fewer at once")
+            # Keep a folder such as "My things" out of the translator's "{} things" rule.
+            target = f'"{folder}"' if tongue.code != "en" else folder
+            if not self.host.approve(f"Transfer to {target} ({moves} to move, {len(plan) - moves} to copy)", many=lines, literal_lines=True):
+                raise Declined("the user said no, so nothing was moved or copied")
+        else:
+            what = f"{'Move' if moves else 'Copy'} {names} to {os.path.basename(folder) or folder}"
+            if here:
+                s.allowed("move", what)
+            elif not self.host.approve(what):       # he may have meant a place on the page
+                raise Declined("the user said no, so nothing was moved")
+        new, moved = {}, 0
+        try:
+            with s.noting(step if step is not None else {}, "moved", verify_moves=True) as did:
+                for i, (p, dest, move) in enumerate(plan):
+                    try:
+                        self.going()
+                        s.carry(p, dest, move, did, new, stopped=lambda: self.halt)
+                        moved += move           # did can also contain receipts for replaced files
+                    except (Trouble, OSError) as e:
+                        error = e if isinstance(e, Trouble) else Trouble(f"Windows could not {'move' if move else 'copy'} {os.path.basename(p)}")
+                        if len(plan) == 1:
+                            raise error
+                        raise type(error)(f"{error}. {i} of {len(plan)} finished ({moved} moved, {i - moved} copied)") from e
+        finally:
+            if new:
+                undo.made(self.host, list(new), "the copy" if len(new) == 1 else "the copies", was=new)
 
     def rect(self, window):
         r = w.RECT()
