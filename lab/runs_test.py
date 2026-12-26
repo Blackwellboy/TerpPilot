@@ -6,6 +6,7 @@ from here import ROOT, SCRATCH
 import json, shutil, sys, time
 sys.path.insert(0, ROOT); sys.stdout.reconfigure(encoding="utf-8")
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from habits import Declined, Habits, Trouble
 
@@ -36,6 +37,9 @@ class Host:
 
 class Mine(Habits):
     window = ""
+    def kin(self, child, owner): return False
+    def window_identity(self, hwnd): return hwnd
+    def can_return(self, child, owner): return child not in self.standing()
     def shown(self, hwnd=None):
         if self.window is None: raise Trouble("that window is private")
         return self.window
@@ -267,9 +271,19 @@ ok("a dialog of a dialog belongs to the window, a second window of the program d
 ok("the dialog that a step opened is named even while in front", waits("opens", "press save", "press Enter", moves={"press save": (12, {7, 9, 12})}) == [7, 12])
 ok("and that one is kept when he goes away again", waits("opens_away", "press save", "type a", "type b", moves={"press save": (12, {7, 9, 12}), "type a": (9, {7, 9, 12})}) == [7, 12, 12])
 ok("a dismissed dialog returns to its owner", waits("returns", "press save", "press Enter", "type hello", moves={"press save": (12, {7, 9, 12}), "press Enter": (7, {7, 9})}) == [7, 12, 7])
+ok("Save As closed while another app was in front returns to the document", waits("returns_away", "press save", "press Enter", "type hello", moves={"press save": (12, {7, 9, 12}), "press Enter": (9, {7, 9})}) == [7, 12, 7])
 ok("an unrelated new window cannot take over", waits("bystander", "press save", "type hello", moves={"press save": (14, {7, 9, 14})}) == [7, 7])
 ok("closing a window never sends the next key to another one", waits("shuts", "press close", "press Enter", moves={"press close": (9, {9})}) == [7])
 ok("a dialog cannot outlive the window it belonged to", waits("lost_owner", "press save", "type a", "type b", moves={"press save": (12, {7, 9, 12}), "type a": (12, {9, 12})}) == [7, 12])
+rows = [dict(window_id=7, pid=107), dict(window_id=9, pid=109)]
+desk = SimpleNamespace(windows=lambda age: list(rows) if age == 0 else [])
+bound = SimpleNamespace(host=SimpleNamespace(desktop=desk))
+with patch("habits.owner", side_effect={7: 107, 9: 109}.get):
+    ok("the owner's live row can be behind another window", Habits.standing(bound) == {7, 9})
+    rows.append(dict(rows[0]))
+    ok("two reports of the same handle cannot identify the owner", Habits.standing(bound) == {9})
+    rows.pop(); rows[0]["pid"] = 207
+    ok("an old handle belonging to a different process cannot identify the owner", Habits.standing(bound) == {9})
 for words_ in ("stop everything", "exit", "cancel everything", "don't continue"):
     host, h = begin("ends", stream_mode=[f"if it says Offline, {words_}", "open Twitch"]); h.window = "Offline"; say(h, "stream mode"); over(h)
     ok(f"if ..., {words_}: it ends there", not host.did and h.state["course"]["how"] == "finished", (host.did, h.state["course"])); h.close()

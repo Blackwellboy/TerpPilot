@@ -50,6 +50,8 @@ class Host:
 
 class Mine(Habits):
     window = ""
+    def kin(self, child, owner): return False
+    def window_identity(self, hwnd): return hwnd
     def shown(self, hwnd=None): return self.window
     def programs(self): return set()
 
@@ -161,6 +163,121 @@ h.begin("stream mode"); over(h); at[0] = 9; h.standing = lambda: {9}
 ok("if the window is gone it cannot type into another one", isinstance(say(h, "go on"), Trouble) and not told)
 h.standing = lambda: {7, 9}; say(h, "go on"); over(h)
 ok("go on after a question keeps the window the routine waited for", told == [7], told); h.close()
+
+for change in ("focus", "closed", "reused", "restart", "dialog", "background dialog"):
+    host, h = begin("from_" + change, stream_mode=["wait until it says Ready", "ask me before you go on", "type hello"])
+    host.yes, at, live, read, told, do = False, [7], {7: 107, 9: 109}, [], [], host.do
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    h.kin = lambda child, owner: (child, owner) == (12, 7)
+    h.shown = lambda hwnd: read.append(hwnd) or "Ready"
+    host.do = lambda text, **more: (told.append(more.get("window")), do(text, **more))[1]
+    h.begin("stream mode"); over(h); at[0] = 9
+    if change in ("closed", "restart"): live.pop(7)
+    if change == "reused": live[7] = 207
+    if "dialog" in change:
+        live[12] = 112
+        if change == "dialog": at[0] = 12
+    host.yes = True
+    back = say(h, "go on from step one" if change == "restart" else "go on from step three"); over(h)
+    if change == "restart":
+        ok("starting from the wait itself binds the new window", read == [7, 9] and told == [9], (read, told, back))
+    elif change == "focus":
+        ok("go on from step three keeps the original target", read == [7] and told == [7], (read, told, back))
+    else:
+        run = h.state["course"]
+        ok(f"from step three refuses a {change} target before skipping", isinstance(back, Trouble) and not told and run.get("asked") and run["state"] == ["done", "", ""], (back, told, run))
+        if "dialog" in change:
+            again = say(h, "go on"); over(h)
+            ok("the open question is still pending", isinstance(again, Trouble) and run.get("asked") and not told, (again, told))
+            live.pop(12); at[0] = 9
+            say(h, "go on"); over(h)
+            ok("after the unexpected dialog closes, go on still answers the question", told == [7] and len(host.asked) == 1, told)
+    h.close()
+
+for change in ("recorded", "dismissed"):
+    host, h = begin("paused_" + change, stream_mode=["wait until it says Ready", "press save", "ask me before you go on", "type hello"])
+    host.yes, h.window, at, live, told, do = False, "Ready", [7], {7: 107, 9: 109}, [], host.do
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    h.kin = lambda child, owner: (child, owner) == (12, 7)
+    h.can_return = lambda child, owner: child not in live
+    def opened(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        told.append(window)
+        if text == "press save": at[0], live[12] = 12, 112
+        return do(text)
+    host.do = opened
+    h.begin("stream mode"); over(h); at[0] = 9
+    if change == "dismissed": live.pop(12)
+    say(h, "go on"); over(h)
+    ok(f"go on after a {change} Save As stays with this document", told == [7, 7 if change == "dismissed" else 12], told)
+    h.close()
+
+for change in ("live", "closed", "switch"):
+    tail = "open Twitch" if change == "switch" else "say: done"
+    host, h = begin("retry_" + change, stream_mode=["wait until it says Ready", "type hello", tail])
+    h.window, at, live, told, do = "Ready", [7], {7: 107, 9: 109}, [], host.do
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    host.answers["type hello"] = [FAIL, dict(status="done")]
+    host.answers["open Twitch"] = dict(status="done", steps=[dict(do="open")])
+    def retry(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        if text == "type hello": told.append(window)
+        return do(text)
+    host.do = retry
+    h.begin("stream mode"); over(h); at[0] = 9
+    run = h.state["course"]
+    ok("a finished pass can have a failed step", run["how"] == "finished" and run["state"] == ["done", "failed", "done"], run)
+    if change == "closed": live.pop(7)
+    back = say(h, "try again"); over(h)
+    if change == "closed":
+        ok("retry cannot type into the foreground after the document closed", isinstance(back, Trouble) and told == [7] and run["state"][1] == "failed", (told, back))
+    else:
+        ok(f"the failed step keeps its own window ({change})", told == [7, 7] and run["state"] == ["done"] * 3, (told, back, run))
+    h.close()
+
+host, h = begin("retry_while_paused", stream_mode=["wait until it says Ready", "type hello", "open Twitch",
+                                                  "wait until it says Ready", "ask me before you go on", "type goodbye"])
+host.yes, h.window, at, told, do = False, "Ready", [7], [], host.do
+h.front, h.standing = lambda: at[0], lambda: {7, 9}
+host.answers["type hello"] = [FAIL, dict(status="done")]
+host.answers["open Twitch"] = dict(status="done", steps=[dict(do="open")])
+def switch(text, window=None, still=None):
+    if not still(): return dict(status="stopped")
+    if text == "open Twitch": at[0] = 9
+    else: told.append((text, window))
+    return do(text)
+host.do = switch
+h.begin("stream mode"); over(h)
+say(h, "do step two again"); over(h)
+host.yes, at[0] = True, 7
+say(h, "go on"); over(h)
+ok("redoing a failed step in one window cannot move a paused step from another", told == [("type hello", 7), ("type hello", 7), ("type goodbye", 9)], told)
+h.close()
+
+for change in ("gone", "recycled", "hidden", "sibling", "reparented", "queued"):
+    host, h = begin("save_" + change, stream_mode=["wait until it says Ready", "press save", "press Enter", "type hello"])
+    h.window, at, live, owners, told, do = "Ready", [7], {7: 107, 9: 109}, {12: 7, 13: 7}, [], host.do
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    h.kin = lambda child, owner: owners.get(child) == owner
+    h.can_return = lambda child, owner: change != "hidden" and child not in live
+    def save(text, window=None, still=None):
+        if change == "queued" and text == "type hello": live[7] = 207
+        if not still(): return dict(status="stopped")
+        told.append(window)
+        if text == "press save":
+            at[0], live[12] = 12, 112
+        if text == "press Enter":
+            at[0] = 9
+            if change == "reparented": owners[12] = 9
+            else: live.pop(12)
+            if change == "gone": live.pop(7)
+            if change == "recycled": live[7] = 207
+            if change == "sibling": live[13] = 113
+        return do(text)
+    host.do = save
+    h.begin("stream mode"); over(h)
+    ok(f"Save As refuses an uncertain handoff ({change})", told == [7, 12] and h.state["course"]["how"] == ("stopped" if change == "queued" else "failed"), (told, host.told))
+    h.close()
 
 # ---- a step that is still in line
 host, h = begin("queue", stream_mode=FOUR); gate = host.gates["start the recording"] = threading.Event(); host.answers["start the recording"] = [dict(status="stopped")]

@@ -773,13 +773,34 @@ class React:
         pilot, scene, web = self.host.terppilot, None, not isinstance(page, Pane)
         colour = str(step.get("colour") or "").strip().casefold() if "spot" in row else ""
         patch = row["at"] if colour else None
+        def at_spot(items, x, y):
+            return [q for q in items if pages.ROLES.get(q[0]) in reflex.PRESSABLE | {"CheckBox"} and pages.holds_spot(q[2], x, y)]
+
         def ready(x, y):
+            if colour and "el" in row:
+                # A small light can be well away from the centre of its button.
+                # Never fall back to another point if the light is covered.
+                time.sleep(max(0, asked + ANSWER - time.perf_counter()))
+                if page.gone() or page.url != address or (page.doc.GetCurrentPropertyValue(pages.VALUE) or "") != address:
+                    raise Trouble("another page is showing now, so I stopped waiting")
+                live = at_spot(self.scene(page), x, y)
+                if len(live) != len(hits) or any(a[:3] != b[:3] or not pages.client().CompareElements(a[3], b[3])
+                                                 for a, b in zip(hits, live)):
+                    raise Trouble("what was there changed during the last look, so I did not press it")
+                box = pages.box_of(row["el"])
+                if (box != row["at"] or not pages.holds_spot(box, x, y) or not pages.holds_spot(pages.box_of(page.doc), x, y)
+                        or page.lands(box, x, y) is not True or not page.hits or not page.owns(row, box)
+                        or row["role"] not in pages.PRESSES and page.other(row, page.hits)):
+                    raise Stop("something lies over it or it moved")
+                if (not row["el"].CurrentIsEnabled or page.named(row) != row["label"] or
+                        row["role"] == "Hyperlink" and pages.clean(row["el"].GetCurrentPropertyValue(pages.VALUE)) != row["value"]):
+                    raise Stop("the button at that spot changed")
             if colour and not self.clear_spot(self.shot(page), (x, y), colour, patch):
                 raise Stop("the colour at that spot changed")
             pilot.check()
         if "spot" in row:                       # only a place in the picture: whatever lies there has to be harmless as well
             (x, y), scene = row["spot"], self.scene(page)
-            hits = [q for q in scene if pages.ROLES.get(q[0]) in reflex.PRESSABLE | {"CheckBox"} and pages.holds_spot(q[2], x, y)]
+            hits = at_spot(scene, x, y)
             if not hits:
                 if not self.unchanged(page, row, scene):
                     # A new button can cover the spot during the full reading, even without navigation.
@@ -794,8 +815,13 @@ class React:
                 page.tap(x, y, pause=PAUSE)
                 return self.took.append(round(1000 * (time.perf_counter() - seen)))
             least = min(hits, key=lambda q: (q[2][2] - q[2][0]) * (q[2][3] - q[2][1]))
-            row.update(pages.rows_of(Some([least[3].BuildUpdatedCache(pages.client().wanted)]), page.known_page, web)[0])
-        x, y = self.middle(row["at"])
+            address = page.url
+            controls = pages.rows_of(Some([least[3].BuildUpdatedCache(pages.client().wanted)]), page.known_page, web)
+            if not controls or colour and (controls[0]["at"] != least[2] or controls[0]["label"] != least[1].strip()
+                                           or controls[0]["role"] != pages.ROLES.get(least[0]) or controls[0].get("is_password")):
+                raise Stop("the button at that spot changed")
+            row.update(controls[0])
+        x, y = row["spot"] if colour else self.middle(row["at"])
         page.felt, asked = self.ask(page, x, y), time.perf_counter()      # the page answers a moment later, and meanwhile everything else is looked at
         same = self.unchanged(page, row, scene or self.scene(page))      # what "OK" means, or who gets access by it, stands around it, and that came up along with it
         label = page.named(row)
@@ -817,6 +843,10 @@ class React:
             except Stop as e:                   # it may have been pressed, so nobody tries again
                 raise Trouble(str(e))
             return True
+        if colour:
+            ready(x, y)
+            page.tap(x, y, pause=PAUSE)
+            return self.took.append(round(1000 * (time.perf_counter() - seen)))
         for first in (True, False):
             time.sleep(max(0, asked + ANSWER * web - time.perf_counter()))
             box = pages.box_of(row["el"])       # asked again after that, for it may be moving

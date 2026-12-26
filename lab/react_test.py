@@ -107,6 +107,70 @@ def coloured():
     for text in ("Click now!", "Go", "Better luck"): got = field(text); check(f"a coloured field that says {text} is", got == (1, ""), got)
 
 
+def light_in_button():
+    """The green light occupies only the left edge of a much wider button."""
+    from unittest.mock import patch
+    import numpy as np
+    import react
+
+    def attempt(change):
+        image = np.zeros((80, 320, 3), np.uint8)
+        light = image[28:52, 24:48]
+        light[:] = (0, 0, 255)
+        taps, asks = [], []
+        box = (10, 10, 310, 70)
+        el = Fake(CurrentName="Ready", CurrentIsEnabled=True, CurrentControlType=50000,
+                  CurrentBoundingRectangle=Fake(left=10, top=10, right=310, bottom=70))
+        el.BuildUpdatedCache = lambda cache: el
+        row = dict(id=3, label="Ready", role="Button", selected=None, enabled=True, at=box, el=el, web=True)
+        doc = Fake(CurrentBoundingRectangle=Fake(left=0, top=0, right=320, bottom=80),
+                   GetCurrentPropertyValue=lambda key: "https://game.test/")
+        page = Fake(doc=doc, body=[row], known_page=None, url="https://game.test/", gone=lambda: False,
+                    named=lambda r: el.CurrentName, tap=lambda x, y, **k: taps.append((x, y)),
+                    lands=lambda *a: True, hits=[True], owns=lambda *a: change != "covered")
+        def checked():
+            if change == "stop":
+                raise react.Stop("stopped")
+        pilot = Fake(check=checked, risk=lambda *a: "Confirm" if change == "ask" else None,
+                     act=lambda step, window: asks.append((step["id"], step["careful"])))
+        r = react.React(Fake(terppilot=pilot))
+        r.shot = lambda p: (image, (0, 0))
+        r.ask = lambda *a: None
+        current = [(50000, "Ready", box, el)]
+        r.scene = lambda p: list(current)
+        def refresh(*a):
+            if change == "gone": light[:] = 0
+            if change == "stripe": light[:, 12] = (0, 0, 255)
+            if change == "replaced": current[0] = (50000, "Ready", box, Fake())
+            if change == "renamed": el.CurrentName = "Buy"
+            if change == "disabled": el.CurrentIsEnabled = False
+            if change == "unknown": page.hits = []
+            if change == "moved": el.CurrentBoundingRectangle.left += 10
+            if change == "tab": page.gone = lambda: True
+            if change == "navigation": doc.GetCurrentPropertyValue = lambda key: page.url + "other"
+            return False
+        r.unchanged = refresh
+        client = Fake(wanted=None, CompareElements=lambda a, b: a is b)
+        with patch.object(react.pages, "client", return_value=client), patch.object(react.pages, "depth", return_value=None), \
+                patch.object(react.pages, "rows_of", return_value=[row]):
+            look = r.painted(page, "green", None)
+            light[:] = (0, 255, 0)
+            target, = look().values()
+            try:
+                r.press(target, page, dict(colour="green"), clock())
+            except (react.Stop, react.Trouble):
+                pass
+        return taps, asks
+
+    got = attempt("")
+    check("the original 24px light is pressed, not the button centre", got == ([(36, 40)], []), got)
+    got = attempt("ask")
+    check("a protected light still goes through the approval path", got == ([], [(3, "Confirm")]), got)
+    for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop"):
+        got = attempt(change)
+        check(f"no press on a changed light or button: {change}", got == ([], []), got)
+
+
 def standing():
     """Green ones that were there from the start. The picture is put in, so no window is looked at."""
     import react
@@ -381,5 +445,5 @@ def number_game_manners():
 
 if __name__ == "__main__":
     if "page" in sys.argv: whole([x for x in sys.argv[1:] if x != "page"])
-    else: words_alone(); again(); coloured(); standing(); board(); number_game_manners()
+    else: words_alone(); again(); coloured(); light_in_button(); standing(); board(); number_game_manners()
     print("ALL GOOD" if not bad else f"{len(bad)} BAD: {bad}"); sys.stdout.flush(); os._exit(bool(bad))

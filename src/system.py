@@ -9,6 +9,7 @@ import contextlib
 import ctypes as c
 import datetime as dt
 import errno
+import hashlib
 import heapq
 import html
 import io
@@ -1198,9 +1199,118 @@ def move_identity(path):
 
 
 def move_key(stamp):
-    """The volume, file ID and last write survive a rename. Windows updates ChangeTime."""
+    """Directories keep their ID. Files also need the write and change times after the rename."""
     if stamp:
-        return stamp.hex() if isinstance(stamp, bytes) else f"{stamp[0].hex()}:{stamp[1]}"
+        return stamp.hex() if isinstance(stamp, bytes) else f"{stamp[0].hex()}:{stamp[1]}:{stamp[2]}"
+
+
+def drag_size(h):
+    size = c.c_longlong()
+    if not k.GetFileSizeEx(h, c.byref(size)) or size.value < 0:
+        raise Trouble("I could not verify the file size")
+    return size.value
+
+
+def drag_tree(path, stopped):
+    """Bind a folder drag to the entries it carries. A directory ID alone survives new children."""
+    until, left = time.monotonic() + 2, 4096
+    digest = hashlib.sha256()
+    def check():
+        if stopped():
+            raise Trouble("stopped")
+        if left < 0 or time.monotonic() > until:
+            raise Trouble("the folder is too large to verify for a drag")
+
+    def visit(folder, depth):
+        nonlocal left
+        names = set()
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                left -= 1
+                check()
+                if entry.name in names:
+                    raise Trouble("the folder changed while I checked it")
+                names.add(entry.name)
+        for name in sorted(names):
+            check()
+            if depth >= 64 or name.endswith((" ", ".")) or ":" in name:
+                raise Trouble("I could not verify everything in the folder")
+            child = os.path.join(folder, name)
+            with copy_handle(child, stable=True) as h:
+                stamp = h and copy_stamp(h)
+                if not stamp:                     # includes links, junctions and placeholders
+                    raise Trouble("I could not verify everything in the folder")
+                digest.update(json.dumps([depth, name, move_key(stamp), None if isinstance(stamp, bytes) else drag_size(h)]).encode())
+                if isinstance(stamp, bytes):
+                    visit(child, depth + 1)
+        # A new sibling may have appeared while we were inside a subfolder.
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                check()
+                if entry.name not in names:
+                    raise Trouble("the folder changed while I checked it")
+                names.remove(entry.name)
+        if names:
+            raise Trouble("the folder changed while I checked it")
+
+    visit(path, 0)
+    check()
+    return digest.hexdigest()
+
+
+@contextlib.contextmanager
+def drag_parents(path, other, stopped):
+    """Keep both paths pinned through the rename. Only parent IDs, never their times, matter."""
+    parents = []
+    with contextlib.ExitStack() as held:
+        for end in (path, other) if other else (path,):
+            drive, tail = os.path.splitdrive(end)
+            root = drive + "\\"
+            parts = tail.replace("/", "\\").split("\\")
+            if (not re.fullmatch("[a-zA-Z]:", drive) or parts[0] or not 1 < len(parts) <= 65
+                    or any(not n or n.endswith((" ", ".")) or ":" in n for n in parts[1:])
+                    or k.GetDriveTypeW(root) not in (2, 3, 6)):
+                raise Trouble("I could not verify a local folder for this drag")
+            for name in parts[1:-1] or [""]:   # a file at the root of a drive
+                if stopped():
+                    raise Trouble("stopped")
+                root = os.path.join(root, name)
+                # Windows must open the destination directory for writing during the
+                # rename. Share read/write here, still denying deletion and rename.
+                h = held.enter_context(copy_handle(root))
+                stamp = h and copy_stamp(h)
+                if not isinstance(stamp, bytes):
+                    raise Trouble("I could not verify the folder path")
+            parents.append(move_key(stamp))
+        yield parents
+
+
+@contextlib.contextmanager
+def drag_entry(path, other, stopped, *, moving=False):
+    """The checked handle itself will be renamed. Reopening the name could take a replacement."""
+    with drag_parents(path, other, stopped) as parents, copy_handle(path, removing=moving, stable=True) as h:
+        if not h and moving and c.get_last_error() in (5, 32, 33):
+            raise PermissionError("the file is in use")
+        stamp = h and copy_stamp(h, source=True)
+        if not stamp:
+            raise Trouble("I could not verify the file to move")
+        receipt = dict(parents=parents, item=move_key(stamp))
+        if isinstance(stamp, bytes):
+            receipt["tree"] = drag_tree(path, stopped)
+        else:
+            receipt["size"] = drag_size(h)
+        yield h, stamp, receipt
+
+
+def drag_rename(h, target):
+    """FileRenameInfo with no replace flag. RootDirectory is null, so the name is absolute."""
+    raw = target.encode("utf-16-le")
+    class Rename(c.Structure):
+        _fields_ = [("flags", w.DWORD), ("root", P), ("length", w.DWORD), ("name", w.WCHAR * (len(raw) // 2 + 1))]
+    info = Rename(length=len(raw))
+    c.memmove(c.addressof(info) + Rename.name.offset, raw, len(raw))
+    if not k.SetFileInformationByHandle(h, 3, c.byref(info), c.sizeof(info)):
+        raise c.WinError(c.get_last_error())
 
 
 class DragMoves(list):
@@ -2635,38 +2745,55 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         while todo and not self.halt:
             kind, a, *b = row = todo.pop()
             guarded = kind == "move" and "move_ids" in one
+            guarded_bin = kind == "bin" and "move_ids" in one
             try:
                 if kind == "bin":
                     if a in blocked:
                         raise Trouble("its replacement could not be put back")
-                    drive = os.path.splitdrive(really_at(a))[0]
-                    if b and b[0]:
-                        note = binned(a, b[0])
-                    else:                       # only planned, or written down by an earlier version
-                        notes[drive] = notes.get(drive) or bin_notes(drive, 5000)
-                        note = binned(a, None, one["at"] - 2, notes[drive])
-                    if os.path.lexists(a) and note is None:
-                        continue                # it was planned, and the PC went off before it was done
-                    no = f"There is another {name(a)} there now. The old one is still in the Recycle Bin." if os.path.lexists(a) else f"{name(a)} is not in the Recycle Bin any more."
-                    ok = unbin(a, note)
+                    # Stop can leave just the bin row for a later retry.
+                    with drag_parents(a, None, lambda: self.halt) if guarded_bin else contextlib.nullcontext() as parent:
+                        if guarded_bin:
+                            ids = one["move_ids"]
+                            key = ids.get(a) if isinstance(ids, dict) else None
+                            pair = key.get("parents") if isinstance(key, dict) else None
+                            if not isinstance(pair, list) or len(pair) != 2 or pair[0] != parent[0]:
+                                raise Trouble("I could not verify the folder to restore it to")
+                        drive = os.path.splitdrive(really_at(a))[0]
+                        if b and b[0]:
+                            note = binned(a, b[0])
+                        else:                       # only planned, or written down by an earlier version
+                            notes[drive] = notes.get(drive) or bin_notes(drive, 5000)
+                            note = binned(a, None, one["at"] - 2, notes[drive])
+                        if os.path.lexists(a) and note is None:
+                            continue                # it was planned, and the PC went off before it was done
+                        no = f"There is another {name(a)} there now. The old one is still in the Recycle Bin." if os.path.lexists(a) else f"{name(a)} is not in the Recycle Bin any more."
+                        ok = unbin(a, note)
                 else:
                     if guarded:
                         ids = one["move_ids"]
                         expected = ids.get(b[0]) if isinstance(ids, dict) else None
-                        if not expected or move_key(copy_identity(b[0], existing=True)) != expected:
+                        if not isinstance(expected, dict):
                             raise Trouble("I could not verify that it is still the file I moved")
+                        with drag_entry(b[0], a, lambda: self.halt) as (_, _, current):
+                            if current != expected:
+                                raise Trouble("the file, folder or its location changed after I moved it")
                     elif os.path.lexists(a) and not os.path.lexists(b[0]):
                         continue
                     no = f"There is another {name(a)} in {place(a)} now, so I left both." if os.path.exists(b[0]) else f"{name(b[0])} is not in {place(b[0])} any more."
                     ok = os.path.exists(b[0]) and (not os.path.lexists(a) or os.path.normcase(a) == os.path.normcase(b[0]))
-                    os.makedirs(os.path.dirname(a), exist_ok=True)
+                    if not guarded:
+                        os.makedirs(os.path.dirname(a), exist_ok=True)
                     ok and self.carry(b[0], a, True, home=True, **(dict(expected=expected) if guarded else {}))
             except (OSError, Trouble) as e:
                 self.held = self.held or isinstance(e, PermissionError) or isinstance(e.__context__, PermissionError)      # another program has it open, and that ends
                 ok, no = False, f"{name(a)} is still in the Recycle Bin. Windows did not let me take it out." if kind == "bin" and isinstance(e, PermissionError) else \
                     f"{name(a if kind == 'bin' else row[-1])} stays where it is: {str(e).rstrip('.')[:120]}."
+                if guarded:
+                    no = f"I could not finish Undo for {name(row[-1])}: {str(e).rstrip('.')[:120]}."
             count += 1
             if not ok:
+                if guarded_bin:
+                    self.held = True
                 if guarded:
                     # A replacement's bin row follows its move on the way back.
                     # Keep both for retry, even when the destination is missing.
@@ -2696,21 +2823,34 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         evidence, created = {}, {}
         record = move and isinstance(did, DragMoves)
 
-        def checked_source():
-            # A temporary sharing violation can outlast the file itself.
-            # Recheck the very same object on every retry and mount fallback.
-            if record or expected:
-                current = move_identity(a)
-                if current != original or expected and move_key(current) != expected:
+        def rename():
+            if not (record or expected):
+                return os.rename(a, b)
+            # A sharing violation can outlast the entry or either parent.
+            with drag_entry(a, b, stopped, moving=True) as (h, current, key):
+                if key != before or (original and current != original) or isinstance(current, bytes) != folder:
                     raise Trouble("the file changed before I could move it")
                 if stopped():
                     raise Trouble("stopped; the original is untouched")
-                return move_key(current)
-
-        def rename():
-            identity = checked_source()
-            os.rename(a, b)
-            return identity
+                drag_rename(h, b)
+                if expected and folder:
+                    # A lock on the folder itself does not freeze its descendants.
+                    # If a child arrived during Undo, use the same pinned handle
+                    # to put the folder back, never overwriting a new occupant.
+                    try:
+                        if drag_tree(b, stopped) != key["tree"]:
+                            raise Trouble("the contents changed during Undo")
+                    except (Trouble, OSError) as e:
+                        try:
+                            drag_rename(h, a)
+                        except OSError as back:
+                            raise Trouble("the folder moved but I could not verify or return it. Check both folders") from back
+                        raise Trouble("the contents could not be verified during Undo, so I put the folder back") from e
+                if record:
+                    # Undo goes the other way. Renaming also updates ChangeTime.
+                    key["parents"].reverse()
+                    key["item"] = move_key(copy_stamp(h, source=True))
+                return key
 
         def transfer(x, y, stop):
             created[y] = poured(x, y, stop)
@@ -2722,6 +2862,10 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             elif copy_identity(y) != created[y]:
                 raise Trouble("stopped; the destination changed during the copy")
 
+        before = expected
+        if record:
+            with drag_entry(a, b, stopped) as (_, _, before):
+                pass
         real, ours = lambda p: os.path.normcase(os.path.realpath(p)), False
         same = os.path.normcase(a) == os.path.normcase(b) or os.path.exists(b) and real(a) == real(b)       # the second: one of them is said through a short name or a linked folder
         if same and not move:                   # it lies there already: the copy gets a name of its own beside it
@@ -2736,11 +2880,16 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             raise Trouble("the original place is no longer free")
         size_, far = os.path.getsize(a), not same and os.path.splitdrive(a)[0].casefold() != os.path.splitdrive(b)[0].casefold()
         folder = os.path.isdir(a)               # asked now: a stick that is pulled out halfway takes the answer along
-        destination = replacing(self.host, a, b, did if move else None, stopped) if replace else contextlib.nullcontext()
-        with destination as original:
+        with contextlib.ExitStack() as stack:
+            if record and replace:
+                parents = stack.enter_context(drag_parents(a, b, stopped))
+                if parents != before["parents"]:
+                    raise Trouble("the folder changed before I could replace the file")
+                # If recycling succeeds but the move and immediate restoration fail,
+                # the only remaining row will be the original's bin receipt.
+                did.identities[b] = dict(parents=parents[::-1])
+            original = stack.enter_context(replacing(self.host, a, b, did if move else None, stopped)) if replace else None
             try:
-                if (record or expected) and not original:
-                    original = move_identity(a)
                 if move and not far:
                     try:
                         identity = patient(rename, .6)
@@ -2749,7 +2898,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                             raise
                         far = True
                 if far or not move:
-                    checked_source()
+                    if record or expected:
+                        raise Trouble("the destination is on another volume, so I left the original in place")
                     ours = not os.path.lexists(b)
                     if folder:
                         copy_folder(a, b, bring, stopped, created, evidence)
@@ -2796,7 +2946,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             self.found, self.every = ([b if x == a else x for x in y] for y in (self.found, self.whole()))
             if did is not None:
                 if record:
-                    did.identities[b] = move_key(created[b]) if far else identity
+                    did.identities[b] = identity
                 did.append(["move", a, b])
         elif new is not None:
             new[b] = evidence
