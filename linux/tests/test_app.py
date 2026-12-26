@@ -626,10 +626,38 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     ("two commands", "Type", "Close the window and press Enter"),
     ("two commands", "Write", "Close the window and press Enter"),
     ("destination", "Write", "hello to notes.txt"), ("composition", "Write", "a poem about spring"),
+    ("composition", "Write", "like a pirate"),
+    ("two commands", "Type", "Thanks! Open Firefox"),
+    ("two commands", "Type", "the words hello and press Enter"),
+    ("two commands", "Type", '"hello" and send it'),
+    ("destination", "Type", "hello to notes.txt"),
+    ("password", "Write", "down hello world"),
+    ("terminal", "Type", "the words happy birthday"),
+    ("dispatch", "Type", "Send it to team@example.com."),
+    ("switch", "Type", "Thanks! Open enrollment starts Monday"),
     ("interrupt", "Type", "Stop"), ("interrupt", "Type", "Cancel"),
     ("interrupt", "Type", "Start dictation"), ("interrupt", "Type", "Quiet mode"),
 ])
 def test_paused_type_is_literal_and_bound_to_the_original_window(change, prefix, final):
+    _paused_type(change, prefix, final, final.strip('"'))
+
+
+@pytest.mark.parametrize("prefix,final,written", [
+    ("Type", "Send it to team@example.com.", "Send it to team@example.com."),
+    ("Type", "I live in the U.S.", "I live in the U.S."),
+    ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
+    ("Write", "down hello world", "hello world"),
+    ("Type", "the words happy birthday", "happy birthday"),
+    ("Type", "out of stock", "out of stock"),
+    ("Write", '"like a pirate"', "like a pirate"),
+    ("Type", '"the words happy birthday"', "the words happy birthday"),
+    ("Type", '"Close the window and press Enter"', "Close the window and press Enter"),
+])
+def test_paused_type_writes_once_without_running_the_words(prefix, final, written):
+    _paused_type("same", prefix, final, written)
+
+
+def _paused_type(change, prefix, final, written):
     from types import SimpleNamespace
     from fake import FakeBrain, FakeServices
     from terp.pilot import Pilot as RealPilot
@@ -691,7 +719,7 @@ def test_paused_type_is_literal_and_bound_to_the_original_window(change, prefix,
     assert not a.begun and not brain.asked and not services.did and not desk.did and not twin.did
     assert a.dictating == (final == "Start dictation") and a.quiet == (final == "Quiet mode")
     if change in ("same", "long"):
-        assert results == [(False, "done")] and original.did == ["type " + final.strip('"')]
+        assert results == [(False, "done")] and original.did == ["type " + written]
     else:
         assert not original.did
         if change == "interrupt":

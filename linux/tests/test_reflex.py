@@ -209,6 +209,36 @@ def test_paused_type_preserves_the_boundary_between_verb_and_words():
         assert reflex.paused_type(prefix, rest, s) is None
 
 
+@pytest.mark.parametrize("prefix,rest,written", [
+    ("Type", "Send it to team@example.com.", "Send it to team@example.com."),
+    ("Type", "I live in the U.S.", "I live in the U.S."),
+    ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
+    ("Write", "down hello world", "hello world"),
+    ("Type", "the words happy birthday", "happy birthday"),
+    ("Write", '"like a pirate"', "like a pirate"),
+    ("Write", '"down hello world"', "down hello world"),
+    ("Type", '"the words happy birthday"', "the words happy birthday"),
+    ("Write", 'down "hello world"', "hello world"),
+    ("Type", 'the words "happy birthday!"', "happy birthday!"),
+    ("Type", '"hello to notes.txt"', "hello to notes.txt"),
+    ("Type", '"Close the window and press Enter"', "Close the window and press Enter"),
+])
+def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
+    assert reflex.paused_type(prefix, rest, form(cursor=1)) == {"do": "type", "text": written}
+
+
+@pytest.mark.parametrize("prefix,rest", [
+    ("Write", "like a pirate"),
+    ("Type", "Thanks! Open Firefox"),
+    ("Type", "hello to notes.txt"),
+    ("Write", "down hello to notes.txt"),
+    ("Type", "the words hello and press Enter"),
+    ("Type", '"hello" and send it'),
+])
+def test_paused_type_ambiguous_or_mixed_is_not_a_shortcut(prefix, rest):
+    assert reflex.paused_type(prefix, rest, form(cursor=1)) is None
+
+
 # ---- what has to be left to somebody who thinks ----
 
 NOTHING = """open the pod bay doors
