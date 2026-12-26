@@ -535,6 +535,41 @@ import Testing
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
     }
 
+    @Test(arguments: [Int64(0), 300, 600, 900])
+    func withdrawalKeepsOnlyOverlappingStopRevisions(_ start: Int64) throws {
+        let ears = Ears(), first = segment(0, 600)
+        ears.got("Stop", first, false)
+        let stop = try #require(ears.latest)
+        ears.got(".", first, false)
+        let withdrawn = try #require(ears.latest)
+        #expect(withdrawn.text.isEmpty && withdrawn.revises(stop))
+        #expect(!ears.accept(stop))
+        ears.finishCapture()
+        // The main actor has not had a chance to see the withdrawal or the
+        // replacement. End must identify the exact revision it consumed.
+        ears.got("Open Calculator", segment(start, start + 600), true)
+        let final = try #require(ears.latest)
+        #expect(final !== stop && final.age == stop.age && !ears.accept(stop))
+        let consumed = try #require(ears.consume(stop, finishing: true))
+        #expect(consumed.receipt === final)
+        #expect(consumed.receipt.revises(stop) == (start < 600))
+        #expect(ears.latest == nil && !ears.accept(final))
+    }
+
+    @Test func identicalStopRevisionsStayTogetherUntilACut() throws {
+        let ears = Ears()
+        ears.got("Stop", segment(0, 600), false)
+        let original = try #require(ears.latest)
+        ears.got("Stop", segment(0, 700), true)
+        let revised = try #require(ears.latest)
+        #expect(original !== revised && revised.revises(original))
+        #expect(!ears.accept(original))
+        #expect(ears.accept(revised))
+        ears.got("Stop", segment(700, 1300), true)
+        let later = try #require(ears.latest)
+        #expect(!later.revises(original))
+    }
+
     @Test(arguments: [false, true]) func borrowedReleaseWaitsForTheReader(receivesFinal: Bool) async throws {
         let ears = Ears()
         let phrase = segment(1000, 1850)

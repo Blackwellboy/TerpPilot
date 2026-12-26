@@ -95,8 +95,17 @@ public final class Ears: @unchecked Sendable {
     /// Each delivered revision has its own identity, even if the words change back.
     public final class Receipt: Sendable {
         public let text: String, age: Int, place: CMTime, isFinal: Bool
-        fileprivate init(_ text: String, _ age: Int, _ place: CMTime, final: Bool) {
+        private final class Utterance: Sendable {}
+        private let utterance: Utterance
+        fileprivate init(_ text: String, _ age: Int, _ place: CMTime, final: Bool, start: CMTime? = nil, previous: Receipt? = nil) {
             self.text = text; self.age = age; self.place = place; self.isFinal = final
+            // A withdrawal is itself a revision. Only later, non-overlapping
+            // audio can start fresh without a cut, even if the empty callback
+            // is superseded before it reaches the main actor.
+            if let previous, previous.age == age {
+                let fresh = previous.text.isEmpty && !text.isEmpty && start.map { $0 >= previous.place } == true
+                utterance = fresh ? Utterance() : previous.utterance
+            } else { utterance = Utterance() }
         }
 
         /// Preview on a copy, outside the audio lock. English corrections can
@@ -108,15 +117,18 @@ public final class Ears: @unchecked Sendable {
             guard var page = previous, page.language == tongue else { return false }
             return (try? page.hear(said, before: nil, many: many).back.isEmpty) != true
         }
+        /// Use identity (===) to claim a particular revision. This is only for
+        /// keeping an interruption attached to the speech that caused it.
+        public func revises(_ earlier: Receipt) -> Bool { utterance === earlier.utterance }
     }
     private var pending: Receipt?
     private var partial = false
     public var latest: Receipt? { lock.withLock { pending } }
     #if DEBUG
     /// For the microphone-free demo, through the same handoff as real speech.
-    public func pretend(_ text: String) -> Receipt {
+    public func pretend(_ text: String, range: CMTimeRange? = nil) -> Receipt {
         lock.withLock {
-            let receipt = Receipt(text, cuts, told, final: true)
+            let receipt = Receipt(text, cuts, range?.end ?? told, final: true, start: range?.start, previous: pending)
             pending = receipt
             return receipt
         }
@@ -447,7 +459,7 @@ public final class Ears: @unchecked Sendable {
                 appleWindow = windowLocked(for: range)
             }
             if final && chosen { spans.removeAll(); observing = nil }
-            pending = Receipt(words, cuts, told, final: final)          // an empty revision withdraws the previous one
+            pending = Receipt(words, cuts, told, final: final, start: range.start, previous: pending)
             return (words, cuts)
         }
         if let (all, age) = new { heard(all, age) }
@@ -485,7 +497,14 @@ public final class Ears: @unchecked Sendable {
         consume(receipt, finishing: true)?.text
     }
 
-    public typealias Phrase = (text: String, target: Observation?, isFinal: Bool)
+    /// The recognizer can revise the last words during release. Keep their
+    /// identity, finality and destination together across the handoff.
+    public struct Phrase: Sendable {
+        public let receipt: Receipt
+        public let target: Observation?
+        public var text: String { receipt.text }
+        public var isFinal: Bool { receipt.isFinal }
+    }
 
     /// Consume the words and the matching destination together. Only a
     /// stopped non-approval stream can hand back a later revision at End.
@@ -539,7 +558,7 @@ public final class Ears: @unchecked Sendable {
                 // A held key can combine several server utterances. There
                 // is no single proven field for an edit spanning them.
                 let target = batching ? (delivered.count == 1 ? delivered.first?.onset : nil) : appleWindow
-                taken = (current.text, target, current.isFinal)
+                taken = Phrase(receipt: current, target: target)
             }
             if batching, let place, !question {
                 // A quick job owns only what it heard when it began. Keep the next
