@@ -2109,13 +2109,16 @@ public final class Pilot: @unchecked Sendable {
         var typing = TypingPlace(screen)
         var lostCursor = false
         let requests = tongue.parts(goal)
-        let destinations = (requests.isEmpty ? [goal] : requests).dropFirst(already.count).compactMap(Reflexes.browserScope)
-        var completedBrowsers = 0, switchedBrowser = false
-        // The last destination still guards any follow-up input in the plan.
+        let destinations = Reflexes.browserSequence(Array((requests.isEmpty ? [goal] : requests).dropFirst(already.count)))
+        var completedBrowsers = 0, switchedBrowser = false, openedWindow: Int?
+        // Keep the last browser bound until an explicitly named app is open.
         var destination: Reflexes.BrowserScope? { destinations.dropFirst(completedBrowsers).first ?? destinations.last }
         let wrongWindow = "Bring the browser window or tab you meant to the front and ask again."
         func stillThere() throws {
-            if let destination, !destination.here(screen, desktop) { throw News(description: wrongWindow) }
+            guard let destination else { return }
+            if let openedWindow, completedBrowsers == destinations.count {
+                guard screen?.key == openedWindow, desktop.current()?.key == openedWindow, screen?.isClosed == false else { throw News(description: wrongWindow) }
+            } else if !destination.here(screen, desktop) { throw News(description: wrongWindow) }
         }
         emit(.thinking)
         let brain = try await patient(60) { [planner] in try await planner() }
@@ -2183,14 +2186,15 @@ public final class Pilot: @unchecked Sendable {
                 }
                 guard matchesForm(read: true) else { return changedForm() }
                 let switching = destination != nil && ["window", "open"].contains(step.act)
-                if !switching, !["ask", "fail", "look", "see", "answer", "think", "done"].contains(step.act),
-                   let destination, !destination.here(screen, desktop) {
-                    brain.stop()
-                    return finish(.ask, wrongWindow)
+                if !switching, !["ask", "fail", "look", "see", "answer", "think", "done"].contains(step.act) {
+                    do { try stillThere() }
+                    catch { brain.stop(); return finish(.ask, wrongWindow) }
                 }
                 let priorSteps = ran.count
                 let matchesBrowser = completedBrowsers < destinations.count && destination?.matches(step, screen) == true
-                if !matchesBrowser, destinations.dropFirst(completedBrowsers + 1).contains(where: { $0.matches(step, screen) }) {
+                // The current control can be below the fold. Searching for it
+                // cannot satisfy a later scroll, even in the same browser.
+                if !matchesBrowser, step.act != "scroll", destinations.dropFirst(completedBrowsers + 1).contains(where: { $0.matches(step, screen) }) {
                     brain.stop()
                     return finish(.ask, wrongWindow)
                 }
@@ -2331,7 +2335,16 @@ public final class Pilot: @unchecked Sendable {
                 case "think": return try await think(goal, talk, needs: e.string("needs") ?? "nothing")
                 case "go", "open", "window":
                     do {
-                        if let destination, kind != "go" {
+                        if let destination, let app = destination.application {
+                            guard completedBrowsers < destinations.count, kind == "open",
+                                  e.string("app")?.trimmingCharacters(in: .whitespaces).lowercased() == app,
+                                  desktop.has(app) else { return finish(.ask, wrongWindow) }
+                            try await move(e, words)
+                            guard let arrived = screen, !arrived.isClosed, desktop.current()?.key == arrived.key else { return finish(.ask, wrongWindow) }
+                            completedBrowsers += 1
+                            openedWindow = arrived.key
+                            switchedBrowser = false
+                        } else if let destination, kind != "go" {
                             guard completedBrowsers < destinations.count, let n = destination.window(for: e, on: desktop) else {
                                 return finish(.ask, wrongWindow)
                             }

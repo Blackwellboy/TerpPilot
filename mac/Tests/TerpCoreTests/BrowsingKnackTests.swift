@@ -147,6 +147,93 @@ private final class TabServices: Services {
         else { #expect(result?.status != .done) }
     }
 
+    @Test(arguments: [1, 2])
+    func theInvoiceLocatesSettingsButIsNotTheRequestedButton(_ id: Int) async {
+        let s = browser([(.button, "Invoice"), (.button, "Settings")]), service = TabServices()
+        let desk = Desk(s)
+        let click = #"{"do":"click","id":\#(id)}"#
+        let dismiss = #"{"do":"browse","act":"close popup"}"#
+        let done = #"{"do":"done","expect":"Popup dismissed"}"#
+        service.onAction = { _ in
+            #expect(s.pressed == [2])
+            s.rows.append(Row(id: 3, kind: .text, label: "Popup dismissed"))
+        }
+        let (p, brain) = pilot(desk, [[click, dismiss, done].joined(separator: "\n"), #"{"do":"ask","say":"Which button?"}"#], service)
+        p.approve = { _ in true }
+        let result = await p.run("Click the Settings button below the invoice in Safari, then close the popup in Safari")
+        #expect(!brain.asked.isEmpty && desk.did.isEmpty)
+        #expect(service.did == (id == 2 ? ["close popup"] : []))
+        if id == 2 { #expect(s.pressed == [2] && result?.status == .done) }
+        else { #expect(result?.status != .done) }
+    }
+
+    // Desk.open normally returns the same screen. A handoff needs a real
+    // change of front window, including when the planner later says done.
+    private final class Handoff: Desktop {
+        let desk: Desk, notes = Fake([Row(id: 10, kind: .text, label: "All Notes"), Row(id: 11, kind: .area, label: "Draft")])
+        init(_ safari: Fake) {
+            desk = Desk(safari); desk.apps.insert("notes"); desk.possible = [safari]
+            notes.key = 2; notes.bundle = "com.apple.Notes"
+        }
+        func current() -> Screen? { desk.current() }
+        func windows() -> [WindowInfo] { desk.windows() }
+        func view(_ n: Int) throws -> Screen { try desk.view(n) }
+        func peek(_ n: Int) throws -> Screen { try desk.peek(n) }
+        func open(_ app: String) throws -> Screen {
+            let name = app.lowercased()
+            desk.did.append("open " + name)
+            guard name == "notes" else { throw Trouble("unexpected app") }
+            desk.front = notes; desk.possible.append(notes)
+            return notes
+        }
+        func go(_ url: String, from: Screen?) throws -> Screen { try desk.go(url, from: from) }
+        func has(_ app: String) -> Bool { desk.has(app) }
+        func isRunning(_ app: String) -> Bool { desk.isRunning(app) }
+        func quit(_ app: String) throws { try desk.quit(app) }
+    }
+
+    @Test(arguments: ["after save", "early", "other app"])
+    func onlyTheNamedAppMayFollowSave(_ mode: String) async {
+        let safari = browser([(.text, "Invoice"), (.button, "Preview")]), desktop = Handoff(safari)
+        let save = #"{"do":"click","id":3}"#
+        let open = mode == "other app" ? #"{"do":"open","app":"Music"}"# : #"{"do":"open","app":"Notes"}"#
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        let brain = Script([mode == "early" ? open : save + "\n" + open, done, #"{"do":"ask","say":"Which app?"}"#])
+        let p = Pilot(desktop: desktop, services: nil, planner: { brain }, thinker: { _ in brain })
+        // Save becomes visible after the shortcut lookup, in the planner's first view.
+        p.emit = { if case .thinking = $0, safari.row(3) == nil { safari.rows.append(Row(id: 3, kind: .button, label: "Save", web: true)) } }
+        p.approve = { _ in true }
+        let result = await p.run("Click Save in Safari then open Notes")
+        #expect(!brain.asked.isEmpty && safari.pressed == (mode == "early" ? [] : [3]))
+        if mode == "after save" {
+            #expect(result?.status == .done && brain.asked.count == 2)
+            #expect(desktop.desk.did == ["open notes"] && desktop.current()?.key == desktop.notes.key)
+        } else {
+            #expect(result?.status != .done && desktop.desk.did.isEmpty && desktop.current()?.key == safari.key)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aScrollToFindSaveDoesNotCountAsTheScrollAfterIt(_ finish: Bool) async {
+        let s = browser([(.text, "Invoice"), (.text, "Editing")]), desk = Desk(s)
+        s.onScroll = { page in
+            if page.row(3) == nil { page.rows.append(Row(id: 3, kind: .button, label: "Save", web: true)) }
+            else { page.rows.append(Row(id: 4, kind: .text, label: "End of invoice")) }
+        }
+        s.onPress = { page, _ in page.rows[1].label = "Saved" }
+        let find = #"{"do":"scroll","way":"down"}"# + "\n" + #"{"do":"look"}"#
+        var next = [#"{"do":"click","id":3}"#]
+        if finish { next.append(#"{"do":"scroll","way":"bottom"}"#) }
+        // Proving the save alone must not discharge the later scroll.
+        next.append(finish ? #"{"do":"done","expect":"End of invoice"}"# : #"{"do":"done","expect":"Saved"}"#)
+        let (p, brain) = pilot(desk, [find, next.joined(separator: "\n"), #"{"do":"ask","say":"Continue?"}"#])
+        p.approve = { _ in true }
+        let result = await p.run("click Save in Safari then scroll to the bottom in Safari")
+        #expect(brain.asked.count >= 2 && desk.did.isEmpty)
+        #expect(s.did == ["scroll down", "press Save"] + (finish ? ["scroll bottom"] : []))
+        #expect((result?.status == .done) == finish)
+    }
+
     @Test func terminalCannotTakeChromesCloseShortcut() async {
         let s = Fake([Row(id: 1, kind: .tab, label: "Shell")])
         s.app = "Terminal"; s.bundle = "com.apple.Terminal"; s.commands["cmd+w"] = "Shell/Close Tab"
