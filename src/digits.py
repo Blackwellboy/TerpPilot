@@ -104,23 +104,46 @@ def mandarin_number(text):
     return names.get(said)
 
 
+def wraps(outer, group, order):
+    """A web link around a same-name button (or a tab around a link) is one control. The inner one stays."""
+    if not outer.get("web") or not outer["label"] or outer["role"] not in ("Hyperlink", "Button", "TabItem", "MenuItem"):
+        return False
+    return any(outer["label"] == r["label"] and r["role"] in ("Hyperlink", "Button") and r["role"] != outer["role"]
+               and order.get(outer["id"], 0) < order.get(r["id"], 0)
+               and (page.inside(r["at"], outer["at"]) or page.inside(outer["at"], r["at"])) for r in group)
+
+
 def other_number(s, n, sight):
     """Even with numbers only on buttons, a link can be named 十四号."""
     target = s.marks.get(n)
     identity = target.get("id") if target else None
+    order = None
     for rows in (s.marks, getattr(sight, "rows", {})):
         for row in rows.values():
             if not row or row is target or identity is not None and row.get("id") == identity:
                 continue
-            if mandarin_number((row.get("label") or "").strip()) == n:
-                return True
+            if mandarin_number((row.get("label") or "").strip()) != n:
+                continue
+            if rows is not s.marks and target and row.get("at") and target.get("at"):
+                if order is None:
+                    order = {r["id"]: i for i, r in enumerate(getattr(sight, "body", ()))}
+                if row.get("id") in order and wraps(row, (target,), order):
+                    continue
+            return True
     return False
 
 
 def plain_number(text):
     # A name in quotes, a question, a signed value or 14½ can all have become "click 14".
     clause = getattr(text, "original", text).rstrip(" \t\r\n.,;!，。；！…")
-    return all(c.isalpha() or c.isdecimal() or c.isspace() for c in clause)
+    said, where = tongue.flat(clause)
+    core, start = tongue.known("zh").peel(said)
+    if not core:
+        return False
+    # Allow a pause after 请 or before 谢谢, never inside the command. Keep any quotes and signs at the edges.
+    end = start + len(core)
+    left, right = where[start] if start else 0, where[end - 1] + 1 if end < len(said) else len(clause)
+    return all(c.isalpha() or c.isdecimal() or c.isspace() or c in ",，" and not left <= i < right for i, c in enumerate(clause))
 
 
 class Seen(Sight):
@@ -557,10 +580,8 @@ class Digits:
         same, lines = {}, {}
         for r in rows:
             same.setdefault(r["label"], []).append(r)
-        # A link that holds a button, or a tab that holds a link, with one name for both is one thing. The inner one stays: pressing it presses both
         order = {r["id"]: i for i, r in enumerate(sight.body)}         # a page lists what holds something before what is in it
-        double = {o["id"] for group in same.values() if len(group) > 1 for o in group if o["label"] and o["web"] and o["role"] in ("Hyperlink", "Button", "TabItem", "MenuItem")
-                  and any(r["role"] in ("Hyperlink", "Button") and r["role"] != o["role"] and order.get(o["id"], 0) < order.get(r["id"], 0) and (page.inside(r["at"], o["at"]) or page.inside(o["at"], r["at"])) for r in group)}
+        double = {o["id"] for group in same.values() if len(group) > 1 for o in group if wraps(o, group, order)}
         rows, high = [r for r in rows if r["id"] not in double], 40 * k
         for r in sight.body:
             if "at" in r and re.search(r"[^\W\d_]{3}", r["label"]) and r["at"][3] - r["at"][1] < high:
