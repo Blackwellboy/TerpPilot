@@ -16,6 +16,7 @@ import unicodedata
 from ctypes import wintypes as w
 from difflib import SequenceMatcher
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -227,9 +228,40 @@ BOTH = re.compile(r"(?!both$|original$)(?:(?:and )?(?:show|keep|give|add|with|pu
 SINGLE = re.compile(r"(?:hide|without|remove|drop|no|not) (?:the )?original(?: (?:one|text|words|language))?(?: any ?more)?|(?:show )?(?:me )?(?:only|just) (?:the )?(?:translation|english)")
 SAVE = re.compile(rf"(?:save|keep|export) (?:the |these |those |my )?{CAPS}(?: (?:as|to|in) (?:a |an )?(?:file|srt(?: file)?|subtitle file|my downloads|downloads))?")
 WHERE = re.compile(rf"\b(?:on(?:to)?|to) ({monitors.NAME})")
-SITES = re.compile(r"(?i)\b(?:youtube|twitch|netflix|prime video|disney\+?|vimeo|crunchyroll|hulu|vlc|hbo|plex|jellyfin|dailymotion|bilibili|tiktok)\b|\.(?:mp4|mkv|mov|webm|avi)\b")
-
+VIDEO = r"\.(?:mp4|mkv|mov|webm|avi)"
+SITES = re.compile(rf"(?i)\b(?:youtube|twitch|netflix|prime video|disney\+?|vimeo|crunchyroll|hulu|vlc|hbo|plex|jellyfin|dailymotion|bilibili|tiktok)\b|{VIDEO}\b")
 CALLS = re.compile(r"(?i)\b(?:zoom|teams|meet|discord)\b")          # these are open all day, so they only count where he is
+SERVICES = ("youtube.com", "youtube-nocookie.com", "youtu.be", "twitch.tv", "netflix.com", "primevideo.com", "disneyplus.com",
+            "vimeo.com", "crunchyroll.com", "hulu.com", "hbo.com", "hbomax.com", "max.com", "plex.tv", "jellyfin.org",
+            "dailymotion.com", "dai.ly", "bilibili.com", "tiktok.com")
+MEETINGS = ("zoom.us", "zoom.com", "zoomgov.com", "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft",
+            "meet.google.com", "discord.com", "discord.gg")
+ADDRESS = re.compile(r"(?i)\b(?:https?|file)://\S+")
+
+
+def media_window(title, url="", calls=False):
+    """Use the title as words and an address as an address, even when a browser puts it in the title."""
+    if not url and (address := ADDRESS.match(title)):
+        url = address.group()
+    title = ADDRESS.sub("", title)
+    if SITES.search(title) or calls and CALLS.search(title):
+        return True
+    if not url:
+        return False
+    try:
+        page = urlsplit(url)
+        host = (page.hostname or "").removesuffix(".")
+        if page.username is not None or re.search(r"[\\\s]", page.netloc) or page.port == 0:
+            return False
+    except ValueError:
+        return False
+    video = bool(re.search(VIDEO + "$", page.path, re.I))
+    if page.scheme == "file":
+        return video
+    if page.scheme not in ("http", "https") or not all(host.split(".")):
+        return False
+    sites = SERVICES + MEETINGS if calls else SERVICES
+    return video or any(host == site or host.endswith("." + site) for site in sites)
 
 
 class Captions:
@@ -303,7 +335,7 @@ class Captions:
 
     def shows(self, window):
         """Is this the window of a video or a call?"""
-        return window is not None and any(x.search(f"{window.title} {getattr(window, 'url', '')}") for x in (SITES, CALLS))
+        return window is not None and media_window(window.title, getattr(window, "url", ""), calls=True)
 
     def playing(self, window):
         ring = self.listen and self.listen.ring
@@ -342,19 +374,20 @@ class Captions:
             if fresh:
                 self.can()
                 self.forget()
-                self.both, self.hears, self.streams = False, None, {}
+                self.both, self.streams = False, {}
             self.to, self.both = "en" if to == "en" else None, act == "both" or self.both and to == "en"
             if fresh or of or to and to != "en":
                 self.of = of or (to if to != "en" else None)            # "captions in Spanish": that is what is spoken
             if fresh:
+                self.hears = self.of           # rebuilding the stream at the first pause would lose that pause
                 self.put, self.seen = 0.0, False
                 self.turn, self.on = self.turn + 1, True
                 threading.Thread(target=self.run, args=(self.turn,), daemon=True).start()
 
     def film(self, window):
         """The window with the video: the one in front, or one whose title says what it is: he may be at work on one screen and watch on another."""
-        if window is None or not SITES.search(window.title) and not CALLS.search(window.title):
-            if found := next((h for h, _, title in native.titles() if SITES.search(title)), None):
+        if not self.shows(window):
+            if found := next((h for h, _, title in native.titles() if media_window(title)), None):
                 return found
         return window and window.at["window_id"]
 
@@ -393,6 +426,8 @@ class Captions:
     def off(self):
         with self.lock:
             self.on = False
+            if self.listen:
+                self.listen.also = False       # a model may still be busy with the last sentence
             self.paint([])
 
     stop = off
@@ -459,7 +494,12 @@ class Captions:
             if not ears.many(want["use"], want["device"], kind == "translate"):
                 raise Trouble(f"the speech model that can translate is not on this PC. For captions in {NAMES.get(self.hears, 'that language')}, ask without the translation" if kind == "translate" else
                               f"this is in {NAMES.get(self.hears, 'another language')}, and the speech model for other languages is not on this PC")
-            soon = threading.Timer(1, lambda: self.paint([["Captions in a moment", 1]]))
+            boards = self.boards
+            def loading():
+                with self.lock:
+                    if self.on and boards is self.boards:
+                        self.paint([["Captions in a moment", 1]])
+            soon = threading.Timer(1, loading)
             soon.start()
             try:
                 self.own = ears.load(want["use"], want["device"], kind)
@@ -574,20 +614,24 @@ class Captions:
             elif now - came > 1 and any(s.sound for s in streams.values()):
                 x = np.zeros(round(PAUSE * RATE) + 2 * FRAME, np.float32)           # a video that stands still sends nothing at all, not even silence
             streams = self.names(streams)
-            for name, stream in streams.items():
+            for stream in streams.values():
                 if not current():
                     break
                 stream.feed(x)
-                if stream.due() and (self.hears or stream.quiet >= PAUSE or stream.long() > 1.5):
-                    if self.of or not self.hears or now - asked > 8 and stream.long() > 3:
-                        asked, lang = now, self.of or self.language(np.concatenate(stream.sound))
-                        with self.lock:
-                            if not current():
-                                break
-                            was, self.hears = self.hears, lang
-                        if was != lang:
-                            streams = self.names({}, stream.sound)
+                if stream.due() and (self.hears or stream.quiet >= PAUSE or stream.long() > 1.5) and (self.of or not self.hears or now - asked > 8 and stream.long() > 3):
+                    asked, lang = now, self.of or self.language(np.concatenate(stream.sound))
+                    with self.lock:
+                        if not current():
                             break
+                        was, self.hears = self.hears, lang
+                    if was != lang:
+                        streams = self.names({}, stream)
+                        break
+            # Finish a sentence at this pause, before the next chunk of speech arrives.
+            for name, stream in streams.items():
+                if not current():
+                    break
+                if self.hears and stream.due():
                     said = now - self.began - stream.long()
                     words = stream.look()
                     with self.lock:
@@ -601,7 +645,7 @@ class Captions:
             self.shut.wait(.05)
         return ""
 
-    def names(self, streams, sound=()):
+    def names(self, streams, heard=None):
         """What is written down now: the words as they are spoken, in English, or both. Before the language is known, only the sound is kept."""
         other = self.to and self.hears not in (None, "en")
         want = ["spoken"] * (not other or self.both) + ["english"] * bool(other)
@@ -611,7 +655,9 @@ class Captions:
                 kept[name] = streams[name]
             else:
                 kept[name] = new = Stream(self.reader(name == "english"), ears.voices() or (lambda frame: float(np.abs(frame).max()) > .02), name == "english")
-                new.sound = list(sound)
+                if heard:
+                    new.sound, new.rest, new.peak = list(heard.sound), heard.rest, heard.peak
+                    new.quiet, new.new = heard.quiet, heard.new
         return kept
 
     def show(self):

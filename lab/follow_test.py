@@ -21,7 +21,69 @@ def check(name, ok, seen=""):
 
 
 # ---- what needs no window ---------------------------------------------------------
+def fullscreen():
+    from types import SimpleNamespace as Fake
+    page = follow.page
+    url = "https://www.youtube.com/watch?v=" + "a" * 11
+    panel = lambda n: Fake(CurrentClassName="browserSidebarContainer deck-selected", GetRuntimeId=lambda: (2, n))
+    doc = lambda part: Fake(CurrentClassName="", parent=part, GetCurrentPropertyValue=lambda _: url)
+    original, other = doc(panel(11)), doc(panel(12))
+    root = Fake(front=original)
+    client = Fake(ElementFromHandle=lambda h: root, CompareElements=lambda a, b: a is b,
+                  RawViewWalker=Fake(GetParentElement=lambda e: e.parent))
+    window = Fake(fox=True, doc=original, at=dict(window_id=5), staying=lambda: lambda: None)
+    window.still_there = lambda: page.Page.still_there(window)
+    t = follow.Together.__new__(follow.Together)
+    t.window, t.hwnd, t.tab, t.key, t.on = window, 5, 7, "a" * 11, True
+    calls = []
+    t.player = Fake(press=lambda play: calls.append(play))
+    t.host = Fake(listen=Fake(seek=lambda w, at, still: still() or calls.append(at)))
+    t.certain = lambda: None
+    def attempts():
+        calls.clear()
+        for act in (lambda: t.press(True), lambda: t.jump(5), t.still):
+            try: act()
+            except follow.Stop: pass
+        return list(calls)
+    was = page.client, page.showing, page.tabs
+    try:
+        page.client, page.showing = lambda: client, lambda root, hwnd: root.front
+        strip = []
+        page.tabs = lambda h: strip
+        t.origin = t.player_id()
+        expected = [True, False, 5, False]
+        check("Firefox fullscreen: hidden tabs, same visible holder permits play, seek and pause", attempts() == expected, calls)
+        strip = [dict(id=7, selected=False)]
+        check("while Firefox rebuilds its strip the holder still identifies the lesson", attempts() == expected, calls)
+        strip = [dict(id=8, selected=True)]
+        check("a different selected tab overrides even a still visible holder", not attempts(), calls)
+        root.front = other
+        strip = [dict(id=7, selected=True)]
+        check("a stale selection cannot override another visible document", not attempts(), calls)
+        strip = []
+        check("a stale document of the same video cannot stand for the one showing", not attempts(), calls)
+        window.doc = other
+        check("a fresh read of another tab cannot replace the original holder", not attempts(), calls)
+        root.front = window.doc = doc(panel(11))
+        check("a refreshed document in the original holder still works", attempts() == expected, calls)
+        root.front = window.doc = original
+        t.tab = None                              # the lesson began already in fullscreen
+        t.origin = t.player_id()
+        check("a lesson begun in fullscreen stays on its holder", attempts() == expected, calls)
+        root.front = window.doc = other
+        check("a lesson begun in fullscreen does not move to a duplicate", not attempts(), calls)
+        root.front = window.doc = original
+        original.parent.CurrentClassName = "browserSidebarContainer"
+        check("a covered holder cannot authorize a button or seek", not attempts(), calls)
+        t.origin = t.player_id()
+        original.parent.CurrentClassName += " deck-selected"
+        check("no holder at the start: the URL alone never proves identity", not attempts(), calls)
+    finally:
+        page.client, page.showing, page.tabs = was
+
+
 def plain():
+    fullscreen()
     f = follow.Follow(type("H", (), dict(addons={}))())
     act = lambda x: (f.quick(x, None) or {}).get("act")
     starts = ("follow this video with me", "follow along with this tutorial with me", "let's do this tutorial together", "go through this video with me step by step", "pause the video after each step", "walk me through this recipe step by step", "help me follow this lesson one step at a time")
@@ -35,6 +97,12 @@ def plain():
     said = {"next": "next", "okay done": "next", "i did it": "next", "keep going": "next", "again": "again", "play that again": "again", "show me that step again": "again", "go back a step": "back", "skip this one": "skip", "which step are we on": "where",
             "how many steps are left": "where", "just let it play": "leave", "stop following the video": "end", "why": None, "do it for me": None, "open the next tab": None, "nothing happened": None, "play some music": None, "next video": None}
     check("his words on the way", all(act(x) == want for x, want in said.items()), {x: act(x) for x, want in said.items() if act(x) != want})
+    replay = follow.Together.__new__(follow.Together)
+    replay.at, replay.since, replay.rate, replay.spoken, replay.taken = 0, 100, 1, [(6, "next")], {0}
+    replay.jump = lambda at: None
+    check("a second next at the same time is his", replay.says("next", 106) is None)
+    replay.obey("again", dict(a=2))
+    check("when he replays the step the video says next again", replay.says("next", 106) == 0)
     worded = "Transcript\nSearch transcript\nChapter 1: Start\n0 seconds\nhello there\n8 seconds\nopen the menu\n1 minute, 5 seconds\npress save\n1 hour, 2 minutes, 3 seconds\nbye"
     check("a transcript that spells its times", listen.lines(listen.shown(worded), 0) == [[0, "hello there"], [8, "open the menu"], [65, "press save"], [3723, "bye"]], listen.shown(worded))
     check("and one that does not", listen.lines(listen.shown("0:00\nhello\n0:31\nwait\n1:05\nsave it"), 0) == [[0, "hello"], [31, "wait"], [65, "save it"]])
@@ -43,6 +111,58 @@ def plain():
     T = follow.Together.__new__(follow.Together); T.steps, T.rows = [], [[0, "a"], [50, "b"]]
     for a, b, say in (("0:05", "0:15", "one"), ("0:10", "0:12", "inside the first"), ("0:14", "0:30", "two"), ("0:40", "0:35", "backwards"), ("0:45", "9:00", "to the end"), ("5:00", "6:00", "past the end"), ("x", "0:50", "no time")): T.add({"from": a, "to": b, "say": say})
     check("only steps whose times make sense", [(s["a"], s["to"], s["say"]) for s in T.steps] == [(5, 15, "one"), (15, 30, "two"), (45, 80, "to the end")], T.steps)
+    from types import SimpleNamespace as Fake
+    calls = []
+    T.key, T.lengths, T.on, T.hwnd, T.tab, T.origin = "a" * 11, {45}, True, 5, 7, None
+    T.window = Fake(doc=Fake(GetCurrentPropertyValue=lambda prop: "https://www.youtube.com/watch?v=" + "b" * 11))
+    T.player = Fake(ad=False, long=45, look=lambda fully: True, press=lambda play: calls.append(play) or True)
+    T.host = Fake(listen=Fake(seek=lambda w, at, still: still() or calls.append(at)))
+    T.certain = lambda: None
+    page = follow.page
+    was = page.address, page.tabs, listen.Player.look, listen.invoke
+    def try_it(act):
+        try: act()
+        except follow.Stop as e: return str(e)
+    try:
+        page.address = lambda hwnd: page.address_of(T.window.doc)
+        page.tabs = lambda hwnd: [dict(id=tab, selected=True)]
+        tab = T.tab
+        for act in (T.go, lambda: T.jump(5), T.still): try_it(act)
+        check("another video of the same length is neither played, moved nor paused", not calls, calls)
+        T.window.doc.GetCurrentPropertyValue = lambda prop: "https://www.youtube.com/watch?v=" + T.key + "&t=4"
+        T.go(); T.jump(5)
+        check("the same video at another time is still his", calls == [True, False, 5], calls)
+        tab = 8
+        calls.clear()
+        for act in (T.go, lambda: T.jump(5), T.still): try_it(act)
+        check("the old document still answers but another tab shows the very same video", not calls, calls)
+        tab = T.tab
+        T.on = False
+        T.still()
+        check("Stop can still pause the original video", calls == [False], calls)
+        calls.clear()
+        T.on = True
+        T.player.press = lambda play: T.stop() or True
+        try_it(lambda: T.jump(6))
+        check("Stop during the pause prevents the seek", not calls, calls)
+        T.on, T.player = True, follow.LessonPlayer(T.window, T.check_video)
+        def looked(player, fully=True):
+            player.button, player.playing = object(), False
+            T.stop()
+            return player
+        listen.Player.look, listen.invoke = looked, calls.append
+        try_it(lambda: T.press(True))
+        check("Stop during the button lookup prevents play", not calls, calls)
+        T.on, T.at, T.player = True, 12, Fake(look=lambda fully: None, at=None)
+        check("a missing clock does not reset progress to the beginning", try_it(lambda: follow.Together.certain(T)) and T.at == 12, T.at)
+        T.on, T.planning, T.why, T.at, T.late = True, False, "The plan was interrupted.", 15, False
+        T.host.say = lambda text: None
+        T.steps, T.play_to, T.wait, T.go = T.steps[:1], lambda end: None, lambda step: None, lambda: calls.append("play")
+        check("one streamed step and a broken plan: no success or automatic resume", try_it(lambda: T.lead(0)) == T.why and not calls, calls)
+        T.jump = calls.append
+        check("no rewind when only the steps before his place arrived", try_it(lambda: T.lead(20)) == T.why and not calls, calls)
+    finally:
+        page.address, page.tabs, listen.Player.look, listen.invoke = was
     T.hwnd, T.place, T.on, T.orders, T.typed, came = 5, follow.native.u.GetDesktopWindow(), True, [], True, []; was, begun = (follow.shared, getattr(follow, "habits", None) and follow.habits.by_hand), P()
     T.host = type("H", (), dict(desktop=type("D", (), dict(windows=lambda self: [dict(window_id=5)], front_of=lambda self, x: came.append(P() - begun)))()))()
     follow.shared = lambda a, b: 1.0
@@ -215,8 +335,12 @@ def main():
     except Exception:
         import traceback; traceback.print_exc(); check("ran to the end", False)
     finally:
-        F.close(); H.guide.close(); d.watching = False; d.only.discard(desk.pid); desk.close(); lc.stop(); real.close(); server.shutdown()
-        time.sleep(1); shutil.rmtree(lc.HOME, ignore_errors=True)
+        F.close(); H.guide.close(); d.watching = False; d.only.discard(desk.pid); desk.close()
+        try:
+            web.t.close()        # close the debugging socket and its client before stopping the browser
+        finally:
+            lc.stop(); real.close(); server.shutdown(); server.server_close()
+            time.sleep(1); shutil.rmtree(lc.HOME, ignore_errors=True)
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))
 
 

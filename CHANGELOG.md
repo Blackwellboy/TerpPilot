@@ -12,6 +12,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
 - **Captions on anything that plays.** Small white lines at the bottom of the screen, made on your PC, also translated into English. They stay until you stop them or it goes quiet. "Hear what the PC plays" has to be on in Settings. Try this: "Put captions on this video."
 - **Your own names for apps, and the apps you prefer.** Tell it once, and "my editor" or "my music app" opens without a model. Try this: "Remember that when I say the studio I mean OBS."
+- **Try your own spellings on a sentence.** In the settings, under Your words, before you save them. Try this: "Open your settings."
 - **It notices what you ask for again and again,** such as the same app at nine on four days, and has a routine or a time for it ready when you ask. It never brings it up and never does it by itself. It keeps counts on your PC for 30 days, and "stop noticing" deletes them. Try this: "What have you noticed?"
 - **Ask about one thing it knows, or erase just that.** One question shows every note that would go. The Memory page has a search. Try this: "What do you know about my dog?"
 - **It presses what moves.** One target after another as they appear, without a model. Try this: "Press the green ones, not the red ones."
@@ -149,6 +150,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **"Back up my documents" starts the plan for just that,** not one that holds more. "Check my documents backup" compares every copy with its original, and an update stops when you have changed one of its files meanwhile.
 - "You do the rest" writes a birthday of 85 as 1985, and a price of .75 stays .75.
 - "Start recording" tells you when the recording is paused, and "unmute my mic" opens every microphone it had muted in OBS.
+- Captions stop at once and follow the meeting instead of a video beside it. A tutorial leaves alone another video that you open in its tab.
 - A backup keeps the copy it had when a virus scanner holds the new one, and undo says so when a backup's time is over.
 - **Your last change counts, in a backup and in undo.** A file that you save again within two seconds, with the same length, is no longer taken for unchanged by a backup, except in a few rare cases. "Tidy up my downloads" keeps a zip if you changed what came out of it. And undo leaves alone what you changed yourself since: a copied file, the format of an Excel cell, a number in a table. After a "stop" in the middle of a long text, "undo that" takes the last letters out, too.
 - A key of another service that you name to the setup moves to that service. In a hotel's Wi-Fi you are told to sign in there first, not to switch the router off.

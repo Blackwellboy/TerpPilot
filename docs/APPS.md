@@ -109,7 +109,9 @@ Dictation stays out of password boxes and terminals. If you move the cursor or s
 
 **Change what is written.** Mark it, hold the key and say how: [Changing text you marked](#changing-text-you-marked).
 
-Names it always gets wrong go into Settings, "Your words". Or say "add Katrin to my words" on its own while you dictate, or spell it: "add Y-A-V-U-Z to my words". Dictation is made for English: with another language chosen in Settings it writes in that one, but types corrections, signs and numbers as you say them. It never goes into a terminal, because there every line can run.
+Names it always gets wrong go into Settings, "Your words". Or say "add Katrin to my words" on its own while you dictate, or spell it: "add Y-A-V-U-Z to my words". To try a spelling, enter `cloud code = Claude Code` there and type `I use cloud code` in **Try a sentence**. Only the spelling is checked, on this PC, without a speech model. Leaving both boxes saves the words and never the sentence.
+
+Dictation is made for English: with another language chosen in Settings it writes in that one, but types corrections, signs and numbers as you say them. It never goes into a terminal, because there every line can run.
 
 **Mend it afterwards.** "Tidy that up", said on its own while you dictate, mends grammar and slips. To have it every time, switch on "Tidy up after dictating" in Settings; it is off at first. Either way that text goes to your brain.
 

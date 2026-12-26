@@ -4626,6 +4626,9 @@ class Server:
             if m.type not in (WSMsgType.BINARY, WSMsgType.TEXT):
                 break
             d = json.loads(m.data) if m.type == WSMsgType.TEXT else None
+            if isinstance(d, dict) and d.get("t") == "try words":
+                del m, d                         # never a call, or a message to record
+                continue
             if coming and not coming.done() and (d is None or d["t"] in CALLS):
                 late.append((m, d))
             elif d and d["t"] == "offer":       # half a minute if the voice service does not answer. Stop, a yes or a no and what he types must not wait behind that
@@ -4671,7 +4674,28 @@ class Server:
         async for m in ws:
             if m.type != WSMsgType.TEXT:
                 break
-            d = json.loads(m.data)
+            try:
+                d = json.loads(m.data)
+            except (ValueError, RecursionError):
+                del m
+                continue
+            if not isinstance(d, dict) or not isinstance(d.get("t"), str):
+                del m, d
+                continue
+            if d["t"] == "try words":            # only the panel that asked, and keep no copy
+                if role == "panel" and type(d.get("n")) is int and 0 <= d["n"] < 2 ** 53:
+                    try:
+                        result = await asyncio.to_thread(dictate.try_words, d.get("text", ""), d.get("words", ""), self.data / "words.txt")
+                    except Exception:
+                        result = dict(text="", note="I couldn't preview this spelling.")
+                    try:
+                        await ws.send_json(dict(t="try words", n=d["n"], **result))
+                    except (ConnectionError, RuntimeError):
+                        break
+                    finally:
+                        del result
+                del m, d                         # the panel can stay idle here for hours
+                continue
             if d["t"] != "meter":               # an open panel asks that all the time
                 self.saw(dict(d, role=role))
             if d["t"] == "quit":
