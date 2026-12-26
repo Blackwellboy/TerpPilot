@@ -154,12 +154,27 @@ def inside(kind: str) -> int:
         gift = seen()["gift"]
         go("and it works again afterwards", "click gift wrap", quick=True, want=lambda o: seen()["gift"] != gift)
 
+        go("watch each occurrence without a planner", "Tell me every time this window says Ordered for Tom",
+           status="done", want=lambda o: not brain.asked and any(e[0] == "watch" for e in events))
+        repeat = next((m["watch"] for e, m in events if e == "watch"), None)
         go("wait for something", "tell me when it says Ordered for Tom", lambda t: lines({"do": "watch", "shows": "Ordered for Tom"}, done), status="done", want=lambda o: any(e[0] == "watch" for e in events))
         w = next((m["watch"] for e, m in events if e == "watch"), None)
         first = w and w.look()
         go("meanwhile it happens", "order it for Tom", lambda t: lines({"do": "set", "id": at("name"), "value": "Tom"}, {"do": "click", "id": at("place order")}, ends({"shows": "Ordered for Tom"})), status="done")
         looks = [w.look()[0] for _ in range(3)] if w else []
         note(first == ("nothing", "") and "happened" in looks, "the watch sees it", (first, looks))
+
+        if repeat:
+            def poll():
+                return [repeat.look()[0] for _ in range(3)]
+            first_alert = poll()
+            note(first_alert.count("happened") == 1, "one alert while the words stay up", first_alert)
+            for name in ("Ada", "Tom"):
+                go("new state", "order it for " + name, lambda t: lines(
+                   {"do": "set", "id": at("name"), "value": name}, {"do": "click", "id": at("place order")},
+                   ends({"shows": "Ordered for " + name})), status="done")
+                alerts = poll()
+                note(alerts.count("happened") == int(name == "Tom"), "only a new occurrence counts", alerts)
 
         services.closed_to |= {desk.current().app.lower()}
         go("a closed window is not read", "what is in here?", {"do": "fail", "say": "x"}, want=lambda o: not any("Ordered" in a or "Gift wrap" in a for a in brain.asked))

@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlsplit
 
-from .core import Halt, Rect, Row, Trouble, Unsure, cut, flat, quote
+from .core import Halt, Rect, Row, Trouble, TruncatedField, Unsure, cut, flat, quote
 
 # ---- the wire ----
 
@@ -466,6 +466,7 @@ class AtspiScreen:
         self.partial, self.dialog, self.frame, self.ms = False, None, None, 0
         self.hint = ""                  # a sentence for the user, if this program could tell more than it does
         self._title, self._url, self._private = "", "", False
+        self._watch_only = False
         self._nodes: dict[int, Node] = {}
         self._ids: dict[Acc, int] = {}
         self._next = 1
@@ -544,11 +545,21 @@ class AtspiScreen:
     def _check(self) -> None:
         if self.stopped():
             raise Halt()
+        self._check_private()
+
+    @property
+    def private_now(self) -> bool:
+        """The title itself is hidden once a private window has been identified."""
+        return self._private
+
+    def _check_private(self) -> None:
         if self.is_private:
             self._title = flat(_or(ask_all([_get(self.acc, ACC, "Name")], .4)[0], self._title))
             page = self._pagenode
             self._private = self._is_private((self._address(page.acc) if page and self.is_browser else "") or self._url)
         if self._private:
+            if self._watch_only:
+                self._gone()
             raise Trouble(KEEP_OUT)
 
     def _address(self, page: Acc) -> str:
@@ -565,10 +576,26 @@ class AtspiScreen:
     def read_all(self) -> None:
         self._read(5, 4000)
 
+    def row_identity(self, row: int) -> Acc | None:
+        """The accessible behind this row, for comparison with a read-only twin."""
+        with self._lock:
+            node = self._nodes.get(row)
+            return node.acc if node else None
+
+    def tab_identity(self) -> Acc | None:
+        """Unlike a row number, the accessible belongs to the tab across independent reads."""
+        with self._lock:
+            return next((n.acc for r in self.rows if r.kind == "tab" and r.selected
+                         and (n := self._nodes.get(r.id)) is not None and not n.web), None)
+
     def twin(self) -> "AtspiScreen":
         t = type(self)(self.acc, hands=self.hands, activate=self.activate, act=self._act, move=self._move, frame=self._frame, is_private=self.is_private)
         t.app, t.bundle, t.is_browser, t.stopped = self.app, self.bundle, self.is_browser, self.stopped
         return t
+
+    def watch_only(self) -> None:
+        """Restrict this twin to its own window, even when the app opens a popup."""
+        self._watch_only = True
 
     def _gone(self) -> None:
         with self._lock:
@@ -600,13 +627,18 @@ class AtspiScreen:
                 self._gone()
                 raise Trouble(KEEP_OUT)
             place = self._place()
-            kin = _refs(ask_all([(self.root, ACC, "GetChildren", "")], .5)[0])
+            if self._watch_only and callable(self._frame) and place is None:
+                self._gone()
+                raise Trouble("that window is gone")
+            kin = [] if self._watch_only else _refs(ask_all([(self.root, ACC, "GetChildren", "")], .5)[0])
             over = [Node(a, None) for a in kin if a != self.acc]
             short = self._tree(top, over, end, most)
             if self._private:
                 self._gone()
                 raise Trouble(KEEP_OUT)
             tops = [top] + [o for o in over if o.kids or o.role in MENUS]
+            if self._watch_only:
+                self._check_private()
             self._detail(tops, end)
             self._emit(tops, place, most, short)
             mute = self.kit == "chromium" and (not self.rows or self.is_browser and not self._pagenode)
@@ -880,6 +912,10 @@ class AtspiScreen:
         # The labels that stand beside a control, and belong to it.
         who = [(n, [Acc(*r) for kind, refs in n.rel if kind == 2 for r in refs][:3]) for t in tops for n in t.below() if n.rel]
         flat_ = [(n, r) for n, rs in who for r in rs]
+        if self._watch_only and flat_:
+            # A label relation can point outside the watched tree.
+            inside = {n.acc for t in tops for n in t.below()}
+            flat_ = [(n, r) for n, r in flat_ if r in inside]
         for (n, _), v in zip(flat_, self._words_of([r for _, r in flat_], max(.1, end - time.monotonic()))):
             if isinstance(v, str) and v:
                 n.label = flat(f"{n.label} {v}")
@@ -1290,9 +1326,86 @@ class AtspiScreen:
             return Row(self._number(f), "field", "password", secret=True)
         return Row(self._number(f), kind, flat(_or(name, "")), value)
 
+    def field_ref(self, row: Row) -> Acc | None:
+        """A real editable text box. Never a spreadsheet, spin button or secret."""
+        n = self._node(row)
+        if self._private or row.secret or n.acc in self._cells or n.role in (SECRET, 52) or not n.states & EDITABLE:
+            return None
+        return n.acc
+
+    def field_text(self, row: Row) -> str | None:
+        """An unanswered query is different from a verified empty box."""
+        a = self.field_ref(row)
+        if a is None or self._role(a) != self._node(row).role:
+            return None
+        current = next((r for r in self.rows if r.id == row.id), None)
+        if not current or current.secret or (current.kind, current.label, current.hint) != (row.kind, row.label, row.hint):
+            return None
+        # A form can reuse an accessible while the front-window check runs.
+        # Check its identity and GTK 4's displayed characters before asking
+        # for the text, then check again in case it changed during that read.
+        n = self._node(row)
+        checks = [(a, ACC, "GetRole", ""), (a, ACC, "GetState", ""), _get(a, ACC, "Name"),
+                  _get(a, ACC, "Description"), _get(a, TEXT, "CharacterCount")]
+        if self.gtk4:
+            checks.append((a, ACC, "GetAttributes", ""))
+            checks.extend((a, TEXT, "GetStringAtOffset", "iu", at, 0) for at in (0, 1))
+
+        def verified_size() -> int | None:
+            role, state, name, about, size, *shown = ask_all(checks, .6)
+            st = _states(state)
+            if (role, name, about) != (n.role, n.name, n.about) or not st & EDITABLE or not st & (SENSITIVE | ENABLED):
+                return None
+            # A page switch can leave the old fields VISIBLE and editable but no longer showing.
+            if not st & SHOWING or st & (DEFUNCT | READ_ONLY) or not isinstance(size, int) or not 0 <= size <= 512:
+                return None
+            if self.gtk4:
+                attrs, *letters = shown
+                if not isinstance(attrs, dict) or any(attrs.get(k) != n.attrs.get(k) for k in ("placeholder", "placeholder-text")):
+                    return None
+                if self._masks(letters) or any(not isinstance(g, (tuple, list)) or not g or not g[0] for g in letters[:size]):
+                    return None
+            return size
+
+        count = verified_size()
+        if count is None:
+            return None
+        value = ask_all([(a, TEXT, "GetText", "ii", 0, count or -1)], .8)[0]
+        if not isinstance(value, str) or len(value) != count:
+            return None
+        # A bounded read can return our exact text as a prefix of someone
+        # else's longer edit. Some toolkits also reject -1 for the end.
+        return value if verified_size() == count and self.field_ref(row) == a else None
+
+    def set_field(self, row: Row, ref: Acc, expected: str, value: str, guard: Callable[[], None]) -> None:
+        """For a long form, write once through the intended control. No keys or focus fallback."""
+        self._check()
+        if ref is None or row.secret or self.field_ref(row) != ref:
+            raise Unsure("the field changed before I wrote to it")
+        guard()
+        self._check()
+        if self.field_ref(row) != ref or not self._state(ref) & EDITABLE or self._role(ref) != self._node(row).role:
+            raise Unsure("the field is no longer editable")
+        # The frontmost-window check may block. Compare the exact value
+        # afterwards, including on Undo, as close to the write as possible.
+        if self.field_text(row) != expected or self.field_ref(row) != ref:
+            raise Unsure("the field changed before I wrote to it")
+        if self.stopped():
+            raise Halt()
+        took = ask_all([(ref, EDIT, "SetTextContents", "s", value)], 1.5)[0]
+        actual = self.field_text(row) if took is True else None
+        if actual is None or self.field_ref(row) != ref:
+            raise Unsure("the field did not confirm that change")
+        if actual != value:
+            if not expected and actual and value.startswith(actual):
+                raise TruncatedField(actual)
+            raise Unsure("the field did not confirm that change")
+
     def whole(self, row: Row) -> str:
         if self._private or row.secret:
             return ""
+        if self._watch_only:
+            self._check_private()
         with self._lock:
             n = self._nodes.get(row.id)
         if n is None or n.role == SECRET or not row.holds_text or len(row.value) < self.MOST - 1:
@@ -1432,6 +1545,26 @@ class AtspiScreen:
         if not self._state(n.acc) & SELECTED:
             self._do(n.acc, ("toggle",))
         return self._soon(lambda: self._state(n.acc) & SELECTED, .3)
+
+    def press_new_tab(self, row: Row, here: Callable[[], bool]) -> None:
+        """One native button action on the verified Chrome connection. No coordinate or key fallback."""
+        n = self._node(row)
+        if n.web or n.acc.bus != self.acc.bus or not any(p.acc == self.acc for p in n.above()) or n.role != 43 or self._role(n.acc) != 43:
+            raise Trouble("Chrome's New Tab button changed")
+        actions = self._acts(n.acc)
+        index = next((i for i, a in enumerate(actions) if a in ("click", "press", "dodefault")), None)
+        st = self._state(n.acc)
+        label = _or(ask_all([_get(n.acc, ACC, "Name")], .4)[0], "")
+        if index is None or label.casefold() != "new tab" or st & DEFUNCT or not st & SHOWING or not st & (ENABLED | SENSITIVE):
+            raise Trouble("Chrome's New Tab button is unavailable")
+        self._check()
+        if not here():
+            raise Trouble("the Chrome window changed")
+        if self.stopped():
+            raise Halt()
+        result = ask_all([(n.acc, ACT, "DoAction", "i", index)], 1.5)[0]
+        if not _none(result) and not result:
+            raise Unsure("Chrome did not accept the New Tab command")
 
     def press(self, row: Row) -> None:
         self._check()
@@ -1992,9 +2125,12 @@ class AtspiScreen:
 
     def _holder(self) -> tuple[Acc, int, int, str] | None:
         f = self._focused()
-        if f and self._role(f) == SECRET:
+        role = self._role(f) if f else None
+        if role == SECRET:
             return None
-        tries = [f] if f else []
+        # A GTK button keeps focus after each press. Asking it for selected
+        # text trips an ATK assertion in the other app on every observation.
+        tries = [f] if f and KIND.get(role) != "button" else []
         with self._lock:
             if any(r.secret and self._ids.get(f) == r.id for r in self.rows if f):
                 return None

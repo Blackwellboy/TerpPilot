@@ -95,6 +95,17 @@ def tidy(text: str) -> str:
     return "" if NOTHING.fullmatch(text) or not re.search(r"\w", text) else text
 
 
+def joined(parts: Iterable[str]) -> str:
+    """Segment boundaries are pauses, not necessarily spaces."""
+    out = []
+    for part in parts:
+        if text := part.strip():
+            if out:
+                out.append(core.word_space(out[-1], text))
+            out.append(text)
+    return "".join(out)
+
+
 def sounds(word: str) -> str:
     """Words that sound alike look alike this way: "Obsidian" and "obsidean", "Kubek" and "coubec"."""
     w = "".join(c for c in unicodedata.normalize("NFKD", word.casefold()) if c.isalnum())
@@ -236,11 +247,12 @@ class Local:
 class Whisper:
     """faster-whisper, for a PC that has it already: "whisper:small.en", or a folder. The one way here to use an NVIDIA card. Nothing is downloaded."""
     near = True
+    default = "small.en"
 
     def __init__(self, what: str):
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         from faster_whisper import WhisperModel
-        self.name, which = what, what.partition(":")[2] or "small.en"
+        self.name, which = what, what.partition(":")[2] or self.default
         try:
             self.model = WhisperModel(which, device="cuda", compute_type="float16", local_files_only=True)
             self.read(np.zeros(RATE, np.float32))
@@ -249,7 +261,7 @@ class Whisper:
 
     def read(self, sound, language: str = "en") -> str:
         got = list(self.model.transcribe(sound, language=language or None, beam_size=1, without_timestamps=True, condition_on_previous_text=False, temperature=0)[0])
-        return "" if not got or got[0].no_speech_prob > .6 or min(p.avg_logprob for p in got) < -1 else " ".join(p.text.strip() for p in got)
+        return "" if not got or got[0].no_speech_prob > .6 or min(p.avg_logprob for p in got) < -1 else joined(p.text for p in got)
 
     def close(self) -> None:
         self.model = None
@@ -337,23 +349,36 @@ def best(language: str = "en") -> str:
     """The model for this language that is on this PC, the best first."""
     here = installed()
     fits = [k for k in here if (language or "de") in models.CATALOG[k].languages]           # "": any language, so the one that knows many
+    if language == "zh" and not fits:
+        return ""
     return (fits or here or [""])[0]
+
+
+def local_name(settings: dict) -> str:
+    """Check before opening the microphone, and again if a speech server needs a fallback."""
+    want, language = settings.get("ears_model") or "", settings.get("language", "en")
+    if want.startswith("whisper"):
+        name = want
+        chinese = not (want.partition(":")[2] or Whisper.default).endswith(".en")
+    else:
+        name = want if want in CHOICES and models.have(want) else best(language)
+        chinese = name and "zh" in models.CATALOG[name].languages
+    if language == "zh" and not chinese:
+        raise core.Down("To hear Chinese, I need a multilingual Whisper model already on this PC or a speech server that understands Chinese. You can type meanwhile")
+    if not name:
+        raise core.Down("I cannot hear yet: there is no speech model on this PC. The settings window can fetch one")
+    return name
 
 
 def load(settings: dict):
     """The reader for these settings. Raises core.Down with a sentence for the user."""
     if np is None:
         raise core.Down("I cannot hear yet: the Python package numpy is missing. Run install.sh again")
-    use, want, language = settings.get("ears") or "local", settings.get("ears_model") or "", settings.get("language", "en")
-    if use == "server":
+    if settings.get("ears") == "server":
         return Server(settings.get("ears_address") or "", settings.get("ears_server_model") or "", settings.get("ears_key") or "")
     try:
-        if want.startswith("whisper"):
-            return Whisper(want)
-        name = want if want in CHOICES and models.have(want) else best(language)
-        if not name:
-            raise core.Down("I cannot hear yet: there is no speech model on this PC. The settings window can fetch one")
-        return Local(name)
+        name = local_name(settings)
+        return Whisper(name) if name.startswith("whisper") else Local(name)
     except ImportError as e:
         raise core.Down(f"I cannot hear yet: the Python package {e.name} is missing. Run install.sh again") from e
     except core.Down:
@@ -492,10 +517,11 @@ class Ears:
                 self.fell = 0.0
                 self.note(f"The speech server {self.model.name} works again.")
         except core.Down as e:
-            if not self.fell:
-                self.note(f"The speech server {self.model.name} does not work: {e}. This PC listens by itself meanwhile.")
+            first = not self.fell
             self.fell = time.monotonic() + 20 if str(e) else self.fell
             self.spare = self.spare or load({**self.settings, "ears": "local"})
+            if first:
+                self.note(f"The speech server {self.model.name} does not work: {e}. This PC listens by itself meanwhile.")
             said = self.spare.read(sound, language)
         self.took = .7 * self.took + .3 * (time.monotonic() - start)
         return mend(tidy(said), self.names)
@@ -547,7 +573,7 @@ class Ears:
 
         def over(said: str) -> None:
             nonlocal phrase, loud, quiet, top, kept, text, read_at, turn, asked
-            said, turn = core.flat(kept + " " + said), turn + 1
+            said, turn = joined((kept, said)), turn + 1
             before.clear()
             before.extend(phrase[-4:])
             phrase, loud, quiet, top, kept, text, read_at, asked, self.talking = [], 0, 0, 0.0, "", None, -1, 0, False
@@ -563,16 +589,16 @@ class Ears:
                     continue
                 if kind == "part":
                     if said and text is None:
-                        tell(self.heard, core.flat(kept + " " + said), False)
+                        tell(self.heard, joined((kept, said)), False)
                 elif size < 0:                          # the first part of a long one
-                    kept = core.flat(kept + " " + said)
+                    kept = joined((kept, said))
                 elif size == read_at:
                     text = said
                     if held is None:                    # the key was let go: that was all of it
                         held = False
                         over(text)
                     elif said:
-                        tell(self.heard, core.flat(kept + " " + said), False)
+                        tell(self.heard, joined((kept, said)), False)
                 continue
             if isinstance(got, str):
                 if got == "hold":
@@ -645,7 +671,7 @@ class Ears:
                     ask(True, list(phrase))
                 if stop and text is not None and not kept and loud <= STOPS[1] and len(words(text)) < 3 and "stop" not in words(text):
                     text = "Stop."                              # it wrote "Dump"
-                if text is not None and quiet * .032 >= patience(kept + " " + text):
+                if text is not None and quiet * .032 >= patience(joined((kept, text))):
                     over(text)
 
     def _tell(self, who, *what) -> None:

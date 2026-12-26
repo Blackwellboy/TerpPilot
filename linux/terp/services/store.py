@@ -184,6 +184,7 @@ FIELDS: dict[str, Field] = {
     "speaker": Field("", "text", (), "Where the voice comes out. Empty: the system's"),
     "language": Field("", "language", (), "What you speak, such as en or de. Empty: it tells by itself"),
     "barge": Field(True, "bool", (), "Talking over the voice stops it"),
+    "manual_approval": Field(False, "bool", (), "Approve only with the Yes button or terppilot yes in your own terminal"),
     "hotkey": Field("ctrl+alt+l", "keys", (), "Tap to talk or hang up, hold for push to talk"),
     "hotkey_type": Field("", "keys", (), "Opens the box to type in. Empty: none"),
     "bar": Field(False, "bool", (), "The bar stays on the screen while nothing goes on"),

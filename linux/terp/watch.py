@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from itertools import count
 
-from .core import Row, Screen, Step, Trouble, cut, flat, quote
+from .core import Halt, Row, Screen, Step, Trouble, cut, flat, quote
 
 
 def clean(text: str) -> str:
@@ -111,30 +112,78 @@ class Press:
         return step.act == "menu" and step.get("path") == self.step.get("path")
 
 
+# Only a request from the user can set up a repeating notification. A model
+# reply or a guest may still ask for a normal one-time watch.
+_LEAD = r"(?:please |could you |can you |would you |i want you to |i need you to )*"
+_UNTIL = r"(?:until|till) i (?:tell you to |ask you to |say |press )?(?:stop|quit|pause|enough)"
+_EACH = re.compile(_LEAD + r"(?:(?:tell me|notify me|let me know) (?:every time|whenever) this window (?:says|shows|reads) (.+?)(?: " + _UNTIL + r")?"
+                   r"|keep (?:watching|checking|monitoring) this window for (.+?) " + _UNTIL + r")[.!?]*", re.I)
+_SUSTAINED = re.compile(_LEAD + r"(?:keep (?:on )?(?:watching|checking|monitoring|handling|managing|an eye on)"
+                        r"|check|watch|monitor|handle|manage|look after|supervise|take care of|run)\b", re.I)
+_DURATION = re.compile(r"\b(?:" + _UNTIL + r"|while i(?:'m| am) (?:away|gone|out|asleep)|continuously|indefinitely|forever)\b", re.I)
+
+
+def ongoing(text: str) -> str | None:
+    """A literal phrase to watch, an empty string to ask for one, or a different request."""
+    text = flat(text).replace("’", "'")
+    if m := _EACH.fullmatch(text):
+        words = (m[1] or m[2]).strip()
+        if (words[:1], words[-1:]) in (('"', '"'), ("“", "”"), ("'", "'")):
+            words = words[1:-1].strip()
+        elif re.search(r"\b(?:then|and (?:click|play|run|open|send|close|press)|until|till|while|for (?:the next )?(?:\d+|a|an|one|two|three|five|ten) (?:seconds?|minutes?|hours?))\b", words, re.I):
+            return ""
+        return words if 0 < len(words) <= 100 and clean(words) else ""
+    if _SUSTAINED.match(text) and _DURATION.search(text) and re.search(r"\b(?:sessions?|agents?|chats?|threads?|windows?|screen|errors?|alerts?)\b", text, re.I):
+        return ""
+    return None
+
+
 class Watch:
     """Looks at one window now and then until something in it has happened. It only looks: nothing is ever pressed.
 
     look() -> ("nothing", ""), ("happened", "Firefox now says “Ready”") or ("lost", why). Call it every few seconds, never on the thread of the window.
-    After "happened" and "lost" it is over."""
+    A repeat watch can report another occurrence after the text clears. All watches end on "lost"."""
     PAUSE = 10.0                        # seconds between two long looks at a window too large for a short one
     MOST = 6 * 3600
     _ids = count(1)
 
-    def __init__(self, s: Screen, shows: str | None = None, gone: str | None = None):
+    def __init__(self, s: Screen, shows: str | None = None, gone: str | None = None, *, repeat: bool = False):
         """`shows`, `gone`: words that will be there, or not be there any more. Neither: the one progress bar in this window that is still moving."""
+        # An already read window identifies the requested tab. An unread
+        # window first gets its identity from the short registration read.
+        known = repeat and bool(s.rows)
+        self.tab = self._tab(s) if known else None
         self.screen, self.app, self.key, self.shows, self.gone = s.twin(), s.app, s.key, shows, gone
+        if restrict := getattr(self.screen, "watch_only", None):
+            restrict()
+        self.acc = getattr(s, "acc", None)
+        self.repeat, self.pid, self.bundle = repeat, s.pid, s.bundle
+        if repeat and (not shows or gone is not None or not self._same_window()):
+            raise Trouble("For repeated alerts, choose words in one app window outside the browser")
         self.id, self.since, self.whole = next(self._ids), time.monotonic(), time.monotonic()
         self.missed = self.sure = 0
         self.bar: int | None = None
         self.progress = ""
         s = self.screen
         s.read()
+        if repeat:
+            if not known:
+                self.tab = self._tab(s)
+            self._check_start()
         if s.partial:
             s.read_all()
+            if repeat:
+                self._check_start()
         if shows is not None:
             if not clean(shows):
                 raise Trouble("say which words will show up")
-            if self.there(shows, s):
+            self.present = self.there(shows, s)
+            if repeat:
+                if s.partial and not self.present:
+                    raise Trouble("I can't read the whole window to start watching")
+                self.what = f"Each time “{cut(shows, 40)}” appears in {self.app}"
+                return
+            if self.present:
                 raise Trouble(f"the window already says {quote(shows)}")
             self.what = f"“{cut(shows, 40)}” in {self.app}"
         elif gone is not None:
@@ -148,37 +197,126 @@ class Watch:
             self.bar, self.progress = bars[0].id, bars[0].value
             self.what = f"{cut(bars[0].label, 40) or 'the progress bar'} in {self.app}"
 
-    @staticmethod
-    def there(want: str, s: Screen) -> bool:
-        """Exactly these words, one after the other: "build not complete" is not "build complete"."""
-        w = f" {clean(want)} "
+    def there(self, want: str, s: Screen, current: Callable[[], bool] | None = None) -> bool:
+        """One-time watches compare consecutive words. Recurring alerts keep literal punctuation."""
+        def literal(text: str) -> str:
+            return flat(text).replace("’", "'").casefold()
+
+        if self.repeat:
+            phrase = re.compile(r"(?<!\w)" + re.escape(literal(want)) + r"(?!\w)")
+        else:
+            words = f" {clean(want)} "
         for r in s.rows:                # of a long text, such as the log in a terminal, the end counts. What stands in a field was written by the user
+            if r.secret:
+                continue
+            if r.kind == "area" and current and not current():
+                raise Halt()
             value = "" if r.kind == "field" else s.whole(r)[-6000:] if r.kind == "area" else r.value
-            if w in f" {clean(r.label)} {clean(value)} ":
+            if self.repeat:
+                if phrase.search(literal(f"{r.label} {value}")):
+                    return True
+            elif words in f" {clean(r.label)} {clean(value)} ":
                 return True
         return False
 
     def same(self, o: "Watch") -> bool:
-        return (self.key, self.shows, self.gone, self.bar) == (o.key, o.shows, o.gone, o.bar)
+        return (self.key, self.shows, self.gone, self.bar, self.repeat) == (o.key, o.shows, o.gone, o.bar, o.repeat)
 
-    def _open(self, s: Screen) -> bool:
-        """Is it still undecided after a short look?"""
-        return not self.there(self.shows, s) if self.shows is not None else not self.there(self.gone, s) if self.gone is not None else row_of(s, self.bar) is None
+    def withheld(self, present: bool = False) -> None:
+        """The lock screen came up before this notification could be shown.
+        Require fresh confirmation on unlock instead of delivering stale text."""
+        self.present, self.sure = present, 0
 
-    def look(self) -> tuple[str, str]:
+    @staticmethod
+    def _tab(s: Screen) -> object | None:
+        # Native windows can host multiple terminal sessions. AT-SPI's
+        # accessible survives reordering. Row numbers need not.
+        tabs = [r for r in s.rows if r.kind == "tab"]
+        selected = [r for r in tabs if r.selected]
+        if not tabs:
+            return None
+        if len(selected) != 1:
+            raise Trouble("I can't tell which tab to watch")
+        identify = getattr(s, "tab_identity", None)
+        tab = identify() if identify else selected[0].id
+        if tab is None:
+            raise Trouble("I can't identify the selected tab")
+        return tab
+
+    def _same_tab(self) -> bool:
+        try:
+            return self.tab == self._tab(self.screen)
+        except Trouble:
+            return False
+
+    def _same_window(self) -> bool:
         s = self.screen
-        if time.monotonic() - self.since > self.MOST:
+        return (not s.is_browser and not s.url and s.pid > 0
+                and getattr(s, "acc", None) == self.acc
+                and (s.key, s.pid, s.bundle) == (self.key, self.pid, self.bundle))
+
+    def _check_start(self) -> None:
+        if not self._same_window() or not self._same_tab():
+            raise Trouble("The original window or tab changed before I could start watching")
+
+    def _again(self, current: Callable[[], bool] | None) -> tuple[str, str]:
+        """Two clear readings to rearm, two positive readings to notify.
+        Missing text in a partial reading never proves the old alert cleared."""
+        s = self.screen
+        if not self._same_window():
+            return "lost", "I stopped watching because the original window changed"
+        if not self._same_tab():
+            return "lost", "I stopped watching because the original tab changed"
+        present = self.there(self.shows, s, current)
+        if present == self.present or not present and s.partial:
+            self.sure = 0
+        else:
+            self.sure += 1
+            if self.sure >= 2:
+                self.present, self.sure = present, 0
+                if present:
+                    return "happened", f"{self.app} now says “{cut(self.shows, 60)}”"
+        return "nothing", ""
+
+    def _open(self, s: Screen, current: Callable[[], bool] | None) -> bool:
+        """Is it still undecided after a short look?"""
+        return not self.there(self.shows, s, current) if self.shows is not None else not self.there(self.gone, s) if self.gone is not None else row_of(s, self.bar) is None
+
+    def look(self, current: Callable[[], bool] | None = None) -> tuple[str, str]:
+        s = self.screen
+        if self.repeat and not self._same_window():
+            return "lost", "I stopped watching because the original window changed"
+        if not self.repeat and time.monotonic() - self.since > self.MOST:
             return "lost", f"I stopped waiting for {self.what} after six hours"
         try:
+            if current and not current():
+                raise Halt()
             s.read()
+            if current and not current():
+                raise Halt()
+            if self.repeat and (not self._same_window() or not self._same_tab()):
+                return "lost", "I stopped watching because the original window or tab changed"
             # In a large window the ordinary look ends before all of it was read. Then a long one now and then, and at once to be sure of something.
-            if s.partial and self._open(s):
+            if s.partial and self._open(s, current):
                 if not self.sure and time.monotonic() - self.whole < self.PAUSE:
                     return "nothing", ""
+                if current and not current():
+                    raise Halt()
                 self.whole = time.monotonic()           # also after one that failed, the next waits its turn
                 s.read_all()
+                if current and not current():
+                    raise Halt()
+            if self.repeat:
+                result = self._again(current)
+                self.missed = 0
+                return result
             self.missed = 0
+        except Halt:
+            self.sure = 0
+            return "nothing", ""
         except Exception:                               # whatever a window does while it closes
+            if getattr(s, "private_now", False):
+                return "lost", "I stopped watching because the window became private"
             self.missed, self.sure = self.missed + 1, 0
             return ("lost", f"I can't see {self.app} any more, so I don't know whether it finished") if self.missed > 4 else ("nothing", "")
         done = None

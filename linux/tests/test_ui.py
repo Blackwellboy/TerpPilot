@@ -166,6 +166,17 @@ def test_typing_and_what_comes_meanwhile(tmp_path):
     """, tmp_path)
 
 
+def test_manual_approval_keeps_the_buttons(tmp_path):
+    run("""
+        ui.setting("manual_approval", True)
+        ui.ask("Send?", asked.append); ui.show("typing"); later()
+        assert ui.shown == "asking" and not ui._bar.has_keys and not asked
+        assert "Click Yes" in ui._bar.sub
+        ui._soon(ui._bar.b_no.clicked); later(.1)
+        assert asked == [False]
+    """, tmp_path)
+
+
 def test_from_many_threads_and_all_pages(tmp_path):
     run("""
         DATA.update(history=[dict(at=time.time() - 90000 * i, goal="g<b>%d" % i, say="s", status="done", ms=5, used_model=False, steps=["a"]) for i in range(5)],
