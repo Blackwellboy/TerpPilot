@@ -245,9 +245,9 @@ class Words:
             # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
             self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
             self.break_word = re.compile(forms(self.marks))
-            # A contrasting option has to be a complete item. The beginning
-            # of the next sentence may also contain the name of the command.
-            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})(?=$|[\s,，、。.!！?？;；:：])")
+            # Punctuation can introduce an annotation (不换行（默认）). A letter or
+            # digit continues the next phrase (不换行会怎样), so keep the break.
+            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})(?!\w)")
             self.list_item = re.compile(r"[^,，、。.!！?？;；:：\n]+、")
             ends = re.escape("".join(ZH_QUOTES.values()))
             quote = rf"[{re.escape(''.join(ZH_QUOTES))}{ends}]"
