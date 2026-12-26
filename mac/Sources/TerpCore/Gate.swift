@@ -75,13 +75,14 @@ public enum Gate {
     private static let aside = Pat(#" ?(?:\([^()]*\)|\[[^\[\]]*\]|—[^—]*—)"#)
     private static let asidePunctuation = Rule(#"[()\[\].;!?—]"#)
     private static let draftRequest = #"(?:(?:and|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#
-    private static let keepDraft = Rule(#"(?:^|, ?)\#(draftRequest)"#, .caseInsensitive)
-    // A contrast or "either way" starts a new scope only when it leads
-    // to a draft instruction. "If you try but it fails" stays together.
-    private static let sentenceEnd = Rule(#"(?:[.;!?—]+|\b(?:but|however|either way)\b,?(?= \#(draftRequest)))\s*"#, .caseInsensitive)
-    // "In case" needs a continuation, possibly after a parenthetical
-    // phrase between commas. Bare "just in case" supplies no condition.
-    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case(?=(?:,[^,]+,)? [\p{L}\p{N}])|provided|should)\b"#
+    private static let sentenceEnd = Rule(#"[.;!?—]+\s*"#)
+    // Capture a contrast or "either way" only at the start of the instruction.
+    // "If you try but it fails" and "unless they reply either way" stay intact.
+    private static let keepDraft = Rule(#"(?:^|, ?|\b(but|however),? )(either way,? )?\#(draftRequest)"#, .caseInsensitive)
+    // After "in case" look for a subject and a continuation, optionally
+    // after an aside. A duration or a courtesy doesn't qualify the request.
+    private static let caseClause = #"in case(?=(?:,[^,]+,)? (?!(?:until|till|for|through|please|thanks?|thank you)\b)[\w'’-]+ [\p{L}\p{N}])"#
+    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|\#(caseClause)|provided|should)\b"#
     private static let beforeDraft = Rule(#"(?:^|, ?| (?:and|but|however) )\#(draftCondition)"#, .caseInsensitive)
     private static let afterDraft = Rule(#"\b\#(draftCondition)"#, .caseInsensitive)
     private static let nextClause = Rule(#"\b(?:and|or|but|however|then|so|to|while|because|since)\b"#, .caseInsensitive)
@@ -95,7 +96,8 @@ public enum Gate {
                 let before = String(sentence[..<match.range.lowerBound])
                 let after = String(sentence[match.range.upperBound...])
                 let tail = nextClause.split(after).first ?? ""
-                return !beforeDraft.has(before) && !afterDraft.has(tail)
+                let conditional = match.first == nil && beforeDraft.has(before)
+                return !conditional && !afterDraft.has(tail)
             }
         }
     }
