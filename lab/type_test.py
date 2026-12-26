@@ -41,15 +41,16 @@ def session(server, ran):
 
 def keys_from_anywhere():
     """The key itself, without taking one from the PC: Windows is only pretended to, and its message comes from here."""
-    u, k = ctypes.windll.user32, ctypes.windll.kernel32; real, asked, came = u.RegisterHotKey, [], []
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32; real, writes, asked, came = u.RegisterHotKey, app.writes, [], []
     try:
+        app.writes = lambda key: False           # neither letter writes a character on this pretend keyboard
         u.RegisterHotKey = lambda w, i, how, code: (asked.append((how, chr(code), k.GetCurrentThreadId())), chr(code) == "H")[1]
         name = app.hotkey(lambda: came.append(1), "K", "H"); end = time.time() + 3
         while not u.PostThreadMessageW(asked[0][2], 0x312, 1, 0) and time.time() < end: time.sleep(.02)
         time.sleep(.3)
         check("the first key that is free is taken, and it works", name == "Ctrl + Alt + H" and [a[1] for a in asked] == ["K", "H"] and {a[0] for a in asked} == {0x4003} and came == [1], (name, came))
         u.RegisterHotKey = lambda *a: 0; check("no free key: no name", app.hotkey(lambda: None, "K", "H") == "")
-    finally: u.RegisterHotKey = real
+    finally: u.RegisterHotKey, app.writes = real, writes
 
 
 def main():

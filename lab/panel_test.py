@@ -249,7 +249,8 @@ def opening():
             await self.shut.wait(); raise StopAsyncIteration
 
     async def go(hears, early=False):
-        s, known, asked = object.__new__(app.Server), threading.Event(), []; s.others, s.session, s.settings = {}, None, dict(language="en", talk=True); s.latest = {("settings", None): dict(t="settings", language="de")}
+        s, known, asked = object.__new__(app.Server), threading.Event(), []; s.others, s.session, s.settings = {}, None, dict(language="en", talk=True, callkey="L", typekey="U", hold="Ctrl+Alt+D"); s.latest = {("settings", None): dict(t="settings", language="de")}
+        s.keys, s.holds = dict(name="Ctrl + Alt + L", write="Ctrl + Alt + K"), types.SimpleNamespace(name="Ctrl+Alt+G")
         s.saw, s.asks, s.program = lambda d: None, asked.append, None
         def other_ears():
             known.wait(5)
@@ -264,6 +265,8 @@ def opening():
         await asyncio.sleep(.05); w.shut.set(); await run
         return before, w.got[n:], asked, s.others
     before, after, asked, _ = asyncio.run(go(True))
+    check("active fallbacks leave the saved letters alone", before and before[0]["typekey"] == "U" and before[0]["activehold"] == "Ctrl+Alt+G"
+          and before[0]["hold"] == "Ctrl+Alt+D" and set(before[0]["keyissues"]) == {"hold", "typekey"}, before)
     check("a new settings window has its settings before anybody knows what this PC can hear", before and before[0]["talk"] is True and before[0]["tongues"] and "ears" not in before[0], before); check("and is answered as well", asked == [dict(t="history")], asked)
     check("the ears come by themselves, with nothing that could undo what he changed meanwhile", after == [dict(t="settings", ears=True)], after)
     check("a speech library that does not load: it hears no other language, and the window works", asyncio.run(go(ImportError("no library")))[1] == [dict(t="settings", ears=False)])

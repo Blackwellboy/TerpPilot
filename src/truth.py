@@ -251,7 +251,9 @@ def field_gap(goal, job, out):
             options = box.get("options") or (() if pressed else getattr(job.window, "options", {}).get(i, ()))
             if box.get("selected") or not any(str(o).casefold() == fill[2] for o in options):
                 fields = []
-        if len(fields) == 1 and (r := fields[0][1]).get("value") == "" and r["label"] not in job.touched and r.get("enabled") is not False and not r.get("is_password"):
+        # A tick or a radio choice can have the same label as the field.
+        written = {s.get("id") for s in sets if s["do"] == "set"}
+        if len(fields) == 1 and fields[0][0] not in written and (r := fields[0][1]).get("value") == "" and r.get("enabled") is not False and not r.get("is_password"):
             if pressed:
                 return "", f"I pressed Save while {r['label']} was still empty.", False
             return "" if out else f"the user asked to set {quoted([r['label']])} too, but it is empty. If something is missing, do it now. If not, end the same way again", f"{r['label']} is still empty.", False

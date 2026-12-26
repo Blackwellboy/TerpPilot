@@ -218,6 +218,36 @@ check("the drop-down can still be set before Save", r["status"] == "done" and f.
 Rooms.options = []
 f, r, m = job(goal, tick + end, end)
 check("unknown drop-down options do not hide a missed Save", r["status"] == "unproven" and "did not press Save" in r["say"], r)
+
+# A native list belongs to Window.options. The app reuses that list for the next booking.
+choices = []
+def room_options(hwnd, rows):
+    choices[:] = ["Oak", "Elm"] if rows[11]["label"] == "Ready" else ["Elm"]
+    return {12: choices}
+old_options, native.options = native.options, room_options
+try:
+    f, r, m = job(goal, tick + save)
+    check("Save keeps the native choices from before the form reset", choices == ["Elm"] and r["status"] == "unproven"
+          and "Room was still empty" in r["say"] and len(m.asked) == 1, r)
+    f, r, m = job(goal, tick + put(12, "Oak") + save)
+    check("saving the actual native choice still works", f.v.get("room") == "Oak" and r["status"] == "done" and len(m.asked) == 1, r)
+finally:
+    native.options = old_options
+
+class SharedName(More):
+    def rows(s):
+        rows = super().rows()
+        rows[3].update(role=role, label="Room")
+        return rows
+Form = SharedName
+for role, action in (("CheckBox", "tick"), ("RadioButton", "choose")):
+    goal = f"Set note to lunch, {action} Room and set room to Oak and save it."
+    f, r, m = job(goal, tick + save)
+    check(f"a {role} named Room does not fill in Room", f.v["bins"] and r["status"] == "unproven"
+          and "Room was still empty" in r["say"] and len(m.asked) == 1, r)
+    f, r, m = job(goal, tick + end, put(12, "Oak") + save)
+    check(f"the edit beside a {role} with the same name can still be filled before Save", f.v.get("room") == "Oak"
+          and r["status"] == "done" and len(m.asked) == 2 and "it is empty" in m.asked[1], (r, m.asked[1:]))
 Form = Plain
 
 pilot.TerpPilot.shortcut = lambda *a: dict(ok=True, ms=1, text="")

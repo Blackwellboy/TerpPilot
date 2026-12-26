@@ -3,8 +3,9 @@
     python lab/pc_kbd_test.py          what Windows says of these keyboards is told by stand-ins. No key is pressed or taken, and nothing on this PC changes
 """
 from here import LAB, ROOT
-import ctypes, sys
+import ctypes, json, queue, sys, threading
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import app, chords, knobs, native, page, strokes
@@ -76,14 +77,132 @@ def anywhere():
             it = ALTGR.get(getattr(k, "value", k), {}).get(chr(code), 0) if down[17] and down[18] else 0
             if isinstance(it, str): out[0] = it
             return 1 if isinstance(it, str) else it
-        with instead(all_, GetKeyboardLayoutList=layouts, ToUnicodeEx=writes, MapVirtualKeyExW=lambda *a: 38, RegisterHotKey=lambda h, i, how, code: chr(code) not in taken, GetMessageW=lambda *a: 0):
+        with instead(all_, GetKeyboardLayoutList=layouts, ToUnicodeEx=writes, MapVirtualKeyExW=lambda *a: 38, RegisterHotKey=lambda h, i, how, code: chr(code) not in taken, PeekMessageW=lambda *a: 0, GetMessageW=lambda *a: 0):
             return [app.hotkey(lambda: None, *keys)[-1:] for keys in (("L", "J"), ("K", "H"))]
     for have, want, why in (((US,), ["L", "K"], "American: as in the guide"), ((POLISH,), ["J", "K"], "Polish: AltGr+L stays the letter it is"), ((US, POLISH), ["J", "K"], "also when Polish is the second keyboard"),
-                            ((WAITS,), ["L", "K"], "an accent is no letter of any language"), ((CZECH,), ["L", "K"], "Czech: the Polish letters there are not its own, so his keys stay"),
-                            ((INTL,), ["L", "K"], "US-International: \u00f8 moves nobody's key"), ((LATVIAN,), ["J", "H"], "Latvian: \u013c and \u0137 are its own"), ((POLISH_US,), ["J", "K"], "a Polish keyboard under English"),
-                            ((KHMER,), ["L", "H"], "Khmer: letters on all three, so the call stays at the first")):
+                            ((WAITS,), ["L", "H"], "an accent stays available"), ((CZECH,), ["", ""], "all four write characters, even if also used in another language"),
+                            ((INTL,), ["J", "K"], "US-International: keep \u00f8"), ((LATVIAN,), ["J", "H"], "Latvian: \u013c and \u0137 are its own"), ((POLISH_US,), ["J", "K"], "a Polish keyboard under English"),
+                            ((KHMER,), ["", "H"], "Khmer: neither call key is safe"), ((), ["", ""], "no layout information: no global letters")):
         got = name(*have); check(why, got == want, got)
-    got = name(POLISH, taken="J"); check("the other one belongs to another program: still a key", got == ["L", "K"], got)
+    got = name(POLISH, taken="J"); check("no safe call key free: AltGr+L still belongs to the keyboard", got == ["", "K"], got)
+
+
+def chosen():
+    """Exercise the three real shortcut loops with in-memory queues and settings."""
+    messages, threads, used, tried, notes = {}, [], {}, [], []
+    saved = dict(callkey="", typekey="", hold="Ctrl+Alt+D", answer="usual", press="F9", hand=True, phone=False, record=False)
+    layout, taken = {}, set()
+    def layouts(n, out):
+        out[0], out[1] = US, POLISH
+        return 2
+    def writes(code, scan, down, out, size, flags, board):
+        assert flags == 4 and down[17] and down[18] and down[0xA5]
+        if board.value != POLISH or chr(code) not in layout or (chr(code) == "X" and not down[16]):
+            return 0
+        out[0] = layout[chr(code)]
+        return 1
+    def register(hwnd, number, mods, code):
+        letter = chr(code)
+        tried.append(letter)
+        if letter in taken or letter in used.values(): return 0
+        used[threading.get_native_id(), number] = letter
+        return 1
+    def peek(*a):
+        threads.append(threading.current_thread())
+        messages[threading.get_native_id()] = queue.Queue()
+    def read(m, *a):
+        m._obj.message, m._obj.wParam = messages[threading.get_native_id()].get(timeout=5)
+        return bool(m._obj.message)
+    def stop():
+        for q in messages.values(): q.put((0, 0))
+        for thread in threads: thread.join(1)
+        assert not any(t.is_alive() for t in threads)
+        messages.clear(); threads.clear(); used.clear(); tried.clear(); notes.clear()
+    def start():
+        stop()
+        s = app.Server.__new__(app.Server)
+        s.settings, s.data, s.held, s.session = saved.copy(), Path("memory-only"), False, None
+        s.keys, s.rekey, s.nextkeys = {}, {}, {}
+        s.keys_lock = threading.Lock()
+        s.push = lambda **m: notes.append(m)
+        s.shortcuts(lambda what: None); s.start_hold()
+        return s
+    win = Fake(GetKeyboardLayoutList=layouts, MapVirtualKeyExW=lambda *a: 38, ToUnicodeEx=writes,
+               RegisterHotKey=register, UnregisterHotKey=lambda h, number: used.pop((threading.get_native_id(), number)),
+               PeekMessageW=peek, GetMessageW=read, PostThreadMessageW=lambda tid, msg, ticket, _: messages[tid].put((msg, ticket)) or 1)
+    with instead(ctypes.windll, user32=win), instead(native, u=win, k=Fake(GetCurrentThreadId=threading.get_native_id)), \
+         instead(app.pc, keep=lambda path, text: saved.update(json.loads(text))), instead(app.gaming, wants={}, live={}), instead(app.access, beside=Fake()):
+        try:
+            s = start()
+            s.set(callkey="Q", typekey="E", hold="Ctrl+Alt+A")
+            choices = saved.copy()
+            check("three explicit choices on a clear layout", set(used.values()) == set("QEA") and not s.current_settings()["keyissues"], used)
+            taken.update("QEA")
+            s = start()
+            before = used.copy()
+            s.set(callkey="Q", typekey="E", hold="Ctrl+Alt+A")
+            check("failed retries keep every working fallback and saved choice", used == before and set(used.values()) == set("LKD") and saved == choices, used)
+            taken.clear()
+            post = win.PostThreadMessageW
+            for setting in ("callkey", "typekey", "hold"):
+                def overlap(*message):
+                    # A second post fails while the successful retry is waiting
+                    # for its message. It must not steal the retry's place.
+                    with instead(win, PostThreadMessageW=lambda *a: 0):
+                        if setting == "hold": s.holds.change("Ctrl+Alt+Y")
+                        else: s.rekey[setting]("Y")
+                    return post(*message)
+                with instead(win, PostThreadMessageW=overlap):
+                    s.set(**{setting: choices[setting]})
+                check(f"the {setting} retry owns its message", "Y" not in tried and choices[setting][-1] in used.values() and setting not in s.current_settings()["keyissues"], (tried, used))
+            check("saved keys work again without restarting", saved == choices and set(used.values()) == set("QEA"), saved)
+            layout.update(Q="@", E="\u20ac", A="\u0105", L="\u0142", K="\u0137", D="\u0111", X="\u0179")
+            s = start()
+            shown = s.current_settings()
+            check("on restart the second layout protects custom keys and defaults before registration", tried == ["J", "H", "G"] and set(used.values()) == set("JHG"), tried)
+            check("the panel gets active keys and explanations", s.keys == dict(name="Ctrl + Alt + J", write="Ctrl + Alt + H") and shown["activehold"] == "Ctrl+Alt+G" and
+                  set(shown["keyissues"]) == {"callkey", "typekey", "hold"} and all("AltGr" in why for why in shown["keyissues"].values()), shown)
+            before = used.copy()
+            s.set(callkey="L", typekey="K", hold="Alt+Ctrl+D")
+            s.set(hold="Ctrl+Alt+Shift+X")
+            check("conflicting choices are explained and never attempted", tried == ["J", "H", "G"] and sum("AltGr" in m.get("text", "") for m in notes) == 4, tried)
+            s.session = Fake(state="live")
+            s.set(callkey="T")
+            layout["T"] = "\u0163"
+            s.session = None; s.change_keys()
+            check("a deferred change checks the layouts again", "T" not in tried and used == before and saved == choices, tried)
+            taken.add("B")
+            s.set(hold="Ctrl+Alt+B"); s.set(record=False)
+            check("a refused replacement or unrelated save loses neither current nor preferred shortcuts", used == before and saved == dict(choices, record=False), (used, saved))
+            taken.update("JHG")
+            s = start()
+            shown = s.current_settings()
+            check("no safe fallback free is explicit for all three", not used and tried == ["J", "H", "G"] and s.keys == dict(name="", write="") and
+                  shown["activehold"] == "" and all("No shortcut" in shown["keyissues"][k] for k in ("callkey", "typekey", "hold")), shown)
+            layout.clear()
+            s = start()
+            check("the original choices return when safe again", set(used.values()) == set("QEA") and not s.current_settings()["keyissues"], used)
+            s.settings["answer"] = "key"; s.set(hold="F9")
+            check("an enabled approval key stays free", s.holds.name == "Ctrl+Alt+A" and saved["hold"] == s.holds.name)
+            s.settings["answer"] = "usual"; s.set(hold="F9")
+            check("a function key still works for dictation", s.holds.name == saved["hold"] == "F9")
+        finally:
+            stop()
+
+
+def delayed():
+    calls, tickets = [], []
+    changes = app.dictate.KeyChanges()
+    def post(thread, message, ticket, _):
+        tickets.append(ticket)
+        if len(tickets) > 1:
+            # A held key delayed the first message. Deliver it, the new one,
+            # and a duplicate before the second caller checks the result.
+            for t in (*tickets, ticket): changes.apply(t, lambda key: calls.append(key) or True)
+        return 1
+    win = Fake(PostThreadMessageW=post)
+    check("a change that timed out was rejected", not changes.send(win, 1, "A", 0))
+    check("late or duplicate messages cannot change another key", changes.send(win, 1, "B", 0) and calls == ["B"], calls)
 
 
 def pages():
@@ -106,5 +225,5 @@ def board():
     check("bigger, smaller and to the back on a German keyboard", sent[:3] == [(0xBB, 13), (0xBD, 12), (0xDB, 26)], sent); check("any other key is where it is", sent[3] == (0x30, 11), sent)
 
 
-shortcuts(); anywhere(); pages(); board()
+shortcuts(); anywhere(); chosen(); delayed(); pages(); board()
 print(f"{good}/{good + bad}"); sys.exit(bad > 0)
