@@ -127,6 +127,15 @@ got = pressed(ask + " By closing you accept cookies. You may reject them later."
 check("a separate rejection sentence does not undo consent on close", got is None, got)
 got = pressed("We accept Visa and Mastercard. Close this window to continue shopping.", "[Close]")
 check("accepted payment methods have no bearing on closing a window", got == "Close", got)
+for warning in (("Close this banner to continue; doing so constitutes consent to optional cookies.",),
+                ("Close this banner to continue;", "doing so constitutes consent to optional cookies."),
+                ("Close this banner to continue.", "Doing so means you agree to tracking."),
+                ("Dismiss to continue. We will then assume you accept cookies.",),
+                ("We consider it consent to tracking; close this dialog to proceed.",)):
+    got = pressed(ask, *warning, "[Accept all]", "[Close]")
+    check(f"closing would grant consent: {warning!r}", got is None, got)
+    got = pressed(ask, *warning, "[Accept all]", "[Close]", "[Reject all]")
+    check(f"explicit reject stays available: {warning!r}", got == "Reject all", got)
 analytics = "We use some essential cookies to make this service work. We'd also like to use analytics cookies so we can understand how you use the service and make improvements."
 got = pressed("Cookies on this service", analytics, "By closing you agree to tracking.", "[Accept analytics cookies]", "[Reject analytics cookies]")
 check("rejecting the only optional category is explicit even when closing would consent", got == "Reject analytics cookies", got)

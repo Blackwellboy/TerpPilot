@@ -4259,8 +4259,11 @@ def letter_refusal(rows, i, over):
 
 
 def consent_warning(label, *, close=False):
-    """Read the consequence of dismissal in its sentence, even outside the panel."""
-    for sentence in re.split(r"[.!?;]+", label or ""):
+    """A close instruction can give its consequence in the following sentence."""
+    # Keep related clauses together. A semicolon or an accessibility text
+    # boundary does not put the second clause outside the notice.
+    dismissed = False
+    for sentence in re.split(r"[.!?]+", label or ""):
         text = overlay.plain(sentence)
         if closing := overlay.BY_CLOSING.search(text):
             # A verified close can explicitly continue without accepting.
@@ -4270,8 +4273,9 @@ def consent_warning(label, *, close=False):
                 if overlay.kind(consequence) == "no" and not overlay.SOFT.fullmatch(consequence):
                     continue
             return True
-        if (re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", text)
-                and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", text)):
+        if re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", text):
+            dismissed = True
+        if dismissed and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", text):
             return True
     return False
 
