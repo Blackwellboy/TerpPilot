@@ -694,6 +694,17 @@ def test_paused_open_and_media_followups_stay_local():
         assert short(do(other)) != "play", other
 
 
+def test_song_request_waits_for_the_artist_but_the_final_is_local():
+    for lead in ("", "Can you ", "I want you ", "I want you to ", "How about ", "Hey Terp, could you please "):
+        prefix = lead + "play a song"
+        assert not reflex.shaped(prefix) and not reflex.shaped(prefix + ", please.")
+        assert short(do(prefix)) == "play"
+        assert short(do(prefix + " by Nina Simone")) != "play"
+    assert short(do("Play")) == "play"
+    for command, action in (("Press play", "play"), ("Resume", "play"), ("Press pause", "pause"), ("Pause", "pause")):
+        assert reflex.shaped(command) and short(do(command)) == action
+
+
 def test_the_button_or_the_music():
     s = web("https://www.youtube.com/watch?v=abcdefg", rows(("button", "Pause (k)")))
     assert short(do("hit pause", s)) == "pause" or short(do("hit pause", s)) == "click 1"
