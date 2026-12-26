@@ -87,6 +87,25 @@ def spelling(b):
     g.focus("#sentence"); g.evaluate("on({t:'key',name:'F9'})"); g.clock.fast_forward(500)
     check("a key status update while trying a sentence neither erases nor saves the draft",
           g.evaluate("[$('own').value,$('sentence').value,out.filter(m=>m.t==='set')]") == ["acme = New", "acme", []])
+    g.keyboard.press("Tab")
+    check("leaving the two fields saves only the edited words",
+          g.evaluate("out.filter(m=>m.t==='set')") == [dict(t="set", words="acme = New")])
+    g.evaluate("on({t:'settings',words:'acme = New'});on({t:'key',name:'F10'})")
+    g.clock.fast_forward(1000)
+    check("saving the words preserves the local sample and result without another request",
+          g.evaluate("[$('sentence').value,$('spelling').textContent,out.filter(m=>m.t==='try words').length]") ==
+          ["acme", "New <b>literal</b> & $5\n<i>note</i>", 2])
+    g.fill("#sentence", "acme twice"); g.keyboard.press("Tab")
+    g.evaluate("on({t:'settings',words:'acme = New'})"); g.clock.fast_forward(500)
+    check("a redraw during the preview delay still requests the new sentence once",
+          g.evaluate("out.filter(m=>m.t==='try words').map(m=>m.text)") == ["acme", "acme", "acme twice"])
+    g.evaluate("""()=>{const last=out.filter(m=>m.t==='try words').at(-1);
+        on({t:'settings',words:'acme = New'});on({...last,text:'New twice'})}""")
+    check("an in-flight reply reaches its sentence after a redraw", g.inner_text("#spelling") == "New twice")
+    g.evaluate("""()=>{const last=out.filter(m=>m.t==='try words').at(-1);go('history');go('settings');
+        on({t:'settings',words:'acme = New'});on({...last,text:'Late'})}""")
+    check("leaving Settings discards the sample and prevents a late result on return",
+          g.evaluate("!$('sentence').value&&!$('spelling').textContent"))
     g.fill("#sentence", "private"); g.clock.fast_forward(500)
     cleared = g.evaluate("""()=>{const m=out.filter(m=>m.t==='try words').at(-1);on({...m,text:'Private'});
         const shown=$('spelling').textContent==='Private';ws.readyState=3;ws.onclose();on({...m,text:'Late'});out.length=0;

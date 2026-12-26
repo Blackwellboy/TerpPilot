@@ -179,27 +179,70 @@ def inside(folder):
 
 
 def open_in(name, title):
-    """The folders an editor like VS Code has open, as it wrote them down, if the title of the window names them."""
-    said = data(Path(os.environ.get("APPDATA") or HOME / "AppData/Roaming") / name / "User/globalStorage/storage.json").get("windowsState")
+    """Only the folder this window identifies. The editor's saved order can be stale."""
+    product = "Visual Studio " + name if name in ("Code", "Code - Insiders") else name
+    title = title.strip().casefold()
+    end = re.search(r"( [-\u2013\u2014] )" + re.escape(product.casefold()) + r"(?: \[administrator\])?$", title)
+    # The default title ends in the workspace and the product, with the
+    # same separator between fields. A custom title may omit the product.
+    before = title[:end.start()].rstrip() if end else title
+    separators = (end[1],) if end else (" - ", " \u2013 ", " \u2014 ")
+
+    storage = data(Path(os.environ.get("APPDATA") or HOME / "AppData/Roaming") / name / "User/globalStorage/storage.json")
+    said = storage.get("windowsState")
     said = said if isinstance(said, dict) else {}
-    found = {}
+    folders = {}
     for x in [said.get("lastActiveWindow"), *(said.get("openedWindows") if isinstance(said.get("openedWindows"), list) else ())]:
         try:
             at = urlsplit(str(isinstance(x, dict) and x.get("folder") or ""))
         except ValueError:
             continue
         path = unquote(at.path).lstrip("/")
-        folder = Path(path).name.casefold()
-        if at.scheme == "file" and not at.netloc and folder and "\0" not in path:
-            match = re.search(r"(?:^| [-\u2013\u2014] )\s*(" + re.escape(folder) + r")\s*(?: [-\u2013\u2014] |$)", title.casefold())
-            if match:
-                found[os.path.normcase(path)] = (path, match.span(1))
-    # "lamp - spring" names one folder, not also the shorter "lamp". A title
-    # that still fits two different projects cannot establish either one.
-    if found:
-        best, (a, b) = max(found.values(), key=lambda x: x[1][1] - x[1][0])
-        if all(path == best or a <= c and d <= b and (a, b) != (c, d) for path, (c, d) in found.values()):
-            yield best
+        if at.scheme == "file" and not at.netloc and Path(path).name and "\0" not in path:
+            folders[os.path.normcase(path)] = path
+
+    def matching(stem):
+        def names(label):
+            return stem == label or any(stem.endswith(sep + label) for sep in separators)
+
+        exact, found = set(), set()
+        for path in folders.values():
+            if names(Path(path).name.casefold()):
+                found.add(path)
+            if re.match(r"[a-zA-Z]:[/\\]", path) and (names(path.casefold()) or names(str(Path(path)).casefold())):
+                exact.add(path)
+        if not end and not exact and len(found) == 1:
+            if stem == product.casefold() or stem != Path(next(iter(found))).name.casefold():
+                return set()
+        return exact or found
+
+    candidates = matching(before)
+    if end:
+        # VS Code can insert the current profile between the workspace and
+        # product. A profile name alone never identifies an open folder.
+        sep = end[1]
+        profiles = storage.get("userDataProfiles", [])
+        profiles = profiles if isinstance(profiles, list) else []
+        names = {p["name"].casefold() for p in profiles if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]}
+        # A saved profile can also be the name of a folder. Strip it only
+        # after a separate file and workspace, never from file + folder.
+        heads = {before[:-len(sep + p)] for p in names if before.endswith(sep + p)}
+        heads = {stem for stem in heads if sep in stem}
+        if heads:
+            if candidates or len(heads) != 1:
+                return
+            candidates = matching(heads.pop())
+        elif "userDataProfiles" not in storage and before.count(sep) >= 2:
+            # A missing profile list cannot turn the previous workspace
+            # into proof of the middle field. The window may have switched
+            # from 'backend' to 'backend - tools' since the snapshot.
+            stem, _, last = before.rpartition(sep)
+            if matching(stem) and any(Path(p).name.casefold() == last for p in candidates):
+                return
+    # "notes - backend" may name one folder or a file in backend. Never
+    # visit either project to break a tie. A displayed full path can do so.
+    if len(candidates) == 1:
+        yield from candidates
 
 
 def stands(pid):

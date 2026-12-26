@@ -1054,12 +1054,21 @@ def reach(seen: Iterable[str], on: str = "", playing: bool = False, dialog: list
     seen = [x for x in seen if x]
     if playing:
         return next((_name(x) for x in [*seen, on] if x and any(_STAKES.search(t) or _foreign(t) for t in _readings(x))), None)
+    # The description, its words without the article and the window's own label often coincide.
+    # Scan each distinct label only once here. Keep no screen text between calls.
+    checked: dict[str, bool] = {}
+
+    def risky(name: str) -> bool:
+        if name not in checked:
+            checked[name] = label(name)
+        return checked[name]
+
     # What is drawn may be several buttons in one line, so a risky word counts wherever it stands. Whole sentences are no buttons.
-    if on and (label(_THE.sub("", flat(on))) or label(on)):
+    if on and (risky(_THE.sub("", flat(on))) or risky(on)):
         return _name(on)
-    if q := next((x for x in seen if (label(x) if len(x.split()) <= 8 else _acts(x[:40]))), None):
+    if q := next((x for x in seen if (risky(x) if len(x.split()) <= 8 else _acts(x[:40]))), None):
         return _name(q)
-    if len(seen) in (2, 3, 4) and label("".join(seen)) and not any(re.search(r"\s", x) for x in seen):          # "Se" and "nd", drawn apart
+    if len(seen) in (2, 3, 4) and risky("".join(seen)) and not any(re.search(r"\s", x) for x in seen):          # "Se" and "nd", drawn apart
         return _name("".join(seen))
     if dialog is None:
         return None

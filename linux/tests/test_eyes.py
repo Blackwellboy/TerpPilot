@@ -26,6 +26,79 @@ READER = ocr.Reader()
 WORDS = "Settings Network Display Sound Privacy account message from the quick brown fox Invoice 2048 total 19.99 Save Cancel Apply Tuesday water is off until noon please keep door open".split()
 
 
+@pytest.mark.parametrize("locale,want", [("zh-Hant-TW", "chi_tra"), ("zh_MO.UTF-8", "chi_tra"), ("ZH-hk", "chi_tra"), ("zh_CN", "chi_sim"), ("zh-Hans-HK", "chi_sim")])
+def test_chinese_ocr_language(monkeypatch, locale, want):
+    monkeypatch.setenv("LC_ALL", locale)
+    have = {"chi_tra", "chi_sim", "eng"}
+    monkeypatch.setattr(ocr, "installed", lambda: have)
+    assert ocr.tongue() == want + "+eng"
+    have.remove(want)
+    assert ocr.tongue() == next(iter(have - {"eng"})) + "+eng"
+    have.clear()
+    have.add("eng")
+    assert ocr.tongue() == "eng"
+
+
+def test_chinese_ocr_preserves_label_boundaries():
+    words = [ocr.Word(c, x, 0, 14, 16) for c, x in zip("保存取消", (0, 15, 64, 79))]
+    sight = Sight(Image.new("L", (100, 20)), Rect(0, 0, 100, 20))
+    sight._lines = sight._placed([words])
+    assert sight.text == "保存 取消" and sight.image is None
+    assert sight.find("取消")[0].text == "取消" and sight.find("取消")[0].at == Rect(64, 0, 29, 16)
+
+
+def test_dense_characters_and_empty_checkboxes():
+    page = Image.new("L", (150, 60), 255)
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((5, 8, 24, 27), outline=0, width=2)
+    draw.rectangle((84, 8, 119, 27), outline=0, width=2)
+    for x in range(88, 118, 3):
+        draw.line((x, 9, x, 26), fill=0)
+    gray = np.asarray(page)
+    assert not ocr.lines_of(gray)
+    boxes = ocr.lines_of(gray, chinese=True)
+    assert len(boxes) == 1 and boxes[0][0] >= 80 and boxes[0][2] >= 118
+
+
+@pytest.mark.parametrize("lang,first,retry,calls,want", [
+    ("chi_tra+eng", ("ARK", 41), ("開啟", 92), 2, "開啟"),
+    ("chi_sim+eng", None, ("下载", 94), 2, "下载"),
+    ("chi_tra+eng", ("GPU", 95), ("開啟", 92), 1, "GPU"),
+    ("chi_tra+eng", ("ARK", 41), ("開啟", 75), 3, "ARK"),
+    ("chi_tra+eng", ("ARK", 41), ("ARC", 94), 3, "ARK"),
+    ("eng", ("ARK", 41), ("開啟", 92), 1, "ARK"),
+])
+def test_uncertain_chinese_label(monkeypatch, lang, first, retry, calls, want):
+    seen = []
+    def read(pic):
+        label = retry if seen else first
+        seen.append(pic.shape[0])
+        # 12px left padding, 4px above and below. Scale changes must
+        # leave the centre of the word at the same desktop location.
+        return [(*label, 12, 4, pic.shape[1] - 12, pic.shape[0] - 4)] if label else []
+
+    gray = np.full((48, 100), 255, np.uint8)
+    gray[12:32, 30:70:3] = 0
+    monkeypatch.setattr(ocr, "library", lambda: None)
+    detected = []
+
+    def lines(gray, *, chinese):
+        detected.append(chinese)
+        return [(30, 12, 70, 32)]
+
+    monkeypatch.setattr(ocr, "lines_of", lines)
+    reader = ocr.Reader(lang, threads=1)
+    monkeypatch.setattr(reader, "_one", read)
+    try:
+        [[word]] = reader.read(gray)
+        assert reader.read(gray.copy()) == [[word]] and not reader.partial
+        assert detected == [lang != "eng"]
+        assert word.text == want and len(seen) == calls
+        assert abs(word.x + word.w / 2 - 50) <= 2
+    finally:
+        reader.pool.shutdown()
+
+
 def font(size, name="DejaVuSans.ttf"):
     try:
         return ImageFont.truetype(name, size)
@@ -355,6 +428,159 @@ def test_no_password_is_typed_where_nobody_tells_what_a_box_is():
     assert w.done == ["hello"]
 
 
+def test_painted_recovers_after_a_timeout_on_the_same_picture(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ocr, "library", lambda: object())
+    monkeypatch.setattr(ocr, "lines_of", lambda gray, *, chinese: (calls.append(gray.shape), [(10, 70, 90, 84)])[1])
+    monkeypatch.setattr(ocr, "ready", lambda gray, box: (gray, 10, 70, 1.0, 1))
+    eyes = Eyes(Desk(Image.new("RGB", (200, 120), "white")), lang="eng")
+    reader, w = eyes.reader, Drawn()
+    monkeypatch.setattr(reader, "_one", lambda page: [("Password", 95.0, 12, 4, 82, 20)])
+    read, seconds = reader.read, iter([-1, 6, 6, -1, 6])
+    monkeypatch.setattr(reader, "read", lambda gray: read(gray, seconds=next(seconds)))
+    p = Painted(w, eyes)
+    p.read()
+    assert reader.partial and not p.rows
+    with pytest.raises(Trouble):
+        p.type("hello")
+    assert not w.done
+    p.read()
+    assert not reader.partial and [line.text for line in p.sight.lines] == ["Password"]
+    assert [r.label for r in p.rows] == ["Password"]
+    with pytest.raises(Trouble):
+        p.type("hello")
+    password = p.rows[0]
+    p.read()
+    assert not w.done and len(calls) == 2 and p.rows[0] is password
+    read(np.zeros((120, 200), np.uint8))  # another window displaced the cached picture
+    p.read()
+    assert reader.partial and not p.rows
+    with pytest.raises(Trouble):
+        p.type("hello")
+    assert not w.done
+    eyes.desktop.shots = [Image.new("RGB", (200, 120), "grey")]
+    monkeypatch.setattr(reader, "_one", lambda page: [("Notes", 95.0, 12, 4, 52, 20)])
+    p.read()
+    p.type("hello")
+    assert w.done == ["hello"]
+
+
+def test_a_failed_first_capture_still_blocks_typing_through_the_pilot():
+    from terp.pilot import Pilot
+    w = Drawn()
+    desk = Desk(front=w)
+    desk.until = lambda f: None
+
+    def unavailable(screen):
+        raise OSError("the screen closed")
+
+    for sight in (lambda screen: None, unavailable):
+        pilot = Pilot(desk, None, lambda: None, lambda web: None, sight=sight)
+        p = pilot._front()
+        p.read()
+        with pytest.raises(Trouble):
+            p.type("not verified")
+    assert not w.done
+    # A desktop intentionally configured without picture support has no failed capture.
+    p = Pilot(desk, None, lambda: None, lambda web: None)._front()
+    p.read()
+    p.type("notes")
+    assert w.done == ["notes"]
+def test_painted_keeps_a_failed_read_until_this_window_is_read(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    w = Drawn()
+    eyes = Eyes(Desk(Image.new("RGB", (200, 120), "white")), lang="eng")
+    reader = eyes.reader
+    monkeypatch.setattr(ocr, "library", lambda: object())
+    monkeypatch.setattr(ocr, "lines_of", lambda gray, *, chinese: [(10, 70, 90, 84)] if gray[0, 0] else [])
+    read = reader.read
+
+    def interrupted(gray):
+        lines = read(gray, seconds=-1)
+        # Another window finished between this read and the caller getting its lines.
+        with ThreadPoolExecutor(1) as pool:
+            assert pool.submit(read, np.zeros_like(gray)).result(timeout=2) == []
+        return lines
+
+    monkeypatch.setattr(reader, "read", interrupted)
+    p = Painted(w, eyes)
+    p.read()
+    assert p.sight.partial
+    read(np.zeros_like(p.sight.gray))
+    assert not reader.partial and p.sight.partial
+    p.hold(True)
+    with pytest.raises(Trouble):
+        p.type("hello")
+    p.hold(False)
+    with monkeypatch.context() as m:
+        m.setattr(eyes, "sight", lambda screen: None)
+        p.read()
+        with pytest.raises(Trouble):
+            p.type("hello")
+    assert not w.done
+    monkeypatch.setattr(reader, "read", read)
+    monkeypatch.setattr(ocr, "lines_of", lambda gray, *, chinese: [])
+    p.read()
+    assert not p.sight.partial and not p.rows
+    p.type("hello")
+    assert w.done == ["hello"]
+
+
+def test_painted_does_not_type_when_the_first_picture_was_refused():
+    w = Drawn([Row(3, "field", "Password", secret=True)])
+    p = Painted(w, Eyes(Desk(Image.new("RGB", (200, 120), "white"))))
+    p.read()
+    assert p.sight is None
+    with pytest.raises(Trouble):
+        p.type("hello")
+    assert not w.done
+
+
+def test_painted_distinguishes_no_reader_from_failed_ocr_and_checks_the_last_prompt():
+    class Prompt:
+        def read(self, gray):
+            return [[ocr.Word("Password", 10, 55, 70, 14)], [ocr.Word("Ready", 10, 85, 50, 14)]]
+
+    class Failed:
+        def read(self, gray):
+            raise ocr.Missing("language data is missing")
+
+    class Looks:
+        def sight(self, screen):
+            return next(shots)
+
+    im = Image.new("RGB", (200, 120), "white")
+    frame = Rect(0, 0, *im.size)
+    shots = iter([None, Sight(im, frame), Sight(im, frame, Failed()), Sight(im, frame, Prompt())])
+    w = Drawn()
+    w.app, w.bundle = "Terminal", "terminal"
+    p = Painted(w, Looks())
+    p.read()
+    p.type("no picture")
+    p.read()
+    p.type("no reader")
+    p.read()
+    assert p.sight.why == "language data is missing"
+    with pytest.raises(Trouble):
+        p.type("unverified")
+    p.read()
+    p.type("ready")
+    assert w.done == ["no picture", "no reader", "ready"]
+
+
+def test_painted_rechecks_the_label_before_pressing_on_identical_pixels(monkeypatch):
+    eyes = Eyes(Desk(Image.new("RGB", (200, 120), "white")))
+    labels = iter(["Open", "Delete"])
+    monkeypatch.setattr(eyes.reader, "read", lambda gray: [[ocr.Word(next(labels), 10, 70, 60, 14)]])
+    w = Drawn()
+    p = Painted(w, eyes)
+    p.read()
+    with pytest.raises(Trouble, match="not there any more"):
+        p.press(p.rows[0])
+    assert not w.done and [r.label for r in p.rows] == ["Delete"]
+
+
 def test_rows_from_picture_preserves_duplicate_and_moved_ids():
     class FakeReader:
         def __init__(self, words):
@@ -387,7 +613,7 @@ def test_rows_from_picture_preserves_duplicate_and_moved_ids():
 def test_reader_read_frame_cache_avoids_rereading(monkeypatch):
     calls = []
     monkeypatch.setattr(ocr, "library", lambda: object())
-    monkeypatch.setattr(ocr, "lines_of", lambda gray, high=46: (calls.append(gray.shape), [(10, 10, 60, 24)])[1])
+    monkeypatch.setattr(ocr, "lines_of", lambda gray, high=46, *, chinese: (calls.append(gray.shape), [(10, 10, 60, 24)])[1])
     monkeypatch.setattr(ocr, "ready", lambda gray, box, tall=32: (np.full((40, 80), 255, np.uint8), 10, 10, 1.0, 1))
     r = ocr.Reader(lang="eng", threads=1)
     monkeypatch.setattr(r, "_one", lambda page, mode=7: [("Hello", 95.0, 12, 4, 52, 20)])

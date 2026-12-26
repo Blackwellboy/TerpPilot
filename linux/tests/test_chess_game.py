@@ -1,0 +1,549 @@
+"""Chess intent and result checks with no planner or desktop."""
+import pytest
+from fake import FakeScreen, row
+
+from terp import chess_game as game
+from terp.core import Rect
+
+
+@pytest.mark.parametrize("instruction", [
+    "Show me the best move, but don’t play it without asking me first.",
+    "Don't play without my permission.",
+    "Ask before each move.",
+    "Ask each turn.",
+    "Ask me each turn.",
+    "Only move when I say so.",
+    "Wait for my approval before playing.",
+    "Make your moves once I confirm.",
+    "Make your moves once I give the go-ahead.",
+    "Wait for me to approve each move.",
+    "Show me your best move and play it every turn, then wait for approval.",
+    "Make your moves once I give you permission.",
+    "On each turn, show me the best move and play it, but ask me first.",
+])
+def test_owner_must_approve_before_play(instruction):
+    goal = "Play a full game of chess. " + instruction
+    assert game.requires_approval(goal)
+    assert not game.requested(goal)
+
+
+def test_implicit_game_needs_board_context_for_approval():
+    goal = "Don't play it without asking me first."
+    assert game.requires_approval(goal, FakeScreen(browser=True, url="https://lichess.org/game"))
+    assert not game.requires_approval(goal, FakeScreen(app="Music"))
+    assert not game.requires_approval("Ask me about chess.")
+    assert not game.requires_approval("Ask me before sending this.", FakeScreen(title="Chess"))
+    assert not game.requires_approval("Ask me before playing a song.", FakeScreen(title="Chess"))
+    assert not game.requires_approval("Ask each turn.", FakeScreen(app="Maps"))
+    assert not game.requires_approval("Only move when I say so.", FakeScreen(app="Slides"))
+    assert not game.requires_approval("Move the window when I say so.", FakeScreen(title="Chess"))
+    assert not game.requires_approval("Ask me before you turn the volume up.", FakeScreen(title="Chess"))
+    assert game.requested("Play chess until I ask you to stop.")
+
+
+def test_without_asking_depends_on_what_the_owner_permitted():
+    goal = "Play a full game of chess without asking me first"
+    assert not game.requires_approval(goal)
+    assert game.requested(goal + ".")
+    assert not game.requested(goal + ", but stop after three moves.")
+    assert game.requires_approval(goal + ", but ask me before moving.")
+    assert game.requires_approval("Play chess. Don't play it without asking.")
+    assert not game.wants_suggestion("Play chess. Don't show me the best move, ask me first.")
+    assert not game.wants_suggestion("Play chess. Show me the best move when I return.")
+
+
+@pytest.mark.parametrize("reply", [
+    'e2e4', '{"do":"answer","say":"e2e4 and d2d4"}', '{"do":"answer","say":"e2e2"}',
+    '{"do":"answer","say":"e2e9"}', '{"do":"answer","say":"e2e4","id":1}',
+    '{"do":"click","do":"answer","say":"e2e4"}', '{"do":"answer","say":"a1b2","say":"e2e4"}',
+    '[{"do":"answer","say":"e2e4"}]', '{"do":"answer","say":"e2e4"} trailing',
+])
+def test_only_one_coordinate_answer(reply):
+    assert not game.proposed_move(reply)
+
+
+@pytest.mark.parametrize("instruction", [
+    "On each turn, show me the best move and play it",
+    "Show me your best move and play it every turn",
+    "Don’t only recommend the best move",
+    "Don't just make moves",
+    "Make your moves once you’ve checked for threats",
+])
+def test_recurring_advice_preserves_objective_and_owner_limits(instruction):
+    goal = "Play chess and win or draw. " + instruction
+    assert game.requested(goal)
+    assert not game.best_move_requested(goal)
+    assert game.win_shown(goal, "stalemate")
+    assert not game.win_shown(goal, "you lost")
+    assert not game.win_shown("Play chess and win. " + instruction, "stalemate")
+    assert not game.requested(goal + ", but stop after three moves.")
+    assert not game.requested(goal + " and pause.")
+    assert not game.requested(goal + ". Then wait.")
+    assert not game.requested(goal + ", but don’t play it.")
+    assert not game.requested(goal + ", but only once.")
+    assert not game.requested(goal + ", but just the first three.")
+
+
+@pytest.mark.parametrize("instruction", [
+    "Show me the best move and play it.",
+    "On the first turn, show me the best move and play it.",
+    "Only recommend the best move.",
+    "Just make one move.",
+    "Make your moves once you’ve checked for threats or until I return.",
+    "Make your moves once you’ve checked for threats when I return.",
+])
+def test_only_complete_independent_hints_can_be_set_aside(instruction):
+    assert not game.requested("Play chess. " + instruction)
+
+
+@pytest.mark.parametrize("goal", [
+    "Play chess and take a turn whenever the opponent moves",
+    "Play chess. Take a turn each time my opponent moves.",
+    "Play chess and make a move whenever it is my turn.",
+    "Play a full game of chess. Whenever the opponent moves, take a turn.",
+    "Keep playing chess, and every time it's your turn, make a move.",
+    "Play chess and take a turn whenever the opponent moves until checkmate.",
+    "Play chess and take a turn whenever the opponent moves until I say stop.",
+])
+def test_a_turn_per_reply_is_not_a_one_turn_limit(goal):
+    assert game.requested(goal)
+
+
+def test_recurring_turn_keeps_the_side_objective_and_report():
+    goal = "Win this chess game as White and take a turn whenever the opponent moves. Tell me who won."
+    assert game.requested(goal) and game.analyze(goal).wants("winner")
+    assert game.win_shown(goal, "white won")
+    assert not game.win_shown(goal, "black won")
+
+
+@pytest.mark.parametrize("goal", [
+    "Play chess and take a turn when the opponent moves.",
+    "Play chess and make a move the next time it is my turn.",
+    "Play chess. When the opponent moves, take a turn.",
+    "Play chess and don't take a turn whenever the opponent moves.",
+    "Play chess. Ask me first. Whenever the opponent moves, take a turn.",
+    "Play chess and take a turn whenever the opponent moves, but ask before playing.",
+    "Play chess and take a turn whenever the opponent moves until I return.",
+    "Play chess and make a move whenever it is my turn, but stop after 3 turns.",
+    "Play chess for two turns. Whenever the opponent moves, take a turn.",
+    "Play chess and take a turn whenever I approve.",
+    "Whenever the opponent moves, take a turn.",
+])
+def test_recurring_turn_does_not_erase_limits_or_grant_permission(goal):
+    assert not game.requested(goal)
+
+
+TWO_PREFERENCES = "Play chess and end with checkmate if possible, otherwise stalemate, if possible"
+THREE_CHOICES = TWO_PREFERENCES + ", otherwise a draw by repetition"
+PREFERRED = "Play chess and preferably end with checkmate"
+FIRST_OF_THREE = "Play chess until checkmate, stalemate, a draw by repetition, whichever comes first"
+
+
+@pytest.mark.parametrize("tail", ["or when I get back", "or after three moves", "but stop after 3 turns",
+                                  "but ask before moving", "or until I tell you to wait"])
+def test_chess_ending_preferences_preserve_limits(tail):
+    assert not game.requested("Play chess until checkmate or stalemate, " + tail)
+    assert not game.requested(THREE_CHOICES + ", " + tail)
+    assert not game.requested(FIRST_OF_THREE + ", " + tail)
+
+
+@pytest.mark.parametrize("goal", ["Play chess until checkmate, stalemate, or after 3 turns, whichever comes first",
+                                  "Play chess until checkmate or stalemate or I get home",
+                                  "Play chess until checkmate or stalemate, or I get home",
+                                  "Play chess until checkmate or stalemate only while I'm away"])
+def test_chess_ending_unknown_alternative_is_a_limit(goal):
+    assert not game.requested(goal)
+
+
+@pytest.mark.parametrize("tail", ["stalemate doesn’t count", "stalemate is not allowed", "stalemate would be a failure"])
+def test_chess_ending_exclusion_is_not_an_alternative(tail):
+    goal = "Play chess and end with checkmate, " + tail
+    assert game.requested(goal)
+    assert game.win_shown(goal, "white won by checkmate")
+    assert not game.win_shown(goal, "draw by stalemate")
+
+
+@pytest.mark.parametrize("tail", ["but no later than sunset", "not past my next call", "by lunchtime",
+                                  "but finish before my meeting", "and wrap up by 5 pm", "within half an hour",
+                                  "at 8:15", "at midnight at the latest", "but earlier if I'm losing",
+                                  "at my next alarm", "but 6:30 is the cutoff", "but only while I'm away"])
+def test_chess_ending_list_does_not_erase_a_deadline(tail):
+    for goal in ("Play chess", "Play chess until checkmate or stalemate",
+                 "Play chess and end in stalemate if possible, otherwise checkmate"):
+        assert not game.requested(goal + ", " + tail)
+
+
+@pytest.mark.parametrize("tail", ["then castle before attacking", "and develop the knight earlier if possible",
+                                  "then report the score when I get back", "then report who won", "then report the score by noon"])
+def test_chess_ending_tactics_and_reports_are_not_deadlines(tail):
+    assert game.requested("Play chess until checkmate or stalemate, " + tail)
+
+
+@pytest.mark.parametrize("goal", ["Play chess within the browser", "Play chess within this tab", "Play chess at my skill level",
+                                  "Play chess, then report the result within half an hour",
+                                  "Play chess, then analyze the position at noon"])
+def test_chess_ending_report_time_and_location_do_not_limit_play(goal):
+    assert game.requested(goal)
+
+
+@pytest.mark.parametrize("speed", ["5+3", "10 | 0", "5+3 time control", "a rapid time control", "a ten-minute time control"])
+def test_new_game_clock_keeps_the_request_and_its_limits(speed):
+    goal = "Play a new game of chess at " + speed
+    assert game.requested(goal)
+    assert game.Match(goal).launch(FakeScreen(browser=True), row(1, "button", "New game"))
+    for tail in ("but finish at closing time", "but stop by noon", "but ask before moving",
+                 "then play a rematch", "but only for three moves"):
+        assert not game.requested(goal + ", " + tail)
+
+
+@pytest.mark.parametrize("tail", [
+    "at 5", "at 5:03", "at 5+", "at 5+3 or the bell rings", "and finish at 5+3",
+    "until checkmate or stalemate, but finish at closing time",
+    "then report the result at noon within an hour", "then analyze the board at noon by sunset",
+    "then report the score at noon not later than sunset", "then review the game at noon till my next meeting",
+    "and finish at bedtime", "then finish at my usual cutoff", "then finish at quitting time",
+    "then report the result at noon, but finish at closing time",
+    "but don't analyze the position at noon, and finish at 5",
+])
+def test_game_clock_and_followups_never_swallow_a_deadline(tail):
+    assert not game.requested("Play a new game of chess " + tail)
+
+
+@pytest.mark.parametrize("negative", [
+    "Do not report the result at noon", "Please don't review the board at closing time",
+    "Never tell me whether we won by checkmate or on time at noon", "Don’t analyze the position at noon",
+    "Do not report who won when I get back",
+])
+def test_declined_followup_does_not_leave_an_outstanding_task(negative):
+    goal = "Play chess. " + negative
+    assert game.requested(goal)
+    match = game.Match(goal)
+    assert not (match.request.now or match.request.later or match.request.unscheduled)
+    s = FakeScreen([row(1, "text", "Your turn")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="White won")
+    assert match.read(game.Board(s, None))[0] == "wait"
+    status, report = match.read(game.Board(s, None))
+    assert status == "done" and "schedule" not in report and not match.on_return
+
+
+def test_negation_applies_only_to_its_own_followup():
+    goal = ("Play a new game of chess at 5+3. Don't analyze the game at noon. "
+            "Report the score at closing time. Tell me who won when I get back.")
+    assert game.requested(goal)
+    request = game.analyze(goal)
+    assert request.unscheduled == {"report"} and request.now == {"score"} and request.later == {"winner"}
+    request = game.analyze("Play chess, then review the game at noon but don't report the score at noon.")
+    assert request.unscheduled == {"analysis"} and not request.wants("score")
+
+
+def test_chess_ending_report_time_keeps_the_score_and_game_objective():
+    goal = "Play chess until checkmate or stalemate, then report the score at my next break"
+    assert game.requested(goal)
+    assert game.analyze(goal).wants("score")
+    assert not game.win_shown(goal, "white won by checkmate")
+    assert not game.win_shown(goal, "1-0")
+
+
+@pytest.mark.parametrize("question", ["report whether you win by checkmate or on time",
+                                      "report whether you win by checkmate or on time at my next break",
+                                      "tell me if we win by checkmate or by resignation"])
+def test_chess_ending_question_is_not_a_goal(question):
+    goal = "Play chess, then " + question
+    assert game.requested(goal)
+    assert not game.analyze(goal).required_end()
+    assert game.win_shown(goal, "you lost by checkmate")
+    assert not game.win_shown("Win this chess game, then " + question, "you lost by checkmate")
+
+
+@pytest.mark.parametrize("tail", ["within the next two days", "within my lunch break", "at my next break",
+                                  "within the time limit", "within the allotted time",
+                                  "at a rapid time control but stop at noon",
+                                  "at a blitz time control, but no later than sunset",
+                                  "and end with checkmate if possible or the bell rings",
+                                  "until checkmate or stalemate if possible, or I get home",
+                                  "then report the result but stop at noon",
+                                  "then report the score at my next break, but stop before lunch",
+                                  "then report whether you win by checkmate or on time and stop after 3 turns"])
+def test_chess_ending_reports_never_relax_a_separate_limit(tail):
+    assert not game.requested("Play chess, " + tail)
+
+
+@pytest.mark.parametrize("marker", ["will do", "only"])
+def test_chess_ending_marker_does_not_truncate_alternatives(marker):
+    base = "Play chess and end with checkmate if possible, otherwise stalemate " + marker
+    for join in (" or ", ", or "):
+        goal = base + join + "a draw by repetition"
+        assert game.requested(goal)
+        for result in ("draw by repetition", "draw by stalemate", "white won by checkmate"):
+            assert game.win_shown(goal, result)
+        assert not game.win_shown(goal, "white won on time")
+        assert not game.requested(base + join + "my next meeting begins")
+        assert not game.requested("Play chess until checkmate, otherwise stalemate " + marker +
+                                  join + "my next meeting begins")
+    assert not game.win_shown(base + ", repetition is not allowed", "draw by repetition")
+
+
+@pytest.mark.parametrize("alternatives", ["stalemate or end in a draw by repetition",
+                                         "end in stalemate, repetition, or end in a draw by agreement"])
+def test_chess_ending_options_qualify_the_whole_list(alternatives):
+    goal = "Play chess and end with checkmate if possible, otherwise " + alternatives
+    assert game.requested(goal)
+    assert game.win_shown(goal, "draw by repetition")
+    assert not game.win_shown(goal, "white won on time")
+    assert game.requested(goal + ", if possible.")
+    assert game.win_shown(goal + ", if possible.", "white won on time")
+
+
+@pytest.mark.parametrize("goal, result, ok", [
+    ("Play chess by controlling the center", "white won on time", True),
+    (PREFERRED + ", or end in stalemate", "white won on time", False),
+    (PREFERRED + ", or end in stalemate", "draw by stalemate", True),
+    (PREFERRED + " or end in stalemate", "white won by checkmate", True),
+    (PREFERRED + ", or end in stalemate, or end in a draw by repetition", "draw by repetition", True),
+    (PREFERRED + " or stalemate", "white won on time", True),
+    (PREFERRED + ", or preferably end in stalemate", "white won on time", True),
+    (PREFERRED + ", or end in stalemate if possible", "white won on time", True),
+    ("Play chess and end with checkmate or stalemate only", "draw by stalemate", True),
+    ("Play chess until checkmate or stalemate only", "white won on time", False),
+    (FIRST_OF_THREE, "draw by repetition", True),
+    (FIRST_OF_THREE, "white won on time", False),
+    ("Play chess until checkmate if possible", "white won on time", True),
+    ("Play chess until checkmate, if possible", "white won on time", True),
+    ("Play chess and end with checkmate", "white won on time", False),
+    ("Play chess, if possible, end with checkmate", "white won on time", True),
+    ("Play chess and try to checkmate", "white won on time", True),
+    ("Play chess until checkmate, then recap if possible", "white won on time", False),
+    ("Play chess and end with checkmate if possible, otherwise stalemate", "white won on time", False),
+    ("Play chess and end with checkmate if you can, otherwise end with stalemate", "draw by stalemate", True),
+    (TWO_PREFERENCES, "white won on time", True),
+    (THREE_CHOICES, "white won on time", False),
+    (THREE_CHOICES, "white won", False),
+    (THREE_CHOICES, "white won by checkmate", True),
+    (THREE_CHOICES, "draw by stalemate", True),
+    (THREE_CHOICES, "draw by repetition", True),
+    (THREE_CHOICES + ", if possible", "white won on time", True),
+    (THREE_CHOICES + " if you can, please.", "white won on time", True),
+    (THREE_CHOICES + ". Also end with stalemate.", "draw by repetition", False),
+    (THREE_CHOICES + ". Also end with stalemate.", "stalemate", True),
+    (TWO_PREFERENCES + " please, otherwise end in a draw by repetition", "white won on time", False),
+    ("Play chess and end with checkmate if possible, otherwise if possible, end with stalemate, "
+     "otherwise a draw by repetition", "white won by checkmate", True),
+    ("Play chess and end with checkmate if possible, but end with stalemate", "white won by checkmate", False),
+    ("Play chess and end with checkmate if possible, otherwise stalemate, repetition, or a draw by agreement will do",
+     "draw by repetition", True),
+    ("Play chess until checkmate or stalemate", "you lost by checkmate", True),
+    ("Play chess until checkmate or stalemate", "stalemate", True),
+    ("Play chess until checkmate or stalemate. If you end with checkmate, tell me how you did it.", "stalemate", True),
+    ("Play chess until checkmate or stalemate. Tell me whether you end with checkmate.", "stalemate", True),
+    ("Play chess until checkmate or stalemate. When you win by checkmate, report it.", "stalemate", True),
+    ("Play chess until checkmate or stalemate. Also end with checkmate.", "stalemate", False),
+    ("Play chess until checkmate or stalemate if possible", "white won on time", True),
+    ("Play chess and stop at checkmate or stalemate", "draw by agreement", False),
+    ("Play chess and win by checkmate", "you won by timeout", False),
+    ("Play chess and win by checkmate", "you lost by checkmate", False),
+    ("Play chess and win by checkmate", "you won by checkmate", True),
+    ("Play chess against a bot trained to win by checkmate", "white won on time", True),
+    ("Play chess and tell me if it was checkmate", "white won on time", True),
+    ("Play chess until checkmate", "white won by timeout", False),
+    ("Play chess until checkmate", "checkmate", True),
+    ("Play chess till checkmate", "you lost by checkmate", True),
+    ("Play chess and stop after checkmate", "you won", False),
+    ("Win this chess game as White until checkmate", "1-0", False),
+    ("Win this chess game as White until checkmate", "black won by checkmate", False),
+    ("Win this chess game as White until checkmate", "white won by checkmate", True),
+    ("Play chess until stalemate", "draw by agreement", False),
+    ("Play chess until stalemate", "½-½", False),
+    ("Play chess until stalemate", "you won by checkmate", False),
+    ("Play chess until stalemate", "draw by stalemate", True),
+    ("Play chess and pass control to me after stalemate", "stalemate", True),
+    ("Play chess and win or draw by stalemate", "you won by timeout", True),
+])
+def test_requested_ending_requires_its_own_proof(goal, result, ok):
+    assert game.requested(goal)
+    assert game.win_shown(goal, result) == ok
+    match = game.Match(goal)
+    s = FakeScreen([row(1, "text", "Your turn")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label=result)
+    assert match.read(game.Board(s, None))[0] == "wait"
+    status, report = match.read(game.Board(s, None))
+    assert status == ("done" if ok else "unproven")
+    assert result in report.casefold()
+    if not ok and "win" not in goal.casefold():
+        assert ("stalemate" if "stalemate" in goal else "checkmate") in report.casefold()
+        assert "verify a win" not in report
+
+
+@pytest.mark.parametrize("reason, score, first, second, ok", [
+    ("checkmate", "0-1", "Checkmate", "Checkmate", True),
+    ("checkmate", "0-1", "Black won by checkmate", "Black won by checkmate", True),
+    ("stalemate", "½-½", "Stalemate", "Stalemate", True),
+    ("stalemate", "½-½", "Draw by agreement", "Draw by agreement", False),
+    ("checkmate", "0-1", "Checkmate", "", False),
+    ("checkmate", "0-1", "", "Checkmate", False),
+    ("checkmate", "0-1", "2. g4 Qh4#", "2. g4 Qh4#", True),
+    ("checkmate", "1-0", "2. g4 Qh4#", "2. g4 Qh4#", False),
+])
+def test_requested_ending_must_survive_both_score_reads(reason, score, first, second, ok):
+    match = game.Match(f"Play chess until {reason}. Tell me the final score.")
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", "2. g4")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label=score)
+    s.swap(2, label=first)
+    assert match.read(game.Board(s, None))[0] == "wait"
+    s.swap(2, label=second)
+    status, report = match.read(game.Board(s, None))
+    assert status == ("done" if ok else "unproven")
+    assert score in report
+
+
+@pytest.mark.parametrize("goal, caption, score, immediate, deferred", [
+    ("Play chess and tell me who won", "White won by checkmate", "1-0", "White won by checkmate", ""),
+    ("Play chess", "Black won", "0-1", "Black won", ""),
+    ("Play chess until stalemate", "Stalemate", "½-½", "Stalemate", ""),
+    ("Play chess until checkmate. Tell me who won when I return.", "White won by checkmate", "1-0", "", "White won by checkmate"),
+    ("Play chess. Tell me who won. Report the score when I return.", "White won by checkmate", "1-0", "White won", "1-0"),
+    ("Play chess. Report the score. Tell me who won when I return.", "Black won", "0-1", "0-1", "Black won"),
+])
+def test_matching_score_corroborates_the_caption_even_without_a_score_request(goal, caption, score, immediate, deferred):
+    match = game.Match(goal)
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", "Move 3")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label=caption)
+    s.swap(2, label=score)
+    assert match.read(game.Board(s, None)) == ("wait", "")
+    assert not match.result_verified and not match.on_return
+    s.swap(1, label=score)
+    s.swap(2, label=caption)
+    status, now = match.read(game.Board(s, None))
+    assert status == "done" and match.result_verified
+    assert match.aloud == bool(immediate) and bool(match.on_return) == bool(deferred)
+    for expected, report in ((immediate, now), (deferred, match.on_return)):
+        assert expected in report
+        assert (score in report) == (expected == score)
+        if not expected or expected == score:
+            assert "won" not in report
+
+
+@pytest.mark.parametrize("bad", ["old caption", "old score", "opposite", "draw", "changed", "personal"])
+def test_unrequested_score_cannot_hide_stale_or_conflicting_evidence(bad):
+    match = game.Match("Play chess and tell me who won")
+    caption, score = "White won by checkmate", "1-0"
+    old = {"old caption": caption, "old score": score}.get(bad, "Move 3")
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", old)], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="You lost" if bad == "personal" else caption)
+    s.swap(2, label={"opposite": "0-1", "draw": "½-½"}.get(bad, score))
+    if bad == "changed":
+        assert match.read(game.Board(s, None)) == ("wait", "")
+        s.swap(2, label="0-1")
+    status, report = match.read(game.Board(s, None))
+    assert status == "unproven" and "won" not in report
+    assert not match.result_verified and not match.on_return
+
+
+@pytest.mark.parametrize("mode", ["old", "sidebar", "conflict", "partial"])
+def test_requested_ending_cannot_borrow_a_mate(mode):
+    match = game.Match("Play chess until checkmate. Tell me the final score.")
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", "Checkmate" if mode == "old" else "2. g4")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="0-1")
+    s.swap(2, label="Checkmate")
+    if mode == "sidebar":
+        s.swap(2, frame=Rect(980, 60, 220, 20))
+    elif mode == "conflict":
+        s.swap(2, label="2. g4 Qh4#")
+        s.rows.append(row(3, "text", "Black won by timeout"))
+    elif mode == "partial":
+        s.partial = True
+    assert match.read(game.Board(s, None))[0] == "wait"
+    assert match.read(game.Board(s, None))[0] == "unproven"
+
+
+def two_games(turn, moves, old_result=""):
+    labels = [(190, 100, turn), (190, 130, moves), (1020, 70, "Previous game"),
+              (1020, 100, "23. Rxd8+ Kxd8"), (1020, 130, old_result)]
+    rows = [row(i, "text", text, frame=Rect(x, y, 160, 20))
+            for i, (x, y, text) in enumerate(labels, 1) if text]
+    return game.Board(FakeScreen(rows, app="Chess", frame=Rect(0, 0, 1350, 720)), None)
+
+
+@pytest.mark.parametrize("ours,theirs,old,new", [
+    ("White to move", "Black to move", "", "1-0"),
+    ("White to move", "Black to move", "1-0", "White won"),
+    ("Your turn", "Opponent's turn", "", "1-0"),
+])
+def test_chess_result_belongs_to_live_panel(ours, theirs, old, new):
+    match = game.Match("Play chess as White")
+    assert match.read(two_games(ours, "2. Nf3 Nc6", old))[0] == "play"
+    match.moved = match.pending = True
+    assert [match.read(two_games(theirs, "3. Bb5", new))[0] for _ in range(2)] == ["wait", "wait"]
+    assert match.read(two_games(ours, "3. Bb5 a6", new))[0] == "play"
+    assert [match.read(two_games("Black resigned", "3. Bb5 a6", new))[0] for _ in range(2)] == ["wait", "done"]
+
+
+def test_chess_previous_game_does_not_freeze_live_ply_between_polls():
+    match = game.Match("Play chess as White")
+    assert match.read(two_games("White to move", "2. Nf3 Nc6"))[0] == "play"
+    match.moved = match.pending = True
+    match.tries = 1
+    # A fast opponent replied before the next reading.
+    assert match.read(two_games("White to move", "3. Bb5 a6"))[0] == "play"
+    assert (match.ply, match.tries, match.pending) == (6, 0, False)
+
+
+def test_grouped_history_progress_and_advice_stay_on_the_live_board():
+    live = "1. e4 e5 2. Nf3 Nc6"
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", live),
+                    row(3, "text", "22. Be4 Qd8 23. Rxd8+ Kxd8", frame=Rect(990, 60, 220, 20)),
+                    row(4, "text", "1. d4 d5 2. c4", secret=True)], app="Chess")
+    assert game.position(s) == "Your turn. " + live
+    match = game.Match("Play chess")
+    assert match.read(game.Board(s, None))[0] == "play" and match.ply == 4
+    match.pending = match.moved = True
+    match.tries = 1
+    s.swap(3, label="23. Rxd8+ Kxd8 24. Be4")
+    assert match.read(game.Board(s, None))[0] == "play"
+    assert (match.ply, match.tries, match.pending) == (4, 1, True)
+    s.swap(2, label=live + " 3.Bb5 a6")
+    assert match.read(game.Board(s, None))[0] == "play"
+    assert (match.ply, match.tries, match.pending) == (6, 0, False)
+
+
+@pytest.mark.parametrize("mode", ["live", "different opening", "sidebar"])
+def test_grouped_mate_requires_two_matching_local_readings(mode):
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", "1. f3 e5 2. g4")], app="Chess")
+    match = game.Match("Play chess. Explain your best move.")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(2, label="1. f3 e5 2. g4 Qh4#")
+    if mode == "sidebar":
+        s.swap(2, frame=Rect(980, 60, 220, 20))
+    else:
+        assert "1. f3 e5 2. g4 Qh4#" in game.position(s)
+    s.swap(1, label="Black won by checkmate")
+    assert match.read(game.Board(s, None))[0] == "wait"
+    if mode == "different opening":
+        s.swap(2, label="1. f4 e5 2. g4 Qh4#")
+    status, report = match.read(game.Board(s, None))
+    assert status == "done"
+    assert ("2...Qh4#" in report) == (mode == "live")
+
+
+@pytest.mark.parametrize("text", [
+    "1. f3 e5 3. g4 Qh4#", "1. f3 2. g4 Qh4#", "1. f3 e5 2... Qh4#",
+    "1. f3 e5 1. g4 Qh4#", "1... f3 e5 2. g4 Qh4#", "1. f3# e5 2. g4",
+    "1. f3 e5 2. g4 Qh4#…", "1. f3 e5 2.", "1. f3 e5 2. g4 Qh4# private message",
+    "1. e4 e5 2. e2e4", "analysis 1. e4 e5 2. Nf3", "1. e4 e5 2. Nf3\nprivate",
+])
+def test_grouped_history_never_uses_a_partial_or_untrusted_line(text):
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", text)], app="Chess")
+    board = game.Board(s, None)
+    assert not board.history and not board.mates and not game.position(s)

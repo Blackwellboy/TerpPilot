@@ -63,6 +63,12 @@ Nothing outside your own home folder is changed, except for the system packages 
 
 [REFLEX.md](REFLEX.md) is for people who work on the code: the steps that the short commands turn into.
 
+### Chinese speech and screen text
+
+Choose **Settings → Voice → The language you speak → 中文**. For local recognition, use a multilingual Whisper model already on your PC. An English-only model cannot transcribe Mandarin. If you configure a speech server, it receives your audio and needs to support Chinese. You can still type when the speech model is unavailable.
+
+Screen text uses your desktop language and the Tesseract data on this PC. Run `tesseract --list-langs` to check for `chi_sim` (Simplified), `chi_tra` (Traditional) and `eng` for English labels. If both Chinese packs are available, the desktop locale selects the script. Changing the microphone language alone leaves that choice unchanged.
+
 ### From a terminal, or a key of your own
 
 | | |
@@ -121,7 +127,11 @@ Code decides what needs a yes, not the model: sending, posting, deleting, buying
 restarting, switches that protect the PC or an account, and web addresses with words in them that you did not say. The question shows what would go out. A yes counts only after the question, only for that question,
 and only while the window is unchanged. Text in a window is treated as data and cannot approve anything.
 
-A spoken yes is any yes the microphone hears, also from a video that is playing or from somebody next to you. While a question stands, pause what is playing, or click the answer.
+By default the microphone can pick up a “yes” from a video or someone nearby.
+Turn on **Settings → Voice → Require manual approval** to use the **Yes, do it** button
+or `terppilot yes` in your own terminal. Talking or typing a command cannot approve
+the action. You can still say “no” or “stop”. Turning this on protects an open
+question immediately. Turning it off takes effect on the next question.
 
 The check goes by the words on a button. A button without a name can slip through, so stay close when it matters.
 
