@@ -1645,6 +1645,9 @@ public final class Pilot: @unchecked Sendable {
             changed = false
             if chess {
                 if let held = pending {
+                    if held.first.confirmAtAnchor && (s.partial || !board.confirmAtAnchor && board.recordedPly == 0) {
+                        return finish(.unproven, "I couldn't confirm the result on the chessboard.")
+                    }
                     guard let shared = board.sharedResult(held.line, ending: s.partial ? .unknown : held.ending,
                                                          replacing: lastStatus, pending: held.first, middle: held.middle) else {
                         return finish(.unproven, "I couldn't confirm the result on the chessboard.")
@@ -1663,12 +1666,13 @@ public final class Pilot: @unchecked Sendable {
                     }
                     pending = (shared.line, held.first, board, shared.ending, mate, score)
                 } else if let result, moves > 0 {
+                    if board.confirmAtAnchor && s.partial { return finish(.unproven, "I couldn't read the whole result.") }
                     let ending: ChessMatch.Ending = s.partial ? .unknown : board.candidateEnding(result, replacing: lastStatus)
                     let mate = recap && !s.partial && ChessMatch.winShown(goal, result, side: side, ending: ending) ? board.matingMove(result, replacing: lastStatus, after: earlierPly) : nil
                     let score: String? = wantsScore && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
                         earlierScores?.contains($0) == false ? $0 : nil
                     } : nil
-                    if mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
+                    if !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
                         return reportMatch(result, ending: ending, mate: nil, score: nil)
                     }
                     // Allow two fresh readings to clear a stale turn label. Also

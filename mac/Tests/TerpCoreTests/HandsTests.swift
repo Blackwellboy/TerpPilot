@@ -1343,6 +1343,12 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(scoreOnly.localScores(replacing: next).isEmpty)
         let shifted = ChessMatch.Board(see([("Your turn", 120, 100), ("23... Kxd8", 120, 220),
                                             ("White won", 120, 110), ("1-0", 120, 130)]), [], tracking: next)
+        let exact = ChessMatch.Board(see([("Black resigned", 193, 102)]), [], tracking: next)
+        #expect(exact.confirmAtAnchor && exact.localResults(replacing: next) == ["Black resigned"])
+        let early = ChessMatch.Board(see([("Black resigned", 190, 100)]), [], tracking: first)
+        #expect(early.lostTurn && early.localResults(replacing: first).isEmpty)
+        let moved = ChessMatch.Board(see([("Black resigned", 120, 100)]), [], tracking: next)
+        #expect(moved.lostTurn && moved.localResults(replacing: next).isEmpty)
         #expect(shifted.lostTurn && !shifted.advanced(from: next) && !shifted.follows(next))
         #expect(shifted.recordedPly == 0 && shifted.localScores(replacing: next).isEmpty)
         #expect(shifted.localResults(replacing: next).isEmpty && !shifted.canSuggest)
@@ -1454,6 +1460,22 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         }
         let result = await p.run("Play a game of chess as White")
         #expect(result?.status == .done && result?.say.contains("Black resigned") == true)
+        #expect(reads >= 3)
+        #expect(s.touched.count == 1 && brain.asked.count == 2)
+    }
+
+    @Test func anAnchoredResignationMustSurviveTheConfirmation() async {
+        let s = blank(), key = #"{"do":"key","keys":"left"}"#
+        let (p, brain) = pilot(Desk(s), [go, key + "\n" + key])
+        var reads = 0
+        p.sight = { _ in
+            if s.touched.isEmpty { return see([("White to move", 190, 100), ("2. Nf3 Nc6", 180, 220), ("23. Rxd8+ Kxd8", 920, 240)]) }
+            reads += 1
+            if reads == 1 { return see([("Black to move", 190, 100), ("3. Bb5", 180, 220)]) }
+            return see([("Black resigned", reads == 2 ? 190 : 120, 100)])
+        }
+        let result = await p.run("Play a game of chess as White")
+        #expect(result?.status == .unproven && result?.say.contains("Black resigned") == false)
         #expect(s.touched.count == 1 && brain.asked.count == 2)
     }
 

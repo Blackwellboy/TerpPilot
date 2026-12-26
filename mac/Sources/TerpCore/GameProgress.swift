@@ -437,6 +437,14 @@ enum ChessMatch {
                 guard (row == nil) != (b.row == nil), let x, let y, let bx = b.x, let by = b.y else { return false }
                 return abs(x - bx) <= 8 && abs(y - by) <= 6
             }
+            // A result with no move list needs a closer match than a line
+            // somewhere in the status area.
+            func replaces(_ b: Slot) -> Bool {
+                if let x, let y, let bx = b.x, let by = b.y {
+                    return abs(x - bx) <= 8 && abs(y - by) <= 6
+                }
+                return row != nil && row == b.row
+            }
             func sameColumn(_ b: Slot) -> Bool {
                 if let x, let other = b.x { return abs(x - other) <= 145 }
                 return near(b)
@@ -464,6 +472,8 @@ enum ChessMatch {
         }
         private var liveMove: LastMove?, otherMove: LastMove?
         private var previousHeadings: [Slot] = []
+        private var advancedAlone = false
+        private(set) var confirmAtAnchor = false
         private var needsHistory = false
         var hasBoundHistory: Bool { liveMove != nil }
 
@@ -475,6 +485,7 @@ enum ChessMatch {
             if historyColumn == nil { historyColumn = observed.historyColumn }
             liveMove = observed.liveMove
             otherMove = observed.otherMove
+            advancedAlone = observed.advancedAlone
         }
 
         // Discard the entire reading, including any apparent winner. An
@@ -708,16 +719,22 @@ enum ChessMatch {
                     // A new board can have a turn but no moves. After a
                     // displacement, even a bare winner needs the history back.
                     let missing = prior.hasBoundHistory && hasTurn && results.isEmpty
-                    // If both panels vanish, a bare result where they used
-                    // to be cannot tell us which game ended.
+                    // With both move lists gone a result could be from either
+                    // panel. Accept a label directly replacing the turn only if
+                    // the live game advanced after the distant list disappeared.
+                    // It must still be there on the next independent reading.
                     let detached = prior.otherMove != nil && distant == nil && !results.isEmpty
-                    if previous || (prior.needsHistory || missing || detached) && current == nil {
+                    confirmAtAnchor = detached && current == nil && !prior.needsHistory && prior.advancedAlone &&
+                        !hasTurn && scores.isEmpty && endings.count == 1 &&
+                        endings.values.joined().allSatisfy { $0.replaces(historyColumn) }
+                    if previous || (prior.needsHistory || missing || (detached && !confirmAtAnchor)) && current == nil {
                         self = Board(displacedFrom: prior)
                         return
                     }
                     if let old = prior.liveMove, let current {
                         let reset = current.ply < old.ply || current.ply == old.ply && current != old
                         let jump = current.ply > old.ply + 2
+                        advancedAlone = distant == nil && hasTurn && !jump && (current.ply > old.ply || prior.advancedAlone)
                         let reflow = current == prior.otherMove && current != distant && current != old &&
                             (jump || !records.contains { LastMove($0) == old })
                         if reset || reflow || prior.needsHistory && jump {
