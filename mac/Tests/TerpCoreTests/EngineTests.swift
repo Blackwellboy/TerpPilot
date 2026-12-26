@@ -127,6 +127,51 @@ func calm() async {
 func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory.appendingPathComponent("terp-test-\(UUID().uuidString)")) }
 
 @Suite struct PausesAndFollowUps {
+    private final class Requests: Services {
+        var steps: [Step] = []
+        func serve(_ step: Step, _ screen: Screen?) throws -> String { steps.append(step); return "" }
+        func facts() -> String { "" }
+    }
+
+    @Test func twoPausesBeforeASongOrADuration() async throws {
+        let at = Date()
+        for (lead, middle, tail, whole, action, key, value) in [
+            ("Can you?", "play me", "a song", "Can you play me a song", "pc", "act", "play song"),
+            ("How about", "a timer for", "ten minutes", "How about a timer for ten minutes", "timer", "seconds", "600"),
+            ("I want you", "to set a timer for", "half an hour", "I want you to set a timer for half an hour", "timer", "seconds", "1800")
+        ] {
+            var pending = Words.Beginning()
+            let start = pending.take(lead, listening: true, at: at)
+            let next = pending.take(middle, listening: true, at: at.addingTimeInterval(3))
+            #expect(start == nil && next == nil && pending.waiting(at: at.addingTimeInterval(6)))
+            let result = pending.take(tail, listening: true, at: at.addingTimeInterval(6))
+            let command = try #require(result)
+            #expect(command == whole && !pending.waiting(at: at.addingTimeInterval(6)))
+            let services = Requests(), (p, brain) = pilot(Desk(Fake([])), [], services)
+            let outcome = await p.run(command)
+            #expect(outcome?.status == .done && brain.asked.isEmpty)
+            #expect(services.steps.count == 1 && services.steps.first?.act == action && services.steps.first?.string(key) == value)
+        }
+    }
+
+    @Test func aMissingObjectCannotTakeOverANewIntent() {
+        for head in ["Can you play me", "How about a timer for"] {
+            for next in ["Stop", "Cancel", "Open Notes", "Play a song", "Set a timer for two minutes", "Type ten minutes"] {
+                var pending = Words.Beginning()
+                let held = pending.take(head, listening: true)
+                let result = pending.take(next, listening: true)
+                #expect(held == nil && result == next && !pending.waiting(), "\(head) / \(next)")
+            }
+        }
+        for text in ["Play", "Click Play", "Type play me", "Write set a timer for", "What is the timer for?"] {
+            #expect(Words.stump(text) == nil, "\(text)")
+        }
+        let song = Words.whole("Can you play me", "a song by Alice")
+        #expect(song == "Can you play me a song by Alice" && !Reflexes.wantsSong(song))
+        let later = Words.whole("How about a timer for", "ten minutes when I get back")
+        #expect(later == "How about a timer for ten minutes when I get back" && Reflexes.clock(Reflexes.plain(later)) == nil)
+    }
+
     @Test func multiplePausesStillUseTheLocalCommands() async throws {
         var pending = Words.Beginning()
         let lead = pending.take("I want you", listening: true)
