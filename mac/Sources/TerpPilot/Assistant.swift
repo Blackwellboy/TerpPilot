@@ -296,6 +296,15 @@ import TerpCore
 
     // MARK: the call
 
+    // A failed or declined start has no call to hang up. Its eventual
+    // release must never finish a later call made from Home.
+    private func discardTalkPress() {
+        answerPress = nil
+        talkKey.discard()
+        pushing = false
+        if pendingRetry, !locked { retryShortcut() }
+    }
+
     private func keyDown(at time: Double) {
         guard talkKey.press(at: time) else { return }
         pushing = !open && !opening
@@ -372,7 +381,7 @@ import TerpCore
 
     func call() {
         guard !locked, !open, !opening else { return }
-        guard prefs.ready else { return show("home") }          // first choose what Terp may do, and who thinks
+        guard prefs.ready else { discardTalkPress(); return show("home") }
         opening = true; endAfter = false; woken = false; settling = false; failed = false; typing = false
         round += 1
         let mine = round, start = ears.open(after: waker.close())
@@ -389,6 +398,7 @@ import TerpCore
                 NSSound(named: "Tink")?.play()
                 names(); if !pen { Task { await brains.warm().value; if mine == round { readAhead() } } }
             } catch {
+                discardTalkPress()
                 pen = false; penDone = false; marked = nil; endAfter = false; settling = false
                 if phase == .opening { phase = .asleep }
                 tell((error as? Down)?.description ?? "The microphone could not be opened.", bad: true)
@@ -417,10 +427,7 @@ import TerpCore
         pilot.forgetOpenedApp(keepPlan: keep)
         if open || opening { waker.before = ears.close() }
         if !keep, job != nil { sheet += 1 }                 // what should be written after this job is not any more: nobody knows where the cursor is then
-        answerPress = nil
-        talkKey.discard()
-        pushing = false
-        if pendingRetry, !locked { retryShortcut() }
+        discardTalkPress()
         round += 1; pen = false; penDone = false; marked = nil; open = false; opening = false; dictating = false; muted = false; ears.muted = false; endAfter = false; settling = false; heard = ""; aiming = nil
         if phase == .holding { sub = answerHint }
         if !busy { phase = .asleep; put("") }
@@ -1153,6 +1160,9 @@ import TerpCore
     /// Listens without a microphone: `demoHear` brings the words instead. From there on everything is real.
     func demo() { prefs.ready = true; prefs.speaks = false; open = true; phase = .listening; ticker = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } } }
     func demoHear(_ t: String) { ears.levels.pretend(); hear(t) }
+    func demoTalkDown(at time: Double) { keyDown(at: time) }
+    func demoTalkUp(at time: Double) { keyUp(at: time) }
+    var hasTalkPressForTest: Bool { isDown || pushing || settling || endAfter }
     func agePromptForTest() { askedAt = askedAt.advanced(by: .seconds(-181)) }
     func pretendAsk(_ q: String, caption: String? = nil) async -> Bool { await ask(q, caption: caption) }
     func pretend(_ p: Phase, open o: Bool = true, _ l: String, sub s: String = "", yours y: Bool = false, took t: String = "", question q: String = "", history h: [Record]? = nil, routines r: [Routine]? = nil, notes n: [String]? = nil, privates v: [Shut]? = nil, alarms a: [Alarm]? = nil, undo: Bool = false, watches w: [Watch] = [], plans p2: [Planned]? = nil) {

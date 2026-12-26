@@ -133,7 +133,15 @@ import TerpCore
             await wait(0.3); t.said("a timer for 7 minutes"); await wait(8) { t.alarms.count == 4 && !t.busy }; check("and the rest of it: \(t.alarms.count) timers, “\(t.history.first?.goal ?? "")”", t.alarms.count == 4)
             // Feed two recognition results through the assistant without opening a microphone.
             // The first pause is longer than the old cutoff. No half request goes to the model.
+            // A press declined before setup has the same cleanup as a
+            // failed microphone start. Its release belongs to neither Home nor a new call.
+            t.prefs.ready = false
+            t.demoTalkDown(at: 1)
+            check("declining Talk leaves no held key", !t.hasTalkPressForTest && !t.open)
+            t.prefs.ready = true
             t.pretend(.listening, open: true, "")
+            t.demoTalkUp(at: 2)
+            check("an old release leaves the next call open", t.open && !t.hasTalkPressForTest)
             for (start, rest, whole) in [
                 ("I want you", "set a timer for 8 minutes", "I want you to set a timer for 8 minutes"),
                 ("Can you?", "set a timer for 9 minutes", "Can you set a timer for 9 minutes"),
