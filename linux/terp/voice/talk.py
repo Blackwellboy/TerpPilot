@@ -163,7 +163,7 @@ class Talk:
         self.tell = dict(heard=heard, level=level, state=state, note=note, cut=cut, half=half)
         self.lock, self.turns = threading.RLock(), threading.Lock()
         self.live = self.muted = self.held = self.paused = self.cold_hold = False
-        self._capture_done = False
+        self.capture_done = False        # this call can finish its work but cannot hear a reply
         self._release: threading.Timer | None = None
         self.trouble, self.shown, self.doing, self.levelled = "", "off", "", 0.0
         self.echo, self.cancel, self.before = Echo(), Cancel(), collections.deque(maxlen=20)
@@ -270,7 +270,7 @@ class Talk:
     def start(self) -> None:
         if self.live or self.closed:
             return
-        self._capture_done = False
+        self.capture_done = False
         self.live, self.muted, self.trouble, self.doing = True, False, "", ""
         self.warm()
         self._show()
@@ -280,7 +280,7 @@ class Talk:
         with self.lock:
             self._release = None
             self.live = self.held = self.cold_hold = False
-            self._capture_done = False
+            self.capture_done = False
             self.answers = 0
         self.trouble = self.doing = ""
         self.tongue.hush()
@@ -348,7 +348,7 @@ class Talk:
                     if pushed and self.cold_hold:
                         # Stop just this capture. _shut_mic would also discard
                         # the held audio still waiting for its first read.
-                        self._capture_done = True
+                        self.capture_done = True
                         stream = self.mic
                         self.before.clear()
                     self.ears.hold(False)
@@ -385,7 +385,7 @@ class Talk:
     # ---- the microphone
 
     def _wanted(self) -> bool:
-        return (self.live or self.held or bool(self.answers)) and not self._capture_done and self.settings["ears"] != "off" and not self._local_failure()
+        return (self.live or self.held or bool(self.answers)) and not self.capture_done and self.settings["ears"] != "off" and not self._local_failure()
 
     def _open(self) -> None:
         with self.turns:

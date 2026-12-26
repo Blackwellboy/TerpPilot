@@ -471,6 +471,68 @@ def test_release_during_recognizer_load(monkeypatch, after_install, mode):
         read.set()
 
 
+@pytest.mark.parametrize("mode", ["cold hold", "warm hold", "tap"])
+def test_approval_after_shortcut_release(monkeypatch, after_install, mode):
+    from terp.app import CLICK
+    from terp.face import Face
+
+    app, opened = after_install
+    load = threading.Event()
+    prompts, notes, spoken, replies = [], [], [], []
+    ui = SimpleNamespace(ask=lambda question, answer: prompts.append(answer), note=notes.append,
+                         quit=lambda: None, level=lambda x: None, answered=lambda yes: None)
+    Face(app, ui=ui)  # exercise the actual helper text and the button bound to this question
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert load.wait(4)
+            super().__init__(lambda _: "Send it")
+
+        def settle(self):
+            pass
+
+    def request(job):
+        app.job = job
+        app._ask("Send the draft?", replies.append)
+
+    monkeypatch.setattr(ears, "Local", Local)
+    app._request = request
+    try:
+        app._key_down(None)
+        voice = app.parts.voice
+        app.settings["speaks"] = True
+        voice.say = spoken.append
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        if mode == "warm hold":
+            load.set()
+            assert voice.ears.ready.wait(1)
+        for frame in sound(.3, .0005) + sound(.6, .1):
+            opened[0].feed(frame)
+        app.pressed = time.monotonic() - (0 if mode == "tap" else 1)
+        app._key_up(None)
+        assert until(lambda: not voice.held, 1)
+        load.set()
+        assert until(lambda: _dispatch(app) and prompts, 1)
+        assert len(prompts) == 1 and app.phase == "holding"
+        if mode == "cold hold":
+            assert not opened[0].open
+            assert "Click Yes" in notes[-1] and "Click Yes" in spoken[-1]
+            app._said("the weather is nice", app.asked_at + 1)
+            app._said("yes", app.asked_at + 1)
+            assert app.sub == notes[-1] and not replies
+            assert until(lambda: time.time() - app.asked_at > CLICK, 1)
+            prompts[0](True)
+            _dispatch(app)
+            assert not opened[0].open and len(opened) == 1
+            assert not app.settings.get("manual_approval")
+        else:
+            assert opened[0].open and notes[-1] == "Say yes or no" and spoken[-1].endswith("Should I?")
+            app._said("yes", app.asked_at + 1)
+        assert replies == [True]
+    finally:
+        load.set()
+
+
 @pytest.mark.parametrize("release_first", [False, True])
 def test_cold_hold_cannot_end_a_new_hands_free_call(monkeypatch, after_install, release_first):
     app, opened = after_install

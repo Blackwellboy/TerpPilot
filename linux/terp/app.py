@@ -1190,7 +1190,9 @@ class Assistant:
         if self.trial:
             self.trial.shown = True
         self.manual_approval = threading.Event()
-        if self._manual_saving.is_set() or self.settings.get("manual_approval"):
+        # A released hold can finish transcribing after capture has ended.
+        # Use this question's buttons even though the call is still open.
+        if self._manual_saving.is_set() or self.settings.get("manual_approval") or getattr(self.parts.voice, "capture_done", False) is True:
             self.manual_approval.set()
         self.answer_, self.phase, self.question = reply, "holding", question
         # The terminal and the bar send this timestamp back as the question's identity.
