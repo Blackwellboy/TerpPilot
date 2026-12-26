@@ -39,13 +39,14 @@ def test_ongoing_watch_ignores_old_text_and_secret_fields():
 
 
 @pytest.mark.parametrize("phrase,other", [("C++ build failed", "C build failed"), ("C# build failed", "C build failed"),
-                                          ("Error 1.2", "Error 1 2"), ("Build failed!", "Build failed")])
+                                          ("Error 1.2", "Error 1 2"), ("Build failed!", "Build failed"),
+                                          ("Build Succeeded", "Build: Succeeded")])
 def test_ongoing_watch_keeps_literal_punctuation(phrase, other):
-    s = FakeScreen([row(1, "text", "Ready")])
+    s = FakeScreen([row(1, "text", other)])
     requested = ongoing(f'Tell me every time this window says "{phrase}"')
     assert requested == phrase
     w = Watch(s, shows=requested, repeat=True)
-    s.swap(1, label=other)
+    assert not w.present
     assert w.look()[0] == w.look()[0] == "nothing"
     s.swap(1, label=f"Log: {phrase.upper()}.")
     assert w.look()[0] == "nothing" and w.look()[0] == "happened"
@@ -141,6 +142,27 @@ def test_words():
     s.partial = False
     w.look()
     assert w.look()[0] == "happened"
+
+
+def test_one_time_appearance_matches_consecutive_visible_words():
+    s = FakeScreen([row(1, "text", "Rebuild: Succeeded"), row(2, "text", "Build: Not Succeeded"),
+                    row(3, "text", "Build: Succeeded", secret=True), row(4, "field", "Notes", "Build: Succeeded")])
+    w = Watch(s, shows="Build Succeeded")
+    assert w.look()[0] == w.look()[0] == "nothing"
+    s.swap(1, label="Build: Succeeded")
+    s.partial = True
+    assert w.look()[0] == "nothing" and w.look()[0] == "happened"
+
+
+def test_one_time_registration_and_disappearance_agree_on_punctuation():
+    s = FakeScreen([row(1, "text", "Build: Succeeded")])
+    with pytest.raises(Trouble, match="already says"):
+        Watch(s, shows="Build Succeeded")
+    w = Watch(s, gone="Build Succeeded")
+    s.swap(1, label="BUILD:", value="Succeeded!")
+    assert w.look()[0] == w.look()[0] == "nothing"
+    s.rows = []
+    assert w.look()[0] == "nothing" and w.look()[0] == "happened"
 
 
 def test_own_typing_is_no_news():
