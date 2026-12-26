@@ -192,7 +192,7 @@ def editor_titles():
           all(not opened(backend, work, caption=lead + "backend - Work - Writing - Visual Studio Code", profiles=profiles)
               for lead in ("", "main.py - ") for profiles in (["Writing"], ["Writing", "Work - Writing"])))
     check("an exact path before a recorded profile resolves duplicate folder names",
-          opened(backend, "file:///D:/other/backend", caption="notes - C:/work/backend - Writing - Visual Studio Code",
+          opened(backend, "file:///D:/folder/backend", caption="notes - C:/work/backend - Writing - Visual Studio Code",
                  profiles=["Writing"]) == ["C:/work/backend"])
     check("a displayed full path still identifies the workspace",
           opened(backend, writing, caption=r"backend - C:\other\Writing - Visual Studio Code") == ["C:/other/Writing"])
@@ -231,7 +231,7 @@ def editor_titles():
           and not opened("file:///C:/work/main.py", caption=admin)
           and not opened(backend, caption=profiled, profiles=["Other"]))
     check("profile decorations cannot settle a duplicate or a dashed suffix",
-          not opened(backend, "file:///D:/other/backend", caption=profiled, profiles=["Writing"])
+          not opened(backend, "file:///D:/folder/backend", caption=profiled, profiles=["Writing"])
           and not opened(backend, dashed, caption="main.py - notes - backend - Writing - Visual Studio Code", profiles=["Writing"])
           and not opened(backend, dashed, caption=caption + " [Administrator]"))
 

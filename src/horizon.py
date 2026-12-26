@@ -1,7 +1,7 @@
 """A local job may take as many turns as it needs. More time to plan never
 confers permission to act or proves an outcome. All comparisons are in memory.
 """
-from collections import deque
+from collections import Counter, deque
 import json
 import queue
 import re
@@ -1448,7 +1448,7 @@ def board_positions(window):
 PREVIOUS_GAME = re.compile(r"(?:previous|prior|last|past|completed|finished) (?:game|match)s?[:.]?|(?:game|match) history[:.]?", re.I)
 
 
-def board_evidence(window, positions, outside=None):
+def board_evidence(window, positions, outside=None, *, previous=None):
     """Bind freshness, progress and proof to one panel. A previous game's
     score cannot make an identical score on this board look old. A result
     seen elsewhere without its own move list remains ambiguous."""
@@ -1466,6 +1466,9 @@ def board_evidence(window, positions, outside=None):
                 outside.add(line)
         if FINISH.fullmatch(line) and outcome(line):
             other.append((line, at))
+    if previous is not None:
+        previous.extend(line for line, at in other if any(same_column(at, pos) for pos in history)
+                        and not any(same_column(at, pos) for pos in positions))
     ambiguous = any(line not in local and not any(same_column(at, pos) for pos in history) for line, at in other)
     return local, ambiguous
 
@@ -1616,7 +1619,7 @@ class Match:
         lines, ambiguous, displaced = self._panel(window)
         return set() if ambiguous or displaced else fresh_decisions(decisions(lines), self.earlier)
 
-    def terminal(self, window, acted):
+    def terminal(self, window, acted, *, reread=None):
         """For a recap, stop locally at a new full result line. None means
         still playing. An ambiguous result stops play without a claim."""
         if not window or self.where != target(window):
@@ -1627,7 +1630,19 @@ class Match:
             return ""
         visible = decisions(lines)
         fresh = fresh_decisions(visible, self.earlier)
-        if not self.played or any(current_turn(line) for line in lines):
+        turn = any(current_turn(line) for line in lines)
+        if self.played and turn and fresh and reread:
+            # The score can arrive one paint before the old turn disappears.
+            # Don't mark it stale, spend another turn or play through it.
+            if ambiguous or not self.bound or getattr(window, "partial", False):
+                return ""
+            reread()
+            if self.where != target(window) or getattr(window, "partial", False) or self.evidence(window) != fresh:
+                return ""
+            # A lingering turn, a conflict or a lost result is inconclusive.
+            # A clear result still needs the usual independent confirmation.
+            return self.terminal(window, False) or ""
+        if not self.played or turn:
             self.earlier.update(visible)
             return None
         if ambiguous:
@@ -1958,11 +1973,27 @@ IN_FLIGHT = re.compile(r"(rendering|exporting|encoding|converting|uploading|down
                        r"(?:\s*(?:\.{2,3}|…)|\s*(?:\.{2,3}|…|:)?\s*\d{1,2}(?:\.\d+)?\s*%)", re.I)
 
 
-def waiting(window, game):
+def previous_scores(window, game):
+    """A result can be ignored while waiting only if every sighting is
+    beside a separate move list. Count the page itself, not its duplicate
+    labels. A second copy on our board, in OCR or without a position wakes us."""
+    if not getattr(game, "positions", None) or game.where != target(window):
+        return set()
+    previous = []
+    local, _ = board_evidence(window, game.positions, previous=previous)
+    if not previous or not any(map(OPPONENT.fullmatch, local)):
+        return set()
+    seen = Counter(board_text(window))
+    return {text for text, count in Counter(previous).items() if seen[text] == count}
+
+
+def waiting(window, game, *, previous=None):
     """Observe a live status locally. Only an explicit status is enough to
     wait beyond the normal pause. Do not take a field or button as one."""
     if window is None:
         return None
+    if previous is None:
+        previous = previous_scores(window, game)
     labels = [r.get("label") for r in window.rows.values() if r.get("role") in ("Text", "StatusBar", "ProgressBar")]
     labels.extend(getattr(window, "labels", ()) or ())
     signal = None
@@ -1972,7 +2003,7 @@ def waiting(window, game):
             return None
         if game:
             if re.fullmatch(r"(?i)your (?:turn|move)[.!]?", text) or (
-                    (WIN.search(text) or OVER.search(text)) and not PREDICTION.search(text)):
+                    (WIN.search(text) or OVER.search(text)) and not PREDICTION.search(text) and text not in previous):
                 return None
             if OPPONENT.fullmatch(text):
                 signal = "the other player"
@@ -1981,9 +2012,13 @@ def waiting(window, game):
     return signal
 
 
-def board_ready(window):
+def board_ready(window, game=None, *, previous=None):
     """Only shorten a wait. Reading a turn or a score never proves a win."""
-    for line in board_lines(window):
+    if previous is None:
+        previous = previous_scores(window, game)
+    for line in board_text(window):
+        if line in previous:
+            continue
         line = line.translate(PUNCTUATION)
         if OUR_TURN.search(line.strip()):
             return True
@@ -2385,8 +2420,9 @@ class Progress:
         for another turn or replaying an action. When the app itself says
         what it is waiting for, let that finish. Empty looks are brief."""
         delay = min(1.5, .1 * 2 ** min(4, self.idle))
-        signal = waiting(window, game) if wait else None
-        if wait and game and board_ready(window):
+        previous = previous_scores(window, game) if wait else set()
+        signal = waiting(window, game, previous=previous) if wait else None
+        if wait and game and board_ready(window, game, previous=previous):
             wait, signal = False, None
         where = target(window)
         if signal and notice:
@@ -2407,10 +2443,12 @@ class Progress:
                 return None
             # A live turn or score may appear before the opponent label is removed.
             # Wake the planner. The normal result checks still decide completion.
-            if wait and game and board_ready(window):
-                return view
+            if wait and game:
+                previous = previous_scores(window, game)
+                if board_ready(window, game, previous=previous):
+                    return view
             if signal:
-                if target(window) != where or waiting(window, game) != signal:
+                if target(window) != where or waiting(window, game, previous=previous) != signal:
                     return view
             elif scene(window) != self.last or time.monotonic() >= end:
                 return view
