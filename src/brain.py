@@ -463,6 +463,7 @@ class CodexBrain(Numbered):
     long, hooks, several, turn, over, sides = LONG, True, False, (0, None, ""), False, ()     # hooks: are there any of his own; several: may there be more than one thread; turn: which question is asked, where, and what Codex calls it; over: Codex has ended
     patience = property(lambda self: None if self.hooks else 10)       # with hooks a dropped answer is let go at once, or runs to its end so that they do too, and that may take long
     FINE, MOST = {"userMessage", "agentMessage", "reasoning"}, 3
+    fine = frozenset(FINE)                      # no tools until the constructor explicitly enables search
     CUT = "(That was cut off here, because he went on or changed his mind. Nothing more of it was carried out.)"
     PAST = "(Nobody read that answer to its end, because he went on or changed his mind. No more of it was carried out than %s.)"
 
