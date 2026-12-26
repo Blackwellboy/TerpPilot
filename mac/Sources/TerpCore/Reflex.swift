@@ -388,7 +388,16 @@ public enum Reflexes {
     }
 
     /// A trailing destination is part of the order. A name on a window or a matching menu shortcut cannot identify the app.
-    private static func here(_ tail: String, _ screen: Screen?, _ desktop: Desktop?) -> Bool {
+    // A shortcut miss doesn't release the named destination. Only window
+    // commands carry this requirement, not text like "type ... in Chrome".
+    private static let browserControl = Rule(#"^(?:close|reopen|restore|refresh|reload|zoom|scroll|go back|go forward|switch to|next tab|previous tab|click|press|tap|select|choose)\b"#)
+    static func browserScope(_ text: String) -> String? {
+        let (command, tail) = shortened(text)
+        guard destination.has(tail), browserControl.has(command) || fixed.contains(where: { $0.0.full(command) != nil }) else { return nil }
+        return tail
+    }
+
+    static func here(_ tail: String, _ screen: Screen?, _ desktop: Desktop?) -> Bool {
         let targets = destination.all(tail)
         if targets.isEmpty { return true }
         guard targets.count == 1, let s = screen, s.isBrowser, !s.isClosed else { return false }

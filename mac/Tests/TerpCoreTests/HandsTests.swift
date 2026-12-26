@@ -243,6 +243,58 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
 
 @Suite struct Playing {
     private let go = #"{"do":"play","how":"win"}"#
+    private let choose = #"{"do":"click","id":2}"#, guess = #"{"do":"type","text":"CRANE"}"#
+    private func wordGame() -> Fake {
+        let s = blank()
+        s.app = "Words"; s.bundle = "test.words"
+        s.isBrowser = true; s.url = "https://game.example/one"
+        s.rows = [Row(id: 1, kind: .field, label: "Player"), Row(id: 2, kind: .field, label: "Guess")]
+        s.at = 1
+        return s
+    }
+
+    @Test(arguments: ["same answer", "next answer", "already focused"])
+    func gameTypesInTheVerifiedBox(_ when: String) async {
+        let s = wordGame(), done = #"{"do":"done","say":"Finished."}"#
+        if when == "same answer" { s.at = nil }
+        if when == "already focused" { s.at = 2 }
+        s.onPress = { game, row in game.at = row.id }
+        let moves = when == "already focused" ? [guess] : when == "same answer" ? [choose + "\n" + guess] : [choose, guess]
+        let (p, b) = pilot(Desk(s), [go] + moves + [done])
+        p.sight = { _ in see([("Guess", 500, 500)], UInt8(s.did.count * 60)) }
+        let result = await p.run("play this game for me")
+        #expect(result?.status == .done && b.asked.count == moves.count + 2)
+        #expect(s.at == 2 && s.did == (when == "already focused" ? ["type CRANE"] : ["press Guess", "type CRANE"]))
+    }
+
+    @Test(arguments: ["miss", "page on press", "page at dispatch", "focus at dispatch", "next focus", "next page", "stop"])
+    func gameCannotRedirectTypingOrRetryElsewhere(_ change: String) async {
+        let s = wordGame(), other = "https://game.example/two"
+        let first = change.hasPrefix("next") ? choose : choose + "\n" + guess
+        let (p, _) = pilot(Desk(s), [go, first, guess, #"{"do":"ask","say":"Which box?"}"#])
+        p.emit = {
+            if case .touch(_, false) = $0 {
+                if change == "page at dispatch" { s.url = other }
+                if change == "focus at dispatch" { s.at = nil }
+            }
+        }
+        s.onPress = { [weak p] game, row in
+            if change != "miss" { game.at = row.id }
+            if change == "page on press" { game.url = other }
+            if change == "stop" { p?.halt() }
+        }
+        p.sight = { _ in
+            if !s.pressed.isEmpty {
+                if change == "next focus" { s.at = 1 }
+                if change == "next page" { s.url = other }
+            }
+            return see([("Guess", 500, 500)], s.pressed.isEmpty ? 0 : 100)
+        }
+        let result = await p.run("play this game for me")
+        #expect(result?.status == (change == "stop" ? .stopped : .ask))
+        #expect(s.did == (change.hasSuffix("at dispatch") ? [] : ["press Guess"]))
+    }
+
     @Test func untilItIsOver() async {
         let s = blank(); var n = 0; s.onTouch = { _, _ in n += 1 }
         let (p, b) = pilot(Desk(s), [go, #"{"do":"note","text":"three presses win"}"# + "\n" + #"{"do":"key","keys":"space"}"#, #"{"do":"point","x":10,"y":10,"on":"Attack"}"# + "\n" + #"{"do":"done","say":"won"}"#, #"{"do":"key","keys":"left"}"#, #"{"do":"done","say":"I won."}"#])

@@ -291,6 +291,23 @@ private struct Paper {
         #expect(result?.status == .fail && s.selection == Self.mail && b.asked.isEmpty && s.did.isEmpty)
     }
 
+    @Test func plannedEditorTypingKeepsLinesButHeldDictationChecksTheOriginalText() throws {
+        let s = Fake([Row(id: 1, kind: .area, label: "Code editor")])
+        s.bundle = "com.microsoft.VSCode"; s.at = 1
+        let held = try #require(Dictation.Target(s))
+        #expect(held.allowsRewrite && held.matches(s))
+        let code = "first\r\n\tsecond\n\nlast"
+        let planned = try AXScreen.typingLines(code, dictation: nil, single: false, tabs: true)
+        #expect(planned == ["first", "\tsecond", "", "last"])
+        let web = try AXScreen.typingLines("first\u{2028}second\u{3}", dictation: nil, single: true, tabs: false)
+        #expect(web == ["first second"])
+        let spoken = try AXScreen.typingLines("first", dictation: held, single: false, tabs: false)
+        #expect(spoken == ["first"])
+        for text in [code, "first\nsecond", "first\tsecond", "first\u{2028}second", "first\u{3}"] {
+            #expect(throws: Trouble.self) { try AXScreen.typingLines(text, dictation: held, single: false, tabs: true) }
+        }
+    }
+
     @Test func aNamedEditorRejectsMultilineRewriteBeforeReplacement() async throws {
         let s = Fake([Row(id: 1, kind: .area, label: "Code editor")])
         s.bundle = "com.microsoft.VSCode"; s.at = 1; s.selection = Self.mail

@@ -43,7 +43,46 @@ private func trouble(_ job: () throws -> Void) -> String { do { try job(); retur
     }
 }
 
+private final class TabServices: Services {
+    var did: [String] = []
+    func serve(_ step: Step, _ screen: Screen?) throws -> String {
+        did.append(step.string("act") ?? step.act)
+        return ""
+    }
+    func facts() -> String { "" }
+}
+
 @Suite struct BrowserDestination {
+    @Test(arguments: [
+        #"{"do":"pc","act":"close tab"}"#,
+        #"{"do":"key","keys":"cmd+w"}"#,
+        #"{"do":"menu","path":["Shell","Close Tab"]}"#,
+        #"{"do":"click","id":1}"#
+    ])
+    func plannedCloseCannotLandInAnotherApp(_ step: String) async {
+        for s in [Fake([Row(id: 1, kind: .button, label: "Close Tab")]), browser([(.tab, "Other")])] {
+            if !s.isBrowser { s.app = "Terminal"; s.bundle = "com.apple.Terminal"; s.commands["cmd+w"] = "Shell/Close Tab" }
+            let desk = Desk(s), service = TabServices()
+            let (p, b) = pilot(desk, [step], service)
+            p.approve = { _ in true }
+            let answer = await p.run("Please close this tab in Chrome.")
+            #expect(b.asked.count == 1)
+            #expect(answer?.status == .ask)
+            #expect(service.did.isEmpty && desk.did.isEmpty && s.did.isEmpty)
+        }
+    }
+
+    @Test func noRestrictionOnTheRightBrowserOrAnUnqualifiedTab() async {
+        let s = browser([(.tab, "Current"), (.tab, "Second")])
+        let service = TabServices()
+        let (p, b) = pilot(Desk(s), [], service)
+        let first = await p.run("Close this tab in Safari")
+        let second = await p.run("Close the tab")
+        #expect(first?.status == .done && second?.status == .done)
+        #expect(service.did == ["close tab", "close tab"] && b.asked.isEmpty)
+        #expect(Reflexes.browserScope("Type close this tab in Chrome") == nil)
+    }
+
     @Test func terminalCannotTakeChromesCloseShortcut() async {
         let s = Fake([Row(id: 1, kind: .tab, label: "Shell")])
         s.app = "Terminal"; s.bundle = "com.apple.Terminal"; s.commands["cmd+w"] = "Shell/Close Tab"

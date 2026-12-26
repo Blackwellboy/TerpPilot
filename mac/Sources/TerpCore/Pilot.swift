@@ -1634,6 +1634,7 @@ public final class Pilot: @unchecked Sendable {
             if chess && !sameGame(window) { throw Halt() }
             return view
         }
+        var typing = TypingPlace(s)
         if let q = Gate.start(spoken, s) {
             do { try await ask(q, at: nil, source: .generated) } catch is Declined { return finish(.declined, "Okay, I don't play.") }
             guard desktop.current()?.key == s.key else { return finish(.fail, "Another window is in front now, so the yes was dropped.") }
@@ -1644,7 +1645,6 @@ public final class Pilot: @unchecked Sendable {
         if !sees, now.lines.isEmpty, s.rows.count < 3 { return finish(.fail, "I can't see this game: there are no words in it, and " + (brain.sees ? "“Pictures of windows” is off in Settings." : "the brain you chose can't look at pictures.")) }
         playing = true; eyes = true
         defer { playing = false }
-        let typing = TypingPlace(s)
         var notes: [String] = how.flat.isEmpty ? [] : [how.flat], log: [String] = [], moves = 0, dead = 0, bad = 0, idle = 0, trouble = "", turn = 0
         let clock = ContinuousClock(), began = clock.now
         var board = ChessMatch.Board(now, s.rows, goal: chess ? goal : nil, side: side), lastStatus = board
@@ -1744,7 +1744,11 @@ public final class Pilot: @unchecked Sendable {
             if dead > 7 { return finish(.unproven, "The game does not react to me any more, so I stopped after \(moves) moves.") }
             glance = (s.key, now); heard = String((heard + " " + now.text).suffix(20_000))
             if turn % 8 == 0 { brain.fresh() }              // what matters is in the notes
-            let controls = s.rows.filter { $0.kind != .text && $0.kind != .image }.prefix(40).map { $0.line(120) }.joined(separator: "\n")
+            // A new look can revoke a destination, never grant a different one.
+            var cursor = TypingPlace(s)
+            if cursor != typing { typing = nil }
+            let shown = s.rows.filter { $0.kind != .text && $0.kind != .image }.prefix(40)
+            let controls = shown.map { $0.line(120) }.joined(separator: "\n")
             var q = (turn % 8 == 0 ? Prompts.player + "\n\n" : "") + "The user asked: \(goal.json)\nGame: \(s.title.json) in \(s.app.json). Move \(moves + 1)."
             if let side { q += "\nThe user picked \(side) as our side." }
             if chess { q += "\nPlay this chess game through its result. Keep going after a few moves. If it is their turn, wait. Never start a second game." }
@@ -1791,13 +1795,41 @@ public final class Pilot: @unchecked Sendable {
                     case "wait": try await reach(step); waited = true; log.append("waited")
                     case "key": try await reach(Step(["do": "hold", "keys": step.string("keys") ?? "", "seconds": step.double("seconds") ?? 0.08]), stillHere: stillPlaying); made += 1; log.append("key \(step.string("keys") ?? "")")
                     case "point", "drag", "hold", "turn", "wheel": try await reach(step, stillHere: stillPlaying); made += 1; log.append(step.description.cut(110))
-                    case "click", "type": try await act(step, typing: typing, stillHere: stillPlaying); made += 1; log.append(step.description.cut(110))
+                    case "click", "type":
+                        let box = step.act == "click" ? shown.first(where: { $0.id == step.id }) : nil
+                        if box?.kind.holdsText == true || step.act == "click" && s.row(step.id)?.kind.holdsText == true {
+                            // A missed click must not leave the old field authorized.
+                            typing = nil
+                            guard let box, box.kind.holdsText, box.enabled else { throw Trouble("I couldn't verify that text box") }
+                            func sameBox() -> Bool {
+                                guard !s.isClosed, desktop.current()?.key == s.key,
+                                      !s.isBrowser || !page.isEmpty && s.currentPage == page,
+                                      let live = s.row(box.id), live.enabled else { return false }
+                                return live.kind == box.kind && live.label == box.label
+                            }
+                            try await act(step, stillHere: {
+                                try stillPlaying()
+                                guard sameBox(), TypingPlace(s) == cursor else { throw Trouble("the text box changed before I could click it") }
+                            })
+                            try check()
+                            guard sameBox(), let placed = TypingPlace(s), placed.field == box.id, placed.page == page else {
+                                throw Trouble("the text box did not keep the cursor")
+                            }
+                            cursor = placed
+                            typing = placed
+                        } else {
+                            try await act(step, typing: typing, stillHere: stillPlaying)
+                        }
+                        made += 1; log.append(step.description.cut(110))
                     case "done", "ask", "fail", "answer": ending = step
                     case "look", "see", "play": break
                     default: throw Trouble("in a game there is no step \(step.act.cut(40).json)")
                     }
                 } catch let d as Declined { brain.stop(); return finish(.declined, "Okay, I left it, and stopped playing: \(d.what.cut(60)).")
-                } catch let h as Halt { throw h } catch { trouble = "\(error)" }
+                } catch let h as Halt { throw h } catch {
+                    if step.act == "type" { typing = nil }
+                    trouble = "\(error)"
+                }
             }
             over(); moves += made; if log.count > 40 { log.removeFirst(20) }; if ran.count > 400 { ran.removeFirst(200) }
             try check()
@@ -2072,6 +2104,8 @@ public final class Pilot: @unchecked Sendable {
         usedModel = true
         var typing = TypingPlace(screen)
         var lostCursor = false
+        let requests = tongue.parts(goal)
+        let destinations = (requests.isEmpty ? [goal] : requests).dropFirst(already.count).compactMap(Reflexes.browserScope)
         emit(.thinking)
         let brain = try await patient(60) { [planner] in try await planner() }
         try check()
@@ -2137,6 +2171,11 @@ public final class Pilot: @unchecked Sendable {
                     return finish(.ask, "The text box changed. Click where you want me to write and ask again.")
                 }
                 guard matchesForm(read: true) else { return changedForm() }
+                if !["ask", "fail", "look", "see", "answer", "think"].contains(step.act),
+                   !destinations.allSatisfy({ Reflexes.here($0, screen, desktop) }) {
+                    brain.stop()
+                    return finish(.ask, "Bring the browser window you meant to the front and ask again.")
+                }
                 // Looking at the same window, with or without a picture, is not another action.
                 if step.act != "look" && step.act != "see" { scroll = nil }
                 do {
