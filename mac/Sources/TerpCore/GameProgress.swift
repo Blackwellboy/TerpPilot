@@ -554,6 +554,7 @@ enum ChessMatch {
         mutating func rememberHistory(_ observed: Board) {
             needsHistory = observed.needsHistory
             guard !observed.lostTurn else { return }
+            opponentCounter = observed.opponentCounter
             if historyColumn == nil { historyColumn = observed.historyColumn }
             adjacent = observed.adjacent
             liveMove = observed.liveMove
@@ -573,6 +574,18 @@ enum ChessMatch {
             lostTurn = true
         }
         private var numbers: [(number: Int, slot: Slot)] = []
+        // The turn anchor stays fixed, but the opponent can start thinking
+        // several moves later. Keep the counter from that handoff.
+        private var opponentCounter: (number: Int, slot: Slot)?
+        // Black's reply can complete a numbered pair without changing its
+        // counter. Require both plies in the already bound live history.
+        private func showsReply(to prior: Board) -> Bool {
+            guard let player, ["white", "black"].contains(player), let old = prior.liveMove, let current = liveMove,
+                  current.ply == old.ply + 1, current.ply.isMultiple(of: 2) == (player == "white"),
+                  follows(prior), let pair = movesByPly(in: old.ply...current.ply) else { return false }
+            return pair[old.ply] == old.san && pair[current.ply] == current.san
+        }
+
         private var records: [(ply: Int, text: String, slot: Slot)] = []
         private var mates: [(ply: Int, notation: String, slot: Slot, grouped: Bool)] = []
 
@@ -635,7 +648,7 @@ enum ChessMatch {
         private var other: Bool { turns.contains { $0.ours == false } }
         private var colours: Set<String> { Set(turns.compactMap { $0.colour }) }
         var needsSide: Bool { !colours.isEmpty && !us && !other }
-        var waiting: Bool { other && !us || needsSide || colours.count > 1 }
+        var waiting: Bool { other && !us || needsSide || colours.count > 1 || (!hasTurn && opponentCounter != nil) }
         var canSuggest: Bool { us && !other && !waiting && results.isEmpty && !lostTurn }
         // A side answer applies to just the position we asked about. Store
         // parsed turn and move evidence only, never a screenshot.
@@ -982,10 +995,21 @@ enum ChessMatch {
                 // Only a counter already present in the same place can keep
                 // a counter-only view. Never use one to excuse a displaced turn.
                 if !hasTurn {
-                    if prior.adjacent == nil, !sawTurn, let move, let old = prior.move, move.slot.near(old.slot) { return }
-                    lostTurn = true
+                    guard prior.adjacent == nil, !sawTurn, let move, let old = prior.opponentCounter ?? prior.move,
+                          move.slot.near(old.slot) else { lostTurn = true; return }
+                    if let held = prior.opponentCounter {
+                        // Losing the label is not a handoff. A frozen counter
+                        // cannot release another input or renew the idle clock.
+                        if move.number == held.number {
+                            if !showsReply(to: prior) { opponentCounter = held }
+                        } else if move.number != held.number + 1 || !follows(prior) || markedAsHistory(move.slot) {
+                            lostTurn = true
+                        }
+                    }
+                    return
                 }
             }
+            if other && !us { opponentCounter = move ?? prior?.opponentCounter }
         }
 
         private mutating func read(_ raw: String, at slot: Slot) {
@@ -1188,6 +1212,7 @@ enum ChessMatch {
         }
 
         func advanced(from prior: Board) -> Bool {
+            if !hasTurn && opponentCounter != nil { return false }
             if colours.count == 1, prior.colours.count == 1, colours != prior.colours, follows(prior) { return true }
             // Compare counters to one another, even if the turn is displayed
             // elsewhere. A lone counter must not take over a missing turn.

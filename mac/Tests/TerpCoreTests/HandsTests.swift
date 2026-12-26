@@ -160,6 +160,91 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
 
 @Suite struct Playing {
     private let go = #"{"do":"play","how":"win"}"#
+    private let previousGame: [(String, Double, Double)] = [
+        ("Previous game", 950, 60), ("23. Rxd8+ Kxd8", 950, 220), ("1-0", 950, 130)
+    ]
+
+    @Test func aCounterCannotGiveUsTheOpponentsTurn() {
+        func frame(_ n: Int, _ turn: String? = nil, x: Double = 300) -> Sight {
+            var lines: [(String, Double, Double)] = []
+            if let turn { lines.append((turn, 300, 100)) }
+            lines.append(("Move \(n)", x, 150))
+            return see(lines + previousGame)
+        }
+        var anchor = ChessMatch.Board(frame(2, "Your turn"), [])
+        let opponent = ChessMatch.Board(frame(3, "Opponent’s turn"), [], tracking: anchor)
+        #expect(opponent.waiting && opponent.advanced(from: anchor))
+        anchor.rememberHistory(opponent)
+        var progress = GameProgress(at: .zero, initial: [])
+        for elapsed in 1...26 {
+            let quiet = ChessMatch.Board(frame(3), [], tracking: anchor)
+            let moved = quiet.advanced(from: opponent)
+            let result = progress.observed(quiet.localResults(replacing: anchor), moved: moved, at: .seconds(elapsed))
+            #expect(quiet.waiting && !quiet.lostTurn && !moved && result == nil)
+            anchor.rememberHistory(quiet)
+        }
+        #expect(!progress.idle(at: .seconds(26)) && progress.idle(at: .seconds(3600)))
+        for suspect in [frame(2), frame(23), frame(3, x: 910)] {
+            let changed = ChessMatch.Board(suspect, [], tracking: anchor)
+            #expect(changed.lostTurn && !changed.advanced(from: opponent))
+        }
+        let advanced = ChessMatch.Board(frame(4), [], tracking: anchor)
+        #expect(advanced.advanced(from: opponent) && !advanced.lostTurn && !advanced.waiting)
+        let ours = ChessMatch.Board(frame(3, "Your turn"), [], tracking: anchor)
+        anchor.rememberHistory(ours)
+        #expect(!ours.waiting && !ChessMatch.Board(frame(3), [], tracking: anchor).waiting)
+        let plain = ChessMatch.Board(frame(3), [])
+        #expect(!plain.waiting && ChessMatch.Board(frame(4), [], tracking: plain).advanced(from: plain))
+    }
+
+    @Test func aVerifiedReplyCanCompleteTheSameMoveNumber() {
+        let counter = ("Move 3", 300.0, 150.0)
+        let start = see([("Opponent’s turn", 300, 100), counter, ("3. Bb5", 300, 220)] + previousGame)
+        let replied = see([counter, ("3. Bb5 a6", 300, 220)] + previousGame)
+        let opponent = ChessMatch.Board(start, [], side: "white")
+        let ours = ChessMatch.Board(replied, [], tracking: opponent)
+        #expect(ours.advanced(from: opponent) && !ours.waiting && !ours.lostTurn)
+        let unbound = ChessMatch.Board(see([counter, ("3... a6", 300, 220)] + previousGame), [], tracking: opponent)
+        #expect(unbound.waiting && !unbound.advanced(from: opponent))
+        let otherSide = ChessMatch.Board(start, [], side: "black")
+        #expect(ChessMatch.Board(replied, [], tracking: otherSide).waiting)
+    }
+
+    @Test(arguments: ["resume", "stop", "page changed"])
+    func counterOnlyDuringAnOpponentWaitDoesNotAskForAnotherMove(_ mode: String) async {
+        let s = blank(), key = #"{"do":"key","keys":"left"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let early = [#"{"do":"done","say":"I won."}"#] + Array(repeating: #"{"do":"look"}"#, count: 4)
+        let (p, brain) = pilot(Desk(s), [go, key] + early)
+        let sidebar = previousGame
+        var reads = 0
+        p.sight = { _ in
+            if s.touched.isEmpty { return see([("Your turn", 300, 100), ("Move 2", 300, 150)] + sidebar) }
+            if s.touched.count == 2 { return see([("White won", 300, 100)] + sidebar, 180) }
+            reads += 1
+            if reads > 4 { p.halt() }
+            if reads == 1 { return see([("Opponent’s turn", 300, 100), ("Move 3", 300, 150)] + sidebar, 50) }
+            if reads == 3 {
+                if mode == "stop" { p.halt() }
+                if mode == "page changed" { s.url = "https://lichess.org/another" }
+            }
+            if reads == 4 {
+                #expect(brain.lines == early)
+                brain.lines = [key]
+                return see([("Your turn", 300, 100), ("Move 3", 300, 150)] + sidebar, 100)
+            }
+            return see([("Move 3", 300, 150)] + sidebar, 50)
+        }
+        let result = await p.run("Play a full game of chess for me")
+        if mode == "resume" {
+            #expect(result?.status == .done && result?.say.contains("White won") == true)
+            #expect(reads == 4 && s.touched.count == 2 && brain.asked.count == 3)
+        } else {
+            #expect(result?.status == .stopped && reads == 3)
+            #expect(s.touched.count == 1 && brain.asked.count == 2 && brain.lines == early)
+        }
+    }
+
     @Test func untilItIsOver() async {
         let s = blank(); var n = 0; s.onTouch = { _, _ in n += 1 }
         let (p, b) = pilot(Desk(s), [go, #"{"do":"note","text":"three presses win"}"# + "\n" + #"{"do":"key","keys":"space"}"#, #"{"do":"point","x":10,"y":10,"on":"Attack"}"# + "\n" + #"{"do":"done","say":"won"}"#, #"{"do":"key","keys":"left"}"#, #"{"do":"done","say":"I won."}"#])
