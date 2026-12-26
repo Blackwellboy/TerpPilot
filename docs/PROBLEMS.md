@@ -29,7 +29,7 @@ Not for TerpPilot itself: it lives in one folder of yours. Windows may ask when 
 **Does it run on Windows 10? On a Mac or Linux?**
 Windows 11 is the tested version. Both the [installer](../src/install.ps1) and [health check](../src/doctor.py) accept Windows 10 version 2004 (build 19041) or newer. We haven't measured reliability on Windows 10. Run `winver` to check your build.
 
-There is a separate [Mac disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.1.1) for Apple silicon on macOS 26 or later. The [Linux preview](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install) lives on the `next` branch. You can preview the installation from that branch’s `linux/` directory with `./install.sh --dry-run`.
+There is a separate [Mac disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.1.1) for Apple silicon on macOS 26 or later. The [Linux preview](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install) is in the [`linux/` folder](https://github.com/OnlyTerp/TerpPilot/tree/next/linux) on `next`. From that folder, use `./install.sh --dry-run` to preview the installation.
 
 ### Which model should I use?
 
@@ -40,6 +40,13 @@ If keeping requests on this PC matters, choose local speech **and** a model serv
 - [Compare local models](LOCAL.md#1-pick-a-model) using the available memory on your graphics card. Leave room for speech and the apps you use.
 - [Check the task results](MODELS.md) for mistakes as well as speed. Thinking settings that helped one model led to more wrong changes on another.
 - There is no fixed hourly model cost. For a representative task with a test document, compare the provider’s usage before and after. Count retries and any voice service separately. A second of local scrolling tells you little about a long form or an hour of live voice.
+
+### My plan cannot use the selected model
+
+Check that Claude Code or Codex is signed in to the intended account. If you reached a usage limit, check when it resets. Changing the model may still use the same allowance.
+
+- **Stay on the same plan.** Quit TerpPilot. In `data/setup.toml`, set `model` to the exact model ID your plan offers, in double quotes. Use `[brain]` for planning or `[thinker]` for hard questions. Edit the existing entry if present. [See the file format](../setup.example.toml). Save and restart TerpPilot.
+- **Switch to another provider.** In **Settings → What it runs on**, open **Planning** or **Hard questions**. Press **Try** beside an available alternative. This sends a test request that may count toward usage. If it works, press **Use it** to switch.
 
 ### Calculator opens but longer tasks fail
 
