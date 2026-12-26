@@ -388,24 +388,27 @@ def past(d, window, halted=bool):
         if skip_it is not True:                 # a missing button alone never starts a new advert
             try:
                 key = button(skip_it)
-                if waiting and key != waiting:
-                    # Same player, same series, exactly one advert further on.
-                    seen = ad_number(skip_it)
-                    if not (was[1] is not None and listen.video_id(d.window.url) and key[0] != waiting[0]
+                # The player may keep its Skip across ads. Only a consecutive
+                # badge in the same series can rearm it, with or without a new ID.
+                seen = ad_number(skip_it) if waiting is None or number else None
+                if waiting is None:
+                    number = seen
+                elif key != waiting or (seen and seen != number):
+                    if not (was[1] is not None and listen.video_id(d.window.url)
                             and key[1:] == waiting[1:] and number and seen == (*number[:2], number[2] + 1)):
                         raise pc.Trouble("the Skip button changed, so I did not press it")
                     check(live=True)
                     pressed, number = False, seen
-                elif waiting is None:
-                    number = ad_number(skip_it)
                 waiting = key
                 if not pressed and skip_it.CurrentIsEnabled:     # during the countdown it can be present without an Invoke pattern
                     invoke = skip_it.GetCurrentPattern(10000).QueryInterface(page.U.IUIAutomationInvokePattern).Invoke
                     current = ad(d)
                     button(current, waiting)
-                    if number and ad_number(current) != number:
-                        raise pc.Trouble("the Skip button changed, so I did not press it")
                     check(live=True)
+                    if number:
+                        if ad_number(current) != number:
+                            raise pc.Trouble("the Skip button changed, so I did not press it")
+                        check(live=True)        # the selected tab can change during the badge read
                     button(current, waiting)
                     button(skip_it, waiting)
                     if current.CurrentIsEnabled and skip_it.CurrentIsEnabled:

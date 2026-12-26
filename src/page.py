@@ -1985,14 +1985,6 @@ class Page(Window):
         buttons = overlay.notice(self.body, self.url) or {}
         notice = {k: r for k, r in buttons.items() if inside(r["at"], over)}
         no, letters = notice.get("no"), {}
-        # A single consent form can also advertise a newsletter. Its vague
-        # "No thanks" need not turn down cookies, even beside "Accept all".
-        if no and overlay.SOFT.fullmatch(overlay.plain(no["label"])):
-            at = next(i for i, r in enumerate(self.body) if r is no)
-            near = (overlay.plain(r["label"]) for r in self.body[max(0, at - 14):at + 15]
-                    if r["role"] in overlay.PRESS or r["role"] == "Text")
-            if any(re.search(r"\b(?:newsletter|subscribe|sign (?:me )?up)\b", text) or overlay.BY_CLOSING.search(text) for text in near):
-                no = None
         choices = [no] if no else []
         if popups:
             closers = overlay.closer(self.body, over, self.url)
@@ -2011,6 +2003,8 @@ class Page(Window):
             try:
                 what = self.lying(over)         # first, because it takes a moment, and between looking and pressing there must be none
                 x, y = self.point(r)
+                if r is no and overlay.SOFT.fullmatch(overlay.plain(r["label"])) and not cookie_refusal(self, no, buttons.get("yes")):
+                    continue
                 if id(r) in letters and not separate_letter(self.doc, letters[id(r)], buttons.values()):
                     continue
                 if not notice_spot(self, r, x, y):
@@ -4261,39 +4255,72 @@ def letter_refusal(rows, i, over):
     return False
 
 
+def notice_panel(a, doc, r, *, allow_page=False):
+    """One top-level panel. A verified path outside any panel differs from a broken path."""
+    el, found = r.get("el"), None
+    if not el or ROLES.get(el.CurrentControlType) != r["role"] or (el.CurrentName or "").strip() != r["label"]:
+        return None
+    if r["role"] == "Edit" and (el.CurrentIsPassword or el.GetCurrentPropertyValue(VALUE)):
+        return None
+    for _ in range(24):
+        el = a.RawViewWalker.GetParentElement(el)
+        if not el:
+            return None
+        if el.CurrentControlType == 50030:
+            if not a.CompareElements(el, doc):
+                return None
+            return found or (doc if allow_page else None)
+        if (el.CurrentAriaRole or "").casefold() in ("dialog", "alertdialog", "banner"):
+            if found is not None:
+                return None
+            found = el
+    return None
+
+
+def cookie_refusal(page, no, yes):
+    """A nearby signup can share the consent form or merely follow it in the reading."""
+    def mixed(label):
+        text = overlay.plain(label)
+        return re.search(r"\b(?:newsletter|subscribe|sign (?:me )?up)\b", text) or overlay.BY_CLOSING.search(text)
+
+    at = next((i for i, r in enumerate(page.body) if r is no), None)
+    if at is None:
+        return False
+    near = page.body[max(0, at - 14):at + 15]
+    competing = [r for r in near if (r["role"] in overlay.PRESS or r["role"] == "Text") and mixed(r["label"])]
+    if not competing:
+        return True
+    doc = getattr(page, "doc", None)
+    if not doc or not yes or not no.get("el") or not yes.get("el"):
+        return False
+    try:
+        a = client()
+        bar = notice_panel(a, doc, no)
+        if not bar or mixed(bar.CurrentName):
+            return False
+        def belongs(r):
+            panel = notice_panel(a, doc, r)
+            return panel and a.CompareElements(bar, panel)
+        return (belongs(yes) and any(belongs(r) for r in near if r["role"] == "Text" and overlay.told(r["label"]))
+                and all((other := notice_panel(a, doc, r, allow_page=True)) and not a.CompareElements(bar, other) for r in competing))
+    except (comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
+
+
 def separate_letter(doc, offer, notice):
     """Require distinct top-level panels under this document, not a form nested in consent."""
     if not doc or not all(r.get("el") for r in (*offer, *notice)):
         return False
-    a = client()
-
-    def panel(r):
-        el, found = r["el"], None
-        if ROLES.get(el.CurrentControlType) != r["role"] or (el.CurrentName or "").strip() != r["label"]:
-            return None
-        if r["role"] == "Edit" and (el.CurrentIsPassword or el.GetCurrentPropertyValue(VALUE)):
-            return None
-        for _ in range(24):
-            el = a.RawViewWalker.GetParentElement(el)
-            if not el:
-                return None
-            if el.CurrentControlType == 50030:
-                return found if a.CompareElements(el, doc) else None
-            if (el.CurrentAriaRole or "").casefold() in ("dialog", "alertdialog", "banner"):
-                if found is not None:
-                    return None
-                found = el
-        return None
-
     try:
-        letter = panel(offer[-1])
+        a = client()
+        letter = notice_panel(a, doc, offer[-1])
         if not letter or (letter.CurrentAriaRole or "").casefold() != "dialog":
             return False
         name = overlay.plain(letter.CurrentName)
         if overlay.COOKIE.search(name) or overlay.told(name) or overlay.BY_CLOSING.search(name):
             return False
-        return (all((other := panel(r)) and not a.CompareElements(letter, other) for r in notice)
-                and all((same := panel(r)) and a.CompareElements(letter, same) for r in offer[:-1]))
+        return (all((other := notice_panel(a, doc, r)) and not a.CompareElements(letter, other) for r in notice)
+                and all((same := notice_panel(a, doc, r)) and a.CompareElements(letter, same) for r in offer[:-1]))
     except (comtypes.COMError, OSError, AttributeError, ValueError):
         return False
 

@@ -70,11 +70,12 @@ def adverts():
         def perf_counter(s): return s.now
         def sleep(s, t): s.now += t
         def __getattr__(s, n): return getattr(was, n)
-    def numbered(state, *labels, player=7, hidden=False, kind="ytp-ad-simple-ad-badge"):
+    def numbered(state, *labels, player=7, hidden=False, kind="ytp-ad-simple-ad-badge", on_read=None):
         """Real badge reader, with only the Skip's own player and text nodes provided."""
         rows = [Fake(CachedName=name, CachedClassName=kind, CachedIsOffscreen=hidden) for name in labels]
         def find(scope, want, cache):
             assert scope == 4 and want == (deck.page.KIND, 50020)
+            if on_read: on_read()
             return Fake(Length=len(rows), GetElement=rows.__getitem__)
         return state, Fake(CurrentClassName="html5-video-player ad-showing", GetRuntimeId=lambda: (123, player), FindAllBuildCache=find)
     def run(looks, do, then=(None,), change=None, during=None, after_second=(None,)):
@@ -132,6 +133,19 @@ def adverts():
         next_ad = numbered("replacement", "Ad 2 of 2")
         check("a second advert after the first: its Skip is pressed as well", not run([True] * 20 + [numbered("skip", "Ad 1 of 2")], lambda: skip(skips="any"), [True] * 35 + [next_ad]) and log == ["skip ad", "skip second ad"], log)
         check("the first disabled Skip expired: press only the second advert's new button", not run([first, True, numbered("second disabled", "Ad 2 of 2"), next_ad], lambda: skip(skips="ad")) and log == ["skip second ad"], log)
+        ready, reused = numbered("skip", "Ad 1 of 2"), numbered("skip", "Ad 2 of 2")
+        check("the first disabled Skip is reused by the next advert", not run([first, True, reused], lambda: skip(skips="ad")) and log == ["skip ad"], log)
+        check("one button skips two numbered ads exactly once each", not run([ready], lambda: skip(skips="ad"),
+              [ready, True, ready, numbered("disabled", "Ad 2 of 2"), reused], after_second=[True, reused, None]) and log == ["skip ad"] * 2, log)
+        check("a gap and the same badge do not rearm Skip", not run([ready], lambda: skip(skips="ad"), [True, ready, None]) and log == ["skip ad"], log)
+        check("same button, different player", "changed" in run([first, numbered("skip", "Ad 2 of 2", player=8)], lambda: skip(skips="ad")) and not log, log)
+        check("a reused button cannot jump over an ad", "changed" in run([numbered("disabled", "Ad 1 of 3"), numbered("skip", "Ad 3 of 3")], lambda: skip(skips="ad")) and not log, log)
+        check("the reused button loses its new badge during the live video check", "changed" in run([first, reused], lambda: skip(skips="ad"), during=lambda b: setattr(b, "parent", first[1])) and not log, log)
+        switched = numbered("skip", "Ad 2 of 2", on_read=lambda: v.window.tabs[0].update(id=2))
+        check("the tab changes while reading the final badge", "lost sight" in run([first, reused, switched], lambda: skip(skips="ad")) and not log, log)
+        v.window.tabs[0].update(id=1)
+        check("same button, same tab but different video", "lost sight" in run([first, reused], lambda: skip(skips="ad"), change=lambda: setattr(v.window, "url", "https://www.youtube.com/watch?v=abcdefghijk")) and not log, log)
+        v.window.url = "https://www.youtube.com/watch?v=abcDEF12_-9"
         check("a brief gap cannot rearm an already pressed Skip", not run(["skip"], lambda: skip(skips="ad"), [True, "skip", None]) and log == ["skip ad"], log)
         check("the same ad after a gap still owns its disabled button", "changed" in run(["disabled", True, "replacement"], lambda: skip(skips="ad")) and not log, log)
         for bad in [numbered("replacement", "Ad 1 of 2"), numbered("replacement", "Ad 2 of 3"), numbered("replacement", "Ad 2 of 2", player=8),
