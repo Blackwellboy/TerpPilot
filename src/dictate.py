@@ -9,6 +9,7 @@ Only when something is marked and he says what to change about it, that order an
   Dictation     listens, reads all of the last sentences again and again as they get longer, and keeps the box in step
 """
 import collections
+import concurrent.futures
 import ctypes as c
 import difflib
 import queue
@@ -2299,12 +2300,75 @@ def combo(name):
     return sum(mods), code
 
 
+def altgr(keys):
+    """Windows also sees AltGr as Ctrl+Alt. Leave characters and dead keys
+    on every loaded layout alone, even when it isn't the current layout."""
+    if not keys or keys[0] not in (3, 7) or not (48 <= keys[1] <= 57 or 65 <= keys[1] <= 90):
+        return False
+    mods, code = keys
+    try:
+        u = c.windll.user32
+        layouts = (c.c_void_p * 64)()
+        count = u.GetKeyboardLayoutList(len(layouts), layouts)
+        if not 0 < count < len(layouts):
+            return True                         # couldn't check the full list
+        down, out = (c.c_ubyte * 256)(), c.create_unicode_buffer(9)
+        down[0x11] = down[0x12] = down[0xA2] = down[0xA5] = 0x80
+        if mods & 4:
+            down[0x10] = down[0xA0] = 0x80
+        for layout in layouts[:count]:
+            board = c.c_void_p(layout)
+            scan = u.MapVirtualKeyExW(code, 0, board)
+            # 4 leaves the user's pending accent alone. Negative means a dead key.
+            if u.ToUnicodeEx(code, scan, down, out, 8, 4, board) != 0:
+                return True
+    except (AttributeError, OSError):
+        return True
+    return False
+
+
+class KeyChanges:
+    """A posted message owns exactly one change, even when another post
+    fails or a held key delays delivery beyond the caller's timeout."""
+    def __init__(self):
+        self.lock, self.last, self.pending = threading.Lock(), 0, {}
+
+    def send(self, u, thread, key, timeout):
+        done = concurrent.futures.Future()
+        with self.lock:
+            self.last += 1
+            ticket = self.last
+            self.pending[ticket] = key, done
+        try:
+            if not u.PostThreadMessageW(thread, 0x8001, ticket, 0):
+                return False
+            try:
+                return done.result(timeout=timeout)
+            except concurrent.futures.TimeoutError:
+                return False if done.cancel() else done.result()
+        finally:
+            with self.lock:
+                self.pending.pop(ticket, None)
+
+    def apply(self, ticket, take):
+        with self.lock:
+            request = self.pending.pop(ticket, None)
+        if request:
+            key, done = request
+            if done.set_running_or_notify_cancel():
+                try:
+                    done.set_result(take(key))
+                except Exception as e:
+                    done.set_exception(e)
+
+
 class Key:
     """Works in every program. Windows says when it goes down; only from then on is it looked at, until it comes up."""
 
-    def __init__(self, name, held):
-        self.held, self.name, self.thread, self.new, self.up = held, "", 0, str(name), queue.Queue()
-        threading.Thread(target=self.watch, daemon=True).start()
+    def __init__(self, name, held, allowed=lambda keys: True):
+        self.held, self.allowed, self.name, self.number = held, allowed, "", 8
+        self.requests, self.up = KeyChanges(), queue.Queue()
+        threading.Thread(target=self.watch, args=(str(name),), daemon=True).start()
         self.up.get(timeout=5)
 
     def tell(self, down):
@@ -2314,36 +2378,36 @@ class Key:
             import traceback
             traceback.print_exc()
 
-    def take(self):
-        for one in dict.fromkeys((self.new, self.name, "Ctrl+Alt+D", "Ctrl+Alt+G")):
-            keys = combo(one)
-            if keys and native.u.RegisterHotKey(None, 7, keys[0] | 0x4000, keys[1]):
-                self.name, self.code = one, keys[1]
-                break
-        else:
-            self.name = ""                      # other programs own all of them
-        self.up.put(self.name)
+    def take(self, name):
+        keys = combo(name)
+        if not keys or altgr(keys) or not self.allowed(keys):
+            return False
+        if keys == combo(self.name):
+            return True
+        number = 15 - self.number               # alternate 7 and 8, so a failed change costs no key
+        if not native.u.RegisterHotKey(None, number, keys[0] | 0x4000, keys[1]):
+            return False
+        if self.name:
+            native.u.UnregisterHotKey(None, self.number)
+        self.number, self.name, self.code = number, name, keys[1]
+        return True
 
     def change(self, name):
         """Another key. Says which one it is now: the old one, if the new one belongs to somebody else."""
-        self.new = name
-        while self.up.qsize():          # an answer nobody waited for
-            self.up.get()
-        native.u.PostThreadMessageW(self.thread, 0x8001, 0, 0)
-        try:
-            return self.up.get(timeout=2)
-        except queue.Empty:             # he is holding the old one right now
-            return self.name
+        self.requests.send(native.u, self.thread, name, 2)
+        return self.name
 
-    def watch(self):
+    def watch(self, first):
         m, self.thread = native.w.MSG(), native.k.GetCurrentThreadId()
         native.u.PeekMessageW(c.byref(m), None, 0, 0, 0)            # from here on messages can be sent to it
-        self.take()
+        for name in dict.fromkeys((first, "Ctrl+Alt+D", "Ctrl+Alt+G")):
+            if self.take(name):
+                break
+        self.up.put(self.name)
         while native.u.GetMessageW(c.byref(m), None, 0, 0) > 0:
             if m.message == 0x8001:
-                native.u.UnregisterHotKey(None, 7)
-                self.take()
-            elif m.message == 0x312:
+                self.requests.apply(m.wParam, self.take)
+            elif m.message == 0x312 and self.name and m.wParam == self.number:
                 self.tell(True)
                 while native.u.GetAsyncKeyState(self.code) & 0x8000:
                     time.sleep(.008)
