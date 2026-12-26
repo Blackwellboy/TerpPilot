@@ -41,7 +41,7 @@ class Next:
     first: str = ""                                         # short words to try before the goal: a correction may be a request of its own
     direct: bool = False                                # a final phrase or the owner typing into this window
     began: float = 0.0                                  # a reply must have begun after the side question
-    typing: tuple | None = None                         # paused Type: window at the pause, () if unknown
+    typing: tuple[tuple, str, str] | None = None         # original window (() if unknown), prefix, literal
 
     def tell(self, what: str, **more: Any) -> None:
         if self.told:
@@ -719,9 +719,6 @@ class Assistant:
         if self.open and words.is_goodbye(t):
             self._voice("hush")
             return self._hang_up()
-        if self.begun and words.typing_start(self.begun[0]) and (joined := self._begun(t, typed, at)) != t:
-            target, self.begun = self.begun[3], None
-            return self._request(Next(joined, direct=True, began=at or time.time(), typing=target))
         mode = words.mode(t)
         if mode:
             self.begun = None
@@ -741,6 +738,10 @@ class Assistant:
             self.dictating, self.written = True, []
             self.book += 1
             return self._put("Dictating", "Say “done” to end")
+        if self.begun and words.typing_start(self.begun[0]) and (joined := self._begun(t, typed, at)) != t:
+            prefix, _, _, target = self.begun
+            self.begun = None
+            return self._request(Next(joined, direct=True, began=at or time.time(), typing=(target or (), prefix, t)))
         n = Next(t, direct=True, began=at or time.time())
         # Join only the owner's words from the same input. A routine, the
         # private return phrase and other programs each stand on their own.

@@ -80,7 +80,7 @@ def followup() -> int:
         original = pilot.typing_target()
         assert original and original[0] == other.pid
         sentence = "Close the window after work"
-        typed = pilot.run("Type " + sentence, typing=original)
+        typed = pilot.run("Write " + sentence, typing=(original, "Write", sentence))
         assert typed.status == "done" and not services.did, (typed, pilot.wrong, events[-6:])
         end = time.monotonic() + 3
         wanted = [sentence] + [""] * 11
@@ -105,7 +105,7 @@ def followup() -> int:
         print("ok  switching windows asks which app and leaves both open", flush=True)
 
         desk.front(desk.same(player))
-        refused = pilot.run("Type Close the window", typing=original)
+        refused = pilot.run("Type in Close the window", typing=(original, "Type in", "Close the window"))
         assert refused.status == "ask" and not services.did and desk.same(player).current, (refused, pilot.wrong)
         assert other.poll() is None and json.loads(log.read_text()) == wanted
         print("ok  changing windows after Type leaves both GTK windows and the text intact", flush=True)

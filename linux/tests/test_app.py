@@ -617,11 +617,19 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
 
 
-@pytest.mark.parametrize("change", [
-    "same", "long", "switch", "worker", "dispatch", "unknown", "lost", "private", "password",
-    "terminal", "two commands", "Stop", "Cancel",
+@pytest.mark.parametrize("change,prefix,final", [
+    (case, "Type", "Close the window after work")
+    for case in ("same", "long", "switch", "worker", "dispatch", "unknown", "lost", "private", "password", "terminal")
+] + [
+    ("same", "Type in", "hello world"), ("same", "Write", "Close the window"),
+    ("same", "Type", '"Quiet mode"'), ("worker", "Write", "Close the window"),
+    ("two commands", "Type", "Close the window and press Enter"),
+    ("two commands", "Write", "Close the window and press Enter"),
+    ("destination", "Write", "hello to notes.txt"), ("composition", "Write", "a poem about spring"),
+    ("interrupt", "Type", "Stop"), ("interrupt", "Type", "Cancel"),
+    ("interrupt", "Type", "Start dictation"), ("interrupt", "Type", "Quiet mode"),
 ])
-def test_paused_type_is_literal_and_bound_to_the_original_window(change):
+def test_paused_type_is_literal_and_bound_to_the_original_window(change, prefix, final):
     from types import SimpleNamespace
     from fake import FakeBrain, FakeServices
     from terp.pilot import Pilot as RealPilot
@@ -656,7 +664,7 @@ def test_paused_type_is_literal_and_bound_to_the_original_window(change):
     a._do = lambda fn, n, o, quick, *_: results.append((quick, o.status if o else None))
     if change == "unknown":
         desk.stack = lambda: []
-    a._heard("Type", True, time.time())
+    a._heard(prefix, True, time.time())
     assert a.begun and not results and not original.reads
     desk.stack = desk.windows
     if change == "switch":
@@ -671,25 +679,22 @@ def test_paused_type_is_literal_and_bound_to_the_original_window(change):
         services.closed_to.add("notes")
     elif change == "password":
         original.swap(1, secret=True)
-    a._heard("Close the window", False, time.time())
-    a._half("Close the window")
+    preview = "Close the window" if final.startswith("Close the window") else final
+    a._heard(preview, False, time.time())
+    a._half(preview)
     assert not results and not services.did and not original.did and not twin.did
     if change == "long":                            # the same sentence ends after the starter timeout
         goal, when, typed, target = a.begun
         a.begun = goal, when - 13, typed, target
         a.began -= 13
-    final = "Close the window after work"
-    if change in ("Stop", "Cancel"):
-        final = change
-    elif change == "two commands":
-        final = "Close the window and press Enter"
     a._heard(final, True, time.time())
     assert not a.begun and not brain.asked and not services.did and not desk.did and not twin.did
+    assert a.dictating == (final == "Start dictation") and a.quiet == (final == "Quiet mode")
     if change in ("same", "long"):
-        assert results == [(False, "done")] and original.did == ["type " + final]
+        assert results == [(False, "done")] and original.did == ["type " + final.strip('"')]
     else:
         assert not original.did
-        if change in ("Stop", "Cancel"):
+        if change == "interrupt":
             assert not results
         else:
             assert results == [(False, "declined" if change == "terminal" else "ask")]

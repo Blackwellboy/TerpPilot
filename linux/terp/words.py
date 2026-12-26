@@ -158,7 +158,7 @@ _SCRATCH = re.compile(r"(?:(?:um|uh|no|wait|okay|oh|actually) )*(?:scratch|delet
 
 def mode(text: str) -> str | None:
     """The way of listening that is asked for: "dictate", "loud", "hush", or nothing."""
-    if len(text) > 200 or "?" in text and not re.match(r"(?i)\W*(?:can|could) you\b", text):
+    if len(text) > 200 or re.fullmatch(r'\s*["“][^"”]+["”]\W*', text) or "?" in text and not re.match(r"(?i)\W*(?:can|could) you\b", text):
         return None
     said = clean(text)
     for name, rule in (("dictate", _DICTATE), ("loud", _LOUD), ("hush", _HUSH)):
@@ -227,9 +227,10 @@ def continuable(text: str) -> bool:
     return starter(text) or bool(_BEGUN.fullmatch(clean(text)))
 
 
-def typing_start(text: str) -> bool:
+def typing_start(text: str) -> str | None:
+    """The complete verb at a typing pause. 'In' belongs to 'type in'."""
     m = _BEGUN.fullmatch(clean(text))
-    return bool(m and m[1] in ("type", "type in", "write"))
+    return m[1] if m and m[1] in ("type", "type in", "write") else None
 
 
 def stump(text: str) -> str | None:

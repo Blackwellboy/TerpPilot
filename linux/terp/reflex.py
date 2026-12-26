@@ -635,11 +635,32 @@ def _typed(text: str, screen, rows) -> dict | None:
     m = _TYPE.match(text)
     if not m or screen is None:
         return None
-    what, colon = m[3], bool(m[2])
+    return _type_words(m[3], screen, rows, m[1].lower() == "write", bool(m[2]))
+
+
+def paused_type(prefix: str, rest: str, screen) -> Step | None:
+    """Parse only the dictated part, never a command, shortcut or second step."""
+    verb = words.typing_start(prefix)
+    # Don't drop an unfinished object ("write a" ... "letter") or a destination.
+    if not verb or not clean(prefix).endswith(verb) or not rest.strip() or len(rest) > 1000:
+        return None
+    what = rest.strip()
+    if not _QUOTED.fullmatch(what.strip(" .!")):
+        if _THEN.search(what) or _SENTENCE.search(what) or re.search(
+                r"(?i)\b(?:to|in|into) (?:a |the |my |this )?(?:file\b|document\b|\S*[/\\]|\S+\.\w+\b)", what):
+            return None
+    # "Write" ... "Close the window" is as literal as "Type" ... "Close the window".
+    # Keep the ordinary composition checks for "Write" ... "a poem" or "Ada a letter".
+    write = verb == "write" and not re.match(rf"(?:{_VERBS})\b", clean(what))
+    step = _type_words(what, screen, lambda: screen.rows, write, prefix.rstrip().endswith(":"))
+    return Step(step) if step and step["do"] == "type" else None
+
+
+def _type_words(what: str, screen, rows, write: bool, colon: bool) -> dict | None:
     q = _QUOTED.fullmatch(what.strip(" .!"))
     if q:
         what = q[1]
-    elif _QUOTED.search(what) or not colon and (_ABOUT.match(what) or m[1].lower() == "write" and not _OPENERS.match(what)) or _TRAILS.search(what) or "?" in what and m[1].lower() == "write":
+    elif _QUOTED.search(what) or not colon and (_ABOUT.match(what) or write and not _OPENERS.match(what)) or _TRAILS.search(what) or "?" in what and write:
         return None
     if not q and (_joined_order(clean(what)) or re.search(r"(?i)\b(?:and|then|but) (?:send|post|save|submit|don't|do not|not)\b", what)):
         return None

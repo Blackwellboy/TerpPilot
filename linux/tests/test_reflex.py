@@ -199,6 +199,16 @@ def test_writes_only_in_a_text_box(cursor):
     assert do("type hello world", form(cursor=cursor)) is None
 
 
+def test_paused_type_preserves_the_boundary_between_verb_and_words():
+    s = form(cursor=1)
+    assert reflex.paused_type("Please type in.", "hello world", s) == {"do": "type", "text": "hello world"}
+    assert reflex.paused_type("Type", "out of stock", s) == {"do": "type", "text": "out of stock"}
+    assert reflex.paused_type("Write", "Close the window", s) == {"do": "type", "text": "Close the window"}
+    for prefix, rest in [("Write a", "letter"), ("Write", "to my file"), ("Type in", "lamps in the search box"),
+                         ("Write", "Close the window. Press Enter"), ("Open", "Firefox")]:
+        assert reflex.paused_type(prefix, rest, s) is None
+
+
 # ---- what has to be left to somebody who thinks ----
 
 NOTHING = """open the pod bay doors

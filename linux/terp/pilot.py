@@ -478,7 +478,7 @@ class Pilot:
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
         return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice)
 
-    def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple | None = None) -> Told | None:
+    def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple[tuple, str, str] | None = None) -> Told | None:
         """Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and None comes back.
         `guest`: another program asked, not the user. `armed`: arm() was called when the job was given. `more`: it belongs to the request before, as the steps of a routine do.
         `work`: done instead of the goal, with the same care about stop, private windows and a yes (guests.py)."""
@@ -511,7 +511,7 @@ class Pilot:
             return self._finish("error", "The part of me that asks before something happens is missing, so I do nothing.")
         try:
             if typing is not None:
-                return None if quick else self._paused_type(goal, typing)
+                return None if quick else self._paused_type(*typing)
             if shut:
                 return self._close_opened(opened if self._direct else None, epoch)
             if (not work and (reply := SIDE_REPLY.fullmatch(flat(goal)))
@@ -761,17 +761,17 @@ class Pilot:
             pass
         return ()
 
-    def _paused_type(self, goal: str, target: tuple) -> Told:
+    def _paused_type(self, target: tuple, prefix: str, rest: str) -> Told:
         """Only the literal type shortcut, never a second command or a planner retry."""
         try:
             self.screen = s = self.desktop.current() if self._direct and target and self.reflex else None
         except Trouble:
             s = None
         if (s is not None and s.key > 0 and s.pid == target[0] and self.typing_target() == target
-                and self._reads(s) and (steps := self._match(goal)) and len(steps) == 1 and steps[0].act == "type"):
+                and self._reads(s) and (step := self.reflex.paused_type(prefix, rest, s))):
             self._typing_target = target
             self._draft = self._sought = None
-            if result := self._short(steps, []):
+            if result := self._short([step], []):
                 return result
         self._check()
         return self._finish("ask", "Please focus the text box and say what to type in one request.")
