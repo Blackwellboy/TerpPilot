@@ -839,7 +839,20 @@ ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許"
 
 def mandarin_breaks(text, w):
     closing = []
-    title_end = None
+    title_end = key_end = None
+
+    def key_label(start):
+        # The instruction or field names a key. The label itself can just as
+        # well be a book title (书名：《Enter》), or a user-defined shortcut.
+        lead = text[max(0, start - 32):start].rstrip(" \t:：,，、;；—-")
+        if lead.endswith(("按", "按下", "按住", "按一下", "敲", "敲击", "敲擊")):
+            return True
+        field = lead.replace("鍵", "键").removesuffix("如下")
+        for suffix in ("说明", "說明", "提示", "操作", "设置", "設定"):
+            if field.endswith(suffix):
+                field = field[:-len(suffix)].rstrip()
+                break
+        return field.endswith(("按键", "快捷键", "热键", "熱键", "键盘", "键盤", "键位", "组合键", "組合键", "功能键"))
 
     def letter(i):
         return 0 <= i < len(text) and text[i].isascii() and text[i].isalpha()
@@ -928,7 +941,7 @@ def mandarin_breaks(text, w):
         return False
 
     def replace(m):
-        nonlocal title_end
+        nonlocal title_end, key_end
         if not m[1]:
             closes = closing and m[0] == closing[-1][0]
             if m[0] in "'’" and letter(m.start() - 1):
@@ -936,7 +949,9 @@ def mandarin_breaks(text, w):
                     return m[0]
             if closes:
                 _, start = closing.pop()
-                if not closing and m[0] == "》" and text[start + 1:m.start()].strip():
+                if not closing and key_label(start):
+                    key_end = m.end()
+                elif not closing and m[0] == "》" and text[start + 1:m.start()].strip():
                     while start and text[start - 1] in " \t":
                         start -= 1
                     if not start or text[start - 1] in "\n。.!！?？…:：,，、;；":
@@ -944,7 +959,15 @@ def mandarin_breaks(text, w):
             elif m[0] in ZH_QUOTES:
                 closing.append((ZH_QUOTES[m[0]], m.start()))
             return m[0]
-        if closing or literal(m) or quoted_label(m):
+        if closing or literal(m):
+            return m[0]
+        if m.start() == key_end:
+            # The first verb describes the key. Only further commands break the line.
+            first, *rest = w.break_word.findall(m[1])
+            if not rest:
+                return m[0]
+            return text[m.start():m.start(1)] + first + "".join(w.marks[word] for word in rest)
+        if quoted_label(m):
             return m[0]
         return "".join(w.marks[word] for word in w.break_word.findall(m[1]))
 

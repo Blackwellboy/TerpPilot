@@ -77,6 +77,10 @@ def mandarin():
         "按“Enter”换行。换行，下一项。": "按“Enter”换行。\n下一项。",
         "按「回車」換行！換行，下一項。": "按「回車」換行！\n下一項。",
         "按“Enter”换行. 换行，下一项。": "按“Enter”换行.\n下一项。",
+        "按键说明：《Enter》换行换行，下一项。": "按键说明：《Enter》换行\n下一项。",
+        "书名：《Enter》换行。 换行，作者。": "书名：《Enter》\n\n作者。",
+        "按键说明。書名：《回車》換行！換行，作者。": "按键说明。書名：《回車》\n\n作者。",
+        "用键盘输入书名：《三体》换行。 换行，作者。": "用键盘输入书名：《三体》\n\n作者。",
         "选项：换行，不换行（默认）都可以。": None,
         "選項如下：換行、自動換行（預設）均可。": None,
         "备选项：换行，不换行都可以。": None, "可选：换行、不换行皆可。": None,
@@ -108,9 +112,17 @@ def mandarin():
         "你好！換行。明天見": "你好！\n明天見", "你好？ 新段落。 明天见": "你好？\n\n明天见",
         "你好. 换行, 明天见": "你好.\n明天见", "他说“你好，换行，明天见。”，换行，再见": "他说“你好，换行，明天见。”\n再见",
     }
+    d = dictate.Dictation(Fake(desktop=Fake(front=None)))
     for left, right in ("“”", "‘’", "「」", "『』", '""', "''", "＂＂", "《》", "«»"):
         cases[f"请检查{left}换行{right}功能。"] = None
         cases[f"按{left}Return{right}换行，继续。"] = None
+        for field, key, verb in (("按键说明：", "Enter", "换行"), ("快捷鍵說明: ", "Shift+回車", "換行"), ("请按下", "F9", "另起一段")):
+            phrase = field + left + key + right + verb
+            for stop in ("。", "!", "，"):
+                cases[phrase + stop] = None
+                cases[phrase + stop + " 换行，下一项。"] = phrase + stop + "\n下一项。"
+                d.old = dictate.written(phrase + stop)
+                check("after a pause: " + d.old, d.all("换行，下一项。"), phrase + stop + "\n下一项。")
         cases[f"他说{left}你好，另起一段，明天见。{right}"] = None
         quoted = f"他说{left}你好，换行，明天见。{right}"
         cases[quoted + "换行，下一行"] = quoted + "\n下一行"
