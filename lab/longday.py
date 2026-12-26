@@ -160,6 +160,9 @@ class Day:
         self.desk, self.pad = Desk("day"), Desk("pad", "pad.ps1"); server.only.update((self.desk.pid, self.pad.pid)); self.browser()
         server.js("navigator.mediaDevices.getUserMedia=async()=>pretend();1")
 
+    def leave_card(self):
+        if p := self.s.pending:
+            self.server.asks(dict(t="answer", yes=False, of=p["card"]["of"]))
     def browser(self):
         pid, self.page = lc.reuse(self.s.hands, f"http://127.0.0.1:{self.web.server_port}/day.html"); self.server.only.add(pid); self.d.opener = lc.tab
     def look_at(self, what): self.d.front = self.page if what == "page" else next(x["window_id"] for x in self.d.windows() if x["pid"] == getattr(self, what).pid)
@@ -185,7 +188,7 @@ class Day:
     def agent(self): self.serial += 1; self.ask(f"start an agent that compares the prices in list {self.serial}")
     def timer(self): self.serial += 1; self.ask(f"set a timer for {self.serial} minutes for list {self.serial}"); self.ask(f"cancel the timer for list {self.serial}")
     def no(self):
-        t = threading.Timer(0, lambda: until(lambda: self.s.pending, 20) and (time.sleep(.3), self.server.asks(dict(t="answer", yes=False)))); t.start(); self.ask("delete the first order", "desk", ("declined",)); t.join()
+        t = threading.Timer(0, lambda: until(lambda: self.s.pending, 20) and (time.sleep(.3), self.leave_card())); t.start(); self.ask("delete the first order", "desk", ("declined",)); t.join()
     def halt(self): threading.Timer(.5, self.s.stop).start(); self.ask("read it slowly", "desk", ("stopped",))
     def dictate(self):
         typed = lambda: json.dumps(self.pad.state()).count("package"); was = typed(); self.n += 1; self.look_at("pad"); self.s.key_held(True); until(lambda: self.server.js("!!mic&&!!feed"), 5); time.sleep(.1); self.play("dear"); self.s.key_held(False)
@@ -205,7 +208,7 @@ class Day:
     def asked(self):
         """The PC goes to sleep while a question is open. The question stands there again afterwards, and a yes to it still counts."""
         t = threading.Thread(target=self.ask, args=("delete the first order", "desk")); t.start(); until(lambda: self.s.pending, 20); time.sleep(1); post(0x218, 4); post(0x218, 0x12); post(0x218, 7); time.sleep(1.5)
-        back = until(lambda: self.server.js("ready&&holding&&text[0]"), 8); back or self.odd.append(("a question", "was gone after a sleep", "")); time.sleep(3); self.server.js("$('yes').click();1") if back else self.server.asks(dict(t="answer", yes=False)); t.join(20); "deleted" in json.dumps(self.desk.state()).lower() or self.odd.append(("a question", "his yes did nothing", ""))
+        back = until(lambda: self.server.js("ready&&holding&&text[0]"), 8); back or self.odd.append(("a question", "was gone after a sleep", "")); time.sleep(3); self.server.js("$('yes').click();1") if back else self.leave_card(); t.join(20); "deleted" in json.dumps(self.desk.state()).lower() or self.odd.append(("a question", "his yes did nothing", ""))
     def unplug(self):
         for some in ([BIG, SIDE], [BIG]): self.server.window_does(screens=some, changed=True); post(0x7E, 32, 1080 << 16 | 1920); time.sleep(.8)            # WM_DISPLAYCHANGE
     def killed(self): [p.kill() for what, p in tree() if what == "claude"]; self.talk()
@@ -251,7 +254,7 @@ class Day:
         mix += {2: [self.alarms], 4: [self.midnight], 6: [lambda: self.offline(100)], 7: [self.crashed, self.asked], 9: [self.summer], 11: [self.alarms]}.get(i, [])
         for f in mix:
             try: f()
-            except Exception as e: self.odd.append((getattr(f, "__name__", "?"), "broke", repr(e)[:300])); self.s.pending and self.server.asks(dict(t="answer", yes=False))
+            except Exception as e: self.odd.append((getattr(f, "__name__", "?"), "broke", repr(e)[:300])); self.s.pending and self.leave_card()
 
 
 def nothing_in_temp(when=""):

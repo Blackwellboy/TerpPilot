@@ -3452,6 +3452,15 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 except PermissionError as e:
+                    if (isinstance(e.__cause__, pc.ReplyExpired) and mode == "sessions"
+                            and step.get("do") == "agent" and step.get("act") in ("ask", "send")
+                            and (returning or self.session_report)):
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        # End the pass before any further steps run. The watch
+                        # retains its observed baseline, never this proposal.
+                        self.first_sessions = self.session_report
+                        return finish("waiting", "The reply timed out. I didn't send it. I'm still watching your sessions.", expired_reply=True)
                     ending = dict(zip(("do", "say"), self.sorry(e)))
                 except small.Which as e:
                     ending = dict(do="ask", say=str(e))

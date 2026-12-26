@@ -1134,17 +1134,22 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if named and not remote and not quoted and len(there) < 2 and not veiled and not added(text, said) and not envelope.outside(text, self.host.said or "", getattr(page, "text", "")):
             return False
         turn = self.turn
-        if not self.approve(text, title, app) or turn != self.turn:
+        expiry = threading.Event() if getattr(pilot, "tracking_sessions", False) else None
+        approved = self.approve(text, title, app, expiry=expiry) if expiry else self.approve(text, title, app)
+        if not approved or turn != self.turn:
+            if not approved and turn == self.turn and expiry and expiry.is_set():
+                raise pc.ReplyExpired("the reply timed out, so it was not sent")
             raise pc.Declined("he did not say yes, so nothing was sent")
         return True
 
-    def approve(self, text, title, app):
+    def approve(self, text, title, app, *, expiry=None):
+        options = {"expiry": expiry} if expiry is not None else {}
         title = title[:60].replace('"', "'")
         place = title if re.search(rf"(?:^|\bin )(?:{CALLED[app]})$", title.lower()) else f"{title} in {APPS[app]}"     # "Codex", "the billing one in Codex"
         rows = [x for x in text.splitlines() if x.strip()]
         if len(rows) > 3 and len(text) < 30_000:            # a briefing keeps its lines on the card
-            return self.host.approve(f"Send this to {place}", many=rows)
-        return self.host.approve(f'Send "{text}" to {place}', title)
+            return self.host.approve(f"Send this to {place}", many=rows, **options)
+        return self.host.approve(f'Send "{text}" to {place}', title, **options)
 
     def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, keep_closed=True, *, targeted_stop=False):
         """Hand it over, then look in the app whether it is there. If that chat is closed, the message is kept for it. said, asked: his words and answers that led to it, for agentlog.py."""

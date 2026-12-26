@@ -3049,7 +3049,7 @@ class Session:
             return f"Should I {what[0].lower() + what[1:]}?"
         return f"{what}{': ' + below(item) if item else ''}. Should I?"
 
-    def approve(self, what, chosen="", who="", many=()):
+    def approve(self, what, chosen="", who="", many=(), *, expiry=None):
         """Blocks the job until the user says or clicks yes. Anything unclear, late or missing is a no.
         Work in the background may ask as well, so one question waits for the one before it. who: the other program that wants it.
         many: a list this one yes is for. All of it is on the card, the first few are said."""
@@ -3060,7 +3060,7 @@ class Session:
             if p and p.get("lent"):                 # that one can wait, and is open somewhere else as well
                 self.answer(False, "later", p)
         try:
-            return not door.left() and self.ask_him(what, chosen, who or getattr(extras.ASKING, "who", ""), many, own=who.startswith("The add-on ")) and not door.left()       # a step that nobody waits for any more gets no yes
+            return not door.left() and self.ask_him(what, chosen, who or getattr(extras.ASKING, "who", ""), many, own=who.startswith("The add-on "), expiry=expiry) and not door.left()       # a step that nobody waits for any more gets no yes
         finally:
             self.asking.release()
 
@@ -3101,7 +3101,7 @@ class Session:
         job = who and self.outside.now
         return self.outside.about(job) if job and job.who == who else ""
 
-    def ask_him(self, what, chosen, who="", many=(), lent=None, own=False):
+    def ask_him(self, what, chosen, who="", many=(), lent=None, own=False, *, expiry=None):
         of = what, chosen
         item = "\n".join(map(words.shown, many)) or (chosen if isinstance(chosen, str) else ", ".join(filter(None, map(words.shown, chosen))))        # the card shows all of it, the voice the beginning
         room = 30000 if many else 6000
@@ -3178,6 +3178,10 @@ class Session:
             lent["how"] = p["how"]
         agentlog.answered(what, item, p["yes"], p["how"], bool(lent) and not lent["once"])
         self.unanswered = p["how"] in ("", "too late")        # nobody answered. That is a no as well, but not his
+        # Only the card that ran out of time can release its watcher.
+        # A late job, a refusal, Stop, and other threads' questions cannot.
+        if expiry is not None and not lent and not p["how"] and not p["yes"]:
+            expiry.set()
         return p["yes"]
 
     def put_aloud(self, question, p):
@@ -3198,7 +3202,7 @@ class Session:
         if not p:
             return
         dwell = bool(yes and of and of == p["card"].get("dwell"))
-        if of and of != p["card"]["of"] and not dwell or yes and not of and access.manual(p.get("card")):
+        if (of is not None and of != p["card"]["of"] and not dwell) or (yes and not of and access.manual(p.get("card"))):
             return
         if yes and not p["done"].is_set() and self.hurried(p, now):
             return
@@ -3873,9 +3877,15 @@ class Session:
                         r = dict(r, status="fail", say="I could not keep watching that " + ("set of sessions." if mode == "sessions" else "window."))
                     else:
                         with self.lane:
-                            if epoch == self.epoch and not self.terppilot.halted:
+                            if (epoch == self.epoch and not self.terppilot.halted
+                                    and getattr(self, "standing", None) is returning):
                                 self.standing = onward
-                                r = dict(r, status="watching", say=r["say"] if returning else onward.line + ". Say Stop when you're done.")
+                                notice = r["say"] if returning else onward.line + ". Say Stop when you're done."
+                                if not returning and r.get("expired_reply"):
+                                    notice = r["say"] + " Say Stop to finish."
+                                r = dict(r, status="watching", say=notice)
+                            else:
+                                r = dict(r, status="stopped", say="")
                 if not pickup and not r.get("turn") and not later:
                     r = door.ask(self.host, "hello", "helped", r, other=r, right=lambda x: isinstance(x, dict) and "say" in x)
             except Exception as e:
@@ -3899,8 +3909,10 @@ class Session:
                     self.tried_it(goal, upto, r)
                 r = door.ask(self.host, "hello", "easier", r, other=r, right=lambda x: isinstance(x, dict) and "say" in x)
             slow.cancel()
-            if returning and getattr(self, "standing", None) is returning and r["status"] != "watching":
-                self.standing = None       # an error, a refusal or an unanswered question ends the watch
+            if returning and r["status"] != "watching":
+                with self.lane:
+                    if getattr(self, "standing", None) is returning:
+                        self.standing = None       # an error or refusal ends only this watch
             if ours:
                 ours.over = ours.held = True    # its steps are among those of this request now
             start = head and head.sure or start
@@ -4818,7 +4830,7 @@ class Server:
             elif d["t"] == "stop":
                 s.stop()
             elif d["t"] == "answer":
-                s.clicked(d.get("yes") is True, d.get("of"))
+                s.clicked(d.get("yes") is True, d.get("of") or "")
             elif d["t"] == "undo":              # beside a result, on the bar
                 threading.Thread(target=s.unwanted, args=(d.get("n"),), daemon=True).start()
             elif d["t"] == "skip":              # one that waits, on the bar
@@ -5042,7 +5054,7 @@ class Server:
         elif kind == "stop":
             s.stop()
         elif kind == "answer":
-            s.clicked(d.get("yes") is True, d.get("of"))
+            s.clicked(d.get("yes") is True, d.get("of") or "")
         else:                                   # a click on an add-on's card: {"t":"work","do":"stop","id":...}
             threading.Thread(target=s.host.clicked, args=(d,), daemon=True).start()
 

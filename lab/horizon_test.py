@@ -2447,7 +2447,7 @@ def session(w, plan):
     s.dictation = Fake(on=False, drop=lambda: None)
     s.pushed, s.records, s.failures = [], [], []
     s.host = Fake(addons={}, busy=lambda: False, shown=0, noted=lambda *a: None, stop=lambda **k: None)
-    s.push, s.log = lambda **m: s.pushed.append(m), lambda what, **k: s.records.append((what, k))
+    s.push, s.log = lambda **m: s.pushed.append(m), lambda event, **k: s.records.append((event, k))
     s.tell = s.speak = s.look_on = s.done_quietly = s.rests = s.refresh = lambda *a: None
     s.rung = s.beside = s.called_off = s.moded = lambda *a: False
     s.mode = ""
@@ -3818,6 +3818,111 @@ class Calls(unittest.TestCase):
                 self.until(s, lambda: s.standing is not before)
                 self.assertIsNone(s.standing)
                 self.assertFalse(w.did)
+
+    def reply_card(self, once=False):
+        """Real worker, watch and approval card. Only the sessions, planner and card wait are simulated."""
+        import agents
+        goal = ("Send a reply to the session that needs me" if once else
+                "Handle all my sessions and run everything while I'm gone until I tell you to stop")
+        rows = [dict(app="codex", id=name.lower(), title=name, state="working", updated=1)
+                for name in ("Billing", "Search")]
+        x = Fake(cards=[], sent=[], polls=0, release=threading.Event(), rows=rows)
+        def look(wait):
+            x.polls += 1
+            return [dict(app="codex", ok=True, rows=[dict(row) for row in rows])]
+        def serve(step, window):
+            if step["act"] == "status":
+                step.observe(look(0))
+                return "Waiting: " + ", ".join(r["title"] for r in rows if r["state"] == "needs_you")
+            agent.allow(step["text"], step["to"], "codex")
+            x.sent.append(step["to"])
+            return "Sent."
+        def reply(name):
+            return dict(do="agent", act="send", to=name, text="Continue with the tests")
+        def plan(text):
+            n = len(s.terppilot.brain.prompts)
+            if n == 1:
+                return "look wait\n"
+            action = dict(do="agent", act="status") if n % 2 == 0 else reply(rows[1 if n > 3 else 0]["title"])
+            return [action, dict(do="look")]
+        self.enterContext(patch.dict(app.access.wants, reader="off", answer="usual", patience="usual"))
+        self.enterContext(patch.object(app.agentlog, "answered"))
+        s = x.s = self.begin(Stage(), plan)
+        self.addCleanup(x.release.set)
+        s.asking, s.showing = threading.Lock(), threading.RLock()
+        s.speakers, s.lastly, s.speaking = Fake(others=lambda: False), "", False
+        s.terppilot.host, s.host.s, s.host.terppilot = s.host, s, s.terppilot
+        def approve(*args, **kwargs):
+            yes = s.approve(*args, **kwargs)
+            s.unanswered = True  # another question timing out must not turn an explicit No into expiry
+            return yes
+        s.host.approve = approve
+        s.host.said = s.host.order = goal
+        s.host.stop = lambda *a, **k: None
+        agent = agents.Agents.__new__(agents.Agents)
+        agent.host = s.host
+        part = Fake(known=[], fresh=0., DO={"agent"}, look=look, serve=serve)
+        s.host.addons["agents"] = part
+        s.host.owner = lambda do: part if do == "agent" else None
+        s.host.quick = lambda text, window: reply("Billing") if once else None
+        def push(**m):
+            s.pushed.append(m)
+            if m.get("t") == "hold":
+                done = s.pending["done"]
+                done.wait = lambda timeout: x.release.wait(3) and done.is_set()
+                x.cards.append(m)
+        s.push = push
+        x.results = lambda: [r["status"] for k, r in s.records if k == "result"]
+        s.jobs.put((s.epoch, goal, [], None))
+        if not once:
+            self.until(s, lambda: s.standing)
+            rows[0].update(state="needs_you", updated=2)
+        self.until(s, lambda: x.cards)
+        return x
+
+    def test_management_reply_timeout_keeps_watching_other_sessions(self):
+        x = self.reply_card()
+        s = x.s
+        x.release.set()  # nobody answered the first card
+        self.until(s, lambda: len(x.results()) >= 2)
+        self.assertEqual(x.results(), ["watching", "watching"])
+        self.assertIsNone(s.pending)
+        self.assertIn("timed out", [r["say"] for k, r in s.records if k == "result"][-1])
+        self.assertTrue(s.standing)
+        polls = x.polls
+        self.until(s, lambda: x.polls >= polls + 3)
+        self.assertEqual((len(s.terppilot.brain.prompts), len(x.cards), x.sent), (3, 1, []))
+        x.release.clear()
+        x.rows[1].update(state="needs_you", updated=2)
+        self.until(s, lambda: len(x.cards) >= 2)
+        self.assertEqual([c["item"] for c in x.cards], ["Billing", "Search"])
+        s.pending["shown"] -= s.pending["reads"] + 1  # beyond the accidental double-click guard
+        s.clicked(True, x.cards[0]["of"])  # a delayed click must not answer the new card
+        self.assertFalse(s.pending["done"].is_set())
+        s.clicked(False, x.cards[1]["of"])
+        x.release.set()
+        self.until(s, lambda: len(x.results()) >= 3)
+        self.assertEqual(x.results()[-1], "declined")
+        self.assertFalse(s.standing)
+        self.assertFalse(x.sent)
+
+    def test_management_reply_no_stop_and_one_shot_do_not_resume(self):
+        for answer in ("no", "too late", "stop", "one shot"):
+            with self.subTest(answer=answer):
+                once = answer == "one shot"
+                x = self.reply_card(once)
+                s = x.s
+                if answer == "no":
+                    s.clicked(False, x.cards[0]["of"])
+                elif answer == "too late":
+                    s.answer(False, "too late")
+                elif answer == "stop":
+                    s.stop()
+                x.release.set()
+                self.until(s, lambda: len(x.results()) >= (1 if once else 2))
+                self.assertEqual(x.results()[-1], "stopped" if answer == "stop" else "declined")
+                self.assertFalse(s.standing)
+                self.assertEqual((len(x.cards), x.sent), (1, []))
 
     def disconnected_watch(self, action="", lost=False, retry_fails=False):
         """A real returning management job. Only its planner, agent and clock are synthetic."""
