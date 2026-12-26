@@ -132,6 +132,95 @@ private final class Awaited: @unchecked Sendable {
 }
 
 @Suite struct ReactJobs {
+    @Test(arguments: ["requested", "sibling", "wrong app", "original", "browser", "stop"])
+    func aNamedAppTakesOnlyItsOwnRemainingClauses(_ change: String) async throws {
+        let s = Fake([key(1, "Done")]), d = Desk(s), (p, brain) = pilot(d, []), log = Awaited(p)
+        s.app = "Uploader"; s.bundle = "test.uploader"
+        s.onPress = { view, _ in view.rows = [key(4, "New Note")] }
+        let notes = Fake([key(2, "New Note")]), sibling = Fake(notes.rows)
+        notes.key = 2; sibling.key = 3
+        if change == "wrong app" { notes.app = "Notepad"; notes.bundle = "test.notepad" }
+        if change == "browser" { notes.isBrowser = true; notes.url = "https://other.example" }
+        notes.onPress = { view, _ in view.rows = [] }
+        d.apps.insert("notes")
+        d.onOpen = { [weak d, weak p] _ in
+            if change == "original" { return s }
+            d?.front = change == "sibling" ? sibling : notes
+            if change == "stop" { p?.halt() }
+            return notes
+        }
+        p.approve = { _ in true }
+        let result = await p.run("When it says Uploaded, click Done and open Notes and press New Note")
+        #expect(result?.status == .done && s.did.isEmpty && d.did.isEmpty)
+        let w = try #require(log.watches.first)
+        s.rows.append(text(3, "Uploaded"))
+        #expect(w.look() == .nothing && came(w.look()) != nil)
+        let out = await p.follow(w)
+        #expect(s.pressed == [1] && d.did.map { $0.lowercased() } == ["open notes"])
+        #expect(sibling.did.isEmpty && brain.asked.isEmpty)
+        if change == "requested" {
+            #expect(notes.pressed == [2] && out?.status == .done)
+        } else {
+            #expect(notes.did.isEmpty && out?.status != .done)
+        }
+    }
+
+    @Test func anApprovalDoesNotMoveToTheOpenedApp() async throws {
+        let s = Fake([key(1, "Send")]), d = Desk(s), (p, _) = pilot(d, [])
+        s.app = "Mail"; s.bundle = "test.mail"
+        let notes = Fake([key(1, "Send")]); notes.key = 2
+        d.apps.insert("notes")
+        d.onOpen = { [weak d] _ in d?.front = notes; return notes }
+        s.onPress = { view, _ in view.rows = [] }
+        let w = try Watch(s, .shows("Uploaded"), goal: "press Send and open Notes and press Send")
+        var asked = 0
+        p.approve = { _ in asked += 1; return asked == 1 }
+        let result = await p.follow(w)
+        #expect(result?.status == .declined && asked == 2)
+        #expect(s.pressed == [1] && notes.did.isEmpty)
+    }
+
+    @Test(arguments: ["native", "sheet", "other app", "other site", "another tab"])
+    func delayedSaveChecksOnlyItsOwnDialog(_ change: String) async throws {
+        let s = Fake([key(1, "Save")]), d = Desk(s), (p, _) = pilot(d, [])
+        let alert = Fake([text(9, "The disk is full.")])
+        alert.key = 2; alert.dialog = ["The disk is full."]
+        if change == "other app" { alert.bundle = "test.other" }
+        if change == "other site" || change == "another tab" {
+            s.isBrowser = true; s.url = "https://files.example/"
+            alert.isBrowser = true; alert.url = "https://other.example/"
+        }
+        var reads = 0
+        alert.onRead = { _ in reads += 1 }
+        s.onPress = { [weak d] view, _ in
+            if change == "sheet" { view.dialog = alert.dialog }
+            else if change == "another tab" {
+                view.url = alert.url; view.dialog = alert.dialog; view.onRead = { _ in reads += 1 }
+            } else { d?.front = alert }
+        }
+        p.approve = { _ in true }
+        let w = try Watch(s, .shows("Uploaded"), goal: "press Save")
+        let out = await p.follow(w)
+        #expect(s.pressed == [1] && alert.did.isEmpty)
+        if change == "native" || change == "sheet" {
+            #expect(out?.status == .unproven && out?.say.contains("disk is full") == true)
+        } else {
+            #expect(reads == 0 && out?.say.contains("disk is full") == false)
+        }
+    }
+
+    @Test func pressClockStartsWhenThereIsRoom() async throws {
+        let s = Fake([text(1, "Soon")]), (p, _) = pilot(Desk(s), []), log = Awaited(p)
+        var approved = Date.distantFuture, reserved = Date.distantFuture
+        p.approve = { _ in approved = Date(); return true }
+        p.room = { _ in reserved = Date(); return true }
+        let result = await p.run("press Submit the moment it appears")
+        let w = try #require(log.watches.first)
+        #expect(result?.status == .done && w.presses)
+        #expect(approved <= reserved && reserved <= w.since && w.since <= Date())
+        #expect(Watch.pressing == 600)
+    }
+
     @Test(arguments: ["site", "window", "unknown", "already there", "same site"])
     func approvalKeepsItsOriginalWatch(_ change: String) async throws {
         let s = Fake([text(1, "Soon")]), d = Desk(s), (p, _) = pilot(d, []), log = Awaited(p)

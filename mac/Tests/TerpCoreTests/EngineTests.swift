@@ -64,7 +64,8 @@ final class Desk: Desktop {
     func current() -> Screen? { front ?? s }
     func windows() -> [WindowInfo] { [] }
     func view(_ n: Int) throws -> Screen { s! }
-    func open(_ a: String) throws -> Screen { did.append("open \(a)"); return s! }
+    var onOpen: ((String) throws -> Screen)?
+    func open(_ a: String) throws -> Screen { did.append("open \(a)"); return try onOpen?(a) ?? s! }
     func openChrome() throws -> Screen {
         did.append("open Chrome")
         guard let chrome = others["chrome"] else { throw Trouble("Chrome is unavailable") }

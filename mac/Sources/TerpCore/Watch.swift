@@ -7,7 +7,8 @@ public final class Watch: Identifiable, @unchecked Sendable {
     /// Nothing is called that here. A brain may know what the window calls it.
     struct Missing: Error, CustomStringConvertible { let description: String }
     public enum News: Equatable, Sendable { case nothing, happened(String), lost(String) }
-    public let id = UUID(), app: String, key: Int, since = Date()
+    public let id = UUID(), app: String, key: Int
+    @Locked public private(set) var since = Date()
     /// What it waits for, in a few words.
     public let what: String
     /// What the user wants then.
@@ -84,6 +85,8 @@ public final class Watch: Identifiable, @unchecked Sendable {
         return step.bool("changes") ? .changes(nil) : .bar
     }
     public var presses: Bool { if case .there = until { true } else { false } }
+    /// Time spent waiting for permission or a free slot is not part of the promised ten minutes.
+    func startPressClock() { if presses { since = Date() } }
     /// A follow-up can act without pressing anything in this window.
     public var canAct: Bool { presses || goal != nil }
     public var cancelled: Bool { lock.withLock { dropped } }
@@ -290,7 +293,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             }
             let end = Date().addingTimeInterval(0.8)
             repeat {
-                guard (try? screen.read()) != nil, !away else { return .happened("I pressed “\(name.cut(40))” in \(app)") }          // it closed or went elsewhere
+                guard !away, (try? screen.read()) != nil, !away else { return .happened("I pressed “\(name.cut(40))” in \(app)") }          // it closed or went elsewhere
                 if let what = was.complaint(screen), Press.bad(what) { return .happened("I pressed “\(name.cut(40))”, and the window says: “\(what)”") }
                 if was.moved(screen) { return .happened("I pressed “\(name.cut(40))” in \(app)") }
                 Thread.sleep(forTimeInterval: 0.05)

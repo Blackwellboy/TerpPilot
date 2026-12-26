@@ -264,7 +264,7 @@ public final class Pilot: @unchecked Sendable {
     }
     /// A job is about to begin. From here on, "stop" counts for that job, also before it has really started.
     public func arm() { lock.withLock { _halted = false } }
-    private func check() throws { if halted || Self.followTarget?.cancelled == true { throw Halt() } }
+    private func check() throws { if halted || Self.followTarget?.watch.cancelled == true { throw Halt() } }
 
     /// Waits for an answer, but not after a "stop", and not for ever.
     private func patient<T>(_ most: Double, _ f: @escaping () async throws -> T) async throws -> T {
@@ -528,9 +528,14 @@ public final class Pilot: @unchecked Sendable {
         // What comes after waiting would run now, not then.
         if parts.dropLast().contains(where: tongue.isLater) { return finish(.fail, "I did not understand what to wait for. Say it like this: as soon as it says Uploaded, open Twitch.") }
         for (i, part) in parts.enumerated() {               // "open Hacker News and tell me the top story": the first half needs no thought
+            if Self.followTarget != nil {
+                do { try checkFollowTarget() }
+                catch is Halt { return finish(.stopped, "", aloud: false) }
+                catch { return finish(.fail, plainly(error)) }
+            }
             if i < parts.count - 1, Reflexes.rolls(Reflexes.plain(part)) { break }
             if !guest, i > 0, i == parts.count - 1, let r = Reflexes.react(part) { return await react(r, talk) }          // "open the shop and press Claim the moment it appears"
-            var tried = await reflex(part, quick: quick)
+            var tried = await reflex(part, quick: quick, continuing: i + 1 < parts.count)
             if tried == nil, parts.count == 1, part != goal, !halted { tried = await reflex(goal, quick: quick) }          // "Fertig" may also be what the button says
             guard let done = tried else { break }
             if done.status != .done { return done }
@@ -608,12 +613,25 @@ public final class Pilot: @unchecked Sendable {
                 try w.beforeArming()
                 try w.requireTarget(desktop.current())
                 try check()
+                w.startPressClock()
             }
         } catch { w.drop(); throw error }
     }
 
     /// A queued request about the watched window must not use a replacement picked up by run().
-    @TaskLocal private static var followTarget: Watch?
+    private final class Follow: @unchecked Sendable {
+        let watch: Watch
+        @Locked var opened: OpenedApp? = nil
+        init(_ watch: Watch) { self.watch = watch }
+        func requireTarget(_ s: Screen?) throws {
+            guard let opened else { return try watch.requireTarget(s) }
+            guard !watch.cancelled else { throw Halt() }
+            guard let s, s.key == opened.key, s.bundle == opened.bundle, s.app == opened.name, !s.isBrowser, !s.isClosed else {
+                throw Trouble("the window I opened changed, so I stopped there")
+            }
+        }
+    }
+    @TaskLocal private static var followTarget: Follow?
     private func checkFollowTarget() throws {
         if let w = Self.followTarget {
             try w.requireTarget(screen)
@@ -633,7 +651,7 @@ public final class Pilot: @unchecked Sendable {
             guard desktop.current()?.key == w.key else { return Outcome(status: halted ? .stopped : .fail, say: halted ? "" : "I could not bring \(w.app) to the front, so I did not do this: \(goal.cut(80)).", steps: [], ms: 0, usedModel: false, aloud: !halted) }
         }
         if w.cancelled { return Outcome(status: .stopped, say: "", steps: [], ms: 0, usedModel: false, aloud: false) }
-        return await Self.$followTarget.withValue(w.needsWindow ? w : nil) {
+        return await Self.$followTarget.withValue(w.needsWindow ? Follow(w) : nil) {
             await run(goal, talk: talk, armed: true)
         }
     }
@@ -659,7 +677,7 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: reflexes
 
-    private func reflex(_ text: String, quick: Bool) async -> Outcome? {
+    private func reflex(_ text: String, quick: Bool, continuing: Bool = false) async -> Outcome? {
         var read = false
         let look: () -> [Row] = { [self] in
             if !read { try? screen?.read(); read = true }
@@ -716,11 +734,27 @@ public final class Pilot: @unchecked Sendable {
                 try await newChromeTab()
                 note("Opened a new Chrome tab")
             case .app(let name):
-                screen = try desktop.open(name); note("Opened \(screen?.app ?? name)")
-                if let s = screen, !s.bundle.isEmpty, s.bundle != "com.apple.finder",
+                try checkFollowTarget()
+                let s = try desktop.open(name)
+                try check()
+                screen = s
+                var destination: OpenedApp?
+                if !s.bundle.isEmpty, s.bundle != "com.apple.finder",
                    Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") {
-                    openedHere = OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
+                    destination = OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
+                    openedHere = destination
                 }
+                // Only an explicit app clause can hand later words to this exact returned window.
+                // No planner step, foreground switch, or approval for the old window can do that.
+                if continuing, let follow = Self.followTarget {
+                    guard let destination, !s.isBrowser, !s.isClosed else {
+                        return finish(.fail, "I could not verify the window for \(name), so I stopped there.")
+                    }
+                    follow.opened = destination
+                    try checkFollowTarget()
+                    typed = nil; draft = nil; picked = false; last = nil; prior = [:]; shownAs = [:]
+                }
+                note("Opened \(s.app)")
             case .go(let url, let name):
                 screen = try desktop.go(url, from: screen); note("Went to \(name)")
             case .search(let box, let what, let address):
@@ -789,6 +823,7 @@ public final class Pilot: @unchecked Sendable {
         } catch {
             emit(.repair("\(error)"))
             if halted { return finish(.stopped, "", aloud: false) }
+            if Self.followTarget != nil, case .app = hit { return finish(.fail, plainly(error)) }
             if own || held { return finish(.fail, plainly(error)) }          // after a yes, nobody begins again from the start
             return nil                                      // the brain may know another way
         }
@@ -1404,8 +1439,10 @@ public final class Pilot: @unchecked Sendable {
     // MARK: what came of the last press
 
     /// The window in front, if it is a dialog that the app of this window has opened.
-    private func inFront(of s: Screen) -> Screen? {
-        guard !(s is Display), !s.bundle.isEmpty, let f = desktop.current(), f.key != s.key, f.bundle == s.bundle, (try? f.read()) != nil, f.dialog != nil else { return nil }
+    private func inFront(of s: Screen, candidate: Screen? = nil) -> Screen? {
+        guard !(s is Display), !s.bundle.isEmpty, let f = candidate ?? desktop.current(), f.key != s.key, f.bundle == s.bundle,
+              Self.followTarget == nil || (!s.isBrowser && !f.isBrowser && !f.isClosed),
+              (try? f.read()) != nil, f.dialog != nil else { return nil }
         return f
     }
     /// What came up since the last press and reads like a no or a question. Each is told once.
@@ -1439,6 +1476,7 @@ public final class Pilot: @unchecked Sendable {
         if let r = ran.last, ["point", "drag"].contains(r.act), r.string("how") != "hover", let a = before, let b = glance, b.key == s.key, !b.sight.differs(a) { return "Nothing in the picture changed after your last \(r.act).\n" }
         return ""
     }
+    private static let diskFull = Rule(#"\bdisk (?:is )?full\b"#, .caseInsensitive)
     /// Nobody looks at a short command afterwards, so this does, for a moment: until something moves.
     private func came() async throws -> Outcome {
         let fine = finish(.done, "", aloud: false)
@@ -1446,13 +1484,18 @@ public final class Pilot: @unchecked Sendable {
         let end = Date().addingTimeInterval(0.4)
         while true {
             try check()
+            if let follow = Self.followTarget, (try? follow.requireTarget(s)) == nil { return fine }
             guard (try? s.read()) != nil else { return fine }                     // it closed, as many do when they are done
-            if Self.followTarget != nil, (try? checkFollowTarget()) == nil { return fine }
+            if let follow = Self.followTarget, (try? follow.requireTarget(s)) == nil { return fine }
             if let f = desktop.current(), f.key != s.key {
-                if let what = inFront(of: s).flatMap({ p.complaint($0) }), Press.bad(what) { return finish(.unproven, "After “\(p.name)” the window says: “\(what)”") }
+                // A native error dialog is evidence of failure, never a new destination.
+                if let alert = inFront(of: s, candidate: f), let what = p.dialog(alert),
+                   Press.bad(what) || Self.diskFull.has(what) { return finish(.unproven, "After “\(p.name)” the window says: “\(what)”") }
                 return fine
             }
-            if let what = p.complaint(s), Press.bad(what) { return finish(.unproven, "After “\(p.name)” the window says: “\(what)”") }
+            if let what = p.complaint(s) ?? p.dialog(s), Press.bad(what) || !s.isBrowser && Self.diskFull.has(what) {
+                return finish(.unproven, "After “\(p.name)” the window says: “\(what)”")
+            }
             if p.moved(s) { return fine }
             if Date() > end { return p.isSilent ? fine : finish(.done, "I pressed “\(p.name)”, and nothing in the window changed", aloud: false) }
             try? await Task.sleep(for: .milliseconds(30))
