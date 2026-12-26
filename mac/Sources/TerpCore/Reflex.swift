@@ -348,7 +348,7 @@ public enum Reflexes {
     /// Bind "it" to the whole named subject. Ordinary navigation can drop
     /// "in Chrome" or restart at a second "open". Neither is safe for a quit.
     static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, rows: () -> [Row]) -> String? {
-        let said = Words.joined(command)
+        let said = civil(command)     // "please", never a browser, location or false start
         guard let want = aim.full(said)?[2], !joinedUp.has(want) else { return nil }
         let explicit = want.hasSuffix(" app")
         let subject = explicit ? String(want.dropLast(4)) : want

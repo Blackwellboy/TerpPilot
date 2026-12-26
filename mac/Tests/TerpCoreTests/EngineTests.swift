@@ -281,7 +281,9 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         for goal in ["Go to Apple Music and shut it down", "Go to Apple Music. And shut it down.",
                      "Go to Apple Music Shut it down", "Open the Apple Music app and shut it down",
                      "Please open Music, then shut it down!", "Launch Apple Music. Shut it down.",
-                     "Open Music and shut it down", "Open the Music app and shut it down"] {
+                     "Open Music and shut it down", "Open the Music app and shut it down",
+                     "Open Music please, then shut it down", "Go to Apple Music thanks and shut it down",
+                     "Open the Music app for me and shut it down"] {
             let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
             let d = Desk(s), (p, brain) = pilot(d, [])
             let preview = await p.run(goal, quick: true, direct: true)
@@ -318,7 +320,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         let d = Desk(s), (p, brain) = pilot(d, [])
         for goal in ["Open Apple Music in Chrome and shut it down", "Open Music in Safari and shut it down",
                      "Open Safari open Music and shut it down", "Go to Safari go to Music and shut it down",
-                     "Open Music tab and shut it down", "Open Apple Music website and shut it down"] {
+                     "Open Music tab and shut it down", "Open Apple Music website and shut it down",
+                     "Open Music in Safari please, then shut it down", "Open Safari open Music please and shut it down"] {
             let preview = await p.run(goal, quick: true, direct: true)
             #expect(preview == nil)
             let answer = await p.run(goal, direct: true)
