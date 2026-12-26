@@ -192,21 +192,26 @@ for change in ("unchanged", "off", "gone", "covered"):
     check(f"offscreen marketing switch: {change}", got == (["Marketing"] if change == "unchanged" else [], False), got)
 
 
-def followed(change="", *terms):
+def followed(change="", *terms, outside=("Latest news",)):
     """The page heading follows the controls in the reading, as can the banner's own terms."""
     from unittest.mock import patch
     Fake = types.SimpleNamespace
     doc = Fake(CurrentControlType=50030)
     bar = Fake(CurrentControlType=50026, CurrentAriaRole="banner", CurrentName="Cookie notice", up=doc)
-    body = rows(ask if change != "generic" else "Welcome.", safe_close + ".", "[Close]", "[Accept all]", *terms,
-                "Dismissal implies consent." if change == "warning" else "Latest news")
+    body = rows(ask if change != "generic" else "Welcome.", safe_close + ".", "[Close]", "[Accept all]", *terms, *outside)
     for r in body:
         l, t, right, bottom = r["at"]
         r["el"] = Fake(CurrentControlType=50000 if r["role"] == "Button" else 50020, CurrentName=r["label"],
                        CurrentIsEnabled=True, GetCurrentPropertyValue=lambda key: None,
                        CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=bar)
-    heading = body[-1]["el"]
-    heading.up = doc
+    for r in body[-len(outside):]:
+        heading = r["el"]
+        heading.up = doc
+        heading.CurrentAriaRole = "heading"
+    if change in ("plain", "level", "no level", "invalid level", "conflict"):
+        heading.CurrentAriaRole = "button" if change == "conflict" else ""
+        level = {"plain": None, "no level": 80050, "invalid level": 80060}.get(change, 80052)
+        heading.GetCurrentPropertyValue = lambda key: level if key == 30173 else None
     if change == "unknown":
         heading.up = None
     if change == "other document":
@@ -215,6 +220,7 @@ def followed(change="", *terms):
         body[3]["el"].up = doc
     if change == "interleaved":
         body[4]["el"].up = doc
+        body[4]["el"].CurrentAriaRole = "heading"
     if change == "stale":
         body[1]["el"].CurrentName = "By closing this banner you consent to tracking."
     if change == "ambiguous":
@@ -222,6 +228,8 @@ def followed(change="", *terms):
     def point(r):
         if change == "moved":
             heading.up = bar
+        if change == "lost role":
+            heading.CurrentAriaRole = ""
         return r["at"][:2]
     taps = []
     p = Fake(body=body, url="", doc=doc, lying=lambda over: ask, point=point, named=lambda r: r["label"],
@@ -235,9 +243,19 @@ def followed(change="", *terms):
 for terms in ((), ("See our privacy policy for details.",)):
     got = followed("", *terms)
     check(f"the next page heading is outside the verified banner: {terms}", got == ("Close", [(10, 20)]), got)
-for change in ("generic", "unknown", "other document", "split", "stale", "ambiguous", "moved", "warning"):
+got = followed("level", outside=("Latest news", "Top stories"))
+check("the live heading level also identifies a page section", got == ("Close", [(10, 20)]), got)
+for change in ("generic", "unknown", "other document", "split", "stale", "ambiguous", "moved",
+               "plain", "no level", "invalid level", "conflict", "lost role"):
     got = followed(change)
     check(f"no safe boundary for the refusal: {change}", got == (None, []), got)
+for outside in (("Dismissal implies consent.",), ("Doing so means you agree.",), ("This counts as", "consent."),
+                ("We share your data.",), ("Marketing cookies remain enabled.",), ("Latest news", "You allow tracking."),
+                ("Latest news; personalized ads stay on",)):
+    got = followed(outside=outside)
+    check(f"even a heading can state the consequences of closing: {outside}", got == (None, []), got)
+got = followed("plain", outside=("We will still track you.",))
+check("a change of parent cannot discard a condition in ordinary text", got == (None, []), got)
 for terms in (("We still track you.",), ("Marketing cookies", "remain enabled."), ("By closing, you agree.",),
               ("See our privacy policy for details.", "We share your data.")):
     got = followed("", *terms)

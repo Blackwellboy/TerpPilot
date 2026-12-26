@@ -4261,9 +4261,12 @@ def letter_refusal(rows, i, over):
 PREFERENCE_REMINDER = re.compile(
     r"(?:(?:you (?:can|may) (?:also )?)?(?:change|manage|edit|review|update|adjust) (?:your |these )?(?:cookie )?(?:choices|settings|preferences)(?: later| at any time| anytime)?"
     r"|(?:see|read|review) (?:our |the )?(?:cookie|privacy) policy(?: for (?:details|more information))?) ")
+PAGE_SECTION = re.compile(
+    r"(?:(?:latest|top|recent|featured|popular|more|related|today's) )?(?:news|headlines|stories|articles|posts|updates)"
+    r"|main content|table of contents|overview", re.I)
 
 
-def consent_warning(label, *, close=False):
+def consent_warning(label, *, close=False, headings=()):
     """A close instruction can give its consequence in the following sentence."""
     dismissed = refusal = False
     for sentence in re.split(r"[.!?]+", label or ""):
@@ -4295,7 +4298,9 @@ def consent_warning(label, *, close=False):
             dismissed = True
         if dismissed and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", terms):
             return True
-    return False
+    # A heading can still be a clause such as "You agree" or "We share
+    # your data". Only complete, neutral titles can follow a verified refusal.
+    return any(not refusal or not PAGE_SECTION.fullmatch(title) for title in headings)
 
 
 def safe_dismissal(rows, row, notice, *, doc=None):
@@ -4344,8 +4349,17 @@ def notice_panel(a, doc, r, *, allow_page=False):
     return None
 
 
+def section_heading(el):
+    """Live UIA evidence on the text itself, not its position or appearance."""
+    role = (el.CurrentAriaRole or "").casefold()
+    if role:
+        return role == "heading"
+    level = el.GetCurrentPropertyValue(30173)  # UIA_HeadingLevelPropertyId
+    return type(level) is int and 80051 <= level <= 80059
+
+
 def panel_refusal(doc, near, close, yes):
-    """Only a verified return to the page can end a refusal, never the buttons themselves."""
+    """Only verified page headings can end a refusal, never the buttons themselves."""
     if not doc or not yes or not any(r is yes for r in near):
         return False
     try:
@@ -4366,13 +4380,12 @@ def panel_refusal(doc, near, close, yes):
                 if r["role"] not in ("Text", "Image"):
                     return False  # another control could carry terms of its own
                 terms.append(r["label"])
-            elif r["role"] == "Text" and a.CompareElements(owner, doc):
+            elif r["role"] == "Text" and a.CompareElements(owner, doc) and section_heading(r["el"]):
                 after.append(r["label"])
             else:
                 return False
-        words, following = " ".join(terms), " ".join(after)
-        return (bool(after) and overlay.told(words) and bool(overlay.BY_CLOSING.search(overlay.plain(words)))
-                and not consent_warning(words, close=True) and not consent_warning(following) and not overlay.told(following))
+        words = " ".join(terms)
+        return bool(after) and overlay.told(words) and not consent_warning(words, close=True, headings=after)
     except (comtypes.COMError, OSError, AttributeError, ValueError):
         return False
 
