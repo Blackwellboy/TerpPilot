@@ -21,6 +21,7 @@ sys.coinit_flags = 0        # one shared COM apartment, so any thread may use wh
 import comtypes                                                         # noqa: E402
 import comtypes.client                                                  # noqa: E402
 
+import alike
 import handover                                                         # noqa: E402
 import knobs                                                            # noqa: E402
 import gaming                                                           # noqa: E402
@@ -731,7 +732,7 @@ class Page(Window):
         if self.url:
             lines.append(f"Address: {q(self.url, 200)}")
         lines.append("Visible part, top to bottom:")
-        body, words = [], []
+        body, words, names = [], [], alike.which(self)
         most = room(self.rows)
         for r in self.body + [dict(role="end")]:
             if r["role"] == "Text":
@@ -745,6 +746,8 @@ class Page(Window):
             line = f"[{r['id']}] {r['role'].lower()} {q(r['label'] or '')}"
             if not r["label"] and r["hint"]:
                 line += f" (called {q(r['hint'], 40)})"
+            if r["id"] in names:
+                line += f" ({names[r['id']]})"
             if r["value"] and r["role"] not in ("Hyperlink", "Image", "ListItem"):
                 line += f" = {q(str(r['value']), most if r['role'] in WRITTEN else 300)}" + (f" (only the first {most} of {len(str(r['value']))} characters are shown)" if r["role"] in WRITTEN and len(str(r["value"])) > most else "")
             if r["selected"] is not None:
