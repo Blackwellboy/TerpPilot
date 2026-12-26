@@ -167,7 +167,14 @@ def editor_titles():
     writing = "file:///C:/other/Writing"
     profiled = "main.py - backend - Writing - Visual Studio Code"
     admin = "main.py - backend - Visual Studio Code [Administrator]"
-    check("a sole workspace before a profile", opened(backend, caption=profiled) == ["C:/work/backend"])
+    check("the active profile is recorded", opened(backend, caption=profiled, profiles=["Writing"]) == ["C:/work/backend"])
+    check("an unrecorded suffix cannot make a stale folder current",
+          not opened(backend, caption=profiled)
+          and not opened(backend, caption="main.py - backend - tools - Visual Studio Code")
+          and not opened(backend, caption="main.py - backend - tools - Visual Studio Code", profiles=[]))
+    check("an unused profile named for a folder leaves the default workspace visible",
+          opened(backend, caption="main.py - backend - Visual Studio Code", profiles=["Backend"]) == ["C:/work/backend"]
+          and opened(backend, caption=admin, profiles=["Backend", "Other"]) == ["C:/work/backend"])
     check("administrator is a product decoration", opened(backend, caption=admin) == ["C:/work/backend"]
           and not opened(backend, caption=admin.replace("Administrator", "Other")))
     check("a recorded profile can name a window among other projects",

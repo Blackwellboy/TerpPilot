@@ -224,23 +224,21 @@ def open_in(name, title):
         profiles = storage.get("userDataProfiles", [])
         profiles = profiles if isinstance(profiles, list) else []
         names = {p["name"].casefold() for p in profiles if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]}
+        # A saved profile can also be the name of a folder. Strip it only
+        # after a separate file and workspace, never from file + folder.
         heads = {before[:-len(sep + p)] for p in names if before.endswith(sep + p)}
+        heads = {stem for stem in heads if sep in stem}
         if heads:
             if candidates or len(heads) != 1:
                 return
-            stem = heads.pop()
-            if sep not in stem:      # the first field alone may just be a filename
-                return
-            candidates = matching(stem)
-        elif "userDataProfiles" not in storage and before.count(sep) == 2:
-            # Some snapshots have just the windows. Only infer the
-            # middle field of file / folder / profile for a sole workspace.
+            candidates = matching(heads.pop())
+        elif "userDataProfiles" not in storage and before.count(sep) >= 2:
+            # A missing profile list cannot turn the previous workspace
+            # into proof of the middle field. The window may have switched
+            # from 'backend' to 'backend - tools' since the snapshot.
             stem, _, last = before.rpartition(sep)
-            middle = {p for p in matching(stem) if Path(p).name.casefold() == stem.rpartition(sep)[2]}
-            if middle and any(Path(p).name.casefold() == last for p in candidates):
+            if matching(stem) and any(Path(p).name.casefold() == last for p in candidates):
                 return
-            if not candidates and len(folders) == 1 and last.strip():
-                candidates = middle
     # "notes - backend" may name one folder or a file in backend. Never
     # visit either project to break a tie. A displayed full path can do so.
     if len(candidates) == 1:
