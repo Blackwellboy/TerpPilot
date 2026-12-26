@@ -64,7 +64,12 @@ final class Desk: Desktop {
     func current() -> Screen? { front ?? s }
     func windows() -> [WindowInfo] { [] }
     func view(_ n: Int) throws -> Screen { s! }
-    func open(_ a: String) throws -> Screen { did.append("open \(a)"); return s! }
+    var failsToOpen = false
+    func open(_ a: String) throws -> Screen {
+        did.append("open \(a)")
+        if failsToOpen { throw Trouble("could not open \(a)") }
+        return s!
+    }
     func openChrome() throws -> Screen {
         did.append("open Chrome")
         guard let chrome = others["chrome"] else { throw Trouble("Chrome is unavailable") }
@@ -73,6 +78,14 @@ final class Desk: Desktop {
     }
     func go(_ u: String, from: Screen?) throws -> Screen { did.append("go \(u)"); return s! }
     func has(_ a: String) -> Bool { apps.contains(a) }
+    func named(_ name: String) -> (name: String, bundle: String)? {
+        guard apps.contains(name) else { return nil }
+        switch name {
+        case "music": return ("Music", "com.apple.Music")
+        case "chrome": return ("Google Chrome", "com.google.Chrome")
+        default: return nil
+        }
+    }
     func isRunning(_ a: String) -> Bool { a == "music" || (apps.contains("chrome") && ["chrome", "google chrome"].contains(a)) }
     func quit(_ a: String) throws { did.append("quit \(a)") }
 }
@@ -257,6 +270,67 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         let result = await p.run(goal)
         #expect(result?.status == .done && d.did == ["open music", "quit music"])
         #expect(b.asked.isEmpty)
+    }
+
+    @Test func oneReceiptCanOpenAndQuitOnlyTheNamedApp() async {
+        for goal in ["Go to Apple Music and shut it down", "Go to Apple Music. And shut it down.",
+                     "Please open Music, then shut it down!", "Launch Apple Music. Shut it down."] {
+            let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+            let d = Desk(s), (p, brain) = pilot(d, [])
+            let preview = await p.run(goal, quick: true, direct: true)
+            #expect(preview == nil && d.did.isEmpty)
+            let done = await p.run(goal, direct: true)
+            #expect(done?.status == .done && done?.usedModel == false)
+            #expect(done?.plannerCalls == 0 && done?.modelCalls == 0)
+            #expect(d.did == ["open music", "quit music"])
+            let again = await p.run("and shut it down")
+            #expect(again?.status == .ask && d.did.count == 2 && brain.asked.isEmpty)
+        }
+        let s = Fake([]); s.app = "Google Chrome"; s.bundle = "com.google.Chrome"
+        let d = Desk(s), (p, brain) = pilot(d, []); d.apps.insert("chrome")
+        let done = await p.run("Open Chrome and then shut it down", direct: true)
+        #expect(done?.status == .done && d.did == ["open chrome", "quit google chrome"] && brain.asked.isEmpty)
+    }
+
+    @Test func combinedQuitNeedsFreshEvidence() async {
+        let goal = "Go to Apple Music and shut it down"
+        for change in ["focus", "bundle", "stop", "end", "failed"] {
+            let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+            let d = Desk(s), (p, brain) = pilot(d, [])
+            _ = await p.run("Open Music")
+            d.failsToOpen = change == "failed"
+            if change == "bundle" { s.bundle = "unrelated.music" }
+            p.emit = { [weak p] event in
+                guard case .step = event else { return }
+                if change == "focus" { let other = Fake([]); other.key = 2; d.front = other }
+                if change == "stop" { p?.halt() }
+                if change == "end" { p?.forgetOpenedApp() }
+            }
+            let answer = await p.run(goal, direct: true)
+            let expected: Pilot.Status = change == "stop" ? .stopped : change == "failed" ? .fail : .ask
+            #expect(answer?.status == expected)
+            let again = await p.run("shut it down")
+            #expect(again?.status == .ask)
+            #expect(d.did == ["open music", "open music"] && brain.asked.isEmpty)
+        }
+    }
+
+    @Test func combinedQuitDoesNotExpandScope() async {
+        let goal = "Go to Apple Music and shut it down"
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        for request in [goal + " when the song ends", goal + " and restart the Mac", goal + "?",
+                        "Open Missing and shut it down", "Open it and shut it down"] {
+            let result = await p.run(request, direct: true)
+            #expect(result?.status == .ask)
+        }
+        _ = await p.run(goal, guest: true, direct: true)
+        _ = await p.run(goal, more: true, direct: true)
+        #expect(d.did.isEmpty && brain.asked.isEmpty)
+        for text in ["Search for " + goal, "Type " + goal, "Don't " + goal,
+                     "Open Music and shut down my Mac", "Open Music and don’t shut it down"] {
+            #expect(Reflexes.openThenQuit(text) == nil)
+        }
     }
 
     @Test func appContextIsNotTheForegroundWindow() async {

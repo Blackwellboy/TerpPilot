@@ -326,6 +326,15 @@ public enum Reflexes {
         return ranges.sorted { $0.lowerBound < $1.lowerBound }
     }
 
+    // Two speech segments can arrive in one receipt. Keep the entire tail for
+    // verification instead of splitting "shut" out of searches or dictation.
+    private static let openAndShut = Rule(
+        #"(?:(?:please|can you|could you|would you|i want you to),? )*(?:go to|open|launch) ([\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;] )((?:please )?shut it down\b.*)"#, .caseInsensitive)
+    static func openThenQuit(_ text: String) -> (name: String, tail: String)? {
+        guard let pair = openAndShut.full(text.flat), let app = pair[1], let tail = pair[2] else { return nil }
+        return (Words.joined(app), tail)
+    }
+
     /// "Open Hacker News and tell me the top story" is two requests, "search for salt and pepper" is one.
     public static func parts(_ text: String) -> [String] {
         if arrange(plain(text))?.count == 2 { return [text] }          // "put Safari left and move Notes right": both or none

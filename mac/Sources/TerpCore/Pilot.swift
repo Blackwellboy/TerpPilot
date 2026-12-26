@@ -424,15 +424,38 @@ public final class Pilot: @unchecked Sendable {
             return finish(.ask, "I haven't moved any pieces. To play, give the exact move.")
         }
         if quick && Reflexes.wantsSong(goal) { return nil }     // a title or an artist might follow
-        if !guest, fix == nil, Self.quitsOpenedApp(goal) {
+        let pair = Reflexes.openThenQuit(goal)
+        if pair != nil || (!guest && fix == nil && Self.quitsOpenedApp(goal)) {
             // A partial transcript might still acquire a target or a condition.
             if quick { return nil }
-            guard !more, let last = lock.withLock({ lastApp }), (0..<30).contains(Date().timeIntervalSince(last.at)),
-                  let s = screen, last.key == s.key, last.bundle == s.bundle, last.name == s.app else {
-                return finish(.ask, "Which app should I quit?")
-            }
             do {
+                let target: OpenedApp?
+                if let pair {
+                    let name = pair.name == "apple music" ? "music" : pair.name
+                    guard interactive, !pair.tail.contains("?"), Self.quitsOpenedApp(pair.tail),
+                          !Reflexes.itself.contains(name), let app = desktop.named(name),
+                          !app.bundle.isEmpty, app.bundle != "com.apple.finder",
+                          name != "music" || app.bundle == "com.apple.Music" else {
+                        return finish(.ask, "Which app should I open and quit?")
+                    }
+                    emit(.began); dropNumbers(); endGuide(); stopRolling()
+                    try check()
+                    target = try openApp(name)
+                    let line = "Opened \(screen?.app ?? name)"
+                    steps.append(line)
+                    emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(started))))
+                    try check()
+                    guard target?.bundle == app.bundle else { return finish(.ask, "Which app should I quit?") }
+                    screen = desktop.current()
+                } else {
+                    target = lock.withLock { lastApp }
+                }
                 try check()
+                guard !more, let last = target, (0..<30).contains(Date().timeIntervalSince(last.at)),
+                      let s = screen, last.key == s.key, last.bundle == s.bundle, last.name == s.app,
+                      lock.withLock({ startedIn == conversation }) else {
+                    return finish(.ask, "Which app should I quit?")
+                }
                 try desktop.quitOpened(s)
                 let line = "Quit \(last.name)"
                 steps.append(line)
@@ -614,6 +637,14 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: reflexes
 
+    private func openApp(_ name: String) throws -> OpenedApp? {
+        let s = try desktop.open(name)
+        screen = s
+        guard !s.bundle.isEmpty, s.bundle != "com.apple.finder",
+              Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") else { return nil }
+        return OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
+    }
+
     private func reflex(_ text: String, quick: Bool) async -> Outcome? {
         var read = false
         let look: () -> [Row] = { [self] in
@@ -670,11 +701,8 @@ public final class Pilot: @unchecked Sendable {
                 try await newChromeTab()
                 note("Opened a new Chrome tab")
             case .app(let name):
-                screen = try desktop.open(name); note("Opened \(screen?.app ?? name)")
-                if let s = screen, !s.bundle.isEmpty, s.bundle != "com.apple.finder",
-                   Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") {
-                    openedHere = OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
-                }
+                openedHere = try openApp(name)
+                note("Opened \(screen?.app ?? name)")
             case .go(let url, let name):
                 screen = try desktop.go(url, from: screen); note("Went to \(name)")
             case .search(let box, let what, let address):
