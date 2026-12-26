@@ -21,6 +21,13 @@ struct PlanProgress {
             if step.act == "click" {
                 guard r.kind == .checkbox, let old = r.selected else { return nil }
                 selected = !old; expected = ""; change = 0    // switching it back does not buy more turns
+            } else if r.kind == .popup {
+                // AX can choose a close match. Only the exact requested value
+                // counts, and changing the same menu back earns nothing.
+                guard step.act == "set", !step.bool("add"), Self.nativePopup(r, on: s),
+                      let v = step.string("value"), !v.flat.isEmpty,
+                      r.value.lowercased() != v.lowercased() else { return nil }
+                expected = v; selected = nil; change = 0
             } else {
                 guard r.kind.holdsText, let v = step.string(typing ? "text" : "value") else { return nil }
                 // A row can contain just the first 12,000 characters. Compare the
@@ -44,10 +51,16 @@ struct PlanProgress {
             }
         }
 
+        private static func nativePopup(_ row: Row, on screen: Screen) -> Bool {
+            !row.web && row.enabled && !row.value.flat.isEmpty && !screen.isBrowser && !screen.partial
+                && screen.dialog == nil && screen.rows.lazy.filter { $0.id == row.id }.prefix(2).count == 1
+        }
+
         fileprivate func matches(_ s: Screen) -> Bool {
             guard key == s.key, bundle == s.bundle, page == s.url, !s.isClosed,
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
+            if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
             if let selected { return row.selected == selected }
             return s.whole(row) == expected
         }

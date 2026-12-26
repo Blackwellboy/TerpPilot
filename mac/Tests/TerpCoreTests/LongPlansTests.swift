@@ -21,6 +21,56 @@ import Testing
         #expect(b.asked.last?.contains(goal) == true && b.asked.last?.contains("Row 16") == true)
     }
 
+    @Test(arguments: ["complete", "guest", "stop"])
+    func distinctPopupChoices(_ mode: String) async {
+        let s = Fake((1...16).map { Row(id: $0, kind: .popup, label: "Size \($0)", value: "Small") })
+        let requests = (1...16).map { #"{"do":"set","id":\#($0),"value":"Large"}"# + "\n" + #"{"do":"look"}"# }
+        let end = #"{"do":"done","say":"Changed the sizes.","expect":[{"id":16,"value":"Large"}]}"#
+        let (p, b) = pilot(Desk(s), requests + [end])
+        if mode == "stop" { s.onRead = { page in if page.did.count == 8 { p.halt() } } }
+        let result = await p.run("Set all sixteen size menus to Large, one row at a time.", guest: mode == "guest")
+        if mode == "guest" {
+            #expect(result?.status == .unproven && b.asked.count == 7 && s.did.count == 7)
+            #expect(s.rows[7].value == "Small")
+        } else if mode == "stop" {
+            #expect(result?.status == .stopped && s.did.count == 8 && s.rows[8].value == "Small")
+        } else {
+            #expect(result?.status == .done && b.asked.count == 17)
+            #expect(s.did.count == 16 && s.rows.allSatisfy { $0.value == "Large" })
+            #expect(b.asked.filter { $0.contains("edits were checked") }.count == 2)
+        }
+    }
+
+    @Test func popupReadbackMustBeExactAndCyclingDoesNotEarnTime() throws {
+        let s = Fake([Row(id: 1, kind: .popup, label: "Size", value: "Small")])
+        var progress = PlanProgress()
+        func set(_ v: String) -> Step { Step(["do": "set", "id": 1, "value": v]) }
+        for value in ["", " ", "small", "Small"] {
+            #expect(PlanProgress.Edit(set(value), on: s) == nil)
+        }
+        let edit = try #require(PlanProgress.Edit(set("Large"), on: s))
+        for bad in ["Small", "Extra Large", "LARGE"] {
+            s.rows[0].value = bad
+            progress.observe([edit], on: s, turn: 1)
+        }
+        s.rows[0].value = "Large"
+        s.rows[0].web = true
+        #expect(PlanProgress.Edit(set("Small"), on: s) == nil)
+        progress.observe([edit], on: s, turn: 2)
+        s.rows[0].web = false
+        s.partial = true
+        progress.observe([edit], on: s, turn: 3)
+        s.partial = false
+        #expect(progress.verified == 0)
+        progress.observe([edit], on: s, turn: 4)
+        for value in ["Small", "Medium", "Large"] {
+            let next = try #require(PlanProgress.Edit(set(value), on: s))
+            s.rows[0].value = value
+            progress.observe([next], on: s, turn: 5)
+        }
+        #expect(progress.verified == 1 && progress.last == 4)
+    }
+
     @Test func earlierActionsAndResultsSurviveLongRuns() {
         var checked = PlanProgress()
         var steps = [Step(["do": "click", "id": 9, "on": "Submit order"])]
