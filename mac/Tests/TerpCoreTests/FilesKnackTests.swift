@@ -112,6 +112,17 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(Slips.fix(old, steps: ["Made a folder"], granted: [], over: true, exact: true, before: fix).thinks)
     }
 
+    @Test func aStandaloneCountCanBeReplacedByAnotherRequest() async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form)), old = "Count files in Downloads"
+        let (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        let edit = try #require(Slips.merged("No, open Calculator", into: old))
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: edit.exact)
+        let result = await p.run(edit.goal, more: true, fix: fix)
+        #expect(edit.exact && result?.status == .done && desk.did == ["open calculator"])
+        #expect(brain.asked.isEmpty && d.served == ["count"] && d.origins == [true])
+    }
+
     @Test(arguments: ["Open Notes", "Launch Notes"], ["count the files on my desktop", "how many files and folders are in my desktop folder?"])
     func countAtTheEndRunsLocallyAfterTheAppOpens(_ open: String, _ count: String) async throws {
         let d = try FilesDesk(), desk = Desk(Fake([])), goal = open + " and " + count
@@ -158,18 +169,28 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(brain.asked.isEmpty && desk.did == ["open notes"] && d.origins == [true] && d.served == ["count"])
     }
 
-    @Test func trailingConditionWaitsBeforeOpeningOrCounting() async throws {
+    @Test(arguments: [
+        ("Uploaded", "Uploaded"),
+        ("“Uploaded and open Notes”", "Uploaded and open Notes"),
+        (#""Uploaded, then count files in Documents""#, "Uploaded, then count files in Documents"),
+    ])
+    func trailingConditionWaitsBeforeOpeningOrCounting(_ trigger: (String, String)) async throws {
         let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
         desk.apps.insert("notes")
         let (p, brain) = pilot(desk, [], d), goal = "Open Notes and count files in Downloads"
         var watches: [Watch] = []
         p.emit = { if case .watch(let w) = $0 { watches.append(w) } }
-        let waiting = await p.run(goal + " when it says Uploaded")
+        let waiting = await p.run(goal + " when it says " + trigger.0)
         #expect(waiting?.status == .done && watches.count == 1)
         let watch = try #require(watches.first)
         let deferred = try #require(watch.goal)
-        #expect(watch.until == .shows("Uploaded") && deferred == goal && watch.look() == .nothing)
-        screen.rows.append(Row(id: 5, kind: .text, label: "Uploaded"))
+        #expect(watch.until == .shows(trigger.1) && deferred == goal && watch.look() == .nothing)
+        if trigger.1 != "Uploaded" {
+            screen.rows.append(Row(id: 5, kind: .text, label: "Uploaded"))
+            #expect(watch.look() == .nothing)
+            #expect(watch.look() == .nothing)
+        }
+        screen.rows.append(Row(id: 6, kind: .text, label: trigger.1))
         #expect(watch.look() == .nothing)
         #expect(desk.did.isEmpty && d.origins.isEmpty && brain.asked.isEmpty)
         try d.file("Downloads/arrived")
@@ -179,14 +200,15 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(desk.did == ["open notes"] && d.origins == [true] && brain.asked.isEmpty)
     }
 
-    @Test(arguments: ["private", "guest", "extra action"])
+    @Test(arguments: ["private", "guest", "Uploaded and close Music", "Uploaded, then count files in Documents",
+                      "Uploaded and how many files are on my desktop?", "“Uploaded and open Notes”, then count the files in Documents"])
     func theTrailingWatchCannotExpandAuthority(_ mode: String) async throws {
         let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
         desk.apps.insert("notes")
         if mode == "private" { screen.cover = Shut(name: "Notes") }
         let (p, brain) = pilot(desk, [], d)
         p.emit = { if case .watch = $0 { Issue.record("unexpected watch") } }
-        let goal = "Open Notes and count files in Downloads when it says Uploaded" + (mode == "extra action" ? " and close Music" : "")
+        let goal = "Open Notes and count files in Downloads when it says " + (["private", "guest"].contains(mode) ? "Uploaded" : mode)
         let result = await p.run(goal, guest: mode == "guest")
         #expect(result?.status == .fail && brain.asked.isEmpty && desk.did.isEmpty && d.origins.isEmpty)
     }

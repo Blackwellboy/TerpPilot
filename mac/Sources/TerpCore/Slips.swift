@@ -365,7 +365,7 @@ public enum Slips {
         var fix = Fix(note: t, thinks: !real.isEmpty || !granted.isEmpty || !exact, granted: granted, steps: steps)
         if counted {
             let parts = Reflexes.parts(old)
-            if let last = parts.last, FilesKnack.isCount(Knacks.asked(last)) { fix.countedAfter = Array(parts.dropLast()) }
+            if parts.count > 1, let last = parts.last, FilesKnack.isCount(Knacks.asked(last)) { fix.countedAfter = Array(parts.dropLast()) }
         }
         return fix
     }

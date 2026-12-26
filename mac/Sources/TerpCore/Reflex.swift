@@ -274,6 +274,7 @@ public enum Reflexes {
     /// One of what was found: "pick a song", "choose the second one". But "compare and choose a laptop" is all one search.
     private static let aResult = #"(?:(?:the|a|an|any|some|me|one of) )*(?:\w+ )?(?:ones?|songs?|videos?|results?|links?|tracks?|playlists?|albums?|mix|something|whatever|first|second|third|last)\b"#
     private static let quoted = Rule(#"["“”]([^"“”]+)["“”]"#), hums = Rule(#"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*"#)
+    static func outsideQuotes(_ text: String) -> String { quoted.replace(text, "…") }
     private static let then = Rule(#"[\s,.;]*\b(?:and then|and|then)\b,?\s+(?=(?:(?:can|could) you |please |also |just |go ahead and |maybe )*((?:hit|press) (?:play|pause|enter|return)|(?:pick|choose|select)(?= "# + aResult + #")|rewind|fast forward|unmute|unpause|tell|open|go|click|play|search|scroll|refresh|reload|pause|read|write|close|quit|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|drag|move|switch|let me know|see|describe|full ?screen|maximize|minimize|put|make|set|start|post|send|reply|delete|buy|follow)\b)"#, .caseInsensitive)
     private static let sentence = Rule(#"[.!;]+\s+(?=(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press)\b)"#, .caseInsensitive)
     private static let firm = Rule(#"^(?:open|go to|go back|click|play|pause|search|scroll|close|switch to|mute|unmute|refresh|reload)\b"#)

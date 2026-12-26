@@ -24,6 +24,7 @@ extension Reflexes {
     private static let deeds = #"(?:open|go (?:to|back)|close|click|press|hit|tap|play|pause|resume|unpause|scroll|switch|set|turn|mute|unmute|start|begin|stop (?=\w)|quit|take|lock|put|bring|minimi[sz]e|maximi[sz]e|enable|disable|launch|refresh|reload|restart|shut down|run|copy|paste|save|export|move|rename|empty|submit|skip|download|upload|full ?screen|make|select|choose|send|post|reply)\b"#
     private static let words = #"(?:tell|show|read|write|type|text|message|search|find|look|check|remind|summari[sz]e|explain|give|add|create|ask|say|delete|remove|buy|order|pay|answer|let me know|ping|beep|ring|ding|notify|alert)\b"#
     private static let please = #"(?:(?:please|just|also|then|you can|can you|could you|go ahead and) )*"#
+    private static let afterCount = Rule(#"(?:[,;.!?]|\b(?:and|then))\s+\#(please)(?:\#(deeds)|\#(words)|(?:count(?: the)?|how many) files\b)"#, ci)
     private static let onceMore = Rule(#"^.*\b"# + always + #" (?:it|this|that|the \w+)\b.*$"#, ci)
     private static let joint = Rule("^(?:\(tells) )?\(moment) (.+?)(,(?: and)?(?: then)? | and then | then | and )(?=\(please)(?:\(deeds)|\(words)))(.+)$", ci)
     private static let told0 = Rule("^\(tells) \(moment) ", ci), whenFirst = Rule("^(?:\(tells) )?\(moment) (.+)$", ci), begins = Rule("(?<=\\s)(?<!\\b(?:and|then|to|the|a) )(?:\(deeds)|\(words))", ci)
@@ -122,8 +123,11 @@ extension Reflexes {
             let commands = parts(goal)
             let countLast = commands.count == 2 && FilesKnack.isCount(Knacks.asked(commands[1]))
             guard pure.has(goal) || commands.count < 2 || countLast else { continue }
-            if let more = Rule("(?:,| and| and then| then) (?=\(please)(?:\(deeds)|\(words)))", ci).find(said) {
-                if countLast { return .no("Please ask for the file count last, with no other action after it.") }
+            if countLast {
+                // A quoted trigger can itself say "Uploaded and open Notes".
+                // Keep it intact for the watch and check only the words outside.
+                if afterCount.has(outsideQuotes(said)) { return .no("Please ask for the file count last, with no other action after it.") }
+            } else if let more = Rule("(?:,| and| and then| then) (?=\(please)(?:\(deeds)|\(words)))", ci).find(said) {
                 goal += " and " + said[more.range.upperBound...]; said = String(said[..<more.range.lowerBound])
             }
             if let u = until(said) { return .wait(Wait(until: u, said: bare(said), goal: wish(goal))) }
