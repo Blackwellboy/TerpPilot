@@ -489,7 +489,13 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
                      "Never press Send later, or ever", "Don’t click Send later. Just keep the message in drafts.",
                      "Don’t tap Send Later. Keep it as a draft so I can review it when I get home.",
                      "Don't press Send Later. Leave it in drafts so I can check if anything is missing.",
+                     "Don't tap Send Later. Keep it as a draft for me to review when I return.",
+                     "Don't tap Send Later. Keep it in drafts for me and tell me if anything changes.",
+                     "Don't tap Send Later. If sending fails, keep it as a draft, but leave it unsent.",
+                     "Don't tap Send Later. If sending fails, for any reason, keep it in drafts. Never send it.",
                      "Don’t tap Send Later or even now", "Don't press Send Later, or even tomorrow.",
+                     "Don't press Send Later or tomorrow morning, either.",
+                     "Don't tap Send Later or tomorrow because I need to review it.",
                      "Don't archive the draft or tap Send later or at any time"] {
             #expect(refused("Send", goal) && refused("Send Later", goal))
             #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), s, goal: goal) != nil)
@@ -503,7 +509,14 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         let s = Fake(form), enter = Step(["do": "key", "keys": "return"])
         s.at = 1; s.rows[0].value = "Hello"
         for goal in ["Don’t tap Send Later or it will schedule the message. Send it now.",
+                     "Don’t tap Send Later, or even tomorrow’s deadline could be missed. Send it now.",
+                     "Don't press Send Later or tomorrow morning will be too late. Send now.",
                      "Don’t tap Send Later. Send it now. Keep it as a draft if sending fails.",
+                     "Don’t tap Send Later. Send it now. If sending fails, for any reason, keep it as a draft.",
+                     "Don’t tap Send Later. Send it now. Keep it as a draft for me if sending fails.",
+                     "Don't click Send Later. If sending fails (e.g. timeout), leave it in drafts. Send now.",
+                     "Don't click Send Later. Send now. If sending fails — for any reason — keep it as a draft.",
+                     "Don't tap Send Later or archive it. If delivery fails, for any reason, save it as a draft.",
                      "Don't tap Send Later or even the reminder will be delayed. Send now.",
                      "Don't tap Send Later. Send now. If sending fails, keep it as a draft so I can review it when I return.",
                      "Don't tap Send Later. Send now. Keep it as a draft only if delivery fails.",

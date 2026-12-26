@@ -68,18 +68,30 @@ public enum Gate {
     private static let another = Pat(phrase)
     // "Or it will schedule the message" explains a button. Only a time
     // or an outright refusal like "or at all" extends this to sending now.
-    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:even )?(?:at all|ever|(?:at )?any ?time|(?:right )?now|today|tonight|tomorrow|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))\b"#)
-    private static let sentenceEnd = Rule(#"[.;!?—]+\s*"#)
+    private static let timeChoice = #"(?:at all|ever(?: again)?|(?:at )?any ?time(?: soon)?|(?:right )?now|today|tonight|tomorrow(?: morning| afternoon| evening)?|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))"#
+    // A complete alternative can end here. A possessive or a following
+    // noun or predicate ("tomorrow's deadline", "tomorrow is too late") cannot.
+    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:even )?\#(timeChoice)(?=$|[.,;:!?…—)\]]| (?:and|or|nor|but|either|please|instead|because|so|until)\b)"#)
+    private static let aside = Pat(#" ?(?:\([^()]*\)|\[[^\[\]]*\]|—[^—]*—)"#)
+    private static let asidePunctuation = Rule(#"[()\[\].;!?—]"#)
+    private static let sentenceEnd = Rule(#"(?:[.;!?—]+|\b(?:but|however)\b,?)\s*"#, .caseInsensitive)
     private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case|provided|should)\b"#
-    private static let beforeDraft = Rule(#"(?:^|, ?| (?:and|but) )\#(draftCondition)[^,]*$"#, .caseInsensitive)
-    private static let afterDraft = Rule(#"^,? \#(draftCondition)"#, .caseInsensitive)
+    private static let beforeDraft = Rule(#"(?:^|, ?| and )\#(draftCondition)"#, .caseInsensitive)
+    private static let afterDraft = Rule(#"\b\#(draftCondition)"#, .caseInsensitive)
+    private static let nextClause = Rule(#"\b(?:and|or|then|so|to|while|because|since)\b"#, .caseInsensitive)
     private static let keepDraft = Rule(#"(?:^|, ?)(?:(?:and|but|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#, .caseInsensitive)
-    // The condition must govern keeping the draft. In "keep it as a draft
-    // so I can review it when I get home", only the review waits.
-    private static func requiresDraft(_ sentence: String) -> Bool {
-        keepDraft.all(sentence).contains { match in
-            !beforeDraft.has(String(sentence[..<match.range.lowerBound])) &&
-            !afterDraft.has(String(sentence[match.range.upperBound...]))
+    // Commas can surround a modifier within the condition. A new instruction
+    // or purpose starts its own clause, so "when I get home" can qualify the
+    // review in "keep it as a draft so I can review it when I get home".
+    private static func requiresDraft(_ text: String) -> Bool {
+        let scoped = aside.swap(text) { part, _ in ", " + asidePunctuation.replace(part.all, " ") + "," }.flat
+        return sentenceEnd.split(scoped).contains { sentence in
+            keepDraft.all(sentence).contains { match in
+                let before = String(sentence[..<match.range.lowerBound])
+                let after = String(sentence[match.range.upperBound...])
+                let tail = nextClause.split(after).first ?? ""
+                return !beforeDraft.has(before) && !afterDraft.has(tail)
+            }
         }
     }
     private static let alternative = Rule(#"\bjust "# + phrase, .caseInsensitive)
@@ -95,7 +107,7 @@ public enum Gate {
             if word == "send later" {
                 if timeAfterLater.find(text, from: m.end, here: true) != nil { return "send" }
                 // Saving a draft if delivery fails still permits the attempt.
-                if sentenceEnd.split(text).contains(where: requiresDraft) { return "send" }
+                if requiresDraft(text) { return "send" }
             }
             return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
         }
