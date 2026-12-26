@@ -22,6 +22,7 @@ public struct Row: Sendable, Equatable {
     public var frame: CGRect            // in points, origin at the top left of the main screen
     public var url: String
     public var web: Bool
+    var nativeOutline = false
     /// Keep each part of a synthesized row name separate, even past the display limit.
     struct NamePart: Sendable, Equatable {
         let field: Int?
@@ -206,6 +207,8 @@ public protocol Desktop: AnyObject {
     func openChrome() throws -> Screen
     func go(_ url: String, from: Screen?) throws -> Screen
     func has(_ app: String) -> Bool
+    /// Exact app name or known alias. Fuzzy matches cannot redirect a browser task.
+    func named(_ name: String) -> (name: String, bundle: String)?
     func isRunning(_ app: String) -> Bool
     func quit(_ app: String) throws
     func quitOpened(_ target: Screen) throws
@@ -217,6 +220,7 @@ public protocol Desktop: AnyObject {
     func whole(_ number: Int) throws -> Screen
 }
 public extension Desktop {
+    func named(_ name: String) -> (name: String, bundle: String)? { nil }
     func openChrome() throws -> Screen { throw Trouble("I cannot open Google Chrome here") }
     func peek(_ number: Int) throws -> Screen { throw Trouble("I can only read the window in front here") }
     func quitOpened(_ target: Screen) throws {

@@ -439,15 +439,44 @@ public final class Pilot: @unchecked Sendable {
             return finish(.ask, "I haven't moved any pieces. To play, give the exact move.")
         }
         if quick && Reflexes.wantsSong(goal) { return nil }     // a title or an artist might follow
-        if !guest, fix == nil, Self.quitsOpenedApp(goal) {
+        let pair = Reflexes.openThenQuit(goal)
+        if pair != nil || (!guest && fix == nil && Self.quitsOpenedApp(goal)) {
             // A partial transcript might still acquire a target or a condition.
             if quick { return nil }
-            guard !more, let last = lock.withLock({ lastApp }), (0..<30).contains(Date().timeIntervalSince(last.at)),
-                  let s = screen, last.key == s.key, last.bundle == s.bundle, last.name == s.app else {
-                return finish(.ask, "Which app should I quit?")
-            }
             do {
+                let target: OpenedApp?
+                if let pair {
+                    guard interactive, !pair.tail.contains("?"), Self.quitsOpenedApp(pair.tail) else {
+                        return finish(.ask, "Which app should I open and quit?")
+                    }
+                    var missing = false
+                    let opening = Reflexes.appForQuit(pair.command, screen: screen, desktop: desktop) { [self] in
+                        do { try screen?.read() } catch { missing = true }
+                        return screen?.rows ?? []
+                    }
+                    guard !missing, let name = opening, let app = desktop.named(name),
+                          !app.bundle.isEmpty, app.bundle != "com.apple.finder",
+                          name != "music" || app.bundle == "com.apple.Music" else {
+                        return finish(.ask, "Which app should I open and quit?")
+                    }
+                    emit(.began); dropNumbers(); endGuide(); stopRolling()
+                    try check()
+                    target = try openApp(name)
+                    let line = "Opened \(screen?.app ?? name)"
+                    steps.append(line)
+                    emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(started))))
+                    try check()
+                    guard target?.bundle == app.bundle else { return finish(.ask, "Which app should I quit?") }
+                    screen = desktop.current()
+                } else {
+                    target = lock.withLock { lastApp }
+                }
                 try check()
+                guard !more, let last = target, (0..<30).contains(Date().timeIntervalSince(last.at)),
+                      let s = screen, last.key == s.key, last.bundle == s.bundle, last.name == s.app,
+                      lock.withLock({ startedIn == conversation }) else {
+                    return finish(.ask, "Which app should I quit?")
+                }
                 try desktop.quitOpened(s)
                 let line = "Quit \(last.name)"
                 steps.append(line)
@@ -641,6 +670,14 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: reflexes
 
+    private func openApp(_ name: String) throws -> OpenedApp? {
+        let s = try desktop.open(name)
+        screen = s
+        guard !s.bundle.isEmpty, s.bundle != "com.apple.finder",
+              Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") else { return nil }
+        return OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
+    }
+
     private func reflex(_ text: String, quick: Bool, directCount: Bool = false) async -> Outcome? {
         var read = false
         let look: () -> [Row] = { [self] in
@@ -701,11 +738,8 @@ public final class Pilot: @unchecked Sendable {
                 try await newChromeTab()
                 note("Opened a new Chrome tab")
             case .app(let name):
-                screen = try desktop.open(name); note("Opened \(screen?.app ?? name)")
-                if let s = screen, !s.bundle.isEmpty, s.bundle != "com.apple.finder",
-                   Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") {
-                    openedHere = OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
-                }
+                openedHere = try openApp(name)
+                note("Opened \(screen?.app ?? name)")
             case .go(let url, let name):
                 screen = try desktop.go(url, from: screen); note("Went to \(name)")
             case .search(let box, let what, let address):
@@ -1241,11 +1275,15 @@ public final class Pilot: @unchecked Sendable {
             let seen = try signature(step, s), what = risk(present: { source = $0 }) ?? step.told(row?.name)
             guard try signature(step, s) == seen else { throw Trouble("the window is changing right now, so there was nothing certain to ask about") }
             try stillHere()
+            // The full accessibility read may have changed the target of Return,
+            // the name of a button or the command assigned to a shortcut.
+            if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
             try await ask(what, at: row?.frame, source: source); approved = what
             try stillHere()
             try s.readAll()
             guard try signature(step, s) == seen else { throw Trouble("the window changed while waiting for the yes, so the yes was dropped") }
             if let old = row { guard let now = s.row(old.id) else { throw Trouble("that control is gone") }; row = now }
+            if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
         }
         try check()
         guard stillValid() else { throw Trouble("the form changed before I could finish") }
@@ -1511,6 +1549,7 @@ public final class Pilot: @unchecked Sendable {
             // Something else may be there by now.
             guard desktop.current()?.key == s.key || s is Display else { throw Trouble("another window is in front now, so the yes was dropped") }
             if !(s is Display) { try s.read() }
+            if let blocked = Gate.ruledOut(step, s, goal: ruling, seen: seen) { throw Trouble(blocked) }
             let same = try was == nil || signature(Step(["do": "key"]), s) == was
             guard same, (s.place ?? s.frame) == room else { throw Trouble("the window changed while waiting for the yes, so the yes was dropped") }
             // Where no words stand, only the whole picture can tell.
