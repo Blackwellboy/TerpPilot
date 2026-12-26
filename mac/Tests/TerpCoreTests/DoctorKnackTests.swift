@@ -122,7 +122,33 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
     @Test func fromATerminalItDoesNotGuess() {
         let all = looked { $0.hands = .unknown; $0.mic = .unknown; $0.shortcut = nil }
         for n in ["Accessibility", "Microphone allowed", "Shortcut"] { #expect(row(n, all)?.ok == false); #expect(row(n, all)?.needed == false) }
+        #expect(row("Accessibility", all)?.fix == Doctor.elsewhere)
         #expect(Doctor.code(all) == 0)
+    }
+    @Test func selectedAppsAreAChoiceAndTheShortcutStillWorks() throws {
+        let limited = Trust.reach(any: true, all: false)
+        let all = looked { $0.accessibility(limited) }
+        let access = try #require(row("Accessibility", all))
+        #expect(access.mark == "NOTE" && !access.ok && !access.needed)
+        #expect(access.fix.contains("dictation") && access.fix.contains("Choose Apps"))
+        #expect(!access.fix.contains("Override System Protections"))
+        #expect(row("Shortcut", all)?.ok == true && Doctor.code(all) == 0)
+        #expect(Doctor.verdict(all).contains("selected apps"))
+        #expect(Doctor.spoken(all).contains("selected apps") && Doctor.spoken(all).contains("Choose Apps"))
+        let report = Doctor.report(all, facts: [], names: [], secrets: [])
+        #expect(report.contains("NOTE  Accessibility: access is limited to selected apps"))
+        let busy = looked { $0.accessibility(limited); $0.shortcut = false }
+        #expect(Doctor.code(busy) == 1 && Doctor.spoken(busy).contains("Shortcut"))
+    }
+    @Test func aPermissionChangeClearsTheSelectedAppsNote() {
+        for reach in [Trust.reach(any: true, all: true), Trust.reach(any: true, all: nil)] {
+            let full = looked { $0.accessibility(.some); $0.accessibility(reach) }
+            #expect(row("Accessibility", full)?.mark == "PASS")
+            #expect(Doctor.code(full) == 0 && !Doctor.verdict(full).contains("selected apps"))
+        }
+        let denied = looked { $0.accessibility(.some); $0.accessibility(Trust.reach(any: false, all: false)) }
+        #expect(row("Accessibility", denied)?.bad == true && Doctor.code(denied) == 1)
+        #expect(row("Accessibility", denied)?.fix.contains("Show app") == true)
     }
     @Test func signingIn() {
         #expect(Doctor.code(looked { $0.signed = .no }) == 2); #expect(Doctor.code(looked { $0.signed = .key }) == 2); #expect(Doctor.code(looked { $0.signed = .unknown }) == 0)

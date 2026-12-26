@@ -38,6 +38,11 @@ public enum Doctor {
         public var place = "/Applications/TerpPilot.app", home = "/Users/me", readOnly = false
         public var signature = Signature.certificate
         public var hands = Permit.yes, mic = Permit.yes, microphone = true, picture = Permit.yes, pictures = false
+        private(set) var selectedAppsOnly = false
+        public mutating func accessibility(_ reach: Trust.Reach) {
+            hands = reach == .none ? .no : .yes
+            selectedAppsOnly = reach == .some
+        }
         public var input: Input?
         /// The apps that Terp steers by AppleScript, by name.
         public var automation: [(app: String, permit: Permit)] = []
@@ -69,7 +74,13 @@ public enum Doctor {
             ? "Turn on the copy shown by Show app in TerpPilot Settings. Already on? Quit and reopen that copy. If still blocked, remove the old entry, add this copy and reopen it"
             : "macOS checks the terminal that started TerpPilot. To grant access to TerpPilot alone, build and open the app"
         let installation = HandsPane.Installation(f.place, readOnly: f.readOnly)
-        all.append(permit("Accessibility", f.hands, fix: installation?.fix ?? "\(HandsPane.place()). \(hands)"))
+        if f.hands == .yes && f.selectedAppsOnly {
+            all.append(Check("Accessibility", false, seen: selected,
+                             fix: "If dictation cannot insert text in an app you want to use, check that app under “Choose Apps” in \(HandsPane.place())",
+                             needed: false))
+        } else {
+            all.append(permit("Accessibility", f.hands, fix: installation?.fix ?? "\(HandsPane.place()). \(hands)"))
+        }
         all.append(permit("Microphone allowed", f.mic, fix: "System Settings, Privacy & Security, Microphone: switch TerpPilot on. Until then you can type"))
         all.append(microphone(f))
         if f.pictures { all.append(permit("Pictures of windows", f.picture, fix: "System Settings, Privacy & Security, Screen & System Audio Recording: switch TerpPilot on, then quit it and open it again")) }
@@ -96,6 +107,7 @@ public enum Doctor {
     }
 
     private static let server = "Speech server"
+    private static let selected = "access is limited to selected apps"
     private static func recognition(_ f: Facts) -> Check {
         let name = f.serverSpeech ? "Apple model for fallback and spoken approvals" : "Speech recognition"
         if !f.speech {
@@ -194,6 +206,7 @@ public enum Doctor {
         let n = all.filter(\.bad).count
         if n == 0, all.contains(where: { $0.name == "Microphone" && !$0.ok }) { return "Check the microphone for voice input" }
         if n == 0, all.contains(where: { $0.name == server }) { return "Speech server not tested" }
+        if n == 0, all.contains(where: { $0.name == "Accessibility" && $0.seen == selected }) { return "Accessibility is limited to selected apps" }
         return n == 0 ? "All that it needs is here" : "Not right yet: \(n)"
     }
     public static func json(_ all: [Check]) -> String {
@@ -208,6 +221,7 @@ public enum Doctor {
         if let first = bad.first { return bad.count == 1 ? "One thing is not right. " + one(first) : "\(bad.count) things are not right. The first is \(one(first)) Check everything in my Settings shows the rest." }
         if let mic = notes.first(where: { $0.name == "Microphone" }) { return "For voice input, check the microphone. \(mic.fix)." }
         if let speech = notes.first(where: { $0.name == server }) { return "I didn't test the speech server. \(speech.fix)." }
+        if let access = notes.first(where: { $0.name == "Accessibility" && $0.seen == selected }) { return "I can work in selected apps only. \(access.fix)." }
         if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) }
         return "I checked, and everything I need is here."
     }
