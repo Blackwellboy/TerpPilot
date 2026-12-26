@@ -185,6 +185,15 @@ def editor_titles():
                          caption=f"main.py {dash} backend {dash} {dash} Writing {dash} Visual Studio Code",
                          profiles=profiles)
               for dash in ("-", "–", "—") for profiles in (None, [], ["Other"], ["Writing"])))
+    check("a fileless profile also competes with the entire workspace name",
+          not opened(backend, "file:///C:/other/backend%20-%20Writing", caption=fileless, profiles=["Writing"]))
+    work = "file:///C:/other/Work"
+    check("a shorter saved profile cannot turn part of a longer profile into a project",
+          all(not opened(backend, work, caption=lead + "backend - Work - Writing - Visual Studio Code", profiles=profiles)
+              for lead in ("", "main.py - ") for profiles in (["Writing"], ["Writing", "Work - Writing"])))
+    check("an exact path before a recorded profile resolves duplicate folder names",
+          opened(backend, "file:///D:/other/backend", caption="notes - C:/work/backend - Writing - Visual Studio Code",
+                 profiles=["Writing"]) == ["C:/work/backend"])
     check("a displayed full path still identifies the workspace",
           opened(backend, writing, caption=r"backend - C:\other\Writing - Visual Studio Code") == ["C:/other/Writing"])
     check("a lone possible filename does not prove a workspace",
