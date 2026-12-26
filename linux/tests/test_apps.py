@@ -274,6 +274,21 @@ def test_whose_window(full):
     assert own("libreoffice-writer") == "libreoffice-writer" and own("libreoffice") is None and own("nobody") is None and own("", "firefox") == "firefox"
 
 
+def test_unique_window_owner(full, pc):
+    calculator = full.get("org.gnome.Calculator")
+    assert full.unique_owner("GNOME-Calculator.desktop") is calculator
+    assert full.unique_owner("org.gnome.Calculator") is calculator
+    assert full.unique_owner("libreoffice") is None
+    full.learn("new-window", calculator)
+    assert full.owner(0, "new-window") is calculator and full.unique_owner("new-window") is None
+    pc("helper", "Name=Helper", "Exec=env SPECIAL=yes gnome-calculator --other", "NoDisplay=true")
+    pc("script", "Name=Script", "Exec=python3", exec="python3")
+    full.refresh(force=True)
+    assert full.owner(0, "gnome-calculator").id == calculator.id
+    assert full.unique_owner("gnome-calculator") is None
+    assert full.unique_owner("python3") is None
+
+
 def test_a_window_that_calls_itself_something_else(full):
     assert full.owner(0, "chrome-for-testing") is None
     full.learn("Chrome-For-Testing", full.get("google-chrome"))
