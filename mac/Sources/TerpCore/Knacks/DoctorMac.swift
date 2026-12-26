@@ -16,6 +16,7 @@ public enum DoctorMac {
     static func codexStatus(_ text: String, ok: Bool = true) -> Doctor.Sign {
         let plan = Rule(#"logged in (?:using|with|via) chatgpt\.?"#)
         let key = Rule(#"logged in (?:using|with|via) (?:an? )?api key(?: - .+)?\.?"#)
+        let configured = Rule(#"api key configured(?: - \S+)?\.?"#)
         let out = Rule(#"(?:not logged in|logged out|signed out)\.?"#)
         let account = Rule(#"\b(?:logged|signed|login|authentication|chatgpt|api key|expired|failed)\b"#)
         var result: Doctor.Sign?
@@ -24,7 +25,8 @@ public enum DoctorMac {
             let sign: Doctor.Sign
             if out.full(s) != nil { sign = .no }
             else if plan.full(s) != nil { sign = .yes }
-            else if key.full(s) != nil { sign = .key }
+            else if key.full(s) != nil || configured.full(s) != nil { sign = .key }
+            else if result == .key && s == "authentication is checked when you send a request." { continue }
             else if s.isEmpty || s.hasPrefix("warning:") && !account.has(s) { continue }
             else { return .unknown }
             if let result, result != sign { return .unknown }

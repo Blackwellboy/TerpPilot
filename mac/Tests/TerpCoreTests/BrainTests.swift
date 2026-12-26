@@ -132,6 +132,14 @@ import Testing
         #expect(try await status("printf 'WARNING: PATH unavailable\\n'; " + yes) == .yes)
         #expect(try await status("exec 1>&-; " + yes + " >&2") == .yes)
         #expect(try await status("printf '%s' 'Logged in using an API key - synthetic' >&2") == .key)
+        let configured = "printf '%s' 'API key configured - ***' >&2"
+        let note = "printf '\\nAuthentication is checked when you send a request.' >&2"
+        #expect(try await status(configured) == .key)
+        #expect(try await status(configured + "; " + note) == .key)
+        #expect(try await status(note) == .unknown)
+        #expect(try await status(configured + "; " + note + "; exit 1") == .unknown)
+        #expect(try await status(yes + "; " + configured + "; " + note) == .unknown)
+        #expect(try await status(configured + "; printf '\\nNot logged in' >&2") == .unknown)
         #expect(try await status("printf 'Not logged in' >&2; exit 1") == .no)
         #expect(try await status(yes + "; exit 1") == .unknown)
         #expect(try await status(yes + "; printf 'Not logged in' >&2") == .unknown)
