@@ -215,9 +215,20 @@ def test_paused_type_preserves_the_boundary_between_verb_and_words():
     ("Type", "Go to https://example.org/C++.", "Go to https://example.org/C++."),
     ("Type", "I live in the U.S.", "I live in the U.S."),
     ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
+    ("Type", "Shipping comes to $12.50.", "Shipping comes to $12.50."),
+    ("Type", "Shipping comes to £1,234.50.", "Shipping comes to £1,234.50."),
+    ("Type", "Send it to @ada.team.", "Send it to @ada.team."),
+    ("Type", "Fees rose to 3.25 percent.", "Fees rose to 3.25 percent."),
+    ("Type", "Move it to 5.30pm.", "Move it to 5.30pm."),
+    ("Type", "Move it to 5.30p.m.", "Move it to 5.30p.m."),
+    ("Type", "Thanks for checking. Click tracking is disabled.", "Thanks for checking. Click tracking is disabled."),
     ("Write", "Press Enter", "Press Enter"),
     ("Write", "Press Enter!", "Press Enter!"),
     ("Write", "down hello world", "hello world"),
+    ("Write", "down Meeting moved to Friday", "Meeting moved to Friday"),
+    ("Write", "down The shipment is delayed", "The shipment is delayed"),
+    ("Write", "down Lunch at 12:30", "Lunch at 12:30"),
+    ("Write", "down Team meeting starts at 9", "Team meeting starts at 9"),
     ("Write", 'down "directions to the airport"', "directions to the airport"),
     ("Type", "the words happy birthday", "happy birthday"),
     ("Write", '"like a pirate"', "like a pirate"),
@@ -238,6 +249,12 @@ def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
     ("Write", "like a pirate"),
     ("Write", "down directions to the airport"),
     ("Write", "down directions to the airport."),
+    ("Write", "down instructions for making coffee"),
+    ("Write", "down a poem about the meeting"),
+    ("Write", "down what time the meeting is"),
+    ("Write", "down directions to the airport at noon"),
+    ("Write", "down the steps to reset my password"),
+    ("Write", "down Meeting moved to Friday and press Enter"),
     ("Type", "Thanks! Open Firefox"),
     ("Type", "Thanks! Click Save draft."),
     ("Write", "Press Enter and click Save draft"),
@@ -245,6 +262,14 @@ def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
     ("Type", "hello to C++.txt."),
     ("Write", "hello to draft(2).md!"),
     ("Type", "hello into copy#1.csv"),
+    ("Type", "hello to 2026.txt"),
+    ("Type", "hello to 12.50.csv."),
+    ("Type", "hello to 123.7z"),
+    ("Type", "hello to @team/notes.md"),
+    ("Type", "Thanks. Click Save changes."),
+    ("Type", "Thanks. Click Save. It is ready."),
+    ("Type", "Thanks! Click Save changes at noon."),
+    ("Type", "Thanks. Click tracking is disabled. Click Save draft."),
     ("Write", "down hello to notes.txt"),
     ("Type", "the words hello and press Enter"),
     ("Type", '"hello" and send it'),
@@ -254,8 +279,9 @@ def test_paused_type_ambiguous_or_mixed_is_not_a_shortcut(prefix, rest):
 
 
 def test_paused_type_with_visible_button_does_not_paste_a_second_command():
-    s = Screen(rows(("field", "Message"), ("button", "Save changes")), cursor=1)
+    s = Screen(rows(("field", "Message"), ("button", "Save changes"), ("button", "Tracking is disabled")), cursor=1)
     assert reflex.paused_type("Type", "Thanks. Click Save changes.", s) is None
+    assert reflex.paused_type("Type", "Thanks. Click Tracking is disabled.", s) is None
 
 
 # ---- what has to be left to somebody who thinks ----

@@ -641,10 +641,32 @@ def _typed(text: str, screen, rows) -> dict | None:
 def _writing_to_file(text: str) -> bool:
     for m in re.finditer(r"(?i)\b(?:to|in|into) (?:a |the |my |this )?(\S+)", text):
         word = m[1].rstrip(".,;!?")
-        # Ordinary addresses and dotted initials are part of the sentence.
-        if re.fullmatch(r"(?i)(?:[^@/\\]+@[^@/\\]+|https?://\S+|(?:[a-z]\.)+[a-z]|\d{1,2}/\d{1,2}(?:/\d{2,4})?)", word):
+        # Match the whole token: a decimal or handle is text, but 12.50.csv
+        # and @team/notes.txt still name destinations.
+        if re.fullmatch(r"(?i)(?:[^@/\\]*@[^@/\\]+|https?://\S+|(?:[a-z]\.)+[a-z]|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+                        r"|[+\-−]?[$£€¥]?\d+(?:,\d{3})*\.\d+(?:[ap]\.?m)?)", word):
             continue
         if word.casefold() in ("file", "document") or "/" in word or "\\" in word or re.fullmatch(r"\S+\.\w+", word):
+            return True
+    return False
+
+
+def _statement(said: str, *, note: bool = False) -> bool:
+    """Look for a predicate after a short subject. Notes also permit shorthand."""
+    rest = re.sub(r"^(?:the|this|that|my|our) ", "", said)
+    if _ABOUT.match(rest) or _QUESTION.match(rest):
+        return False
+    for _ in range(3):
+        word, _, rest = rest.partition(" ")
+        if not rest or word in _UNFINISHED or word == "about":
+            return False  # don't borrow a predicate from the topic of a request
+        if re.match(r"(?:is|are|was|were|has|have|had|will) \w", rest):
+            return True
+        if not note:
+            continue  # “Click Save changes at noon” is still an instruction
+        if re.match(r"[a-z]{3,}ed$|[a-z]{3,}(?:ed|s) (?:to|at|on|in|for|from|by) \w", rest):
+            return True
+        if rest.startswith("at ") and when.TIME.fullmatch(re.sub(r"(?<=\d)(?=[ap]m\b)", " ", rest)):
             return True
     return False
 
@@ -655,10 +677,10 @@ def _another_instruction(text: str, screen) -> bool:
     # A second imperative can be a real shortcut. A word such as “open”
     # starting a sentence in ordinary prose is not enough by itself.
     for m in _SENTENCE.finditer(text):
-        tail = clean(text[m.start(1):])
+        tail = clean(re.split(r"[.!;]+\s+", text[m.start(1):], maxsplit=1)[0])
         if (_FIRM.match(plain(text[:m.start()])) or _keys(tail)
                 or re.fullmatch(r"(?:open|close|switch to|click) (?:the )?[\w.-]+(?: app| window| tab)?", tail)
-                or tail.startswith("click ") or match(tail, screen=screen)):
+                or (tail.startswith("click ") and not _statement(tail)) or match(tail, screen=screen)):
             return True
     return False
 
@@ -683,7 +705,8 @@ def paused_type(prefix: str, rest: str, screen) -> Step | None:
     exact = modifier and modifier[1].casefold() != "down"
     said = clean(what)
     write = verb == "write" and not exact and not (_FIRM.match(said) or _keys(said))
-    step = _type_words(what, screen, lambda: screen.rows, write, prefix.rstrip().endswith(":"))
+    note = write and modifier is not None and _statement(said, note=True)
+    step = _type_words(what, screen, lambda: screen.rows, write, note or prefix.rstrip().endswith(":"))
     return Step(step) if step and step["do"] == "type" else None
 
 
