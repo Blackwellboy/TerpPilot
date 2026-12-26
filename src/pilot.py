@@ -1197,7 +1197,7 @@ class TerpPilot:
         inner = byname.dialogs(getattr(window, "tree", "")) if not hasattr(window, "tap") else {}
         if step.get("id") in inner and not any(i in inner for i in twins(window, window.rows[step["id"]]) if i != step["id"]):
             return                              # the one behind the dialog cannot be used until it is closed
-        found = alike.doubt(step, window, self.goal, " ".join([self.spoken] + [f"{label} {text or ''}" for _, text, label in self.filled.values()]), self.turned)
+        found = alike.doubt(step, window, self.goal, " ".join([self.spoken] + [f"{label} {text or ''}" for _, text, label in self.filled.values()]), self.turned, bool(self.risk(step, window)))
         if not found:
             return
         kind, ids = found

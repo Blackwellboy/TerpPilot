@@ -141,6 +141,24 @@ def or_ask():
     check("the button beside the box it just filled in is the one", r.status == "done" and r.pressed == ["Add@1"], r.r)
 
 
+def cards():
+    """A shop, and mails whose sender stands over the subject: the nearest text is the price or the subject, and he says the name."""
+    goods, shop = [("Blue mug", 8.5), ("White mug", 7.5), ("Beeswax candle", 12), ("Wool blanket", 49), ("Watering can", 18), ("Tea towel", 6)], [thing("Text", "Hearth & Shelf", 20, 0), thing("Text", "Sort by", 20, 40)]
+    for k, (name, price) in enumerate(goods):
+        x, y = 20 + 260 * (k % 4), 90 + 200 * (k // 4)
+        shop += [thing("Text", name, x, y, 120, 24), thing("Text", f"€{price:.2f}", x, y + 42, 50), thing("Button", "Add to cart", x, y + 80, 90, 24, n=100 + k), thing("Button", "Save for later", x, y + 108, 110, 24, n=200 + k)]
+    names = alike.which(Web(shop).read())
+    check("a card is called by its name", names[102] == 'beside "Beeswax candle, €12.00"' and "Wool blanket" in names[203] and "Sort by" not in names[100], names)
+    for said, i in (("Put a white mug in the cart.", 101), ("save the wool blanket for later", 203), ("Put the tea towel in the cart", 105)):
+        r = go(said, Web(shop), [click(i), dict(do="look")], [dict(do="done", say="Done.")]); check(f"{said!r}: no question", len(r.pressed) == 1 and not r.asked and r.status != "ask" and "do you mean" not in r.say, (r.r, r.pressed, r.told[1:]))
+    r = go("save the wool blanket for later", Web(shop), [click(202), dict(do="look")], [click(203), dict(do="look")], [dict(do="done", say="Done.")]); check("and the wrong card is still noticed", len(r.pressed) == 1 and "fit number 203 better" in r.told[1], (r.r, r.pressed, r.told[1:]))
+    r = go("put one in the cart", Web(shop), [click(101)]); check("no name at all is still a question", not r.pressed and "Which" in r.say, (r.r, r.pressed))
+    mails, inbox = [("Jonas Weber", "Minutes of the garden meeting"), ("Amira Said", "Keys for the community room"), ("Town library", "Your book is due"), ("Amir Said", "Bicycle parade")], [thing("Text", "Inbox", 20, 10, 100, 30)]
+    for k, (who, what) in enumerate(mails):
+        inbox += [thing("Text", who, 32, 70 + 120 * k), thing("Text", what, 32, 104 + 120 * k, 200), thing("Button", "Star", 32, 140 + 120 * k, 50, 24, n=300 + k)]
+    r = go("Star the message from Amira.", Web(inbox), [click(301), dict(do="look")], [dict(do="done", say="Done.")]); check("a mail is known by its sender", len(r.pressed) == 1 and "do you mean" not in r.say, (r.r, r.pressed))
+
+
 def by_place():
     """ "The last one": a model miscounts in a long list, and once one is gone, another one is the last."""
     def files(names): return [x for k, name in enumerate(names) for x in (thing("ListItem", name, 0, 30 * k), thing("Button", "Delete", 400, 30 * k, n=name))]
@@ -230,7 +248,7 @@ def everyday():
 
 
 if __name__ == "__main__":
-    for f in (lookalikes, or_ask, by_place, what_comes_up, he_changes_his_mind, everyday):
+    for f in (lookalikes, cards, or_ask, by_place, what_comes_up, he_changes_his_mind, everyday):
         try:
             f()
         except Exception as e:

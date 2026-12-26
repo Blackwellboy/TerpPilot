@@ -60,6 +60,11 @@ def owned(ids, rows, things):
             i = next((i for _, i in down[k:k + 30] if not gap(i)), None)
             if i is not None:
                 above[i].append((spots[i][1] - b[3], b[0], label))
+    # the first of them would get the heading and whatever else stands over the list: nothing counts that is further up than it is with the others
+    far = sorted(max(gap for gap, _, _ in some) for some in above.values())
+    if len(far) > 1:
+        far = max(1.3 * far[(len(far) - 1) // 2], 4) + 4
+        above = defaultdict(list, {i: [x for x in some if x[0] <= far] for i, some in above.items()})
     return line, above
 
 
@@ -68,7 +73,7 @@ def which(window):
     rows, out = window.rows, {}
     if getattr(window, "apart", (None,))[0] is rows:        # asked for several times between two looks
         return window.apart[1]
-    window.apart = rows, out
+    window.apart = rows, out, (owns := {})
     groups = twins(rows)
     if not groups:
         return out
@@ -88,7 +93,7 @@ def which(window):
                 over = []                       # the named row or panel it is in
                 while up in rows and seen < 12:
                     over, up, seen = over + [rows[up].get("label") or ""], rows[up].get("parent_index"), seen + 1
-                near = [x for _, _, x in sorted(line[i])], [x for _, _, x in sorted(above[i])[:2]], before.get(i, []), over
+                near = [x for _, _, x in sorted(line[i])], [x for _, _, x in sorted(above[i])[:4]], before.get(i, []), over
                 names[i] = [[x for x in some if x] for some in near]
             for k in range(4):                  # what is the same for all of them tells nothing
                 common = set.intersection(*(set(names[i][k]) for i in ids))
@@ -97,7 +102,8 @@ def which(window):
         said = {}
         for i in ids:
             line_, above_, before_, over_ = names.get(i, [[]] * 4)
-            best = over_[:1] or line_[:3] or above_[:1] or before_[:3]
+            best = over_[:1] or line_[:3] + above_[:3 - len(line_[:3])] or before_[:3]          # a card has its name on top, then the price, then the button
+            owns[i] = [*over_, *line_, *above_, *([] if over_ or line_ or above_ else before_)]        # all of what belongs to it, also where the name has no room for it
             said[i] = short(", ".join(sorted(dict.fromkeys(best), key=lambda x: place.get(x, 0))))
         for n, i in enumerate(ids):
             clear = said[i] and list(said.values()).count(said[i]) == 1
@@ -181,9 +187,10 @@ TURNED = re.compile(r"\W*(?:no|nope|wait|stop|sorry|actually|not|i meant?|i said
 ANOTHER = re.compile(r"\b(one|ones|instead|not that|not this|wrong)\b", re.I)
 
 
-def doubt(step, window, goal, more="", turned=False):
+def doubt(step, window, goal, more="", turned=False, careful=True):
     """Is it settled which of the lookalikes he means? Nothing if it is. Else ("other", id): his words fit that one better. Or ("ask", ids): they fit all of these.
-    turned: with these words he changed what he had asked for (more), so the old ones may settle it but never speak for another one."""
+    turned: with these words he changed what he had asked for (more), so the old ones may settle it but never speak for another one.
+    careful: names that only sound nearly the same, such as Amir and Amira, are asked about. Not for a press that does no harm: there the very same name is enough."""
     goal = INTO.sub(r"\1 ", NOT_THAT.sub(" ", goal))
     i = step.get("id")
     row = window.rows.get(i)
@@ -199,14 +206,17 @@ def doubt(step, window, goal, more="", turned=False):
         return None
     names = which(window)
     about = {j: tokens(names[j].removeprefix("beside ")) if names[j].startswith("beside") else set() for j in ids}
-    common = set.intersection(*about.values())
+    more_ = {j: about[j] | tokens(" ".join(window.apart[2].get(j, ()))) for j in ids}
+    common = set.intersection(*more_.values())
     for later, said in enumerate((goal, "" if turned and ANOTHER.search(goal) else more)):        # what he asked for first, then the talk before it and what was done so far
         said = tokens(said) - tokens(row["label"])
-        fit = {j: len(hits(said, about[j] - common)) for j in ids}
+        fit = {j: len(hits(said, more_[j] - common)) for j in ids}
         best = [j for j in ids if fit[j] == max(fit.values())]
         full = [j for j in best if about[j] and about[j] <= said]              # he said all of its name: "pine soap" is not "pine soap refill"
         if len(best) > 1 and len(full) == 1 and not any(hits(said, about[j] - about[full[0]]) for j in best if j != full[0]):      # but "Lind" and "Lindt" sound the same
             best = full
+        if not careful and len(best) > 1 and len(same := [j for j in best if said & (more_[j] - common)]) == 1:
+            best = same
         if fit[best[0]]:
             if turned and later and i not in best:
                 break
