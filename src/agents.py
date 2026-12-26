@@ -386,6 +386,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         self.was = self.left()                  # what the last run left open. Read now: later the file also holds what he asked since the start, and that would be waited for twice
         self.can_resume = self.was is not None  # a later Forget can read the file, but must never activate its messages
         self.lock, self.number, self.keeper = threading.RLock(), 0, None
+        self.destination_reads = collections.defaultdict(threading.Lock)
         self.known, self.fresh = [], 0.0        # the last list
         self.meant = None                       # (the conversation that was spoken of last, when): that is where "go there" leads
         self.card = None                        # (app, id) of the conversation he has open over the bar
@@ -1242,22 +1243,11 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if self.turn != dispatch_turn:
             raise ChangedThread()
         had = self.partly[1] if self.partly and self.partly[0] == text and time.time() - self.partly[2] < 60 else set()
-        # Hub does not share a different caller's in-flight list. Let ordinary
-        # recipients of one app share this approval round's own fresh read,
-        # instead of racing to start a separate read for each destination.
-        counts = Counter(c["app"] for k, c in found.items() if k not in had and "_pull_target" not in c)
-        shared = {app: () for app, count in counts.items() if count > 1}
-        if shared:
-            for source in self.look(only=list(shared)):
-                if source["ok"]:
-                    shared[source["app"]] = tuple(dict(row) for row in source["rows"])
-            if self.turn != dispatch_turn or self.off.is_set():
-                raise ChangedThread()
         self.partly = None
         names = {k: self.name(c) for k, c in found.items() if k not in had}
         team = dict(text=text, names=names, convs=found, got={}, lost={}) if act == "compare" and len(names) > 1 else None
         jobs = [(k, c, self.pool.submit(self.deliver, c, text, act != "send", team=team, said=said, asked=asks[k],
-                                        dispatch_turn=dispatch_turn, listed=shared.get(c["app"]))) for k, c in found.items() if k not in had]
+                                        dispatch_turn=dispatch_turn)) for k, c in found.items() if k not in had]
         good, bad, failed, there = [f"{self.name(found[k])} has it already" for k in had if k in found], [], [], set(had)
         for n, e in shut.items():
             try:
@@ -1481,20 +1471,21 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return self.host.approve(f"Send this to {place}", many=rows)
         return self.host.approve(f'Send "{text}" to {place}', title)
 
-    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, dispatch_turn=None, waiting=None, listed=None):
+    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, dispatch_turn=None, waiting=None):
         """Hand it over, then look in the app whether it is there. If that chat is closed, the message is kept for it. said, asked: his words and answers that led to it, for agentlog.py."""
         ad, start = self.hub[conv["app"]], time.time()
         bound = "_pull_target" in conv
         dispatch_turn = self.turn if dispatch_turn is None else dispatch_turn
         def stopped():
             return self.off.is_set() or self.turn != dispatch_turn or waiting and not waiting()
-        if stopped() or self.veiled(conv):
-            raise ChangedThread()
         try:
-            if bound:
-                conv = self.verified_thread(conv)
-            elif not waiting:                 # hand_over just checked the open row after its own question
-                conv = self.still_open(conv, allow_closed=True, listed=listed)
+            if bound or not waiting:           # hand_over just checked an ordinary open row
+                # Hub only starts one read per app. Serialize those reads, not
+                # the sends. Each recipient needs its own current destination.
+                with self.destination_reads[conv["app"]]:
+                    if stopped() or self.veiled(conv):
+                        raise ChangedThread()
+                    conv = self.verified_thread(conv) if bound else self.still_open(conv, allow_closed=True)
         except (pc.Trouble, ConnectError):
             raise ChangedThread() from None
         if not conv or self.veiled(conv) or stopped():
@@ -2240,17 +2231,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 self.keeper = threading.Thread(target=self.hand_over, daemon=True)
                 self.keeper.start()
 
-    def still_open(self, conv, allow_closed=False, listed=None):
+    def still_open(self, conv, allow_closed=False):
         """His yes belongs to the chat and project he saw. Use its current connection.
         An immediate send can still queue a known closed chat, never a missing one."""
         if self.veiled(conv):
             return None
-        if listed is None:                     # an empty or failed shared read is final
-            got = self.look(only=[conv["app"]])[0]
-            if not got["ok"]:
-                return None
-            listed = got["rows"]
-        rows = [r for r in listed if r["id"] == conv["id"]]
+        got = self.look(only=[conv["app"]])[0]
+        if not got["ok"]:
+            return None
+        rows = [r for r in got["rows"] if r["id"] == conv["id"]]
         if len(rows) != 1 or not allow_closed and rows[0]["status"] == "closed":
             return None
         row = dict(rows[0])

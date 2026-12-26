@@ -497,7 +497,7 @@ def shared_approval():
                 raise t3.ConnectError("claude: unavailable")
             elif change == "Stop":
                 a.stop()
-            return [dict(r, _pid=2) for r in current]
+            return [dict(r, _pid=len(reads)) for r in current]
 
         def approve(*args, **kwargs):
             cards.append(True)
@@ -524,23 +524,86 @@ def shared_approval():
         step = dict(act="send", to=[name + " in Claude" for name in names], text="Run the tests.", pack="Note")
         try:
             got = says(lambda: a.serve(step))
-            want = [] if change in ("failed", "Stop") else [(name.lower(), 2) for name in names if name != "Billing" or change == "unchanged"]
-            check(f"three approved chats, {change}: one fresh read and only verified sends",
-                  len(cards) == 3 and release.is_set() and len(reads) == 2 and sorted(sent) == sorted(want) and not a.kept
+            want = [] if change in ("failed", "Stop") else [name.lower() for name in names if name != "Billing" or change == "unchanged"]
+            expected = 2 if change == "Stop" else 3 if change.startswith("private") else 4
+            versions = [v for _, v in sent]
+            check(f"three approved chats, {change}: independent fresh reads and only verified sends",
+                  len(cards) == 3 and release.is_set() and len(reads) == expected and sorted(c for c, _ in sent) == sorted(want)
+                  and len(set(versions)) == len(versions) and all(2 <= v <= expected for v in versions) and not a.kept
                   and (change == "unchanged" or "Billing" not in str(got)), (got, cards, reads, sent, a.kept))
             if change == "renamed":
-                ad.list = lambda limit: [dict(r, _pid=3) for r in rows(limit)]
+                before = list(sent)
+                ad.list = lambda limit: [dict(r, _pid=5) for r in rows(limit)]
                 says(lambda: a.serve(step))
                 check("when the original chat returns, a retry skips both recipients that got it",
-                      sorted(sent) == sorted(want + [("billing", 3)]) and not a.kept, sent)
+                      sent == before + [("billing", 5)] and not a.kept, sent)
         finally:
             release.set()
             a.close()
 
 
+def independent_destinations():
+    """A second app is slow and one T3 chat becomes private after the first T3 read."""
+    from unittest.mock import patch
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, h, apps = t3.agents_test.made("Tell four chats to run the tests", yes=True)
+    apps["t3"] = t3.agents_test.App("t3", [(n.lower(), n, "idle", 10, "idle") for n in ("Search", "Alerts")])
+    apps["claude"].rows = [(n.lower(), n, "idle", 10, "idle") for n in ("Pricing", "Billing")]
+    a.private = lambda app, title="": title == "Diary"
+    a.keeper = SimpleNamespace(is_alive=lambda: True)
+    a.seen, a.follow = lambda *args: "landed", lambda *args, **kwargs: None
+    t3rows, clauderows, deliver = apps["t3"].list, apps["claude"].list, a.deliver
+    snapshot, renamed, sending, rechecked = (threading.Event() for _ in range(4))
+    reads, sent = [], []
+
+    def t3list(limit):
+        rows = t3rows(limit)
+        if len(h.asked) == 4:
+            if renamed.is_set():
+                rows[1]["title"] = "Diary"
+            reads.append(rows[1]["title"])
+            if rows[1]["title"] == "Diary":
+                rechecked.set()
+            snapshot.set()
+        return rows
+
+    def clist(limit):
+        if len(h.asked) == 4:
+            assert snapshot.wait(2)
+            renamed.set()
+            assert rechecked.wait(2)    # a slow Claude read cannot block a fresh T3 read
+            reads.append("Claude")
+        return clauderows(limit)
+
+    def send(c, *args, **kwargs):
+        if c["id"] == "search":
+            sending.set()
+            assert rechecked.wait(2)    # nor can a send already in progress
+        sent.append(c["id"])
+        return {}
+
+    def dispatch(c, *args, **kwargs):
+        if c["id"] == "alerts":
+            assert renamed.wait(2) and sending.wait(2)
+        return deliver(c, *args, **kwargs)
+
+    apps["t3"].list, apps["claude"].list, a.deliver = t3list, clist, dispatch
+    apps["t3"].send = apps["claude"].send = send
+    step = dict(act="send", to=["Search in T3 Code", "Alerts in T3 Code", "Pricing in Claude", "Billing in Claude"],
+                text="Run the tests.", pack="Note")
+    try:
+        got = says(lambda: a.serve(step))
+        check("two apps: the second T3 chat is checked again while Claude and the first send are still busy",
+              len(h.asked) == 4 and reads == ["Alerts", "Diary", "Claude", "Claude"] and sorted(sent) == ["billing", "pricing", "search"]
+              and not a.kept and "Diary" not in str(got) and "Alerts" not in str(got), (got, reads, sent, a.kept))
+    finally:
+        a.close()
+
+
 def goes():
     """"The thread for PR 133", wherever a thread can be named."""
     shared_approval()
+    independent_destinations()
     title_privacy()
     changing_targets()
     have(b2=[pull(133)], c3=[pull(140, "Prices")]); a, h, g, opened, shown = made(at="a1")
@@ -852,7 +915,7 @@ def watch_queue():
             hub = SimpleNamespace(apps=["claude", "t3"] if enabled else ["claude"], list=listing, close=lambda: None)
             return agents.Agents(SimpleNamespace(say=news.append), hub=hub, file=queue)
 
-        timer = SimpleNamespace(Thread=Worker, RLock=threading.RLock, Event=threading.Event)
+        timer = SimpleNamespace(Thread=Worker, RLock=threading.RLock, Lock=threading.Lock, Event=threading.Event)
         pool = SimpleNamespace(submit=warm.append, shutdown=lambda **kw: None)
         eye = dict(host=pending["host"], repo=pending["repo"], n=133, until="checks", at=now, seen=pending["at"])
         with patch.object(agents.parts, "stays", return_value=True), patch.object(agents, "threading", timer), \
