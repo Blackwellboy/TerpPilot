@@ -839,6 +839,7 @@ ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許"
 
 def mandarin_breaks(text, w):
     closing = []
+    title_end = None
 
     def letter(i):
         return 0 <= i < len(text) and text[i].isascii() and text[i].isalpha()
@@ -890,7 +891,7 @@ def mandarin_breaks(text, w):
                 return True       # incomplete annotation: keep the literal choice
             i = annotations[i]
 
-    def literal(m):
+    def quoted_label(m):
         # A repeated instruction can follow a quoted title. Require a whole
         # second command, not the start of a noun such as 换行符.
         if not w.break_word.fullmatch(m[1]):
@@ -898,12 +899,23 @@ def mandarin_breaks(text, w):
         i = m.start()
         if m[0][0] not in ",，、" and i and text[i - 1] in ZH_QUOTES.values():
             more = w.break_run.match(text, m.end())
-            if more and more[1] and not text[m.end(1):m.end()].strip(" \t,，、"):
-                return False
+            if more and more[1] and not literal(more):
+                # Across a sentence ending, only a standalone 《title》 and
+                # a second usable command distinguish a run from 按“Enter”换行。
+                if i == title_end or not text[m.end(1):m.end()].strip(" \t,，、"):
+                    return False
             while i and text[i - 1] in ZH_QUOTES.values():
                 i -= 1
             if not i or text[i - 1] not in "。.!！?？…":
                 return True
+        return False
+
+    def literal(m):
+        i = m.start()
+        if refused(i) or (m[0][0] not in ",，、" and (w.before_line.search(text, 0, i) or w.after_line.match(text, m.end(1)))):
+            return True
+        if not w.break_word.fullmatch(m[1]):
+            return False
         # Both a contrast (换行，不换行) and an enumeration (：换行、缩进、…) name the command.
         if m.end(1) < m.end() and text[m.end(1)] in ",，、":
             other = w.break_option.match(text, m.end())
@@ -916,19 +928,23 @@ def mandarin_breaks(text, w):
         return False
 
     def replace(m):
+        nonlocal title_end
         if not m[1]:
-            closes = closing and m[0] == closing[-1]
+            closes = closing and m[0] == closing[-1][0]
             if m[0] in "'’" and letter(m.start() - 1):
                 if not closes or letter(m.end()) or possessive(m):
                     return m[0]
             if closes:
-                closing.pop()
+                _, start = closing.pop()
+                if not closing and m[0] == "》" and text[start + 1:m.start()].strip():
+                    while start and text[start - 1] in " \t":
+                        start -= 1
+                    if not start or text[start - 1] in "\n。.!！?？…:：,，、;；":
+                        title_end = m.end()
             elif m[0] in ZH_QUOTES:
-                closing.append(ZH_QUOTES[m[0]])
+                closing.append((ZH_QUOTES[m[0]], m.start()))
             return m[0]
-        if closing or refused(m.start()) or literal(m):
-            return m[0]
-        if m[0][0] not in ",，、" and (w.before_line.search(text, 0, m.start()) or w.after_line.match(text, m.end(1))):
+        if closing or literal(m) or quoted_label(m):
             return m[0]
         return "".join(w.marks[word] for word in w.break_word.findall(m[1]))
 
