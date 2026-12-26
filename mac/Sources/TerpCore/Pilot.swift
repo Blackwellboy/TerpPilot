@@ -784,7 +784,7 @@ public final class Pilot: @unchecked Sendable {
         try check()
         guard s.bundle == bundle, s.isBrowser, !s.isClosed, front() else { throw Trouble("I could not confirm the Chrome window in front") }
         screen = s
-        let original = try s.readTabs(), before = Set(original.map(\.id))
+        let original = try s.readTabs(retryAll: true), before = Set(original.map(\.id))
         guard !before.isEmpty, before.count == original.count, let path = AXScreen.chromeTabPath(s),
               Gate.risk(Step(["do": "menu", "path": path]), s, typed: nil) == nil else {
             throw Trouble("I could not verify Chrome's tab bar and New Tab command")

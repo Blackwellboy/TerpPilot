@@ -626,6 +626,33 @@ private final class TabServices: Services {
         #expect(desk.did == ["open Chrome"] && target.did == ["Chrome New Tab"] && other.did.isEmpty)
     }
 
+    @Test(arguments: ["complete", "incomplete", "selection changed", "another window", "conflicting strip", "stopped"])
+    func fullerReadingBeforeOpeningChromeTab(_ mode: String) async {
+        let s = chrome(), desk = Desk(s), (p, b) = pilot(desk, [])
+        var full = 0
+        s.partial = true
+        s.onNativeTabs = { page in
+            if mode == "conflicting strip" { return [Row(id: 2, kind: .tab, label: "Different", selected: true)] }
+            return nil
+        }
+        s.onReadAll = { page in
+            full += 1
+            page.partial = mode == "incomplete"
+            if mode == "selection changed" { page.rows[0].selected = false }
+            if mode == "another window" { desk.front = Fake([]) }
+            if mode == "stopped" { p.halt() }
+        }
+        s.onRead = { page in
+            guard !page.did.isEmpty, page.rows.count == 1 else { return }
+            page.rows[0].selected = false
+            page.rows.append(Row(id: 2, kind: .tab, label: "New", selected: true))
+        }
+        let result = await p.run("Open a new tab in Chrome")
+        #expect(full == (mode == "conflicting strip" ? 0 : 1) && b.asked.isEmpty)
+        #expect(s.did == (mode == "complete" ? ["Chrome New Tab"] : []))
+        #expect((result?.status == .done) == (mode == "complete"))
+    }
+
     @Test func noSecondPressOrLateProofWhenChromeTimesOut() async {
         let s = chrome(), d = Desk(s), (p, b) = pilot(d, [])
         let pressed = ContinuousClock.now

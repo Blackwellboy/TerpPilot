@@ -194,14 +194,23 @@ public extension Screen {
     func move(to r: CGRect) throws { throw Trouble("that window does not let itself be moved") }
     func row(_ id: Int?) -> Row? { id.flatMap { i in rows.first { $0.id == i } } }
     var tabs: [Row] { rows.filter { $0.kind == .tab && !$0.web } }
-    func readTabs() throws -> [Row] {
+    func readTabs(retryAll: Bool = false) throws -> [Row] {
         try read()
         let seen = tabs
         guard partial else { return seen }
         // Missing rows on a partial read cannot establish a hidden single tab.
         // A complete strip must also agree with every native tab already seen.
         let ids = Set(seen.map(\.id))
-        guard !isClosed, let strip = try readNativeTabs(), !isClosed, !strip.isEmpty,
+        guard !isClosed else { throw Closed.no }
+        var native = try readNativeTabs()
+        // A browser control outside the tab strip may have no children
+        // attribute. Before opening a new tab, allow one fuller reading.
+        // Never replace a conflicting strip or retry a press.
+        if native == nil, retryAll, !isClosed {
+            try readAll()
+            if !partial { native = tabs }
+        }
+        guard !isClosed, let strip = native, !strip.isEmpty,
               strip.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
               Set(strip.map(\.id)).count == strip.count,
               strip.filter({ ids.contains($0.id) }).elementsEqual(seen, by: { $0.id == $1.id && $0.selected == $1.selected })
