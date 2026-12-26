@@ -127,6 +127,15 @@ got = pressed(ask + " By closing you accept cookies. You may reject them later."
 check("a separate rejection sentence does not undo consent on close", got is None, got)
 got = pressed("We accept Visa and Mastercard. Close this window to continue shopping.", "[Close]")
 check("accepted payment methods have no bearing on closing a window", got == "Close", got)
+safe_close = "By closing this banner, continue without accepting"
+for reminder in ("you can change your preferences later.", "see our cookie policy."):
+    got = pressed(ask, f"{safe_close}; {reminder}", "[Close]", "[Accept all]")
+    check(f"a reminder is separate from the refusal: {reminder}", got == "Close", got)
+for notice in (f"{safe_close}; doing so constitutes consent to tracking.",
+               f"{safe_close}. This means you consent to sharing your information.",
+               f"You allow advertisers to profile you; {safe_close}."):
+    got = pressed(ask, notice, "[Close]", "[Accept all]")
+    check(f"contradictory consent terms: {notice}", got is None, got)
 for warning in (("Close this banner to continue; doing so constitutes consent to optional cookies.",),
                 ("Close this banner to continue;", "doing so constitutes consent to optional cookies."),
                 ("Close this banner to continue.", "Doing so means you agree to tracking."),

@@ -4260,22 +4260,27 @@ def letter_refusal(rows, i, over):
 
 def consent_warning(label, *, close=False):
     """A close instruction can give its consequence in the following sentence."""
-    # Keep related clauses together. A semicolon or an accessibility text
-    # boundary does not put the second clause outside the notice.
     dismissed = False
     for sentence in re.split(r"[.!?]+", label or ""):
-        text = overlay.plain(sentence)
-        if closing := overlay.BY_CLOSING.search(text):
-            # A verified close can explicitly continue without accepting.
-            # A stray "reject" elsewhere on the page cannot authorize it.
-            if close and overlay.BUT.search(text):
+        # A semicolon separates an explicit refusal from a reminder. It
+        # does not separate a dismissal from its consequences on either side.
+        clauses = []
+        for part in sentence.split(";"):
+            text = overlay.plain(part)
+            if closing := overlay.BY_CLOSING.search(text):
+                dismissed = True
+                if not close or not overlay.BUT.search(text):
+                    return True
                 consequence = re.sub(rf"^(?:{overlay.BOXED} ){{0,3}}", "", text[closing.end():].lstrip())
-                if overlay.kind(consequence) == "no" and not overlay.SOFT.fullmatch(consequence):
-                    continue
-            return True
-        if re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", text):
+                if overlay.kind(consequence) != "no" or overlay.SOFT.fullmatch(consequence):
+                    return True
+                # Exclude only this verified refusal. Check any other terms.
+                text = text[:closing.start()]
+            clauses.append(text)
+        terms = " ".join(clauses)
+        if re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", terms):
             dismissed = True
-        if dismissed and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", text):
+        if dismissed and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", terms):
             return True
     return False
 
