@@ -194,6 +194,62 @@ def text_in(window_id, row):
         return None
 
 
+def lies_over(window_id, row):
+    """What keeps a control in an ordinary window from being pressed by hand: a dialog that has to be answered first, or something that lies over it. Its words, or None if
+    the control is free. If Windows cannot say, it counts as free, as before."""
+    hwnd = w.HWND(window_id)
+    if not u.IsWindow(hwnd):
+        return None
+    if not u.IsWindowEnabled(hwnd):
+        u.GetWindow.restype, name = w.HWND, c.create_unicode_buffer(200)
+        front = u.GetWindow(hwnd, 6)            # the dialog that it waits for
+        if not front or front == window_id:
+            return None
+        try:                                    # what is in that dialog is read with this window, and it is what can be pressed now
+            a, f = client(), row["frame"]
+            found = a.ElementFromHandle(front).FindAll(4, a.CreatePropertyCondition(NAME, row.get("label") or ""))
+            for b in (found.GetElement(i).CurrentBoundingRectangle for i in range(min(found.Length, 200))):
+                if all(abs(p - q) <= 3 for p, q in zip((b.left, b.top, b.right, b.bottom), (f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"]))):
+                    return lies_over(front, row)
+        except (comtypes.COMError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        u.GetWindowTextW(w.HWND(front), name, 200)
+        return name.value.strip() or "a dialog"
+    try:
+        f, a = row["frame"], client()
+        x, y = f["x"] + f["w"] // 2, f["y"] + f["h"] // 2
+        u.WindowFromPoint.argtypes, u.WindowFromPoint.restype, u.GetAncestor.restype = [w.POINT], w.HWND, w.HWND
+        if u.GetAncestor(w.HWND(u.WindowFromPoint(w.POINT(x, y)) or 0), 2) != window_id:       # another program's window lies there: that does not keep this press from arriving
+            return None
+        box = lambda e: (lambda b: (b.left, b.top, b.right, b.bottom))(e.CurrentBoundingRectangle)
+        holds = lambda b: b[0] <= x < b[2] and b[1] <= y < b[3]
+        mine = f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"]
+        found = a.ElementFromHandle(window_id).FindAll(4, a.CreatePropertyCondition(NAME, row.get("label") or ""))
+        me = [e for e in map(found.GetElement, range(min(found.Length, 200))) if all(abs(p - q) <= 3 for p, q in zip(box(e), mine))]
+        if not me or me[0].CurrentIsOffscreen:
+            return None
+        walker, around, e = a.RawViewWalker, [], me[0]
+        while (e := walker.GetParentElement(e)) and len(around) < 30:
+            if any(box(e)) and not holds(box(e)):       # it is scrolled out of sight in there, so what is at that spot says nothing
+                return None
+            around.append(e)
+        hit = a.ElementFromPoint(w.POINT(x, y))
+        b = box(hit)
+        if b[0] >= mine[0] - 3 and b[1] >= mine[1] - 3 and b[2] <= mine[2] + 3 and b[3] <= mine[3] + 3:       # the control, or something small on it
+            return None
+        among = lambda e: any(a.CompareElements(e, other) for other in me + around)
+        if among(hit):                          # what it lies in does not lie over it
+            return None
+        words = ""
+        while hit and not among(hit) and not words:
+            words, hit = (hit.CurrentName or "").strip(), walker.GetParentElement(hit)
+            if words == (row.get("label") or "").strip():       # a part of the control itself that is drawn a little larger
+                return None
+        return words
+    except (comtypes.COMError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def rows_of(found, known, web):
     out = []
     for i in range(found.Length):
