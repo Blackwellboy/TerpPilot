@@ -286,6 +286,46 @@ public enum Reflexes {
         return more.find(t).map { Words.clean(String(t[..<$0.range.lowerBound])).count > 1 } ?? false          // "No, just open the folder" is one thing
     }
     private static let afterSearch: Set<String> = ["tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"]
+    // Ignore apostrophes inside words. Capture an opener, a possible possessive,
+    // or a straight quote with no word on either side. The last can face either way.
+    private static let singleMarks = Rule(#"(?<!\w)(‘|'(?=\w))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|(?<!\w)(')|['’](?!\w)"#, .caseInsensitive)
+    private static let otherTitles = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#)
+    private static func quotedParts(_ text: String) -> [Range<String.Index>] {
+        var ranges = otherTitles.all(text).map(\.range)
+        let marks = singleMarks.all(text)
+        // If the previous title might already have closed ('Books' hardcover),
+        // reserve complete padded pairs to its right before deciding. A possible
+        // possessive on its own is never evidence of a new pair.
+        var padded = Set<String.Index>(), closing = false
+        for mark in marks.reversed() where mark[0] == "'" && mark[2] == nil {
+            if mark[1] != nil { closing = false }
+            else if mark[3] != nil && closing {
+                padded.insert(mark.range.lowerBound)
+                closing = false
+            } else { closing = true }
+        }
+        for (left, right) in [("'", "'"), ("‘", "’")] {
+            var start: String.Index?, possible: String.Index?
+            func finish(_ end: String.Index?) {
+                if let start, let end { ranges.append(start..<end) }
+                start = nil; possible = nil
+            }
+            for mark in marks {
+                let opens = start == nil || (possible != nil && padded.contains(mark.range.lowerBound))
+                if mark[1] == left || (mark[3] == left && opens) {
+                    finish(possible)
+                    start = mark.range.lowerBound
+                } else if start != nil, mark[0] == right {
+                    // In ‘James’ travels’ the final quote is clear. In ‘Books’ by
+                    // Alice ... James’ notes, the second possessive cannot extend it.
+                    if mark[2] != nil { possible = possible ?? mark.range.upperBound }
+                    else { finish(mark.range.upperBound) }
+                }
+            }
+            finish(possible)
+        }
+        return ranges.sorted { $0.lowerBound < $1.lowerBound }
+    }
 
     // "Count" can be part of a title, search or dictation. Only detach a
     // whole local question following a separate navigation or fixed command.
@@ -309,8 +349,10 @@ public enum Reflexes {
         var out: [String] = [], at = text.startIndex, hunting = hunt.start(plain(text)) != nil
         // "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
         let ends = firm.has(plain(text)) ? sentence.all(text) : []
-        let word = quoted.all(text).map(\.range)                      // what stands in quotation marks is not taken apart
-        for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at && !word.contains(where: { $0.contains(m.range.lowerBound) }) {
+        var titles = quotedParts(text)[...]
+        for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at {
+            while let first = titles.first, first.upperBound <= m.range.lowerBound { titles = titles.dropFirst() }
+            if titles.first?.contains(m.range.lowerBound) == true { continue }
             if hunting, out.isEmpty, !afterSearch.contains((m[1] ?? "").lowercased()) { continue }
             out.append(String(text[at..<m.range.lowerBound]))
             at = m.range.upperBound

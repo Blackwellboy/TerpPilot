@@ -8,6 +8,45 @@ final class Program: @unchecked Sendable {
 
     private let heard: (@Sendable (String) -> Void)?
 
+    /// Only the explicitly enabled, absolute MCP command. No inherited environment,
+    /// PATH additions, stderr capture or unbounded background line buffering.
+    init(isolated exe: URL, args: [String]) throws {
+        heard = nil
+        guard exe.isFileURL, FileManager.default.isExecutableFile(atPath: exe.path) else { throw Down("Cannot start MCP.") }
+        p.executableURL = exe
+        p.arguments = args
+        p.environment = [:]
+        p.currentDirectoryURL = FileManager.default.temporaryDirectory
+        p.standardInput = into; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        let input = into.fileHandleForWriting.fileDescriptor
+        let output = out.fileHandleForReading.fileDescriptor
+        guard fcntl(input, F_SETNOSIGPIPE, 1) == 0, fcntl(input, F_SETFL, O_NONBLOCK) == 0,
+              fcntl(output, F_SETFL, O_NONBLOCK) == 0 else { throw Down("Cannot open MCP pipes.") }
+        try p.run()
+    }
+
+    /// The isolated connection polls these nonblocking descriptors only while
+    /// awaiting a reply. A full pipe must not prevent Stop or a timeout.
+    func writeAvailable(_ data: Data, from offset: Int) throws -> Int {
+        let fd = into.fileHandleForWriting.fileDescriptor
+        let n = data.withUnsafeBytes { bytes in
+            Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+        }
+        if n < 0 && (errno == EAGAIN || errno == EINTR) { return 0 }
+        guard n > 0 else { throw Down("MCP input closed.") }
+        return n
+    }
+
+    func readAvailable() throws -> Data {
+        let fd = out.fileHandleForReading.fileDescriptor
+        var chunk = Data(count: 8192)
+        let n = chunk.withUnsafeMutableBytes { bytes in Darwin.read(fd, bytes.baseAddress!, bytes.count) }
+        if n < 0 && (errno == EAGAIN || errno == EINTR) { return Data() }
+        guard n > 0 else { throw Down("MCP output closed.") }
+        chunk.count = n
+        return chunk
+    }
+
     /// `heard` gets every line as it comes, `gone` is told once when the program has ended.
     init(_ exe: URL, _ args: [String], drop: [String] = [], add: [String: String] = [:], at folder: URL? = nil, heard: (@Sendable (String) -> Void)? = nil, gone: (@Sendable () -> Void)? = nil) throws {
         self.heard = heard

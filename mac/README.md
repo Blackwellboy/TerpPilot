@@ -207,6 +207,39 @@ The rules are in the app's code. No model can change them, and no text on a page
 > The check goes by the words on a button. A button without a name, or with an unusual one, can slip through. Do not leave Terp alone with accounts or files that you cannot afford to lose.
 > By default, a video or someone nearby can say “yes” while the microphone is on. Turn on **Settings → Talking → Require a click to approve** to accept only the Yes button or menu item. You can still say “no” or “stop”.
 
+### Optional local MCP tools
+
+The built-in **On this Mac** planner uses Apple Intelligence and cannot call MCP tools. Switching to it stops any servers TerpPilot started and cancels pending approvals. Your configuration stays in place. If you choose another planner later, review and start each server again. **Other agents** is a separate setting for incoming requests.
+
+If you already use an MCP server that talks over standard input and output, you can let TerpPilot call specific tools. In **Settings → MCP tools**, find the path for `mcp.json`. Create a JSON array there. This example shows the format. Replace the command and tool names with those of a program you trust.
+
+```json
+[
+  {
+    "name": "notes",
+    "command": "/absolute/path/to/your/notes-server",
+    "args": [],
+    "tools": ["search"],
+    "readOnly": ["search"],
+    "allowWrite": false
+  }
+]
+```
+
+Choose **Reload** to read the file. Review the program, arguments and tools before starting a server for this session. A program can act with your Mac account's permissions from the moment it starts. Check that you trust the executable and its files. The tool list limits what TerpPilot can request, but cannot restrict what a program does. Keep credentials out of the file and arguments. TerpPilot starts the program with an empty environment.
+
+By default only names in both `tools` and `readOnly` are available. Set `allowWrite` to true to permit other names in `tools`. Your model sees the available names and parameter names. Every call needs a separate click to send the displayed arguments to the server. Its text response goes to your model. Guests and passive watches cannot call tools. Reloading the file, locking the Mac or quitting ends access. A stopped or interrupted call may already have changed something. Check the result before trying again.
+
+### Optional local skills
+
+The **On this Mac** planner uses Apple Intelligence and cannot search or read local skills. Switching to it cancels pending guide requests and unloads the index. Your files stay in place. Choose a supported planner and load the guides again to use them.
+
+To give the planner a reference guide, open **Settings → Local skills**. Create the folder shown there and put one `SKILL.md` file in each subfolder. For example, save a short review checklist in `calendar/SKILL.md`. Use plain UTF-8 text. Keep the instructions under 5,000 bytes and leave secrets out.
+
+With listening off, choose **Load**. Try “Search local skills for calendar” or “Read the calendar skill.” Your request goes to the planner as usual. Before sharing anything from the folder, TerpPilot shows the names and the destination and asks you to click. A search shares up to three names. Reading shares one name and its instructions. Approving a guide never approves running a command or calling a tool.
+
+Local skills start off. Only the displayed folder is indexed. **Reload** after editing a file. If you change planners, load again. **Disable** cancels pending access. It cannot recall anything the planner already received.
+
 ## Privacy
 
 | What | Where it goes |

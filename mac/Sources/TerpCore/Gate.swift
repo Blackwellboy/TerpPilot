@@ -326,6 +326,69 @@ public enum Gate {
         return ["restart": "Restart this Mac", "shut down": "Shut down this Mac", "log out": "Log out of this Mac", "empty trash": "Empty the Trash. What is in it is gone for good", "wifi off": "Turn off Wi-Fi", "sleep": "Put this Mac to sleep"][a]
     }
 
+    static let skillNamesPrefix = "Share only these local skill names with the model "
+    static let skillReadPrefix = "Share the full instructions for this local skill with the model "
+    static let skillNotice = "Click Yes for this use only. Commands and MCP tools still need separate approval."
+    private static let modelLabel = #"[A-Za-z0-9_][A-Za-z0-9_+.:-]*(?: [A-Za-z0-9_][A-Za-z0-9_+.:-]*)*"#
+    // A provider label or a scheme and host, optionally followed by the model.
+    // Never echo a URL, user info, path or query into the approval.
+    private static let skillDestination = Rule(#"\A(?:https? (?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[A-Fa-f0-9:]+\])(?::[0-9]{1,5})?|"#
+        + modelLabel + #")(?: \("# + modelLabel + #"\))?\z"#)
+    private static let keyPrefix = Rule(#"\bsk-"#, .caseInsensitive)
+
+    public static func validSkillDestination(_ label: String) -> Bool {
+        label.utf8.count <= 128 && skillDestination.has(label) && !keyPrefix.has(label)
+    }
+
+    static func skillQuestion(names: [String], destination: String, contents: Bool) -> String? {
+        guard SkillIndex.validNames(names), !contents || names.count == 1,
+              validSkillDestination(destination) else { return nil }
+        let prefix = contents ? skillReadPrefix : skillNamesPrefix
+        let exact = names.map { "“\($0)”" }.joined(separator: ", ")
+        return "\(prefix)“\(destination)”?\n\(exact)\n\(skillNotice)"
+    }
+
+    static let mcpNotice = "The arguments go to the server. The results go to your model."
+
+    /// Every tool must be reviewable in full. Check keys and values before JSON
+    /// encoding can conceal a control character, including inside nested data.
+    static func mcpQuestion(server: String, tool: String, args: [String: Any]) -> String? {
+        let limit = 360
+        var left = limit
+        func visible(_ value: Any, depth: Int) -> Bool {
+            guard depth <= 8, left > 0 else { return false }
+            left -= 1
+            switch value {
+            case let s as String:
+                left -= s.utf8.count
+                return left >= 0 && s.unicodeScalars.allSatisfy { c in
+                    if c.properties.isDefaultIgnorableCodePoint { return false }
+                    switch c.properties.generalCategory {
+                    case .control, .format, .privateUse, .unassigned, .surrogate, .lineSeparator, .paragraphSeparator: return false
+                    case .spaceSeparator: return c == " "
+                    default: return true
+                    }
+                }
+            case let dict as [String: Any]:
+                return dict.allSatisfy { key, item in
+                    !key.isEmpty && !key.hasPrefix(" ") && !key.hasSuffix(" ")
+                        && visible(key, depth: depth + 1) && visible(item, depth: depth + 1)
+                }
+            case let items as [Any]: return items.allSatisfy { visible($0, depth: depth + 1) }
+            case let number as NSNumber: return number.doubleValue.isFinite
+            case is NSNull: return true
+            default: return false
+            }
+        }
+        guard let label = MCPToolInfo.label(server: server, tool: tool), visible(args, depth: 0),
+              let data = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys, .withoutEscapingSlashes]),
+              data.count <= limit else { return nil }
+        // The menu folds runs of whitespace. Preserve them as JSON escapes.
+        let json = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "  ", with: #"\u0020\u0020"#)
+        guard json.utf8.count <= limit else { return nil }
+        return "Use MCP tool \(label): \(json)\n\(mcpNotice)"
+    }
+
     static func press(_ r: Row, _ typed: (box: String, text: String)?) -> String? {
         let name = r.name.flat
         switch r.kind {
@@ -489,7 +552,13 @@ public enum Gate {
         return new.contains(where: isOdd) || new.count > 6 || veiled(own.joined(separator: " "), spoken, s, nil, known) || !new.isEmpty && leaks(new.joined(separator: " "), spoken, s, nil, known) ? new : []
     }
     /// Some addresses do something just by being opened.
-    static func does(_ url: String) -> Bool { URLComponents(string: url).map { riskyLink.has(wordish.all($0.path + " " + ($0.query ?? "")).compactMap { $0[0] }.joined(separator: " ")) || ($0.queryItems ?? []).contains { verb.full($0.name) != nil && orders.full($0.value ?? "") != nil } } ?? false || arrives(url) }
+    static func does(_ url: String) -> Bool { looksUp(url) ? false : URLComponents(string: url).map { riskyLink.has(wordish.all($0.path + " " + ($0.query ?? "")).compactMap { $0[0] }.joined(separator: " ")) || ($0.queryItems ?? []).contains { verb.full($0.name) != nil && orders.full($0.value ?? "") != nil } } ?? false || arrives(url) }
+    /// The words of a search are no command, "?q=how+to+delete+a+page". Only at these places and with nothing beside them: "&udm=50" or "&ia=chat" hands them to an assistant, and so does "chatgpt.com/?q=". DuckDuckGo passes on what has "!" or "\\" in it.
+    private static func looksUp(_ url: String) -> Bool {
+        guard let c = URLComponents(string: url), c.port == nil, c.fragment == nil, let all = c.queryItems, all.count == 1, let words = all[0].value, !words.contains(where: { "!\\".contains($0) }) else { return false }
+        return engine.full("\((c.host ?? "").lowercased())\(c.path)?\(all[0].name)") != nil
+    }
+    private static let engine = Rule(#"(?:www\.)?(?:google|bing)\.com/search\?q|(?:www\.)?duckduckgo\.com/?\?q|(?:www\.|m\.)?youtube\.com/results\?search_query|[a-z-]+\.(?:m\.)?wikipedia\.org/w(?:/index\.php|iki/Special:Search)\?search"#)
     private static let verb = Rule("(?:action|act|do|cmd|command|op|operation|_?method|event)", .caseInsensitive), orders = Rule(#"(?:delete|remove|destroy|erase|purge|trash|confirm|approve|accept|authori[sz]e|allow|grant|block|leave|revoke|cancel|reset|disable|buy|purchase|pay|transfer|publish|withdraw|donate|repost|send|post|order|subscribe|install|invite|share|vote|follow)(?:[-_ ]?\w+)?"#, .caseInsensitive)
 
     /// A page could talk a model into keeping a note or a routine. What the user did not say needs a yes. Gives the question, or nothing.

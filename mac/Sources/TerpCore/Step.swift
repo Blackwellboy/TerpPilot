@@ -28,6 +28,11 @@ public struct Step: @unchecked Sendable, CustomStringConvertible {
     public func double(_ k: String) -> Double? { (raw[k] as? NSNumber)?.doubleValue ?? (raw[k] as? String).flatMap(Double.init) }
     public func bool(_ k: String) -> Bool { (raw[k] as? NSNumber)?.boolValue ?? false }
     public func strings(_ k: String) -> [String] { (raw[k] as? [Any])?.compactMap { $0 as? String } ?? string(k).map { [$0] } ?? [] }
+    /// Only an explicit JSON object can request a tool's defaults with {}.
+    public var mcpArguments: [String: Any]? {
+        guard let args = raw["args"] as? [String: Any], JSONSerialization.isValidJSONObject(args) else { return nil }
+        return args
+    }
 
     public var description: String {
         (try? JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys, .withoutEscapingSlashes])).flatMap { String(data: $0, encoding: .utf8) } ?? act
@@ -64,6 +69,8 @@ public struct Step: @unchecked Sendable, CustomStringConvertible {
         case "private": return bool("list") ? "Looked up what is private" : bool("off") ? "Looks there again" : "Keeps out of it"
         case "routine": return "Saved the routine \(string("name") ?? "")"
         case "find": return "Looked for files"
+        case "skill": return raw["name"] == nil ? "Searched local skills" : "Read a local skill"
+        case "mcp": return "Used \(string("server") ?? "mcp").\(string("tool") ?? "")"
         case "undo": return "Took it back"
         case "pc":
             let a = string("act") ?? ""

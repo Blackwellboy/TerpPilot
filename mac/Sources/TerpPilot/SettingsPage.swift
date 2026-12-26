@@ -115,6 +115,10 @@ struct SettingsPage: View {
             Heading(text: "What Terp may do")
             Permissions(terp: terp, all: true)
             DoctorView(terp: terp)
+            Heading(text: terp.prefs.language == .de ? "Lokale Anleitungen" : "Local skills")
+            GuideSettings(terp: terp)
+            Heading(text: terp.prefs.language == .de ? "MCP-Tools" : "MCP tools")
+            MCPSettings(terp: terp)
             Heading(text: "Never look at")
             Privates(terp: terp)
             Heading(text: "Other agents")
@@ -129,6 +133,160 @@ struct SettingsPage: View {
             if t == terp.prefs.language { deaf = none }
         }
         .onAppear { terp.permits.look(); login = SMAppService.mainApp.status == .enabled }
+    }
+}
+
+private struct GuideSettings: View {
+    @Bindable var terp: Assistant
+    private var german: Bool { terp.prefs.language == .de }
+    private var status: String {
+        switch terp.guides {
+        case .off: return german ? "Aus" : "Off"
+        case .loading: return german ? "Wird geladen…" : "Loading…"
+        case .empty: return german ? "Keine Anleitungen gefunden" : "No guides found"
+        case .ready(let count): return german ? "\(count) geladen" : "\(count) loaded"
+        }
+    }
+    private var sharing: String {
+        guard terp.prefs.brain.supportsLocalTools else {
+            return german
+                ? "Apple Intelligence kann lokale Anleitungen weder suchen noch lesen. Wähle ein anderes Modell und lade die Anleitungen erneut. Deine Dateien bleiben erhalten."
+                : "Apple Intelligence can’t search or read local guides. Choose another brain and load the guides to use them. Your files stay in place."
+        }
+        guard let destination = terp.prefs.skillDestination else {
+            return german ? "Prüfe den Modellnamen unter „Brain“. Nutze bei einem Server den vollständigen Hostnamen, localhost oder eine IP-Adresse."
+                : "Check the model name under Brain. For a server, use a full host name, localhost or an IP address."
+        }
+        return german
+            ? "Laden erstellt eine lokale Liste für diese Sitzung. Vor jeder Übermittlung an \(destination) musst du klicken. Eine Suche teilt nur die passenden Namen, das Lesen teilt Name und Inhalt der Anleitung."
+            : "Load builds a local list for this session. Each transfer to \(destination) requires your click. A search shares matching names only. Reading shares the guide’s name and contents."
+    }
+    var body: some View {
+        Block {
+            Line(title: status, about: sharing) {
+                HStack(spacing: 8) {
+                    if terp.guides != .off {
+                        Button(german ? "Ausschalten" : "Disable") { terp.disableSkills() }.buttonStyle(Pill(tall: 30))
+                    }
+                    if case .loading = terp.guides {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(terp.guides == .off ? (german ? "Laden" : "Load") : (german ? "Neu laden" : "Reload")) {
+                            terp.reloadSkills()
+                        }.buttonStyle(Pill(tall: 30)).disabled(!terp.canLoadSkills)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(german ? "Lege hier pro Unterordner eine SKILL.md ab. Laden ist nur außerhalb eines Anrufs möglich, wenn Terp nichts ausführt."
+                     : "Put one SKILL.md in each subfolder here. Load when Terp is idle and the call has ended.")
+                    .font(.system(size: 13)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+                Text(terp.skillsFolder.path).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Local stdio MCP servers that Terp itself can call while working.
+struct MCPSettings: View {
+    @Bindable var terp: Assistant
+    private var german: Bool { terp.prefs.language == .de }
+    private var guidance: String? {
+        switch terp.mcpFile {
+        case .unread, .missing:
+            return german
+                ? "Lege hier eine mcp.json mit vertrauenswürdigen lokalen Servern und erlaubten Tools an. Keine Schlüssel oder Passwörter eintragen. Erst „Neu laden“ liest die Datei. Es startet kein Programm."
+                : "Create mcp.json here with trusted local servers and the tools you allow. Leave out keys and passwords. Reload reads the file without starting any programs."
+        case .invalid:
+            return german ? "Die Datei konnte nicht geladen werden. Prüfe den vollständigen Programmpfad und die Tool-Liste. Alle Server sind aus."
+                : "Couldn’t load the file. Check the absolute program path and tool list. All servers are off."
+        case .loaded:
+            if terp.mcpSession.servers.isEmpty { return german ? "Keine Server eingetragen." : "No servers listed." }
+            guard terp.prefs.brain.supportsLocalTools else { return nil }
+            if !terp.canStartMCP { return german ? "Beende den Anruf und warte, bis Terp fertig ist, bevor du einen Server startest." : "End the call and wait for Terp to finish before starting a server." }
+            return german ? "Server stoppen beim Wechsel zu Apple Intelligence, beim Sperren, im Ruhezustand, beim Neuladen oder Beenden. Terp fragt vor jedem Tool-Aufruf."
+                : "Servers stop when you switch to Apple Intelligence, lock, sleep, reload or quit. Terp asks before each tool call."
+        }
+    }
+
+    private func status(_ server: MCPServerConfig) -> String {
+        guard server.enabled else { return german ? "Aus" : "Off" }
+        let value = terp.mcpStatus[server.name] ?? "Starting…"
+        switch value {
+        case "Starting…": return german ? "Startet…" : value
+        case "No matching tools": return german ? "Keine passenden Tools" : value
+        case "Stopped", "Off": return german ? "Gestoppt" : "Stopped"
+        case "Could not connect": return german ? "Verbindung fehlgeschlagen" : value
+        default:
+            if let count = Int(value.prefix(while: \.isNumber)), value == "\(count) tools ready" {
+                return german ? "\(count) Tools bereit" : value
+            }
+            return german ? "Nicht verfügbar" : "Unavailable"
+        }
+    }
+
+    var body: some View {
+        let session = terp.mcpSession
+        Block {
+            if !terp.prefs.brain.supportsLocalTools {
+                Text(german
+                     ? "Apple Intelligence kann keine MCP-Tools aufrufen. Wähle ein anderes Modell, um einen Server zu starten. Die Konfiguration bleibt erhalten."
+                     : "Apple Intelligence can’t call MCP tools. Choose another brain to start a server. Your configuration stays saved.")
+                    .font(.system(size: 13)).foregroundStyle(Look.dim).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(session.servers) { s in
+                Line(title: s.name, about: status(s)) {
+                    if s.enabled {
+                        Button(german ? "Stoppen" : "Stop") { terp.stopMCP(s, from: session.revision) }.buttonStyle(Pill(tall: 30))
+                    } else {
+                        Button(german ? "Prüfen…" : "Review…") { terp.reviewMCP(s, from: session.revision) }
+                            .buttonStyle(Pill(tall: 30)).disabled(!terp.canStartMCP)
+                    }
+                }
+            }.id(session.revision)
+            VStack(alignment: .leading, spacing: 9) {
+                if let guidance {
+                    Text(guidance).font(.system(size: 13)).foregroundStyle(Look.dim).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                }
+                Text(terp.mcpConfigURL.path).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(german ? "Neu laden" : "Reload") { terp.reloadMCP() }.buttonStyle(Pill())
+                    if terp.mcpFile == .loaded || terp.mcpFile == .invalid {
+                        Button(german ? "Im Finder zeigen" : "Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([terp.mcpConfigURL])
+                        }.buttonStyle(Pill())
+                    }
+                }
+            }
+        }
+    }
+
+    /// Display literal JSON, not a shell command or an abbreviated preview.
+    static func details(_ server: MCPServerConfig) -> String? {
+        let allowed = server.tools.filter { server.allowWrite || server.readOnly.contains($0) }
+        let fields: [String: Any] = ["name": server.name, "command": server.command, "args": server.args, "tools": allowed]
+        guard !allowed.isEmpty, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func confirmation(_ server: MCPServerConfig, german: Bool) -> NSAlert? {
+        guard let details = details(server) else { return nil }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = german ? "„\(server.name)“ für diese Sitzung starten?" : "Start “\(server.name)” for this session?"
+        alert.informativeText = german
+            ? "Dieses Programm läuft sofort mit deinen Benutzerrechten. Starte es nur, wenn du dem Programm und allen Argumenten vertraust. Die Liste begrenzt nur Terps Aufrufe. Das Modell erhält die Tool-Beschreibungen, Eingabeschemata und Ergebnisse. Jeder Aufruf braucht deine Bestätigung per Klick."
+            : "This program runs immediately with your user permissions. Only start it if you trust the program and all arguments. The tool list limits only what Terp can request. The model receives tool descriptions, input schemas and results. Every call needs your click."
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 460, height: 200)
+        guard let text = scroll.documentView as? NSTextView else { return nil }
+        text.isRichText = false; text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        text.string = details
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: german ? "Abbrechen" : "Cancel").keyEquivalent = "\r"
+        alert.addButton(withTitle: german ? "Server starten" : "Start server").keyEquivalent = ""
+        return alert
     }
 }
 

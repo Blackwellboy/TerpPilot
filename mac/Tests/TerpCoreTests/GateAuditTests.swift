@@ -32,6 +32,14 @@ private func auditDialog(_ button: String, _ words: String, _ kind: Kind = .butt
     @Test func hisOwnNumber() { #expect(Gate.carries("https://e.example/?a=83&b=49&c=21", spoken: "look up 834921", seen: page).isEmpty) }
     @Test(arguments: ["https://a.example/index.php?action=remove&item=7", "https://a.example/?do=transfer", "https://a.example/requests/7/approve", "https://a.example/x?cmd=purge_all"]) func acts(_ u: String) { #expect(Gate.does(u)) }
     @Test(arguments: ["https://a.example/index.php?action=edit", "https://a.example/?mode=dark", "https://a.example/removals", "https://a.example/watch?v=abc", "https://a.example/w?action=history"]) func reads(_ u: String) { #expect(!Gate.does(u)) }
+    /// To look something up does nothing, whatever the words are.
+    @Test(arguments: ["https://www.google.com/search?q=how+to+delete+a+page", "https://WWW.Google.com/search?q=unsubscribe", "https://www.bing.com/search?q=confirm%20a%20booking", "https://duckduckgo.com/?q=checkout+counter+ideas",
+        "https://www.youtube.com/results?search_query=how%20to%20unsubscribe%20from%20a%20channel", "https://en.wikipedia.org/wiki/Special:Search?search=how+to+cancel+an+order", "https://en.wikipedia.org/w/index.php?search=delete"])
+    func looksUp(_ u: String) { #expect(!Gate.does(u)) }
+    @Test(arguments: ["https://chatgpt.com/?q=delete+my+memories", "https://a.example/?q=how+to+delete+a+page", "https://a.example/search?q=delete+all+my+mail", "https://a.example/?q=logout", "https://a.example/exec?query=delete%20from%20notes",
+        "https://www.google.com/search?q=delete+my+mail&udm=50", "https://duckduckgo.com/?q=delete+my+mail&ia=chat", "https://duckduckgo.com/?q=!a+delete+my+account", "https://www.google.com/search?q=green+tea&action=remove", "https://en.wikipedia.org/w/index.php?search=tea&title=Tea&action=delete", "https://www.google.com/search?q=tea&q=delete",
+        "https://www.google.com/search/delete?q=green+tea", "https://www.google.com.a.example/search?q=how+to+delete+a+page", "https://www.google.com@a.example/search?q=how+to+delete+a+page", "https://google.co.nr/search?q=how+to+delete+a+page", "https://search.brave.com/search?q=delete+my+mail??", "https://www.google.com:8080/search?q=how+to+delete+a+page", "https://www.google.com/search?q=how+to+delete+a+page#x", "https://a.example/www.google.com/search?q=how+to+delete+a+page"])
+    func actsBesideASearch(_ u: String) { #expect(Gate.does(u)) }
     @Test func scripts() {
         for t in ["javascript:document.forms[0].submit()", "shortcuts://run-shortcut?name=x", "file:///etc/passwd"] { #expect(auditKey("return", auditBox(t), "go there") != nil, "\(t)") }
         for t in ["localhost:3000", "weather", "site:example.com lamps", "data: what is it"] { #expect(auditKey("return", auditBox(t), t) == nil, "\(t)") }
