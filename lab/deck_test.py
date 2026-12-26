@@ -73,7 +73,7 @@ def adverts():
     def run(looks, do, then=(None,), change=None, during=None):
         """looks: how often each is seen. then: what comes after a press"""
         log.clear(); scene(v); left = list(looks); deck.time = Clock()
-        button = Fake(CurrentClassName="ytp-skip-ad-button", CurrentName="Skip", CurrentIsEnabled=True)
+        button = Fake(CurrentClassName="ytp-skip-ad-button", CurrentName="Skip", CurrentIsEnabled=True, GetRuntimeId=lambda: (123, 1))
         deck.page.tabs = lambda _: v.window.tabs
         def current(_):
             if during: during(button)
@@ -86,10 +86,21 @@ def adverts():
             deck.deck = again
         def advert(d):
             seen = left.pop(0) if len(left) > 1 else left[0] if left else None
-            return button if seen == "skip" else seen
+            if seen == "replacement":
+                return Fake(**dict(vars(button), CurrentIsEnabled=True, GetRuntimeId=lambda: (123, 2)))
+            if seen in ("skip", "disabled"):
+                button.CurrentIsEnabled = seen == "skip"
+                return button
+            return seen
         deck.ad = advert
-        def press(): log.append("skip ad"); left[:] = [None] if len(log) > 1 else then
-        button.GetCurrentPattern = lambda _: Fake(QueryInterface=lambda _: Fake(Invoke=press))
+        def press():
+            log.append("skip ad" if button.CurrentIsEnabled else "pressed while disabled")
+            left[:] = [None] if len(log) > 1 else then
+        def pattern(_):
+            if not button.CurrentIsEnabled:
+                raise ValueError("no Invoke while disabled")
+            return Fake(QueryInterface=lambda _: Fake(Invoke=press))
+        button.GetCurrentPattern = pattern
         try: do(); return ""
         except pc.Trouble as e: return str(e)
         finally: deck.time = was
@@ -97,6 +108,14 @@ def adverts():
     try:
         check('"skip" with an advert that can be skipped: only that is pressed', not run(["skip"], lambda: skip(skips="any")) and log == ["skip ad"], log)
         check('"skip" three seconds too early: it waits, and the video stays', not run([True] * 20 + ["skip"], lambda: skip(skips="any")) and log == ["skip ad"], log)
+        check("Skip is disabled during the countdown: wait for that button", not run(["disabled"] * 20 + ["skip"], lambda: skip(skips="any")) and log == ["skip ad"], log)
+        check("disabled Skip does not restart the eight-second wait", "does not let me skip" in run(["disabled"] * 55 + ["skip"], lambda: skip(skips="any")) and not log, log)
+        check("the same words on a replacement button do not count", "changed" in run(["disabled", "replacement"], lambda: skip(skips="ad")) and not log, log)
+        check("a replacement while obtaining Invoke leaves the old button untouched", "changed" in run(["skip", "replacement"], lambda: skip(skips="ad")) and not log, log)
+        check("Skip gets disabled again just before the press", not run(["skip", "disabled", "skip"], lambda: skip(skips="ad")) and log == ["skip ad"], log)
+        check("Stop during the countdown leaves the video alone", run(["disabled"] * 10 + ["skip"], lambda: skip(skips="any", halted=lambda: deck.time.now > .3)) == "stopped" and not log, log)
+        check("no Skip on a video that replaced the first during the countdown", "lost sight" in run(["disabled", "skip"], lambda: skip(skips="any"), change=lambda: setattr(v.window, "url", "https://www.youtube.com/watch?v=abcdefghijk")) and not log, log)
+        v.window.url = "https://www.youtube.com/watch?v=abcDEF12_-9"
         check("a second advert after the first: its Skip is pressed as well", not run([True] * 20 + ["skip"], lambda: skip(skips="any"), [True] * 35 + ["skip"]) and log == ["skip ad"] * 2, log)
         check("the button stays there for a moment after the press: not pressed again", not run(["skip"], lambda: skip(skips="any"), ["skip"] * 4 + [None]) and log == ["skip ad"], log)
         check("a short advert that ends by itself: nothing is pressed", not run([True] * 20 + [None], lambda: skip(skips="any")) and not log, log)

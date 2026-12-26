@@ -328,6 +328,13 @@ def past(d, window, halted=bool):
             raise pc.Trouble("I lost sight of the video while I waited for the ad")
         if halted():
             raise pc.Trouble("stopped")
+    def button(e):
+        mark = e is not True and e and AD_BUTTON.search(e.CurrentClassName or "")
+        key = mark and (tuple(e.GetRuntimeId() or ()), mark[0], e.CurrentName)
+        if not key or not key[0] or waiting and key != waiting:
+            raise pc.Trouble("the Skip button changed, so I did not press it")
+        return key
+    waiting = None
     there = pressed = False
     end = time.perf_counter() + 8
     while skip_it := listen.steadily(lambda: ad(d)):
@@ -340,17 +347,22 @@ def past(d, window, halted=bool):
             pressed = False                     # its button is gone and there still is one: that is the next advert
         elif not pressed:
             try:
-                label = skip_it.CurrentName
-                invoke = skip_it.GetCurrentPattern(10000).QueryInterface(page.U.IUIAutomationInvokePattern).Invoke
-                check(live=True)
-                if not AD_BUTTON.search(skip_it.CurrentClassName or "") or not skip_it.CurrentIsEnabled or skip_it.CurrentName != label:
-                    raise pc.Trouble("the Skip button changed, so I did not press it")
-                if halted():
-                    raise pc.Trouble("stopped")
-                invoke()
+                waiting = button(skip_it)
+                if skip_it.CurrentIsEnabled:     # during the countdown it can be present without an Invoke pattern
+                    invoke = skip_it.GetCurrentPattern(10000).QueryInterface(page.U.IUIAutomationInvokePattern).Invoke
+                    current = ad(d)
+                    check(live=True)
+                    button(current)
+                    button(skip_it)
+                    if current.CurrentIsEnabled and skip_it.CurrentIsEnabled:
+                        if halted():
+                            raise pc.Trouble("stopped")
+                        if time.perf_counter() > end:
+                            raise pc.Trouble("an ad is playing, and YouTube does not let me skip it yet")
+                        invoke()
+                        waiting, pressed, end = None, True, time.perf_counter() + 8
             except (comtypes.COMError, ValueError):
                 raise pc.Trouble("the Skip button did not answer") from None
-            pressed, end = True, time.perf_counter() + 8
         time.sleep(.15)
         d = deck(window)
         check()

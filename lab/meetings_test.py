@@ -102,6 +102,7 @@ def words_alone():
     finally: meetings.press, meetings.owner = was
     del m.yes
     changes(m)
+    web_exits(m)
     t = clock(); [m.quick("could you please tell me what the weather will be like in the mountains", None) for _ in range(500)]; check("and that costs nothing", (each := (clock() - t) / 500 * 1000) < 2, f"{each:.3f} ms each")
 
 
@@ -121,6 +122,7 @@ def changes(m):
     def look(call):
         name = "Leave call" if not pressed else "Leave"
         call.parts = dict(mic=[(True, button("Mute"), "Mute")], leave=[(None, button(name), name)]) if len(pressed) < 2 else {}
+        call.after = page.address(call.hwnd) if len(pressed) == 2 else ""
         if change == "gone" and pressed: call.parts = {}
         return call
     try:
@@ -159,6 +161,71 @@ def changes(m):
         meetings.Call.look, meetings.owner, page.address, page.tabs, meetings.undo.note = was
         m.host.terppilot.halted = False
         del m.windows
+
+
+def web_exits(m):
+    """A new address can be a receipt for the last press, never permission for the next one."""
+    from unittest.mock import patch
+    page, pressed, notes = meetings.page, [], []
+    room = "https://meet.google.com/abc-defg-hij"
+    zoom = "https://us02web.zoom.us/wc/123456789/join"
+    teams = "https://teams.microsoft.com/v2/?meeting="
+    check("Zoom can drop its query, but not change rooms", meetings.same_room(zoom + "?from=join", zoom) and not meetings.same_room(zoom, zoom.replace("123", "987")))
+    check("a generic Teams route does not identify a room", not meetings.same_room(teams + "one", teams + "two"))
+    def address(h):
+        if not pressed or change in ("same", "empty", "tab", "stop", "two", "partial", "menu") or change == "follow" and len(pressed) == 1: return room
+        if change == "room": return "https://meet.google.com/xyz-abcd-efg"
+        if change == "away": return "https://example.org/abc-defg-hij"
+        if change == "lookalike": return "https://meet.google.com.example.org/abc-defg-hij"
+        if change == "home": return "https://meet.google.com/landing"
+        return room + "?hs=122"
+    def tabs(h):
+        if change == "unknown": return []
+        if pressed and change == "two": return [dict(id=n, selected=True) for n in (1, 2)]
+        if pressed and change == "late stop": m.host.terppilot.halted = True
+        return [dict(id=2 if pressed and change == "tab" else 1, selected=True)]
+    def button(name):
+        def invoke():
+            pressed.append(name)
+            if change == "stop": m.host.terppilot.halted = True
+        pattern = Fake(QueryInterface=lambda _: Fake(Invoke=invoke))
+        return Fake(CachedName=name, CurrentName=name, CachedControlType=50000, CurrentIsEnabled=True,
+                    CachedIsEnabled=not (pressed and change == "disabled"), CurrentIsOffscreen=change == "hidden",
+                    GetCachedPropertyValue=lambda _: None, GetCurrentPropertyValue=lambda _: None, GetCurrentPattern=lambda _: pattern)
+    def document(top, h):
+        nonlocal waiting
+        if not pressed: names = ["Mute", "Leave call", "Host controls" if change == "menu" else "End the call"]
+        elif change in ("confirm", "follow") and len(pressed) == 1: names = ["Mute", "Just leave the call", "End"]
+        elif change == "empty" or waiting: names, waiting = [], False
+        elif change == "partial": names = ["Rejoin", "Leave call"]
+        elif change == "duplicate": names = ["Rejoin", "Rejoin"]
+        elif change == "lobby": names = ["Join now"]
+        else: names = ["Rejoin"]
+        if pressed and change == "lost": return None
+        url = room if pressed and change == "stale" else address(h)
+        rows = [button(n) for n in names]
+        return Fake(GetCurrentPropertyValue=lambda _: url, FindAllBuildCache=lambda *_: Fake(Length=len(rows), GetElement=rows.__getitem__))
+    api = Fake(ElementFromHandle=lambda h: h, wanted=1, pressed=1)
+    host = Fake(said="leave this call", terppilot=Fake(goal="leave this call"), approve=lambda _: True)
+    with patch.object(m, "host", host), patch.object(m, "windows", lambda: [(4, 19, "Meet", "chrome.exe")]), \
+            patch.multiple(page, client=lambda: api, awake=document, tabs=tabs, address=address), \
+            patch.object(meetings.undo, "note", lambda *args: notes.append(args)), \
+            patch.multiple(meetings, owner=lambda _: 20 if pressed and change == "owner" else 19, until=lambda test, *_: test() or test()):
+        for act in ("leave", "end for all"):
+            for change in ("same", "query", "loading", "follow", "confirm", "menu", "room", "away", "lookalike", "home", "tab", "two", "unknown", "owner", "stale", "lost", "partial", "empty", "lobby", "disabled", "hidden", "duplicate", "stop", "late stop"):
+                pressed.clear()
+                notes.clear()
+                waiting = change == "loading"
+                host.terppilot.halted, step, failed = False, dict(act=act, did=True), False
+                try: answer = m.serve(step)
+                except meetings.pc.Trouble: failed = True
+                if act == "end for all" and change == "menu":
+                    check("only left: no claim that it ended for all", not failed and "could not confirm" in answer and pressed == ["Leave call"] and not step.get("did") and not notes, (pressed, step))
+                    continue
+                ok = change in ("same", "query", "loading", "follow", "menu")
+                want = [] if change == "unknown" else ["Leave call" if act == "leave" else "End the call"]
+                if change == "follow": want.append("Just leave the call" if act == "leave" else "End")
+                check(f"{act}: {change}", pressed == want and failed != ok and bool(step.get("did")) == ok and len(notes) == int(ok), (pressed, step, len(notes)))
 
 
 def afterwards():

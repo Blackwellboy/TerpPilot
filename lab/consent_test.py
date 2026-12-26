@@ -118,6 +118,61 @@ got = pressed("By closing this banner, you agree to our use of cookies.", "[Acce
 check("a close that gives consent is not a popup shortcut", got is None, got)
 got = pressed("We use cookies to improve your visit.", "[Accept all]", "[Close]")
 check("an ordinary cookie notice can still be closed", got == "Close", got)
+
+
+def layered(change="", *, popups=True, first=False, closing=False):
+    """The backdrop covers the cookie bar too. Only the newsletter receives a press."""
+    banner = rows("By closing this banner, you agree to our use of cookies." if closing else ask, "[Accept all]")
+    banner[0]["at"], banner[1]["at"] = (20, 520, 650, 572), (680, 520, 780, 572)
+    letter = rows("Join our newsletter", "<>", "[Subscribe]", "[No thanks]")
+    letter[1].update(label="Email address", value="unsent" if change == "typed" else "")
+    for r, box in zip(letter, [(240, 300, 560, 330), (240, 360, 560, 405),
+                              (240, 440, 380, 486), (408, 440, 560, 486)]):
+        r["at"] = box
+    if change == "other question":
+        letter[0]["label"], letter[2]["label"] = "Join our meeting?", "Join"
+    if change == "same notice":
+        letter[0]["label"] = "Your cookie choices"
+    if change == "password":
+        letter[1]["is_password"] = True
+    if change == "no email":
+        letter.pop(1)
+    if change == "covered notice":
+        letter[0]["label"] = "Read ad-free?"
+        letter.pop(1)
+    if change == "close":
+        letter[-1]["label"] = "Close"
+    body, taps = (letter + banner if first else banner + letter), []
+    for i, r in enumerate(body):
+        r["id"] = i
+    def point(r):
+        l, t, right, b = r["at"]
+        return (l + right) // 2, (t + b) // 2
+    p = types.SimpleNamespace(
+        body=body, url="", lying=lambda box: "Join our newsletter", point=point,
+        lands=lambda *args: change != "covered", hits=[] if change == "unknown" else [True],
+        owns=lambda r, box: r is letter[-1] and change != "replaced",
+        named=lambda r: "Accept all" if change == "renamed" else r["label"],
+        tap=lambda x, y: taps.append(next(r["label"] for r in body if point(r) == (x, y))),
+        steady=lambda: types.SimpleNamespace(rows={r["id"]: r for r in banner}))
+    said = page.Page.clear_way(p, (0, 0, 800, 600), popups)
+    return said, taps
+
+
+for first in (True, False):
+    got = layered(first=first)
+    check(f"only the letter is dismissed over an accept-only notice (letter first: {first})", got == ("No thanks", ["No thanks"]), got)
+for change in ("covered", "unknown", "replaced", "renamed", "typed", "password", "other question", "same notice", "covered notice", "close"):
+    got = layered(change, closing=True)
+    check(f"overlapping notice, left alone: {change}", got == (None, []), got)
+got = layered(popups=False)
+check("no popup shortcut on the way to a sensitive control", got == (None, []), got)
+got = layered(closing=True)
+check("the letter can be refused without closing the consent banner", got == ("No thanks", ["No thanks"]), got)
+got = layered("no email")
+check("a distinct newsletter offer can be refused before it asks for email", got == ("No thanks", ["No thanks"]), got)
+got = pressed(ask, "[Accept all]", "[No thanks]", popups=False)
+check("a real cookie refusal still belongs to the notice", got == "No thanks", got)
 got = pressed(ask, "[Accept all]", "[Cookie settings]", "[Reject all]", "Sam invites you to lunch", "[Accept]", "[Decline]"); check("nor one below it", got == "Reject all", got)
 got = pressed("[Continuer sans accepter]", "Nous utilisons des cookies pour faire fonctionner ce site.", "[Paramétrer]", "[Accepter]"); check("a no that stands above the words", got == "Continuer sans accepter", got)
 # ---- what belongs to his own task

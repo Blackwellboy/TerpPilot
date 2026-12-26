@@ -1985,8 +1985,14 @@ class Page(Window):
         notice = {k: r for k, r in (overlay.notice(self.body, self.url) or {}).items() if inside(r["at"], over)}
         choices = [notice["no"]] if "no" in notice else []
         if popups:
-            # A "Close" that the notice ruled out can itself mean consent.
-            choices += [r for r in overlay.closer(self.body, over, self.url) if not notice or r is notice.get("close")]
+            closers = overlay.closer(self.body, over, self.url)
+            if notice and closers:
+                # A backdrop can cover a separate cookie bar. Never restore
+                # a "Close" or a cross that the notice ruled out as consent.
+                index = {id(r): i for i, r in enumerate(self.body)}
+                closers = [r for r in closers if r is notice.get("close") or
+                           (all(r is not b for b in notice.values()) and letter_refusal(self.body, index[id(r)], over))]
+            choices += closers
         for r in choices:
             if FIRST.search(r["label"]) or STRONG.search(r["label"]) or overlay.AGREES.match(r["label"]):
                 continue
@@ -4210,6 +4216,31 @@ def inside(a, b):
 
 def holds_spot(box, x, y):
     return box[0] <= x < box[2] and box[1] <= y < box[3]
+
+
+def letter_refusal(rows, i, over):
+    """A separate sign-up offer must have its own words and its own pair of buttons."""
+    no = rows[i]
+    if (not overlay.SOFT.fullmatch(overlay.plain(no["label"])) or overlay.switch(no)
+            or not no.get("web", True) or no.get("is_password") or not inside(no["at"], over)):
+        return False
+    signup = email = False
+    for r in reversed(rows[max(0, i - 6):i]):
+        if len(r.get("at") or ()) != 4 or not inside(r["at"], over) or r.get("is_password") or overlay.switch(r):
+            return False
+        text = overlay.plain(r["label"])
+        if r["role"] == "Text":
+            return (signup and bool(text.strip()) and (email or bool(re.search(r"\bnewsletter\b", text)))
+                    and not overlay.told(r["label"]) and not overlay.BY_CLOSING.search(text))
+        if r["role"] == "Edit":
+            if not re.search(r"\be ?mail\b", text):
+                return False
+            email = True
+        elif r["role"] in overlay.PRESS:
+            if signup or not re.fullmatch(r"(?:subscribe|sign me up|sign up) ", text):
+                return False
+            signup = True
+    return False
 
 
 def notice_spot(page, row, x, y):
