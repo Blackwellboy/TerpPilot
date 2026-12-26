@@ -768,25 +768,50 @@ class React:
             time.sleep(.05)
         raise Trouble("the page is gone")
 
+    @staticmethod
+    def parents(page, el):
+        """A button can be moved into a dialog without changing its own name, ID or box."""
+        a, path = pages.client(), []
+        walk = a.RawViewWalker if page.fox else a.ControlViewWalker
+        for _ in range(40 if page.fox else 25):
+            el = walk.GetParentElement(el)
+            if not el:
+                break
+            if a.CompareElements(el, page.doc):
+                return path
+            identity = tuple(el.GetRuntimeId() or ())
+            if not identity:
+                break
+            path.append((identity, el.CurrentControlType, el.CurrentName, el.CurrentAriaRole, el.CurrentLocalizedControlType))
+        raise Trouble("I could not verify where the button belongs")
+
     def press(self, row, page, step, seen):
         """The last look before the press, and then the press. Gives whether he was asked."""
         pilot, scene, web = self.host.terppilot, None, not isinstance(page, Pane)
         colour = str(step.get("colour") or "").strip().casefold() if "spot" in row else ""
         patch = row["at"] if colour else None
+
         def at_spot(items, x, y):
             return [q for q in items if pages.ROLES.get(q[0]) in reflex.PRESSABLE | {"CheckBox"} and pages.holds_spot(q[2], x, y)]
 
+        def local(items):
+            return [q for q in items if pages.inside(q[2], patch) or pages.holds_spot(q[2], x, y)]
+
         def ready(x, y):
-            if colour and "el" in row:
+            if colour:
+                if hits:
+                    time.sleep(max(0, asked + ANSWER - time.perf_counter()))
+                if (page.at["window_id"] != hwnd or not page.doc or page.gone() or not page.still_there() or page.url != address
+                        or not pages.client().CompareElements(doc, page.doc) or (page.doc.GetCurrentPropertyValue(pages.VALUE) or "") != address
+                        or tuple(h for h, _ in pages.bubbles(hwnd)) != bubbles):
+                    raise Trouble("another page is showing now, so I stopped waiting")
+                live = local(self.scene(page))
+                if len(live) != len(near) or any(a[:3] != b[:3] or not pages.client().CompareElements(a[3], b[3])
+                                                 for a, b in zip(near, live)):
+                    raise Trouble("what was there changed during the last look, so I did not press it")
+            if colour and hits:
                 # A small light can be well away from the centre of its button.
                 # Never fall back to another point if the light is covered.
-                time.sleep(max(0, asked + ANSWER - time.perf_counter()))
-                if page.gone() or page.url != address or (page.doc.GetCurrentPropertyValue(pages.VALUE) or "") != address:
-                    raise Trouble("another page is showing now, so I stopped waiting")
-                live = at_spot(self.scene(page), x, y)
-                if len(live) != len(hits) or any(a[:3] != b[:3] or not pages.client().CompareElements(a[3], b[3])
-                                                 for a, b in zip(hits, live)):
-                    raise Trouble("what was there changed during the last look, so I did not press it")
                 box = pages.box_of(row["el"])
                 if (box != row["at"] or not pages.holds_spot(box, x, y) or not pages.holds_spot(pages.box_of(page.doc), x, y)
                         or page.lands(box, x, y) is not True or not page.hits or not page.owns(row, box)
@@ -795,14 +820,19 @@ class React:
                 if (not row["el"].CurrentIsEnabled or page.named(row) != row["label"] or
                         row["role"] == "Hyperlink" and pages.clean(row["el"].GetCurrentPropertyValue(pages.VALUE)) != row["value"]):
                     raise Stop("the button at that spot changed")
+                if row["id"] not in page.rows or self.parents(page, row["el"]) != parents or page.around(row["id"]) != context:
+                    raise Trouble("what the button belongs to changed, so I did not press it")
             if colour and not self.clear_spot(self.shot(page), (x, y), colour, patch):
                 raise Stop("the colour at that spot changed")
             pilot.check()
         if "spot" in row:                       # only a place in the picture: whatever lies there has to be harmless as well
             (x, y), scene = row["spot"], self.scene(page)
             hits = at_spot(scene, x, y)
+            if colour:
+                hwnd, doc, address, near = page.at["window_id"], page.doc, page.url, local(scene)
+                bubbles = tuple(h for h, _ in pages.bubbles(hwnd))
             if not hits:
-                if not self.unchanged(page, row, scene):
+                if not self.unchanged(page, row, scene) and not colour:
                     # A new button can cover the spot during the full reading, even without navigation.
                     def target(items):
                         return [(kind, name, at) for kind, name, at, _ in items if pages.inside(at, row["at"]) or pages.holds_spot(at, x, y)]
@@ -815,12 +845,13 @@ class React:
                 page.tap(x, y, pause=PAUSE)
                 return self.took.append(round(1000 * (time.perf_counter() - seen)))
             least = min(hits, key=lambda q: (q[2][2] - q[2][0]) * (q[2][3] - q[2][1]))
-            address = page.url
             controls = pages.rows_of(Some([least[3].BuildUpdatedCache(pages.client().wanted)]), page.known_page, web)
             if not controls or colour and (controls[0]["at"] != least[2] or controls[0]["label"] != least[1].strip()
                                            or controls[0]["role"] != pages.ROLES.get(least[0]) or controls[0].get("is_password")):
                 raise Stop("the button at that spot changed")
             row.update(controls[0])
+            if colour:
+                parents = self.parents(page, row["el"])
         x, y = row["spot"] if colour else self.middle(row["at"])
         page.felt, asked = self.ask(page, x, y), time.perf_counter()      # the page answers a moment later, and meanwhile everything else is looked at
         same = self.unchanged(page, row, scene or self.scene(page))      # what "OK" means, or who gets access by it, stands around it, and that came up along with it
@@ -830,14 +861,25 @@ class React:
         if overlay.HUMAN.search(label):
             raise His("human")
         self.before = self.rest(page, row)
+        if colour:
+            context = page.around(row["id"])
         if risk := self.question(page, row):
             if same:                            # the numbers in it may have gone on, and he is asked about those
                 page.steady()
                 page.rows[row["id"]] = row
                 risk = self.question(page, row) or risk
             ready(x, y)
+            def approved(current):
+                if (not current.get("web") or not current.get("el") or current.get("is_password") or current.get("seen") or
+                        any(current.get(k) != row.get(k) for k in ("id", "role", "label", "at", "value")) or
+                        not pages.client().CompareElements(row["el"], current["el"])):
+                    raise Stop("the approved button at that spot changed")
+                page.felt = None                # lands must ask afresh at the light, even if reach tried the centre
+                ready(x, y)
+                return x, y
             try:
-                pilot.act(dict(dict(do="click", id=row["id"]) if web else page.twin(row), careful=risk), page if web else page.real)
+                click = dict(dict(do="click", id=row["id"]) if web else page.twin(row), careful=risk)
+                pilot.act(click, page if web else page.real, **(dict(colour_point=approved) if colour else {}))
             except PermissionError as e:
                 raise No(str(e))
             except Stop as e:                   # it may have been pressed, so nobody tries again

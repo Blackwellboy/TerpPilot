@@ -1685,7 +1685,7 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1761,6 +1761,10 @@ class TerpPilot:
                 raise Stop("do not open a drop-down; use set with one of its options")
         page, has = hasattr(window, "tap"), lambda: getattr(window, "painted", None)        # has: something was found in its picture
         painted = do == "point" or do in ("click", "set") and bool(row.get("seen"))
+        # React's last check is local to this call. Never store it on a step,
+        # replay it against a different control, or fall back to a normal click.
+        if colour_point is not None and (do != "click" or not page or painted or not step.get("careful")):
+            raise Stop("the colour no longer belongs to a page button")
         if do == "point":
             self.behind(window, None)
         if painted:
@@ -1874,7 +1878,7 @@ class TerpPilot:
             if not there or now != seen or (do in ("key", "type") or what.startswith("Press ") or pastes(step, window)) and (self.risk(step, window) or self.struck(step, window) or step.get("careful")) != what or (by_now := self.beside(step, window, what)).get("names") != told.get("names") or effects.asked(by_now) != effects.asked(told):       # a yes covers what was on screen when it was asked, nothing else
                 self.meant = what, chosen
                 why, same = "the window changed while waiting for approval, so the approval was dropped", twins(window, row) if row else []
-                if painted or has() or term:    # no card can tell him what changed in a picture: another conversation, the same Send. In a terminal "y" was the answer to another question. The brain looks again first
+                if painted or has() or term or colour_point is not None:    # no card can tell him what changed in a picture: another conversation, the same Send. In a terminal "y" was the answer to another question. The brain looks again first
                     raise Stop(why)
                 if not row or was and there:
                     raise Changed(why, step)
@@ -1928,11 +1932,24 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
-        check(final=True)
+        if colour_point is None:
+            check(final=True)
+        else:
+            try:
+                check(final=True)
+                if not what or window.blind or step["id"] != given["id"] or window.rows.get(step["id"]) is not row:
+                    raise Stop("the approved button at that spot changed")
+                x, y = colour_point(row)
+            except Exception:
+                done(None)                      # no tap was attempted, drop the provisional Undo
+                raise
         if painted:
             r = watch.press(window, row, step.get("value") if do == "set" else None, self.send)
-        elif page and (not window.blind or has() and do != "scroll"):
-            r = self.on_page(step, window, window.rows.get(step.get("id")) if do == "menu" else row)
+        elif colour_point is not None or page and (not window.blind or has() and do != "scroll"):
+            if colour_point is not None:
+                r = self.on_page(step, window, row, spot=(x, y))
+            else:
+                r = self.on_page(step, window, window.rows.get(step.get("id")) if do == "menu" else row)
             if getattr(window, "cleared", ""):
                 self.told.append(window.cleared)
                 window.cleared = ""
@@ -2287,7 +2304,7 @@ class TerpPilot:
                 return None
         return r
 
-    def on_page(self, step, window, row):
+    def on_page(self, step, window, row, *, spot=None):
         do, start = step["do"], time.perf_counter()
         flow = step.get(dict(set="value", type="text").get(do))
         try:
@@ -2297,7 +2314,10 @@ class TerpPilot:
                     self.first = self.first or round(1000 * (time.perf_counter() - self.began - self.waited))
                 window.pour(row, flow, do == "type" or step.get("add"), do == "type", check)
             elif do == "click":
-                window.click(row)
+                if spot is not None:
+                    window.tap(*spot)
+                else:
+                    window.click(row)
             elif do == "set":
                 (window.add if step.get("add") else window.set)(row, str(step["value"]))
             elif do == "type":

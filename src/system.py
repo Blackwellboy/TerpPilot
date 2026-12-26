@@ -1616,6 +1616,22 @@ def unbin(path, note):
     return True
 
 
+def drag_bin_missing(drive, receipt):
+    """A failed lookup alone cannot retire Undo. Check the exact note and its payload."""
+    if not re.fullmatch("[a-zA-Z]:", drive) or k.GetDriveTypeW(drive + "\\") != 3:
+        return False
+    folder = bin_folder(drive)
+    for name in (receipt, "$R" + receipt[2:]):
+        try:
+            os.lstat(os.path.join(folder, name))  # lexists also says no on access errors
+        except FileNotFoundError as e:
+            if getattr(e, "winerror", None) not in (None, 2, 3):
+                return False
+            os.stat(drive + "\\")                 # the disk itself may have gone away
+            return True
+    return False
+
+
 def past_bin(paths):
     """Why Windows would destroy these and not keep them in the Recycle Bin. "" when they go in. It says nothing about it when the bin is switched off for their drive.
     When they are too big for it, it asks him on the screen, and whoever deletes waits for that."""
@@ -2701,6 +2717,10 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         lost, why, count = self.returned(one)
         if one["did"] and self.halt:
             return "Stopped. Say it again to put the rest back."
+        if lost and "move_ids" in one:
+            if len(lost) == count:
+                raise Trouble(" ".join(why[:3]))
+            return f"Put back {count - len(lost)} file{'s' * (count - len(lost) != 1)}. " + " ".join(why[:3])
         why = f"{listed([os.path.basename(p) for p in lost[:3]] + [f'{len(lost) - 3} more'] * (len(lost) > 3))}: not there any more, open, or something else has the place now"
         if lost and len(lost) == count:
             raise Trouble("I could not put back " + why)
@@ -2746,6 +2766,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             kind, a, *b = row = todo.pop()
             guarded = kind == "move" and "move_ids" in one
             guarded_bin = kind == "bin" and "move_ids" in one
+            missing = False
             try:
                 if kind == "bin":
                     if a in blocked:
@@ -2758,16 +2779,29 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                             pair = key.get("parents") if isinstance(key, dict) else None
                             if not isinstance(pair, list) or len(pair) != 2 or pair[0] != parent[0]:
                                 raise Trouble("I could not verify the folder to restore it to")
+                            if not b or not isinstance(b[0], str) or not re.fullmatch(r"\$I[^\\/:]+", b[0]):
+                                raise Trouble("I could not verify the Recycle Bin receipt")
                         drive = os.path.splitdrive(really_at(a))[0]
                         if b and b[0]:
                             note = binned(a, b[0])
                         else:                       # only planned, or written down by an earlier version
                             notes[drive] = notes.get(drive) or bin_notes(drive, 5000)
                             note = binned(a, None, one["at"] - 2, notes[drive])
-                        if os.path.lexists(a) and note is None:
+                        if not guarded_bin and os.path.lexists(a) and note is None:
                             continue                # it was planned, and the PC went off before it was done
                         no = f"There is another {name(a)} there now. The old one is still in the Recycle Bin." if os.path.lexists(a) else f"{name(a)} is not in the Recycle Bin any more."
-                        ok = unbin(a, note)
+                        try:
+                            ok = unbin(a, note)
+                        except FileNotFoundError:
+                            if not guarded_bin:
+                                raise
+                            ok = False
+                        if guarded_bin and not ok:
+                            missing = drag_bin_missing(drive, b[0])
+                            if missing:
+                                no = f"I could not restore the old {name(a)}. Its Recycle Bin entry is missing or incomplete."
+                            elif not note or not os.path.lexists(a):
+                                no = f"I could not verify the old {name(a)} in the Recycle Bin. Try Undo again."
                 else:
                     if guarded:
                         ids = one["move_ids"]
@@ -2788,11 +2822,13 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                 self.held = self.held or isinstance(e, PermissionError) or isinstance(e.__context__, PermissionError)      # another program has it open, and that ends
                 ok, no = False, f"{name(a)} is still in the Recycle Bin. Windows did not let me take it out." if kind == "bin" and isinstance(e, PermissionError) else \
                     f"{name(a if kind == 'bin' else row[-1])} stays where it is: {str(e).rstrip('.')[:120]}."
+                if guarded_bin and isinstance(e, OSError):
+                    no = f"I could not access the Recycle Bin entry for the old {name(a)}. Try Undo again."
                 if guarded:
                     no = f"I could not finish Undo for {name(row[-1])}: {str(e).rstrip('.')[:120]}."
             count += 1
             if not ok:
-                if guarded_bin:
+                if guarded_bin and not missing:
                     self.held = True
                 if guarded:
                     # A replacement's bin row follows its move on the way back.
@@ -2801,7 +2837,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                     blocked.add(b[0])
                 lost.append(a)
                 why.append(no)
-                stay.append(row)
+                if not missing:
+                    stay.append(row)
             self.files.dirty.add(os.path.dirname(a))
         one["did"] = todo + stay[::-1]
         if todo:

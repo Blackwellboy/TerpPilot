@@ -254,6 +254,72 @@ say(h, "go on"); over(h)
 ok("redoing a failed step in one window cannot move a paused step from another", told == [("type hello", 7), ("type hello", 7), ("type goodbye", 9)], told)
 h.close()
 
+for change in ("later Find", "earlier Find", "reopen", "switch", "second wait"):
+    # All these steps succeeded. Restarting one of them needs its original
+    # destination, not the window in which the question was asked.
+    middle = ["type hello", "press Find"]
+    if change in ("earlier Find", "reopen"): middle = ["press Find", "type hello", "press Escape"]
+    if change in ("switch", "second wait"): middle = ["type hello", "open Twitch"]
+    if change == "second wait": middle += ["wait until it says Ready", "type goodbye"]
+    host, h = begin("rewind_" + change, stream_mode=["wait until it says Ready", *middle, "ask me before you go on"])
+    host.yes, h.window, at, live, told, do = False, "Ready", [7], {7: 107, 9: 109}, [], host.do
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    h.kin = lambda child, owner: (child, owner) in ((12, 7), (13, 7))
+    h.can_return = lambda child, owner: child not in live
+    host.answers["open Twitch"] = dict(status="done", steps=[dict(do="open")])
+    def rewind(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        told.append((text, window))
+        if text == "press Find":
+            at[0] = 13 if text in host.did else 12
+            live[at[0]] = 100 + at[0]
+        if text == "press Escape": live.pop(window); at[0] = 7
+        if text == "open Twitch": at[0] = 9
+        return do(text)
+    host.do = rewind
+    h.begin("stream mode"); over(h)
+    run = h.state["course"]
+    ok(f"paused after successful steps ({change})", run.get("asked") and run["state"] == ["done"] * (1 + len(middle)) + [""], run)
+    told.clear(); at[0] = 7 if change == "later Find" else 9
+    back = say(h, "go on from step three" if change == "earlier Find" else "go on from step two"); over(h)
+    if change in ("later Find", "earlier Find"):
+        ok(f"replay refuses a different target ({change}) before answering", isinstance(back, Trouble) and not told and run.get("asked"), (back, told, run))
+        if change == "later Find":
+            live.pop(12); at[0] = 9
+            say(h, "go on from step two"); over(h)
+            ok("closing Find makes the original editor available again", told == [("type hello", 7), ("press Find", 7)], told)
+    elif change == "reopen":
+        ok("replaying the opening follows the newly opened dialog", told == [("press Find", 7), ("type hello", 13), ("press Escape", 13)], told)
+    else:
+        expected = [("type hello", 7), ("open Twitch", 7)] + [("type goodbye", 9)] * (change == "second wait")
+        ok(f"an earlier step stays with its own app ({change})", told == expected, told)
+    h.close()
+
+for change in ("failed dialog", "unverified app"):
+    opening = "press Find" if change == "failed dialog" else "open Twitch"
+    host, h = begin("replay_" + change, stream_mode=["wait until it says Ready", opening, "type hello", "say: done"])
+    h.window, at, live, told, do = "Ready", [7], {7: 107, 9: 109}, [], host.do
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    h.kin = lambda child, owner: (child, owner) == (12, 7)
+    h.can_return = lambda child, owner: child not in live
+    def attempt(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        if text == "press Find": at[0], live[12] = 12, 112
+        if text == "open Twitch":
+            at[0] = 9
+            return dict(status="done", steps=[dict(do="open")])
+        if text == "type hello":
+            told.append(window)
+            if live.pop(12, None):
+                at[0] = 7
+                return FAIL
+        return do(text)
+    host.do = attempt
+    h.begin("stream mode"); over(h); at[0] = 7
+    back = say(h, "try again" if change == "failed dialog" else "go on from step three"); over(h)
+    ok(f"replay cannot fall back to the editor ({change})", isinstance(back, Trouble) and told == [12 if change == "failed dialog" else None], (told, back))
+    h.close()
+
 for change in ("gone", "recycled", "hidden", "sibling", "reparented", "queued"):
     host, h = begin("save_" + change, stream_mode=["wait until it says Ready", "press save", "press Enter", "type hello"])
     h.window, at, live, owners, told, do = "Ready", [7], {7: 107, 9: 109}, {12: 7, 13: 7}, [], host.do

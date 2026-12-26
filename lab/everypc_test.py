@@ -148,7 +148,9 @@ def dragged_back(change):
     a, b = (r"C:\Inbox\Photos", r"C:\Archive\Photos") if folder else (r"C:\in\photo.png", r"C:\out\photo.png")
     original = b"directory" if folder else (b"photo", 10, 20)
     files, restored, attempts = {a: original, b: b"old"}, [], []
+    receipt, payload = "$I000001.png", "$R000001.png"
     inbox, archive = os.path.dirname(a), os.path.dirname(b)
+    other = ["bin", os.path.join(archive, "other.png"), "$I000002.png"]
     parents, size = {inbox: b"source", archive: b"target"}, 10
     tree = {"summer": b"nested", r"summer\beach.jpg": (b"beach", 1, 2)}
     scans = []
@@ -178,7 +180,7 @@ def dragged_back(change):
         assert (src, dest) == (a, b)
         files.pop(b)
         yield original
-        did.append(["bin", b, "receipt"])
+        did.append(["bin", b, receipt])
 
     def rename(src, dest):
         if src == b:
@@ -211,7 +213,31 @@ def dragged_back(change):
         h.path = dest
         h.stamp = files[dest]
 
+    def binned(path, note):
+        if [path, note] == other[1:]:
+            if change == "bin mixed":
+                raise PermissionError("the second receipt is in use")
+            return note
+        assert path == b and note == receipt
+        if change == "bin busy":
+            raise PermissionError("receipt in use")
+        return None if change in ("bin receipt", "bin offline", "bin uncertain", "bin mixed") else note
+
+    def stat_entry(path):
+        if path == "C:\\":
+            if change == "bin offline":
+                raise FileNotFoundError("drive disconnected")
+            return Fake()
+        assert os.path.dirname(path) == r"C:\mock-bin" and os.path.basename(path) in (receipt, payload)
+        if change == "bin denied":
+            raise PermissionError("unreadable")
+        if change in ("bin receipt", "bin offline", "bin mixed") or change == "bin payload" and os.path.basename(path) == payload:
+            raise FileNotFoundError("removed")
+        return Fake()
+
     def unbin(path, note):
+        if note is None or change in ("bin payload", "bin denied"):
+            return False
         restored.append((path, note))
         assert path not in files
         files[path] = b"old"
@@ -220,13 +246,14 @@ def dragged_back(change):
     path = Fake(**vars(os.path))
     path.exists = path.lexists = files.__contains__
     path.realpath, path.getsize, path.isdir = str, lambda p: 10, lambda p: folder
-    disk = Fake(path=path, sep=os.sep, scandir=scan)
+    disk = Fake(path=path, sep=os.sep, scandir=scan, lstat=stat_entry, stat=stat_entry)
     if change == "legacy":
         disk.rename, disk.makedirs = rename, lambda *a, **k: None
     with instead((system, "os", disk), (system, "copy_identity", lambda p, **kw: files.get(p)),
                  (system, "k", drive), (system, "copy_handle", opened), (system, "copy_stamp", lambda h, **kw: h.stamp),
                  (system, "drag_size", lambda h: size), (system, "drag_rename", by_handle),
-                 (system, "replacing", replace), (system, "really_at", str), (system, "binned", lambda p, note: note), (system, "unbin", unbin)):
+                 (system, "replacing", replace), (system, "really_at", str), (system, "binned", binned), (system, "unbin", unbin),
+                 (system, "bin_folder", lambda drive: r"C:\mock-bin"), (undo, "his_order", lambda *a: None)):
         step = {}
         try:
             with s.noting(step, "moved", verify_moves=change != "legacy") as did:
@@ -236,7 +263,7 @@ def dragged_back(change):
             assert str(e) == "stopped"
         s.kept = json.loads(json.dumps(s.kept))
         one, landed = s.kept["done"][0], files[b]
-        rows = [["bin", b, "receipt"], ["move", a, b]]
+        rows = [["bin", b, receipt], ["move", a, b]]
         assert step["book"] == one["id"] and one["did"] == rows
         if change == "legacy":
             assert "move_ids" not in one
@@ -245,7 +272,38 @@ def dragged_back(change):
             parents[archive] = b"reused"
             assert s.returned(one)[0] == [b] and s.held and not restored and one["did"] == rows[:1]
             parents[archive] = b"target"
-            return s.returned(one) == ([], [], 1) and not s.kept["done"] and restored == [(b, "receipt")]
+            return s.returned(one) == ([], [], 1) and not s.kept["done"] and restored == [(b, receipt)]
+        elif change in ("bin receipt", "bin payload"):
+            if change == "bin payload":
+                why = s.do_put_back(step, None)
+                assert "Put back 1 file." in why
+            else:
+                why, = s.undone(one, ["photo.png"], Fake())
+            assert "old photo.png" in why and "Recycle Bin" in why
+            assert not s.held and not one["did"] and not s.kept["done"]
+            return files[a][:2] == original[:2] and b not in files and attempts == [b] and not restored
+        elif change == "bin mixed":
+            one["did"].insert(0, other)
+            one["move_ids"][other[1]] = dict(parents=one["move_ids"][b]["parents"])
+            try:
+                s.undone(one, ["photo.png", "other.png"])
+            except undo.Held as e:
+                assert "old photo.png" in str(e) and "other.png" in str(e)
+            else:
+                return False
+            assert one["did"] == [other] and s.kept["done"] == [one] and not restored
+            change = "retry"
+            return not s.undone(one, ["other.png"]) and not s.kept["done"] and attempts == [b] and restored == [tuple(other[1:])]
+        elif change in ("bin busy", "bin denied", "bin offline", "bin uncertain"):
+            try:
+                s.undone(one, ["photo.png"], Fake())
+            except undo.Held:
+                pass
+            else:
+                return False
+            assert one["did"] == rows[:1] and s.kept["done"] == [one] and not restored
+            change = "retry"
+            return not s.undone(one, ["photo.png"]) and not s.kept["done"] and attempts == [b] and restored == [(b, receipt)]
         elif change != "folder unchanged":
             key = one["move_ids"][b]
             before, locations = tree.copy(), parents.copy()
@@ -288,7 +346,7 @@ def dragged_back(change):
             parents, size = locations, 10
             tree, drive.GetDriveTypeW = before, lambda root: 3
             files[b], one["move_ids"][b] = landed, key
-        return (s.returned(one) == ([], [], 2) and not s.kept["done"] and restored == [(b, "receipt")]
+        return (s.returned(one) == ([], [], 2) and not s.kept["done"] and restored == [(b, receipt)]
                 and files[b] == b"old" and (files[a] == original if folder else files[a][:2] == original[:2]))
 
 
@@ -297,6 +355,11 @@ for change in ("replaced", "edited", "retimed", "size", "folder", "missing", "un
     check(f"undo a drag after restart: {change} blocks the move and the bin until retry", lambda: dragged_back(change))
 check("a move saved before drag identities still goes back", lambda: dragged_back("legacy"))
 check("Stop between Undo and the bin: wait for the original parent before restoring", lambda: dragged_back("bin parent"))
+for change in ("receipt", "payload"):
+    check(f"Undo a replacement after the bin was emptied: report the missing {change} once", lambda: dragged_back("bin " + change))
+check("a lost photo and a busy one in one drag: retry only the busy entry", lambda: dragged_back("bin mixed"))
+for change in ("busy", "denied", "offline", "uncertain"):
+    check(f"Undo retries only the old photo when its bin entry is {change}", lambda: dragged_back("bin " + change))
 check("a dragged folder with the same children goes back", lambda: dragged_back("folder unchanged"))
 check("a child arrives during the rename: put the folder back for retry", lambda: dragged_back("folder late"))
 check("a child arrives and another folder takes its place: keep both and report it", lambda: dragged_back("folder late conflict"))

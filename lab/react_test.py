@@ -112,12 +112,16 @@ def light_in_button():
     from unittest.mock import patch
     import numpy as np
     import react
+    import pilot as engine
+
+    class Pilot(Fake):
+        act, on_page = engine.TerpPilot.act, engine.TerpPilot.on_page
 
     def attempt(change):
         image = np.zeros((80, 320, 3), np.uint8)
         light = image[28:52, 24:48]
         light[:] = (0, 0, 255)
-        taps, asks = [], []
+        taps, asks, receipts, bubbles = [], [], [], []
         box = (10, 10, 310, 70)
         el = Fake(CurrentName="Ready", CurrentIsEnabled=True, CurrentControlType=50000,
                   CurrentBoundingRectangle=Fake(left=10, top=10, right=310, bottom=70))
@@ -125,18 +129,50 @@ def light_in_button():
         row = dict(id=3, label="Ready", role="Button", selected=None, enabled=True, at=box, el=el, web=True)
         doc = Fake(CurrentBoundingRectangle=Fake(left=0, top=0, right=320, bottom=80),
                    GetCurrentPropertyValue=lambda key: "https://game.test/")
-        page = Fake(doc=doc, body=[row], known_page=None, url="https://game.test/", gone=lambda: False,
+        parent = Fake(GetRuntimeId=lambda: (8,), CurrentName="Game", CurrentControlType=50026,
+                      CurrentAriaRole="group", CurrentLocalizedControlType="group")
+        modal = Fake(GetRuntimeId=lambda: (9,), CurrentName="Pay", CurrentControlType=50026,
+                     CurrentAriaRole="dialog", CurrentLocalizedControlType="dialog")
+        el.parent = parent
+        page = Fake(doc=doc, at=dict(window_id=3), body=[row], rows={3: row}, known_page=None, url="https://game.test/", gone=lambda: False,
+                    read=lambda: page, signature=lambda step: page.url, still_there=lambda: True, around=lambda id: ("Game", False),
+                    blind=False, fox=False, click=lambda r: taps.append((160, 40)),
                     named=lambda r: el.CurrentName, tap=lambda x, y, **k: taps.append((x, y)),
                     lands=lambda *a: True, hits=[True], owns=lambda *a: change != "covered")
+        stopped = False
         def checked():
             if change == "stop":
                 raise react.Stop("stopped")
-        pilot = Fake(check=checked, risk=lambda *a: "Confirm" if change == "ask" else None,
-                     act=lambda step, window: asks.append((step["id"], step["careful"])))
+            if stopped or change == "ask-stop" and asks and receipts == ["started"]:
+                raise engine.Halt()
+        def approve(what, chosen):
+            assert not taps and not receipts
+            asks.append((3, what))
+            if change == "ask-gone": light[:] = 0
+            if change == "ask-modal": el.parent = modal
+            if change == "ask-context": page.around = lambda id: ("Authorize payment", True)
+            if change == "ask-row": page.rows[3] = dict(row, el=Fake())
+            if change == "ask-tab": page.still_there = lambda: False
+            if change == "ask-blind": page.blind = True
+            return change != "ask-no"
+        def about(owner, step, window, approved, protected):
+            assert protected and approved is page.rows[3] and step == dict(do="click", id=3, careful="Confirm")
+            receipts.append("started")
+            return lambda done: receipts.append(done)
+        nothing = lambda *a, **kw: None
+        pilot = Pilot(check=checked, risk=lambda *a: "Confirm" if change.startswith("ask") else None, approve=approve,
+                      keeps=nothing, behind=nothing, beside=lambda *a: {}, emit=nothing, touch=nothing, landed=nothing,
+                      learn=nothing, follow=nothing, host=None, guest=None, pressed=None, meant=None, steps=[], filled={},
+                      unfolded="", goes_on=None, agreed=set(), waited=0, typed=None, past=Fake(count=0), served=0)
         r = react.React(Fake(terppilot=pilot))
-        r.shot = lambda p: (image, (0, 0))
+        def shot(p):
+            nonlocal stopped
+            if change == "ask-last-stop" and asks:
+                stopped = True
+            return image, (0, 0)
+        r.shot = shot
         r.ask = lambda *a: None
-        current = [(50000, "Ready", box, el)]
+        current = [] if change.startswith("canvas") else [(50000, "Ready", box, el)]
         r.scene = lambda p: list(current)
         def refresh(*a):
             if change == "gone": light[:] = 0
@@ -148,25 +184,55 @@ def light_in_button():
             if change == "moved": el.CurrentBoundingRectangle.left += 10
             if change == "tab": page.gone = lambda: True
             if change == "navigation": doc.GetCurrentPropertyValue = lambda key: page.url + "other"
+            if change == "reparent": el.parent = modal
+            if change == "role": parent.CurrentAriaRole = "dialog"
+            if change == "detached": el.parent = None
+            if change == "popup": bubbles.append((19, modal))
+            if change == "canvas-covered": current.append((50000, "Buy", box, el))
+            if change == "canvas-tab": page.still_there = lambda: False
+            if change.startswith("canvas"): return True
             return False
         r.unchanged = refresh
-        client = Fake(wanted=None, CompareElements=lambda a, b: a is b)
+        client = Fake(wanted=None, CompareElements=lambda a, b: a is b,
+                      ControlViewWalker=Fake(GetParentElement=lambda e: el.parent if e is el else doc))
         with patch.object(react.pages, "client", return_value=client), patch.object(react.pages, "depth", return_value=None), \
+                patch.object(react.pages, "bubbles", return_value=bubbles), patch.object(engine.native, "kind", return_value="Chrome"), \
+                patch.object(engine.native, "press", side_effect=AssertionError("never dispatch a native click")), \
+                patch.object(engine.gaming, "closed", return_value=False), patch.object(engine.handover, "above", return_value=False), \
+                patch.object(engine.door, "ask", nothing), patch.object(engine.held, "let_go", nothing), patch.object(engine.java, "waits", return_value=False), \
+                patch.object(engine.proof, "Press", return_value=Fake()), patch.object(engine.undo, "about", about), \
                 patch.object(react.pages, "rows_of", return_value=[row]):
             look = r.painted(page, "green", None)
             light[:] = (0, 255, 0)
             target, = look().values()
             try:
-                r.press(target, page, dict(colour="green"), clock())
-            except (react.Stop, react.Trouble):
+                if change == "ask-named":
+                    r.press(row, page, dict(press="Ready"), clock())
+                else:
+                    r.press(target, page, dict(colour="green"), clock())
+            except (react.Stop, react.Trouble, react.No, engine.Halt):
                 pass
+        if change in ("ask", "ask-named"):
+            check("approval kept the ordinary serializable click and Undo receipt",
+                  receipts == ["started", dict(do="click", id=3, careful="Confirm")] and
+                  len(pilot.steps) == 1 and json.loads(json.dumps(pilot.steps))[0]["id"] == 3, receipts)
+        elif change.startswith("ask-"):
+            check(f"no step or pending Undo after {change}", not pilot.steps and receipts in ([], ["started", None]), receipts)
         return taps, asks
 
     got = attempt("")
     check("the original 24px light is pressed, not the button centre", got == ([(36, 40)], []), got)
     got = attempt("ask")
-    check("a protected light still goes through the approval path", got == ([], [(3, "Confirm")]), got)
-    for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop"):
+    check("approval presses only the original light", got == ([(36, 40)], [(3, "Confirm")]), got)
+    got = attempt("ask-named")
+    check("a named button still uses the ordinary approved click", got == ([(160, 40)], [(3, "Confirm")]), got)
+    for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind"):
+        got = attempt(change)
+        check(f"the question cannot authorize a different spot: {change}", got == ([], [(3, "Confirm")]), got)
+    got = attempt("canvas")
+    check("the unchanged canvas accepts one tap on a cached reading", got == ([(36, 40)], []), got)
+    for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop",
+                   "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab"):
         got = attempt(change)
         check(f"no press on a changed light or button: {change}", got == ([], []), got)
 
@@ -187,7 +253,8 @@ def standing():
     import strokes
     r = react.React(Fake(terppilot=Fake(check=lambda: None)))
     taps = []
-    page = Fake(at=dict(window_id=3), doc=0, tap=lambda *xy, **kw: taps.append(xy))
+    page = Fake(at=dict(window_id=3), url="https://game.test/", gone=lambda: False, still_there=lambda: True,
+                doc=Fake(GetCurrentPropertyValue=lambda key: page.url), tap=lambda *xy, **kw: taps.append(xy))
     with patch.object(strokes, "picture", return_value=(square, (-30, 40))), patch.object(react.pages, "box_of", return_value=(-30, 40, -6, 64)):
         shot = r.shot(page)
     r.shot = lambda p: shot
@@ -196,13 +263,16 @@ def standing():
     r.rest = lambda *a: None
     row, = r.shapes(shot, "red")
     check("a negative-origin window maps back to the exact red pixel", row["spot"] == (-19, 51), row)
-    r.press(row, page, dict(colour="red"), clock())
+    def press():
+        with patch.object(react.pages, "client", return_value=Fake(CompareElements=lambda a, b: a is b)), patch.object(react.pages, "bubbles", return_value=[]):
+            r.press(row, page, dict(colour="red"), clock())
+    press()
     check("the visible target accepts one tap", taps == [row["spot"]], taps)
     # This stripe is invisible at half resolution. It covers the actual tap.
     square[:, 11] = (255, 0, 0)
     check("a narrow different colour under the tap disqualifies the patch", not list(r.shapes(shot, "red")))
     def stayed():
-        try: r.press(row, page, dict(colour="red"), clock())
+        try: press()
         except react.Stop: return len(taps) == 1
         return False
     check("a stripe appearing after detection also prevents the tap", stayed(), taps)
