@@ -323,7 +323,7 @@ def test_open(desk):
 
 
 @pytest.mark.parametrize("mode", ["launch", "running", "executable", "shared executable", "unrelated", "ambiguous", "class collision",
-                                  "changed class", "browser", "folder"])
+                                  "settings", "steam", "steam game", "changed class", "browser", "folder"])
 def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     from fake import FakeBrain, FakeServices
     from terp import apps
@@ -348,6 +348,17 @@ def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
             store.list.append(other)
             store._programs[gnome.program].append(other)
         store.then = lambda a, u: comp.add("gnome-calculator", bundle="gnome-calculator")
+    elif mode == "settings":
+        request = "settings"
+        main = App("systemsettings", "System Settings", exec=["systemsettings"], names=("system settings",))
+        shortcut = App("kcm_activities", "Activities", exec=["systemsettings", "kcm_activities"], hidden=True)
+        store.list.extend([main, shortcut])
+        store._programs["systemsettings"] = [main, shortcut]
+        store.then = lambda a, u: comp.add(a.name, bundle="systemsettings")
+    elif mode in ("steam", "steam game"):
+        request = "Steam" if mode == "steam" else "Racer"
+        store.list.append(App("steam", "Steam", exec=["/usr/bin/steam", "%U"], names=("steam",), wmclass="Steam"))
+        store.list.append(App("racer", "Racer", exec=["steam", "steam://rungameid/42"], names=("racer",), wmclass="Racer"))
     elif mode == "running":
         comp.add("KCalc", bundle="org.kde.kcalc")
     elif mode == "unrelated":
@@ -386,7 +397,7 @@ def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     monkeypatch.setattr(store, "find", lambda *a, **kw: pytest.fail("resolved again after open"))
     result = p.run("Shut it down")
     assert not brain.asked and not p.wrong
-    if mode in ("launch", "running", "executable"):
+    if mode in ("launch", "running", "executable", "settings", "steam"):
         assert result.status == "done" and not comp.list and p.services.did == [dict(do="pc", act="close")]
     else:
         assert result.status == "ask" and comp.list and not p.services.did

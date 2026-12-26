@@ -923,20 +923,51 @@ class Apps:
     # -- windows --
 
     def unique_owner(self, bundle: str) -> App | None:
-        """Installation evidence only. A shared program or class can't identify a follow-up target."""
+        """Only an installed identity, never owner()'s learned names or tie-breakers."""
         n = bundle.lower().removesuffix(".desktop")
-        if not n or n in _WRAPPERS or re.fullmatch(r"python[\d.]*", n):
+        if not n:
             return None
         self.refresh()
         with self._lock:
-            # owner() can prefer a visible launcher, a shorter command or a learned name.
-            # Keep all contenders here, including hidden entries and duplicate WM classes.
-            matches = set(self._programs.get(n, ()))
+            # _classes only keeps its first hit. A second declaration, even a
+            # hidden one, makes this window ambiguous.
+            owner = None
             for a in self._all.values():
                 key = a.id.lower()
                 if n in (key, key.rsplit(".", 1)[-1], a.wmclass.lower()) or key == n.replace(" ", "-"):
-                    matches.add(a)
-            return next(iter(matches)) if len(matches) == 1 else None
+                    if owner:
+                        return None
+                    owner = a
+            programs = self._programs.get(n, ())
+            if not owner:
+                if len(programs) != 1:
+                    return None
+                owner = programs[0]
+
+            argv = _bare(owner.exec)
+            program_name = os.path.basename(argv[0]) if argv else ""
+            fields = ("%u", "%U", "%f", "%F")
+            main = program_name == n and all(arg in fields for arg in argv[1:])
+            for other in programs:
+                if other is owner:
+                    continue
+                # KDE installs hidden shortcuts like "systemsettings kcm_activities".
+                # They don't claim the main window. Never discount a second
+                # launcher on an ID suffix or a program-only match.
+                shortcut = _bare(other.exec)
+                if not (main and not owner.hidden and n in (owner.id.lower(), owner.wmclass.lower())
+                        and other.hidden and shortcut and shortcut[0] == argv[0]
+                        and any(arg not in fields for arg in shortcut[1:])):
+                    return None
+
+            # Steam is both a native client and a wrapper for games. Only the
+            # client itself can identify its window by the wrapper's name.
+            if any(arg == "-applaunch" or arg.lower().startswith("steam://") for arg in argv):
+                return None
+            if n in _WRAPPERS or re.fullmatch(r"python[\d.]*", n) or program_name == "steam":
+                if not (main and n == "steam" and owner.id.lower() == owner.wmclass.lower() == n):
+                    return None
+            return owner
 
     def owner(self, pid: int = 0, *names: str) -> App | None:
         """The app a window belongs to: by its app id or its class, whatever is known, and by its process."""
