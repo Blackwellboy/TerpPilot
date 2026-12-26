@@ -173,6 +173,10 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         ("Uploaded", "Uploaded"),
         ("“Uploaded and open Notes”", "Uploaded and open Notes"),
         (#""Uploaded, then count files in Documents""#, "Uploaded, then count files in Documents"),
+        (#""She said “Uploaded and open Notes” today""#, "She said “Uploaded and open Notes” today"),
+        (#"“She said "Uploaded and open Notes" today”"#, #"She said "Uploaded and open Notes" today"#),
+        (#""She said “Uploaded” and open Music""#, "She said “Uploaded” and open Music"),
+        (#"“She said "Uploaded" and open Music”"#, #"She said "Uploaded" and open Music"#),
     ])
     func trailingConditionWaitsBeforeOpeningOrCounting(_ trigger: (String, String)) async throws {
         let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
@@ -186,7 +190,7 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         let deferred = try #require(watch.goal)
         #expect(watch.until == .shows(trigger.1) && deferred == goal && watch.look() == .nothing)
         if trigger.1 != "Uploaded" {
-            screen.rows.append(Row(id: 5, kind: .text, label: "Uploaded"))
+            screen.rows.append(Row(id: 5, kind: .text, label: trigger.1.hasPrefix("She said") ? "She said Uploaded" : "Uploaded"))
             #expect(watch.look() == .nothing)
             #expect(watch.look() == .nothing)
         }
@@ -197,10 +201,11 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         guard case .happened = watch.look() else { Issue.record("the second observation should fire the watch"); return }
         let done = await p.run(deferred)
         #expect(done?.say == "There is 1 file and 0 folders in your downloads folder, hidden ones not counted.")
-        #expect(desk.did == ["open notes"] && d.origins == [true] && brain.asked.isEmpty)
+        #expect(done?.status == .done && desk.did == ["open notes"] && d.origins == [true] && d.served == ["count"] && brain.asked.isEmpty)
     }
 
     @Test(arguments: ["private", "guest", "Uploaded and close Music", "Uploaded, then count files in Documents",
+                      #""She said “Uploaded”" and open "Music""#, #"“She said "Uploaded"” and open “Music”"#,
                       "Uploaded and how many files are on my desktop?", "“Uploaded and open Notes”, then count the files in Documents"])
     func theTrailingWatchCannotExpandAuthority(_ mode: String) async throws {
         let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
