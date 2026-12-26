@@ -44,6 +44,11 @@ public enum Reflexes {
     /// Without the politeness, but still with where: "on this page" is no politeness.
     static func civil(_ text: String) -> String { thanks.replace(start.replace(Words.joined(text), ""), "") }
 
+    // Match the whole request, including where to show it. plain() would
+    // strip "on the screen" and could drop a qualification such as "in Safari".
+    private static let displayCount = Rule(#"(?:(?:hey terp|terp|please|can you|could you|would you|will you|and) )*(?:write|show|display|draw|put) (?:that|it|the count|those numbers|the answer) (?:on|onto) (?:(?:my|the|this) )?screen(?: so (?:that )?i can (?:see|read) (?:it|them))?(?: please)?"#)
+    public static func wantsCountOnScreen(_ text: String) -> Bool { displayCount.full(Words.joined(text)) != nil }
+
     // "How about …" can be a question. Only these complete, reversible
     // shortcuts get the same local route as the bare command.
     private static let suggested = Rule(#"(?:how|what) about (scroll (?:up|down)|(?:go to|open) apple music)"#)
@@ -432,6 +437,7 @@ public enum Reflexes {
 
     /// Do these words look like a finished short command? Then it can be tried without waiting for a longer pause.
     public static func shaped(_ text: String) -> Bool {
+        if wantsCountOnScreen(text) { return false }
         let said = plain(text), w = said.split(separator: " ").map(String.init)
         if said.isEmpty { return false }
         if let k = Knacks.asked(text) { return !FilesKnack.isCount(k) && !unfinished.contains(w.last!) && !Knacks.open(k, said) }
