@@ -179,10 +179,21 @@ def inside(folder):
 
 
 def open_in(name, title):
-    """The folders an editor like VS Code has open, as it wrote them down, if the title of the window names them."""
+    """Only the folder this window identifies. The editor's saved order can be stale."""
+    product = "Visual Studio " + name if name in ("Code", "Code - Insiders") else name
+    title = title.strip().casefold()
+    end = re.search(r"( [-\u2013\u2014] )" + re.escape(product.casefold()) + r"$", title)
+    # The default title ends in the workspace and the product, with the
+    # same separator between fields. A custom title may omit the product.
+    before = title[:end.start()].rstrip() if end else title
+    separators = (end[1],) if end else (" - ", " \u2013 ", " \u2014 ")
+
+    def names(label):
+        return before == label or any(before.endswith(sep + label) for sep in separators)
+
     said = data(Path(os.environ.get("APPDATA") or HOME / "AppData/Roaming") / name / "User/globalStorage/storage.json").get("windowsState")
     said = said if isinstance(said, dict) else {}
-    found = {}
+    exact, found = {}, {}
     for x in [said.get("lastActiveWindow"), *(said.get("openedWindows") if isinstance(said.get("openedWindows"), list) else ())]:
         try:
             at = urlsplit(str(isinstance(x, dict) and x.get("folder") or ""))
@@ -191,15 +202,18 @@ def open_in(name, title):
         path = unquote(at.path).lstrip("/")
         folder = Path(path).name.casefold()
         if at.scheme == "file" and not at.netloc and folder and "\0" not in path:
-            match = re.search(r"(?:^| [-\u2013\u2014] )\s*(" + re.escape(folder) + r")\s*(?: [-\u2013\u2014] |$)", title.casefold())
-            if match:
-                found[os.path.normcase(path)] = (path, match.span(1))
-    # "lamp - spring" names one folder, not also the shorter "lamp". A title
-    # that still fits two different projects cannot establish either one.
-    if found:
-        best, (a, b) = max(found.values(), key=lambda x: x[1][1] - x[1][0])
-        if all(path == best or a <= c and d <= b and (a, b) != (c, d) for path, (c, d) in found.values()):
-            yield best
+            key = os.path.normcase(path)
+            if names(folder):
+                found[key] = path
+            if re.match(r"[a-zA-Z]:[/\\]", path) and (names(path.casefold()) or names(str(Path(path)).casefold())):
+                exact[key] = path
+    # "notes - backend" may name one folder or a file in backend. Never
+    # visit either project to break a tie. A displayed full path can do so.
+    candidates = exact or found
+    if len(candidates) == 1:
+        chosen = next(iter(candidates.values()))
+        if end or exact or before == Path(chosen).name.casefold() != product.casefold():
+            yield chosen
 
 
 def stands(pid):
