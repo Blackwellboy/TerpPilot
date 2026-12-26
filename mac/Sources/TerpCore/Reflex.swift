@@ -290,7 +290,9 @@ public enum Reflexes {
     private static let singleMarks = Rule(#"(?<!\w)(‘|'(?=\w))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|(?<!\w)(')|['’](?!\w)"#, .caseInsensitive)
     // Pair each opener with its own closer so an inner title cannot borrow
     // the opening quote of the next command.
-    private static let otherTitles = Rule(#""[^"]+"|“[^”]+”|„[^“]+“|«[^»]+»"#)
+    // A straight quote immediately after a number (27" monitor) can
+    // close a title, but must not start one across another quoted title.
+    private static let otherTitles = Rule(#"(?<!\d)"[^"]+"|“[^”]+”|„[^“]+“|«[^»]+»"#)
     private static func quotedParts(_ text: String) -> [Range<String.Index>] {
         var ranges = otherTitles.all(text).map(\.range)
         // A year in “Invoices for '26” cannot open a single-quoted title
