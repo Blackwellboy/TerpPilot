@@ -136,6 +136,13 @@ for notice in (f"{safe_close}; doing so constitutes consent to tracking.",
                f"You allow advertisers to profile you; {safe_close}."):
     got = pressed(ask, notice, "[Close]", "[Accept all]")
     check(f"contradictory consent terms: {notice}", got is None, got)
+for condition in ("we will still track you", "personalized ads stay on", "marketing cookies remain enabled",
+                  "you opt into tracking", "we share your data", "see our privacy policy and enable analytics"):
+    for sep in ("; ", ". "):
+        got = pressed(ask, safe_close + sep + condition, "[Close]", "[Accept all]")
+        check(f"extra terms after a refusal: {condition}", got is None, got)
+got = pressed(ask, safe_close + ". You can manage your cookie settings at any time.", "[Close]", "[Accept all]")
+check("setting changes remain a harmless reminder", got == "Close", got)
 for warning in (("Close this banner to continue; doing so constitutes consent to optional cookies.",),
                 ("Close this banner to continue;", "doing so constitutes consent to optional cookies."),
                 ("Close this banner to continue.", "Doing so means you agree to tracking."),

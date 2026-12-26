@@ -4258,15 +4258,27 @@ def letter_refusal(rows, i, over):
     return False
 
 
+PREFERENCE_REMINDER = re.compile(
+    r"(?:(?:you (?:can|may) (?:also )?)?(?:change|manage|edit|review|update|adjust) (?:your |these )?(?:cookie )?(?:choices|settings|preferences)(?: later| at any time| anytime)?"
+    r"|(?:see|read|review) (?:our |the )?(?:cookie|privacy) policy) ")
+
+
 def consent_warning(label, *, close=False):
     """A close instruction can give its consequence in the following sentence."""
-    dismissed = False
+    dismissed = refusal = False
     for sentence in re.split(r"[.!?]+", label or ""):
         # A semicolon separates an explicit refusal from a reminder. It
         # does not separate a dismissal from its consequences on either side.
         clauses = []
         for part in sentence.split(";"):
             text = overlay.plain(part)
+            # After an explicit refusal, only a reminder about the user's
+            # choices is harmless. An extra condition need not say "consent"
+            # to turn on tracking. Leave uncertain notices for the user.
+            if refusal and text.strip():
+                if not PREFERENCE_REMINDER.fullmatch(text):
+                    return True
+                continue
             if closing := overlay.BY_CLOSING.search(text):
                 dismissed = True
                 if not close or not overlay.BUT.search(text):
@@ -4274,7 +4286,8 @@ def consent_warning(label, *, close=False):
                 consequence = re.sub(rf"^(?:{overlay.BOXED} ){{0,3}}", "", text[closing.end():].lstrip())
                 if overlay.kind(consequence) != "no" or overlay.SOFT.fullmatch(consequence):
                     return True
-                # Exclude only this verified refusal. Check any other terms.
+                refusal = True
+                # Check any terms that preceded the verified refusal.
                 text = text[:closing.start()]
             clauses.append(text)
         terms = " ".join(clauses)
