@@ -160,6 +160,7 @@ def light_in_button():
             if change == "ask-frame-outside": top.CurrentBoundingRectangle.left = 100
             if change == "ask-frame-parent": doc.up = modal
             if change == "ask-frame-replaced": page.doc = Fake(**vars(doc))
+            if change == "ask-frame-overlay": root.hit = cover
             return change != "ask-no"
         def about(owner, step, window, approved, protected):
             assert protected and approved is page.rows[3] and step == dict(do="click", id=3, careful="Confirm")
@@ -175,6 +176,8 @@ def light_in_button():
             nonlocal stopped
             if change == "ask-last-stop" and asks:
                 stopped = True
+            if change == "canvas-frame-late" and root.armed:
+                root.hit = cover           # transparent backdrop arrived during the final picture
             return image, (0, 0)
         r.shot = shot
         r.ask = lambda *a: None
@@ -196,6 +199,7 @@ def light_in_button():
             if change == "popup": bubbles.append((19, modal))
             if change == "canvas-covered": current.append((50000, "Buy", box, el))
             if change == "canvas-tab": page.still_there = lambda: False
+            if change == "canvas-frame-late": root.armed = True
             if change.startswith("canvas"): return True
             return False
         r.unchanged = refresh
@@ -205,12 +209,27 @@ def light_in_button():
             # Page.once sees an empty browser document, then selects the richer document inside it.
             top = Fake(CurrentIsOffscreen=False, CurrentBoundingRectangle=Fake(left=0, top=0, right=350, bottom=120),
                        GetCurrentPropertyValue=lambda key: "https://host.test/", FindAllBuildCache=lambda *a: [])
-            root = Fake(CurrentName="Practice", visible=top)
+            root = Fake(CurrentName="Practice", visible=top, armed=False)
             parent.up = modal.up = top
             doc.up = None if change == "frame-sibling" else parent
-            doc.FindAllBuildCache = lambda *a: [row, dict(id=4, role="Text", label="Practice", value="", selected=None, at=(0, 0, 5, 5))]
+            top.CurrentControlType = doc.CurrentControlType = 50030
+            el.up = doc
+            # A host overlay need not change the child's pixels or its accessibility tree.
+            cover = Fake(CurrentName="Pay", CurrentControlType=50000, up=top)
+            leaf = Fake(CurrentName="", CurrentControlType=50006, up=Fake(CurrentControlType=50026, up=doc))
+            canvas = change.startswith("canvas")
+            root.hit = leaf if canvas else el
+            if change == "canvas-frame-overlay": root.hit = cover
+            if change == "canvas-frame-sibling": root.hit = Fake(CurrentControlType=50006, up=Fake(**vars(doc)))
+            if change == "canvas-frame-unknown": root.hit = None
+            def hit(point):
+                assert (point.x, point.y) == (36, 40)
+                return root.hit
+            client.ElementFromPoint = hit
+            first = dict(row, role="Image", label="", el=leaf) if canvas else row
+            doc.FindAllBuildCache = lambda *a: [first, dict(id=4, role="Text", label="Practice", value="", selected=None, at=(0, 0, 5, 5))]
             client.showing, client.ElementFromHandle = None, lambda hwnd: root
-            client.RawViewWalker = Fake(GetParentElement=lambda el: el.up)
+            client.RawViewWalker = Fake(GetParentElement=lambda el: getattr(el, "up", None))
             page.known_page = Fake(layers=False, placed=True)
             page.allow, page.now, page.paints_in, page.choices, page.painted = nothing, nothing, nothing, dict, {}
             page.still_there = lambda **kw: react.pages.Page.still_there(page, **kw)
@@ -255,13 +274,15 @@ def light_in_button():
         got = attempt(change)
         check(f"the same nested document accepts its exact spot: {change}", got == ([(36, 40)], [(3, "Confirm")] if change == "ask-frame" else []), got)
     for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind",
-                   "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced"):
+                   "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced",
+                   "ask-frame-overlay"):
         got = attempt(change)
         check(f"the question cannot authorize a different spot: {change}", got == ([], [(3, "Confirm")]), got)
     got = attempt("canvas")
     check("the unchanged canvas accepts one tap on a cached reading", got == ([(36, 40)], []), got)
     for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop",
-                   "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab", "frame-sibling"):
+                   "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab", "frame-sibling",
+                   "canvas-frame-overlay", "canvas-frame-sibling", "canvas-frame-unknown", "canvas-frame-late"):
         got = attempt(change)
         check(f"no press on a changed light or button: {change}", got == ([], []), got)
 

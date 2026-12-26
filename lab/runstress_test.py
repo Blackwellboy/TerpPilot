@@ -195,6 +195,46 @@ for case in ("again", "nested", "changed", "closed", "continued"):
         ok(f"replaying the condition starts before its inner wait ({case})", read == expected and told == [("open Twitch", 7), ("press Enter", 9)], (read, told, back))
     h.close()
 
+# Reading a condition is not a wait or an app switch. Only an actual
+# switch without a new verified wait makes a later key unsafe to replay.
+for case in ("say", "replay", "resume", "skip before", "skip after", "wait", "prior switch"):
+    question = "ask me before you go on"
+    tea = {"resume": [question, "say: all set"], "skip before": [question, "open Twitch"],
+           "skip after": ["wait until it says Offline", "open Twitch", question],
+           "wait": ["wait until it says Offline", "say: all set"]}.get(case)
+    routine = ["if it says Offline, run tea" if tea else "if it says Offline, say connection is down", "press Tab"]
+    if case == "prior switch":
+        routine = ["wait until it says Offline", "open Twitch", "if it says Ready, say all set", "press Tab"]
+    host, h = begin("bookmark_" + case, stream_mode=routine, **({"tea": tea} if tea else {}))
+    host.yes, at, keys, do = False, [7], [], host.do
+    h.front, h.standing = lambda: at[0], lambda: {7, 9}
+    h.shown = lambda hwnd: "Offline" if (hwnd or at[0]) == 7 else "Ready"
+    def action(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        if text == "open Twitch":
+            at[0] = 9
+            return dict(status="done", steps=[dict(do="open")])
+        if text == "press Tab": keys.append(window)
+        return do(text)
+    host.do = action
+    h.begin("stream mode"); over(h)
+    if case == "resume" or case.startswith("skip"):
+        h.pick_up("resume" if case == "resume" else "skip"); over(h)
+    if case == "resume":
+        at[0] = 9
+        say(h, "go on from step one"); over(h)
+        h.pick_up("skip"); over(h)
+    if case in ("replay", "wait", "prior switch"):
+        say(h, "go on from step three" if case == "prior switch" else "go on from step one"); over(h)
+    expected = [7 if case == "wait" else None] * (2 if case in ("replay", "resume", "wait", "prior switch") else 1)
+    ok(f"only a wait binds the following key ({case})", keys == expected, keys)
+    back = say(h, "do step four again" if case == "prior switch" else "do step two again"); over(h)
+    if case in ("skip after", "prior switch"):
+        ok(f"an actual app switch still blocks replay ({case})", isinstance(back, Trouble) and keys == expected, (back, keys))
+    else:
+        ok(f"a condition alone does not block replay ({case})", keys == expected + expected[:1], (back, keys))
+    h.close()
+
 # ---- a pause after a wait
 host, h = begin("paused_window", stream_mode=["wait until it says Ready", "ask me before you go on", "type hello"])
 h.window, host.yes, at, told, do = "Ready", False, [7], [], host.do

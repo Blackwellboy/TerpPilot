@@ -835,6 +835,16 @@ class React:
                     raise Trouble("what the button belongs to changed, so I did not press it")
             if colour and not self.clear_spot(self.shot(page), (x, y), colour, patch):
                 raise Stop("the colour at that spot changed")
+            if colour and outer:
+                # A translucent overlay in the host page can leave both the
+                # colour and the inner frame's accessibility tree unchanged.
+                # Check who will receive this exact point after the last shot.
+                try:
+                    hit = pages.client().ElementFromPoint(pages.w.POINT(x, y))
+                    if not hit or not pages.Page.part_of(hit, row if hits else {"el": doc}):
+                        raise Stop("the nested page no longer owns that spot")
+                except LOST as error:
+                    raise Stop("I could not verify the nested page at that spot") from error
             pilot.check()
         if "spot" in row:                       # only a place in the picture: whatever lies there has to be harmless as well
             (x, y), scene = row["spot"], self.scene(page)
