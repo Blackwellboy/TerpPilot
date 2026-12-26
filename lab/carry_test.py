@@ -129,7 +129,8 @@ def mixed():
         files = system.System.__new__(system.System)
         hand = strokes.Strokes.__new__(strokes.Strokes)
         hand.halt, files.kept, files.home = False, dict(done=[]), None
-        def approve(what, *, many):
+        def approve(what, *, many, literal_lines):
+            assert literal_lines
             result.cards.append((what, many))
             return yes
         hand.host = files.host = SimpleNamespace(system=files, said="drag paper to Taxes", approve=approve)
@@ -199,7 +200,10 @@ def localized():
     from unittest.mock import patch
     import app, carry, strokes, tongue
     folder = r"C:\Data\my things"     # "{} things" is itself a translation rule
-    photo, paper, note = r"C:\in\photo.png", r"D:\folder\paper.pdf", r"C:\in\note.txt"
+    # Both names contain sentences the program normally translates below an approval.
+    photo = r"C:\in\photo.png"
+    paper = r"D:\folder\Report. Until now it was Draft.pdf"
+    note = r"C:\in\Notes. The copies go into Archive.txt"
     class Shown(Exception): pass
     def show(**card):
         if card["t"] == "hold":
@@ -225,9 +229,10 @@ def localized():
                 card, question = shown.args[0], s.pending["question"]
                 lines = [f"{move} {photo}", f"{copy} {paper}", f"{move} {note}"]
                 check(f"{code}: exact destination, counts and operation beside every path",
-                      card.get("many") and card["what"] == header.format(folder) and card["item"] == "\n".join(lines)
-                      and question.startswith("; ".join(lines) + ". " + card["what"]) and "Should I?" not in question,
-                      (card["what"], card["item"], question))
+                      card.get("many") and card["what"] == header.format(folder) and card["item"] == "\n".join(lines),
+                      (card["what"], card["item"]))
+                check(f"{code}: the spoken question keeps each path including punctuation",
+                      question.startswith("; ".join(lines) + ". " + header.format(folder)) and "Should I?" not in question, question)
             else:
                 check(f"{code}: the mixed transfer must show a card", False)
 

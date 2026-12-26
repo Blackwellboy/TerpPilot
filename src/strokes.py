@@ -1695,7 +1695,7 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 raise Trouble("too many files to show together for approval, so please choose fewer at once")
             # Keep a folder such as "My things" out of the translator's "{} things" rule.
             target = f'"{folder}"' if tongue.code != "en" else folder
-            if not self.host.approve(f"Transfer to {target} ({moves} to move, {len(plan) - moves} to copy)", many=lines):
+            if not self.host.approve(f"Transfer to {target} ({moves} to move, {len(plan) - moves} to copy)", many=lines, literal_lines=True):
                 raise Declined("the user said no, so nothing was moved or copied")
         else:
             what = f"{'Move' if moves else 'Copy'} {names} to {os.path.basename(folder) or folder}"
