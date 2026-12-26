@@ -2153,6 +2153,104 @@ class ChessSidebar(unittest.TestCase):
                 rows.append(line(previous, previous_x, 140))
         return rig.Page(*rows, title="Chess", url="https://practice.invalid/board/12")
 
+    def test_early_done_and_previous_score_do_not_spend_the_opponents_turn(self):
+        w = self.board("Your turn", "2. Nf3 Nc6", "1-0")
+        squares = ["f1", "b5", "e1", "g1"]
+        for i, square in enumerate(squares, 6):
+            w.rows[i] = dict(w.rows[1], id=i, role="Button", label="Square " + square, at=(40*i, 240, 40*i+35, 275))
+        clock, early, waits = Fake(now=0), [], []
+        clock.monotonic = lambda: clock.now
+        def sleep(seconds):
+            clock.now += seconds
+            if clock.now > 60:
+                p.halted = True
+        clock.sleep = sleep
+        def click(row):
+            w.did.append(row["label"])
+            if len(w.did) == 2:
+                w.rows[1]["label"], w.rows[2]["label"] = "Opponent is thinking", "3. Bb5"
+            elif len(w.did) == 4:
+                w.rows[1]["label"], w.rows[2]["label"] = "White won", "4. O-O"
+        def read():
+            if len(w.did) == 2 and clock.now >= 45:
+                w.rows[1]["label"], w.rows[2]["label"] = "Your turn", "3. Bb5 a6"
+            return w
+        def plan(text):
+            if len(w.did) == 2:
+                if not early:
+                    early.append(text)
+                    return [dict(do="done", expect=[dict(shows="1-0")])]
+                if w.rows[1]["label"] != "Your turn":
+                    waits.append(text)
+                    return [dict(do="look", wait=True)]
+            return [dict(do="click", id=6 + len(w.did)), dict(do="look")]
+        w.click, w.read = click, read
+        p, d = planner(w, plan)
+        with patch.object(horizon, "time", clock):
+            result = p.run(GAME + " Tell me who won.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((len(early), len(waits)), (1, 1))
+        self.assertTrue(45 <= clock.now < 48)
+        self.assertEqual(w.did, ["Square " + x for x in squares])
+        self.assertEqual((result["status"], result["proof"]), ("done", [dict(shows="White won")]))
+
+    def test_previous_score_does_not_wake_a_wait_but_a_live_change_does(self):
+        for after, fresh in ((0, "Your turn"), (45, "Your turn"), (45, "White won"), (45, "White won\nBlack won"),
+                             (0, "Stop"), (1, "Stop")):
+            with self.subTest(after=after, fresh=fresh):
+                w = self.board("Your turn", "2. Nf3 Nc6", "1-0")
+                game, progress = horizon.match(GAME, w, []), horizon.Progress(w)
+                w.rows[1]["label"], w.rows[2]["label"] = "Opponent is thinking", "3. Bb5"
+                self.assertTrue(progress.update(w, True, [], 0, game))
+                tick = Fake(now=0)
+                clock = Fake(monotonic=lambda: tick.now, sleep=lambda n: setattr(tick, "now", tick.now + n))
+                def stopped():
+                    return tick.now >= (after if fresh == "Stop" else 55)
+                def read():
+                    if tick.now >= 5:
+                        w.rows[5]["label"] = "White won"    # old game, same sidebar
+                    if tick.now >= after and fresh != "Stop":
+                        # The opponent label can linger while the new turn or result appears.
+                        w.rows[2]["label"] = fresh
+                    return w.rows[2]["label"]
+                if not after and fresh != "Stop":
+                    read()
+                with patch.object(horizon, "time", clock):
+                    got = progress.still(w, stopped, read, True, game)
+                self.assertEqual(got, None if fresh == "Stop" else fresh)
+                self.assertTrue(after <= tick.now < after + (.1 if fresh == "Stop" else 2.1))
+                if fresh == "White won\nBlack won":
+                    w.rows[1]["label"] = ""
+                    self.assertEqual(game.terminal(w, False), "")
+                    self.assertFalse(game.result(dict(expect=[dict(shows="White won")]), w))
+
+    def test_an_equal_live_score_or_uncertain_source_still_wakes_the_board(self):
+        w = self.board("Opponent is thinking", "3. Bb5", "1-0")
+        game = horizon.Match(w)
+        # Browsers expose Text rows again as labels. That mirror is not a
+        # second, unplaced result. An actual second line, including OCR, is.
+        w.labels = [r["label"] for r in w.body if r["role"] == "Text"]
+        self.assertFalse(horizon.board_ready(w, game))
+        self.assertEqual(horizon.waiting(w, game), "the other player")
+        for source in ("local", "no position", "no history", "ocr", "turn", "other tab", "ambiguous"):
+            with self.subTest(source=source):
+                w = self.board("Opponent is thinking", "3. Bb5", "1-0")
+                if source == "local":
+                    w.rows[2]["label"] = "3. Bb5\n1-0"
+                elif source == "no position":
+                    w.rows[6] = dict(w.rows[5], id=6, at=(0, 0, 0, 0))
+                elif source == "no history":
+                    w.rows[4]["label"] = "Moves"
+                elif source == "other tab":
+                    w.url += "/elsewhere"
+                elif source == "ambiguous":
+                    w.rows[5]["at"] = (400, 142, 550, 164)
+                else:
+                    w.ocr = "1-0" if source == "ocr" else "It's your move!"
+                self.assertTrue(horizon.board_ready(w, game))
+        w = self.board("Opponent is thinking", "3. Bb5", "1-0")
+        w.labels = ["Connection failed"]
+        self.assertIsNone(horizon.waiting(w, game))
+
     def test_previous_game_cannot_end_move_three(self):
         for before, after in (("1-0", "White won"), ("", "1-0")):
             start = self.board("White to move", "2. Nf3 Nc6", before)
