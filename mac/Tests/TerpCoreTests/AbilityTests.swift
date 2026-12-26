@@ -552,8 +552,29 @@ private let twice = [Row(id: 1, kind: .button, label: "Remove", frame: at(300, 2
 
         let empty = Pilot.Outcome(status: .declined, say: "No", steps: [], ms: 0, usedModel: false, aloud: true)
         #expect(empty.resultSpeech(redirected: true) == nil)
+        #expect(filled.localSpeechOnly && empty.localSpeechOnly)
         let reading = Pilot.Outcome(status: .done, say: "Read", steps: ["Read"], ms: 1, usedModel: false, aloud: false, voice: "Selected words")
         #expect(reading.resultSpeech(redirected: true) == nil && reading.resultSpeech(redirected: false) == "Selected words")
+    }
+
+    @Test func privateSpeechFollowsTheOutcomeEvenWhenItsTextIsDifferent() {
+        var result = Pilot.Outcome(status: .answer, say: "Ready", steps: [], ms: 0, usedModel: false, aloud: true)
+        #expect(!result.localSpeechOnly)
+        result.status = .done
+        #expect(!result.localSpeechOnly)
+        result.kept = "Read selection."
+        #expect(result.localSpeechOnly)
+        result.kept = nil
+        result.askedApproval = true
+        #expect(result.localSpeechOnly)
+        result.askedApproval = false
+        result.granted = ["Send draft"]
+        #expect(result.localSpeechOnly)
+        result.granted = []
+        for status in [Pilot.Status.declined, .ask, .error, .fail, .unproven, .stopped] {
+            result.status = status
+            #expect(result.localSpeechOnly)
+        }
     }
 
     @Test func aCorrectionAfterClearingDoesNotClaimTheFieldIsFilled() async throws {
@@ -573,14 +594,16 @@ private let twice = [Row(id: 1, kind: .button, label: "Remove", frame: at(300, 2
         var replies = WakeReplies()
         _ = replies.hold("Previous answer", by: .en, call: 1, listening: true)
         let previous = replies.last
-        _ = replies.hold("Old selection", by: .en, call: 1, listening: true)
+        _ = replies.hold("Old selection", by: .en, call: 1, listening: true, localOnly: true)
+        #expect(replies.localSpeechOnly)
         let reading = try #require(replies.last)
         replies.withdraw(nil)
         replies.withdraw(previous)
-        #expect(replies.last == reading)
+        #expect(replies.last == reading && replies.localSpeechOnly)
         let replacement = try #require(Slips.merged("No, open Music instead", into: "read this to me"))
         #expect(replacement.goal.lowercased().contains("music"))
         replies.withdraw(reading)
+        #expect(!replies.localSpeechOnly)
         _ = replies.hold("Opened Music", by: .en, call: 1, listening: false)
         replies.withdraw(reading)
         let said = replies.take(call: 1, listening: false)

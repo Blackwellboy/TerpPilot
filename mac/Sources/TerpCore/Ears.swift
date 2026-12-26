@@ -155,9 +155,10 @@ public final class Ears: @unchecked Sendable {
     /// The address and its key must change together. Editing either during a server call
     /// revokes that destination immediately. A new destination waits for the next call.
     @discardableResult public func configureSpeechServer(_ config: SpeechServerConfig, key: String) -> Bool {
-        lock.withLock {
-            guard config != speechServer || key != speechServerKey else { return false }
-            speechServer = config; speechServerKey = key
+        let input = config.transcription
+        return lock.withLock {
+            guard input != speechServer || key != speechServerKey else { return false }
+            speechServer = input; speechServerKey = key
             serverBuffer.markHealthy()
             guard batching else { return false }
             remoteAllowed = false
@@ -882,6 +883,9 @@ public final class Ears: @unchecked Sendable {
                         try Task.checkCancellation()
                         text = try await recognize(samples, config, key)
                     } catch {
+                        // A cancelled server request must free its worker,
+                        // without starting local transcription or a cooldown.
+                        if SpeechServer.isCancellation(error) { throw error }
                         guard lock.withLock({
                             guard age == cuts, !Task.isCancelled else { return false }
                             serverBuffer.markFailed()
@@ -905,7 +909,7 @@ public final class Ears: @unchecked Sendable {
                     invalidateBatch()
                     return cuts
                 }
-                if let failed { onServerNotice("Apple could not transcribe that speech. Please repeat the request.", failed) }
+                if let failed, !SpeechServer.isCancellation(error) { onServerNotice("Apple could not transcribe that speech. Please repeat the request.", failed) }
                 return
             }
         }

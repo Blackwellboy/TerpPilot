@@ -57,6 +57,13 @@ public final class Pilot: @unchecked Sendable {
         /// Never read the old selection or field values over a redirected request.
         public var redirectedReceipt: String? = nil
 
+        /// A refusal or a receipt can quote the same draft as the approval
+        /// itself. A click-only approval does not appear in `granted`.
+        var askedApproval = false
+        public var localSpeechOnly: Bool {
+            askedApproval || !granted.isEmpty || kept != nil || (status != .done && status != .answer)
+        }
+
         public func resultSpeech(redirected: Bool) -> String? {
             guard status != .stopped else { return nil }
             if redirected { return status == .declined && aloud ? redirectedReceipt : nil }
@@ -337,7 +344,7 @@ public final class Pilot: @unchecked Sendable {
         let receipt: String? = status != .declined || steps.isEmpty ? nil
             : filled.isEmpty ? "I skipped that action. I didn't undo the earlier steps."
             : "I skipped that action. I didn't undo the earlier edits."
-        return Outcome(status: status, say: say, steps: steps, ms: Int(1000 * (Date().timeIntervalSince(started) - waited)), usedModel: usedModel, aloud: aloud && !say.isEmpty, undo: lock.withLock { past.last?.job == job }, granted: granted, kept: hushed.isEmpty ? nil : hushed.joined(separator: ". ") + ".", redirectedReceipt: receipt)
+        return Outcome(status: status, say: say, steps: steps, ms: Int(1000 * (Date().timeIntervalSince(started) - waited)), usedModel: usedModel, aloud: aloud && !say.isEmpty, undo: lock.withLock { past.last?.job == job }, granted: granted, kept: hushed.isEmpty ? nil : hushed.joined(separator: ". ") + ".", redirectedReceipt: receipt, askedApproval: held)
     }
 
     /// Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and nothing is returned.
