@@ -18,7 +18,113 @@ def check(what, ok, more=""):
     bad.append(what) if not ok else None
 
 
+def mandarin_numbers():
+    from unittest.mock import patch
+    d, pressed = digits.Digits(types.SimpleNamespace(said="")), []
+    window = types.SimpleNamespace(at={"window_id": 7})
+    root = types.SimpleNamespace(parent=None)
+    outer = types.SimpleNamespace(parent=root)
+    inner = types.SimpleNamespace(parent=types.SimpleNamespace(parent=outer))
+    client = types.SimpleNamespace(CompareElements=lambda a, b: a is b,
+                                   RawViewWalker=types.SimpleNamespace(GetParentElement=lambda el: el.parent))
+    marks = {i: dict(id=i + 100, role="Button", label="", changed=0) for i in (4, 14, 21)}
+    marks[14].update(label="十四号", web=True, at=(20, 20, 80, 50), el=inner)
+    sight = types.SimpleNamespace(at_=1, recent=lambda: sight, rows={r["id"]: dict(r) for r in marks.values()})
+    s = types.SimpleNamespace(grid=None, marks=marks, born=1, hwnd=7, frame=(), auto=False, sight=sight,
+                              numbers={r["id"]: i for i, r in marks.items()}, at=[], spots=lambda: [], read=1)
+    d.do = lambda shown, row, *args: pressed.append(row["id"])
+
+    def quick(text, index=0):
+        d.host.said = "上个问题？ " + text
+        return d.quick(digits.reflex.smooth(tongue.parts(text)[index]), None) or {}
+
+    def refused(step):
+        if step.get("do") != "numbers":
+            return False                       # leaving it to the name matcher could press another button
+        try:
+            d.serve(step, window)
+        except Trouble:
+            return True
+        return False
+
+    before = tongue.pick
+    try:
+        tongue.use("zh")
+        check("an ordinary name without the numbers", not quick("点击十四号") and not quick("十四"))
+        d.shown = s
+        s.grid = [()]
+        check("a grid is not a numbered list", not quick("点击十四号"))
+        s.grid = None
+        for text, n in (("点击十四号", 14), ("點擊十四號", 14), ("点一下十四", 14), ("点击 14 号", 14),
+                        ("点击编号十四", 14), ("十四", 14), ("点击二十一号", 21), ("点击 十 四 号", 14),
+                        ("请，点击十四号", 14), ("請，點擊十四號，謝謝。", 14), ("麻烦你，点击十四号，谢谢你。", 14)):
+            step = quick(text)
+            check(text, step.get("n") == n and step.get("more"), step)
+        check("right click stays right click", quick("右键点击十四号").get("how") == "right")
+        check("only the next name is in quotes", quick("点击十四号，然后点击“保存”").get("n") == 14)
+        for text in ("点击十四号线", "点击14号线", "点击订单十四号", "不要点击十四号", "输入十四号", "点击14.5号", "点击14/5号", "请，点击十，四号"):
+            check(text, not quick(text))
+        d.host.terppilot = types.SimpleNamespace(open=True)
+        check("an answer, unless he says click", not quick("十四") and quick("点击十四号").get("n") == 14)
+        with patch.object(digits, "frame", return_value=()), patch.object(digits.page, "client", return_value=client):
+            link = dict(id=14, role="Hyperlink", label="十四号", web=True, at=(10, 10, 90, 60), el=outer)
+            sight.rows[14] = link                 # a link around the button, as on a web page
+            sight.body = [link, sight.rows[114]]
+            step = quick("请，点击十四号")
+            d.serve(step, window)
+            check("the overlay presses the inner button once, not its same-name wrapper", pressed == [114])
+            s.read = 1
+            with patch.object(inner, "parent", root):
+                sibling = quick("点击十四号")
+                with patch.object(sight, "recent", return_value=None), patch.object(d, "look", return_value=sight):
+                    check("the button is no longer under the link on redraw", refused(step))
+            check("a card-sized sibling is not a wrapper even if the button moves back", refused(sibling))
+            with patch.dict(link, el=None):
+                check("unknown parent identity", refused(quick("点击十四号")))
+            with patch.dict(link, el=inner):
+                check("the button cannot be its own parent", refused(quick("点击十四号")))
+            with patch.object(client.RawViewWalker, "GetParentElement", side_effect=OSError):
+                check("an inaccessible parent is no proof", refused(quick("点击十四号")))
+            rebuilt = types.SimpleNamespace(parent=root)
+            with patch.dict(link, el=rebuilt), patch.object(inner, "parent", rebuilt):
+                check("the same identifiers with a rebuilt wrapper do not inherit the press", refused(step))
+            with patch.dict(sight.rows[114], el=types.SimpleNamespace(parent=outer)):
+                check("a stale button behind the same number is not the marked element", refused(quick("点击十四号")))
+            sight.body.reverse()
+            check("containment alone does not establish a wrapper", refused(quick("点击十四号")))
+            sight.body.reverse()
+            link["at"] = (100, 10, 180, 60)       # same name and order, but now a separate, unnumbered link
+            filtered = quick("点击十四号")
+            del sight.rows[14]
+            sight.body = [sight.rows[114]]
+            check("an unnumbered link when he spoke", refused(filtered))
+            step = quick("点击十四号")
+            fresh = types.SimpleNamespace(rows={**sight.rows, 14: link}, body=[link, sight.rows[114]])
+            with patch.object(sight, "recent", return_value=None), patch.object(d, "look", return_value=fresh):
+                check("an unnumbered link on the fresh reading", refused(step))
+            marks[4]["label"] = "十四号"
+            conflict = quick("点击十四号")
+            check("another button has acquired that name", refused(step))
+            marks[4]["label"] = ""
+            check("ambiguous at the time he spoke", refused(conflict))
+            twice = "点击十四号，然后点击“十四号”"
+            check("identical translations keep separate punctuation", quick(twice).get("n") == 14 and refused(quick(twice, 1)))
+            for text in ("点击九号", "点击“十四号”", "点击«十四号»", "点击»十四号«", "点击＂十四号＂", "点击「十四号」",
+                         "点击『十四号』", "点击‹十四号›", "点击十四号？", "点击-14号", "点击﹣14号", "右键点击-14号",
+                         "点击14%", "点击14‰", "点击14﹪", "点击.14号", "点击14½", "请，点击“十四号”", "请，点击-14号",
+                         "请，点击，十四号", "请，点击14%，谢谢", "请，点击十四号，谢谢？"):
+                check(f"no button by name or number: {text}", refused(quick(text)))
+            marks[14]["changed"] = time.time()
+            check("the numbered control just changed", refused(step))
+            marks[14]["changed"] = 0
+            s.born += 1
+            check("a fresh overlay does not inherit an old click", refused(step) and pressed == [114])
+    finally:
+        tongue.use(before)
+
+
 def words_alone():
+    mandarin_numbers()
     d = digits.Digits(types.SimpleNamespace(said="")); q = lambda t: d.quick(t, None) or {}
     for t, n in {"14": 14, "fourteen": 14, "twenty three": 23, "one hundred and twelve": 112, "one twelve": 112, "a hundred": 100, "two hundred": 200, "one hundred twenty three": 123, "a": None, "hundred": None, "one two": None, "one four": None, "and": None, "for teen": 14, "four teen": 14, "eight teen": 18, "one oh four": 104, "one zero four": 104, "1 0 4": 104, "one oh": None}.items(): check(f"number {t}", digits.number(t) == n, digits.number(t))
     for t in ("Show numbers.", "show me numbers", "can you show the numbers please", "put numbers on everything", "numbers on"): check(t, q(t).get("act") == "show")

@@ -1,5 +1,7 @@
 # Problems and answers
 
+For [Mac](../mac/README.md#install) or the [Linux preview](../linux/README.md#install), start with the instructions for that platform. The checks below are for Windows.
+
 **While TerpPilot runs:** open Settings, go to **Health check** and press **Check**. It lists what is wrong, mostly with a button that brings you to the right place. **Copy the report** gives you a text for asking, without names, folders, addresses or keys.
 
 In a terminal, also when it does not run, in TerpPilot's folder:
@@ -8,7 +10,7 @@ In a terminal, also when it does not run, in TerpPilot's folder:
 .venv\Scripts\python src\doctor.py
 ```
 
-It opens nothing and changes nothing. Every line says PASS, or FIX with what to do. NEXT is a sign-in that is still yours to make, and NOTE is only advice. Running `.\install.cmd -Keep` puts back what is missing and leaves your settings alone. Still stuck? Add `--report` to the line above: it makes a short text without names, folders or keys, which you can paste when you [ask](https://github.com/OnlyTerp/TerpPilot/issues/new/choose).
+The check can send a sample request to the configured model, which may count toward your usage. Every line says PASS, or FIX with what to do. NEXT is a sign-in that is still yours to make, and NOTE is only advice. Running `.\install.cmd -Keep` puts back what is missing and leaves your settings alone. Still stuck? Add `--report` to the line above for a short text without names, folders or keys, which you can paste when you [ask](https://github.com/OnlyTerp/TerpPilot/issues/new/choose).
 
 ## Setting it up
 
@@ -33,7 +35,9 @@ Windows can be set to run only programs that somebody has approved. At work or s
 Yes, also when both are signed in at the same time. Give each their own copy, in a folder of their own: settings, memory and calls are kept in that folder. Two at once from one folder are refused. What an agent or Claude Code asks goes only to the one of whoever it runs for, never to the other.
 
 **Does it run on Windows 10? On a Mac or Linux?**
-It was built and measured on Windows 11. Setup accepts 64-bit Windows 10 from version 2004 on, and says so at the start if yours is older or 32-bit. What we know to be different there, such as second desktops and the search, is taken into account, but only tested with stand-ins: nobody has used it on a real Windows 10 PC yet, so [tell us](https://github.com/OnlyTerp/TerpPilot/issues/new/choose) how it goes. A 32-bit Windows cannot run it. On a PC with an ARM processor it needs Windows 11, which translates it, and that has not been measured either. For a Mac there is [a program of its own](../mac/README.md), which is new and does less. Linux: no.
+Windows 11 is the tested version. Setup accepts 64-bit Windows 10 from version 2004 (build 19041). Windows 10 differences were tested with stand-ins only. Run `winver` to check your build. On ARM you need Windows 11.
+
+The [Mac app](../mac/README.md#install) requires Apple silicon and macOS 26 or later. The [Linux preview](../linux/README.md#install) is in the [`linux/` folder](../linux/) on `next`. From that folder, use `./install.sh --dry-run` to preview the installation.
 
 **Does it run on Windows in S mode, LTSC or Server?**
 Not in S mode: that only runs apps from the Microsoft Store. You can [leave S mode](https://support.microsoft.com/help/4023898) without charge, but there is no way back into it. LTSC and Server come without the Store and mostly without winget, so "install VLC" does not work there until you add winget as [Microsoft describes](https://learn.microsoft.com/windows/iot/iot-enterprise/deployment/install-winget-windows-iot). Our automatic tests at GitHub run on Windows Server, but we know of nobody who works with TerpPilot on it, or on LTSC.
@@ -52,8 +56,20 @@ It was made on one PC: Windows 11, an NVIDIA card, a screen at 150%. For the PCs
 | A company's PC | A proxy in Windows' settings is used, also one that a script names. Where PowerShell scripts are not allowed, setup says so and stops |
 | A virtual PC, or yours over Remote Desktop | Windows gives no picture while the Remote Desktop window is minimized, so keep it open. For the microphone, see [It does not hear me](#talking-to-it) |
 
-**Which plan do I need?**
-Any one of these: a Claude plan, a ChatGPT plan, an API key, or a graphics card that holds a good model. A Claude plan with the local voice was the quickest in our spoken test calls. Background agents need Claude.
+### Which model should I use?
+
+If you already have a Claude or ChatGPT plan, start there. Sign in to Claude Code or Codex with that account. The plan option does not require a separate API key. An API key uses the provider's separate billing. TerpPilot uses Claude Code to start its own background workers. It can also follow sessions you already have open in [other AI apps](TEAM.md).
+
+Short commands can run without a planner. For longer tasks you can also use [your own model server](LOCAL.md). To keep requests on this PC, run the model and speech here. A server on another machine receives the request.
+
+There is no fixed hourly model cost. Compare the provider's usage before and after a typical task with a test document. Count retries and any voice service separately.
+
+### My plan cannot use the selected model
+
+Check that Claude Code or Codex is signed in to the intended account. If you reached a usage limit, check when it resets. Changing the model may still use the same allowance.
+
+- **Stay on the same plan.** Quit TerpPilot. In `data/setup.toml`, set `model` to the exact model ID your plan offers, in double quotes. Use `[brain]` for planning or `[thinker]` for hard questions. Edit the existing entry if present. [See the file format](../setup.example.toml). Save and restart TerpPilot.
+- **Switch to another provider.** In **Settings → What it runs on**, open **Planning** or **Hard questions**. Press **Try** beside an available alternative. This sends a test request that may count toward usage. If it works, press **Use it** to switch.
 
 **It says "Sign in".**
 Click it. That opens Claude Code's or Codex's own sign-in in your browser. If Claude Code or Codex is missing, it offers to install it first. You closed the window, or none came? Click again. TerpPilot never sees your password, and goes on by itself afterwards. If only the live voice is missing its ChatGPT sign-in, everything else runs already: type meanwhile, or choose another voice in Settings.
@@ -134,7 +150,7 @@ It says what happened and what to do. Here is a little more, by the words you se
 | "has no credit left", "There is no credit left for this key" | Add credit where the account or the key is from. A spending limit that you set there counts as well |
 | "did not accept the key" | The key is wrong, old or was deleted. Put a new one into the variable it names (search Windows for "environment variables"), then quit TerpPilot and start it again. If it says to delete `ANTHROPIC_API_KEY`: Claude Code takes that key before your plan |
 | "Your key is missing" | Click **Set key** on the bar. In Windows' window click New, take the name that the bar shows, and put your key under Value. TerpPilot goes on by itself |
-| "does not have the model I use", "has no model called" | Choose another model on the settings page. For Ollama, `ollama list` shows what you have |
+| "does not have the model I use", "has no model called" | For Claude or ChatGPT, [check your plan and change the model](#my-plan-cannot-use-the-selected-model). For Ollama, `ollama list` shows what you have |
 | "that is too much right now", "is overloaded right now", "has a problem of its own right now" | Nothing is wrong on your PC. Wait a few minutes |
 | "That was too much at once" | Ask for a smaller part. With a local model, load it with a longer context: [LOCAL.md](LOCAL.md#when-it-does-not-work) |
 | "cannot be reached" | The internet is gone, or something blocks it. If it is your own model server on another PC, see whether that one is on. Your request waits up to ten minutes and goes on by itself |
