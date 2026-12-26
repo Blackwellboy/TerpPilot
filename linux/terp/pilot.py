@@ -376,6 +376,7 @@ class Pilot:
     def _reset(self, goal: str, talk: Iterable[str], more: bool = False) -> None:
         self.screen: Any = None
         self._opened_app = None
+        self._typing_target: tuple | None = None
         self._continuation = more
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
@@ -477,7 +478,7 @@ class Pilot:
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
         return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice)
 
-    def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None) -> Told | None:
+    def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple | None = None) -> Told | None:
         """Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and None comes back.
         `guest`: another program asked, not the user. `armed`: arm() was called when the job was given. `more`: it belongs to the request before, as the steps of a routine do.
         `work`: done instead of the goal, with the same care about stop, private windows and a yes (guests.py)."""
@@ -509,6 +510,8 @@ class Pilot:
         if self.gate is None:
             return self._finish("error", "The part of me that asks before something happens is missing, so I do nothing.")
         try:
+            if typing is not None:
+                return None if quick else self._paused_type(goal, typing)
             if shut:
                 return self._close_opened(opened if self._direct else None, epoch)
             if (not work and (reply := SIDE_REPLY.fullmatch(flat(goal)))
@@ -745,6 +748,33 @@ class Pilot:
         return f is not None and f.key == s.key
 
     # ---- short commands ----
+
+    def typing_target(self) -> tuple:
+        """At the pause, keep just the live window identity. No text or title."""
+        try:
+            active = [w for w in getattr(self.desktop, "stack", self.desktop.windows)() if w.current]
+            if len(active) == 1:
+                w = active[0]
+                if not w.minimized and w.pid > 0 and w.handle is not None and not self._off(w):
+                    return w.pid, w.bundle, w.app, w.handle
+        except Exception:
+            pass
+        return ()
+
+    def _paused_type(self, goal: str, target: tuple) -> Told:
+        """Only the literal type shortcut, never a second command or a planner retry."""
+        try:
+            self.screen = s = self.desktop.current() if self._direct and target and self.reflex else None
+        except Trouble:
+            s = None
+        if (s is not None and s.key > 0 and s.pid == target[0] and self.typing_target() == target
+                and self._reads(s) and (steps := self._match(goal)) and len(steps) == 1 and steps[0].act == "type"):
+            self._typing_target = target
+            self._draft = self._sought = None
+            if result := self._short(steps, []):
+                return result
+        self._check()
+        return self._finish("ask", "Please focus the text box and say what to type in one request.")
 
     def _app_windows(self, target: Opened, handle: object | None = None) -> list:
         # Desktop.windows() is the planner's shortened list. Use the complete
@@ -1483,6 +1513,11 @@ class Pilot:
             case "type":
                 text, box = str(step["text"]), s.focused()
                 was = s.whole(box) if box is not None and box.holds_text and not box.secret and not self.gate.is_shell(s, box) else None
+                if self._typing_target is not None:
+                    if (not box or not box.holds_text or box.secret or not box.enabled or self._off(s)
+                            or not self._in_front(s) or self.typing_target() != self._typing_target):
+                        raise Trouble("the typing window or text box changed")
+                    self._check()
                 s.type(text)
                 at = s.focused()
                 on = self.typed is not None and self.typed[:2] == (s.key, at.id if at else None)

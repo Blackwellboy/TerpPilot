@@ -28,7 +28,7 @@ class Pilot:
 
     halted = property(lambda s: s._halted.is_set())
 
-    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True):
+    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True, typing=None):
         self.ran.append(goal)
         self.guests.append(guest)
         self.quick.append(quick)
@@ -42,6 +42,7 @@ class Pilot:
     def stop_rolling(self): self.rolling = False
     def chooses(self, t): return False
     def may_choose(self, t): return False
+    def typing_target(self): return ()
     def drop_choice(self): pass
     def answering_chess_side(self, goal, at=0): return False
     def drop_side(self): pass
@@ -614,6 +615,86 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     say(terp, rest)
     assert until(lambda: terp.pilot.ran) and idle(terp)
     assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
+
+
+@pytest.mark.parametrize("change", [
+    "same", "long", "switch", "worker", "dispatch", "unknown", "lost", "private", "password",
+    "terminal", "two commands", "Stop", "Cancel",
+])
+def test_paused_type_is_literal_and_bound_to_the_original_window(change):
+    from types import SimpleNamespace
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    # The compositor distinguishes the windows despite identical PID, app and title.
+    original, twin = [FakeScreen([row(1, "area", "Message")], key=i) for i in (1, 2)]
+    original.at = twin.at = 1
+    if change == "terminal":
+        original.app = twin.app = "Terminal"
+        original.bundle = twin.bundle = "org.gnome.terminal"
+    desk, brain, services = FakeDesktop(original, twin=twin), FakeBrain(), FakeServices()
+    pilot = RealPilot(desk, services, lambda: brain, lambda web: brain)
+    results = []
+
+    def wait_pilot(timeout):
+        if change == "worker":
+            desk.front = twin
+        return pilot
+
+    a = Assistant(SimpleNamespace(settings={}, voice=None, services=None, pilot=pilot, desktop=desk,
+                                  wait_pilot=wait_pilot, routine=lambda _: None, shut=lambda _: False,
+                                  later=lambda _: None, hush=lambda: None))
+    a.phase, a.open = "listening", True
+
+    def begin(n, quick=False):
+        # Run the real worker synchronously, recording its result before history or speech.
+        a.job = n
+        pilot.arm()
+        a._work(n, quick, False, (), None)
+
+    a._begin = begin
+    a._do = lambda fn, n, o, quick, *_: results.append((quick, o.status if o else None))
+    if change == "unknown":
+        desk.stack = lambda: []
+    a._heard("Type", True, time.time())
+    assert a.begun and not results and not original.reads
+    desk.stack = desk.windows
+    if change == "switch":
+        desk.front = twin
+    elif change == "lost":
+        def missing():
+            raise Trouble("the window is gone")
+        desk.current = missing
+    elif change == "dispatch":
+        original.on_read = lambda _: setattr(desk, "front", twin)
+    elif change == "private":
+        services.closed_to.add("notes")
+    elif change == "password":
+        original.swap(1, secret=True)
+    a._heard("Close the window", False, time.time())
+    a._half("Close the window")
+    assert not results and not services.did and not original.did and not twin.did
+    if change == "long":                            # the same sentence ends after the starter timeout
+        goal, when, typed, target = a.begun
+        a.begun = goal, when - 13, typed, target
+        a.began -= 13
+    final = "Close the window after work"
+    if change in ("Stop", "Cancel"):
+        final = change
+    elif change == "two commands":
+        final = "Close the window and press Enter"
+    a._heard(final, True, time.time())
+    assert not a.begun and not brain.asked and not services.did and not desk.did and not twin.did
+    if change in ("same", "long"):
+        assert results == [(False, "done")] and original.did == ["type " + final]
+    else:
+        assert not original.did
+        if change in ("Stop", "Cancel"):
+            assert not results
+        else:
+            assert results == [(False, "declined" if change == "terminal" else "ask")]
+    if change in ("switch", "worker", "unknown", "lost", "private"):
+        assert not original.reads and not twin.reads
 
 
 def test_two_pauses_before_the_app_name(terp):

@@ -135,6 +135,15 @@ def test_whole():
     assert words.whole("Open", "Open Brave") == "Open Brave" and words.whole("Open", "never mind") == "never mind" and words.whole("Homepage", "the browser") == "the browser"
 
 
+def test_paused_type_keeps_command_words_literal():
+    for prefix in ("Type", "Please type in", "Write", "Can you type"):
+        for text in ("Close the window", "Open", "Press enter", "Can you", "Delete the file."):
+            assert words.whole(prefix, text) == prefix + " " + text
+        for stop in ("Stop.", "Cancel!", "never mind", "hang up"):
+            assert words.whole(prefix, stop) == stop
+    assert words.whole("Open", "Close the window") == "Close the window"
+
+
 @pytest.mark.parametrize("lead,expected", [("I want you…", "I want you to"), ("Can you?", "Can you"), ("How about,", "How about")])
 def test_a_pause_before_the_verb(lead, expected):
     assert words.starter(lead) and words.stump(lead) and words.settles(lead) > 1.5

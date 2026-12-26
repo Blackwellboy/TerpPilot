@@ -227,6 +227,11 @@ def continuable(text: str) -> bool:
     return starter(text) or bool(_BEGUN.fullmatch(clean(text)))
 
 
+def typing_start(text: str) -> bool:
+    m = _BEGUN.fullmatch(clean(text))
+    return bool(m and m[1] in ("type", "type in", "write"))
+
+
 def stump(text: str) -> str | None:
     """Only the start of a request: "Open", "Click on". Gives what to ask back. A scrap of a word, such as "Sc", is one too."""
     w = words(text)
@@ -254,14 +259,13 @@ def whole(begun: str, rest: str) -> str:
         # Supply a missing "to" only before an action, never before a literal or an answer.
         link = " to " if re.search(r"\bi (?:want|need) you$", before) and _ANEW.match(after) else " "
         return first + link + rest.strip()
-    action = _BEGUN.fullmatch(before)
-    if action and action[1] in ("type", "type in", "write"):
-        if _STARTER.fullmatch(after):
-            return first + " " + rest.strip()
-    elif _RESTART.match(after):
+    if typing_start(begun):
+        # "Type" ... "Close the window" is text, even during a preview.
+        return rest if is_stop(rest) or is_goodbye(rest) else first + " " + rest.strip()
+    if _RESTART.match(after):
         return rest
     rest = " ".join(rest.split())
-    if not action or _ANEW.match(after) or stump(rest):
+    if not _BEGUN.fullmatch(before) or _ANEW.match(after) or stump(rest):
         return rest
     return first + " " + rest
 

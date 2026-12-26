@@ -65,6 +65,30 @@ def followup() -> int:
             assert other.poll() is None and time.monotonic() < end, "The second GTK window did not appear"
             time.sleep(.05)
 
+        # The continuation of a paused Type may itself sound like a window
+        # command. Verify the real entry contents outside the accessibility tree.
+        log = root / "addresses.json"
+        end = time.monotonic() + 8
+        while True:
+            entry_screen = desk.current()
+            if entry_screen and entry_screen.pid == other.pid:
+                entry_screen.read()
+                if entry_screen.focused() and entry_screen.focused().holds_text and log.exists():
+                    break
+            assert other.poll() is None and time.monotonic() < end, "The practice entry was not ready"
+            time.sleep(.05)
+        original = pilot.typing_target()
+        assert original and original[0] == other.pid
+        sentence = "Close the window after work"
+        typed = pilot.run("Type " + sentence, typing=original)
+        assert typed.status == "done" and not services.did, (typed, pilot.wrong, events[-6:])
+        end = time.monotonic() + 3
+        wanted = [sentence] + [""] * 11
+        while json.loads(log.read_text()) != wanted:
+            assert other.poll() is None and time.monotonic() < end, log.read_text()
+            time.sleep(.04)
+        print("ok  a command-shaped continuation reached only the first GTK entry as text", flush=True)
+
         opened = pilot.run("Open Practice Player")
         assert opened.status == "done" and pilot._last_open, (opened, pilot.wrong, events[-6:])
         target = desk.current()
@@ -80,6 +104,12 @@ def followup() -> int:
         assert stale.status == "ask" and not services.did and desk.same(player) and desk.same(behind).current, stale
         print("ok  switching windows asks which app and leaves both open", flush=True)
 
+        desk.front(desk.same(player))
+        refused = pilot.run("Type Close the window", typing=original)
+        assert refused.status == "ask" and not services.did and desk.same(player).current, (refused, pilot.wrong)
+        assert other.poll() is None and json.loads(log.read_text()) == wanted
+        print("ok  changing windows after Type leaves both GTK windows and the text intact", flush=True)
+        desk.front(desk.same(behind))
         again = pilot.run("Open Practice Player", quick=True, direct=False)
         assert again and again.status == "done" and desk.same(player).current, (again, pilot.wrong)
         closed = pilot.run("and shut it down")
