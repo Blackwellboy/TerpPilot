@@ -19,7 +19,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     private var mark: (id: Int, n: Double, text: String)?              // the number, or what stood beside the words, at the beginning
     private var first: [Int: String] = [:], before: [Int: String] = [:], tops: [Int: CGFloat] = [:], turns: [Int: Int] = [:], looks = 0
     private let lock = NSLock()
-    private var over = false, looked = Date.distantPast
+    private var over = false, dropped = false, looked = Date.distantPast
     static let longest = 6 * 3600.0, pressing = 600.0
 
     /// `shows`, `gone`: words that will be there, or not be there any more. Neither: the one progress bar in this window that is still moving.
@@ -80,6 +80,9 @@ public final class Watch: Identifiable, @unchecked Sendable {
         return step.bool("changes") ? .changes(nil) : .bar
     }
     public var presses: Bool { if case .there = until { true } else { false } }
+    /// A follow-up can act without pressing anything in this window.
+    public var canAct: Bool { presses || goal != nil }
+    public var cancelled: Bool { lock.withLock { dropped } }
     /// Is it about the window that is watched? By then another one may be in front.
     var needsWindow: Bool { goal.map(Reflexes.needsWindow) ?? false }
     /// Brings that window up, for a goal that is about it.
@@ -87,9 +90,9 @@ public final class Watch: Identifiable, @unchecked Sendable {
     /// What is said when the waiting begins.
     var vow: String { presses ? "Okay, I'll press it once, as soon as it is there. I wait ten minutes at most" : goal.map { "Okay, I'm waiting for that. Then: \($0.cut(120))" } ?? Pilot.promise }
     /// Nobody waits for it any more. After this nothing is pressed, also when a look is under way.
-    public func drop() { lock.withLock { over = true } }
+    public func drop() { lock.withLock { dropped = true; over = true } }
     /// Every other second. What is to be pressed is looked for more often.
-    public func isDue() -> Bool { lock.withLock { guard presses || Date().timeIntervalSince(looked) > 2 else { return false }; looked = Date(); return true } }
+    public func isDue() -> Bool { lock.withLock { guard !over, presses || Date().timeIntervalSince(looked) > 2 else { return false }; looked = Date(); return true } }
 
     private static func called(_ w: String) -> String { let n = w.hasSuffix("%") ? String(w.dropLast()) : w; return n.isEmpty ? "it" : "“\(n.cut(40))”" }
     private static func figure(_ n: Double) -> String { n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n) }
@@ -130,7 +133,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     public var progress: String { last }
     #if DEBUG
     /// For pictures only: it never sees anything.
-    public init(picture what: String, _ app: String) { screen = Nowhere(); self.app = app; key = 0; self.what = what; until = .shows(what); goal = nil; home = ""; allowed = false; bar = nil }
+    public init(picture what: String, _ app: String, goal: String? = nil) { screen = Nowhere(); self.app = app; key = 0; self.what = what; until = .shows(what); self.goal = goal; home = ""; allowed = false; bar = nil }
     private final class Nowhere: Screen {
         let app = "", bundle = "", title = "", url = "", key = 0, rows: [Row] = [], isBrowser = false, frame = CGRect.zero
         func read() throws { throw Trouble("nothing here") }
@@ -174,6 +177,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             }
             missed = 0
         } catch { missed += 1; sure = 0; return missed > (presses ? 25 : 4) ? .lost("I can't see \(app) any more, so I don't know whether it finished") : .nothing }
+        if cancelled { return .nothing }
         if case .there(let n) = until { return strike(n) }
         let done: String?
         var doubt = false
@@ -245,7 +249,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             do { try screen.press(r) } catch let t as Trouble {          // it did not happen: something may only be sliding in
                 tries += 1
                 if tries > 8 { return .lost("“\(name.cut(40))” is there in \(app), but I could not press it: \(t)") }
-                lock.withLock { over = false }; return .nothing
+                lock.withLock { over = dropped }; return .nothing  // a failed press cannot undo Stop
             }
             let end = Date().addingTimeInterval(0.8)
             repeat {

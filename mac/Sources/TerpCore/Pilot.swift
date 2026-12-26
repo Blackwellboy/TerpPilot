@@ -350,8 +350,7 @@ public final class Pilot: @unchecked Sendable {
             }
             let w: Watch
             do { w = try Watch(s, until2, goal: r.goal, allowed: allowed) } catch { if until == .bar || error is Watch.Missing { return try await led(r, talk) }; throw error }          // the brain may know what to look for
-            guard await room(w) else { throw Trouble(Self.full) }
-            try check()
+            try await reserve(w)
             let line = "Waiting for \(w.what)"; vow = (w, line); emit(.watch(w)); steps.append(line); emit(.step(line, ok: true, ms: 0))
             return finish(.done, more.isEmpty ? w.vow : more)
         } catch is Halt { return finish(.stopped, "", aloud: false)
@@ -365,16 +364,24 @@ public final class Pilot: @unchecked Sendable {
         guard let goal = r.goal, after?.used == nil, [.done, .answer].contains(o.status) else { return o }
         return finish(.fail, (o.say.isEmpty ? "" : o.say + " ") + "But I can't see here when that happens, so I won't do this by myself then: \(goal.cut(80)).")
     }
+    private func reserve(_ w: Watch) async throws {
+        let fits = await room(w)
+        try check()      // Stop may have arrived while the main actor checked for space.
+        guard fits else { throw Trouble(Self.full) }
+    }
+
     /// It has happened. What the user wanted then goes the same way as anything they say, with all its questions.
     public func follow(_ w: Watch, talk: [String] = [], armed: Bool = false) async -> Outcome? {
         guard let goal = w.goal else { return nil }
         if !armed { arm() }
+        if halted || w.cancelled { return Outcome(status: .stopped, say: "", steps: [], ms: 0, usedModel: false, aloud: false) }
         if w.needsWindow, desktop.current()?.key != w.key {
             w.raise()
             let end = Date().addingTimeInterval(1.5)
             while desktop.current()?.key != w.key, Date() < end, !halted { try? await Task.sleep(for: .milliseconds(50)) }
             guard desktop.current()?.key == w.key else { return Outcome(status: halted ? .stopped : .fail, say: halted ? "" : "I could not bring \(w.app) to the front, so I did not do this: \(goal.cut(80)).", steps: [], ms: 0, usedModel: false, aloud: !halted) }
         }
+        if w.cancelled { return Outcome(status: .stopped, say: "", steps: [], ms: 0, usedModel: false, aloud: false) }
         return await run(goal, talk: talk, armed: true)
     }
 
@@ -501,7 +508,7 @@ public final class Pilot: @unchecked Sendable {
                 guard let s = screen else { return nil }
                 let w: Watch
                 do { w = try Watch(s, shows: words) } catch { if words == nil { return nil }; throw error }          // no progress bar: the brain may know what to look for
-                guard await room(w) else { throw Trouble(Self.full) }
+                try await reserve(w)
                 vow = (w, "Waiting for \(w.what)"); emit(.watch(w)); note("Waiting for \(w.what)"); return finish(.done, Self.promise)
             case .unwatch: emit(.unwatch); note("Stopped waiting")
             case .how(_, let path):
@@ -1376,7 +1383,7 @@ public final class Pilot: @unchecked Sendable {
             if step.act == "watch" {
                 guard let s = screen else { throw Trouble("there is no window in front") }
                 let w = try Watch(s, Watch.until(step), goal: after?.goal)
-                guard await room(w) else { throw Trouble(Self.full) }
+                try await reserve(w)
                 if after?.used != nil, after?.goal != nil { throw Trouble("one watch is enough, and there is one now. End with done") }          // or it would be done twice
                 let line = "Waiting for \(w.what)"          // by its name, so that a correction finds it
                 vow = (w, line); emit(.watch(w)); after?.used = w
