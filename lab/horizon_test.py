@@ -2296,6 +2296,78 @@ class Turns(unittest.TestCase):
 
 
 class ChessSidebar(unittest.TestCase):
+    def rapid_board(self, sidebar=""):
+        # The local practice board replies immediately. Neither the square
+        # names nor "Your turn" changes when a pair of moves is complete.
+        moves = ("e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 "
+                 "Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#").split()
+        white = ("e2 e4 g1 f3 d2 d4 d4 e5 d1 f3 f1 c4 f3 b3 b1 c3 c1 g5 c3 b5 "
+                 "c4 b5 e1 c1 d1 d7 h1 d1 b5 d7 b3 b8 d1 d8").split()
+        w = rig.Page(title="Offline chess", url="https://practice.invalid/board")
+        squares = [dict(role="Button", label=f"Square {file}{8-rank}",
+                        at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
+                   for rank in range(8) for i, file in enumerate("abcdefgh")]
+        def render():
+            n = len(w.did) // 2
+            mate = not sidebar and len(w.did) == len(white)
+            rows = [dict(role="Text", label="White won by checkmate" if mate else "Your turn",
+                         at=(0, 8, 216 if mate else 92, 32))]
+            if sidebar and sidebar not in ("wrong move", "replaced"):
+                rows.append(dict(role="Text", label=sidebar, at=(544, 36, 740, 62)))
+            if sidebar == "Scoreboard":
+                rows.append(dict(role="Text", label=f"White wins: {12 + n}", at=(544, 62, 740, 88)))
+                rows.append(dict(role="Text", label="Black wins: 9", at=(544, 88, 740, 114)))
+            else:
+                for j in range(n):
+                    y = 36 + 26 * (j + bool(sidebar))
+                    rows.append(dict(role="Text", label=f"{j + 1}.", at=(544, y, 584, y + 26)))
+                    for k, move in enumerate(moves[2*j:2*j+2]):
+                        if sidebar == "wrong move" or sidebar == "replaced" and n >= 2 and j == k == 0:
+                            move = "a6"
+                        x = 584 + 78*k
+                        rows.append(dict(role="Button", label=move, at=(x, y, x + 78, y + 26)))
+            w.rows = rig.Page(*rows, *squares).rows
+        def click(row):
+            w.did.append(row["label"])
+            render()
+        early = []
+        def plan(text):
+            if len(w.did) == 6 and not early:
+                early.append(True)
+                return [dict(do="done", say="Done.", expect=[dict(shows="Your turn")])]
+            if len(w.did) == len(white):
+                return [dict(do="done", say="White won.", expect=[dict(shows="White won by checkmate")])]
+            square = "Square " + white[len(w.did)]
+            target = next(i for i, row in w.rows.items() if row["label"] == square)
+            return [dict(do="click", id=target), dict(do="look")]
+        render()
+        w.click = click
+        p, d = planner(w, plan)
+        with patch.object(pilot.native.u, "IsWindow", return_value=True):
+            result = p.run("Play a full game of chess for me and don't stop after three moves", w, pilot.LOCAL_TURNS, d)
+        return result, w.did, ["Square " + x for x in white], early
+
+    def test_adjacent_split_moves_keep_the_live_board_playing_after_move_three(self):
+        result, clicks, expected, early = self.rapid_board()
+        self.assertEqual(early, [True])
+        self.assertEqual(clicks, expected)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_changing_an_accepted_move_stops_before_the_next_click(self):
+        result, clicks, expected, _ = self.rapid_board("replaced")
+        self.assertEqual(clicks, expected[:4])
+        self.assertNotEqual(result["status"], "done")
+
+    def test_an_unrelated_sidebar_does_not_extend_play_on_a_frozen_board(self):
+        for sidebar in ("Previous game", "Other game", "Scoreboard", "wrong move"):
+            with self.subTest(sidebar=sidebar):
+                result, clicks, expected, early = self.rapid_board(sidebar)
+                self.assertEqual(early, [True])
+                self.assertEqual(clicks, expected[:len(clicks)])
+                self.assertLessEqual(result["calls"], horizon.PATIENCE)
+                self.assertNotEqual(result["status"], "done")
+
     def board(self, status, moves, previous=None, *, previous_x=950):
         def line(text, x, y):
             return dict(role="Text", label=text, at=(x, y, x + 140, y + 22))

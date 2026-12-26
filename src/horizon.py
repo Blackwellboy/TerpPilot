@@ -1306,6 +1306,67 @@ def table_ply(window, positions=()):
     return best
 
 
+SQUARE_BUTTON = re.compile(r"square ([a-h][1-8])", re.I)
+OTHER_BOARD = re.compile(r"(?:(?:other|spectator|another|archived|recent) (?:game|match)s?|analysis|replay|scoreboard)[:.]?", re.I)
+
+
+def square_button(row):
+    if row.get("role") == "Button" and not row.get("is_password"):
+        if square := SQUARE_BUTTON.fullmatch((row.get("label") or "").strip()):
+            return square[1].lower()
+    return ""
+
+
+def side_moves(window, positions):
+    """One split move list just beside a complete board. Never a result or a turn."""
+    if not positions or getattr(window, "partial", False):
+        return None
+    rows = getattr(window, "body", None) or ()
+    squares = [(square, r.get("at")) for r in rows if (square := square_button(r))]
+    if len(squares) != 64 or len(dict(squares)) != 64 or any(not at for _, at in squares):
+        return None
+    # A second set of square controls, or a list of suggestions, is not a grid.
+    xs = {at[0] for _, at in squares}
+    ys = {at[1] for _, at in squares}
+    if len(xs) != 8 or len(ys) != 8 or len({tuple(at[:2]) for _, at in squares}) != 64:
+        return None
+    left, top = min(xs), min(ys)
+    right, bottom = max(at[2] for _, at in squares), max(at[3] for _, at in squares)
+    gap = (right - left) / 4
+    if not all(pos[0] < right and pos[2] > left and top - gap <= pos[1] <= bottom + gap for pos in positions):
+        return None
+    if any(PREVIOUS_GAME.fullmatch(s) or OTHER_BOARD.fullmatch(s) or ply(s) for s in board_text(window)):
+        return None
+    # Require a single list from move one, with no omitted or unrelated rows.
+    values = [str(r.get("label") or r.get("value") or "").strip()
+              if r.get("role") in ("Text", "Button") and not r.get("is_password") else "" for r in rows]
+    numbers = [i for i, v in enumerate(values) if MOVE_INDEX.fullmatch(v) and i + 1 < len(rows) and MOVE_CELL.fullmatch(values[i + 1])]
+    if not numbers:
+        return ()
+    moves, start = [], numbers[0]
+    first = rows[start].get("at")
+    if not first or not (right <= first[0] <= right + gap or left - gap <= first[2] <= left) or not top - gap <= first[1] <= bottom:
+        return None
+    for i in numbers:
+        at = rows[i].get("at")
+        if not at or not same_column(first, at) or i != start + len(moves) // 2 * 3 or values[i] != f"{len(moves) // 2 + 1}.":
+            return None
+        for j in range(i + 1, min(i + 3, len(rows))):
+            if not MOVE_CELL.fullmatch(values[j]):
+                break
+            spot = rows[j].get("at")
+            if not spot or spot[0] < at[2] or spot[1] >= at[3] or spot[3] <= at[1]:
+                return None
+            moves.append(values[j].rstrip("+#?!"))
+    return tuple(moves) if table_ply(window) == len(moves) else None
+
+
+def confirms_press(move, source, destination):
+    if move in ("O-O", "O-O-O"):
+        return source in ("e1", "e8") and destination == ("g" if move == "O-O" else "c") + source[1]
+    return source != destination and move.split("=")[0].endswith(destination)
+
+
 NEW_GAME = re.compile(
     r"(?:(?:can|could|would) you )?(?:please )?play (?:a |one )?new (?:game(?: of chess)?|(?:chess|lichess) (?:game|match))"
     r"(?: for me)?(?: as (?:white|black))?"
@@ -1415,9 +1476,10 @@ class Match:
         self.positions = board_positions(window)
         self.history = set()
         self.live_pair = {}
-        self.unclear = False
+        self.unclear = self.side_bound = False
         lines, _, _ = self._panel(window)
         self.earlier = decisions(lines)
+        self.beside, self.taps = side_moves(window, self.positions), ()
         self.high, self.ply, self.ours, self.theirs, self.cues = self.status(lines)
         self.ply = max(self.ply, table_ply(window, self.positions))
         self.bound = bool(self.high or self.ply or self.ours or self.theirs or self.cues or any(map(current_turn, lines)))
@@ -1510,7 +1572,13 @@ class Match:
                      or self.tracking and any(PREVIOUS_GAME.fullmatch(s) for s in lines)
                      or bool(self.history and not outside and not moves and decisions(lines)
                              and not table_ply(window, self.positions)))
-        if self.unclear and not moves:
+        # Once an adjacent list has corroborated our own move, never
+        # keep clicking on a replacement position in the same tab.
+        if self.side_bound:
+            latest_side = side_moves(window, self.positions)
+            if latest_side or not decisions(lines):
+                displaced |= latest_side is None or latest_side[:len(self.beside)] != self.beside
+        elif self.unclear and not moves:
             # A blank animation between two layouts is not recovery.
             displaced = True
         self.unclear = displaced
@@ -1525,7 +1593,7 @@ class Match:
 
     @property
     def tracking(self):
-        return self.unclear or bool(self.live_pair or self.history)
+        return self.unclear or self.side_bound or bool(self.live_pair or self.history)
 
     def displaced(self, window):
         return self._panel(window)[2]
@@ -1602,6 +1670,31 @@ class Match:
                 return f"{(n + 1) // 2}{'.' if n % 2 else '...'}{move}", at
         return None
 
+    def square(self, square):
+        """Use only the controls actually pressed, never a planner's target text."""
+        self.taps = (*self.taps[-1:], square) if square else ()
+
+    def adjacent(self, window):
+        # An instant reply can leave “Your turn” unchanged. The first new
+        # move must match our own destination, with at most one reply.
+        before = self.beside
+        if before is None:
+            return 0
+        now = side_moves(window, self.positions)
+        if now is None or now[:len(before)] != before:
+            if not self.side_bound:
+                self.beside = None
+            self.taps = ()
+            return 0
+        if now == before:
+            return 0
+        taps, self.taps = self.taps, ()
+        self.beside = now
+        if len(taps) == 2 and len(now) <= len(before) + 2 and confirms_press(now[len(before)], *taps):
+            self.side_bound = True
+            return len(now)
+        return 0
+
     def advance(self, window, acted, changed):
         if self.launching:
             # Discard the launch as evidence of play. The new page must
@@ -1628,6 +1721,8 @@ class Match:
             return False
         number, count, ours, theirs, cues = self.status(lines)
         count = max(count, table_ply(window, self.positions))
+        if not (number or count or self.history) and self.beside is not None:
+            count = self.adjacent(window)
         handoff = self.ours and not self.theirs and theirs and not ours
         if number or self.high or count or self.ply:
             self.verified = number > self.high or count > self.ply

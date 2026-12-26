@@ -3389,6 +3389,7 @@ class TerpPilot:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
                         prior = progress.before(self.window, step, goal, mode) if progress and not game else None
+                        tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
@@ -3397,6 +3398,7 @@ class TerpPilot:
                             self.act(step, self.window, meant, **pin)
                         except Changed as e:
                             prior = None
+                            tapped = None
                             self.goes_on = None         # he has just answered about it
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
@@ -3408,6 +3410,8 @@ class TerpPilot:
                             continue
                         finally:
                             self.goes_on = None
+                        if game and len(self.steps) == recorded + 1:
+                            game.square(tapped)
                         self.form.after(step)
                         if prior and len(self.steps) == recorded + 1:
                             actions.append((self.steps[-1], prior))
