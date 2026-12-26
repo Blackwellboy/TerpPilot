@@ -28,18 +28,23 @@ import Testing
         let stream = ears.pretendAnalyzer(try heard(), session: 1)
         defer { withExtendedLifetime(stream) {} }
         ears.trackDictation { front.wrappedValue }
-        ears.sift(try sound(0.2), session: 1, route: 0)
+        let soft = try sound(0.006)
+        ears.sift(soft, session: 1, route: 0)
         let onset = await ears.lastObservation?.value
         #expect(onset == 17)
         var page = Dictation.Sheet(language: .zh)
         _ = try page.hear("请保留这句话。", before: "")
         ears.got("删除上一句", range(0, 64), false, session: 1)
         let partial = try #require(ears.latest)
+        // The next syllables are already with Apple, below the meter's
+        // threshold. Silence must not force the first 64 ms to be final.
+        ears.sift(soft, session: 1, route: 0)
+        #expect(ears.levels.quietFor > 1 && partial.place == range(0, 64).end)
         #expect(ears.consumeDictation(partial, tongue: .zh, unchanged: 1, previous: page) == nil)
         #expect(ears.latest === partial && ears.age == partial.age)
         front.wrappedValue = 29
         let prose = "删除上一句这个指令是什么意思？"
-        ears.got(prose, range(0, 64), true, session: 1)
+        ears.got(prose, range(0, 128), true, session: 1)
         let final = try #require(ears.latest)
         #expect(ears.consumeDictation(partial, tongue: .zh, unchanged: 11, previous: page) == nil)
         let phrase = try #require(ears.consumeDictation(final, tongue: .zh, unchanged: 1, previous: page))
@@ -48,6 +53,57 @@ import Testing
         let words = try #require(Tongue.zh.dictated(phrase.text))
         let change = try page.hear(words, before: "请保留这句话。")
         #expect(change.back.isEmpty && page.typed == "请保留这句话。" + prose)
+        await ears.stop()
+    }
+
+    @Test(arguments: ["apple", "apple hold", "server", "server hold"], [1, 2, 0])
+    func editsBelongToTheFieldAtSpeechOnset(_ mode: String, _ field: Int) async throws {
+        let rows = [Row(id: 1, kind: .field, label: "A"), Row(id: 2, kind: .field, label: "B")]
+        let screen = Fake(rows)
+        screen.at = 1
+        let original = try #require(Dictation.Target(screen))
+        screen.at = field == 0 ? nil : field
+        let onset = Dictation.Focus(screen)
+        #expect((onset == nil) == (field == 0))
+        let server = mode.hasPrefix("server"), held = mode.hasSuffix("hold")
+        let ears = Ears(recognize: { _, _, _ in "Scratch that." }, local: { _ in "Unexpected." })
+        ears.pretendCall()
+        if server {
+            ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+            try #require(ears.beginBatch())
+        }
+        let stream = server ? nil : ears.pretendAnalyzer(try heard(), session: 1)
+        defer { withExtendedLifetime(stream) {} }
+        let published = Locked<Ears.Observation?>(wrappedValue: nil)
+        ears.serverHeard = { phrase, _ in published.wrappedValue = phrase.onset }
+        ears.trackField { _ in (1, onset) }
+        if server {
+            ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        } else {
+            ears.sift(try sound(0.2), session: 1, route: 0)
+            _ = await ears.lastObservation?.value
+            ears.got("Scratch that", range(0, 64), false, session: 1)
+        }
+        // Back to A by the time the final arrives, in the same window.
+        screen.at = 1
+        if held { ears.finishCapture() }
+        if !server { ears.got("Scratch that.", range(0, 64), true, session: 1) }
+        if held || server {
+            let drained = await ears.flush(endStream: held)
+            try #require(drained)
+        }
+        let receipt = try #require(ears.latest)
+        let phrase = try #require(ears.consumeDictation(receipt, tongue: .en, unchanged: 1, finishing: held))
+        #expect(phrase.isFinal && Words.isScratch(phrase.text))
+        if server { #expect(published.wrappedValue == phrase.target) }
+        let observed = await phrase.target?.place.value
+        #expect(observed?.window == 1)
+        #expect(original.canRetract(from: observed?.field, in: screen) == (field == 1))
+        screen.at = 2
+        #expect(!original.canRetract(from: observed?.field, in: screen))
+        let replacement = Fake(rows)
+        replacement.at = 1
+        #expect(!original.canRetract(from: observed?.field, in: replacement))
         await ears.stop()
     }
 

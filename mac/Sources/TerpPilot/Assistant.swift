@@ -49,16 +49,17 @@ struct MCPSession {
     private(set) var quiet = false
     private(set) var dictating = false {
         didSet {
-            if dictating && !pen {
-                ears.trackDictation { [desktop] in
+            if dictating {
+                ears.trackField { [desktop] start in
                     guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid(),
-                          let number = desktop.frontNumber(pid), let s = desktop.current(), !s.isClosed,
-                          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                          let number = desktop.frontNumber(pid), let s = desktop.current(), !s.isClosed else { return nil }
+                    let field = Dictation.Focus(s, at: start)
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                           desktop.frontNumber(pid) == number else { return nil }
-                    return s.key
+                    return (s.key, field)
                 }
             }
-            else { ears.trackDictation(nil) }
+            else { ears.trackField(nil) }
         }
     }
     private(set) var failed = false
@@ -218,7 +219,7 @@ struct MCPSession {
     @ObservationIgnored private var endAfter = false
     @ObservationIgnored private var settling = false             // the key was let go just now, and the last word may still be on its way
     @ObservationIgnored private var endingDictation: Int?         // only the end-of-call drain may take this round's final words
-    @ObservationIgnored private var aiming: (window: Task<Int?, Never>, canEdit: Bool)?   // destination and finality of this phrase
+    @ObservationIgnored private var aiming: (onset: Ears.Observation, canEdit: Bool)?   // destination and finality of this phrase
     @ObservationIgnored private var round = 0                    // which opening of the microphone this is
     @ObservationIgnored private var trying = false               // a short command runs while the sentence may still go on
     @ObservationIgnored private var trial: (goal: String, place: CMTime, began: Date?, shown: Bool)?          // that command. Once it is known and takes longer, it is shown like any other job
@@ -653,7 +654,7 @@ struct MCPSession {
         guard open, !muted, let current = ears.latest, current.age == age, current.text == phrase.text else { return }
         if phrase.stops(tongue, dictating: dictating || pen) { stop(); return }
         if pen || phase == .holding { hear(current); return }
-        if dictating || phrase.window != nil {
+        if dictating || phrase.onset != nil {
             // Final utterances are separate dictation units. In particular,
             // “done” never becomes the last word of the preceding sentence.
             guard ears.accept(current) else { return }
@@ -664,7 +665,7 @@ struct MCPSession {
                 dictating = false
                 return tell(ui("Dictation is off"), aloud: false)
             }
-            guard let target = phrase.window else {
+            guard let target = phrase.onset else {
                 return tell("I couldn't check the dictation window. Please repeat that.", bad: true, aloud: false)
             }
             let words = Words.mend(phrase.latest)
@@ -941,15 +942,16 @@ struct MCPSession {
     }
 
     /// Held dictation has a book of its own and is bound to the original field.
-    private func write(_ t: String, heldIn: Dictation.Target? = nil) {
+    private func write(_ t: String, heldIn: Dictation.Target? = nil, release: Ears.Phrase? = nil) {
         let held = heldIn != nil, call = round, captured = voice.replyID
         let desktop = desktop, tongue = tongue, mine = sheet, book = held ? 0 : self.book
-        let aim = held ? nil : aiming
+        let onset = held ? release?.target : aiming?.onset
+        let canEdit = held ? release?.isFinal == true : aiming?.canEdit == true
         aiming = nil
         if job == nil { pilot.arm() }                       // from here on, "stop" is for this
         enqueueWrite { permit in
-            var target = heldIn?.window
-            if let aim { target = await aim.window.value }
+            let place = await onset?.place.value
+            let target = heldIn?.window ?? place?.window
             guard await MainActor.run(body: { self.sheet == mine && !self.locked && !self.spoiled.contains(book) }) else { return }
             guard let s = desktop.current(), target == s.key, heldIn?.matches(s) != false else {
                 return await MainActor.run {
@@ -975,13 +977,22 @@ struct MCPSession {
                 let change = try page.hear(said ?? "scratch that", before: s.before(80), many: many)
                 // Recheck the actual change after queued writes and a fresh
                 // field read. A provisional append must never erase text.
-                var destination = heldIn
-                if !held, !change.back.isEmpty {
-                    guard aim?.canEdit == true else { throw Trouble("I couldn't finish hearing that. Please try again") }
-                    guard same, let box, let field = Dictation.Target(s), field.allowsRewrite, s.focused()?.id == box.id else {
+                let destination: Dictation.Target?
+                if !change.back.isEmpty {
+                    guard canEdit else { throw Trouble("I couldn't finish hearing that. Please try again") }
+                    guard same, place?.window == s.key, let original = old?.target,
+                          original.canRetract(from: place?.field, in: s),
+                          heldIn?.canRetract(from: place?.field, in: s) != false else {
                         throw Trouble("I can only take back what I wrote last, where I wrote it")
                     }
-                    destination = field
+                    destination = original
+                } else if let heldIn {
+                    destination = heldIn
+                } else {
+                    // Pin the original write too. A window-only append is
+                    // still allowed but cannot grant a future retraction.
+                    let field = Dictation.Target(s)
+                    destination = field?.allowsRewrite == true && field?.focus != nil ? field : nil
                 }
                 try destination?.validateInsertion(change.put)
                 guard await MainActor.run(body: {
@@ -1000,7 +1011,7 @@ struct MCPSession {
                 let done = page
                 await MainActor.run {
                     guard self.sheet == mine, !self.locked else { return }
-                    self.written[book] = (s.key, box?.id, done, many, Date())
+                    self.written[book] = (s.key, box?.id, destination, done, many, Date())
                     if held, self.round == call { self.put("Written") }
                 }
             } catch is Halt {} catch {
@@ -1020,7 +1031,7 @@ struct MCPSession {
         dictating = false; return true
     }
     @ObservationIgnored private var spoiled: Set<Int> = []
-    @ObservationIgnored private var written: [Int: (key: Int, box: Int?, sheet: Dictation.Sheet, many: Bool, at: Date)] = [:]          // by dictation. 0 is the one with the key
+    @ObservationIgnored private var written: [Int: (key: Int, box: Int?, target: Dictation.Target?, sheet: Dictation.Sheet, many: Bool, at: Date)] = [:]          // by dictation. 0 is the one with the key
 
     // MARK: the key for dictation. Hold it, speak, let go. No call, and no brain, unless something is selected and the words say how to change it.
 
@@ -1132,7 +1143,8 @@ struct MCPSession {
             guard page == self.sheet, !self.muted else { return self.finishPen(opened: opened) }
             // The reader may have finished before MainActor ran the last
             // callback. Only this press owns the stopped capture's receipt.
-            let t = Words.mend(self.ears.latest.flatMap { self.ears.finish($0) } ?? "")
+            let release = self.ears.latest.flatMap { self.ears.consumeDictation($0, tongue: self.tongue, unchanged: 0, finishing: true) }
+            let t = Words.mend(release?.text ?? "")
             if self.tongue.isStop(t) { return self.stop() }
             let again = self.canUndo
             self.finishPen(opened: opened)
@@ -1146,7 +1158,7 @@ struct MCPSession {
                 if Rewrite.isAway(t) { return self.put("Press Delete for that. It is still selected") }
                 return self.begin(t, quick: false, marked: text, markedTarget: source.target, accepted: accepted)
             }
-            self.rewrote = .distantPast; self.write(t, heldIn: source.target)
+            self.rewrote = .distantPast; self.write(t, heldIn: source.target, release: release)
         }
     }
     /// A text was changed with the key not long ago, and nothing was done since.
