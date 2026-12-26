@@ -759,7 +759,7 @@ def paused_type(prefix: str, rest: str, screen) -> Step | None:
     write = verb == "write" and not exact and not (_FIRM.match(said) or _keys(said))
     note = write and modifier is not None and _statement(clauses[0], note=True)
     # “My friend said please ...” is reported speech even with a topic opener.
-    reported = verb == "type" and bool(_REPORTED.match(clauses[0]))
+    reported = verb in ("type", "type in") and bool(_REPORTED.match(clauses[0]))
     step = _type_words(what, screen, lambda: screen.rows, write, note or reported or prefix.rstrip().endswith(":"))
     return Step(step) if step and step["do"] == "type" else None
 
