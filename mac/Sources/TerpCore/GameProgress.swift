@@ -784,6 +784,23 @@ enum ChessMatch {
             for entry in table { history.append((entry.slot, pair.all(entry.text))) }
         }
 
+        // When AX omits every frame, the boundary is useful only within
+        // that same AX list. A complete run of move buttons can precede
+        // a separate replay made up of printed rows. Never use this to
+        // dismiss a heading over a located score, a result or a second run.
+        private func leadingMoves(_ rows: [Row], _ groups: [ClosedRange<Int>]) -> Int? {
+            guard turns.count == 1, numbers.isEmpty, scores.isEmpty, results.isEmpty,
+                  otherHeadings.isEmpty, groups.count == records.count, groups.count == history.count,
+                  groups.first?.lowerBound == 0, let last = groups.last?.upperBound,
+                  last + 2 < rows.count, rows.allSatisfy({ $0.frame.isEmpty && $0.value.isEmpty }),
+                  rows[last + 1].kind == .button, Self.otherPanel.full(rows[last + 1].name.flat) != nil,
+                  rows.dropFirst(last + 2).allSatisfy({ $0.kind == .text && pair.full($0.label.flat) != nil }),
+                  groups.allSatisfy({ group in
+                      rows[group.lowerBound].kind == .text && group.dropFirst().allSatisfy { rows[$0].kind == .button }
+                  }) else { return nil }
+            return last + 1
+        }
+
         // AX order alone cannot associate a sidebar with this board. Require
         // all 64 named buttons in a single, visible grid, in either orientation.
         private static let square = Rule(#"(?:square )?([a-h][1-8])"#, .caseInsensitive)
@@ -853,7 +870,8 @@ enum ChessMatch {
             for line in sight.lines {
                 read(line.text, at: Slot(line.at, sight))
             }
-            for row in rows {
+            let end = prior?.historyColumn == nil && prior?.adjacent == nil ? leadingMoves(rows, groups) : nil
+            for row in rows.prefix(end ?? rows.count) {
                 if row.kind == .text {
                     let slot = Slot(row.frame, sight, row.id)
                     read(row.label, at: slot); read(row.value, at: slot)
