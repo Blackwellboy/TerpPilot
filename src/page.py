@@ -1642,7 +1642,7 @@ class Page(Window):
         if any(r.get("win") for r in self.body):
             body.append("The last lines are a question of the browser itself.")
         no = (overlay.notice(self.body, self.url) or {}).get("no") if self.url.startswith("http") else None
-        if no:
+        if no and safe_dismissal(self.body, no):
             body.append(f"There is a cookie notice. [{no['id']}] turns it down; accept only if he says so.")
         if handover.wall(self):
             body.append("Passwords, codes and proof that he is human are his to give. If the goal needs one, do what comes before it, then end with fail and \"Your turn: \" and what he has to do. You go on after that.")
@@ -1959,7 +1959,8 @@ class Page(Window):
             return self.reach(r, False)         # a bar at the edge
         words = self.lying(over)
         no = (overlay.notice(self.body, self.url) or {}).get("no")
-        out = [f"[{o['id']}] {o['label']}" for o in ([no] if no else []) + overlay.closer(self.body, over, self.url)][:3]
+        out = [f"[{o['id']}] {o['label']}" for o in ([no] if no else []) + overlay.closer(self.body, over, self.url)
+               if safe_dismissal(self.body, o)][:3]
         raise Stop(f"something lies over {r['label'][:60]!r}" + (f": {words!r}" if words else "") + (f"; close it first, with {' or '.join(out)}" if out else ""))
 
     def lying(self, over):
@@ -4255,6 +4256,30 @@ def letter_refusal(rows, i, over):
     return False
 
 
+def consent_warning(text):
+    """Warnings can be outside the panel whose dismissal they describe."""
+    return overlay.BY_CLOSING.search(text) or (
+        re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", text)
+        and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", text))
+
+
+def safe_dismissal(rows, row):
+    """Check every generic fallback, even when the notice reader found no cookie buttons."""
+    label = row["label"]
+    if row["role"] not in overlay.PRESS:
+        return True
+    if overlay.kind(label) in ("no", "more", "save") and not overlay.SOFT.fullmatch(overlay.plain(label)):
+        return True  # e.g. Reject all is an explicit choice, not a dismissal
+    at = next((i for i, r in enumerate(rows) if r is row or row.get("id") is not None and r.get("id") == row["id"]), None)
+    if at is None:
+        return False
+    near = rows[max(0, at - 14):at + 15]
+    # Adjacent text runs can make up one sentence. Do not join button
+    # captions: "Accept all" and "Close" are often simply two choices.
+    words = "".join(overlay.plain(r["label"]) for r in near if r["role"] in ("Text", "Image", "StatusBar"))
+    return not consent_warning(words) and not any(consent_warning(overlay.plain(r["label"])) for r in near if r["role"] in overlay.PRESS)
+
+
 def notice_panel(a, doc, r, *, allow_page=False):
     """One top-level panel. A verified path outside any panel differs from a broken path."""
     el, found = r.get("el"), None
@@ -4271,7 +4296,7 @@ def notice_panel(a, doc, r, *, allow_page=False):
                 return None
             return found or (doc if allow_page else None)
         if (el.CurrentAriaRole or "").casefold() in ("dialog", "alertdialog", "banner"):
-            if found is not None:
+            if found is not None or consent_warning(overlay.plain(el.CurrentName or "")):
                 return None
             found = el
     return None
@@ -4279,15 +4304,14 @@ def notice_panel(a, doc, r, *, allow_page=False):
 
 def cookie_refusal(page, no, yes):
     """A nearby signup can share the consent form or merely follow it in the reading."""
-    def mixed(label):
-        text = overlay.plain(label)
-        return re.search(r"\b(?:newsletter|subscribe|sign (?:me )?up)\b", text) or overlay.BY_CLOSING.search(text)
+    def signup(label):
+        return re.search(r"\b(?:newsletter|subscribe|sign (?:me )?up)\b", overlay.plain(label or ""))
 
     at = next((i for i, r in enumerate(page.body) if r is no), None)
     if at is None:
         return False
     near = page.body[max(0, at - 14):at + 15]
-    competing = [r for r in near if (r["role"] in overlay.PRESS or r["role"] == "Text") and mixed(r["label"])]
+    competing = [r for r in near if (r["role"] in overlay.PRESS or r["role"] == "Text") and signup(r["label"])]
     if not competing:
         return True
     doc = getattr(page, "doc", None)
@@ -4296,7 +4320,7 @@ def cookie_refusal(page, no, yes):
     try:
         a = client()
         bar = notice_panel(a, doc, no)
-        if not bar or mixed(bar.CurrentName):
+        if not bar or signup(bar.CurrentName):
             return False
         def belongs(r):
             panel = notice_panel(a, doc, r)
@@ -4316,8 +4340,8 @@ def separate_letter(doc, offer, notice):
         letter = notice_panel(a, doc, offer[-1])
         if not letter or (letter.CurrentAriaRole or "").casefold() != "dialog":
             return False
-        name = overlay.plain(letter.CurrentName)
-        if overlay.COOKIE.search(name) or overlay.told(name) or overlay.BY_CLOSING.search(name):
+        name = overlay.plain(letter.CurrentName or "")
+        if overlay.COOKIE.search(name) or overlay.told(name):
             return False
         return (all((other := notice_panel(a, doc, r)) and not a.CompareElements(letter, other) for r in notice)
                 and all((same := notice_panel(a, doc, r)) and a.CompareElements(letter, same) for r in offer[:-1]))
@@ -4327,6 +4351,8 @@ def separate_letter(doc, offer, notice):
 
 def notice_spot(page, row, x, y):
     """A button covering the old button can have exactly the same rectangle."""
+    if not safe_dismissal(page.body, row):
+        return False
     el = row.get("el")
     box = box_of(el) if el is not None else row["at"]
     if not holds_spot(box, x, y) or page.lands(box, x, y) is not True or not page.hits or not page.owns(row, box):

@@ -120,7 +120,7 @@ got = pressed("We use cookies to improve your visit.", "[Accept all]", "[Close]"
 check("an ordinary cookie notice can still be closed", got == "Close", got)
 
 
-def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 800, 600), cookie=False):
+def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 800, 600), cookie=False, warning=""):
     """The two panels are adjacent in the reading. Only one has a refusal button."""
     from unittest.mock import patch
     Fake = types.SimpleNamespace
@@ -165,6 +165,10 @@ def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 8
         bar.up = Fake(CurrentControlType=50030)
     if change == "consent":
         dialog.CurrentName = "Cookie choices and newsletter"
+    if change == "unnamed":
+        dialog.CurrentName = bar.CurrentName = None
+    if warning:
+        letter.insert(0, dict(rows(warning)[0], at=(240, 260, 560, 290)))
     for panel, group in ((bar, banner), (dialog, letter)):
         for r in group:
             l, t, right, bottom = r["at"]
@@ -174,6 +178,8 @@ def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 8
                            CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=panel)
     if change == "missing":
         letter[-1].pop("el")
+    if change == "lost name":
+        refusal["el"].CurrentName = None
     if change == "split":
         letter[-1 if cookie else -2]["el"].up = bar
     if change == "split banner":
@@ -206,12 +212,12 @@ for first in (True, False):
     check(f"only the letter is dismissed over an accept-only notice (letter first: {first})", got == ("No thanks", ["No thanks"]), got)
 for change in ("covered", "unknown", "replaced", "renamed", "typed", "password", "other question", "same notice", "covered notice", "close",
                "same panel", "nested", "generic", "unknown notice", "other document", "consent", "missing", "split", "reparented", "late input"):
-    got = layered(change, closing=True)
+    got = layered(change, closing=change == "close")
     check(f"overlapping notice, left alone: {change}", got == (None, []), got)
 got = layered(popups=False)
 check("no popup shortcut on the way to a sensitive control", got == (None, []), got)
 got = layered(closing=True)
-check("the letter can be refused without closing the consent banner", got == ("No thanks", ["No thanks"]), got)
+check("an adjacent consent warning blocks dismissal even with a separate letter", got == (None, []), got)
 got = layered("no email")
 check("a distinct newsletter offer can be refused before it asks for email", got == ("No thanks", ["No thanks"]), got)
 got = layered("same panel", over=(220, 290, 580, 500))
@@ -233,6 +239,36 @@ for change in ("same panel", "nested", "unknown notice", "other document", "miss
     check(f"no cookie shortcut across an uncertain boundary: {change}", got == (None, []), got)
 got = layered(cookie=True, closing=True)
 check("the cookie banner's own consent warning still counts", got == (None, []), got)
+for cookie in (True, False):
+    got = layered("unnamed", cookie=cookie)
+    check(f"unnamed panels retain verified boundaries (cookie: {cookie})", got == ("No thanks", ["No thanks"]), got)
+    got = layered("lost name", cookie=cookie)
+    check(f"a refusal which lost its name is left alone (cookie: {cookie})", got == (None, []), got)
+for warning in ("By closing, you agree to third-party cookies.", "Dismissal implies consent.",
+                "If left unchanged, these preferences are accepted.", "Dismissing means you allow tracking."):
+    got = layered(cookie=True, warning=warning)
+    check(f"signup outside the banner cannot cancel a warning: {warning}", got == (None, []), got)
+for fallback in ("Close", "×", "Dismiss", "Not now"):
+    got = pressed(ask, "[Accept all]", "[No thanks]", f"[{fallback}]", "Dismissal implies consent.")
+    check(f"a vetoed refusal does not fall back to {fallback}", got is None, got)
+    got = pressed(ask, f"[{fallback}]", "Dismissal implies consent.")
+    check(f"without a recognized refusal the warning still blocks {fallback}", got is None, got)
+got = pressed("By closing, you agree to third-party cookies.", "[No thanks]", "[Close]")
+check("a consent warning with no identified notice also blocks generic closers", got is None, got)
+got = pressed(ask, "[Accept all]", "[No thanks]", "By", "closing you agree to tracking.")
+check("one consent warning can span several text controls", got is None, got)
+for label in ("No thanks", "Close", "Reject all"):
+    body, taps = rows(ask, "[Accept all]", f"[{label}]"), []
+    def reach(r, clear):
+        body[0]["label"] = "By closing you consent to cookies."
+        return r["at"][:2]
+    p = types.SimpleNamespace(body=body, reach=reach, named=lambda r: r["label"], lands=lambda *a: True,
+                              hits=[True], owns=lambda *a: True, tap=lambda *a: taps.append(label))
+    try:
+        page.Page.click(p, body[-1], notice=True)
+    except page.Stop:
+        pass
+    check(f"direct notice press rechecks a new warning: {label}", taps == (["Reject all"] if label == "Reject all" else []), taps)
 got = pressed(ask, "[Accept all]", "[No thanks]", "Newsletter", "[Subscribe]")
 check("without panel evidence the nearby signup stays ambiguous", got is None, got)
 got = pressed(ask, "[Accept all]", "[Cookie settings]", "[Reject all]", "Sam invites you to lunch", "[Accept]", "[Decline]"); check("nor one below it", got == "Reject all", got)
