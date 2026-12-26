@@ -535,10 +535,18 @@ public final class Pilot: @unchecked Sendable {
             }
             if i < parts.count - 1, Reflexes.rolls(Reflexes.plain(part)) { break }
             if !guest, i > 0, i == parts.count - 1, let r = Reflexes.react(part) { return await react(r, talk) }          // "open the shop and press Claim the moment it appears"
+            let count = ran.count
             var tried = await reflex(part, quick: quick, continuing: i + 1 < parts.count)
             if tried == nil, parts.count == 1, part != goal, !halted { tried = await reflex(goal, quick: quick) }          // "Fertig" may also be what the button says
             guard let done = tried else { break }
             if done.status != .done { return done }
+            // A successful Close can legitimately leave some unrelated window in front.
+            // Only one final, independent Open can proceed without the watched window.
+            if Self.followTarget != nil, i + 1 < parts.count, ran.count == count + 1,
+               ran.last?.act == "pc", ran.last?.string("act") == "close" {
+                guard i + 2 == parts.count else { return finish(.fail, "I stopped after the close request.") }
+                return await openAfterClose(parts[i + 1])
+            }
             already.append(part)
             if already.count == parts.count { return done }
         }
@@ -677,6 +685,35 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: reflexes
 
+    private func openAfterClose(_ part: String) async -> Outcome {
+        do {
+            try check()
+            guard let source = screen, let desk = desktop as? WatchDesktop, !part.contains("/"), !part.contains(":"),
+                  case .app(let name)? = Reflexes.find(part, screen: nil, desktop: desk, rows: { [] }),
+                  Words.joined(part) == "open " + name else { return finish(.fail, "I stopped after the close request.") }
+            // macOS may accept Close before displaying a Save sheet. Never inspect the new foreground.
+            let end = Date().addingTimeInterval(0.6)
+            while !desk.confirmedClosed(source) {
+                try check()
+                guard Date() < end else { throw Trouble("I couldn't confirm that the window closed") }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            try check()
+            let target = try desk.openExact(name)
+            try check()
+            guard !target.bundle.isEmpty, !target.isClosed, target.key > 0, Words.joined(target.app) == name,
+                  let front = desk.current(), front.key == target.key, front.bundle == target.bundle,
+                  front.app == target.app, !front.isClosed else { throw Trouble("I couldn't verify the window I opened") }
+            try check()
+            screen = target
+            openedHere = nil
+            let line = "Opened \(target.app)"
+            steps.append(line); emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(started))))
+            return finish(.done, "", aloud: false)
+        } catch is Halt { return finish(.stopped, "", aloud: false) }
+        catch { return finish(.fail, plainly(error)) }
+    }
+
     private func reflex(_ text: String, quick: Bool, continuing: Bool = false) async -> Outcome? {
         var read = false
         let look: () -> [Row] = { [self] in
@@ -729,6 +766,8 @@ public final class Pilot: @unchecked Sendable {
                 try await serve(Step(["do": "pc", "act": what]))
             case .scroll(let to):
                 stopRolling()
+                try checkFollowTarget()
+                try check()
                 try screen?.scroll(to); note("Scrolled \(to)")
             case .chromeTab:
                 try await newChromeTab()
@@ -739,7 +778,12 @@ public final class Pilot: @unchecked Sendable {
                 try check()
                 screen = s
                 var destination: OpenedApp?
-                if !s.bundle.isEmpty, s.bundle != "com.apple.finder",
+                if s.bundle == "com.apple.finder" || name == "finder" {
+                    openedHere = nil       // Finder can take a scroll, never "quit it".
+                    if name == "finder", s.bundle == "com.apple.finder", s.key > 0 {
+                        destination = OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
+                    }
+                } else if !s.bundle.isEmpty,
                    Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") {
                     destination = OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
                     openedHere = destination

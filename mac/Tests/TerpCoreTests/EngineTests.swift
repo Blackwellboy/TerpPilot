@@ -54,7 +54,7 @@ final class Fake: Screen {
     func focused() -> Row? { row(at) }
     func window(_ a: String) throws { did.append("window \(a)"); if stuck { throw Trouble("this window stays where it is") }; place = CGRect(x: a.hasPrefix("left") ? 0 : 500, y: 0, width: 500, height: 600) }
 }
-final class Desk: Desktop {
+final class Desk: WatchDesktop {
     let s: Fake?; var apps: Set<String> = ["calculator", "music"], did: [String] = []
     var others: [String: Fake] = [:], front: Fake?
     init(_ s: Fake?) { self.s = s }
@@ -65,6 +65,12 @@ final class Desk: Desktop {
     func windows() -> [WindowInfo] { [] }
     func view(_ n: Int) throws -> Screen { s! }
     var onOpen: ((String) throws -> Screen)?
+    var invalidWindows = Set<Int>(), exactApps = Set<String>()
+    func confirmedClosed(_ screen: Screen) -> Bool { invalidWindows.contains(screen.key) }
+    func openExact(_ name: String) throws -> Screen {
+        guard exactApps.contains(name) else { throw Trouble("no unique match") }
+        return try open(name)
+    }
     func open(_ a: String) throws -> Screen { did.append("open \(a)"); return try onOpen?(a) ?? s! }
     func openChrome() throws -> Screen {
         did.append("open Chrome")

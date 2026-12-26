@@ -1,12 +1,19 @@
 import AppKit
 import ApplicationServices
 
+/// After a watched Close, neither the foreground nor a fuzzy app match is a destination.
+protocol WatchDesktop: Desktop {
+    func confirmedClosed(_ screen: Screen) -> Bool
+    func openExact(_ name: String) throws -> Screen
+}
+
 /// The apps and windows of this Mac.
 public final class MacDesktop: Desktop, @unchecked Sendable {
     private let lock = NSRecursiveLock(), brief = NSLock()         // `brief` is never held while another app is asked something: the main thread needs it, too
     private var numbers: [AXUIElement: Int] = [:], made: [Int: AXScreen] = [:], next = 1
     private var front: pid_t?, watch: NSObjectProtocol?
     private var apps: [String: URL]?, scanned = Date.distantPast
+    private var ambiguous = Set<String>()
     private var stopped: () -> Bool = { false }
     private let closed: Closed
     private let only: pid_t?            // for the practice window: nothing but that app is ever looked at
@@ -199,15 +206,21 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
                                                       "powerpoint": "microsoft powerpoint", "outlook": "microsoft outlook", "teams": "microsoft teams", "zoom": "zoom us", "brave": "brave browser", "edge": "microsoft edge", "browser": "", "my browser": ""]
 
     /// Installed apps by the name people say.
-    private func installed() -> [String: URL] {
+    private func installed(refresh: Bool = false) -> [String: URL] {
         lock.lock(); defer { lock.unlock() }
-        if let apps, Date().timeIntervalSince(scanned) < 300 { return apps }
+        if !refresh, let apps, Date().timeIntervalSince(scanned) < 300 { return apps }
         var found: [String: URL] = [:]
+        ambiguous.removeAll()
         let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser.path
         func scan(_ dir: String, _ depth: Int) {
             for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !name.hasPrefix(".") {
                 let path = dir + "/" + name
-                if name.hasSuffix(".app") { let k = Words.joined(String(name.dropLast(4))); if !k.isEmpty && found[k] == nil { found[k] = URL(fileURLWithPath: path) } }
+                if name.hasSuffix(".app") {
+                    let k = Words.joined(String(name.dropLast(4)))
+                    if k.isEmpty { continue }
+                    if found[k] != nil { ambiguous.insert(k) }
+                    else { found[k] = URL(fileURLWithPath: path) }
+                }
                 else if depth > 0 { var d: ObjCBool = false; if fm.fileExists(atPath: path, isDirectory: &d), d.boolValue { scan(path, depth - 1) } }
             }
         }
@@ -275,6 +288,25 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         while !a.isTerminated && Date() < end {
             try check(); Thread.sleep(forTimeInterval: 0.05) }
         if !a.isTerminated { throw Trouble("\(a.localizedName ?? "The app") is still open. It may be asking about unsaved work") }
+    }
+
+    func confirmedClosed(_ screen: Screen) -> Bool {
+        guard let source = screen as? AXScreen else { return false }
+        // A Save sheet, focus change or timeout does not invalidate the original window.
+        var role: CFTypeRef?
+        return AXUIElementCopyAttributeValue(source.window, kAXRoleAttribute as CFString, &role) == .invalidUIElement
+    }
+
+    func openExact(_ name: String) throws -> Screen {
+        let url = lock.withLock { () -> URL? in
+            guard only == nil, let url = installed(refresh: true)[name], !ambiguous.contains(name) else { return nil }
+            return url
+        }
+        guard let url, let bundle = Bundle(url: url)?.bundleIdentifier, !bundle.isEmpty,
+              !Self.offLimits(bundle) else { throw Trouble("I couldn't identify one app called \(name.json)") }
+        let target = try launch(url, name)
+        guard target is AXScreen, target.bundle == bundle else { throw Trouble("I couldn't verify the window I opened") }
+        return target
     }
 
     public func open(_ name: String) throws -> Screen {
@@ -366,3 +398,5 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     private static func site(_ h: String?) -> String { let a = (h ?? "").lowercased().replacingOccurrences(of: "twitter.com", with: "x.com"); return a.hasPrefix("www.") ? String(a.dropFirst(4)) : a }
     private static func same(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a)) }
 }
+
+extension MacDesktop: WatchDesktop {}

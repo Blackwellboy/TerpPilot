@@ -131,7 +131,73 @@ private final class Awaited: @unchecked Sendable {
     @Test func thereAlready() { #expect(throws: (any Error).self) { try Watch(Fake([key(4, "Claim")]), .there("Claim")) } }
 }
 
+private final class CloseWindow: Services {
+    var pressed: () -> Void = {}
+    func facts() -> String { "" }
+    func serve(_ step: Step, _ screen: Screen?) throws -> String {
+        guard step.act == "pc", step.string("act") == "close", let screen else { throw Trouble("unexpected step") }
+        try screen.window("close")
+        pressed()
+        return ""
+    }
+}
+
 @Suite struct ReactJobs {
+    @Test(arguments: ["closed", "save sheet", "focus only", "failed", "stop", "partial", "ambiguous", "sibling", "scroll", "extra"])
+    func onlyConfirmedCloseCanLeadToAnIndependentOpen(_ change: String) async throws {
+        let s = Fake([]), d = Desk(s), close = CloseWindow(), (p, brain) = pilot(d, [], close), log = Awaited(p)
+        s.app = "Uploader"; s.bundle = "test.uploader"; s.stuck = change == "failed"
+        let other = Fake([]), notes = Fake([])
+        other.key = 2; notes.key = 3
+        d.apps.formUnion(["notes", "note"])     // ordinary opening accepts a partial match
+        if change != "ambiguous" { d.exactApps.insert("notes") }
+        close.pressed = { [weak p] in
+            if change == "save sheet" { s.dialog = ["Save changes?", "Save", "Cancel"]; return }
+            d.front = other
+            if change != "focus only" { d.invalidWindows.insert(s.key) }
+            if change == "stop" { p?.halt() }
+        }
+        d.onOpen = { [weak d] _ in d?.front = change == "sibling" ? other : notes; return notes }
+        let next = switch change {
+        case "scroll": "scroll down"
+        case "partial": "open Note"
+        case "extra": "open Notes and scroll down"
+        default: "open Notes"
+        }
+        p.approve = { _ in true }
+        let result = await p.run("When it says Uploaded, close this window and " + next)
+        #expect(result?.status == .done && s.did.isEmpty && d.did.isEmpty)
+        let w = try #require(log.watches.first)
+        s.rows.append(text(3, "Uploaded"))
+        #expect(w.look() == .nothing && came(w.look()) != nil)
+        let out = await p.follow(w)
+        #expect(s.did == ["window close"] && brain.asked.isEmpty)
+        #expect(other.did.isEmpty && notes.did.isEmpty)
+        #expect(d.did == (["closed", "sibling"].contains(change) ? ["open notes"] : []))
+        #expect(out?.status == (change == "closed" ? .done : change == "stop" ? .stopped : .fail))
+    }
+
+    @Test(arguments: ["finder", "sibling", "wrong bundle", "folder", "no window"])
+    func finderCanTakeTheScrollButNeverQuitIt(_ change: String) async throws {
+        let s = Fake([key(1, "Done")]), d = Desk(s), (p, brain) = pilot(d, [])
+        let finder = Fake([]), sibling = Fake([])
+        finder.key = change == "no window" ? 0 : 2; sibling.key = 3
+        finder.app = "Finder"; finder.bundle = change == "wrong bundle" ? "test.lookalike" : "com.apple.finder"
+        sibling.app = "Finder"; sibling.bundle = "com.apple.finder"
+        s.onPress = { view, _ in view.rows = [] }
+        let name = change == "folder" ? "downloads" : "finder"
+        d.apps.insert(name)
+        d.onOpen = { [weak d] _ in d?.front = change == "sibling" ? sibling : finder; return finder }
+        let w = try Watch(s, .shows("Uploaded"), goal: "click Done and open \(name) and scroll down")
+        p.approve = { _ in true }
+        let out = await p.follow(w)
+        #expect(s.pressed == [1] && sibling.did.isEmpty && brain.asked.isEmpty)
+        #expect(finder.did == (change == "finder" ? ["scroll down"] : []))
+        #expect(out?.status == (change == "finder" ? .done : .fail))
+        let quit = await p.run("quit it")
+        #expect(quit?.status == .ask && d.did == ["open \(name)"])
+    }
+
     @Test(arguments: ["requested", "sibling", "wrong app", "original", "browser", "stop"])
     func aNamedAppTakesOnlyItsOwnRemainingClauses(_ change: String) async throws {
         let s = Fake([key(1, "Done")]), d = Desk(s), (p, brain) = pilot(d, []), log = Awaited(p)
