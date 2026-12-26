@@ -225,12 +225,15 @@ private final class SkillMCPProbe: MCPHost, Sendable {
     }
 
     @Test func quotedGuideNamesStayBoundToTheDirectRead() async throws {
-        let dir = try makeSkillDir(["calendar": "PRIVATE_CALENDAR_BODY", "Calendar Skill": "PRIVATE_LOCAL_BODY"])
+        let dir = try makeSkillDir(["calendar": "PRIVATE_CALENDAR_BODY", "Calendar Skill": "PRIVATE_LOCAL_BODY",
+                                    "Travel and Read More": "PRIVATE_TRAVEL_BODY"])
         defer { try? FileManager.default.removeItem(at: dir) }
         for (goal, name, content) in [
             ("Read my local guide ‘Calendar Skill’.", "Calendar Skill", "PRIVATE_LOCAL_BODY"),
             (#"Read the "calendar" skill"#, "calendar", "PRIVATE_CALENDAR_BODY"),
-            ("Search YouTube for skills and read the ‘calendar’ skill", "calendar", "PRIVATE_CALENDAR_BODY")
+            ("Search YouTube for skills and read the ‘calendar’ skill", "calendar", "PRIVATE_CALENDAR_BODY"),
+            ("Search YouTube for travel and read the ‘Travel and Read More’ skill.", "Travel and Read More", "PRIVATE_TRAVEL_BODY"),
+            ("Search YouTube for travel and read the 'Travel and Read More' skill.", "Travel and Read More", "PRIVATE_TRAVEL_BODY")
         ] {
             let approvals = SkillApprovals()
             let desk = Desk(Fake(form))
@@ -244,7 +247,28 @@ private final class SkillMCPProbe: MCPHost, Sendable {
             #expect(approvals.all == [question])
             #expect(b.asked.map { $0.contains(content) } == [false, true])
             #expect(desk.did.count == (goal.hasPrefix("Search") ? 1 : 0))
+            if name == "Travel and Read More" {
+                #expect(desk.did == ["go https://www.youtube.com/results?search_query=travel"])
+            }
         }
+    }
+
+    @Test func quotedNamesKeepInternalVerbsAndLeaveFollowingCommandsAlone() {
+        for (left, right) in [("'", "'"), ("‘", "’"), ("\"", "\""), ("“", "”"), ("„", "“"), ("«", "»")] {
+            let read = "read the \(left)Travel and Read More\(right) skill"
+            let first = "Search YouTube for travel"
+            #expect(Reflexes.parts("\(first) and \(read) then open Mail") == [first, read, "open Mail"])
+        }
+        for query in ["O'Neil's books", "O’Neil’s books", "writers' stories", "don't stop",
+                      "'O'Neil's Travel and Read More'", "‘Don’t Stop and Read More’",
+                      "'James' travels and read the calendar skill and tell me more'",
+                      "‘James’ travels and read the calendar skill and tell me more’"] {
+            let first = "Search YouTube for \(query)"
+            let read = "read the 'Travel and Read More' skill"
+            #expect(Reflexes.parts("\(first) and \(read)") == [first, read])
+        }
+        #expect(Reflexes.parts("Search for 'Books' and read authors' stories") == ["Search for 'Books'", "read authors' stories"])
+        #expect(Reflexes.parts("Read the ‘Books’ skill then open James’ notes") == ["Read the ‘Books’ skill", "open James’ notes"])
     }
 
     @Test func queriesTitlesAndOtherGuidesCannotAuthorizeASkillStep() async throws {
@@ -255,6 +279,10 @@ private final class SkillMCPProbe: MCPHost, Sendable {
         for (goal, step) in [
             ("Search YouTube for how to read the calendar skill", read),
             ("Search YouTube for “skills and read the calendar skill” and summarize it", read),
+            ("Search YouTube for ‘travel and read the calendar skill and tell me more’ and summarize it", read),
+            ("Search YouTube for 'travel and read the calendar skill and tell me more' and summarize it", read),
+            ("Search YouTube for ‘James’ travels and read the calendar skill and tell me more’ and summarize it", read),
+            ("Search YouTube for travel and read the ‘Travel and Read More’ skill.", read),
             ("Search skills on YouTube and read the article “The calendar skill”", read),
             ("Read the article “How to use the calendar skill”", read),
             ("Read my local guide ‘SkyLens’.", read),

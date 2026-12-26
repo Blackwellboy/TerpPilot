@@ -285,6 +285,11 @@ public enum Reflexes {
         return more.find(t).map { Words.clean(String(t[..<$0.range.lowerBound])).count > 1 } ?? false          // "No, just open the folder" is one thing
     }
     private static let afterSearch: Set<String> = ["tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"]
+    // Only protect command boundaries here. Don't end a title at an apostrophe
+    // in O'Neil's or James' travels. In 'Books' and 'Books' skill it closes.
+    private static let quotedParts = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#
+        + #"|(?<!\w)'(?:[^']|(?<=\w)'(?=\w)|(?<=s)'(?=\s+(?!(?:and|then|skills?)\b)\w))+'(?!\w)"#
+        + #"|‘(?:[^‘’]|(?<=\w)’(?=\w)|(?<=s)’(?=\s+(?!(?:and|then|skills?)\b)\w))+’(?!\w)"#, .caseInsensitive)
 
     /// "Open Hacker News and tell me the top story" is two requests, "search for salt and pepper" is one.
     public static func parts(_ text: String) -> [String] {
@@ -294,7 +299,7 @@ public enum Reflexes {
         var out: [String] = [], at = text.startIndex, hunting = hunt.start(plain(text)) != nil
         // "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
         let ends = firm.has(plain(text)) ? sentence.all(text) : []
-        let word = quoted.all(text).map(\.range)                      // what stands in quotation marks is not taken apart
+        let word = quotedParts.all(text).map(\.range)                 // what stands in quotation marks is not taken apart
         for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at && !word.contains(where: { $0.contains(m.range.lowerBound) }) {
             if hunting, out.isEmpty, !afterSearch.contains((m[1] ?? "").lowercased()) { continue }
             out.append(String(text[at..<m.range.lowerBound]))
