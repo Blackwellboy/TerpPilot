@@ -128,16 +128,20 @@ check("a separate rejection sentence does not undo consent on close", got is Non
 got = pressed("We accept Visa and Mastercard. Close this window to continue shopping.", "[Close]")
 check("accepted payment methods have no bearing on closing a window", got == "Close", got)
 safe_close = "By closing this banner, continue without accepting"
-for reminder in ("you can change your preferences later.", "see our cookie policy."):
-    got = pressed(ask, f"{safe_close}; {reminder}", "[Close]", "[Accept all]")
-    check(f"a reminder is separate from the refusal: {reminder}", got == "Close", got)
+for reminder in ("you can change your preferences later.", "see our cookie policy.",
+                 "See our privacy policy for details.", "Read the cookie policy for more information."):
+    for sep in ("; ", ". "):
+        got = pressed(ask, safe_close + sep + reminder, "[Close]", "[Accept all]")
+        check(f"a reminder is separate from the refusal: {reminder}", got == "Close", got)
 for notice in (f"{safe_close}; doing so constitutes consent to tracking.",
                f"{safe_close}. This means you consent to sharing your information.",
                f"You allow advertisers to profile you; {safe_close}."):
     got = pressed(ask, notice, "[Close]", "[Accept all]")
     check(f"contradictory consent terms: {notice}", got is None, got)
 for condition in ("we will still track you", "personalized ads stay on", "marketing cookies remain enabled",
-                  "you opt into tracking", "we share your data", "see our privacy policy and enable analytics"):
+                  "you opt into tracking", "we share your data", "see our privacy policy and enable analytics",
+                  "see our privacy policy for details and enable analytics", "see our cookie policy for more information. Tracking remains on.",
+                  "see our privacy policy for details of our data sharing", "change your settings for details"):
     for sep in ("; ", ". "):
         got = pressed(ask, safe_close + sep + condition, "[Close]", "[Accept all]")
         check(f"extra terms after a refusal: {condition}", got is None, got)
@@ -186,6 +190,62 @@ def offscreen_switch(change):
 for change in ("unchanged", "off", "gone", "covered"):
     got = offscreen_switch(change)
     check(f"offscreen marketing switch: {change}", got == (["Marketing"] if change == "unchanged" else [], False), got)
+
+
+def followed(change="", *terms):
+    """The page heading follows the controls in the reading, as can the banner's own terms."""
+    from unittest.mock import patch
+    Fake = types.SimpleNamespace
+    doc = Fake(CurrentControlType=50030)
+    bar = Fake(CurrentControlType=50026, CurrentAriaRole="banner", CurrentName="Cookie notice", up=doc)
+    body = rows(ask if change != "generic" else "Welcome.", safe_close + ".", "[Close]", "[Accept all]", *terms,
+                "Dismissal implies consent." if change == "warning" else "Latest news")
+    for r in body:
+        l, t, right, bottom = r["at"]
+        r["el"] = Fake(CurrentControlType=50000 if r["role"] == "Button" else 50020, CurrentName=r["label"],
+                       CurrentIsEnabled=True, GetCurrentPropertyValue=lambda key: None,
+                       CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=bar)
+    heading = body[-1]["el"]
+    heading.up = doc
+    if change == "unknown":
+        heading.up = None
+    if change == "other document":
+        heading.up = Fake(CurrentControlType=50030)
+    if change == "split":
+        body[3]["el"].up = doc
+    if change == "interleaved":
+        body[4]["el"].up = doc
+    if change == "stale":
+        body[1]["el"].CurrentName = "By closing this banner you consent to tracking."
+    if change == "ambiguous":
+        bar.CurrentAriaRole = "group"
+    def point(r):
+        if change == "moved":
+            heading.up = bar
+        return r["at"][:2]
+    taps = []
+    p = Fake(body=body, url="", doc=doc, lying=lambda over: ask, point=point, named=lambda r: r["label"],
+             lands=lambda *args: True, hits=[True], owns=lambda r, box: r is body[2],
+             steady=lambda: Fake(rows={}), tap=lambda x, y: taps.append((x, y)))
+    client = Fake(RawViewWalker=Fake(GetParentElement=lambda el: el.up), CompareElements=lambda a, b: a is b)
+    with patch.object(page, "client", return_value=client):
+        return page.Page.clear_way(p, ALL), taps
+
+
+for terms in ((), ("See our privacy policy for details.",)):
+    got = followed("", *terms)
+    check(f"the next page heading is outside the verified banner: {terms}", got == ("Close", [(10, 20)]), got)
+for change in ("generic", "unknown", "other document", "split", "stale", "ambiguous", "moved", "warning"):
+    got = followed(change)
+    check(f"no safe boundary for the refusal: {change}", got == (None, []), got)
+for terms in (("We still track you.",), ("Marketing cookies", "remain enabled."), ("By closing, you agree.",),
+              ("See our privacy policy for details.", "We share your data.")):
+    got = followed("", *terms)
+    check(f"terms after the banner controls still count: {terms}", got == (None, []), got)
+got = followed("interleaved", "Today's headlines", "We share your data.")
+check("a page heading cannot hide a later condition in the banner", got == (None, []), got)
+got = pressed(ask, safe_close + ".", "[Close]", "[Accept all]", "Latest news")
+check("a heading alone cannot establish where a banner ends", got is None, got)
 
 
 def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 800, 600), cookie=False, warning=""):
