@@ -491,7 +491,8 @@ _VERBS = (r"(?:hit|press) (?:play|pause|enter|return)|rewind|untick|uncheck|tick
 # One of what was found: "pick a song", "choose the second one". But "compare and choose a laptop" is all one search.
 _RESULT = r"(?:(?:the|a|an|any|some|me|one of) )*(?:\w+ )?(?:ones?|songs?|videos?|results?|links?|tracks?|playlists?|albums?|mix|something|whatever|first|second|third|last)\b"
 _THEN = re.compile(rf"(?i)[\s,.;]*\b(?:and then|and|then)\b,?\s+(?=(?:(?:can|could) you |please |also |just |go ahead and |maybe )*((?:pick|choose|select)(?= {_RESULT})|(?:{_VERBS})\b))")
-_SENTENCE = re.compile(r"(?i)[.!;]+\s+(?=(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press|maximi[sz]e|minimi[sz]e|turn|set)\b)")
+_NEXT_ORDER = r"(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press|maximi[sz]e|minimi[sz]e|turn|set)\b"
+_SENTENCE = re.compile(rf"(?i)[.!;]+\s+(?={_NEXT_ORDER})")
 _FIRM = re.compile(r"^(?:open|launch|go to|go back|click|play|pause|search|scroll|close|switch to|mute|unmute|refresh|reload|turn|set|maximi[sz]e|minimi[sz]e)\b")
 _AFTER_SEARCH = frozenset(("tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"))
 # Words to be written, a note, and something for a list run to the end of what is said. None of these is taken apart.
@@ -655,8 +656,24 @@ def _writing_to_file(text: str) -> bool:
     return False
 
 
-def _first_clause(text: str) -> str:
-    return clean(re.split(r"[.!?;]+\s+", text, maxsplit=1)[0])
+def _typing_clauses(text: str) -> list[str]:
+    # Only for classification. Keep a title with its name and preserve the
+    # original text for typing, including punctuation and abbreviations.
+    text = re.sub(r"(?i)\b(dr|mr|mrs|ms|prof|rev)\.(?=\s+\w)", r"\1", text)
+    return [clean(c) for c in re.split(r"[.!?;]+\s+", text)]
+
+
+def _schedule(at: str) -> bool:
+    """A day, optionally followed by its calendar date and a time."""
+    at = re.sub(r"(?<=\d)(?=[ap]m\b)", " ", at)
+    day = when.DAY.match(at.removeprefix("next "))
+    if at.startswith("next ") and not (day and day["week"]):
+        return False
+    if day:
+        at = day.string[day.end():].strip()
+        if day["week"] and (date := when.DAY.match(at)) and (date["mon"] or date["mon2"]):
+            at = at[date.end():].strip()
+    return not at or bool(when.TIME.fullmatch(at))
 
 
 def _statement(said: str, *, note: bool = False) -> bool:
@@ -682,23 +699,37 @@ def _statement(said: str, *, note: bool = False) -> bool:
             return True
         # Accept a shorthand schedule only with a day or time, not an infinitive.
         if m := re.fullmatch(r"(?:[a-z]{3,}(?:ed|s) (?:to|at|on|in|for|from|by)|at) (.+)", rest):
-            at = re.sub(r"(?<=\d)(?=[ap]m\b)", " ", m[1])
-            if day := when.DAY.match(at):
-                at = at[day.end():].strip()
-            return not at or bool(when.TIME.fullmatch(at))
+            return _schedule(m[1])
     return False
 
 
-def _another_instruction(text: str, screen) -> bool:
-    # Speech recognition can omit sentence punctuation. An explicit request
-    # inside the text outranks a target label that looks like a statement.
-    if _THEN.search(text) or re.search(rf" (?:please|(?:can|could|will|would) you) (?:(?:also|just|now|please) )*{_ORDERS}\b", clean(text)):
+_REQUEST = re.compile(r"\b(?:please|(?:can|could|will|would) you) (?:(?:also|just|now|please) )*")
+_REPORTED = re.compile(r"(?:(?:the|my|our|your) )?\w+ (?:said|says|asked|wrote|replied|(?:hear|heard) (?:\w+ ){1,3}(?:say|ask)(?:ing)?) "
+                       rf"(?={_REQUEST.pattern})")
+
+
+def _another_instruction(text: str, clauses: list[str], screen) -> bool:
+    if _THEN.search(text):
         return True
-    # A second imperative can be a real shortcut. A word such as “open”
-    # starting a sentence in ordinary prose is not enough by itself.
-    for m in _SENTENCE.finditer(text):
-        tail = _first_clause(text[m.start(1):])
-        if (_FIRM.match(plain(text[:m.start()])) or _keys(tail)
+    for i, clause in enumerate(clauses):
+        # Speech recognition can omit punctuation. Exempt only a request
+        # immediately attributed to a speaker within this same sentence.
+        speaker = _REPORTED.match(clause)
+        for m in _REQUEST.finditer(clause):
+            if not (i or m.start()) or speaker and speaker.end() == m.start():
+                continue
+            tail = clause[m.end():]
+            if re.match(rf"{_ORDERS}\b", tail) or _keys(tail):
+                return True
+        # A lone key command can be dictated. A second one needs clarification,
+        # regardless of which verb the keyboard shortcut recognizes.
+        for j, part in enumerate(re.split(r" (?:and|then) ", clause)):
+            if (i or j) and _keys(plain(part)):
+                return True
+        if not i or not (m := re.match(_NEXT_ORDER, clause)):
+            continue
+        tail = clause[m.start(1):]
+        if (_FIRM.match(plain(clauses[0]))
                 or re.fullmatch(r"(?:open|close|switch to|click) (?:the )?[\w.-]+(?: app| window| tab)?", tail)
                 or (tail.startswith("click ") and not _statement(tail)) or match(tail, screen=screen)):
             return True
@@ -716,7 +747,8 @@ def paused_type(prefix: str, rest: str, screen) -> Step | None:
     modifier = re.match(r"(?i)(the words?|down)[:,]?\s+(.+)", what)
     if modifier and (verb == "write" or modifier[1].lower() != "down"):
         what = modifier[2]
-    if not _QUOTED.fullmatch(what.strip(" .!")) and (_writing_to_file(what) or _another_instruction(what, screen)):
+    clauses = _typing_clauses(what)
+    if not _QUOTED.fullmatch(what.strip(" .!")) and (_writing_to_file(what) or _another_instruction(what, clauses, screen)):
         return None
     # “Write” ... “Close the window” is a literal. A style or composition
     # request such as “like a pirate” still needs clarification.
@@ -725,8 +757,10 @@ def paused_type(prefix: str, rest: str, screen) -> Step | None:
     exact = modifier and modifier[1].casefold() != "down"
     said = clean(what)
     write = verb == "write" and not exact and not (_FIRM.match(said) or _keys(said))
-    note = write and modifier is not None and _statement(_first_clause(what), note=True)
-    step = _type_words(what, screen, lambda: screen.rows, write, note or prefix.rstrip().endswith(":"))
+    note = write and modifier is not None and _statement(clauses[0], note=True)
+    # “My friend said please ...” is reported speech even with a topic opener.
+    reported = verb == "type" and bool(_REPORTED.match(clauses[0]))
+    step = _type_words(what, screen, lambda: screen.rows, write, note or reported or prefix.rstrip().endswith(":"))
     return Step(step) if step and step["do"] == "type" else None
 
 
