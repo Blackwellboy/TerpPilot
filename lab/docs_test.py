@@ -39,6 +39,17 @@ def anchors(text):
 
 
 PAGES = pages()
+
+
+def headings(name):
+    # The platform guides have their own commands and settings. Check their
+    # actual headings when we link to them, without treating them as Windows guides.
+    if name in ("mac/README.md", "linux/README.md"):
+        page = find(name)
+        return anchors(page.read_text("utf-8")) if page and page.is_file() else set()
+    return anchors(PAGES.get(name, ""))
+
+
 links = 0
 for name, text in PAGES.items():
     plain = re.sub(r"```.*?```", "", text, flags=re.S)
@@ -53,7 +64,7 @@ for name, text in PAGES.items():
         there = "/".join(parts) if path else name
         if there not in MADE and not find(there):
             bad.append((name, "links to", to, "which is not there"))
-        elif spot and spot not in anchors(PAGES.get(there, "")):
+        elif spot and spot not in headings(there):
             bad.append((name, "links to", to, "but there is no such heading"))
     for used in set(re.findall(r"^\[[^]]+\]\[(\w+)\]|\]\[(\w+)\]", plain, re.M)):
         if not re.search(rf"^\[{used[0] or used[1]}\]: ", plain, re.M):
