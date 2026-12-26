@@ -113,11 +113,15 @@ def wraps(outer, group, order):
                and (page.inside(r["at"], outer["at"]) or page.inside(outer["at"], r["at"])) for r in group)
 
 
-def other_number(s, n, sight):
-    """Even with numbers only on buttons, a link can be named 十四号."""
+class NumberPress(dict):
+    """Keep the elements that proved a wrapper with this call, out of the step's recorded fields."""
+
+
+def number_providers(s, n, sight):
+    """None if another control could be meant. Only a proven parent can share the button's name."""
     target = s.marks.get(n)
     identity = target.get("id") if target else None
-    order = None
+    order, providers = None, {}
     for rows in (s.marks, getattr(sight, "rows", {})):
         for row in rows.values():
             if not row or row is target or identity is not None and row.get("id") == identity:
@@ -128,9 +132,31 @@ def other_number(s, n, sight):
                 if order is None:
                     order = {r["id"]: i for i, r in enumerate(getattr(sight, "body", ()))}
                 if row.get("id") in order and wraps(row, (target,), order):
-                    continue
-            return True
-    return False
+                    # The layout also hides overlapping siblings. Only the accessibility tree can tell.
+                    inner, outer = target.get("el"), row.get("el")
+                    current = sight.rows.get(identity, {}).get("el")
+                    if not inner or not outer or not current:
+                        return None
+                    try:
+                        a = page.client()
+                        if not a.CompareElements(inner, current) or a.CompareElements(inner, outer):
+                            return None
+                        if page.Page.part_of(a.RawViewWalker.GetParentElement(inner), row):
+                            providers[identity], providers[row["id"]] = inner, outer
+                            continue
+                    except (page.comtypes.COMError, OSError, AttributeError, ValueError):
+                        return None
+            return None
+    return providers
+
+
+def same_providers(before, after):
+    if before is None or after is None or before.keys() != after.keys():
+        return False
+    try:
+        return all(page.client().CompareElements(el, after[i]) for i, el in before.items())
+    except (page.comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
 
 
 def plain_number(text):
@@ -352,10 +378,12 @@ class Digits:
             click = right or t.startswith("click ")
             n = mandarin_number(t.removeprefix("right click " if right else "click "))
             if not far(n) and (click or not asked and n in s.marks):
-                if not plain_number(text) or other_number(s, n, getattr(s, "sight", None)):
+                if not plain_number(text) or (providers := number_providers(s, n, getattr(s, "sight", None))) is None:
                     return dict(do="numbers", act="unclear", more=True)   # no fall-through to a button named 十四号
-                return dict(do="numbers", act="press", n=n, overlay=getattr(s, "born", 0) if n in s.marks else None,
-                            more=True, **(dict(how="right") if right else dict(verb="click")))
+                step = NumberPress(do="numbers", act="press", n=n, overlay=getattr(s, "born", 0) if n in s.marks else None,
+                                   more=True, **(dict(how="right") if right else dict(verb="click")))
+                step.providers = providers
+                return step
         loose = NAMED.search(t)
         if (m := PRESS.fullmatch(NAMED.sub(lambda m: words.SOUNDS[m[1]], t))) and not far(n := number(m[2])):
             return dict(do="numbers", act="press", n=n, verb=m[1], **(dict(more=True) if loose else self.more(n)))
@@ -614,7 +642,7 @@ class Digits:
             raise Trouble("that is the same number twice")
         with self.lock:
             sight, rows = self.sure(s, [n] if to is None else [n, int(to)])
-            if "overlay" in step and (s is not self.shown or other_number(s, n, sight)):
+            if "overlay" in step and (s is not self.shown or not same_providers(getattr(step, "providers", None), number_providers(s, n, sight))):
                 raise Trouble(STALE)
             s.busy = True                       # nobody else reads the window meanwhile
         try:

@@ -22,8 +22,13 @@ def mandarin_numbers():
     from unittest.mock import patch
     d, pressed = digits.Digits(types.SimpleNamespace(said="")), []
     window = types.SimpleNamespace(at={"window_id": 7})
+    root = types.SimpleNamespace(parent=None)
+    outer = types.SimpleNamespace(parent=root)
+    inner = types.SimpleNamespace(parent=types.SimpleNamespace(parent=outer))
+    client = types.SimpleNamespace(CompareElements=lambda a, b: a is b,
+                                   RawViewWalker=types.SimpleNamespace(GetParentElement=lambda el: el.parent))
     marks = {i: dict(id=i + 100, role="Button", label="", changed=0) for i in (4, 14, 21)}
-    marks[14].update(label="十四号", web=True, at=(20, 20, 80, 50))
+    marks[14].update(label="十四号", web=True, at=(20, 20, 80, 50), el=inner)
     sight = types.SimpleNamespace(at_=1, recent=lambda: sight, rows={r["id"]: dict(r) for r in marks.values()})
     s = types.SimpleNamespace(grid=None, marks=marks, born=1, hwnd=7, frame=(), auto=False, sight=sight,
                               numbers={r["id"]: i for i, r in marks.items()}, at=[], spots=lambda: [], read=1)
@@ -61,14 +66,30 @@ def mandarin_numbers():
             check(text, not quick(text))
         d.host.terppilot = types.SimpleNamespace(open=True)
         check("an answer, unless he says click", not quick("十四") and quick("点击十四号").get("n") == 14)
-        with patch.object(digits, "frame", return_value=()):
-            link = dict(id=14, role="Hyperlink", label="十四号", web=True, at=(10, 10, 90, 60))
+        with patch.object(digits, "frame", return_value=()), patch.object(digits.page, "client", return_value=client):
+            link = dict(id=14, role="Hyperlink", label="十四号", web=True, at=(10, 10, 90, 60), el=outer)
             sight.rows[14] = link                 # a link around the button, as on a web page
             sight.body = [link, sight.rows[114]]
             step = quick("请，点击十四号")
             d.serve(step, window)
             check("the overlay presses the inner button once, not its same-name wrapper", pressed == [114])
             s.read = 1
+            with patch.object(inner, "parent", root):
+                sibling = quick("点击十四号")
+                with patch.object(sight, "recent", return_value=None), patch.object(d, "look", return_value=sight):
+                    check("the button is no longer under the link on redraw", refused(step))
+            check("a card-sized sibling is not a wrapper even if the button moves back", refused(sibling))
+            with patch.dict(link, el=None):
+                check("unknown parent identity", refused(quick("点击十四号")))
+            with patch.dict(link, el=inner):
+                check("the button cannot be its own parent", refused(quick("点击十四号")))
+            with patch.object(client.RawViewWalker, "GetParentElement", side_effect=OSError):
+                check("an inaccessible parent is no proof", refused(quick("点击十四号")))
+            rebuilt = types.SimpleNamespace(parent=root)
+            with patch.dict(link, el=rebuilt), patch.object(inner, "parent", rebuilt):
+                check("the same identifiers with a rebuilt wrapper do not inherit the press", refused(step))
+            with patch.dict(sight.rows[114], el=types.SimpleNamespace(parent=outer)):
+                check("a stale button behind the same number is not the marked element", refused(quick("点击十四号")))
             sight.body.reverse()
             check("containment alone does not establish a wrapper", refused(quick("点击十四号")))
             sight.body.reverse()
@@ -77,6 +98,7 @@ def mandarin_numbers():
             del sight.rows[14]
             sight.body = [sight.rows[114]]
             check("an unnumbered link when he spoke", refused(filtered))
+            step = quick("点击十四号")
             fresh = types.SimpleNamespace(rows={**sight.rows, 14: link}, body=[link, sight.rows[114]])
             with patch.object(sight, "recent", return_value=None), patch.object(d, "look", return_value=fresh):
                 check("an unnumbered link on the fresh reading", refused(step))
