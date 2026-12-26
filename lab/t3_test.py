@@ -247,7 +247,11 @@ def codex_pages():
 def watch_access():
     """The agent list passes an error to the watch as words, without its exception type."""
     import queue
+    from unittest.mock import patch
 
+    # No job elapses between the scheduled check and the fake queue read.
+    # Keep the exact interval independent of how long the HTTP fixtures take.
+    clock = SimpleNamespace(monotonic=lambda: 20., time=time.time)
     for denied, other in ((401, False), (403, True)):
         a = T.T3Adapter(str(HOME))
         requests, issued = [], []
@@ -267,7 +271,8 @@ def watch_access():
         try:
             s = SimpleNamespace(host=SimpleNamespace(addons=dict(agents=part)), terppilot=SimpleNamespace(steps=[], written=str),
                                 jobs=queue.Queue(), epoch=1, pending=False, dictation=SimpleNamespace(on=False), push=lambda **k: None)
-            watch = s.standing = horizon.Watch(1, "watch my sessions", "sessions", s)
+            with patch.object(horizon, "time", clock):
+                watch = s.standing = horizon.Watch(1, "watch my sessions", "sessions", s)
             part.fresh = 0
             try:
                 temporary = watch.seen(s) == watch.last and other
@@ -283,7 +288,8 @@ def watch_access():
                     raise queue.Empty
                 return None                    # a regression cannot wait forever
             s.jobs.get = poll
-            result = watch.next_job(s)
+            with patch.object(horizon, "time", clock):
+                result = watch.next_job(s)
             check(f"{denied} ends the watch even with another app online" if other else f"{denied} does not start a reconnect loop",
                   result and result[-1] is watch and watch.error and polls == [10], (result, watch.error, polls))
             refusal = part.look(only=["t3"])[0]
