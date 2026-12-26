@@ -36,7 +36,7 @@ class Web(page.Page):
     """A web page. There a control keeps its number for as long as it is there."""
     settle_for = .1
     def __init__(self, things, url="https://shop.example/"):
-        pilot.Window.__init__(self, None, 1, 8); self.things, self.url, self.title, self.app, self.pressed, self.press, self.tabs, self.typed = things, url, "Shop", "chrome.exe", [], lambda t: None, [], []
+        pilot.Window.__init__(self, None, 1, 8); self.things, self.url, self.title, self.app, self.pressed, self.pushed, self.tabs, self.typed = things, url, "Shop", "chrome.exe", [], lambda t: None, [], []
     def steady(self):
         self.body = [dict(dict(id=t.get("n", n + 1), value="", plain=False, enabled=True, is_password=False, focused=False, selected=None, hint="", web=True, el=None), **{k: v for k, v in t.items() if k != "frame"},
                           at=(t["frame"]["x"], t["frame"]["y"], t["frame"]["x"] + t["frame"]["w"], t["frame"]["y"] + t["frame"]["h"])) for n, t in enumerate(self.things)]
@@ -51,7 +51,7 @@ class Web(page.Page):
     def point(self, r): a = r["at"]; return (a[0] + a[2]) // 2, (a[1] + a[3]) // 2
     def tap(self, x, y, win=None):
         t = next(t for t in reversed(self.things) if t["role"] != "Text" and t["frame"]["x"] <= x <= t["frame"]["x"] + t["frame"]["w"] and t["frame"]["y"] <= y <= t["frame"]["y"] + t["frame"]["h"])
-        self.pressed.append(t["label"]); self.press(t)
+        self.pressed.append(t["label"]); self.pushed(t)
     def value_of(self, r): return next((t.get("value") or "" for t in self.things if t["label"] == r["label"]), "")
 
 
@@ -77,7 +77,7 @@ def go(goal, window, *answers, given=None, press=lambda window, row: None, yes=T
     one = pilot.TerpPilot(Fake(call=call), given or Brain(), lambda what, chosen: asked.append(what + "".join(f", {x}" for x in chosen or [])) or yes)
     one.touch = lambda *a, **k: None; one.reflex = lambda *a, **k: None; one.pointed = lambda g: ""
     if given: one.guest = Fake(now=None, risk=lambda *a: None, barred=lambda s: None)
-    if hasattr(window, "tap"): window.press = lambda t: press(window, t)
+    if hasattr(window, "tap"): window.pushed = lambda t: press(window, t)
     r = one.run(goal, window, turns, Fake(describe=lambda w: "", current=lambda: None), talk)
     return Fake(r=r, status=r["status"], say=r["say"], pressed=window.pressed if hasattr(window, "tap") else pressed, told=told, asked=asked, one=one)
 
@@ -145,6 +145,7 @@ def by_place():
     """ "The last one": a model miscounts in a long list, and once one is gone, another one is the last."""
     def files(names): return [x for k, name in enumerate(names) for x in (thing("ListItem", name, 0, 30 * k), thing("Button", "Delete", 400, 30 * k, n=name))]
     def drop(w, t): k = w.things.index(t); del w.things[k - 1:k + 1]
+    r = go("lösch die letzte", Win(files(["One", "Two", "Three"])), [click(5), gone("Three")], press=drop); check("a place said in another language is no reason to ask", r.pressed == ["Delete@Three"] and r.status == "done", (r.r, r.pressed))
     names = [f"Invoice {n}" for n in range(1, 19)] + ["Scan 7", "Scan 17"]
     r = go("delete the last one", Win(files(names)), [click(37), gone("Scan 7")], [click(39), gone("Scan 17")], press=drop)
     check("the last one of twenty is counted by the program", r.pressed == ["Delete@Scan 17"] and r.status == "done" and "number 39" in r.told[0], (r.r, r.pressed, r.told[0][:200]))

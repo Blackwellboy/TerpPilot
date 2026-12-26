@@ -1192,8 +1192,11 @@ class TerpPilot:
 
     def meant_one(self, step, window):
         """Several say the same: is this the one that his words are about? The brain is told once if another one fits them better, and then he is asked."""
-        if self.guest or self.past.busy or not self.goal or alike.follows(step, window, self.picked):
+        if self.guest or self.past.busy or not self.goal or "called" in step or alike.follows(step, window, self.picked):       # called: byname.py found the one in the dialog that just came up
             return
+        inner = byname.dialogs(getattr(window, "tree", "")) if not hasattr(window, "tap") else {}
+        if step.get("id") in inner and not any(i in inner for i in twins(window, window.rows[step["id"]]) if i != step["id"]):
+            return                              # the one behind the dialog cannot be used until it is closed
         found = alike.doubt(step, window, self.goal, " ".join([self.spoken] + [f"{label} {text or ''}" for _, text, label in self.filled.values()]), self.turned)
         if not found:
             return
