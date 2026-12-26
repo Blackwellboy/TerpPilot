@@ -665,6 +665,22 @@ def test_half_a_sentence_is_done_early_and_once(terp):
     assert terp.pilot.ran == ["scroll down"]
 
 
+@pytest.mark.parametrize("prefix,suffix", [
+    ("Play a song", " by Nina Simone"),
+    ("Could you play a song", " called Blue Sky"),
+    ("Play a song", ""),
+])
+def test_song_preview_never_resumes_or_strips_the_final(terp, prefix, suffix):
+    terp.pilot.does[prefix] = Outcome("done", "Playing")
+    call(terp)
+    terp.voice_is("hearing")
+    terp.heard(prefix, False)
+    terp.half(prefix)
+    terp.heard(prefix + suffix, True)
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == [prefix + suffix] and terp.pilot.quick == [False]
+
+
 def test_the_rest_after_a_short_command(terp):
     terp.pilot.does["scroll down"] = lambda p, g: time.sleep(.1) or Outcome("done", "Scrolled")
     call(terp)

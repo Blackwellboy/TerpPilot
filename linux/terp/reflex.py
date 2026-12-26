@@ -1196,6 +1196,8 @@ def shaped(text: str) -> bool:
     w = said.split()
     if not w or len(said) > 120 or words.stump(text):
         return False
+    if said == "play a song":
+        return False                                # "... by Nina Simone" may still follow. Only the final can resume playback.
     if _complete(said) or spelled(text) or rolls(text) or _PACE.fullmatch(said) or _fixed(said) or _NUMBERING.fullmatch(said) or _UNWATCH.fullmatch(said):
         return True
     if a := _arrange(said):

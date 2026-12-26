@@ -34,7 +34,8 @@ from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
 PRIVATE = "(private)"
 SIDE_REPLY = re.compile(r"(?:as )?(white|black)(?:,? please)?[.!]?", re.I | re.ASCII)
-SHUT_IT = re.compile(r"(?:(?:and|then|now|please|(?:can|could|would) you),? )*shut it down(?:,? (?:now|please))?[.!?]*", re.I)
+SHUT_IT = re.compile(r"(.+ )?shut it down(?:,? (?:now|please))?[.!?]*", re.I)
+SHUT_LEAD = re.compile(r"(?:(?:and|then|now|please|(?:can|could|would) you),? )+", re.I)
 SIDE_PROMPT = "Which side should I play, White or Black?"
 COLOR_QUESTION = re.compile(r"\b(?:colou?rs?|shades?|white or black|black or white)\b", re.I)
 NO = "that is private, so I stay out of it"
@@ -483,6 +484,10 @@ class Pilot:
         if not armed:
             self.arm()
         shut = not work and SHUT_IT.fullmatch(flat(goal))
+        if shut and (lead := shut[1]):
+            # A paused starter can be joined by words.whole(). Check the
+            # prefix separately so the action itself must still be literal.
+            shut = SHUT_LEAD.fullmatch(lead) or self._words("starter", lead)
         with self.lock:
             # A partial transcript is neither an answer nor an intervening job.
             if quick and (shut or self._side_question) and not guest and not work:
@@ -759,7 +764,10 @@ class Pilot:
             windows = self._app_windows(target)
             if len(windows) == 1:
                 w = windows[0]
-                if w.current and not w.minimized and w.pid == target.pid and not self._off(w) and matches(self.desktop.current()):
+                # current() may reuse a cached Screen. Check the compositor's
+                # current app identity as well, even when the handle survived.
+                if (w.current and not w.minimized and (w.pid, w.bundle, w.app) == (target.pid, target.bundle, target.app)
+                        and not self._off(w) and matches(self.desktop.current())):
                     return w.handle
         except Halt:
             raise
@@ -2724,8 +2732,12 @@ class Pilot:
             app = str(e.get("app") or "").strip()
             if not app:
                 raise Trouble("open needs \"app\"")
-            new = self.desktop.open(app)
-            if new and app.casefold() == new.app.casefold():
+            identify = getattr(self.desktop, "open_identified", None)
+            if identify and not self.used_model:
+                new, expected = identify(app)
+            else:
+                new, expected = self.desktop.open(app), app
+            if new and expected and expected.casefold() == new.app.casefold():
                 self._opened_app = Opened(new.key, new.pid, new.bundle, new.app)
         else:
             new = self.desktop.view(e.number("window") or 0)

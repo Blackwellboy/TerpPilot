@@ -322,6 +322,65 @@ def test_open(desk):
     assert desk.window_of("beta").app == "Beta" and desk.comp.list[0].app == "Alpha"
 
 
+@pytest.mark.parametrize("mode", ["launch", "running", "unrelated", "ambiguous", "class collision",
+                                  "changed class", "browser", "folder"])
+def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
+    from fake import FakeBrain, FakeServices
+    from terp import apps
+    from terp.pilot import Pilot
+
+    comp = Comp()
+    store = Store(comp)
+    desk = D.LinuxDesktop(comp, apps=store, spi=False)
+    monkeypatch.setattr(apps, "desktops", lambda: ["kde"])
+    monkeypatch.setattr(store, "_defaults_stamp", lambda: ())
+    calculator = App("org.kde.kcalc", "KCalc", exec=["kcalc"], names=("kcalc",))
+    store.list.append(calculator)
+    request = "the calculator"
+    if mode == "running":
+        comp.add("KCalc", bundle="org.kde.kcalc")
+    elif mode == "unrelated":
+        # A newly learned window name is not proof of a launch.
+        store.learn("different", calculator)
+        comp.add("Other", bundle="different")
+    elif mode == "ambiguous":
+        comp.add("KCalc", bundle="kcalc")
+        comp.add("KCalc", bundle="org.kde.kcalc")
+    elif mode == "class collision":
+        store.list.append(App("other", "Another Tool", wmclass="KCalc"))
+    elif mode == "browser":
+        request = "Fox"
+    elif mode == "folder":
+        request = "Downloads"
+        files = App("files", "Downloads", names=("downloads",))
+        store.list.append(files)
+        monkeypatch.setattr(store, "folder", lambda name: Path("Downloads"))
+        monkeypatch.setattr(store, "show", lambda path, token: store.start(files))
+
+    class CloseOnly(FakeServices):
+        def serve(self, step, screen):
+            assert step == dict(do="pc", act="close")
+            screen.window("close")
+            return super().serve(step, screen)
+
+    brain = FakeBrain()
+    p = Pilot(desk, CloseOnly(), lambda: brain, lambda web: brain)
+    p._rest = lambda _: p._check()
+    assert p.run("Open " + request, quick=mode == "running").status == "done"
+    assert len(comp.list) >= 1
+    if mode == "changed class":
+        # The desktop can reuse its cached Screen while the compositor
+        # reports the same display name and a different application id.
+        comp.list[0].bundle = "another-tool"
+    monkeypatch.setattr(store, "find", lambda *a, **kw: pytest.fail("resolved again after open"))
+    result = p.run("Shut it down")
+    assert not brain.asked and not p.wrong
+    if mode in ("launch", "running"):
+        assert result.status == "done" and not comp.list and p.services.did == [dict(do="pc", act="close")]
+    else:
+        assert result.status == "ask" and comp.list and not p.services.did
+
+
 def test_open_waits_for_a_slow_one(desk):
     desk.apps.then = lambda a, u: threading.Timer(.2, lambda: desk.comp.add(a.name, front=False)).start()
     desk.comp.add("Beta")

@@ -173,6 +173,30 @@ def test_shut_it_down_closes_only_the_window_just_opened(quick):
     assert p.services.did == [dict(do="pc", act="close")] and not b.asked and not p.asked
 
 
+@pytest.mark.parametrize("starter", ["How about", "I want you", "I need you to", "Will you",
+                                     "Hey Terp, could you please", "Okay, how about just"])
+def test_shut_it_down_after_a_spoken_pause(starter):
+    from terp import words
+
+    p, b, s = app_followup()
+    assert p.run("Open Spotify").status == "done"
+    assert words.starter(starter)
+    joined = words.whole(starter, "shut it down")
+    assert p.run(joined, quick=True, direct=False) is None and not s.did
+    assert p.run(joined).status == "done"
+    assert s.did == ["window close"] and p.services.did == [dict(do="pc", act="close")] and not b.asked
+
+
+@pytest.mark.parametrize("goal", ['How about "shut it down"', "How about shutting down my PC",
+                                  "I want you to not shut it down", "How about we discuss shut it down"])
+def test_shut_it_down_only_as_a_whole_command(goal):
+    p, b, s = app_followup()
+    b.answers = [dict(do="ask", say="What do you mean?")]
+    assert p.run("Open Spotify").status == "done"
+    p.run(goal)
+    assert not s.did and not p.services.did
+
+
 @pytest.mark.parametrize("change", ["none", "other", "key", "pid", "bundle", "handle", "ambiguous", "missing pid", "private",
                                     "no foreground", "dialog", "expired", "stopped", "hangup", "intervening",
                                     "guest opened", "guest asks", "routine opened", "routine asks"])

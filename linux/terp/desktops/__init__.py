@@ -636,6 +636,23 @@ class LinuxDesktop:
         return s, here
 
     def open(self, app: str) -> Screen:
+        return self._open(app)[0]
+
+    def open_identified(self, app: str) -> tuple[Screen, str | None]:
+        """Open once and identify a native app for a possible follow-up.
+
+        The role's default may change after launch. A folder, or a window
+        merely learned while waiting for startup, doesn't identify an app.
+        """
+        screen, target = self._open(app)
+        bundle = screen.bundle.lower().removesuffix(".desktop")
+        if not target or not bundle or target.is_browser or screen.is_browser or screen.app != target.name:
+            return screen, None
+        matches = [a for a in self.apps.all(hidden=True)
+                   if bundle in (a.id.lower(), a.id.rsplit(".", 1)[-1].lower(), a.wmclass.lower())]
+        return screen, target.name if matches == [target] else None
+
+    def _open(self, app: str) -> tuple[Screen, App | None]:
         self.check()
         if not isinstance(app, str) or "/" in app or ":" in app or not fold(app):
             raise Trouble("that is not the name of an app")
@@ -643,21 +660,21 @@ class LinuxDesktop:
         if folder:
             files = self.apps.role("files")
             before = self._ids()
-            return self._wait(self.apps.show(folder, self._token(files)), before, fold(folder.name))
+            return self._wait(self.apps.show(folder, self._token(files)), before, fold(folder.name)), None
         found, mine = self._of(app)
         up = [w for w in mine if not w.minimized] or mine
         if up:
             w = next((w for w in up if w.current), up[0])
             try:
                 self.front(w)
-                return self.screen(self.same(w) or w)
+                return self.screen(self.same(w) or w), found
             except Trouble:
                 if self.comp or not found or not found.dbus:        # without a window manager to ask, the app itself can bring its window up
                     raise
         if not found:
             raise Trouble(f"no installed app is called {quote(cut(flat(app), 60))}")
         before = self._ids()                                        # a list that could not be had must not let every window look new, so this may raise
-        return self._wait(self.apps.start(found, self._token(found)), before)
+        return self._wait(self.apps.start(found, self._token(found)), before), found
 
     def window_of(self, name: str) -> Screen:
         """The window of an app that is open, without bringing it up. Otherwise the app is opened."""
