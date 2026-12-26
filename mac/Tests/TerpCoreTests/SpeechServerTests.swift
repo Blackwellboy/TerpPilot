@@ -535,6 +535,58 @@ import Testing
         }
     }
 
+    @Test func discoversVoiceIdentifiersBeforeDisplayNames() async throws {
+        let rows = #"""
+        [
+            {"id":" first ","voice_id":"not-first","name":"First Voice"},
+            {"voice_id":"second","name":"Second Voice"},
+            {"id":" \t ","voice_id":" third ","name":"Third Voice"},
+            {"id":null,"voice_id":" ","name":" Fourth "},
+            {"voice":"fifth"}, " sixth ", "  ", {"id":" ","voice_id":"\n","name":" "},
+            {"id":"second","name":"Duplicate"}, {"voice_id":"bad\u0000id"}, 42
+        ]
+        """#
+        for json in [rows, "{\"voices\":\(rows)}", "{\"data\":\(rows)}"] {
+            let voices = try await SpeechServer.discoverVoices(address: "https://speaker.example/v1") { req in
+                #expect(req.httpMethod == "GET")
+                #expect(req.url?.path == "/v1/audio/voices")
+                let ok = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), ok)
+            }
+            #expect(voices == ["first", "second", "third", "Fourth", "fifth", "sixth"])
+        }
+    }
+
+    @Test func blankModelUsesTTS1OnlyOnOpenAISpeechEndpoint() async throws {
+        let cases: [(String, String, String?, Bool)] = [
+            ("https://api.openai.com/v1", "", "tts-1", true),
+            ("https://API.OPENAI.COM:443/v1/", " \t ", "tts-1", true),
+            ("https://api.openai.com/v1", " tts-1-hd ", "tts-1-hd", true),
+            ("http://127.0.0.1:8000/v1", "", nil, false),
+            ("https://api.openai.com.example/v1", " ", nil, false),
+            ("https://api.openai.com:8443/v1", "", nil, false),
+            ("https://api.openai.com/custom/v1", "", nil, false),
+            ("https://speaker.example/v1", " custom ", "custom", false)
+        ]
+        let wav = SpeechServer.encodeWAV(samples: [0.1, -0.1])
+        for (address, model, expected, openAI) in cases {
+            let cfg = SpeechServerConfig(ttsEnabled: true, ttsAddress: address, ttsModel: model)
+            let audio = try await SpeechServer.synthesize(text: "Hallo", config: cfg, language: .de) { req in
+                #expect(req.httpMethod == "POST")
+                let body = try #require(JSONSerialization.jsonObject(with: req.httpBody ?? Data()) as? [String: Any])
+                if let expected { #expect(body["model"] as? String == expected) }
+                else { #expect(body["model"] == nil) }
+                if openAI { #expect(body["language"] == nil) }
+                else { #expect(body["language"] as? String == "de") }
+                #expect(body["voice"] as? String == "alloy")
+                #expect(body["input"] as? String == "Hallo")
+                let ok = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (wav, ok)
+            }
+            #expect(audio == wav)
+        }
+    }
+
     @Test func changingVoiceDoesNotDropBufferedSpeech() async throws {
         var cfg = SpeechServerConfig(enabled: true, model: "whisper", ttsEnabled: true, ttsAddress: "https://speaker.example/v1",
                                      ttsModel: "tts-1", ttsVoice: "speaker-1")

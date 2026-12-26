@@ -36,10 +36,10 @@ It is a native Mac app in Swift, with no Python, no Electron and no other packag
 
 ## Why you might like it
 
-- **Quick things are instant.** "Open Notes", "scroll down", "click Save" and "volume 30" need no AI model and send nothing anywhere.
+- **Quick things are instant.** "Open Notes", "scroll down", "click Save" and "volume 30" run locally once transcribed. If you enable a reply server, it can speak their answers.
 - **It does whole jobs.** "Add dinner with Maya on Friday at 8 pm" fills in the form and presses the button.
 - **It asks before what you can't take back.** Sending, posting, buying and deleting wait for your yes. That is decided by code, not by the AI.
-- **It can stay on your Mac.** Apple turns speech into text on your Mac by default. If you choose a speech server, it receives your audio. With Apple's model or your own on this Mac, your windows' text stays with you too.
+- **It can stay on your Mac.** By default, your Mac transcribes your voice and speaks replies. You can choose a server for either job separately. A transcription server receives audio. A reply server receives text, which can include words from your windows even when you use Apple's model.
 - **You can keep it out.** Say "never look at Chase", and it reads, pictures and presses nothing there.
 - **It tells you when something did not work**, instead of saying "done".
 
@@ -235,8 +235,9 @@ By default only names in both `tools` and `readOnly` are available. Set `allowWr
 | What | Where it goes |
 |---|---|
 | Your voice | Apple transcribes it on this Mac by default. An optional speech server receives audio and returns text. Choose one you trust. Spoken answers to approval prompts, app names and screen labels used as recognition hints stay on this Mac. |
+| Spoken replies | Your Mac speaks by default. If you enable a reply server, it can receive the text of spoken replies, reminders and anything you ask Terp to read aloud, including words from your windows. Asking to hear a helper's answer can send its text even with **Answer out loud** off. Your Mac speaks approval prompts, their results and Mac voice previews locally. Leave **Voice model** blank for `tts-1` on OpenAI’s standard endpoint or your own server’s default elsewhere. |
 | Short commands | Handled locally after transcription, except for requests that use the internet, such as weather, updates or opening a page. |
-| Your request, recent talk, the text of the window in front, the titles of your other windows, your notes, routines and timers | To the brain you chose. With Apple's model, nowhere |
+| Your request, recent talk, the text of the window in front, the titles of your other windows, your notes, routines and timers | To the brain you chose for planning. Apple's model runs on your Mac. |
 | What a terminal command prints, after your yes | To the brain you chose |
 | "What's the weather?" | The name of your town, to Open-Meteo |
 | "What needs updating?", "install VLC", "is there a new version of you?" | To Homebrew, Apple and GitHub, only when you ask |

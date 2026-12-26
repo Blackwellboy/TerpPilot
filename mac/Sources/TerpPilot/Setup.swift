@@ -211,11 +211,27 @@ final class Shortcut {
     }
 
     func result(_ text: String, from captured: UUID?, voice: String, _ t: Tongue, speed: Double,
-                wakeCall: Int?, listening: Bool) -> UUID? {
+                wakeCall: Int?, listening: Bool, localOnly: Bool = false) -> UUID? {
         guard captured == replyID else { return nil }
-        if let wakeCall, wakeReplies.hold(text, by: t, call: wakeCall, listening: listening) { return wakeReplies.last }
-        say(text, voice: voice, t, speed: speed)
+        if let wakeCall, wakeReplies.hold(text, by: t, call: wakeCall, listening: listening, localOnly: localOnly) {
+            return wakeReplies.last
+        }
+        enqueue(text, voice: voice, t, speed: speed, local: localOnly)
         return nil
+    }
+
+    func speakHeld(call: Int, listening: Bool, enabled: Bool, voice: String, speed: Double) {
+        let local = wakeReplies.localSpeechOnly
+        let lines = wakeReplies.take(call: call, listening: listening)
+        guard enabled else { return }
+        for line in lines {
+            enqueue(line.text, voice: voice, line.tongue, speed: speed, local: local)
+        }
+    }
+
+    func preview(_ text: String, voice: String, _ t: Tongue, speed: Double) {
+        hush()
+        sayLocal(text, voice: voice, t, speed: speed)
     }
 
     static func all(_ t: Tongue) -> [AVSpeechSynthesisVoice] {

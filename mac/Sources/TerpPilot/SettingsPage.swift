@@ -105,7 +105,7 @@ struct SettingsPage: View {
             Heading(text: "Spoken replies")
             Block {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Your Mac speaks by default. If you turn this on, the server below receives the text of replies, reminders and anything you ask Terp to read aloud. Approval prompts stay on this Mac.")
+                    Text("Your Mac speaks by default. If enabled, this server can receive the text of replies, reminders and anything you ask Terp to read aloud, including words from your windows. Reading a helper’s answer aloud can send it here even with “Answer out loud” off. Your Mac speaks approval prompts and their results locally.")
                         .font(.system(size: 13)).foregroundStyle(Look.dim).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Text("Reply server address").font(.system(size: 13.5)).foregroundStyle(Look.dim).frame(width: 170, alignment: .leading).accessibilityHidden(true)

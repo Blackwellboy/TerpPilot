@@ -217,7 +217,9 @@ import TerpCore
         let pending = Voice()
         var delivered: [String] = []
         pending.localForTest = { delivered.append("local " + $0) }
-        pending.playbackForTest = { text, address, _, _ in
+        var complete: ((Bool) -> Void)?
+        pending.playbackForTest = { text, address, _, done in
+            complete = done
             delivered.append(address + " " + text)
             return Task { @MainActor in }
         }
@@ -263,6 +265,36 @@ import TerpCore
         _ = result("fresh", current, held: false)
         check("unchanged speech and transcription-only edits preserve replies",
               held != nil && kept.map(\.text) == ["kept"] && delivered == ["\(b) fresh"])
+        pending.stopReplies()
+
+        delivered.removeAll()
+        let route = pending.replyID
+        func receipt(held: Bool) {
+            _ = pending.result("declined draft", from: route, voice: "", .en, speed: 1,
+                               wakeCall: held ? 7 : nil, listening: held, localOnly: true)
+        }
+        receipt(held: false)
+        _ = result("first", route, held: true)
+        receipt(held: true)
+        _ = result("last", route, held: true)
+        pending.speakHeld(call: 7, listening: true, enabled: true, voice: "", speed: 1)
+        check("an immediate refusal stays local and a wake result waits", delivered == ["local declined draft"])
+        pending.speakHeld(call: 7, listening: false, enabled: true, voice: "", speed: 1)
+        check("a mixed wake batch stays in order and never sends a refused draft",
+              delivered == ["local declined draft", "local first", "local declined draft", "local last"])
+        delivered.removeAll()
+        receipt(held: true)
+        pending.speakHeld(call: 7, listening: false, enabled: false, voice: "", speed: 1)
+        check("muting drains protected replies silently", pending.wakeReplies.isEmpty && delivered.isEmpty)
+        _ = result("old", route, held: false)
+        _ = result("queued", route, held: false)
+        let stale = complete
+        _ = result("waiting", route, held: true)
+        pending.preview("sample", voice: "", .en, speed: 1.25)
+        stale?(false)
+        pending.speakHeld(call: 7, listening: false, enabled: true, voice: "", speed: 1)
+        check("a preview replaces playback without handing old audio to the next reply",
+              delivered == ["\(b) old", "local sample", "\(b) waiting"])
         pending.stopReplies()
     }
 

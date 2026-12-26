@@ -85,7 +85,7 @@ public enum SpeechServer {
 
     /// Only canonical loopback literals and the exact localhost name. A LAN address,
     /// host prefix, or name that happens to resolve to loopback is not a credential boundary.
-    private static func loopback(_ url: URL, raw: String) -> Bool {
+    static func loopback(_ url: URL, raw: String) -> Bool {
         guard let host = url.host?.lowercased(), let start = raw.range(of: "://")?.upperBound else { return false }
         let authority = raw[start...].prefix { $0 != "/" }.lowercased()
         let literal = host == "::1" ? "[::1]" : host
@@ -280,12 +280,15 @@ public enum SpeechServer {
         var ids: [String] = []
         var seen = Set<String>()
         for row in rows {
-            let id: String?
-            if let s = row as? String { id = s }
-            else if let d = row as? [String: Any] { id = (d["id"] as? String) ?? (d["name"] as? String) }
-            else { id = nil }
-            if let id = id?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !id.isEmpty, id.count <= 200, id.rangeOfCharacter(from: .controlCharacters) == nil, seen.insert(id).inserted {
+            let candidates: [String]
+            if let s = row as? String { candidates = [s] }
+            else if let d = row as? [String: Any] {
+                candidates = ["id", "voice_id", "name", "voice"].compactMap { d[$0] as? String }
+            } else { continue }
+            // A blank identifier must not mask the next field, or a label replace a usable ID.
+            let trimmed = candidates.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let id = trimmed.first(where: { !$0.isEmpty }),
+               id.count <= 200, id.rangeOfCharacter(from: .controlCharacters) == nil, seen.insert(id).inserted {
                 ids.append(id)
                 if ids.count == 512 { break }
             }
@@ -319,8 +322,14 @@ public enum SpeechServer {
             "response_format": "wav",
             "speed": min(2.0, max(0.5, speed)),
         ]
+        // Other servers may supply their own model and accept a language hint.
+        let openAI = req.url.map {
+            $0.scheme?.lowercased() == "https" && $0.host?.lowercased() == "api.openai.com" &&
+                ($0.port ?? 443) == 443 && $0.path == "/v1/audio/speech"
+        } ?? false
         if !ttsModel.isEmpty { payload["model"] = ttsModel }
-        if let language { payload["language"] = language.rawValue }
+        else if openAI { payload["model"] = "tts-1" }
+        if let language, !openAI { payload["language"] = language.rawValue }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
 
         let (data, resp) = try await perform(req, timeout: 15, send: send, limit: 12 * 1024 * 1024)

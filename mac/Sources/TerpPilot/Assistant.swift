@@ -712,9 +712,8 @@ struct MCPSession {
         }
         // A wake follow-up may have settled, been withdrawn, or timed out.
         if woken, open, !voice.wakeReplies.isEmpty, job == nil, !busy, !speaking, !locked, !dictating, Date() >= deaf {
-            for reply in voice.wakeReplies.take(call: round, listening: wakeInput) {
-                speak(reply.text, by: reply.tongue)
-            }
+            voice.speakHeld(call: round, listening: wakeInput, enabled: prefs.speaks && !quiet,
+                            voice: prefs.voice, speed: prefs.voiceSpeed)
         }
         if woken, endAfter, open { finishPush() }
         // What was said or done stays for a moment, then only the mark is left.
@@ -1219,7 +1218,7 @@ struct MCPSession {
         overlay.rest()
         var speech: UUID?
         if let result = o.resultSpeech(redirected: instead) {
-            speech = speakResult(result, by: o.usedModel && !instead ? tongue : .en)
+            speech = speakResult(result, by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
         }
         let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits
         late += left.lost.map { ($0, jobVoice) }
@@ -1501,14 +1500,14 @@ struct MCPSession {
     private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text) } }
     /// Preserve the spoken result without masking a second request with our echo.
     /// Approval prompts never go through this queue.
-    private func speakResult(_ text: String, by who: Tongue) -> UUID? {
+    private func speakResult(_ text: String, by who: Tongue, localOnly: Bool = false) -> UUID? {
         guard !text.isEmpty, !halting, !locked, prefs.speaks, !quiet else { return nil }
         return voice.result(text, from: jobVoice, voice: prefs.voice, who, speed: prefs.voiceSpeed,
-                            wakeCall: woken ? round : nil, listening: woken && wakeInput)
+                            wakeCall: woken ? round : nil, listening: woken && wakeInput, localOnly: localOnly)
     }
     /// Terp's own lines are English, and an English voice reads them. What a brain wrote is in the language of the user.
     private func speak(_ t: String, by who: Tongue = .en) { if prefs.speaks && !quiet { voice.say(t, voice: prefs.voice, who, speed: prefs.voiceSpeed) } }
-    func sample(_ id: String, speed: Double? = nil) { voice.sayLocal(tongue.sample, voice: id, tongue, speed: speed ?? prefs.voiceSpeed) }
+    func sample(_ id: String, speed: Double? = nil) { voice.preview(tongue.sample, voice: id, tongue, speed: speed ?? prefs.voiceSpeed) }
 
     /// Every other second: is there something they want to tell or do by themselves?
     private func askKnacks() {
