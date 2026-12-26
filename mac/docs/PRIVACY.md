@@ -9,6 +9,7 @@ Ask it any time: **"What leaves this Mac?"** and **"What do you have on me?"**
 | What | When | To |
 |---|---|---|
 | Your voice | Apple transcribes it on your Mac by default. If you turn on a speech server, it receives speech during calls. Listening for “Hey Terp” and for answers to approval prompts always runs on this Mac. | the speech server you chose, if enabled |
+| Text of spoken replies, reminders and anything you ask Terp to read aloud, including text from windows | when you enable a reply server, even if you use Apple for transcription and planning. Reading a helper's answer aloud can send its text even with **Answer out loud** off. Your Mac speaks approval prompts, their results, private readings omitted from history and Mac voice previews locally. | the reply server you chose under Spoken replies |
 | What you ask, the last eight lines of the talk, the text of the window in front, the titles of your other windows, what you had it remember, timers, alarms, and the names of your routines, lists, snippets and layouts | with every request that is more than a short command | the brain you chose |
 | What a step found: the clipboard, a passage of a document, your calendar, words in a picture, what a command printed | only when that brain asked for the step, to answer you | the brain you chose |
 | Pictures of windows | when a request needs one, and only if you switched them on | the brain you chose, if it can see |
