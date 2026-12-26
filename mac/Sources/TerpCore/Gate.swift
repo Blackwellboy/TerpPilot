@@ -68,10 +68,20 @@ public enum Gate {
     private static let another = Pat(phrase)
     // "Or it will schedule the message" explains a button. Only a time
     // or an outright refusal like "or at all" extends this to sending now.
-    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:at all|ever|(?:at )?any ?time|(?:right )?now|today|tonight|tomorrow|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))\b"#)
+    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:even )?(?:at all|ever|(?:at )?any ?time|(?:right )?now|today|tonight|tomorrow|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))\b"#)
     private static let sentenceEnd = Rule(#"[.;!?—]+\s*"#)
-    private static let conditional = Rule(#"\b(?:if|unless|when|otherwise|in case|provided|should)\b"#, .caseInsensitive)
+    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case|provided|should)\b"#
+    private static let beforeDraft = Rule(#"(?:^|, ?| (?:and|but) )\#(draftCondition)[^,]*$"#, .caseInsensitive)
+    private static let afterDraft = Rule(#"^,? \#(draftCondition)"#, .caseInsensitive)
     private static let keepDraft = Rule(#"(?:^|, ?)(?:(?:and|but|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#, .caseInsensitive)
+    // The condition must govern keeping the draft. In "keep it as a draft
+    // so I can review it when I get home", only the review waits.
+    private static func requiresDraft(_ sentence: String) -> Bool {
+        keepDraft.all(sentence).contains { match in
+            !beforeDraft.has(String(sentence[..<match.range.lowerBound])) &&
+            !afterDraft.has(String(sentence[match.range.upperBound...]))
+        }
+    }
     private static let alternative = Rule(#"\bjust "# + phrase, .caseInsensitive)
     private static let afterObject = Rule(#"\b(?!please\b)[\w'’-]+ (?:please )?just "# + phrase, .caseInsensitive)
     // Allow an object between verbs. A comma alone starts a new command
@@ -85,7 +95,7 @@ public enum Gate {
             if word == "send later" {
                 if timeAfterLater.find(text, from: m.end, here: true) != nil { return "send" }
                 // Saving a draft if delivery fails still permits the attempt.
-                if sentenceEnd.split(text).contains(where: { keepDraft.has($0) && !conditional.has($0) }) { return "send" }
+                if sentenceEnd.split(text).contains(where: requiresDraft) { return "send" }
             }
             return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
         }

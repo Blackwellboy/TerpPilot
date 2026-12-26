@@ -487,6 +487,9 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         s.at = 1
         for goal in ["Don’t click Send later or at all. Leave it in drafts.", "Don't tap Send later or tomorrow",
                      "Never press Send later, or ever", "Don’t click Send later. Just keep the message in drafts.",
+                     "Don’t tap Send Later. Keep it as a draft so I can review it when I get home.",
+                     "Don't press Send Later. Leave it in drafts so I can check if anything is missing.",
+                     "Don’t tap Send Later or even now", "Don't press Send Later, or even tomorrow.",
                      "Don't archive the draft or tap Send later or at any time"] {
             #expect(refused("Send", goal) && refused("Send Later", goal))
             #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), s, goal: goal) != nil)
@@ -501,6 +504,9 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         s.at = 1; s.rows[0].value = "Hello"
         for goal in ["Don’t tap Send Later or it will schedule the message. Send it now.",
                      "Don’t tap Send Later. Send it now. Keep it as a draft if sending fails.",
+                     "Don't tap Send Later or even the reminder will be delayed. Send now.",
+                     "Don't tap Send Later. Send now. If sending fails, keep it as a draft so I can review it when I return.",
+                     "Don't tap Send Later. Send now. Keep it as a draft only if delivery fails.",
                      "Don't click Send Later. If sending fails, leave it in drafts. Send it now.",
                      "Don't click Send Later. Keep it unsent unless I approve sending now."] {
             #expect(refused("Send Later", goal) && !refused("Send", goal))
