@@ -202,6 +202,47 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         }
     }
 
+    @Test func aHistoryHeadingOverTheNewWinnerRulesItOutEvenOutsideTheOldBoard() {
+        let wide = CGRect(x: 0, y: 0, width: 1800, height: 900)
+        let view = Sight(image: nil, lines: [line("Your turn", 670)], frame: wide)
+        let grid = CGRect(x: 525, y: 0, width: 1275, height: 900)
+        let live = ChessMatch.Board(view, splitChessRows(grid))
+        #expect(live.hasAdjacentTable)
+
+        // The old grid started at 600. After it disappears, the winner
+        // at 470 is near the old turn at 710 but underneath a replay label.
+        let label = Row(id: 90, kind: .button, label: "Previous game:", frame: CGRect(x: 380, y: 70, width: 80, height: 20))
+        let end = Sight(image: nil, lines: [line("White won", 430)], frame: wide)
+        let replay = ChessMatch.Board(end, [label], tracking: live)
+        let clean = ChessMatch.Board(end, [], tracking: live)
+        #expect(clean.confirms("White won", replacing: live))
+        #expect(replay.localResults(replacing: live).isEmpty)
+        #expect(!clean.confirms("White won", replacing: live, pending: replay))
+
+        let score = Sight(image: nil, lines: [line("White won", 670), line("1-0", 430)], frame: wide)
+        let mixed = ChessMatch.Board(score, [label], tracking: live)
+        #expect(mixed.confirms("White won", replacing: live))
+        #expect(mixed.localScores(replacing: live).isEmpty && mixed.finalScore("White won", replacing: live) == nil)
+        #expect(ChessMatch.Board(score, [], tracking: live).finalScore("White won", replacing: live) == "1-0")
+    }
+
+    @Test func aWideWindowDoesNotExtendTheReachOfAHistoryButton() {
+        let wide = CGRect(x: 0, y: 0, width: 3000, height: 900)
+        let view = Sight(image: nil, lines: [line("Your turn")], frame: wide)
+        let rows = splitChessRows(wide)
+        func withHeading(_ x: CGFloat) -> ChessMatch.Board {
+            let label = Row(id: 90, kind: .button, label: "Previous game", frame: CGRect(x: x, y: 50, width: 50, height: 20))
+            return ChessMatch.Board(view, rows + [label])
+        }
+        // The board spans 75...675 and the score spans 712.5...870.
+        for x: CGFloat in [0, 1080] {
+            let live = withHeading(x)
+            #expect(live.hasAdjacentTable && live.canSuggest && live.notation == ["1.e4 e5", "2.Nf3 d6"])
+        }
+        #expect(withHeading(50).lostTurn)
+        #expect(withHeading(860).lostTurn)
+    }
+
     @Test func aResultCanReplaceTheTurnInADraggedWindowWithTheScoreStillVisible() {
         let start = board([], rows: splitChessRows(frame))
         let moved = frame.offsetBy(dx: 1420, dy: -450)

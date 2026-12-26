@@ -522,8 +522,9 @@ enum ChessMatch {
             otherHeadings.contains { heading in
                 guard let left = heading.left, let right = heading.right, let top = heading.top,
                       let start = slot.left, let end = slot.right, let bottom = slot.bottom else { return true }
-                return (heading.sameColumn(slot) || left <= end && right >= start) &&
-                    (!visible || top <= bottom + 75)
+                // sameColumn's window-wide tolerance is for finding a move
+                // list, not for extending a heading over a separate panel.
+                return left <= end && right >= start && (!visible || top <= bottom + 75)
             }
         }
         private var advancedAlone = false
@@ -709,11 +710,13 @@ enum ChessMatch {
         }
 
         func localScores(replacing prior: Board) -> Set<String> {
-            Set(scores.compactMap { score in prior.active.contains { $0.near(score.slot) } ? score.value : nil })
+            Set(scores.compactMap { score in
+                !markedAsHistory(score.slot) && prior.active.contains(where: { $0.near(score.slot) }) ? score.value : nil
+            })
         }
 
         private func besideResult(_ slot: Slot, key: String, replacing prior: Board) -> Bool {
-            guard prior.active.contains(where: { $0.near(slot) }) else { return false }
+            guard !markedAsHistory(slot), prior.active.contains(where: { $0.near(slot) }) else { return false }
             if endings[key]?.contains(where: { $0.near(slot) }) == true { return true }
             // A separate heading counts only when it supplies the method.
             return endingSource(for: key, replacing: prior)?.positions.contains { $0.near(slot) } == true
@@ -805,19 +808,19 @@ enum ChessMatch {
                 for i in group {
                     let f = rows[i].frame
                     guard !f.isEmpty, sight.frame.contains(f), f.midX > right, f.minX - right <= unit,
-                          otherHeadings.isEmpty || !markedAsHistory(Slot(f, sight)),
                           abs(f.midY - marker.midY) <= marker.height / 2 else { return nil }
                     bounds = bounds.union(f)
                     right = f.maxX
                 }
             }
-            guard !grid.intersects(bounds), grid.insetBy(dx: -2 * unit, dy: 0).intersects(bounds),
+            let score = Slot(bounds, sight)
+            guard !markedAsHistory(score), !grid.intersects(bounds), grid.insetBy(dx: -2 * unit, dy: 0).intersects(bounds),
                   history.dropFirst(groups.count).allSatisfy({ line in
                       line.slot.row == nil && !line.pairs.isEmpty && bounds.intersects(line.slot.bounds)
                   }) else { return nil }
             func relative(_ r: CGRect) -> CGRect { r.offsetBy(dx: -sight.frame.minX, dy: -sight.frame.minY) }
             return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), window: sight.frame.size,
-                                 grid: Slot(grid, sight), score: Slot(bounds, sight), moves: moves)
+                                 grid: Slot(grid, sight), score: score, moves: moves)
         }
 
         init(_ sight: Sight, _ rows: [Row], tracking prior: Board? = nil, goal: String? = nil, side: String? = nil) {
@@ -997,7 +1000,10 @@ enum ChessMatch {
         func candidate(_ line: String, replacing prior: Board, pending first: Board? = nil) -> Bool {
             // A result in a chat or on a second board cannot end this game.
             let key = resultKey(line)
-            guard let positions = endings[key] else { return false }
+            // A panel can move into the old turn area as the board clears.
+            // Check the actual winner and any companion heading in this read.
+            guard let positions = endings[key],
+                  !endings.values.joined().contains(where: { markedAsHistory($0) }) else { return false }
             if endings.count > 1 {
                 // Keep the specific outcome when a nearby header agrees.
                 guard key != "game over" else { return false }
@@ -1011,7 +1017,7 @@ enum ChessMatch {
             guard let first else { return true }
             // The two lines can straddle the old turn. Compare the winner
             // with the previous winner, not with a separate "Game over" line.
-            guard let before = first.endings[key] else { return false }
+            guard let before = first.endings[key], first.candidate(line, replacing: prior) else { return false }
             return positions.allSatisfy { end in before.allSatisfy { end.near($0) } }
         }
 
