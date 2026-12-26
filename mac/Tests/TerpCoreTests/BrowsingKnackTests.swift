@@ -114,9 +114,10 @@ private final class TabServices: Services {
         #expect(service.did == ["close"] && desk.front?.app == "Notes")
     }
 
-    @Test(arguments: ["open", "window", "early", "out of order", "wrong", "ambiguous", "unrelated", "no switch", "no action"])
+    @Test(arguments: ["open", "window", "early", "out of order", "wrong", "ambiguous", "unrelated", "no switch", "no action", "red save", "red invoice"])
     func twoBrowsersRequireAnOrderedSwitch(_ mode: String) async {
-        let safari = browser([(.button, "Settings"), (.button, "Other")])
+        let red = mode.hasPrefix("red ")
+        let safari = red ? browser([(.button, "Invoice"), (.button, "Save")]) : browser([(.button, "Settings"), (.button, "Other")])
         let chrome = browser([(.button, "Start"), (.button, "Back")])
         chrome.key = 2
         chrome.app = "Google Chrome"
@@ -128,7 +129,8 @@ private final class TabServices: Services {
             extra.key = 3; extra.bundle = chrome.bundle
             desk.possible.append(extra)
         }
-        let click = mode == "unrelated" ? #"{"do":"click","id":2}"# : #"{"do":"click","id":1}"#
+        let id = mode == "unrelated" || mode == "red save" ? 2 : 1
+        let click = #"{"do":"click","id":\#(id)}"#
         let bring = mode == "window" ? #"{"do":"window","window":2}"# : #"{"do":"open","app":"Chrome","say":"Ready"}"#
         let reload = #"{"do":"pc","act":"reload"}"#
         let first = mode == "out of order" ? reload : mode == "early" ? bring : click + "\n" + (mode == "no switch" ? reload : bring)
@@ -137,9 +139,10 @@ private final class TabServices: Services {
         service.onAction = { _ in chrome.rows[0].label = "Refreshed" }
         let (p, _) = pilot(desk, [first, second, #"{"do":"ask","say":"Which window?"}"#], service)
         p.approve = { _ in true }
-        let result = await p.run("Click the settings button below the invoice in Safari, then reload in Chrome")
-        let yes = mode == "open" || mode == "window"
-        #expect(safari.pressed == (["early", "out of order"].contains(mode) ? [] : [mode == "unrelated" ? 2 : 1]))
+        let target = red ? "red Save" : "settings"
+        let result = await p.run("Click the \(target) button below the invoice in Safari, then reload in Chrome")
+        let yes = mode == "open" || mode == "window" || mode == "red save"
+        #expect(safari.pressed == (["early", "out of order"].contains(mode) ? [] : [id]))
         #expect(service.did == (yes ? ["reload"] : []))
         #expect(desk.did == (yes || mode == "no action" ? ["window 2"] : []))
         #expect(chrome.did.isEmpty)
@@ -188,24 +191,37 @@ private final class TabServices: Services {
         }
         func go(_ url: String, from: Screen?) throws -> Screen { try desk.go(url, from: from) }
         func has(_ app: String) -> Bool { desk.has(app) }
+        func named(_ name: String) -> (name: String, bundle: String)? {
+            name == "notes" ? ("Notes", "com.apple.Notes") : nil
+        }
         func isRunning(_ app: String) -> Bool { desk.isRunning(app) }
         func quit(_ app: String) throws { try desk.quit(app) }
     }
 
-    @Test(arguments: ["after save", "early", "other app"])
-    func onlyTheNamedAppMayFollowSave(_ mode: String) async {
-        let safari = browser([(.text, "Invoice"), (.button, "Preview")]), desktop = Handoff(safari)
-        let save = #"{"do":"click","id":3}"#
-        let open = mode == "other app" ? #"{"do":"open","app":"Music"}"# : #"{"do":"open","app":"Notes"}"#
-        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
-        let brain = Script([mode == "early" ? open : save + "\n" + open, done, #"{"do":"ask","say":"Which app?"}"#])
-        let p = Pilot(desktop: desktop, services: nil, planner: { brain }, thinker: { _ in brain })
+    private func savePlan(_ desktop: Handoff, _ lines: [String], _ services: TabServices? = nil) -> (Pilot, Script) {
+        let brain = Script(lines), safari = desktop.desk.s!
+        let p = Pilot(desktop: desktop, services: services, planner: { brain }, thinker: { _ in brain })
         // Save becomes visible after the shortcut lookup, in the planner's first view.
         p.emit = { if case .thinking = $0, safari.row(3) == nil { safari.rows.append(Row(id: 3, kind: .button, label: "Save", web: true)) } }
         p.approve = { _ in true }
-        let result = await p.run("Click Save in Safari then open Notes")
-        #expect(!brain.asked.isEmpty && safari.pressed == (mode == "early" ? [] : [3]))
-        if mode == "after save" {
+        return (p, brain)
+    }
+
+    @Test(arguments: ["after save", "early", "other app", "confirm", "skip confirm"])
+    func onlyTheNamedAppMayFollowSave(_ mode: String) async {
+        let needsConfirm = mode.hasSuffix("confirm")
+        let safari = browser([(.text, "Invoice"), (.button, needsConfirm ? "Confirm" : "Preview")]), desktop = Handoff(safari)
+        let save = #"{"do":"click","id":3}"#
+        let open = mode == "other app" ? #"{"do":"open","app":"Music"}"# : #"{"do":"open","app":"Notes"}"#
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        var first = mode == "early" ? [] : [save]
+        if mode == "confirm" { first.append(#"{"do":"click","id":2}"#) }
+        first.append(open)
+        let (p, brain) = savePlan(desktop, [first.joined(separator: "\n"), done, #"{"do":"ask","say":"Which app?"}"#])
+        let result = await p.run(needsConfirm ? "Click Save in Safari, then click Confirm, then open Notes" : "Click Save in Safari then open Notes")
+        let presses = mode == "early" ? [] : mode == "confirm" ? [3, 2] : [3]
+        #expect(!brain.asked.isEmpty && safari.pressed == presses)
+        if mode == "after save" || mode == "confirm" {
             #expect(result?.status == .done && brain.asked.count == 2)
             #expect(desktop.desk.did == ["open notes"] && desktop.current()?.key == desktop.notes.key)
         } else {
@@ -214,24 +230,57 @@ private final class TabServices: Services {
     }
 
     @Test(arguments: [false, true])
-    func aScrollToFindSaveDoesNotCountAsTheScrollAfterIt(_ finish: Bool) async {
+    func openTheInvoiceUsesTheLinkInSafari(_ launch: Bool) async {
+        let safari = browser([(.link, "Invoice"), (.text, "Editing")]), desktop = Handoff(safari)
+        safari.onPress = { page, row in if row.id == 1 { page.rows[1].label = "Invoice details" } }
+        let open = launch ? #"{"do":"open","app":"Invoice"}"# : #"{"do":"click","id":1}"#
+        let plan = [#"{"do":"click","id":3}"#, open, #"{"do":"done","expect":"Invoice details"}"#]
+        let (p, _) = savePlan(desktop, [plan.joined(separator: "\n"), #"{"do":"ask","say":"Which invoice?"}"#])
+        let result = await p.run("Click Save in Safari, then open the invoice")
+        #expect(desktop.desk.did.isEmpty && desktop.current()?.key == safari.key)
+        #expect(safari.pressed == (launch ? [3] : [3, 1]))
+        #expect((result?.status == .done) == !launch)
+    }
+
+    @Test func returningToABrowserReleasesTheNotesWindow() async {
+        let safari = browser([(.text, "Invoice"), (.text, "Editing")]), desktop = Handoff(safari)
+        let chrome = browser([(.button, "Retry"), (.text, "Pending")]), service = TabServices()
+        chrome.key = 3; chrome.app = "Google Chrome"; chrome.bundle = "com.google.Chrome"
+        desktop.desk.possible.append(chrome)
+        service.onAction = { _ in
+            #expect(desktop.current()?.key == chrome.key && chrome.pressed.isEmpty)
+            chrome.rows[1].label = "Reloaded"
+        }
+        chrome.onPress = { page, _ in page.rows[1].label = "Retried" }
+        let first = #"{"do":"click","id":3}"# + "\n" + #"{"do":"open","app":"Notes"}"#
+        let last = [#"{"do":"pc","act":"reload"}"#, #"{"do":"click","id":1}"#, #"{"do":"done","expect":"Retried"}"#]
+        let (p, _) = savePlan(desktop, [first, #"{"do":"open","app":"Chrome"}"#, last.joined(separator: "\n")], service)
+        let result = await p.run("Click Save in Safari, then open Notes, then reload in Chrome, then click Retry")
+        #expect(desktop.desk.did == ["open notes", "window 3"] && desktop.current()?.key == chrome.key)
+        #expect(safari.pressed == [3] && desktop.notes.did.isEmpty && chrome.pressed == [1])
+        #expect(service.did == ["reload"] && result?.status == .done)
+    }
+
+    @Test(arguments: ["none", "down", "bottom"])
+    func aScrollToFindSaveDoesNotCountAsTheScrollAfterIt(_ way: String) async {
         let s = browser([(.text, "Invoice"), (.text, "Editing")]), desk = Desk(s)
         s.onScroll = { page in
             if page.row(3) == nil { page.rows.append(Row(id: 3, kind: .button, label: "Save", web: true)) }
-            else { page.rows.append(Row(id: 4, kind: .text, label: "End of invoice")) }
+            else { page.rows.append(Row(id: 4, kind: .text, label: page.did.last == "scroll bottom" ? "End of invoice" : "More rows")) }
         }
         s.onPress = { page, _ in page.rows[1].label = "Saved" }
         let find = #"{"do":"scroll","way":"down"}"# + "\n" + #"{"do":"look"}"#
         var next = [#"{"do":"click","id":3}"#]
-        if finish { next.append(#"{"do":"scroll","way":"bottom"}"#) }
-        // Proving the save alone must not discharge the later scroll.
-        next.append(finish ? #"{"do":"done","expect":"End of invoice"}"# : #"{"do":"done","expect":"Saved"}"#)
+        if way != "none" { next.append(#"{"do":"scroll","way":"\#(way)"}"#) }
+        // Each check is fresh and true. Only the bottom scroll fulfills the goal.
+        let proof = way == "bottom" ? "End of invoice" : way == "down" ? "More rows" : "Saved"
+        next.append(#"{"do":"done","expect":"\#(proof)"}"#)
         let (p, brain) = pilot(desk, [find, next.joined(separator: "\n"), #"{"do":"ask","say":"Continue?"}"#])
         p.approve = { _ in true }
         let result = await p.run("click Save in Safari then scroll to the bottom in Safari")
         #expect(brain.asked.count >= 2 && desk.did.isEmpty)
-        #expect(s.did == ["scroll down", "press Save"] + (finish ? ["scroll bottom"] : []))
-        #expect((result?.status == .done) == finish)
+        #expect(s.did == ["scroll down", "press Save"] + (way == "none" ? [] : ["scroll " + way]))
+        #expect((result?.status == .done) == (way == "bottom"))
     }
 
     @Test func terminalCannotTakeChromesCloseShortcut() async {

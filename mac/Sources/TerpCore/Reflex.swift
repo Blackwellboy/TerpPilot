@@ -397,7 +397,7 @@ public enum Reflexes {
 
         // A named app after a browser command is an explicit handoff,
         // never permission to open an arbitrary app or window.
-        var application: String? = nil
+        var application: (name: String, bundle: String)? = nil
 
         func here(_ screen: Screen?, _ desktop: Desktop) -> Bool {
             application == nil && Reflexes.here(tail, screen, desktop, planned: true)
@@ -436,14 +436,18 @@ public enum Reflexes {
                     && (expected["text"] == nil || expected["text"] == step.string("text").map(Words.joined))
             }
             switch verb {
-            case "click", "press", "tap", "select", "choose":
+            case "click", "press", "tap", "select", "choose", "open":
                 guard let object = aim.full(command)?[2] else { return false }
                 // "below the invoice" locates Settings. Invoice itself can
                 // be clicked to expand it, but that cannot advance the plan.
                 let target = relativeTo.replace(object, "")
                 let row = step.act == "click" ? screen?.row(step.id) : nil
                 guard let name = menu ?? row.map({ Words.joined($0.name) }), !name.isEmpty else { return false }
-                return target == name || kindWord.replace(target, "") == name
+                if target == name || kindWord.replace(target, "") == name { return true }
+                // A position or color can distinguish two controls with the same
+                // label. Never use the neighboring landmark as the target.
+                let label = qualifier.replace(target, "")
+                return label == name || kindWord.replace(label, "") == name
             case "reload", "refresh":
                 return act == "reload" || chord == Chord("cmd+r") || menu == "reload page" || menu == "reload"
             case "close":
@@ -452,6 +456,8 @@ public enum Reflexes {
             case "scroll":
                 guard step.act == "scroll" else { return false }
                 let way = step.string("way") ?? "down"
+                if let hit = fixed.first(where: { $0.0.full(command) != nil }),
+                   case .scroll(let direction) = hit.1 { return way == direction }
                 if let edge = Reflexes.toEdge(command) { return way == edge }
                 return way == (command.split(separator: " ").contains("up") ? "up" : "down")
             case "go": return (act == "back" && command == "go back") || (act == "forward" && command == "go forward")
@@ -460,16 +466,28 @@ public enum Reflexes {
         }
     }
 
+    private static let qualifier = Rule(#"^(?:(?:red|green|blue|yellow|orange|purple|gray|grey|black|white|first|second|third|last|top|bottom|left|right) )+"#)
     private static let relativeTo = Rule(#" (?:above|below|under|beneath|beside|near|next to|to the (?:left|right) of|in front of|behind|inside|within) .+$"#)
     private static let openApp = Rule(#"(?:open|launch) (?:the )?([a-z0-9]+(?: [a-z0-9]+){0,5}?)(?: app)?"#)
 
-    static func browserSequence(_ requests: [String]) -> [BrowserScope] {
+    static func browserSequence(_ requests: [String], after done: Int, on desktop: Desktop) -> [BrowserScope] {
         var result: [BrowserScope] = []
-        for text in requests {
-            if let scope = browserScope(text) { result.append(scope) }
-            else if !result.isEmpty, let name = openApp.full(civil(text))?[1] {
-                result.append(BrowserScope(command: "", tail: "", application: name))
-            }
+        var previous: BrowserScope?
+        for (i, text) in requests.enumerated() {
+            let command = civil(text)
+            let next: BrowserScope
+            if let scope = browserScope(text) { next = scope }
+            else if let previous {
+                if let name = openApp.full(command)?[1], let app = desktop.named(name), !app.bundle.isEmpty {
+                    next = BrowserScope(command: "", tail: "", application: (name, app.bundle))
+                } else if previous.application == nil, browserControl.has(command) || command.hasPrefix("open ") {
+                    // “Click Confirm” or “open the invoice” still belongs
+                    // to the same browser, even after a local shortcut.
+                    next = BrowserScope(command: command, tail: previous.tail)
+                } else { continue }
+            } else { continue }
+            previous = next
+            if i >= done { result.append(next) }
         }
         return result
     }

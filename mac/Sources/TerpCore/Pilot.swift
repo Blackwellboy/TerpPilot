@@ -2109,15 +2109,16 @@ public final class Pilot: @unchecked Sendable {
         var typing = TypingPlace(screen)
         var lostCursor = false
         let requests = tongue.parts(goal)
-        let destinations = Reflexes.browserSequence(Array((requests.isEmpty ? [goal] : requests).dropFirst(already.count)))
+        let destinations = Reflexes.browserSequence(requests.isEmpty ? [goal] : requests, after: already.count, on: desktop)
         var completedBrowsers = 0, switchedBrowser = false, openedWindow: Int?
         // Keep the last browser bound until an explicitly named app is open.
         var destination: Reflexes.BrowserScope? { destinations.dropFirst(completedBrowsers).first ?? destinations.last }
         let wrongWindow = "Bring the browser window or tab you meant to the front and ask again."
         func stillThere() throws {
             guard let destination else { return }
-            if let openedWindow, completedBrowsers == destinations.count {
-                guard screen?.key == openedWindow, desktop.current()?.key == openedWindow, screen?.isClosed == false else { throw News(description: wrongWindow) }
+            if let openedWindow, let app = destination.application, completedBrowsers == destinations.count {
+                guard let front = desktop.current(), front.key == openedWindow, front.bundle == app.bundle, !front.isClosed,
+                      screen?.key == openedWindow, screen?.bundle == app.bundle, screen?.isClosed == false else { throw News(description: wrongWindow) }
             } else if !destination.here(screen, desktop) { throw News(description: wrongWindow) }
         }
         emit(.thinking)
@@ -2280,6 +2281,7 @@ public final class Pilot: @unchecked Sendable {
                     else { trouble = "unknown step \(step.act.cut(90).json)" }
                     if ran.count > priorSteps && matchesBrowser {
                         completedBrowsers += 1
+                        openedWindow = nil
                         switchedBrowser = false
                     }
                 } catch let d as Declined {
@@ -2337,10 +2339,12 @@ public final class Pilot: @unchecked Sendable {
                     do {
                         if let destination, let app = destination.application {
                             guard completedBrowsers < destinations.count, kind == "open",
-                                  e.string("app")?.trimmingCharacters(in: .whitespaces).lowercased() == app,
-                                  desktop.has(app) else { return finish(.ask, wrongWindow) }
+                                  e.string("app")?.trimmingCharacters(in: .whitespaces).lowercased() == app.name,
+                                  desktop.named(app.name)?.bundle == app.bundle, desktop.has(app.name) else { return finish(.ask, wrongWindow) }
                             try await move(e, words)
-                            guard let arrived = screen, !arrived.isClosed, desktop.current()?.key == arrived.key else { return finish(.ask, wrongWindow) }
+                            guard let arrived = screen, !arrived.isClosed, arrived.bundle == app.bundle,
+                                  let front = desktop.current(), front.key == arrived.key, front.bundle == app.bundle, !front.isClosed
+                            else { return finish(.ask, wrongWindow) }
                             completedBrowsers += 1
                             openedWindow = arrived.key
                             switchedBrowser = false
