@@ -433,16 +433,19 @@ class Runs:
             r = self.host.do(text, still=still, **(dict(window=hwnd) if hwnd else {}), **(dict(phone=True) if phone else {}))
         finally:
             self.at_step = ""
-        if hwnd or isinstance(getattr(self.target, "entry", None), Destination):
-            if (r or {}).get("status") == "done" and any(isinstance(x, dict) and (x.get("do") in MOVES - {"answer", "think"} or x.get("do") == "pc" and x.get("app")) for x in r.get("steps") or ()):
-                self.target.bound = RELEASED
-            elif hwnd:
-                try:
-                    self.follow(after=r or {})
-                except Trouble as e:
-                    if (r or {}).get("status") not in FINE:
-                        return dict(r or dict(status="failed", say=str(e)), lost_target=True)
-                    # Don't retry a successful step. The next one must check this same missing target.
+        # Even a launch before the first wait changes where the next step goes.
+        if (r or {}).get("status") == "done" and any(
+            isinstance(x, dict) and (x.get("do") in MOVES - {"answer", "think"} or x.get("do") == "pc" and x.get("app"))
+            for x in r.get("steps") or ()
+        ):
+            self.target.bound = RELEASED
+        elif hwnd:
+            try:
+                self.follow(after=r or {})
+            except Trouble as e:
+                if (r or {}).get("status") not in FINE:
+                    return dict(r or dict(status="failed", say=str(e)), lost_target=True)
+                # Don't retry a successful step. The next one must check this same missing target.
         return r
 
     def intact(self, chain):

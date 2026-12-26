@@ -325,12 +325,23 @@ def word():
     h.by_phone, b.timers = True, 1; h.said = "at nine remind me to call Sam"; check("nor for a reminder", no(lambda: b.his("schedule", "At nine, do this", "remind me to call Sam")) is None and not h.asked, h.asked)
     h.said = "when the download is done open it"; no(lambda: b.his("watch", "When the download is done, do this", "open it")); check("when something happens: the same", len(h.asked) == 1, h.asked)
     h.said = "when I say good night, mute the PC"; no(lambda: b.his("routine", "Save good night", "good night", "mute the PC")); check("and a routine", len(h.asked) == 2, h.asked)
-    ran, h.asked = [], []; h.do = lambda ask, **more: ran.append((ask, more)) or dict(status="done"); h.log = h.say = lambda *a, **k: None; h.addons, h.order = {}, ""
+    ran, h.asked, stop_in_line = [], [], False
+    def dispatch(ask, *, still, **more):
+        job = app.Errand()
+        job.still = still
+        if stop_in_line: b.stop()
+        if not job.begin(): return dict(status="stopped")
+        ran.append((ask, more))
+        return dict(status="done")
+    h.do = dispatch; h.log = h.say = lambda *a, **k: None; h.addons, h.order = {}, ""
     b.state = dict(routines={"codex": dict(steps=["tell codex {it}"]), "night": dict(steps=["mute the PC", "lock the PC"])}); b.running, b.runs, b.turn, b.closed, b.recent = set(), 0, 0, False, [(time.time(), "tell codex yes", False)]
     b.begun(); b.timers = None; b.lock = threading.RLock(); b.jot = lambda: None
     def goes(phone):
         run = habits.course.new("codex", ["tell codex yes"]); run["cues"] = [None]; b.state["course"] = run; b.go("codex", [("tell codex yes", None, None)], 0, [0], run, phone)
     goes(True); goes(False); check("a routine it started: no step is his own word", ran == [("tell codex yes", dict(phone=True)), ("tell codex yes", {})], ran)
+    stop_in_line = True; goes(True)
+    check("Stop before a phone step begins keeps it from running", b.state["course"]["how"] == "stopped" and len(ran) == 2, ran)
+    stop_in_line = False
     b.names, b.go, n = {"codex": "codex", "night": "night"}, lambda name, asks, turn, todo, run, phone, *rest: ran.append((name, phone)), len(ran); h.said = "run codex with yes"; b.run(dict(name="codex", **{"with": "yes"}), None); until(lambda: len(ran) > n); check("it is passed on", ran[-1][0] == "codex" and ran[-1][-1] is True, ran[-1])
     b.names, b.certain, h.asked = {"codex": "codex", "night": "night"}, lambda step: True, []
     said = no(lambda: b.edited(dict(edit=dict(act="insert", name="night", at=0, steps=["open the door"]))))

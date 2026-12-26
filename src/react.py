@@ -788,6 +788,71 @@ class React:
                          el.GetCurrentPropertyValue(pages.VALUE) if kind == 50030 else None))
         raise Trouble("I could not verify where the button belongs")
 
+    @staticmethod
+    def behind_window(page, hit, x, y, control):
+        """A browser can receive a direct tap behind another application.
+        Ask its own provider for the exact point, including both documents.
+        Never use a rectangle alone or excuse an overlay inside the browser.
+        """
+        pid = page.at.get("pid")
+        if not pid or not hit.CurrentProcessId or hit.CurrentProcessId == pid:
+            return None
+        hwnd = page.at["window_id"]
+        other = native.at(x, y)
+        if not other or other == hwnd:
+            return None
+        a = pages.client()
+        cover = a.ElementFromHandle(other)
+        if (not cover or not cover.CurrentProcessId or cover.CurrentProcessId == pid
+                or not pages.Page.part_of(hit, {"el": cover})):
+            return None
+        # The legacy tree has its own runtime IDs. Cross the two trees
+        # only at uniquely identified frames, then compare within each.
+        docs = pages.pages_in(a.ElementFromHandle(hwnd), hwnd)
+        if len(docs) >= 12:                       # pages_in can be clipped
+            return None
+        expected = []
+        for doc in (page.doc, page.outer_page[0]):
+            key = pages.address_of(doc), pages.box_of(doc)
+            matches = [d for d in docs if (pages.address_of(d), pages.box_of(d)) == key]
+            if not key[0] or len(matches) != 1 or not a.CompareElements(matches[0], doc):
+                return None
+            expected.append(key)
+        root = page.guess(x, y)
+        if not root:
+            return None
+        time.sleep(.016)                          # as in Page.lands, the first reply is a guess
+        item = root.accHitTest(x, y)
+        path, found, button = [], [], False
+        while item and not isinstance(item, int) and len(path) < 40:
+            item = item.QueryInterface(pages.U.IAccessible)
+            identity = tuple(a.ElementFromIAccessible(item, 0).GetRuntimeId() or ())
+            if not identity:
+                return None
+            role = item.accRole(0)
+            left, top, width, height = item.accLocation(0)
+            box = left, top, left + width, top + height
+            if not path and not pages.holds_spot(box, x, y):
+                return None
+            path.append((identity, role, box))
+            if role in pages.PUSHED or role in pages.ANSWERS:
+                if (not control or button or found or control["at"] != box or
+                        {"Button": 43, "Hyperlink": 30, "CheckBox": 44, "RadioButton": 45, "MenuItem": 12}.get(control["role"]) != role
+                        or (item.accName(0) or "").strip() != control["label"]
+                        or role == 30 and item.accValue(0) != control["value"]):
+                    return None
+                button = True
+            if role == 15:
+                url = item.accValue(0)
+                if url:
+                    found.append((url, box))
+                    if len(found) == 2:
+                        return path if found == expected and button == bool(control) else None
+                elif not found or box != found[0][1]:     # Chromium's unnamed frame wrapper
+                    return None
+            item = item.accParent
+        return None
+
     def press(self, row, page, step, seen):
         """The last look before the press, and then the press. Gives whether he was asked."""
         pilot, scene, web = self.host.terppilot, None, not isinstance(page, Pane)
@@ -800,7 +865,9 @@ class React:
         def local(items):
             return [q for q in items if pages.inside(q[2], patch) or pages.holds_spot(q[2], x, y)]
 
+        background = None
         def ready(x, y):
+            nonlocal background
             if colour:
                 if hits:
                     time.sleep(max(0, asked + ANSWER - time.perf_counter()))
@@ -842,8 +909,11 @@ class React:
                 try:
                     hit = pages.client().ElementFromPoint(pages.w.POINT(x, y))
                     if not hit or not pages.Page.part_of(hit, row if hits else {"el": doc}):
-                        raise Stop("the nested page no longer owns that spot")
-                except LOST as error:
+                        proof = hit and self.behind_window(page, hit, x, y, row if hits else None)
+                        if not proof or background and background != proof:
+                            raise Stop("the nested page no longer owns that spot")
+                        background = proof
+                except LOST + (AttributeError, TypeError, OSError) as error:
                     raise Stop("I could not verify the nested page at that spot") from error
             pilot.check()
         if "spot" in row:                       # only a place in the picture: whatever lies there has to be harmless as well

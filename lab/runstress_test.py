@@ -235,6 +235,39 @@ for case in ("say", "replay", "resume", "skip before", "skip after", "wait", "pr
         ok(f"a condition alone does not block replay ({case})", keys == expected + expected[:1], (back, keys))
     h.close()
 
+# An app launch can be the first window change, even with no prior wait.
+for case in ("bare", "condition", "dialog"):
+    prefix = ["if it says Offline, say connection is down"] if case == "condition" else []
+    middle = ["wait until it says Ready", "press save"] if case == "dialog" else []
+    host, h = begin("launch_" + case, stream_mode=prefix + ["open Twitch"] + middle + ["press Tab"])
+    at, live, keys = [7], {7: 107, 9: 109}, []
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    h.kin = lambda child, owner: (child, owner) == (12, 9)
+    h.shown = lambda hwnd: "Offline" if hwnd == 7 else "Ready"
+    def action(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        if text == "open Twitch":
+            at[0] = 9
+            step = dict(do="open", name="Twitch") if case == "bare" else dict(do="open", app="Twitch")
+            return dict(status="done", steps=[step], quick=case == "bare")
+        if text == "press save":
+            at[0], live[12] = 12, 112
+            return dict(status="done", steps=[dict(do="click", id=1)])
+        if text == "press Tab": keys.append(window or at[0])
+        return dict(status="done", steps=[dict(do="key", keys="Tab")])
+    host.do = action
+    h.begin("stream mode"); over(h)
+    at[0] = 7
+    step = {"bare": "two", "condition": "three", "dialog": "four"}[case]
+    back = say(h, f"do step {step} again"); over(h)
+    if case == "dialog":
+        ok("a wait after launch restores the verified dialog", keys == [12, 12], (keys, back))
+    else:
+        ok(f"no replay in the foreground app after launch ({case})", isinstance(back, Trouble) and keys == [9], (keys, back))
+        say(h, "go on from step one" if case == "bare" else "go on from step two"); over(h)
+        ok(f"restarting at the launch is safe ({case})", keys == [9, 9], keys)
+    h.close()
+
 # ---- a pause after a wait
 host, h = begin("paused_window", stream_mode=["wait until it says Ready", "ask me before you go on", "type hello"])
 h.window, host.yes, at, told, do = "Ready", False, [7], [], host.do

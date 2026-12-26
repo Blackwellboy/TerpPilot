@@ -205,6 +205,7 @@ def light_in_button():
         r.unchanged = refresh
         client = Fake(wanted=None, CompareElements=lambda a, b: a is b,
                       ControlViewWalker=Fake(GetParentElement=lambda e: el.parent if e is el else doc))
+        behind, docs, probes = "-behind" in change, [], []
         if "frame" in change:
             # Page.once sees an empty browser document, then selects the richer document inside it.
             top = Fake(CurrentIsOffscreen=False, CurrentBoundingRectangle=Fake(left=0, top=0, right=350, bottom=120),
@@ -233,7 +234,43 @@ def light_in_button():
             page.known_page = Fake(layers=False, placed=True)
             page.allow, page.now, page.paints_in, page.choices, page.painted = nothing, nothing, nothing, dict, {}
             page.still_there = lambda **kw: react.pages.Page.still_there(page, **kw)
+            if behind:
+                # UIA hits the covering app. Only the browser's own provider
+                # can verify the spot through both frames at this point.
+                if not change.endswith("-no-pid"): page.at["pid"] = 101
+                other = Fake(CurrentProcessId=202)
+                root.hit = Fake(CurrentProcessId=303, up=top if change.endswith("-overlay") else other)
+                if change.endswith("-same-pid"): root.hit.CurrentProcessId = 101
+                if change.endswith("-owner-pid"): other.CurrentProcessId = 101
+                if change.endswith("-unknown-pid"): root.hit.CurrentProcessId = 0
+                if change.endswith("-missing-pid"): other.CurrentProcessId = 0
+                client.ElementFromHandle = {3: root, 4: other}.__getitem__
+                client.ElementFromIAccessible = lambda item, child: item
+                docs = [top, doc]
+                if change.endswith("-duplicate"): docs.append(Fake(**vars(doc)))
+                if change.endswith("-substitute"): docs[1] = Fake(**vars(doc))
+
+                def legacy(identity, role, location, parent=None, value="", label=""):
+                    item = Fake(accParent=parent, accRole=lambda _: role, accLocation=lambda _: location,
+                                accName=lambda _: label, accValue=lambda _: value, GetRuntimeId=lambda: (identity,))
+                    item.QueryInterface = lambda interface: item
+                    return item
+                outer = legacy(1, 15, (0, 0, 350, 120), value="https://host.test/")
+                inner = legacy(2, 15, (0, 0, 320, 80), outer, page.url)
+                button = legacy(3, 43, (10, 10, 300, 60), inner, label="Ready")
+                if change.endswith("-identity"):
+                    button.GetRuntimeId = lambda: (33 if asks else 3,)
+                spot = (90, 28, 24, 24) if change.endswith("-outside") else (24, 28, 24, 24)
+                graphic = legacy(4, 40, spot, inner if canvas else button)
+                if change.endswith("-covered"): graphic.accParent = legacy(5, 43, (10, 10, 300, 60), inner, label="Pay")
+                def probe(x, y):
+                    probes.append((x, y))
+                    return None if change.endswith("-miss") else graphic
+                page.guess = lambda x, y: Fake(accHitTest=probe)
         with patch.object(react.pages, "client", return_value=client), patch.object(react.pages, "depth", return_value=None), \
+                patch.object(react.native, "at", return_value=4 if behind else 3), \
+                patch.object(r, "behind_window", wraps=r.behind_window) as covering, \
+                patch.object(react.pages, "pages_in", return_value=docs), \
                 patch.object(react.pages, "bubbles", return_value=bubbles), patch.object(engine.native, "kind", return_value="Chrome"), \
                 patch.object(engine.native, "press", side_effect=AssertionError("never dispatch a native click")), \
                 patch.object(engine.gaming, "closed", return_value=False), patch.object(engine.handover, "above", return_value=False), \
@@ -256,7 +293,12 @@ def light_in_button():
                     r.press(target, page, dict(colour="green"), clock())
             except (react.Stop, react.Trouble, react.No, engine.Halt):
                 pass
-        if change in ("ask", "ask-named", "ask-frame"):
+        if behind:
+            early = change.endswith(("-pid", "-overlay", "-duplicate", "-substitute"))
+            checks = 2 if asks else 1
+            check(f"the covering window was hit and the browser checked only when safe: {change}",
+                  covering.call_count == checks and probes == [(36, 40)] * (0 if early else checks), probes)
+        if change in ("ask", "ask-named", "ask-frame", "ask-frame-behind"):
             check("approval kept the ordinary serializable click and Undo receipt",
                   receipts == ["started", dict(do="click", id=3, careful="Confirm")] and
                   len(pilot.steps) == 1 and json.loads(json.dumps(pilot.steps))[0]["id"] == 3, receipts)
@@ -270,19 +312,23 @@ def light_in_button():
     check("approval presses only the original light", got == ([(36, 40)], [(3, "Confirm")]), got)
     got = attempt("ask-named")
     check("a named button still uses the ordinary approved click", got == ([(160, 40)], [(3, "Confirm")]), got)
-    for change in ("frame", "canvas-frame", "ask-frame"):
+    for change in ("frame", "canvas-frame", "ask-frame", "canvas-frame-behind", "ask-frame-behind"):
         got = attempt(change)
-        check(f"the same nested document accepts its exact spot: {change}", got == ([(36, 40)], [(3, "Confirm")] if change == "ask-frame" else []), got)
+        check(f"the same nested document accepts its exact spot: {change}", got == ([(36, 40)], [(3, "Confirm")] if change.startswith("ask") else []), got)
     for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind",
                    "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced",
-                   "ask-frame-overlay"):
+                   "ask-frame-overlay", "ask-frame-behind-identity"):
         got = attempt(change)
         check(f"the question cannot authorize a different spot: {change}", got == ([], [(3, "Confirm")]), got)
     got = attempt("canvas")
     check("the unchanged canvas accepts one tap on a cached reading", got == ([(36, 40)], []), got)
     for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop",
                    "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab", "frame-sibling",
-                   "canvas-frame-overlay", "canvas-frame-sibling", "canvas-frame-unknown", "canvas-frame-late"):
+                   "canvas-frame-overlay", "canvas-frame-sibling", "canvas-frame-unknown", "canvas-frame-late",
+                   "canvas-frame-behind-miss", "canvas-frame-behind-outside", "canvas-frame-behind-overlay",
+                   "canvas-frame-behind-no-pid", "canvas-frame-behind-same-pid", "canvas-frame-behind-covered",
+                   "canvas-frame-behind-owner-pid", "canvas-frame-behind-unknown-pid", "canvas-frame-behind-missing-pid",
+                   "canvas-frame-behind-duplicate", "canvas-frame-behind-substitute"):
         got = attempt(change)
         check(f"no press on a changed light or button: {change}", got == ([], []), got)
 

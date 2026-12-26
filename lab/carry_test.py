@@ -121,7 +121,7 @@ def mixed():
     from types import SimpleNamespace
     from unittest.mock import patch
     import carry, strokes, system, undo
-    folder, photo, paper = r"C:\reports\Taxes", r"C:\in\photo.png", r"D:\in\paper.pdf"
+    folder, photo, paper = r"C:\reports\Taxes", r"C:\in\photo.png", r"D:\folder\paper.pdf"
     dest = lambda p: os.path.join(folder, os.path.basename(p))
 
     def attempt(paths, here=True, yes=True, stop=False, fail=None, folder=folder):
