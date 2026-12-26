@@ -1547,6 +1547,49 @@ def test_chess_game_over_in_the_sidebar_does_not_end_the_live_game():
     assert (o.status, s.pressed, len(b.asked)) == ("done", [1, 1], 2) and "Black won" in o.say
 
 
+@pytest.mark.parametrize("mode", ["shift", "renumber", "recover", "final check", "stop"])
+def test_chess_displaced_panel_never_supplies_a_deferred_report(mode):
+    s = chessboard()
+    s.frame = Rect(0, 0, 1300, 720)
+    tab = row(7, "tab", "Chess", selected=True)
+    def panel(x, start):
+        return [row(start + i, "text", label, frame=Rect(x, 70 + i * 30, 160, 20))
+                for i, label in enumerate(("Previous game", "23. Rxd8+ Kxd8", "1-0"))]
+    s.swap(2, label="White to move", frame=Rect(190, 100, 160, 20))
+    s.swap(3, label="2. Nf3 Nc6", frame=Rect(190, 130, 160, 20))
+    s.rows = s.rows[:3] + [tab] + panel(950, 4)
+    def moved(s, r):
+        s.swap(2, label="Black to move")
+        s.swap(3, label="3. Bb5")
+    s.on_press = moved
+    p, b = make(s, CLICK(1), CLICK(1), words=True)
+    p._settle = lambda: None
+    shifted = [tab] + panel(120, 30 if mode == "renumber" else 4)
+    live = [tab, row(20, "text", "1-0", frame=Rect(190, 100, 160, 20)),
+            row(21, "text", "3. Bb5 a6", frame=Rect(190, 130, 160, 20))]
+    waits = []
+    def wait(seconds):
+        if seconds == .6:
+            waits.append(len(b.asked))
+            assert len(waits) <= 3
+            if mode == "stop" and len(waits) == 2:
+                p.halt()
+            s.rows = live if mode == "final check" or mode == "recover" and len(waits) > 1 else shifted
+        p._check()
+    def twin():
+        if mode == "final check" and s.rows == live:
+            s.rows = shifted
+        return s
+    p._rest, s.twin = wait, twin
+    o = p.run("Play chess as White. Tell me the final score when I get back.")
+    assert s.pressed == [1] and len(b.asked) == 1 and waits == [1] * (3 if mode == "recover" else 2)
+    if mode == "recover":
+        assert o.status == "done" and "1-0" in o.on_return
+    else:
+        assert o.status == ("stopped" if mode == "stop" else "unproven")
+        assert not o.on_return and "1-0" not in o.say
+
+
 @pytest.mark.parametrize("goal, result, ok", [
     ("Play chess with me to win. I am White and you are Black.", "black won", True),
     ("Play chess with me to win. I am White and you are Black.", "white won", False),

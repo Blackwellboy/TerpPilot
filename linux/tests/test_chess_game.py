@@ -452,6 +452,65 @@ def test_chess_previous_game_does_not_freeze_live_ply_between_polls():
     assert (match.ply, match.tries, match.pending) == (6, 0, False)
 
 
+@pytest.mark.parametrize("labels", [
+    ["Previous game", "23. Rxd8+ Kxd8", "1-0"],
+    ["Previous game:", "1-0"],
+    ["23.Rxd8+ Kxd8", "White won"],
+    ["1-0"],
+    ["White to move", "23. Rxd8+ Kxd8"],
+])
+def test_previous_panel_cannot_take_over_a_missing_board(labels):
+    match = game.Match("Play chess as White. Report the score on my return.")
+    assert match.read(two_games("White to move", "2. Nf3 Nc6", "1-0"))[0] == "play"
+    match.moved = match.pending = True
+    match.tries = 1
+    assert match.read(two_games("Black to move", "3. Bb5", "1-0"))[0] == "wait"
+    shifted = FakeScreen([row(40 + i, "text", text, frame=Rect(120, 70 + 30 * i, 160, 20))
+                          for i, text in enumerate(labels)], app="Chess")
+    assert [match.read(game.Board(shifted, None))[0] for _ in range(2)] == ["wait", "unproven"]
+    assert (match.ply, match.tries, match.pending) == (4, 1, True)
+    assert not match.result_verified and not match.on_return
+
+
+@pytest.mark.parametrize("restart", ["1. d4 d5", "2. Bc4 Nf6"])
+def test_same_tab_reset_does_not_inherit_another_move(restart):
+    match = game.Match("Play chess as White. Report the score on my return.")
+    assert match.read(two_games("White to move", "2. Nf3 Nc6"))[0] == "play"
+    match.moved = match.pending = True
+    restarted = two_games("White to move", restart)
+    assert match.displaced(restarted)
+    assert [match.read(restarted)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert match.ply == 4 and match.pending and not match.result_verified and not match.on_return
+
+
+def test_live_board_can_return_after_a_layout_change_and_share_a_previous_score():
+    match = game.Match("Play chess as White. Tell me the final score.")
+    assert match.read(two_games("White to move", "2. Nf3 Nc6", "1-0"))[0] == "play"
+    match.moved = match.pending = True
+    assert match.read(two_games("Black to move", "3. Bb5", "1-0"))[0] == "wait"
+    displaced = FakeScreen([row(2, "text", "Previous game", frame=Rect(120, 70, 160, 20)),
+                            row(3, "text", "1-0", frame=Rect(120, 100, 160, 20))], app="Chess")
+    assert match.read(game.Board(displaced, None))[0] == "wait"
+    assert match.read(two_games("White to move", "3. Bb5 a6", "1-0"))[0] == "play"
+    assert match.ply == 6 and not match.pending
+    assert [match.read(two_games("1-0", "3. Bb5 a6", "1-0"))[0] for _ in range(2)] == ["wait", "done"]
+
+
+@pytest.mark.parametrize("competing", [False, True])
+def test_unlabelled_history_moving_into_the_turn_area(competing):
+    rows = [row(1, "text", "Your turn"), row(2, "text", "23. Rxd8+ Kxd8", frame=Rect(950, 60, 160, 20))]
+    if competing:
+        rows.append(row(3, "text", "3. Bb5 a6"))
+    screen = FakeScreen(rows, app="Chess")
+    match = game.Match("Play chess")
+    assert match.read(game.Board(screen, None))[0] == "play"
+    match.moved = True
+    screen.rows = [row(10, "text", "1-0", frame=Rect(10, 30, 80, 24)),
+                   row(11, "text", "23. Rxd8+ Kxd8", frame=Rect(10, 60, 160, 20))]
+    assert match.read(game.Board(screen, None))[0] == "wait"
+    assert match.read(game.Board(screen, None))[0] == ("unproven" if competing else "done")
+
+
 def test_grouped_history_progress_and_advice_stay_on_the_live_board():
     live = "1. e4 e5 2. Nf3 Nc6"
     s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", live),

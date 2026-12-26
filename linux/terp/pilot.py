@@ -2244,6 +2244,8 @@ class Pilot:
                 board = chess_game.Board(probe, None)
                 if self._side_board and self._chess_stamp(probe, board) != self._side_board:
                     raise Halt()
+                if game.displaced(board):
+                    raise Unsure("I couldn't distinguish this game from a previous game")
                 if not game.candidate and game.blocked(board):
                     raise News("the turn or result changed before the move. Check the board again")
         self._check()

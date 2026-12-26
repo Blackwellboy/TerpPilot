@@ -486,6 +486,7 @@ def requested(goal: str) -> bool:
 OURS = re.compile(r"(?:(?:it(?:'s| is) )?your (?:turn|move)|you (?:are )?to move)")
 COLOR_TURN = re.compile(r"(white|black) to move")
 THEIRS = re.compile(r"(?:opponent(?:'s)? (?:turn|move)|(?:your )?opponent is thinking|waiting for (?:your |the )?opponent(?:'s move)?)")
+PREVIOUS = re.compile(r"(?:previous|last|earlier|past|recent|other) (?:games?|match(?:es)?):?")
 RESULT = re.compile(r"(?:(?:white|black|you|your opponent|opponent) (?:has |have )?(?:(?:won|wins?|lost|loses) on time|"
                     r"(?:won|wins?|lost|loses|resigned|resigns|timed out)(?: by (?:checkmate|resignation|timeout|time|abandonment|forfeit))?)"
                     rf"|checkmate|stalemate|game over|game drawn|draw by {DRAW_REASON}|1-0|0-1|½-½|1/2-1/2)")
@@ -591,6 +592,8 @@ class Board:
     def __init__(self, screen: Screen, picture: Any):
         self.ours, self.theirs, self.results, self.counters, self.history = [], [], [], [], []
         self.colors: list[tuple[str, Spot]] = []
+        self.previous: list[Spot] = []
+        self.moves: list[tuple[tuple[int, str], Spot]] = []
         self.partial = screen.partial
         self.mates: list[tuple[int, str, Spot]] = []
         def spot(row, rect):
@@ -619,6 +622,10 @@ class Board:
         text = flat(text)
         if ply := history_ply(text):
             self.history.append((ply, spot))
+            # Keep the last numbered pair, including White's move when
+            # Black replies on the same line. Row numbers can be reassigned.
+            for offset, move in enumerate(reversed(text.rsplit(".", 1)[1].split())):
+                self.moves.append(((ply - offset, move), spot))
             # Keep the whole line for agreement between readings, not just the last move.
             if text.endswith("#"):
                 self.mates.append((ply, text.replace(". ", "."), spot))
@@ -633,6 +640,8 @@ class Board:
             self.theirs.append(spot)
         elif m := COLOR_TURN.fullmatch(t):
             self.colors.append((m[1], spot))
+        elif PREVIOUS.fullmatch(t):
+            self.previous.append(spot)
         else:
             result = re.sub(r"^game over[.!:, -]+", "", t)
             if (m := re.fullmatch(r"checkmate[.!:, -]+(.+)", result)) and RESULT.fullmatch(m[1]):
@@ -693,6 +702,9 @@ class Match:
         self.on_return = ""
         self.aloud = True
         self._prior_ply = 0
+        self._live_move: tuple[int, str] | None = None
+        self._away_moves: set[tuple[int, str]] = set()
+        self._saw_previous = self._rechecking = False
         self._mate: tuple[int, str, Spot] | None = None
 
     def pin(self, s: Screen) -> None:
@@ -744,6 +756,39 @@ class Match:
 
     def local(self, spot: Spot) -> bool:
         return not self.anchors or any(spot.near(at) for at in self.anchors)
+
+    def displaced(self, board: Board, *, remember: bool = False) -> bool:
+        """A responsive layout can slide a completed game into the old turn's place."""
+        if not self.anchors:
+            return False
+        if any(self.local(at) for at in board.previous):
+            return True
+        here = {move for move, at in board.moves if self.local(at)}
+        away = {move for move, at in board.moves if not self.local(at)}
+        if (here & self._away_moves) - away:
+            return True
+        if self._live_move and here:
+            latest = max(here)
+            if latest[0] < self._live_move[0] or latest[0] == self._live_move[0] and latest != self._live_move:
+                return True  # a restart or a replay can keep the same tab and turn label
+        # If both panels collapsed to a lone score, two readings of it
+        # cannot establish whose score it was. The same score is fine when
+        # our moves remain or the other panel is still separately visible.
+        # A lone move list beside a turn can be the live game's own list.
+        separate = bool(board.previous)
+        if away:
+            separate |= any(not self.local(at) for _, at in board.results)
+            separate |= bool(here and max(away)[0] > max(here)[0])
+        if (self._saw_previous or self._rechecking) and not separate and self._live_move not in here:
+            if any(self.local(at) for _, at in board.results):
+                return True
+        if remember and board.turns:
+            if here:
+                self._live_move = max(here)
+            if separate and away:
+                self._away_moves = set(sorted(away - here)[-16:])
+            self._saw_previous |= separate
+        return False
 
     def _turn(self, board: Board) -> str:
         """A color locates the live panel. It does not assign us that side."""
@@ -858,6 +903,12 @@ class Match:
             if not turn and any(not a.near(b) for a, b in zip(anchors, anchors[1:])):
                 return "unproven", "I couldn't identify one live chessboard."
             self.anchors = anchors
+        if self.displaced(board, remember=True):
+            if self._rechecking or self.candidate:
+                return "unproven", "I couldn't distinguish this game from a previous game."
+            self._rechecking = True
+            return "wait", ""
+        self._rechecking = False
         results = [(line, at) for line, at in board.results if local(at)]
         if results and (not self.anchors or not self.moved and not (ours or theirs)):
             return "unproven", "I couldn't verify a live game in this window."
