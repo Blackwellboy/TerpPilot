@@ -21,7 +21,10 @@ public struct FilesKnack: Knack {
 
     private static let cue = Rule(#"\b(?:screen ?shots?|screen (?:shots?|grab|capture|recording)|download(?:ed|ing|s)?|zip|compress|duplicate|copy|rename|name|folder|how (?:big|large|heavy|much|many)|count|size|trash|bin|delete|throw|eject|unmount|safely)\b"#)
     private static let folderPlaces = ["desktop", "downloads", "documents"], countPlaces = folderPlaces + ["pictures", "movies", "music", "home"]
-    private static let counts = Rule("(?:how many files(?: and folders)? (?:are(?: there)?|do i have)|count (?:the )?files(?: and folders)?) (?:on (?:my |the )?(desktop)|in (?:my |the )?(\(countPlaces.joined(separator: "|")))(?: folder)?)")
+    // The polite form and the direct question use the same folder list.
+    // Each answer gives the separate file and folder totals, never names.
+    private static let countItems = #"(?:files(?: and folders)?|folders(?: and files)?)"#
+    private static let counts = Rule("(?:(?:tell me )?how many \(countItems) (?:are(?: there)?|(?:do )?i have)|count (?:the )?\(countItems)) (?:on (?:my |the )?(desktop)|in (?:my |the )?(\(countPlaces.joined(separator: "|")))(?: folder)?)")
     private static let pathSyntax = Rule(#"[/\\:~]|\.\p{L}"#)
     static let countReceipt = "Counted the files"
     static func isCount(_ step: [String: String]?) -> Bool { step?["do"] == "files" && step?["act"] == "count" }

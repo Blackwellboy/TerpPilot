@@ -274,7 +274,6 @@ public enum Reflexes {
     /// One of what was found: "pick a song", "choose the second one". But "compare and choose a laptop" is all one search.
     private static let aResult = #"(?:(?:the|a|an|any|some|me|one of) )*(?:\w+ )?(?:ones?|songs?|videos?|results?|links?|tracks?|playlists?|albums?|mix|something|whatever|first|second|third|last)\b"#
     private static let quoted = Rule(#"["“”]([^"“”]+)["“”]"#), hums = Rule(#"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*"#)
-    static func outsideQuotes(_ text: String) -> String { quoted.replace(text, "…") }
     private static let then = Rule(#"[\s,.;]*\b(?:and then|and|then)\b,?\s+(?=(?:(?:can|could) you |please |also |just |go ahead and |maybe )*((?:hit|press) (?:play|pause|enter|return)|(?:pick|choose|select)(?= "# + aResult + #")|rewind|fast forward|unmute|unpause|tell|open|go|click|play|search|scroll|refresh|reload|pause|read|write|close|quit|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|drag|move|switch|let me know|see|describe|full ?screen|maximize|minimize|put|make|set|start|post|send|reply|delete|buy|follow)\b)"#, .caseInsensitive)
     private static let sentence = Rule(#"[.!;]+\s+(?=(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press)\b)"#, .caseInsensitive)
     private static let firm = Rule(#"^(?:open|go to|go back|click|play|pause|search|scroll|close|switch to|mute|unmute|refresh|reload)\b"#)
@@ -289,7 +288,9 @@ public enum Reflexes {
     // Ignore apostrophes inside words. Capture an opener, a possible possessive,
     // or a straight quote with no word on either side. The last can face either way.
     private static let singleMarks = Rule(#"(?<!\w)(‘|'(?=\w))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|(?<!\w)(')|['’](?!\w)"#, .caseInsensitive)
-    private static let otherTitles = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#)
+    // Pair each opener with its own closer so an inner title cannot borrow
+    // the opening quote of the next command.
+    private static let otherTitles = Rule(#""[^"]+"|“[^”]+”|„[^“]+“|«[^»]+»"#)
     private static func quotedParts(_ text: String) -> [Range<String.Index>] {
         var ranges = otherTitles.all(text).map(\.range)
         let marks = singleMarks.all(text)
@@ -325,6 +326,19 @@ public enum Reflexes {
             finish(possible)
         }
         return ranges.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    static func outsideQuotes(_ text: String) -> String {
+        var answer = "", cursor = text.startIndex
+        for range in quotedParts(text) {
+            if range.lowerBound >= cursor {
+                answer += text[cursor..<range.lowerBound]
+                answer += "…"
+            }
+            cursor = max(cursor, range.upperBound)
+        }
+        answer += text[cursor...]
+        return answer
     }
 
     // "Count" can be part of a title, search or dictation. Only detach a

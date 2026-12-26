@@ -58,15 +58,38 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
     @Test(arguments: [
         ("How many files are on my desktop?", "desktop"), ("count the files on my desktop", "desktop"),
         ("how many files and folders do I have in my downloads folder", "downloads"),
+        ("Can you tell me how many folders and files I have in Documents?", "documents"),
+        ("Could you count the folders in my downloads folder please?", "downloads"),
     ]) func understood(_ t: String, _ where_: String) { #expect(files(t) == ["act": "count", "where": where_]) }
 
     @Test(arguments: [
+        "Tell me how many files I have in Downloads/folder", "Tell me how many folders I have in ../Documents",
+        "Tell me how many folders are on my desktop and open the first", "Don't tell me how many files are in Music",
         "how many PDFs are on my desktop", "how many files from yesterday are on my desktop", "how many files are in this folder",
         "how many files are on my desktop and delete them", "count the files on my desktop if there are any", "do not count the files on my desktop",
         "how many files are in the documents folder on this page", "how many files are in my downloads folder in my browser", "how many files are on my screen",
         "count the files in /home", "count files in Downloads/folder", "count files in ../Documents", "count files in .Music",
         "count files in ~/Pictures", "count files in Downloads\\folder", "count files in Downloads:folder",
     ]) func leftAlone(_ t: String) { #expect(files(t) == nil) }
+
+    @Test(arguments: ["How many files do I have on my desktop?",
+                      "Can you tell me how many files and folders I have on my desktop?",
+                      "Tell me how many files are on my desktop", "How many files I have on my desktop?",
+                      "How many folders are on my desktop?"])
+    func aConversationalCountStillNeedsTheWholeQuestion(_ question: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form))
+        try d.file("Desktop/one")
+        try d.file("Desktop/Two/nested")
+        try d.file("Desktop/.private/inside")
+        let (p, brain) = pilot(desk, [], d)
+        #expect(!Reflexes.shaped(question))
+        let early = await p.run(question, quick: true)
+        #expect(early == nil && d.origins.isEmpty && d.served.isEmpty)
+        let answer = try #require(await p.run(question))
+        #expect(answer.status == .done && answer.say == "There is 1 file and 1 folder on your desktop, hidden ones not counted.")
+        #expect(answer.kept == "Counted the files." && d.origins == [true] && d.served == ["count"])
+        #expect(brain.asked.isEmpty && desk.did.isEmpty && d.opened.isEmpty)
+    }
 
     @Test func onlyTheSettledQuestionReadsTheFolder() async throws {
         let d = try FilesDesk(), question = "How many files are on my desktop?"
@@ -206,7 +229,7 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
 
     @Test(arguments: ["private", "guest", "Uploaded and close Music", "Uploaded, then count files in Documents",
                       #""She said “Uploaded”" and open "Music""#, #"“She said "Uploaded"” and open “Music”"#,
-                      "Uploaded and how many files are on my desktop?", "“Uploaded and open Notes”, then count the files in Documents"])
+                      "Uploaded and how many files are on my desktop?", "Uploaded and how many folders do I have in Documents?", "“Uploaded and open Notes”, then count the files in Documents"])
     func theTrailingWatchCannotExpandAuthority(_ mode: String) async throws {
         let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
         desk.apps.insert("notes")
@@ -231,7 +254,7 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
     }
 
     /// Alone the count would be lost, and "them" would be what is selected in the Finder.
-    @Test(arguments: ["How many files are on my desktop and open Notes", "How many files are on my desktop and put them in a new folder called Old", "Count the files on my desktop, then make a zip of them"])
+    @Test(arguments: ["How many files are on my desktop and open Notes", "Tell me how many folders I have in Downloads and open Notes", "How many files are on my desktop and put them in a new folder called Old", "Count the files on my desktop, then make a zip of them"])
     func staysWhole(_ t: String) { #expect(Reflexes.parts(t) == [t]) }
 
     @Test func countsOnlyWhatIsThere() throws {
