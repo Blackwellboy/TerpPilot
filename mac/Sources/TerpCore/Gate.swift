@@ -80,8 +80,9 @@ public enum Gate {
     // "If you try but it fails" and "unless they reply either way" stay intact.
     private static let keepDraft = Rule(#"(?:^|, ?|\b(but|however),? )(either way,? )?\#(draftRequest)"#, .caseInsensitive)
     // After "in case" look for a subject and a continuation, optionally
-    // after an aside. A duration or a courtesy doesn't qualify the request.
-    private static let caseClause = #"in case(?=(?:,[^,]+,)? (?!(?:until|till|for|through|please|thanks?|thank you)\b)[\w'’-]+ [\p{L}\p{N}])"#
+    // with an aside before or after the subject. A duration or a
+    // courtesy doesn't qualify the request.
+    private static let caseClause = #"in case(?=(?:,[^,]+,)? (?!(?:until|till|for|through|please|thanks?|thank you)\b)[\w'’-]+(?:,[^,]+,)? [\p{L}\p{N}])"#
     private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|\#(caseClause)|provided|should)\b"#
     private static let beforeDraft = Rule(#"(?:^|, ?| (?:and|but|however) )\#(draftCondition)"#, .caseInsensitive)
     private static let afterDraft = Rule(#"\b\#(draftCondition)"#, .caseInsensitive)

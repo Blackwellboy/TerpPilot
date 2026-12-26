@@ -535,6 +535,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
                      "Don't tap Send Later. In case sending fails, keep it as a draft. Send it now.",
                      "Don’t tap Send Later. Send it now. In case, for any reason, delivery fails, keep it as a draft.",
                      "Don't tap Send Later. Keep it as a draft in case, despite retries, delivery fails.",
+                     "Don't tap Send Later. Send it now. Keep it in drafts in case delivery, for whatever reason, fails.",
+                     "Don't tap Send Later. In case delivery, despite retries, fails, keep it in drafts. Send now.",
                      "Don't tap Send Later. In case (for any reason) delivery fails, save it as a draft.",
                      "Don't tap Send Later. If the attachment is ready, add it, but either way, leave it unsent if delivery fails.",
                      "Don’t tap Send Later. Send it now. If sending fails, for any reason, keep it as a draft.",
