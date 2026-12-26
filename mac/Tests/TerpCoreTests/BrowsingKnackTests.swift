@@ -57,6 +57,69 @@ private final class TabServices: Services {
 }
 
 @Suite struct BrowserDestination {
+    @Test func identicalWatchesOnlyReplaceTheSameTab() throws {
+        let s = browser([])
+        s.rows = [Row(id: 1, kind: .tab, label: "Upload", selected: true),
+                  Row(id: 2, kind: .tab, label: "Upload", selected: false)]
+        func watch(_ page: Fake) throws -> Watch {
+            try Watch(page, .shows("Uploaded"), goal: "switch to the next tab")
+        }
+        let first = try watch(s), duplicate = try watch(s)
+        #expect(first.same(as: duplicate))
+        s.rows[0].selected = false; s.rows[1].selected = true
+        let second = try watch(s)
+        #expect(!first.same(as: second) && !second.same(as: first))
+        // A fresh reader can assign the very same numbers to different controls.
+        let otherReader = browser([])
+        otherReader.rows = s.rows
+        let unrelated = try watch(otherReader)
+        #expect(!second.same(as: unrelated))
+        #expect(throws: Trouble.self) { try first.requireTabSource() }
+        try second.requireTabSource()
+        #expect(throws: Trouble.self) { try watch(browser([])) } // No tab or document identity.
+    }
+
+    @Test(arguments: ["background", "queued", "changed document", "unknown", "stale", "strip only", "changed selection"])
+    func safariRevealsTheOriginalTabOnlyWithLiveDocumentProof(_ mode: String) async throws {
+        let s = browser([(.text, "Uploading")]), service = TabServices(), (p, brain) = pilot(Desk(s), [], service)
+        s.title = "Upload"; s.scrollAnchor = 100
+        let w = try Watch(s, .shows("Uploaded"), goal: "switch to the next tab")
+        try w.beforeArming()
+        s.rows.append(Row(id: 2, kind: .text, label: "Uploaded", web: true))
+        let queued = mode == "queued" || mode == "stale"
+        if queued {
+            #expect(w.look() == .nothing)
+            guard case .happened = w.look() else { Issue.record("The single tab did not trigger"); return }
+        }
+        s.rows.append(Row(id: 3, kind: .tab, label: "Upload", selected: true))
+        s.rows.append(Row(id: 4, kind: .tab, label: "Upload", selected: false))
+        s.onNativeTabs = { $0.tabs }
+        if mode == "changed document" { s.scrollAnchor = 101 }
+        if mode == "unknown" { s.scrollAnchor = nil }
+        if mode == "stale" { s.onRead = { $0.scrollAnchor = 101 } }
+        if mode == "strip only" {
+            let detached = s.tabs
+            s.rows.removeLast(2); s.partial = true
+            s.onNativeTabs = { _ in detached }
+        }
+        if !queued {
+            #expect(w.look() == .nothing)
+            if mode == "changed selection" { s.rows[2].selected = false; s.rows[3].selected = true }
+            let news = w.look()
+            if mode == "background" {
+                guard case .happened = news else { Issue.record("A background tab stalled the original watch"); return }
+            } else { #expect(news == .nothing) }
+        }
+        service.onAction = { _ in
+            guard s.rows.count == 4 else { return }
+            s.rows[2].selected = false; s.rows[3].selected = true
+        }
+        let result = await p.follow(w)
+        let allowed = mode == "background" || mode == "queued"
+        #expect(service.did == (allowed ? ["next tab"] : []) && brain.asked.isEmpty && s.did.isEmpty)
+        #expect(result?.status == (allowed ? .done : .fail))
+    }
+
     @Test(arguments: ["edge", "safari", "chrome", "history", "missing", "other bundle", "unchanged", "unselected", "stop"])
     func watchedNewTabMustBeTheBrowsersOwnCommand(_ mode: String) async throws {
         let s = browser([]), service = TabServices(), (p, brain) = pilot(Desk(s), [], service)
