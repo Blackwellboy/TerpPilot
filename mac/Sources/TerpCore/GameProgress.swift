@@ -522,9 +522,17 @@ enum ChessMatch {
         // well below visible rows doesn't own them. Once the rows disappear,
         // only a heading clearly outside the old columns can be ruled out.
         private static let gutter: CGFloat = 12
-        private func markedAsHistory(_ slot: Slot, visible: Bool = true) -> Bool {
+        private func markedAsHistory(_ slot: Slot, visible: Bool = true, previouslyClear: [Slot] = []) -> Bool {
             otherHeadings.contains { heading in
                 guard heading.x != nil, slot.x != nil else { return true }
+                // The live score already excluded this exact collapsed heading
+                // row by row. Its enclosing rectangle can also contain blank
+                // space after White's last move. New or moved headings must
+                // still clear the entire former column.
+                if previouslyClear.contains(where: {
+                    $0.row == heading.row && $0.window.size == heading.window.size &&
+                    $0.projected(in: heading.window) == heading.bounds
+                }) { return false }
                 let row = slot.projected(in: heading.window)
                 // A heading can be inset slightly from the moves beneath
                 // it. Never scale that allowance with the window width.
@@ -872,7 +880,8 @@ enum ChessMatch {
                 // or let a new score replace a previously bound side table.
                 let local = records.dropFirst(separate ? splitCount : 0)
                 let cleared = !hasTurn && groups.isEmpty && history.isEmpty && (prior?.adjacent.map {
-                    !markedAsHistory($0.grid, visible: false) && !markedAsHistory($0.score, visible: false)
+                    !markedAsHistory($0.grid, visible: false) &&
+                    !markedAsHistory($0.score, visible: false, previouslyClear: prior?.otherHeadings ?? [])
                 } ?? true)
                 if prior?.adjacent == nil, anchors.allSatisfy({ $0.near(anchor) }),
                    local.contains(where: { $0.slot.sameColumn(anchor) }),

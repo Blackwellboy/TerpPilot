@@ -261,6 +261,20 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         #expect(read(865, 350, replied: true).lostTurn)
         #expect(read(780, 350).lostTurn)
         #expect(read(865, 100).lostTurn)
+
+        func finish(_ x: CGFloat, _ y: CGFloat, id: Int = 90) -> ChessMatch.Board {
+            let end = Sight(image: nil, lines: [line("White won")], frame: window)
+            let header = CGRect(x: x, y: y, width: 1000 - x, height: 20)
+            let button = Row(id: id, kind: .button, label: "Previous game", frame: header)
+            return ChessMatch.Board(end, [button], tracking: collapsed)
+        }
+        let same = finish(865, 350)
+        #expect(same.confirms("White won", replacing: collapsed))
+        #expect(same.confirms("White won", replacing: collapsed, pending: same))
+        for changed in [finish(865, 100), finish(865, 350, id: 91), finish(780, 350), finish(200, 110)] {
+            #expect(changed.localResults(replacing: collapsed).isEmpty)
+            #expect(!same.confirms("White won", replacing: collapsed, pending: changed))
+        }
     }
 
     @Test func onlyAClearlySeparateReplayHeaderCanCoexistWithALiveWinner() {
