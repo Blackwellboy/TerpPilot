@@ -292,7 +292,7 @@ def light_in_button():
                 outer = legacy(1, 15, (0, 0, 350, 120), value="https://host.test/")
                 inner = legacy(2, 15, (0, 0, 320, 80), outer, page.url)
                 button = legacy(3, legacy_role, (10, 10, 300, 60), inner, label="Ready")
-                if change.endswith("-identity"):
+                if change.endswith("-behind-id"):
                     button.GetRuntimeId = lambda: (33 if asks else 3,)
                 spot = (90, 28, 24, 24) if change.endswith("-outside") else (24, 28, 24, 24)
                 graphic = legacy(4, 40, spot, inner if canvas else button)
@@ -359,7 +359,7 @@ def light_in_button():
         check(f"an unrelated button cannot stand in for {kind}", got == ([], []), got)
     for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind",
                    "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced",
-                   "ask-frame-overlay", "ask-frame-behind-identity"):
+                   "ask-frame-overlay", "ask-frame-behind-id"):
         got = attempt(change)
         check(f"the question cannot authorize a different spot: {change}", got == ([], [(3, "Confirm")]), got)
     got = attempt("canvas")
