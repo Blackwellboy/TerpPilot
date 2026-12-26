@@ -136,8 +136,10 @@ s.page = "left over from one that was stopped"; s.serve(dict(do="skill", act="li
 def editor_titles():
     from unittest.mock import patch
     title = "main.py - lamp - spring - Visual Studio Code"
-    def opened(*folders, caption=title, active=None, editor="Code"):
+    def opened(*folders, caption=title, active=None, editor="Code", profiles=None):
         state = dict(windowsState=dict(lastActiveWindow=dict(folder=active), openedWindows=[dict(folder=x) for x in folders]))
+        if profiles is not None:
+            state["userDataProfiles"] = [dict(name=p, location=str(i)) for i, p in enumerate(profiles)]
         with patch.object(skills, "data", return_value=state):
             return list(skills.open_in(editor, caption))
     spring = "file:///C:/work/lamp%20-%20spring"
@@ -162,6 +164,27 @@ def editor_titles():
           opened(backend, dashed, caption="notes - C:/other/notes - backend - Visual Studio Code") == ["C:/other/notes - backend"])
     check("the editor edition is not a project",
           opened(backend, "file:///C:/work/Insiders", caption="notes - backend - Visual Studio Code - Insiders", editor="Code - Insiders") == ["C:/work/backend"])
+    writing = "file:///C:/other/Writing"
+    profiled = "main.py - backend - Writing - Visual Studio Code"
+    admin = "main.py - backend - Visual Studio Code [Administrator]"
+    check("a sole workspace before a profile", opened(backend, caption=profiled) == ["C:/work/backend"])
+    check("administrator is a product decoration", opened(backend, caption=admin) == ["C:/work/backend"]
+          and not opened(backend, caption=admin.replace("Administrator", "Other")))
+    check("a recorded profile can name a window among other projects",
+          opened(backend, lamp, caption=profiled + " [Administrator]", profiles=["Writing"]) == ["C:/work/backend"])
+    check("a recorded profile may itself have dashes",
+          opened(backend, lamp, caption=profiled.replace("Writing", "Work - Writing"), profiles=["Work - Writing"]) == ["C:/work/backend"])
+    check("a workspace that matches the profile cannot win",
+          not opened(backend, writing, caption=profiled) and not opened(backend, writing, caption=profiled, profiles=["Writing"])
+          and not opened(writing, caption=profiled, profiles=["Writing"]))
+    check("a file or a stale workspace is not evidence for a profile",
+          not opened("file:///C:/work/main.py", caption=profiled, profiles=["Writing"])
+          and not opened("file:///C:/work/main.py", caption=admin)
+          and not opened(backend, caption=profiled, profiles=["Other"]))
+    check("profile decorations cannot settle a duplicate or a dashed suffix",
+          not opened(backend, "file:///D:/other/backend", caption=profiled, profiles=["Writing"])
+          and not opened(backend, dashed, caption="main.py - notes - backend - Writing - Visual Studio Code", profiles=["Writing"])
+          and not opened(backend, dashed, caption=caption + " [Administrator]"))
 
 
 def others():
