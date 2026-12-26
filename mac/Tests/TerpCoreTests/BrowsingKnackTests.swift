@@ -198,11 +198,11 @@ private final class TabServices: Services {
         func quit(_ app: String) throws { try desk.quit(app) }
     }
 
-    private func savePlan(_ desktop: Handoff, _ lines: [String], _ services: TabServices? = nil) -> (Pilot, Script) {
+    private func buttonPlan(_ desktop: Handoff, _ lines: [String], _ services: TabServices? = nil, revealing label: String? = "Save") -> (Pilot, Script) {
         let brain = Script(lines), safari = desktop.desk.s!
         let p = Pilot(desktop: desktop, services: services, planner: { brain }, thinker: { _ in brain })
-        // Save becomes visible after the shortcut lookup, in the planner's first view.
-        p.emit = { if case .thinking = $0, safari.row(3) == nil { safari.rows.append(Row(id: 3, kind: .button, label: "Save", web: true)) } }
+        // Reveal the target after the shortcut lookup, in the planner's first view.
+        p.emit = { if case .thinking = $0, let label, safari.row(3) == nil { safari.rows.append(Row(id: 3, kind: .button, label: label, web: true)) } }
         p.approve = { _ in true }
         return (p, brain)
     }
@@ -217,7 +217,7 @@ private final class TabServices: Services {
         var first = mode == "early" ? [] : [save]
         if mode == "confirm" { first.append(#"{"do":"click","id":2}"#) }
         first.append(open)
-        let (p, brain) = savePlan(desktop, [first.joined(separator: "\n"), done, #"{"do":"ask","say":"Which app?"}"#])
+        let (p, brain) = buttonPlan(desktop, [first.joined(separator: "\n"), done, #"{"do":"ask","say":"Which app?"}"#])
         let result = await p.run(needsConfirm ? "Click Save in Safari, then click Confirm, then open Notes" : "Click Save in Safari then open Notes")
         let presses = mode == "early" ? [] : mode == "confirm" ? [3, 2] : [3]
         #expect(!brain.asked.isEmpty && safari.pressed == presses)
@@ -229,13 +229,83 @@ private final class TabServices: Services {
         }
     }
 
+    @Test(arguments: [
+        ("switch to the next tab", "next tab", true), ("switch to the next tab", "previous tab", false),
+        ("switch to the previous tab", "previous tab", true), ("switch to the previous tab", "next tab", false),
+        ("go to the last tab", "previous tab", true), ("go to the last tab", "next tab", false)
+    ])
+    func onlyTheRequestedTabDirectionReleasesNotes(_ request: String, _ action: String, _ correct: Bool) async {
+        let safari = browser([(.tab, "First"), (.tab, "Second")]), desktop = Handoff(safari), service = TabServices()
+        safari.rows[0].web = false; safari.rows[1].web = false
+        safari.rows[0].selected = true; safari.rows[1].selected = false
+        service.onAction = { _ in
+            #expect(safari.pressed == [3] && desktop.current()?.key == safari.key)
+            // Either direction lands on Second. The action must still be the one requested.
+            safari.rows[0].selected = false; safari.rows[1].selected = true
+        }
+        let first = [#"{"do":"click","id":3}"#, #"{"do":"pc","act":"\#(action)"}"#, #"{"do":"open","app":"Notes"}"#]
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        let (p, _) = buttonPlan(desktop, [first.joined(separator: "\n"), done], service)
+        let result = await p.run("Click Save in Safari, then \(request), then open Notes")
+        #expect(safari.pressed == [3])
+        #expect(service.did == (correct ? [action] : []))
+        #expect(desktop.desk.did == (correct ? ["open notes"] : []))
+        #expect((result?.status == .done) == correct)
+    }
+
+    @Test func aShortcutWithoutATabChangeDoesNotReleaseTheNextApp() async {
+        let safari = browser([(.tab, "First"), (.tab, "Second")]), desktop = Handoff(safari), service = TabServices()
+        safari.rows[0].web = false; safari.rows[1].web = false
+        safari.rows[0].selected = true; safari.rows[1].selected = false
+        let first = [#"{"do":"click","id":3}"#, #"{"do":"pc","act":"next tab"}"#, #"{"do":"open","app":"Notes"}"#]
+        let (p, _) = buttonPlan(desktop, [first.joined(separator: "\n")], service)
+        var clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        let result = await p.run("Click Save in Safari, then switch to the next tab, then open Notes")
+        #expect(service.did == ["next tab"] && desktop.desk.did.isEmpty)
+        #expect(result?.status == .unproven)
+    }
+
+    @Test func aNewSafariTabCanPrecedeTheAppHandoff() async {
+        let safari = browser([(.tab, "First"), (.text, "Editing")]), desktop = Handoff(safari), service = TabServices()
+        safari.rows[0].web = false; safari.rows[0].selected = true
+        service.onAction = { _ in
+            #expect(safari.pressed == [3] && desktop.current()?.key == safari.key)
+            safari.rows[0].selected = false
+            safari.rows.append(Row(id: 4, kind: .tab, label: "Start Page", selected: true))
+        }
+        let first = [#"{"do":"click","id":3}"#, #"{"do":"pc","act":"new tab"}"#, #"{"do":"open","app":"Notes"}"#]
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        let (p, _) = buttonPlan(desktop, [first.joined(separator: "\n"), done], service)
+        let result = await p.run("Click Save in Safari, then open a new tab, then open Notes")
+        #expect(service.did == ["new tab"] && desktop.desk.did == ["open notes"])
+        #expect(result?.status == .done)
+    }
+
+    @Test(arguments: ["target", "landmark", "collapsed", "literal"])
+    func topStoriesIsNotStories(_ mode: String) async {
+        let safari = browser([(.button, "Stories"), (.text, "News")]), desktop = Handoff(safari)
+        safari.onPress = { page, row in
+            if row.id == 1, page.row(3) == nil { page.rows.append(Row(id: 3, kind: .button, label: "Top Stories", web: true)) }
+        }
+        let id = mode == "target" ? 3 : 1
+        let first = #"{"do":"click","id":\#(id)}"# + "\n" + #"{"do":"open","app":"Notes"}"#
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        let (p, _) = buttonPlan(desktop, [first, done], revealing: mode == "collapsed" ? nil : "Top Stories")
+        let whereToLook = mode == "literal" ? "" : " below Stories"
+        let result = await p.run("Click Top Stories\(whereToLook) in Safari, then open Notes")
+        #expect(safari.pressed == [id] && safari.row(3)?.label == "Top Stories")
+        #expect(desktop.desk.did == (id == 3 ? ["open notes"] : []))
+        #expect((result?.status == .done) == (id == 3))
+    }
+
     @Test(arguments: [false, true])
     func openTheInvoiceUsesTheLinkInSafari(_ launch: Bool) async {
         let safari = browser([(.link, "Invoice"), (.text, "Editing")]), desktop = Handoff(safari)
         safari.onPress = { page, row in if row.id == 1 { page.rows[1].label = "Invoice details" } }
         let open = launch ? #"{"do":"open","app":"Invoice"}"# : #"{"do":"click","id":1}"#
         let plan = [#"{"do":"click","id":3}"#, open, #"{"do":"done","expect":"Invoice details"}"#]
-        let (p, _) = savePlan(desktop, [plan.joined(separator: "\n"), #"{"do":"ask","say":"Which invoice?"}"#])
+        let (p, _) = buttonPlan(desktop, [plan.joined(separator: "\n"), #"{"do":"ask","say":"Which invoice?"}"#])
         let result = await p.run("Click Save in Safari, then open the invoice")
         #expect(desktop.desk.did.isEmpty && desktop.current()?.key == safari.key)
         #expect(safari.pressed == (launch ? [3] : [3, 1]))
@@ -254,7 +324,7 @@ private final class TabServices: Services {
         chrome.onPress = { page, _ in page.rows[1].label = "Retried" }
         let first = #"{"do":"click","id":3}"# + "\n" + #"{"do":"open","app":"Notes"}"#
         let last = [#"{"do":"pc","act":"reload"}"#, #"{"do":"click","id":1}"#, #"{"do":"done","expect":"Retried"}"#]
-        let (p, _) = savePlan(desktop, [first, #"{"do":"open","app":"Chrome"}"#, last.joined(separator: "\n")], service)
+        let (p, _) = buttonPlan(desktop, [first, #"{"do":"open","app":"Chrome"}"#, last.joined(separator: "\n")], service)
         let result = await p.run("Click Save in Safari, then open Notes, then reload in Chrome, then click Retry")
         #expect(desktop.desk.did == ["open notes", "window 3"] && desktop.current()?.key == chrome.key)
         #expect(safari.pressed == [3] && desktop.notes.did.isEmpty && chrome.pressed == [1])

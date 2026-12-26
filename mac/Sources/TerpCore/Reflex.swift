@@ -392,6 +392,19 @@ public enum Reflexes {
     // commands carry this requirement, not text like "type ... in Chrome".
     private static let browserControl = Rule(#"^(?:close|reopen|restore|refresh|reload|zoom|scroll|go back|go forward|switch to|next tab|previous tab|click|press|tap|select|choose)\b"#)
     private static let tabName = Rule(#" (?:in|on) (?:the|my|that) (\w+) tab\b"#)
+
+    // Use the same whole phrases as find(). “Go to the last tab” and
+    // “switch to the previous tab” both require the previous-tab action.
+    private static func fixedNavigation(_ command: String) -> Reflex? {
+        guard let hit = fixed.first(where: { $0.0.full(command) != nil })?.1 else { return nil }
+        switch hit {
+        case .page, .scroll: return hit
+        case .step(let args) where args["do"] == "pc" && ["next tab", "previous tab", "new tab"].contains(args["act"] ?? ""):
+            return hit
+        default: return nil
+        }
+    }
+
     struct BrowserScope {
         let command: String, tail: String
 
@@ -423,9 +436,15 @@ public enum Reflexes {
             return matches.count == 1 ? matches.first : nil
         }
 
+        var requiredTab: String? {
+            guard application == nil, case .step(let args) = fixedNavigation(command) else { return nil }
+            return args["act"]
+        }
+
         // Only a successful effect belonging to this clause can release the
         // next destination. Looking, switching windows or a failed click cannot.
         func matches(_ step: Step, _ screen: Screen?) -> Bool {
+            guard application == nil else { return false }
             let verb = command.split(separator: " ").first
             let act = step.act == "pc" ? step.string("act") : nil
             let chord = step.act == "key" ? Chord(step.string("keys") ?? "") : nil
@@ -435,6 +454,13 @@ public enum Reflexes {
                 return step.act == "browse" && expected["act"] == step.string("act")
                     && (expected["text"] == nil || expected["text"] == step.string("text").map(Words.joined))
             }
+            switch fixedNavigation(command) {
+            case .step(let args):
+                return act == args["act"]
+            case .page(let page) where page != "reload": return act == page
+            case .scroll(let way): return step.act == "scroll" && (step.string("way") ?? "down") == way
+            default: break
+            }
             switch verb {
             case "click", "press", "tap", "select", "choose", "open":
                 guard let object = aim.full(command)?[2] else { return false }
@@ -443,11 +469,17 @@ public enum Reflexes {
                 let target = relativeTo.replace(object, "")
                 let row = step.act == "click" ? screen?.row(step.id) : nil
                 guard let name = menu ?? row.map({ Words.joined($0.name) }), !name.isEmpty else { return false }
-                if target == name || kindWord.replace(target, "") == name { return true }
-                // A position or color can distinguish two controls with the same
-                // label. Never use the neighboring landmark as the target.
+                let bare = kindWord.replace(target, "")
+                if target == name || bare == name { return true }
+                // “Top” can be part of “Top Stories”. Prefer a full label,
+                // and never shorten the target to the landmark used to find it.
                 let label = qualifier.replace(target, "")
-                return label == name || kindWord.replace(label, "") == name
+                guard label == name || kindWord.replace(label, "") == name else { return false }
+                if let landmark = relativeTo.find(object)?[0], (landmark + " ").contains(" \(name) ") { return false }
+                return screen?.rows.contains { row in
+                    let full = Words.joined(row.name)
+                    return full == target || full == bare
+                } == false
             case "reload", "refresh":
                 return act == "reload" || chord == Chord("cmd+r") || menu == "reload page" || menu == "reload"
             case "close":
@@ -456,11 +488,8 @@ public enum Reflexes {
             case "scroll":
                 guard step.act == "scroll" else { return false }
                 let way = step.string("way") ?? "down"
-                if let hit = fixed.first(where: { $0.0.full(command) != nil }),
-                   case .scroll(let direction) = hit.1 { return way == direction }
                 if let edge = Reflexes.toEdge(command) { return way == edge }
                 return way == (command.split(separator: " ").contains("up") ? "up" : "down")
-            case "go": return (act == "back" && command == "go back") || (act == "forward" && command == "go forward")
             default: return false
             }
         }
@@ -480,7 +509,7 @@ public enum Reflexes {
             else if let previous {
                 if let name = openApp.full(command)?[1], let app = desktop.named(name), !app.bundle.isEmpty {
                     next = BrowserScope(command: "", tail: "", application: (name, app.bundle))
-                } else if previous.application == nil, browserControl.has(command) || command.hasPrefix("open ") {
+                } else if previous.application == nil, browserControl.has(command) || command.hasPrefix("open ") || fixedNavigation(command) != nil {
                     // “Click Confirm” or “open the invoice” still belongs
                     // to the same browser, even after a local shortcut.
                     next = BrowserScope(command: command, tail: previous.tail)

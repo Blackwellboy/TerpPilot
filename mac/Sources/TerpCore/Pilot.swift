@@ -1890,7 +1890,52 @@ public final class Pilot: @unchecked Sendable {
     public func dropPast() { seal("what was deleted") }
     public func keep(_ back: @escaping () throws -> Void) { lock.withLock { past.append((job, back)); sealed = nil; kept += 1; if past.count > 60 { past.removeFirst() } } }
 
-    private func serve(_ step: Step) async throws {
+    // An accepted keyboard shortcut doesn't establish a tab change. Keep
+    // the next destination locked until the expected tab is selected.
+    private func changeTab(_ step: Step, to act: String, via services: Services) async throws {
+        guard let s = screen, s.isBrowser, step.act == "pc", step.string("act") == act else {
+            throw Trouble("I couldn't verify the requested tab action")
+        }
+        if act == "new tab" && s.bundle == "com.google.Chrome" {
+            try await newChromeTab()
+            return
+        }
+        func front() -> Bool {
+            guard let now = desktop.current() else { return false }
+            return !s.isClosed && !now.isClosed && s.key == now.key && s.bundle == now.bundle
+        }
+        try s.read()
+        let tabs = s.tabs, ids = tabs.map(\.id)
+        guard front(), !s.partial, !ids.isEmpty, Set(ids).count == ids.count,
+              tabs.allSatisfy({ $0.selected != nil }), tabs.filter({ $0.selected == true }).count == 1,
+              let index = tabs.firstIndex(where: { $0.selected == true }), ids.count > 1 || act == "new tab" else {
+            throw Trouble("I couldn't verify the selected tab")
+        }
+        try check()
+        _ = try services.serve(step, s)
+        let end = chromeNow().advanced(by: .milliseconds(1600))
+        repeat {
+            try check()
+            guard front() else { break }
+            do {
+                try s.read()
+                try check()
+                let current = s.tabs, selected = current.filter { $0.selected == true }
+                if !s.partial, current.allSatisfy({ $0.selected != nil }), selected.count == 1, front() {
+                    let next = current.map(\.id)
+                    if act == "new tab" {
+                        if next.count == ids.count + 1, Set(next).isSuperset(of: ids), !ids.contains(selected[0].id) { return }
+                    } else if next == ids, selected[0].id == ids[(index + (act == "next tab" ? 1 : ids.count - 1)) % ids.count] {
+                        return
+                    }
+                }
+            } catch is Halt { throw Halt() } catch { if s.isClosed { break } }
+            try await Task.sleep(for: .milliseconds(80))
+        } while chromeNow() < end
+        throw Unsure("I couldn't confirm the tab change")
+    }
+
+    private func serve(_ step: Step, checkingTab: String? = nil) async throws {
         try check()
         let t = Date()
         if step.act == "undo" {
@@ -1915,7 +1960,11 @@ public final class Pilot: @unchecked Sendable {
                 return
             }
             guard let services else { throw Trouble("\(step.act) is not available here") }
-            let back = try services.serve(step, screen)
+            let back: String
+            if let checkingTab {
+                try await changeTab(step, to: checkingTab, via: services)
+                back = ""
+            } else { back = try services.serve(step, screen) }
             if !back.isEmpty { told.append(String(back.prefix(4000))); heard += " " + back; if Knacks.of(step.act)?.quiet(step) == true { hushed.append(step.told(nil)) } }
         }
         let line = step.told(nil)
@@ -2193,6 +2242,11 @@ public final class Pilot: @unchecked Sendable {
                 }
                 let priorSteps = ran.count
                 let matchesBrowser = completedBrowsers < destinations.count && destination?.matches(step, screen) == true
+                let requiredTab = completedBrowsers < destinations.count ? destination?.requiredTab : nil
+                if requiredTab != nil, !matchesBrowser, !switching, !Self.endings.contains(step.act) {
+                    brain.stop()
+                    return finish(.ask, wrongWindow)
+                }
                 // The current control can be below the fold. Searching for it
                 // cannot satisfy a later scroll, even in the same browser.
                 if !matchesBrowser, step.act != "scroll", destinations.dropFirst(completedBrowsers + 1).contains(where: { $0.matches(step, screen) }) {
@@ -2274,7 +2328,7 @@ public final class Pilot: @unchecked Sendable {
                         if let q = grave ?? Gate.planted(step, spoken: words) ?? own { try await ask(q, at: nil, source: grave == nil ? .literal : .generated) }
                         // Also when it broke off: a part of it is done then, and "undo" must not reach behind it.
                         try stillThere()
-                        do { try await serve(step) } catch { if let q = grave ?? own, !(error is Trouble), !(error is Pass) { seal(q.cut(80)) }; throw error }
+                        do { try await serve(step, checkingTab: requiredTab) } catch { if let q = grave ?? own, !(error is Trouble), !(error is Pass) { seal(q.cut(80)) }; throw error }
                         if let grave { seal(grave) } else if let own, kept == n { seal(own.cut(80)) }
                     }
                     else if Self.going.contains(step.act) || Self.endings.contains(step.act) { ending = step }
