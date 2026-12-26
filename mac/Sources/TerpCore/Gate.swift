@@ -68,18 +68,21 @@ public enum Gate {
     private static let another = Pat(phrase)
     // "Or it will schedule the message" explains a button. Only a time
     // or an outright refusal like "or at all" extends this to sending now.
-    private static let timeChoice = #"(?:at all|ever(?: again)?|(?:at )?any ?time(?: soon)?|(?:right )?now|today|tonight|tomorrow(?: morning| afternoon| evening)?|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))"#
-    // A complete alternative can end here. A possessive or a following
-    // noun or predicate ("tomorrow's deadline", "tomorrow is too late") cannot.
-    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:even )?\#(timeChoice)(?=$|[.,;:!?…—)\]]| (?:and|or|nor|but|either|please|instead|because|so|until)\b)"#)
+    private static let timeChoice = #"(?:ever(?: again)?|(?:at )?any ?time(?: soon)?|(?:right )?now|today|tonight|tomorrow(?: morning| afternoon| evening)?|at (?:noon|midnight|\d{1,2}(?::\d\d)?(?: ?[ap]m)?)|(?:in the|this|next) (?:morning|afternoon|evening|week|month))"#
+    // "At all" is a complete refusal even with a trailing qualifier.
+    // A time must end the alternative, as opposed to "tomorrow's deadline".
+    private static let timeAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) (?:even )?(?:at all\b|\#(timeChoice)(?=$|[.,;:!?…—)\]]| (?:and|or|nor|but|either|please|instead|because|so|until)\b))"#)
     private static let aside = Pat(#" ?(?:\([^()]*\)|\[[^\[\]]*\]|—[^—]*—)"#)
     private static let asidePunctuation = Rule(#"[()\[\].;!?—]"#)
-    private static let sentenceEnd = Rule(#"(?:[.;!?—]+|\b(?:but|however)\b,?)\s*"#, .caseInsensitive)
-    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case|provided|should)\b"#
-    private static let beforeDraft = Rule(#"(?:^|, ?| and )\#(draftCondition)"#, .caseInsensitive)
+    private static let draftRequest = #"(?:(?:and|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#
+    private static let keepDraft = Rule(#"(?:^|, ?)\#(draftRequest)"#, .caseInsensitive)
+    // "But" can be inside an if-clause. Split only when it introduces
+    // a separate draft instruction. Bare "just in case" states no condition.
+    private static let sentenceEnd = Rule(#"(?:[.;!?—]+|\b(?:but|however)\b,?(?= \#(draftRequest)))\s*"#, .caseInsensitive)
+    private static let draftCondition = #"(?:(?:only|even|just) )?(?:if|unless|when|otherwise|in case(?= [\p{L}\p{N}])|provided|should)\b"#
+    private static let beforeDraft = Rule(#"(?:^|, ?| (?:and|but|however) )\#(draftCondition)"#, .caseInsensitive)
     private static let afterDraft = Rule(#"\b\#(draftCondition)"#, .caseInsensitive)
-    private static let nextClause = Rule(#"\b(?:and|or|then|so|to|while|because|since)\b"#, .caseInsensitive)
-    private static let keepDraft = Rule(#"(?:^|, ?)(?:(?:and|but|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#, .caseInsensitive)
+    private static let nextClause = Rule(#"\b(?:and|or|but|however|then|so|to|while|because|since)\b"#, .caseInsensitive)
     // Commas can surround a modifier within the condition. A new instruction
     // or purpose starts its own clause, so "when I get home" can qualify the
     // review in "keep it as a draft so I can review it when I get home".
