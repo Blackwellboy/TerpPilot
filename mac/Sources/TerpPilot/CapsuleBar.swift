@@ -91,7 +91,7 @@ struct CapsuleBar: View {
                     if terp.phase == .working { Clock(since: terp.since) } else if !terp.took.isEmpty && !asking { Text(terp.took).modifier(Small()) }
                 }
                 if terp.undoable && !terp.busy && !terp.typing { Button("Undo") { terp.undo() }.buttonStyle(Pill()).transition(.opacity) }
-                if terp.phase == .working || terp.speaking && !asking { Button("Stop") { terp.stop() }.buttonStyle(Pill()) }
+                if terp.phase == .working || terp.speaking && !asking || terp.overlay.readout != nil && !terp.typing && !asking { Button("Stop") { terp.stop() }.buttonStyle(Pill()) }
                 else if terp.typing && !asking { Button(foreign ? "Send ⌘↩" : "Send", action: send).buttonStyle(Pill(kind: .main)).keyboardShortcut(foreign ? KeyboardShortcut(.return, modifiers: .command) : nil).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty) }
                 else if !terp.open && !asking && !calm && terp.phase != .opening { Button("Talk") { terp.call() }.buttonStyle(Pill(kind: .main)) }
             }

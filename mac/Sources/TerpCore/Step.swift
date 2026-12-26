@@ -3,6 +3,8 @@ import Foundation
 /// One JSON line from a brain, or one step made here.
 public struct Step: @unchecked Sendable, CustomStringConvertible {
     public let raw: [String: Any]
+    /// Private return channel for an interactive count, never parsed or serialized.
+    var folderTally: Locked<FolderCount?>?
     public init(_ raw: [String: Any]) { self.raw = raw }
 
     public static func parse(_ line: String) -> Step? {

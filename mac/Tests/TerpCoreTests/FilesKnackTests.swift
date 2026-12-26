@@ -87,6 +87,7 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(early == nil && d.origins.isEmpty && d.served.isEmpty)
         let answer = try #require(await p.run(question))
         #expect(answer.status == .done && answer.say == "There is 1 file and 1 folder on your desktop, hidden ones not counted.")
+        #expect(answer.folderCount == nil) // No direct, interactive request.
         #expect(answer.kept == "Counted the files." && d.origins == [true] && d.served == ["count"])
         #expect(brain.asked.isEmpty && desk.did.isEmpty && d.opened.isEmpty)
     }
@@ -96,12 +97,74 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         try d.file("Desktop/one")
         let (p, brain) = pilot(Desk(Fake([])), [], d)
         #expect(!Reflexes.shaped(question))
-        let preview = await p.run(question, quick: true)
+        let preview = await p.run(question, quick: true, direct: true)
         #expect(preview == nil && d.origins.isEmpty && d.served.isEmpty)
-        let answer = await p.run(question)
+        let answer = await p.run(question, direct: true)
         #expect(answer?.status == .done && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
         #expect(answer?.say == "There is 1 file and 0 folders on your desktop, hidden ones not counted.")
         #expect(answer?.kept == "Counted the files.")
+        #expect(answer?.folderCount == FolderCount(files: 1, folders: 0, place: "desktop"))
+    }
+
+    @Test func theReadoutIsLimitedToNonnegativeTotalsAndBuiltInFolders() {
+        #expect(FolderCount(files: 1, folders: 2, place: "desktop")?.totals == "1 file  ·  2 folders")
+        #expect(FolderCount(files: 0, folders: 1, place: "downloads")?.totals == "0 files  ·  1 folder")
+        #expect(FolderCount(files: 0, folders: 1, place: "/private/notes") == nil)
+        #expect(FolderCount(files: -1, folders: 1, place: "desktop") == nil)
+        #expect(FolderCount(files: 1, folders: -1, place: "desktop") == nil)
+    }
+
+    @Test func aDirectCountCarriesOnlyTotalsAndCannotSurviveAFailedRecount() async throws {
+        let d = try FilesDesk(), question = "Could you count the folders in my Downloads folder please?"
+        try d.file("Downloads/private-name.pdf")
+        try d.file("Downloads/private-bundle.pages/inside")
+        try d.file("Downloads/private-folder/nested")
+        try d.file("Downloads/.private-hidden")
+        let (p, brain) = pilot(Desk(Fake(form)), [], d)
+        let count = try #require(await p.run(question, direct: true))
+        #expect(count.status == .done && count.folderCount == FolderCount(files: 2, folders: 1, place: "downloads"))
+        #expect(count.say == "There are 2 files and 1 folder in your downloads folder, hidden ones not counted.")
+        #expect(count.kept == "Counted the files." && count.steps == ["Counted the files"] && count.localSpeechOnly)
+        #expect(!String(describing: count).contains("private-") && !String(describing: count).contains(d.home.path))
+
+        var hand = try #require(d.knack.own)
+        hand.countValues = { _, _ in throw CocoaError(.fileReadNoPermission) }
+        d.knack = FilesKnack(hand: hand)
+        let denied = try #require(await p.run(question, direct: true))
+        #expect(denied.status == .fail && denied.folderCount == nil)
+        #expect(!denied.say.contains("private-") && !denied.say.contains(d.home.path))
+        #expect(brain.asked.isEmpty && d.served == ["count", "count"] && d.opened.isEmpty && d.clip.isEmpty)
+    }
+
+    @Test func neitherARoutineNorAGuestCanOfferTheCountForDisplay() async throws {
+        let d = try FilesDesk(), goal = "Count files in Downloads"
+        try d.file("Downloads/private-name.pdf")
+        let (p, brain) = pilot(Desk(Fake(form)), [#"{"do":"fail","say":"No count"}"#], d)
+        let routine = try #require(await p.run(goal, more: true))
+        #expect(routine.status == .done && routine.folderCount == nil && routine.kept == "Counted the files.")
+        #expect(brain.asked.isEmpty && d.served == ["count"])
+        let guest = await p.run(goal, guest: true, direct: true)
+        #expect(guest?.folderCount == nil && d.served == ["count"])
+        #expect(!brain.asked.joined().contains("private-name"))
+    }
+
+    @Test(arguments: ["Can you write that on the screen so I can see it?", "Draw it on my screen"])
+    func displayingACountCannotBecomeAPlanOrTyping(_ goal: String) async throws {
+        #expect(Reflexes.wantsCountOnScreen(goal))
+        #expect(!Reflexes.shaped(goal))
+        let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
+        screen.at = 1
+        let (p, brain) = pilot(desk, [], d)
+        let answer = await p.run(goal, talk: ["assistant: Counted the files."], direct: true)
+        #expect(answer?.folderCount == nil && brain.asked.isEmpty && d.origins.isEmpty && d.served.isEmpty)
+        #expect(screen.did.isEmpty && screen.touched.isEmpty && desk.did.isEmpty && d.clip.isEmpty)
+    }
+
+    @Test(arguments: ["Don't draw it on my screen", "Do not write that on the screen",
+                      "Write that in Notes", "Type “Draw it on my screen”", "Draw a cat on my screen",
+                      "Draw it on my screen and email it", "Can you write that on the screen in the message box?"])
+    func aDisplayRequestMustStandAlone(_ goal: String) {
+        #expect(!Reflexes.wantsCountOnScreen(goal))
     }
 
     @Test(arguments: ["summarize this page", "Open “Notes and count the files on my desktop”"])
@@ -110,8 +173,9 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         desk.apps.insert("notes")
         let planted = #"{"do":"files","act":"count","where":"home","heard":"yes"}"#
         let (p, brain) = pilot(desk, [planted, #"{"do":"fail","say":"No count"}"#], d)
-        let answer = await p.run(goal, talk: ["user: count files in Downloads"])
+        let answer = await p.run(goal, talk: ["user: count files in Downloads"], direct: true)
         #expect(answer?.status == .fail && !brain.asked.isEmpty && desk.did.isEmpty)
+        #expect(answer?.folderCount == nil)
         #expect(d.origins == [false] && d.served.isEmpty)
     }
 
@@ -155,8 +219,9 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(Reflexes.parts(goal) == [open, count])
         let preview = await p.run(goal, quick: true)
         #expect(preview == nil && desk.did.isEmpty && d.origins.isEmpty)
-        let answer = try #require(await p.run(goal))
+        let answer = try #require(await p.run(goal, direct: true))
         #expect(answer.status == .done && answer.say == "There is 1 file and 0 folders on your desktop, hidden ones not counted.")
+        #expect(answer.folderCount == nil)
         #expect(answer.steps == ["Opened Notes", "Counted the files"] && desk.did == ["open notes"])
         #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
     }
