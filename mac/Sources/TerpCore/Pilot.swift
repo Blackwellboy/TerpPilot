@@ -463,6 +463,17 @@ public final class Pilot: @unchecked Sendable {
         }
         if !quick { endGuide(); if guest { dropNumbers() } }
         if Reflexes.onward.full(Reflexes.plain(tongue.command(goal))) == nil { sought = nil }
+        // A correction of the folder does not authorize repeating (or changing)
+        // an earlier action, even one like quitting an app that has no undo.
+        if let prefix = fix?.countedAfter {
+            if quick { return nil }
+            let changed = Reflexes.parts(goal)
+            guard !guest, changed.dropLast().elementsEqual(prefix), let count = changed.last,
+                  FilesKnack.isCount(Knacks.asked(count)) else {
+                return finish(.ask, "Which folder should I count? Please ask for just the file count.")
+            }
+            return await reflex(count, quick: false)
+        }
         // A half that was done before the correction would be done once more.
         if let fix, fix.thinks {
             if quick { return nil }
@@ -633,6 +644,7 @@ public final class Pilot: @unchecked Sendable {
         // A window, location or condition can still follow the app name.
         if quick {
             if case .quit = hit { return nil }
+            if case .step(let args) = hit, FilesKnack.isCount(args) { return nil }
             if case .step(let args) = hit, args["do"] == "pc",
                ["close", "close tab", "new tab", "shut down"].contains(args["act"] ?? "") { return nil }
         }

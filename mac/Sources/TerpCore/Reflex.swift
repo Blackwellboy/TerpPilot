@@ -288,10 +288,20 @@ public enum Reflexes {
     // Ignore apostrophes inside words. Capture an opener, a possible possessive,
     // or a straight quote with no word on either side. The last can face either way.
     private static let singleMarks = Rule(#"(?<!\w)(‘|'(?=\w))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|(?<!\w)(')|['’](?!\w)"#, .caseInsensitive)
-    private static let otherTitles = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#)
+    // Pair each opener with its own closer so an inner title cannot borrow
+    // the opening quote of the next command.
+    // A straight quote immediately after a number (27" monitor) can
+    // close a title, but must not start one across another quoted title.
+    private static let otherTitles = Rule(#"(?<!\d)"[^"]+"|“[^”]+”|„[^“]+“|«[^»]+»"#)
     private static func quotedParts(_ text: String) -> [Range<String.Index>] {
         var ranges = otherTitles.all(text).map(\.range)
-        let marks = singleMarks.all(text)
+        // A year in “Invoices for '26” cannot open a single-quoted title
+        // that closes on an apostrophe in the next command.
+        var titles = ranges[...]
+        let marks = singleMarks.all(text).filter { mark in
+            while let first = titles.first, first.upperBound <= mark.range.lowerBound { titles = titles.dropFirst() }
+            return titles.first?.contains(mark.range.lowerBound) != true
+        }
         // If the previous title might already have closed ('Books' hardcover),
         // reserve complete padded pairs to its right before deciding. A possible
         // possessive on its own is never evidence of a new pair.
@@ -326,6 +336,33 @@ public enum Reflexes {
         return ranges.sorted { $0.lowerBound < $1.lowerBound }
     }
 
+    static func outsideQuotes(_ text: String) -> String {
+        var answer = "", cursor = text.startIndex
+        for range in quotedParts(text) {
+            if range.lowerBound >= cursor {
+                answer += text[cursor..<range.lowerBound]
+                answer += "…"
+            }
+            cursor = max(cursor, range.upperBound)
+        }
+        answer += text[cursor...]
+        return answer
+    }
+
+    // "Count" can be part of a title, search or dictation. Only detach a
+    // whole local question following a separate navigation or fixed command.
+    private static let countJoin = Rule(#"(?:[\s,.;]*\b(?:and then|and|then)\b,?|[.!;]+)\s+(?=(?:(?:can|could|would|will) you |please |also |just |now )*(?:count|(?:tell me )?how many)\b)"#, .caseInsensitive)
+    private static let literalCount = Rule(#"["“”‘’'«»`]|\b(?:called|named|titled|saying|says)\b"#, .caseInsensitive)
+    private static func withCount(_ text: String) -> [String] {
+        guard let join = countJoin.find(text), !literalCount.has(text) else { return [text] }
+        let first = String(text[..<join.range.lowerBound]), last = String(text[join.range.upperBound...])
+        let command = plain(first)
+        let navigation = (firm.has(command) || command.hasPrefix("launch ")) && (aim.full(command) != nil || close.full(command) != nil)
+        guard !joinedUp.has(command), navigation || fixed.contains(where: { $0.0.full(command) != nil }),
+              FilesKnack.isCount(Knacks.asked(last)) else { return [text] }
+        return [first, last]
+    }
+
     /// "Open Hacker News and tell me the top story" is two requests, "search for salt and pepper" is one.
     public static func parts(_ text: String) -> [String] {
         if arrange(plain(text))?.count == 2 { return [text] }          // "put Safari left and move Notes right": both or none
@@ -343,7 +380,9 @@ public enum Reflexes {
             at = m.range.upperBound
             hunting = hunt.start(plain(String(text[at...]))) != nil
         }
-        return (out + [String(text[at...])]).filter { !plain($0).isEmpty }
+        let all = (out + [String(text[at...])]).filter { !plain($0).isEmpty }.flatMap(withCount)
+        // "How many files are on my desktop and put them in a folder": the number has to be said, and "them" are the files that were counted.
+        return all.dropLast().contains { FilesKnack.isCount(Knacks.asked($0)) } ? [text] : all
     }
 
     private static let rollStart = Rule(#"^(?=(?:scroll|keep|continue|start|begin|auto ?scroll|slowly|automatically|continuously|go)\b)(?=.*\b(?:auto ?)?scroll(?:ing)?\b)(?=.*(?:\b(?:keep|continue|start|begin|auto|autoscroll|automatically|continuous|continuously|constantly|slowly|smoothly|non ?stop|forever)\b|\buntil (?:i|you hear)\b|\b(?:by itself|on (?:its|your) own)\b)).+$"#)
@@ -359,7 +398,7 @@ public enum Reflexes {
     public static func shaped(_ text: String) -> Bool {
         let said = plain(text), w = said.split(separator: " ").map(String.init)
         if said.isEmpty { return false }
-        if let k = Knacks.asked(text) { return !unfinished.contains(w.last!) && !Knacks.open(k, said) }
+        if let k = Knacks.asked(text) { return !FilesKnack.isCount(k) && !unfinished.contains(w.last!) && !Knacks.open(k, said) }
         if Film.complete(said) || spelled(text) != nil || rolls(said) || paces.full(said) != nil { return true }
         if fixed.contains(where: { $0.0.full(said) != nil }) || longer(said) { return true }
         if let a = arrange(said) { return a.count == 2 }               // after one window there may come another
