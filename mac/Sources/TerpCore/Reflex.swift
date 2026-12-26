@@ -294,7 +294,7 @@ public enum Reflexes {
         guard let join = countJoin.find(text), !literalCount.has(text) else { return [text] }
         let first = String(text[..<join.range.lowerBound]), last = String(text[join.range.upperBound...])
         let command = plain(first)
-        let navigation = firm.has(command) && (aim.full(command) != nil || close.full(command) != nil)
+        let navigation = (firm.has(command) || command.hasPrefix("launch ")) && (aim.full(command) != nil || close.full(command) != nil)
         guard !joinedUp.has(command), navigation || fixed.contains(where: { $0.0.full(command) != nil }),
               FilesKnack.isCount(Knacks.asked(last)) else { return [text] }
         return [first, last]

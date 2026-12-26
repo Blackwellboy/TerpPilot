@@ -116,8 +116,16 @@ extension Reflexes {
         // The goal first: "open Twitch when it says Uploaded".
         for m in inside.all(t) {
             var goal = String(t[..<m.range.lowerBound]), said = String(t[m.range.upperBound...])
-            guard doing.has(goal), !dictates.has(goal), pure.has(goal) || parts(goal).count < 2 else { continue }
-            if let more = Rule("(?:,| and| and then| then) (?=\(please)(?:\(deeds)|\(words)))", ci).find(said) { goal += " and " + said[more.range.upperBound...]; said = String(said[..<more.range.lowerBound]) }
+            guard doing.has(goal), !dictates.has(goal) else { continue }
+            // "Open Notes and count files in Downloads when it says Uploaded":
+            // the condition governs both parts. Neither runs while registering.
+            let commands = parts(goal)
+            let countLast = commands.count == 2 && FilesKnack.isCount(Knacks.asked(commands[1]))
+            guard pure.has(goal) || commands.count < 2 || countLast else { continue }
+            if let more = Rule("(?:,| and| and then| then) (?=\(please)(?:\(deeds)|\(words)))", ci).find(said) {
+                if countLast { return .no("Please ask for the file count last, with no other action after it.") }
+                goal += " and " + said[more.range.upperBound...]; said = String(said[..<more.range.lowerBound])
+            }
             if let u = until(said) { return .wait(Wait(until: u, said: bare(said), goal: wish(goal))) }
         }
         return nil

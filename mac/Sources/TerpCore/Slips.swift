@@ -17,6 +17,8 @@ public enum Slips {
         public var granted: [String]
         /// What had run by then, also in the requests before that one if it was a correction itself.
         public var steps: [String] = []
+        /// A completed count can be corrected without replaying what came before it.
+        var countedAfter: [String]? = nil
         /// Two requests that count as one: "undo that" takes back both.
         public var isOne: Bool { !note.isEmpty }
         /// The old one had not begun yet, but only a brain can make one request of the two.
@@ -354,12 +356,18 @@ public enum Slips {
     /// `old`: the request that was corrected, `steps`: what of it has run, `granted`: what the user said yes to in it.
     /// `before`: what that request had to know, if it was a correction itself.
     public static func fix(_ old: String, steps: [String], granted: [String], over: Bool, exact: Bool, before: Fix? = nil) -> Fix {
+        let counted = over && exact && granted.isEmpty && steps.last == FilesKnack.countReceipt
         let steps = (before?.steps ?? []) + steps
         let real = steps.filter { $0 != FilesKnack.countReceipt && light.full($0) == nil }
         var t = "\nThe user corrected the request before, \(old.cut(400).json). It was \(over ? "carried out" : "stopped on the way"), and the goal above is what they mean now."
         t += steps.isEmpty ? " Nothing of it was done yet." : " Done already: \(steps.suffix(12).map { $0.cut(120).json }.joined(separator: ", ")). Look at what is there now, keep what still fits, change what does not, and take back what is wrong now. Do not do the same thing a second time."
         if !granted.isEmpty { t += " The user had said yes to this, so it is out already: \(granted.suffix(4).map { $0.cut(200).json }.joined(separator: ", ")). Never send, post or buy the same thing again. If it can't be taken back, do only what is still missing, and say so." }
-        return Fix(note: t, thinks: !real.isEmpty || !granted.isEmpty || !exact, granted: granted, steps: steps)
+        var fix = Fix(note: t, thinks: !real.isEmpty || !granted.isEmpty || !exact, granted: granted, steps: steps)
+        if counted {
+            let parts = Reflexes.parts(old)
+            if let last = parts.last, FilesKnack.isCount(Knacks.asked(last)) { fix.countedAfter = Array(parts.dropLast()) }
+        }
+        return fix
     }
     /// The question before something that was already said yes to once, for the request that was corrected.
     public static func again(_ question: String, _ granted: [String]) -> String { granted.contains(question) ? "This went out once already, before you corrected me. " + question : question }

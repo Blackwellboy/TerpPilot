@@ -112,13 +112,13 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(Slips.fix(old, steps: ["Made a folder"], granted: [], over: true, exact: true, before: fix).thinks)
     }
 
-    @Test(arguments: ["count the files on my desktop", "how many files and folders are in my desktop folder?"])
-    func countAtTheEndRunsLocallyAfterTheAppOpens(_ count: String) async throws {
-        let d = try FilesDesk(), desk = Desk(Fake([])), goal = "Open Notes and " + count
+    @Test(arguments: ["Open Notes", "Launch Notes"], ["count the files on my desktop", "how many files and folders are in my desktop folder?"])
+    func countAtTheEndRunsLocallyAfterTheAppOpens(_ open: String, _ count: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake([])), goal = open + " and " + count
         desk.apps.insert("notes")
         try d.file("Desktop/one")
         let (p, brain) = pilot(desk, [], d)
-        #expect(Reflexes.parts(goal) == ["Open Notes", count])
+        #expect(Reflexes.parts(goal) == [open, count])
         let preview = await p.run(goal, quick: true)
         #expect(preview == nil && desk.did.isEmpty && d.origins.isEmpty)
         let answer = try #require(await p.run(goal))
@@ -127,8 +127,73 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
     }
 
+    @Test(arguments: ["Close Music", "Open Notes"])
+    func changingOnlyTheFolderNeverRepeatsAnAppAction(_ command: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form)), old = command + " and count files in Downloads"
+        desk.apps.insert("notes")
+        try d.file("Documents/visible"); try d.file("Documents/.hidden")
+        let (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        let once = command == "Close Music" ? ["quit music"] : ["open notes"]
+        #expect(first.status == .done && desk.did == once && first.say.contains("0 files and 0 folders in your downloads folder"))
+        let change = try #require(Slips.merged("Documents, not Downloads", into: old))
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: change.exact)
+        let answer = try #require(await p.run(change.goal, more: true, fix: fix))
+        #expect(answer.steps == ["Counted the files"] && answer.say == "There is 1 file and 0 folders in your documents folder, hidden ones not counted.")
+        #expect(answer.status == .done && !answer.usedModel && brain.asked.isEmpty && desk.did == once)
+        #expect(d.served == ["count", "count"] && d.origins == [true, true] && d.asks == 0)
+    }
+
+    @Test func aCountCorrectionCannotSubstituteAnotherAction() async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form)), old = "Launch Notes and count files in Downloads"
+        desk.apps.insert("notes")
+        let (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        let edit = try #require(Slips.merged("Calculator, not Notes", into: old))
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: edit.exact)
+        for changed in [edit.goal, "Close Music and count files in Documents", "Launch Notes and count files in /home", "Launch Notes and delete them"] {
+            let result = await p.run(changed, more: true, fix: fix)
+            #expect(result?.status == .ask && result?.steps.isEmpty == true)
+        }
+        #expect(brain.asked.isEmpty && desk.did == ["open notes"] && d.origins == [true] && d.served == ["count"])
+    }
+
+    @Test func trailingConditionWaitsBeforeOpeningOrCounting() async throws {
+        let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
+        desk.apps.insert("notes")
+        let (p, brain) = pilot(desk, [], d), goal = "Open Notes and count files in Downloads"
+        var watches: [Watch] = []
+        p.emit = { if case .watch(let w) = $0 { watches.append(w) } }
+        let waiting = await p.run(goal + " when it says Uploaded")
+        #expect(waiting?.status == .done && watches.count == 1)
+        let watch = try #require(watches.first)
+        let deferred = try #require(watch.goal)
+        #expect(watch.until == .shows("Uploaded") && deferred == goal && watch.look() == .nothing)
+        screen.rows.append(Row(id: 5, kind: .text, label: "Uploaded"))
+        #expect(watch.look() == .nothing)
+        #expect(desk.did.isEmpty && d.origins.isEmpty && brain.asked.isEmpty)
+        try d.file("Downloads/arrived")
+        guard case .happened = watch.look() else { Issue.record("the second observation should fire the watch"); return }
+        let done = await p.run(deferred)
+        #expect(done?.say == "There is 1 file and 0 folders in your downloads folder, hidden ones not counted.")
+        #expect(desk.did == ["open notes"] && d.origins == [true] && brain.asked.isEmpty)
+    }
+
+    @Test(arguments: ["private", "guest", "extra action"])
+    func theTrailingWatchCannotExpandAuthority(_ mode: String) async throws {
+        let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
+        desk.apps.insert("notes")
+        if mode == "private" { screen.cover = Shut(name: "Notes") }
+        let (p, brain) = pilot(desk, [], d)
+        p.emit = { if case .watch = $0 { Issue.record("unexpected watch") } }
+        let goal = "Open Notes and count files in Downloads when it says Uploaded" + (mode == "extra action" ? " and close Music" : "")
+        let result = await p.run(goal, guest: mode == "guest")
+        #expect(result?.status == .fail && brain.asked.isEmpty && desk.did.isEmpty && d.origins.isEmpty)
+    }
+
     @Test(arguments: [
         "Open Notes and count the files on my desktop if needed", "Open Notes and count files in /home",
+        "Launch “Notes and count files in Downloads”", "Launch Notes and count files in /home",
         "Open Notes and count files in Documents on this page", "Open Notes and count the votes",
         "Open Notes and count files in Downloads and open Music",
         "Type hello and count the files on my desktop", "Search for sorting and count files in Downloads",
