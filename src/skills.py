@@ -234,7 +234,8 @@ def open_in(name, title):
             for path in candidates:
                 label = Path(path).name.casefold()
                 if before.endswith(sep + label):
-                    for pos in re.finditer(re.escape(sep), before[:len(before) - len(label)]):
+                    # Adjacent dashes can share a space ("backend - - Writing").
+                    for pos in re.finditer(rf"(?={re.escape(sep)})", before[:len(before) - len(label)]):
                         if matching(before[:pos.start()]):
                             return
         heads = {before[:-len(sep + p)] for p in names if before.endswith(sep + p)}

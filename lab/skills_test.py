@@ -180,6 +180,11 @@ def editor_titles():
               for profiles in (None, [], ["Other"], ["Writing"])
               for folder, caption in [(backend, "backend - Work - Writing - Visual Studio Code"),
                                       ("file:///C:/work/backend%20-%20tools", "backend - tools - Writing - Visual Studio Code")]))
+    check("adjacent dashes can share a space at a profile boundary",
+          all(not opened("file:///C:/work/backend%20" + dash, writing,
+                         caption=f"main.py {dash} backend {dash} {dash} Writing {dash} Visual Studio Code",
+                         profiles=profiles)
+              for dash in ("-", "–", "—") for profiles in (None, [], ["Other"], ["Writing"])))
     check("a displayed full path still identifies the workspace",
           opened(backend, writing, caption=r"backend - C:\other\Writing - Visual Studio Code") == ["C:/other/Writing"])
     check("a lone possible filename does not prove a workspace",
