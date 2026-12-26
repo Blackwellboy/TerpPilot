@@ -245,7 +245,9 @@ class Words:
             # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
             self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
             self.break_word = re.compile(forms(self.marks))
-            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})")
+            # A contrasting option has to be a complete item. The beginning
+            # of the next sentence may also contain the name of the command.
+            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})(?=$|[\s,，、。.!！?？;；:：])")
             self.list_item = re.compile(r"[^,，、。.!！?？;；:：\n]+、")
             ends = re.escape("".join(ZH_QUOTES.values()))
             quote = rf"[{re.escape(''.join(ZH_QUOTES))}{ends}]"
@@ -872,6 +874,8 @@ def mandarin_breaks(text, w):
             if not i or text[i - 1] not in "。.!！?？…":
                 return True
         # Both a contrast (换行，不换行) and an enumeration (：换行、缩进、…) name the command.
+        if not w.break_word.fullmatch(m[1]):
+            return False        # several adjacent commands are a run, not one item in a list
         if m.end(1) < m.end() and text[m.end(1)] in ",，、":
             other = w.break_option.match(text, m.end())
             if other and other[1] == m[1]:
