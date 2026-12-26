@@ -597,6 +597,62 @@ def test_routine_ends_with_what_fails(terp):
     assert terp.pilot.ran == ["open OBS"]
 
 
+@pytest.mark.parametrize("start,rest,whole", [
+    ("Can you?", "open Spotify", "Can you open Spotify"),
+    ("I want you…", "open Spotify", "I want you to open Spotify"),
+    ("How about", "play a song", "How about play a song"),
+    ("Open", "the browser", "Open the browser"),
+    ("Type", "Can you", "Type Can you"),
+])
+def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole):
+    call(terp)
+    terp.half(start)
+    say(terp, start)
+    assert until(lambda: terp.begun) and not terp.pilot.ran
+    assert not terp.v.said and not terp.history()
+    terp.half(rest)
+    say(terp, rest)
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
+
+
+def test_two_pauses_before_the_app_name(terp):
+    call(terp)
+    say(terp, "I want you")
+    say(terp, "open")
+    assert until(lambda: terp.begun and terp.begun[0] == "I want you to open")
+    assert not terp.pilot.ran and not terp.v.said
+    say(terp, "Notes")
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == ["I want you to open Notes"]
+
+
+@pytest.mark.parametrize("change", ["typed", "stop", "mute", "later", "new call", "other program"])
+def test_unfinished_speech_stays_in_its_call(terp, change):
+    call(terp)
+    say(terp, "Can you")
+    assert until(lambda: terp.begun) and not terp.pilot.ran
+    if change == "typed":
+        terp.said("play music")
+    elif change == "other program":
+        terp.request("play music", source="codex")
+    else:
+        if change == "stop":
+            say(terp, "Stop")
+        elif change == "new call":
+            terp.hang_up()
+            assert until(lambda: not terp.state()["open"])
+            call(terp)
+        elif change == "mute":
+            terp.mute(True)
+            terp.mute(False)
+        else:
+            terp._do(setattr, terp, "begun", ("Can you", time.monotonic() - 13, False))
+        say(terp, "play music")
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == ["play music"]
+
+
 def test_half_a_sentence_is_done_early_and_once(terp):
     terp.pilot.does["scroll down"] = Outcome("done", "Scrolled")
     call(terp)

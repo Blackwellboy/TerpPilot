@@ -79,6 +79,11 @@ def is_stop(text: str) -> bool:
     """The stop of every language works in every language."""
     if len(text) > 160 or re.search(r"""[¿？"“”«»「」『』]|^\s*['‘]""", text):
         return False
+    # A pause can leave both sentences in one transcript. "Can you cancel"
+    # without a break may still be the beginning of "Can you cancel the timer?".
+    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:stop|cancel|never ?mind)[.!… ]*$", text):
+        if starter(text[:m.start()]):
+            return True
     if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
         return False
     return bool(mandarin_stop(text) or _STOP.fullmatch(clean(text))) or _foreign_stop(text)
@@ -190,7 +195,11 @@ def is_goodbye(text: str) -> bool:
 _HALF = re.compile(r"(?i)(?:\.\.+|…)\W*$|\b(?:and|or|but|so|because|then|to|the|a|an|some|of|with|for|like|um|uh)\W*$")
 _WISH = re.compile(r"(?i)^\W*i(?:['’]d like| want| need| would like)\b")
 _TELLING = re.compile(r"(?i)^\W*(?:(?:so|well|okay|ok|and|hey|um|also|but)\W+)*(?:i|i['’]m|i['’]ve|i['’]ll|we|we['’]re|we['’]ve|my|our|there['’]s|there|it|it['’]s|he|she|they|this|that|the|actually|basically)\b")
-_BEGUN = re.compile(r"(?:(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|can you|could you|i want you to|i want to|let's) )*(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
+_INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
+_FRAME = r"(?:(?:can|could|would|will) you|i (?:want|need) you(?: to)?|how about)"
+_STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|stop|cancel|type|write)\b")
+_BEGUN = re.compile(rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
 _TINY = frozenset("hi no ok up go on in so do yo ya me we it ai tv pc hm x ja si oui".split())
 _HUMS = re.compile(r"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+")
@@ -208,12 +217,24 @@ def settles(text: str) -> float:
     return 1.4 if _TELLING.search(text) else .75
 
 
+def starter(text: str) -> bool:
+    """A lead-in without the request itself. A quote or a longer sentence isn't one."""
+    return bool(_STARTER.fullmatch(clean(text)) and not re.search(r"""['‘’"“”«»「」『』]""", text))
+
+
+def continuable(text: str) -> bool:
+    """A spoken lead-in or an unfinished verb that whole() can join."""
+    return starter(text) or bool(_BEGUN.fullmatch(clean(text)))
+
+
 def stump(text: str) -> str | None:
     """Only the start of a request: "Open", "Click on". Gives what to ask back. A scrap of a word, such as "Sc", is one too."""
     w = words(text)
     t = " ".join(w)
     if m := _BEGUN.fullmatch(t):
         return m[1][0].upper() + m[1][1:] + " what?"
+    if starter(text):
+        return "Go on?"
     if _HALF.search(text) and len(w) < 3 and set(w) <= _LINKS or _HUMS.fullmatch(t):
         return "Say that again?"
     if len(w) == 1 and len(t) < 3 and t not in _TINY and not t.isdigit() and t.isascii():
@@ -223,10 +244,26 @@ def stump(text: str) -> str | None:
 
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
-    rest = " ".join(rest.split())
-    if not _BEGUN.fullmatch(clean(begun)) or _ANEW.match(clean(rest)) or stump(rest):
+    before, after = clean(begun), clean(rest)
+    first = begun.strip(" .,…!?:-–—")
+    if starter(begun):
+        if not after or _RESTART.match(after) or is_stop(rest) or is_goodbye(rest) or verdict(rest):
+            return rest
+        if _HUMS.fullmatch(after):
+            return begun
+        # Supply a missing "to" only before an action, never before a literal or an answer.
+        link = " to " if re.search(r"\bi (?:want|need) you$", before) and _ANEW.match(after) else " "
+        return first + link + rest.strip()
+    action = _BEGUN.fullmatch(before)
+    if action and action[1] in ("type", "type in", "write"):
+        if _STARTER.fullmatch(after):
+            return first + " " + rest.strip()
+    elif _RESTART.match(after):
         return rest
-    return begun.strip(" .,…!") + " " + rest
+    rest = " ".join(rest.split())
+    if not action or _ANEW.match(after) or stump(rest):
+        return rest
+    return first + " " + rest
 
 
 # ---- does it ask for an answer, is there more to do ----

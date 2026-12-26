@@ -33,6 +33,7 @@ from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
 PRIVATE = "(private)"
 SIDE_REPLY = re.compile(r"(?:as )?(white|black)(?:,? please)?[.!]?", re.I | re.ASCII)
+SHUT_IT = re.compile(r"(?:(?:and|then|now|please|(?:can|could|would) you),? )*shut it down(?:,? (?:now|please))?[.!?]*", re.I)
 NO = "that is private, so I stay out of it"
 PROMISE = "I'll tell you. You can go on working"
 FULL = "I am waiting for twelve things already. Say “stop waiting” first"
@@ -73,6 +74,7 @@ class Told(Outcome):
 
 
 Seen = namedtuple("Seen", "rows text url")
+Opened = namedtuple("Opened", "key pid bundle app")
 OWN = object()
 
 
@@ -356,6 +358,8 @@ class Pilot:
         self._draft: tuple[Screen, int, str, str] | None = None     # the last thing done, if that was writing in a box. Only that can be erased without a model
         self._marked = False
         self._last_goal = ""
+        self._last_open: tuple[float, Opened, object] | None = None
+        self._open_epoch = 0
         self._side_question: tuple[float, float, bytes] | None = None
         self._chess_advice = False
         self._fresh: tuple[int, float] | None = None                # the window read last and when that began, if nothing was done since
@@ -366,6 +370,7 @@ class Pilot:
 
     def _reset(self, goal: str, talk: Iterable[str], more: bool = False) -> None:
         self.screen: Any = None
+        self._opened_app = None
         self._continuation = more
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
@@ -406,7 +411,7 @@ class Pilot:
     def halt(self) -> None:
         with self.lock:
             self._halted.set()
-            self._side_question = None
+            self.drop_side()
             brain, leave = self._asking, self._leave
         self.stop_rolling()
         if leave:
@@ -472,11 +477,14 @@ class Pilot:
         `work`: done instead of the goal, with the same care about stop, private windows and a yes (guests.py)."""
         if not armed:
             self.arm()
+        shut = not work and SHUT_IT.fullmatch(flat(goal))
         with self.lock:
             # A partial transcript is neither an answer nor an intervening job.
-            if quick and self._side_question and not guest and not work:
+            if quick and (shut or self._side_question) and not guest and not work:
                 return None
             question, self._side_question = self._side_question, None
+            opened, self._last_open = self._last_open, None
+            epoch = self._open_epoch
             self._direct = direct and not (guest or more or work or picture)
             if not more:
                 self._job += 1
@@ -491,6 +499,8 @@ class Pilot:
         if self.gate is None:
             return self._finish("error", "The part of me that asks before something happens is missing, so I do nothing.")
         try:
+            if shut:
+                return self._close_opened(opened if self._direct else None, epoch)
             if not work and (reply := SIDE_REPLY.fullmatch(flat(goal))):
                 if quick:
                     return None
@@ -509,7 +519,16 @@ class Pilot:
                         or re.fullmatch(r"(?:either|neither|both)(?: one| side)?|you (?:choose|pick)|"
                                         r"(?:as )?(?:white|black)(?: (?:and|or) (?:white|black))?", answer)):
                     return self._finish("ask", "I didn't get one clear side. Please ask again with the side you want me to play.")
-            return work() if work else self._run(goal, talk, quick, picture, draft)
+            result = work() if work else self._run(goal, talk, quick, picture, draft)
+            # A successful microphone preview can be the only execution of
+            # "open Spotify". Never use conversation or a model's actions.
+            if (result and result.status == "done" and self._opened_app and not self.used_model
+                    and len(self.steps) == 1 and (direct or quick) and not (work or guest or more or picture)
+                    and (handle := self._opened_handle(self._opened_app)) is not None):
+                with self.lock:
+                    if not self.halted and epoch == self._open_epoch:
+                        self._last_open = time.monotonic() + 20, self._opened_app, handle
+            return result
         except Halt:
             return self._finish("stopped")
         except Declined as d:
@@ -711,6 +730,62 @@ class Pilot:
         return f is not None and f.key == s.key
 
     # ---- short commands ----
+
+    def _app_windows(self, target: Opened, handle: object | None = None) -> list:
+        # Desktop.windows() is the planner's shortened list. Use the complete
+        # compositor stack when available so another window can't be missed.
+        return [w for w in getattr(self.desktop, "stack", self.desktop.windows)()
+                if w.app == target.app or target.bundle and w.bundle == target.bundle
+                or handle is not None and w.handle == handle]
+
+    def _opened_handle(self, target: Opened) -> object | None:
+        """Only an unambiguous native app window, still active and public."""
+        def matches(s):
+            return (s is not None and not isinstance(s, (Whole, Veil)) and not s.is_browser
+                    and target == (s.key, s.pid, s.bundle, s.app) and s.dialog is None and not self._off(s))
+        try:
+            if target.key <= 0 or target.pid <= 0 or not matches(self.screen):
+                return None
+            windows = self._app_windows(target)
+            if len(windows) == 1:
+                w = windows[0]
+                if w.current and not w.minimized and w.pid == target.pid and not self._off(w) and matches(self.desktop.current()):
+                    return w.handle
+        except Halt:
+            raise
+        except Exception:
+            pass
+        return None
+
+    def _close_opened(self, opened: tuple[float, Opened, object] | None, epoch: int) -> Told:
+        """One follow-up, one verified window. No fallback to a power command."""
+        clarify = "Which app should I close? Please say its name."
+        if not opened or time.monotonic() >= opened[0]:
+            return self._finish("ask", clarify)
+        expires, target, handle = opened
+        try:
+            self.screen = self._front()
+        except Trouble:
+            return self._finish("ask", clarify)
+
+        def here():
+            return self._opened_handle(target) == handle and time.monotonic() < expires and self._open_epoch == epoch
+
+        if not here() or not self._host(Step(do="pc", act="close"), before=here):
+            return self._finish("ask", clarify)
+        # A polite close may bring up a save dialog or have no effect.
+        for attempt in range(8):
+            if attempt:
+                self._rest(.1)
+            self._check()
+            try:
+                if not self._app_windows(target, handle) and not self._in_front(self.screen):
+                    return self._finish("done", "That window is no longer open.")
+            except Halt:
+                raise
+            except Exception:
+                break
+        return self._finish("unproven", "I asked the window to close but couldn't confirm it closed.")
 
     def _match(self, text: str) -> list[Step] | None:
         def look() -> list[Row]:
@@ -1767,6 +1842,7 @@ class Pilot:
         """Takes back what the last request did, without a model and without words."""
         self.arm()
         with self.lock:
+            self._last_open = None
             self._job += 1
         self._reset("undo", ())
         try:
@@ -1804,9 +1880,11 @@ class Pilot:
 
     # ---- what the services do ----
 
-    def _host(self, step: Step) -> None:
+    def _host(self, step: Step, *, before: Callable[[], bool] | None = None) -> bool:
         """A step for the services, held for a yes if it needs one."""
-        grave = self._cleared(step, self.screen, bound=False)
+        grave = self._cleared(step, self.screen, bound=before is not None)
+        if before is not None and not before():
+            return False
         try:
             self._serve(step)
         except Exception as e:                                      # also when it broke off: a part of it is done then, and "undo" must not reach behind it
@@ -1815,6 +1893,7 @@ class Pilot:
             raise
         if grave and step.act in ("run", "pc", "private"):
             self._seal(grave)
+        return True
 
     def _watch(self, step: Step, *, repeat: bool = False) -> None:
         self._check()
@@ -2077,8 +2156,11 @@ class Pilot:
             return bool(q and (not at or at > q[0]) and time.monotonic() < q[1] and SIDE_REPLY.fullmatch(flat(goal)))
 
     def drop_side(self) -> None:
+        """Stop, hang-up, lock and clearing history invalidate pending references."""
         with self.lock:
             self._side_question = None
+            self._last_open = None
+            self._open_epoch += 1
 
     @staticmethod
     def _chess_stamp(s: Screen, board: chess_game.Board) -> bytes | None:
@@ -2538,6 +2620,8 @@ class Pilot:
             if not app:
                 raise Trouble("open needs \"app\"")
             new = self.desktop.open(app)
+            if new and app.casefold() == new.app.casefold():
+                self._opened_app = Opened(new.key, new.pid, new.bundle, new.app)
         else:
             new = self.desktop.view(e.number("window") or 0)
         self.screen = self._veiled(new) if new is not None else self._front()

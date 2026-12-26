@@ -135,6 +135,43 @@ def test_whole():
     assert words.whole("Open", "Open Brave") == "Open Brave" and words.whole("Open", "never mind") == "never mind" and words.whole("Homepage", "the browser") == "the browser"
 
 
+@pytest.mark.parametrize("lead,expected", [("I want you…", "I want you to"), ("Can you?", "Can you"), ("How about,", "How about")])
+def test_a_pause_before_the_verb(lead, expected):
+    assert words.starter(lead) and words.stump(lead) and words.settles(lead) > 1.5
+    assert words.whole(lead, "open Notes") == expected + " open Notes"
+    verb = words.whole(lead, "open")
+    assert words.stump(verb) == "Open what?"
+    assert words.whole(verb, "Notes") == expected + " open Notes"
+    assert words.stump(expected + " open Notes") is None
+
+
+def test_want_you_to_across_pauses():
+    assert words.whole("I want you", "to open Notes") == "I want you to open Notes"
+    assert words.whole("I want you", "um") == "I want you"
+    more = words.whole("I want you", "to")
+    assert words.starter(more) and words.whole(more, "open Notes") == "I want you to open Notes"
+    assert words.whole("I want you to open", "don't open Notes") == "don't open Notes"
+
+
+@pytest.mark.parametrize("rest", ["Stop.", "Cancel!", "never mind", "hang up", "yes", "no", "don't open Notes", "What time is it?", "Could you open Files?", "Type “Stop.”"])
+def test_new_words_replace_the_lead_in(rest):
+    assert words.whole("I want you", rest) == rest
+
+
+def test_stop_can_be_heard_with_the_lead_in():
+    for t in ("I want you. Stop.", "How about… cancel!", "Can you? Never mind."):
+        assert words.is_stop(t)
+    for t in ("How about stop the music?", "I want you to type stop", "Can you cancel", "Can you cancel the meeting?", "How about 'stop'?", "How about “stop”"):
+        assert not words.is_stop(t)
+
+
+@pytest.mark.parametrize("t", ["Can you", "I want you", "How about"])
+def test_lead_in_as_literal_text(t):
+    assert words.dictated(t) == t and words.stump("Type " + t) is None
+    assert not words.starter(f"“{t}”")
+    assert words.whole("Type", t) == "Type " + t
+
+
 def test_settles():
     assert words.settles("is it done?") < 1 < words.settles("I was thinking about this") < words.settles("open Files and")
 

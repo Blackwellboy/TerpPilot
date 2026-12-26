@@ -142,6 +142,128 @@ def test_a_window_that_closes_and_the_one_behind_it():
     assert p.run("keep this for later somehow").status == "done"
 
 
+def app_followup(app="Spotify", *, closes=True):
+    window = FakeScreen(app=app, bundle=app.lower(), key=8)
+    desk = FakeDesktop(FakeScreen(pid=12), apps=(app,), **{app.lower(): window})
+
+    class Service(FakeServices):
+        def serve(self, step, screen):
+            if step.get("act") == "close":
+                assert screen is window
+                screen.window("close")
+                if closes:
+                    desk.others.clear()
+                    desk.front = None
+            return super().serve(step, screen)
+
+    p, brain = make(desk, dict(do="pc", act="shut down"), services=Service(), words=True)
+    p._rest = lambda _: p._check()
+    return p, brain, window
+
+
+@pytest.mark.parametrize("quick", [False, True])
+def test_shut_it_down_closes_only_the_window_just_opened(quick):
+    p, b, s = app_followup()
+    assert p.run("Open Spotify", quick=quick, direct=not quick).status == "done"
+    assert p.run("and shut it down", quick=True, direct=False) is None
+    assert not s.did
+    assert p.run("And shut it down.").status == "done"
+    assert s.did == ["window close"] and p.desktop.did == ["open spotify"]
+    assert p.run("shut it down").status == "ask"
+    assert p.services.did == [dict(do="pc", act="close")] and not b.asked and not p.asked
+
+
+@pytest.mark.parametrize("change", ["none", "other", "key", "pid", "bundle", "handle", "ambiguous", "missing pid", "private",
+                                    "no foreground", "dialog", "expired", "stopped", "hangup", "intervening",
+                                    "guest opened", "guest asks", "routine opened", "routine asks"])
+def test_shut_it_down_never_guesses_a_target(change, monkeypatch):
+    p, b, s = app_followup()
+    if change == "missing pid":
+        s.pid = 0
+    if change != "none":
+        assert p.run("Open Spotify", guest=change == "guest opened", direct=change != "routine opened").status == "done"
+    d = p.desktop
+    if change == "other":
+        d.front = d.s
+    elif change == "key":
+        s.key += 1
+    elif change == "pid":
+        s.pid += 1
+    elif change == "bundle":
+        s.bundle = "another"
+    elif change == "handle":
+        d.front = d.others["spotify"] = FakeScreen(app=s.app, bundle=s.bundle, key=s.key, pid=s.pid)
+    elif change == "ambiguous":
+        d.others["second"] = FakeScreen(app=s.app, bundle=s.bundle, key=15)
+    elif change == "private":
+        p.services.closed_to.add("spotify")
+    elif change == "no foreground":
+        d.current = lambda: None
+    elif change == "dialog":
+        s.dialog = ["Save", "Cancel"]
+    elif change == "expired":
+        late = time.monotonic() + 60
+        monkeypatch.setattr(P, "time", type("Clock", (), {"monotonic": lambda: late}))
+    elif change == "stopped":
+        p.halt()
+    elif change == "hangup":
+        p.drop_side()
+    elif change == "intervening":
+        assert p.run("Open").status == "ask"
+    o = p.run("Shut it down", guest=change == "guest asks", direct=change != "routine asks",
+              talk=["user: open Spotify", "terp: Opened Spotify"])
+    assert o.status == "ask" and not p.services.did and not s.did and not b.asked and not p.asked
+
+
+@pytest.mark.parametrize("reply", ["decline", "switch", "stop", "accept"])
+def test_shut_it_down_keeps_approval_and_rechecks_the_window(reply):
+    p, b, s = app_followup("Terminal")
+    assert p.run("Open Terminal").status == "done"
+    questions = []
+
+    def approve(question):
+        questions.append(question)
+        if reply == "switch":
+            p.desktop.front = p.desktop.s
+        elif reply == "stop":
+            p.halt()
+        return reply != "decline"
+    p.approve = approve
+    o = p.run("and shut it down")
+    assert len(questions) == 1 and "Terminal" in questions[0] and not b.asked
+    assert o.status == {"decline": "declined", "switch": "ask", "stop": "stopped", "accept": "done"}[reply]
+    assert s.did == (["window close"] if reply == "accept" else [])
+
+
+def test_shut_it_down_needs_proof_and_never_retries_with_power():
+    p, b, s = app_followup(closes=False)
+    p.run("Open Spotify")
+    def renamed(_):
+        s.app, s.bundle = "Saving", "save-dialog"
+        p.desktop.front = p.desktop.s
+    p._rest = renamed
+    assert p.run("Shut it down please").status == "unproven"
+    assert p.run("Shut it down").status == "ask" and not b.asked
+    assert s.did == ["window close"] and p.services.did == [dict(do="pc", act="close")]
+
+
+def test_shut_it_down_keeps_dictation_typing_and_explicit_power_commands_separate():
+    from types import SimpleNamespace
+    from terp.app import Assistant
+    p, b, s = app_followup()
+    p.run("Open Spotify")
+    written = []
+    Assistant._said(SimpleNamespace(phase="listening", parts=SimpleNamespace(pilot=None),
+                                    dictating=True, _write=written.append), "and shut it down")
+    assert written == ["and shut it down"]
+    s.at = 1
+    assert p.run('type "and shut it down"').status == "done"
+    assert s.did == ["type and shut it down"]
+    p.run("Open Spotify")
+    assert p.run("shut down my PC").status == "declined" and p.asked == ["Shut down this PC"]
+    assert not b.asked and not p.services.did
+
+
 def test_it_was_like_that_already():
     o = make(FakeScreen(), DONE({"shows": "Save draft"}, say="Done"))[0].run("make sure there is a save button")
     assert o.status == "done" and "already" in o.say

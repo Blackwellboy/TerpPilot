@@ -108,7 +108,7 @@ class Assistant:
         self._report_job: Next | None = None             # Clear History can withdraw it before the game finishes
         self.talk_: list[str] = []                          # the conversation so far, for the brain
         self.partial, self.began, self.tried, self.held_final = "", 0.0, "", None
-        self.begun: tuple[str, float] | None = None         # "Open", and then a pause
+        self.begun: tuple[str, float, bool] | None = None         # "Open", and then a pause
         self.voice_state, self.quiet_since = "off", 0.0
         self.pressed = self.released = 0.0
         self.key_source: object | None = None
@@ -533,6 +533,7 @@ class Assistant:
             self.sheet += 1                     # what should be written after this job is not any more: nobody knows where the cursor is then
         self.open = self.dictating = self.muted = self.end_after = self.settling = self.pushing = False
         self.partial, self.loudness, self.held_final = "", 0.0, None
+        self.begun = None
         if not self.busy:
             self.phase = "asleep"
             self._put("")
@@ -551,6 +552,7 @@ class Assistant:
         if not self.open or on == self.muted:
             return
         self.muted = not self.muted
+        self.begun = None
         self.partial = self.tried = ""
         self._voice("mute", self.muted)
         self._put("Muted" if self.muted else "Listening")
@@ -671,10 +673,10 @@ class Assistant:
                 return re.sub(r"^\W*(?:(?:and|then|also)\b\W*)*", "", " ".join(now[n:]), flags=re.I)
         return text
 
-    def _begun(self, text: str) -> str:
+    def _begun(self, text: str, typed: bool = False) -> str:
         """ "Open", a pause, "the browser": one request."""
         from . import words
-        if self.begun and time.monotonic() - self.begun[1] < 12:
+        if self.begun and typed == self.begun[2] and time.monotonic() - self.begun[1] < 12:
             return words.whole(self.begun[0], text)
         return text
 
@@ -712,6 +714,8 @@ class Assistant:
             self._voice("hush")
             return self._hang_up()
         mode = words.mode(t)
+        if mode:
+            self.begun = None
         if mode and self.parts.pilot:
             self.parts.pilot.drop_side()
         if mode == "hush":
@@ -728,7 +732,22 @@ class Assistant:
             self.dictating, self.written = True, []
             self.book += 1
             return self._put("Dictating", "Say “done” to end")
-        self._request(Next(t, direct=True, began=at or time.time()))
+        n = Next(t, direct=True, began=at or time.time())
+        # Join only the owner's words from the same input. A routine, the
+        # private return phrase and other programs each stand on their own.
+        if not (self.locked or self.closing or self._returning(n) or self.parts.routine(t)):
+            n.goal = self._begun(t, typed)
+            pending = words.continuable(n.goal)
+            self.begun = (n.goal, time.monotonic(), typed) if pending else None
+            if pending and not typed and self.open and not self.end_after:
+                # Keep listening. No history entry, speech or speculative action.
+                if not self.job and not self.busy:
+                    self._put(n.goal, "Listening…")
+                    self.yours = True
+                return
+        else:
+            self.begun = None
+        self._request(n)
 
     def _echo(self, t: str, at: float = 0.0) -> bool:
         """Terp may hear itself read the question out. A yes that stands in the question counts only once it is quiet."""
@@ -765,11 +784,6 @@ class Assistant:
         r = self.parts.routine(n.goal) if mine else None
         if r:
             return self._run(r)
-        if not mine:                                                           # half a sentence of the user is not finished by a program, nor the other way round
-            return self._begin(n)
-        whole = self._begun(n.goal)
-        self.begun = (whole, time.monotonic()) if words.stump(whole) else None
-        n.goal = whole
         self._begin(n)
 
     def _corrected(self, t: str) -> str:

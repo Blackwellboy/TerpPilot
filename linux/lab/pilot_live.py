@@ -1,4 +1,4 @@
-"""The pilot in real windows, with a brain that reads its answers from a list: python lab/pilot_live.py [gtk3|gtk4|qt]
+"""The pilot in real windows, with a brain that reads its answers from a list: python lab/pilot_live.py [gtk3|gtk4|qt|followup]
 
 It gets a screen of its own (lab/desks/x11.sh). Nothing of the user's own is touched, and no model is asked.
 """
@@ -16,6 +16,81 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 sys.path[:0] = [str(HERE.parent.parent), str(HERE.parent.parent / "tests")]
 bad = 0
+
+
+def followup() -> int:
+    """Open a private GTK app by name. A different window must never inherit the close."""
+    root = Path(os.environ.get("HOLD", ""))
+    if (not root.is_absolute() or root / "run" != Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+            or root / "home/data" != Path(os.environ.get("XDG_DATA_HOME", "")) or not __debug__):
+        sys.exit("Run python3 lab/pilot_live.py followup in the private lab desktop, with assertions enabled")
+    os.environ.update(HOME=str(root / "home"), ACCESSIBILITY_ENABLED="1", TERPPILOT_APPS_ONLY="1",
+                      XDG_DATA_DIRS=str(root / "home/data"), GSETTINGS_SCHEMA_DIR="/usr/share/glib-2.0/schemas")
+    os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+    os.environ.pop("NO_AT_BRIDGE", None)
+    from fake import FakeServices
+    from terp.desktops import pick
+    from terp.pilot import Pilot
+
+    entry = root / "home/data/applications/practice-gtk3.desktop"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    # The launcher index stays private. The GTK child needs the system icon and image loaders.
+    argv = ["/usr/bin/env", "XDG_DATA_DIRS=/usr/share", sys.executable, "-B",
+            str(HERE.with_name("practice_gtk3.py")), str(root / "order.json")]
+    entry.write_text("[Desktop Entry]\nType=Application\nName=Practice Player\nStartupWMClass=practice-gtk3\n"
+                     "Exec=" + " ".join(json.dumps(a) for a in argv) + "\n")
+    desk = pick()
+    app = desk.apps.find("Practice Player", loose=False)
+    assert desk.name == "x11" and app and app.path == str(entry) and app.exec == argv, (
+        desk.name, desk.apps.names(), (app.path, app.exec) if app else None, str(entry), argv)
+
+    class CloseOnly(FakeServices):
+        def serve(self, step, screen):
+            super().serve(step, screen)
+            assert step == {"do": "pc", "act": "close"}
+            assert screen.key == target.key == desk.current().key and screen.pid == target.pid
+            screen.window("close")  # real polite window close, no power or other system services
+            return ""
+
+    def unexpected(*_):
+        raise AssertionError("The app follow-up reached a planner or an unexpected approval")
+
+    services = CloseOnly()
+    events = []
+    pilot = Pilot(desk, services, unexpected, unexpected, approve=unexpected, emit=lambda what, **more: events.append((what, more)))
+    other = subprocess.Popen([sys.executable, "-B", str(HERE.with_name("fields_live.py")), "practice"])
+    try:
+        end = time.monotonic() + 12
+        while not (behind := next((w for w in desk.stack() if w.pid == other.pid and w.current), None)):
+            assert other.poll() is None and time.monotonic() < end, "The second GTK window did not appear"
+            time.sleep(.05)
+
+        opened = pilot.run("Open Practice Player")
+        assert opened.status == "done" and pilot._last_open, (opened, pilot.wrong, events[-6:])
+        target = desk.current()
+        assert target.app == app.name and target.pid > 0 and target.pid != other.pid and target.key > 0
+        target.read()
+        assert target.tied and any("Gift wrap" in r.name for r in target.rows)
+        player = next(w for w in desk.stack() if w.pid == target.pid and w.current)
+        assert player.handle and player.handle != behind.handle
+
+        desk.front(desk.same(behind))
+        assert desk.current().pid == other.pid
+        stale = pilot.run("and shut it down")
+        assert stale.status == "ask" and not services.did and desk.same(player) and desk.same(behind).current, stale
+        print("ok  switching windows asks which app and leaves both open", flush=True)
+
+        again = pilot.run("Open Practice Player", quick=True, direct=False)
+        assert again and again.status == "done" and desk.same(player).current, (again, pilot.wrong)
+        closed = pilot.run("and shut it down")
+        assert closed.status == "done" and services.did == [{"do": "pc", "act": "close"}], (closed, pilot.wrong)
+        assert not desk.same(player) and desk.same(behind) and other.poll() is None
+        print("ok  the follow-up closes only the reopened GTK window", flush=True)
+        return 0
+    finally:
+        pilot.halt()
+        other.terminate()
+        other.wait(5)
 
 
 def inside(kind: str) -> int:
@@ -206,7 +281,7 @@ def note(ok, what, got):
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["--inside"]:
-        code = inside(a[1])
+        code = followup() if a[1] == "followup" else inside(a[1])
         sys.stdout.flush()
         os._exit(code)
     sys.exit(subprocess.run(["bash", str(HERE.parent / "desks" / "x11.sh"), "openbox", "--", sys.executable, str(HERE), "--inside", a[0] if a else "gtk3"], timeout=200).returncode)

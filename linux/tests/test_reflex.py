@@ -684,6 +684,16 @@ def test_a_terminal_is_no_text_box():
     assert short(do("copy that", s)) == "key ctrl+shift+c" and short(do("paste it", s)) == "key ctrl+shift+v" and do("select all", s) is None
 
 
+def test_paused_open_and_media_followups_stay_local():
+    for lead in ("Can you", "I want you", "I want you to", "How about"):
+        assert short(do(lead + " open Spotify")) == "open spotify"
+        assert short(do(lead + " play a song")) == "play"
+    assert short(do("Play a song.")) == "play"
+    for other in ("Play a song called Blue Sky", "Play a song by Ada", "Don't play a song",
+                  "Search for play a song", "Type play a song", "How about I play a song"):
+        assert short(do(other)) != "play", other
+
+
 def test_the_button_or_the_music():
     s = web("https://www.youtube.com/watch?v=abcdefg", rows(("button", "Pause (k)")))
     assert short(do("hit pause", s)) == "pause" or short(do("hit pause", s)) == "click 1"

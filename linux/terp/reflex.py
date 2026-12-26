@@ -30,6 +30,7 @@ CHROME_TAB = re.compile(r"(?:(?:hey|terp ?pilot|terp|please|can you|could you|wo
 
 _START = re.compile(r"^(?:(?:hey|hi|okay|ok|alright|all right|cool|perfect|nice|great|now|and|then|so|yo|please|terp ?pilot|terp|just|also|here|man|bro|dude|actually|uh|um|uhm|er|hmm|oh|well|quickly|thanks|thank you|gotcha|got it|sorry|my bad|"
                     r"like(?= (?:can|could|just|uh|um|go|open|close|click|play|search|scroll|refresh|reload|pause|start|keep|turn|show)\b)|"
+                    r"(?:how about|i (?:want|need) you)(?= (?:open|launch|play|scroll) )|"
                     r"no|yeah|yep|yes|can you|could you|would you|will you|can i get you to|i want you to|i need you to|i'd like you to|i would like you to|i want to|i'd like to|let's|lets|go ahead and|try to|try and) )+")
 _POLITE = r"please|too|as well|for me|now|right now|real quick|real fast|quickly|thanks|thank you|thanks (?:so much|a lot)|thank you (?:so much|very much)|bro|man|dude|mate|buddy|terp ?pilot|terp|if you (?:can|could|don't mind|would)|if possible|(?:can|could|will|would) you"
 _END = re.compile(rf"(?: (?:{_POLITE}|on (?:the|this|that) (?:page|screen|site|website)|(?:in|on) (?:the|my|that) (?:\w+ )?tab|(?:in|on|from|using|with) (?:google )?(?:chrome|chromium|firefox|brave)|"
@@ -124,7 +125,7 @@ _FIXED: list[tuple[re.Pattern, dict]] = [(re.compile(p), step) for p, step in (
     (r"(?:scroll |go )?(?:all the way )?(?:down )?to the (?:very )?bottom(?: of (?:the|this) page)?|(?:scroll |go )all the way down", dict(do="scroll", way="bottom")),
     (r"(?:next|skip)(?: (?:to the )?(?:next )?(?:song|track))|skip(?: this| this one| that| it)?|(?:play )?(?:the )?next (?:song|track)", _pc("next")),
     (r"(?:(?:play |go (?:back )?to )?(?:the )?)?(?:previous|last) (?:song|track)|go back a (?:song|track)", _pc("previous")),
-    ("pause" + _SONG, _pc("pause")), ("(?:resume|unpause)" + _SONG + "|play(?: (?:it|music|the music|my music|the video|the song))", _pc("play")),
+    ("pause" + _SONG, _pc("pause")), ("(?:resume|unpause)" + _SONG + "|play(?: (?:it|music|the music|my music|the video|the song|a song))", _pc("play")),
     (rf"mute(?: (?:it|this|that|(?:the |my )?(?:sound|volume|{_PC}|video|stream|music|audio|speakers?)))?|turn (?:the )?(?:sound|audio) off|turn off (?:the )?(?:sound|audio)|sound off", _pc("mute")),
     (rf"unmute(?: (?:it|this|that|(?:the |my )?(?:sound|volume|{_PC}|video|stream|music|audio|speakers?)))?|turn (?:the )?(?:sound|audio) (?:back )?on|turn on (?:the )?(?:sound|audio)|sound on", _pc("unmute")),
     (r"mute (?:my |the )?(?:mic|microphone)|turn (?:off (?:my |the )(?:mic|microphone)|(?:my |the )(?:mic|microphone) off)", _pc("mute microphone")),
