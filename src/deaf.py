@@ -182,7 +182,7 @@ def watched(hwnd, what, how, do):
     saw = watch.saw(.15 if TOOLS.fullmatch(native.kind(hwnd)) else .4)
     if saw in (True, False):                    # else there was no telling
         learn(hwnd, what, how, saw)
-    return saw != "hidden" and saw
+    return saw is True                         # a video that was moving already says nothing about the press
 
 
 # ---- told --------------------------------------------------------------------------
@@ -315,16 +315,21 @@ def send(tool, args, check=lambda: None):
     with told(hwnd):
         if tool == "click":
             left, top = corner(hwnd)
+            check()                             # the window may have taken a while to wake up
             click(hwnd, left + round(args["x"]), top + round(args["y"]))
         elif tool == "type_text":
+            check()
             text(hwnd, args["text"], check)
         else:
             held, last = chords.read(args.get("key") or "+".join(args["keys"]))
             sign = dict(plus="+", minus="-").get(last, last)
             if not held and len(sign) == 1 and not sign.isalpha() and chords.scan(hwnd, sign) & 0x700:         # + on most keyboards, a digit on a French one: as a bare key it would be another sign
+                check()
                 text(hwnd, sign, check)
             else:
-                strike(hwnd, *chords.number(held, last, hwnd))
+                keys = chords.number(held, last, hwnd)
+                check()
+                strike(hwnd, *keys)
             return
         chords.settled(hwnd)
 

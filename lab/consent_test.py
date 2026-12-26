@@ -28,8 +28,8 @@ def rows(*what):
 def pressed(*what, popups=True):
     """What page.py's own clear_way presses on such a page, when all of it lies on top."""
     body, hit = rows(*what), []
-    p = types.SimpleNamespace(body=body, url="", doc=None, cleared="", point=lambda r: r["at"][:2], lands=lambda *a: True, tap=lambda x, y: hit.append(next(r["label"] for r in body if r["at"][:2] == (x, y))),
-                              steady=lambda: types.SimpleNamespace(rows={}), lying=lambda over: " ".join(r["label"] for r in body if r["role"] == "Text")[:120])
+    p = types.SimpleNamespace(body=body, url="", doc=None, cleared="", named=lambda r: r["label"], point=lambda r: r["at"][:2], lands=lambda *a: True, tap=lambda x, y: hit.append(next(r["label"] for r in body if r["at"][:2] == (x, y))),
+                              hits=[True], owns=lambda r, box: True, steady=lambda: types.SimpleNamespace(rows={}), lying=lambda over: " ".join(r["label"] for r in body if r["role"] == "Text")[:120])
     page.Page.clear_way(p, ALL, popups)
     return hit[0] if hit else None
 
@@ -114,6 +114,315 @@ for label in ("Accept only necessary and analytics", "Accepter tous les cookies,
 # ---- the word "no" of something else beside a notice
 got = pressed("Sam invites you to lunch", "[Accept]", "[Decline]", ask, "[Accept all]", "[Cookie settings]", "[Reject all]"); check("an invitation above the notice is not turned down", got == "Reject all", got)
 got = pressed("Sam invites you to lunch", "[Accept]", "[Decline]", ask, "[Accept all]", "[Cookie settings]"); check("nor when the notice has no no", got is None, got)
+got = pressed("By closing this banner, you agree to our use of cookies.", "[Accept all]", "[Close]")
+check("a close that gives consent is not a popup shortcut", got is None, got)
+got = pressed("We use cookies to improve your visit.", "[Accept all]", "[Close]")
+check("an ordinary cookie notice can still be closed", got == "Close", got)
+italian = "Questo sito utilizza cookie tecnici e, previo tuo consenso, cookie di profilazione. Chiudendo questo banner prosegui senza accettare."
+got = pressed(italian, "[Chiudi]", "[Personalizza]", "[Accetta tutti]")
+check("the classified Italian close continues without accepting", got == "Chiudi", got)
+got = pressed(italian, "[No thanks]", "[Personalizza]", "[Accetta tutti]")
+check("the Italian close does not authorize a generic refusal", got is None, got)
+got = pressed(ask + " By closing you accept cookies. You may reject them later.", "[Close]", "[Accept all]")
+check("a separate rejection sentence does not undo consent on close", got is None, got)
+got = pressed("We accept Visa and Mastercard. Close this window to continue shopping.", "[Close]")
+check("accepted payment methods have no bearing on closing a window", got == "Close", got)
+safe_close = "By closing this banner, continue without accepting"
+for reminder in ("you can change your preferences later.", "see our cookie policy.",
+                 "See our privacy policy for details.", "Read the cookie policy for more information."):
+    for sep in ("; ", ". "):
+        got = pressed(ask, safe_close + sep + reminder, "[Close]", "[Accept all]")
+        check(f"a reminder is separate from the refusal: {reminder}", got == "Close", got)
+for notice in (f"{safe_close}; doing so constitutes consent to tracking.",
+               f"{safe_close}. This means you consent to sharing your information.",
+               f"You allow advertisers to profile you; {safe_close}."):
+    got = pressed(ask, notice, "[Close]", "[Accept all]")
+    check(f"contradictory consent terms: {notice}", got is None, got)
+for condition in ("we will still track you", "personalized ads stay on", "marketing cookies remain enabled",
+                  "you opt into tracking", "we share your data", "see our privacy policy and enable analytics",
+                  "see our privacy policy for details and enable analytics", "see our cookie policy for more information. Tracking remains on.",
+                  "see our privacy policy for details of our data sharing", "change your settings for details"):
+    for sep in ("; ", ". "):
+        got = pressed(ask, safe_close + sep + condition, "[Close]", "[Accept all]")
+        check(f"extra terms after a refusal: {condition}", got is None, got)
+got = pressed(ask, safe_close + ". You can manage your cookie settings at any time.", "[Close]", "[Accept all]")
+check("setting changes remain a harmless reminder", got == "Close", got)
+for warning in (("Close this banner to continue; doing so constitutes consent to optional cookies.",),
+                ("Close this banner to continue;", "doing so constitutes consent to optional cookies."),
+                ("Close this banner to continue.", "Doing so means you agree to tracking."),
+                ("Dismiss to continue. We will then assume you accept cookies.",),
+                ("We consider it consent to tracking; close this dialog to proceed.",)):
+    got = pressed(ask, *warning, "[Accept all]", "[Close]")
+    check(f"closing would grant consent: {warning!r}", got is None, got)
+    got = pressed(ask, *warning, "[Accept all]", "[Close]", "[Reject all]")
+    check(f"explicit reject stays available: {warning!r}", got == "Reject all", got)
+analytics = "We use some essential cookies to make this service work. We'd also like to use analytics cookies so we can understand how you use the service and make improvements."
+got = pressed("Cookies on this service", analytics, "By closing you agree to tracking.", "[Accept analytics cookies]", "[Reject analytics cookies]")
+check("rejecting the only optional category is explicit even when closing would consent", got == "Reject analytics cookies", got)
+got = pressed(analytics, "By closing you agree to tracking.", "[Accept all]", "[Reject analytics cookies]", "[Close]")
+check("a partial rejection alongside Accept all is not enough", got is None, got)
+
+
+def offscreen_switch(change):
+    """Use the real settings check and final click, with only the visible rows on the page."""
+    import surf
+    Fake = types.SimpleNamespace
+    text, option, save = rows("Your cookie choices", "[Marketing]", "[Save choices]")
+    option["selected"] = True
+    option["el"] = Fake(CurrentControlType=50000, CurrentIsEnabled=True,
+                        CurrentBoundingRectangle=Fake(left=10, top=10, right=900, bottom=19),
+                        GetCurrentPropertyValue=lambda key: int(change != "off") if key == page.TOGGLE else False)
+    taps = []
+    p = Fake(body=[text, save], rows={save["id"]: save}, url="", steady=lambda: None,
+             named=lambda r: r["label"], reach=lambda r, clear: (20, 12),
+             lands=lambda *a: True, hits=[True], owns=lambda *a: change != "covered",
+             tap=lambda *a: taps.append(option["label"]))
+    p.click = lambda r, **k: page.Page.click(p, r, **k)
+    web = surf.Surf(Fake(terppilot=Fake(check=lambda: None, risk=lambda *a: None)))
+    web.whole = lambda p: [text, save] if change == "gone" else [text, option, save]
+    try:
+        web.pressed(p, option, save=save)
+    except (page.Stop, surf.Trouble):
+        pass
+    return taps, option["id"] in p.rows
+
+
+for change in ("unchanged", "off", "gone", "covered"):
+    got = offscreen_switch(change)
+    check(f"offscreen marketing switch: {change}", got == (["Marketing"] if change == "unchanged" else [], False), got)
+
+
+def followed(change="", *terms, outside=("Latest news",)):
+    """The page heading follows the controls in the reading, as can the banner's own terms."""
+    from unittest.mock import patch
+    Fake = types.SimpleNamespace
+    doc = Fake(CurrentControlType=50030)
+    bar = Fake(CurrentControlType=50026, CurrentAriaRole="banner", CurrentName="Cookie notice", up=doc)
+    body = rows(ask if change != "generic" else "Welcome.", safe_close + ".", "[Close]", "[Accept all]", *terms, *outside)
+    for r in body:
+        l, t, right, bottom = r["at"]
+        r["el"] = Fake(CurrentControlType=50000 if r["role"] == "Button" else 50020, CurrentName=r["label"],
+                       CurrentIsEnabled=True, GetCurrentPropertyValue=lambda key: None,
+                       CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=bar)
+    for r in body[-len(outside):]:
+        heading = r["el"]
+        r["label"] = heading.CurrentName.strip()     # Page strips the cached label, UIA keeps the original
+        heading.up = doc
+        heading.CurrentAriaRole = "heading"
+    if change in ("plain", "level", "no level", "invalid level", "conflict"):
+        heading.CurrentAriaRole = "button" if change == "conflict" else ""
+        level = {"plain": None, "no level": 80050, "invalid level": 80060}.get(change, 80052)
+        heading.GetCurrentPropertyValue = lambda key: level if key == 30173 else None
+    if change == "unknown":
+        heading.up = None
+    if change == "other document":
+        heading.up = Fake(CurrentControlType=50030)
+    if change == "split":
+        body[3]["el"].up = doc
+    if change == "interleaved":
+        body[4]["el"].up = doc
+        body[4]["el"].CurrentAriaRole = "heading"
+    if change == "stale":
+        body[1]["el"].CurrentName = "By closing this banner you consent to tracking."
+    if change == "ambiguous":
+        bar.CurrentAriaRole = "group"
+    def point(r):
+        if change == "moved":
+            heading.up = bar
+        if change == "lost role":
+            heading.CurrentAriaRole = ""
+        return r["at"][:2]
+    taps = []
+    p = Fake(body=body, url="", doc=doc, lying=lambda over: ask, point=point, named=lambda r: r["label"],
+             lands=lambda *args: True, hits=[True], owns=lambda r, box: r is body[2],
+             steady=lambda: Fake(rows={}), tap=lambda x, y: taps.append((x, y)))
+    client = Fake(RawViewWalker=Fake(GetParentElement=lambda el: el.up), CompareElements=lambda a, b: a is b)
+    with patch.object(page, "client", return_value=client):
+        return page.Page.clear_way(p, ALL), taps
+
+
+for terms in ((), ("See our privacy policy for details.",)):
+    got = followed("", *terms)
+    check(f"the next page heading is outside the verified banner: {terms}", got == ("Close", [(10, 20)]), got)
+for title in ("Today\u2019s headlines", "Latest\u00a0news", "  Today\u2019s \u202f headlines  "):
+    got = followed(outside=(title,))
+    check(f"typography in a verified heading: {title!a}", got == ("Close", [(10, 20)]), got)
+    got = followed(outside=(title + "; you agree",))
+    check(f"typography cannot conceal consent: {title!a}", got == (None, []), got)
+got = followed("level", outside=("Latest news", "Top stories"))
+check("the live heading level also identifies a page section", got == ("Close", [(10, 20)]), got)
+for change in ("generic", "unknown", "other document", "split", "stale", "ambiguous", "moved",
+               "plain", "no level", "invalid level", "conflict", "lost role"):
+    got = followed(change)
+    check(f"no safe boundary for the refusal: {change}", got == (None, []), got)
+for outside in (("Dismissal implies consent.",), ("Doing so means you agree.",), ("This counts as", "consent."),
+                ("We share your data.",), ("Marketing cookies remain enabled.",), ("Latest news", "You allow tracking."),
+                ("Latest news; personalized ads stay on",)):
+    got = followed(outside=outside)
+    check(f"even a heading can state the consequences of closing: {outside}", got == (None, []), got)
+got = followed("plain", outside=("We will still track you.",))
+check("a change of parent cannot discard a condition in ordinary text", got == (None, []), got)
+for terms in (("We still track you.",), ("Marketing cookies", "remain enabled."), ("By closing, you agree.",),
+              ("See our privacy policy for details.", "We share your data.")):
+    got = followed("", *terms)
+    check(f"terms after the banner controls still count: {terms}", got == (None, []), got)
+got = followed("interleaved", "Today's headlines", "We share your data.")
+check("a page heading cannot hide a later condition in the banner", got == (None, []), got)
+got = pressed(ask, safe_close + ".", "[Close]", "[Accept all]", "Latest news")
+check("a heading alone cannot establish where a banner ends", got is None, got)
+
+
+def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 800, 600), cookie=False, warning=""):
+    """The two panels are adjacent in the reading. Only one has a refusal button."""
+    from unittest.mock import patch
+    Fake = types.SimpleNamespace
+    banner = rows("By closing this banner, you agree to our use of cookies." if closing else ask, "[Accept all]")
+    banner[0]["at"], banner[1]["at"] = (20, 520, 650, 572), (680, 520, 780, 572)
+    letter = rows("Join our newsletter", "<>", "[Subscribe]", "[No thanks]")
+    letter[1].update(label="Email address", value="unsent" if change == "typed" else "")
+    for r, box in zip(letter, [(240, 300, 560, 330), (240, 360, 560, 405),
+                              (240, 440, 380, 486), (408, 440, 560, 486)]):
+        r["at"] = box
+    if change == "other question":
+        letter[0]["label"], letter[2]["label"] = "Join our meeting?", "Join"
+    if change == "same notice":
+        letter[0]["label"] = "Your cookie choices"
+    if change == "password":
+        letter[1]["is_password"] = True
+    if change == "no email":
+        letter.pop(1)
+    if change == "covered notice":
+        letter[0]["label"] = "Read ad-free?"
+        letter.pop(1)
+    if change == "close":
+        letter[-1]["label"] = "Close"
+    refusal = letter[-1]
+    if cookie:
+        banner.append(letter.pop())
+        banner[0]["at"], refusal["at"] = (20, 520, 490, 572), (510, 520, 650, 572)
+    doc = Fake(CurrentControlType=50030)
+    bar = Fake(CurrentControlType=50026, CurrentAriaRole="banner", CurrentName="Cookie notice", up=doc)
+    dialog = Fake(CurrentControlType=50026, CurrentAriaRole="dialog", CurrentName="Newsletter", up=doc)
+    if change == "nested":
+        dialog.up = bar
+    if change == "same panel":
+        bar = dialog
+    if change == "generic":
+        dialog.CurrentAriaRole = "group"
+    if change == "footer":
+        dialog.CurrentAriaRole = "contentinfo"
+    if change == "unknown notice":
+        bar.CurrentAriaRole = ""
+    if change == "other document":
+        bar.up = Fake(CurrentControlType=50030)
+    if change == "consent":
+        dialog.CurrentName = "Cookie choices and newsletter"
+    if change == "unnamed":
+        dialog.CurrentName = bar.CurrentName = None
+    if warning:
+        letter.insert(0, dict(rows(warning)[0], at=(240, 260, 560, 290)))
+    for panel, group in ((bar, banner), (dialog, letter)):
+        for r in group:
+            l, t, right, bottom = r["at"]
+            r["el"] = Fake(CurrentName=r["label"], CurrentControlType={"Button": 50000, "Text": 50020, "Edit": 50004}[r["role"]],
+                           CurrentIsEnabled=True, CurrentIsPassword=r.get("is_password", False),
+                           GetCurrentPropertyValue=lambda key: "typed" if change == "late input" else None,
+                           CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=panel)
+    if change == "missing":
+        letter[-1].pop("el")
+    if change == "lost name":
+        refusal["el"].CurrentName = None
+    if change == "split":
+        letter[-1 if cookie else -2]["el"].up = bar
+    if change == "split banner":
+        banner[1]["el"].up = dialog
+    if change == "split wording":
+        banner[0]["el"].up = dialog
+    body, taps = (letter + banner if first else banner + letter), []
+    for i, r in enumerate(body):
+        r["id"] = i
+    def point(r):
+        if change == "reparented":
+            r["el"].up = dialog if cookie else bar
+        l, t, right, b = r["at"]
+        return (l + right) // 2, (t + b) // 2
+    p = types.SimpleNamespace(
+        body=body, url="", doc=doc, lying=lambda box: "Join our newsletter", point=point,
+        lands=lambda *args: change != "covered", hits=[] if change == "unknown" else [True],
+        owns=lambda r, box: r is refusal and change != "replaced",
+        named=lambda r: "Accept all" if change == "renamed" else r["label"],
+        tap=lambda x, y: taps.append(next(r["label"] for r in body if point(r) == (x, y))),
+        steady=lambda: types.SimpleNamespace(rows={r["id"]: r for r in (letter if cookie else banner)}))
+    client = Fake(RawViewWalker=Fake(GetParentElement=lambda el: el.up), CompareElements=lambda a, b: a is b)
+    with patch.object(page, "client", return_value=client):
+        said = page.Page.clear_way(p, over, popups)
+    return said, taps
+
+
+for first in (True, False):
+    got = layered(first=first)
+    check(f"only the letter is dismissed over an accept-only notice (letter first: {first})", got == ("No thanks", ["No thanks"]), got)
+for change in ("covered", "unknown", "replaced", "renamed", "typed", "password", "other question", "same notice", "covered notice", "close",
+               "same panel", "nested", "generic", "unknown notice", "other document", "consent", "missing", "split", "reparented", "late input"):
+    got = layered(change, closing=change == "close")
+    check(f"overlapping notice, left alone: {change}", got == (None, []), got)
+got = layered(popups=False)
+check("no popup shortcut on the way to a sensitive control", got == (None, []), got)
+got = layered(closing=True)
+check("an adjacent consent warning blocks dismissal even with a separate letter", got == (None, []), got)
+got = layered("no email")
+check("a distinct newsletter offer can be refused before it asks for email", got == ("No thanks", ["No thanks"]), got)
+got = layered("same panel", over=(220, 290, 580, 500))
+check("a small occluding box alone cannot separate the controls of one dialog", got == (None, []), got)
+got = pressed(ask, "[Accept all]", "[No thanks]", popups=False)
+check("a real cookie refusal still belongs to the notice", got == "No thanks", got)
+got = pressed(ask + " Join our newsletter.", "[Accept all]", "[Subscribe]", "[No thanks]")
+check("a newsletter inside the cookie question has no unambiguous refusal", got is None, got)
+got = pressed(ask, "[Accept all]", "[No thanks]", *(["Article text"] * 15), "Newsletter", "[Subscribe]")
+check("an unrelated footer does not change the cookie refusal", got == "No thanks", got)
+for change in ("", "footer"):
+    for first in (False, True):
+        got = layered(change, cookie=True, first=first, popups=False)
+        check(f"a nearby separate signup does not block the cookie refusal ({change or 'dialog'}, first: {first})",
+              got == ("No thanks", ["No thanks"]), got)
+for change in ("same panel", "nested", "unknown notice", "other document", "missing", "split", "split banner", "split wording",
+               "reparented", "covered", "replaced", "renamed"):
+    got = layered(change, cookie=True)
+    check(f"no cookie shortcut across an uncertain boundary: {change}", got == (None, []), got)
+got = layered(cookie=True, closing=True)
+check("the cookie banner's own consent warning still counts", got == (None, []), got)
+for cookie in (True, False):
+    got = layered("unnamed", cookie=cookie)
+    check(f"unnamed panels retain verified boundaries (cookie: {cookie})", got == ("No thanks", ["No thanks"]), got)
+    got = layered("lost name", cookie=cookie)
+    check(f"a refusal which lost its name is left alone (cookie: {cookie})", got == (None, []), got)
+for warning in ("By closing, you agree to third-party cookies.", "Dismissal implies consent.",
+                "If left unchanged, these preferences are accepted.", "Dismissing means you allow tracking."):
+    got = layered(cookie=True, warning=warning)
+    check(f"signup outside the banner cannot cancel a warning: {warning}", got == (None, []), got)
+for fallback in ("Close", "×", "Dismiss", "Not now"):
+    got = pressed(ask, "[Accept all]", "[No thanks]", f"[{fallback}]", "Dismissal implies consent.")
+    check(f"a vetoed refusal does not fall back to {fallback}", got is None, got)
+    got = pressed(ask, f"[{fallback}]", "Dismissal implies consent.")
+    check(f"without a recognized refusal the warning still blocks {fallback}", got is None, got)
+got = pressed("By closing, you agree to third-party cookies.", "[No thanks]", "[Close]")
+check("a consent warning with no identified notice also blocks generic closers", got is None, got)
+got = pressed(ask, "[Accept all]", "[No thanks]", "By", "closing you agree to tracking.")
+check("one consent warning can span several text controls", got is None, got)
+for label in ("No thanks", "Close", "Reject all"):
+    body, taps = rows(ask, "[Accept all]", f"[{label}]"), []
+    def reach(r, clear):
+        body[0]["label"] = "By closing you consent to cookies."
+        return r["at"][:2]
+    p = types.SimpleNamespace(body=body, reach=reach, named=lambda r: r["label"], lands=lambda *a: True,
+                              hits=[True], owns=lambda *a: True, tap=lambda *a: taps.append(label))
+    try:
+        page.Page.click(p, body[-1], notice=True)
+    except page.Stop:
+        pass
+    check(f"direct notice press rechecks a new warning: {label}", taps == (["Reject all"] if label == "Reject all" else []), taps)
+got = pressed(ask, "[Accept all]", "[No thanks]", "Newsletter", "[Subscribe]")
+check("without panel evidence the nearby signup stays ambiguous", got is None, got)
 got = pressed(ask, "[Accept all]", "[Cookie settings]", "[Reject all]", "Sam invites you to lunch", "[Accept]", "[Decline]"); check("nor one below it", got == "Reject all", got)
 got = pressed("[Continuer sans accepter]", "Nous utilisons des cookies pour faire fonctionner ce site.", "[Paramétrer]", "[Accepter]"); check("a no that stands above the words", got == "Continuer sans accepter", got)
 # ---- what belongs to his own task

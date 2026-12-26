@@ -1641,8 +1641,9 @@ class Page(Window):
             body.append(line)
         if any(r.get("win") for r in self.body):
             body.append("The last lines are a question of the browser itself.")
-        no = (overlay.notice(self.body, self.url) or {}).get("no") if self.url.startswith("http") else None
-        if no:
+        notice = (overlay.notice(self.body, self.url) or {}) if self.url.startswith("http") else {}
+        no = notice.get("no")
+        if no and safe_dismissal(self.body, no, notice):
             body.append(f"There is a cookie notice. [{no['id']}] turns it down; accept only if he says so.")
         if handover.wall(self):
             body.append("Passwords, codes and proof that he is human are his to give. If the goal needs one, do what comes before it, then end with fail and \"Your turn: \" and what he has to do. You go on after that.")
@@ -1958,8 +1959,10 @@ class Page(Window):
         if clear and over[3] - over[1] < .45 * (box_of(self.doc)[3] - box_of(self.doc)[1]) and self.middle(y, r["el"]):
             return self.reach(r, False)         # a bar at the edge
         words = self.lying(over)
-        no = (overlay.notice(self.body, self.url) or {}).get("no")
-        out = [f"[{o['id']}] {o['label']}" for o in ([no] if no else []) + overlay.closer(self.body, over, self.url)][:3]
+        notice = overlay.notice(self.body, self.url) or {}
+        no = notice.get("no")
+        out = [f"[{o['id']}] {o['label']}" for o in ([no] if no else []) + overlay.closer(self.body, over, self.url)
+               if safe_dismissal(self.body, o, notice, doc=self.doc)][:3]
         raise Stop(f"something lies over {r['label'][:60]!r}" + (f": {words!r}" if words else "") + (f"; close it first, with {' or '.join(out)}" if out else ""))
 
     def lying(self, over):
@@ -1982,15 +1985,32 @@ class Page(Window):
         What needs his yes anywhere else, such as "Accept only necessary", is not pressed on the way here either."""
         if not over:
             over = box_of(self.doc) if self.doc else (0, 0, 0, 0)
-        no = (overlay.notice(self.body, self.url) or {}).get("no")
-        no = no if no and inside(no["at"], over) else None      # a notice somewhere else on the page is not what is in the way
-        for r in ([no] if no else []) + (overlay.closer(self.body, over, self.url) if popups else []):
+        buttons = overlay.notice(self.body, self.url) or {}
+        notice = {k: r for k, r in buttons.items() if inside(r["at"], over)}
+        no, letters = notice.get("no"), {}
+        choices = [no] if no else []
+        if popups:
+            closers = overlay.closer(self.body, over, self.url)
+            if buttons and closers:
+                # A backdrop can cover a separate cookie bar. Never restore
+                # a "Close" or a cross that the notice ruled out as consent.
+                index = {id(r): i for i, r in enumerate(self.body)}
+                letters = {id(r): group for r in closers if all(r is not b for b in buttons.values())
+                           and (group := letter_refusal(self.body, index[id(r)], over))}
+                closers = [r for r in closers if r is notice.get("close") or id(r) in letters
+                           or not notice and not overlay.SOFT.fullmatch(overlay.plain(r["label"]))]
+            choices += closers
+        for r in choices:
             if FIRST.search(r["label"]) or STRONG.search(r["label"]) or overlay.AGREES.match(r["label"]):
                 continue
             try:
                 what = self.lying(over)         # first, because it takes a moment, and between looking and pressing there must be none
                 x, y = self.point(r)
-                if self.lands(r["at"], x, y) is not True:
+                if r is no and overlay.SOFT.fullmatch(overlay.plain(r["label"])) and not cookie_refusal(self, no, buttons.get("yes")):
+                    continue
+                if id(r) in letters and not separate_letter(self.doc, letters[id(r)], buttons.values()):
+                    continue
+                if not notice_spot(self, r, x, y, buttons):
                     continue
                 self.tap(x, y)
                 end = time.perf_counter() + 1.5
@@ -2000,8 +2020,9 @@ class Page(Window):
                         time.sleep(.1)          # it often fades out
                         self.cleared = f"{what!r} lay over the page and was closed with {r['label'][:40]!r}"
                         return r["label"]
+                return None                    # never try a second dismissal on a changed page
             except (Stop, comtypes.COMError, OSError):
-                continue
+                return None
         return None
 
     def middle(self, y, el):
@@ -2308,7 +2329,18 @@ class Page(Window):
                 switch(False)
         return round(now())
 
-    def click(self, r):
+    def click(self, r, *, notice=False):
+        if notice:
+            # Bringing an offscreen switch into view can change the notice.
+            # Don't dismiss another popup or press a replacement button.
+            try:
+                x, y = self.reach(r, False)
+                matches = notice_spot(self, r, x, y)
+            except (comtypes.COMError, OSError):
+                matches = False
+            if not matches:
+                raise Stop("the cookie notice changed, so I left it alone")
+            return self.tap(x, y, r.get("win"))
         if not r["web"] and r["role"] == "TabItem":
             if not r.get("selected"):
                 import deck
@@ -4195,6 +4227,244 @@ def inside(a, b):
 
 def holds_spot(box, x, y):
     return box[0] <= x < box[2] and box[1] <= y < box[3]
+
+
+def letter_refusal(rows, i, over):
+    """Which rows look like a sign-up offer? Their live containers must still be checked."""
+    no = rows[i]
+    label = overlay.plain(no["label"])
+    if (not overlay.SOFT.fullmatch(label) or not overlay.LATER.fullmatch(label) or overlay.switch(no)
+            or not no.get("web", True) or no.get("is_password") or not inside(no["at"], over)):
+        return False
+    signup = email = False
+    for n in range(i - 1, max(-1, i - 7), -1):
+        r = rows[n]
+        if len(r.get("at") or ()) != 4 or not inside(r["at"], over) or r.get("is_password") or overlay.switch(r):
+            return False
+        text = overlay.plain(r["label"])
+        if r["role"] == "Text":
+            if (signup and text.strip() and (email or re.search(r"\bnewsletter\b", text))
+                    and not overlay.told(r["label"]) and not overlay.BY_CLOSING.search(text)):
+                return rows[n:i + 1]
+            return False
+        if r["role"] == "Edit":
+            if not re.search(r"\be ?mail\b", text):
+                return False
+            email = True
+        elif r["role"] in overlay.PRESS:
+            if signup or not re.fullmatch(r"(?:subscribe|sign me up|sign up) ", text):
+                return False
+            signup = True
+    return False
+
+
+PREFERENCE_REMINDER = re.compile(
+    r"(?:(?:you (?:can|may) (?:also )?)?(?:change|manage|edit|review|update|adjust) (?:your |these )?(?:cookie )?(?:choices|settings|preferences)(?: later| at any time| anytime)?"
+    r"|(?:see|read|review) (?:our |the )?(?:cookie|privacy) policy(?: for (?:details|more information))?) ")
+PAGE_SECTION = re.compile(
+    r"(?:(?:latest|top|recent|featured|popular|more|related|today's) )?(?:news|headlines|stories|articles|posts|updates)"
+    r"|main content|table of contents|overview", re.I)
+
+
+def consent_warning(label, *, close=False, headings=()):
+    """A close instruction can give its consequence in the following sentence."""
+    dismissed = refusal = False
+    for sentence in re.split(r"[.!?]+", label or ""):
+        # A semicolon separates an explicit refusal from a reminder. It
+        # does not separate a dismissal from its consequences on either side.
+        clauses = []
+        for part in sentence.split(";"):
+            text = overlay.plain(part)
+            # After an explicit refusal, only a reminder about the user's
+            # choices is harmless. An extra condition need not say "consent"
+            # to turn on tracking. Leave uncertain notices for the user.
+            if refusal and text.strip():
+                if not PREFERENCE_REMINDER.fullmatch(text):
+                    return True
+                continue
+            if closing := overlay.BY_CLOSING.search(text):
+                dismissed = True
+                if not close or not overlay.BUT.search(text):
+                    return True
+                consequence = re.sub(rf"^(?:{overlay.BOXED} ){{0,3}}", "", text[closing.end():].lstrip())
+                if overlay.kind(consequence) != "no" or overlay.SOFT.fullmatch(consequence):
+                    return True
+                refusal = True
+                # Check any terms that preceded the verified refusal.
+                text = text[:closing.start()]
+            clauses.append(text)
+        terms = " ".join(clauses)
+        if re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", terms):
+            dismissed = True
+        if dismissed and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", terms):
+            return True
+    # A heading can still be a clause such as "You agree" or "We share
+    # your data". Only complete, neutral titles can follow a verified refusal.
+    return any(not refusal or not PAGE_SECTION.fullmatch(" ".join(title.split()).replace("\u2019", "'"))
+               for title in headings)
+
+
+def safe_dismissal(rows, row, notice, *, doc=None):
+    """Check every generic fallback, even when the notice reader found no cookie buttons."""
+    label = row["label"]
+    if overlay.switch(row):
+        return False  # switches belong to the settings flow, never to automatic dismissal
+    if row["role"] not in overlay.PRESS:
+        return True
+    if (notice.get("no") is row or overlay.kind(label) in ("no", "more", "save")) and not overlay.SOFT.fullmatch(overlay.plain(label)):
+        return True  # includes a contextual no, e.g. both choices are for analytics only
+    at = next((i for i, r in enumerate(rows) if r is row or row.get("id") is not None and r.get("id") == row["id"]), None)
+    if at is None:
+        return False
+    near = rows[max(0, at - 14):at + 15]
+    # Adjacent text runs can make up one sentence. Do not join button
+    # captions: "Accept all" and "Close" are often simply two choices.
+    if any(consent_warning(r["label"]) for r in near if r["role"] in overlay.PRESS):
+        return False
+    close = notice.get("close") is row
+    words = " ".join(r["label"] or "" for r in near if r["role"] in ("Text", "Image", "StatusBar"))
+    if not consent_warning(words, close=close):
+        return True
+    return close and panel_refusal(doc, near, row, notice.get("yes"))
+
+
+def notice_panel(a, doc, r, *, allow_page=False):
+    """One top-level panel. A verified path outside any panel differs from a broken path."""
+    el, found = r.get("el"), None
+    if not el or ROLES.get(el.CurrentControlType) != r["role"] or (el.CurrentName or "").strip() != r["label"]:
+        return None
+    if r["role"] == "Edit" and (el.CurrentIsPassword or el.GetCurrentPropertyValue(VALUE)):
+        return None
+    for _ in range(24):
+        el = a.RawViewWalker.GetParentElement(el)
+        if not el:
+            return None
+        if el.CurrentControlType == 50030:
+            if not a.CompareElements(el, doc):
+                return None
+            return found or (doc if allow_page else None)
+        if (el.CurrentAriaRole or "").casefold() in ("dialog", "alertdialog", "banner"):
+            if found is not None or consent_warning(el.CurrentName):
+                return None
+            found = el
+    return None
+
+
+def section_heading(el):
+    """Live UIA evidence on the text itself, not its position or appearance."""
+    role = (el.CurrentAriaRole or "").casefold()
+    if role:
+        return role == "heading"
+    level = el.GetCurrentPropertyValue(30173)  # UIA_HeadingLevelPropertyId
+    return type(level) is int and 80051 <= level <= 80059
+
+
+def panel_refusal(doc, near, close, yes):
+    """Only verified page headings can end a refusal, never the buttons themselves."""
+    if not doc or not yes or not any(r is yes for r in near):
+        return False
+    try:
+        a = client()
+        bar = notice_panel(a, doc, close)
+        if not bar:
+            return False
+        terms, after = [], []
+        for r in near:
+            owner = notice_panel(a, doc, r, allow_page=True)
+            if not owner:
+                return False
+            if a.CompareElements(owner, bar):
+                if after:
+                    return False  # interleaved panels are not a boundary
+                if r is close or r is yes:
+                    continue
+                if r["role"] not in ("Text", "Image"):
+                    return False  # another control could carry terms of its own
+                terms.append(r["label"])
+            elif r["role"] == "Text" and a.CompareElements(owner, doc) and section_heading(r["el"]):
+                after.append(r["label"])
+            else:
+                return False
+        words = " ".join(terms)
+        return bool(after) and overlay.told(words) and not consent_warning(words, close=True, headings=after)
+    except (comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
+
+
+def cookie_refusal(page, no, yes):
+    """A nearby signup can share the consent form or merely follow it in the reading."""
+    def signup(label):
+        return re.search(r"\b(?:newsletter|subscribe|sign (?:me )?up)\b", overlay.plain(label or ""))
+
+    at = next((i for i, r in enumerate(page.body) if r is no), None)
+    if at is None:
+        return False
+    near = page.body[max(0, at - 14):at + 15]
+    competing = [r for r in near if (r["role"] in overlay.PRESS or r["role"] == "Text") and signup(r["label"])]
+    if not competing:
+        return True
+    doc = getattr(page, "doc", None)
+    if not doc or not yes or not no.get("el") or not yes.get("el"):
+        return False
+    try:
+        a = client()
+        bar = notice_panel(a, doc, no)
+        if not bar or signup(bar.CurrentName):
+            return False
+        def belongs(r):
+            panel = notice_panel(a, doc, r)
+            return panel and a.CompareElements(bar, panel)
+        return (belongs(yes) and any(belongs(r) for r in near if r["role"] == "Text" and overlay.told(r["label"]))
+                and all((other := notice_panel(a, doc, r, allow_page=True)) and not a.CompareElements(bar, other) for r in competing))
+    except (comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
+
+
+def separate_letter(doc, offer, notice):
+    """Require distinct top-level panels under this document, not a form nested in consent."""
+    if not doc or not all(r.get("el") for r in (*offer, *notice)):
+        return False
+    try:
+        a = client()
+        letter = notice_panel(a, doc, offer[-1])
+        if not letter or (letter.CurrentAriaRole or "").casefold() != "dialog":
+            return False
+        name = overlay.plain(letter.CurrentName or "")
+        if overlay.COOKIE.search(name) or overlay.told(name):
+            return False
+        return (all((other := notice_panel(a, doc, r)) and not a.CompareElements(letter, other) for r in notice)
+                and all((same := notice_panel(a, doc, r)) and a.CompareElements(letter, same) for r in offer[:-1]))
+    except (comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
+
+
+def notice_spot(page, row, x, y, buttons=None):
+    """A button covering the old button can have exactly the same rectangle."""
+    # Surf.pressed checked a settings switch against the entire notice,
+    # including controls scrolled out of page.body. Recheck its live state below.
+    if buttons is None and not overlay.switch(row):
+        buttons = overlay.notice(page.body, getattr(page, "url", "")) or {}
+    if buttons is not None and not safe_dismissal(page.body, row, buttons, doc=getattr(page, "doc", None)):
+        return False
+    el = row.get("el")
+    box = box_of(el) if el is not None else row["at"]
+    if not holds_spot(box, x, y) or page.lands(box, x, y) is not True or not page.hits or not page.owns(row, box):
+        return False
+    if row["role"] not in PRESSES and page.other(row, page.hits):
+        return False
+    if el is not None:
+        if not el.CurrentIsEnabled or ROLES.get(el.CurrentControlType) != row["role"]:
+            return False
+        get = el.GetCurrentPropertyValue
+        if row["role"] == "Hyperlink" and clean(get(VALUE)) != row["value"]:
+            return False
+        if overlay.switch(row):
+            state = get(PICKED) if get(CANSELECT) else get(TOGGLE)
+            if state not in (0, 1) or bool(state) != row["selected"]:
+                return False
+    return page.named(row) == row["label"]
+
+
 def at_rest(el, wait=.6):
     """Where this is on the screen, as soon as it stays there. A tab that was opened just now slides into its place, and a press on it would miss."""
     end, was = time.perf_counter() + wait, None

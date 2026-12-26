@@ -28,7 +28,32 @@ def error(f, *a):
     except ValueError as e: return str(e)
 
 
+def stopped_delivery():
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    sent = []
+    def check_stop():
+        if stopped: raise PermissionError
+    def told(hwnd):
+        nonlocal stopped
+        stopped = stop
+        return nullcontext()
+    with patch.multiple(deaf, u=types.SimpleNamespace(IsWindowEnabled=lambda h: True), gaming=types.SimpleNamespace(closed=lambda h: False),
+                        chords=types.SimpleNamespace(awake=lambda h: True, typing=lambda h: None, settled=lambda h: None,
+                                                     read=lambda k: ([], "up"), number=lambda *a: ([], 38)),
+                        beside=lambda h: None, told=told, strike=lambda *a: sent.append("key"), corner=lambda h: (0, 0),
+                        click=lambda *a: sent.append("click")):
+        for tool, action in (("press_key", "key"), ("click", "click")):
+            for stop in (True, False):
+                stopped = False
+                sent.clear()
+                try: deaf.send(tool, dict(window_id=7, key="up", x=1, y=1), check_stop); ok = not stop and sent == [action]
+                except PermissionError: ok = stop and not sent
+                check(f"{tool} when waking with stop={stop}", ok, sent)
+
+
 def plain():
+    stopped_delivery()
     with tempfile.TemporaryDirectory() as d:
         was = deaf.path, deaf.name, deaf.suspect, deaf.itself; deaf.path, deaf.name, deaf.suspect, deaf.itself = Path(d) / "deaf.json", lambda h: f"prog{h}|Class", lambda h: True, lambda h: h == 2
         try:
@@ -90,6 +115,14 @@ def plain():
         try: go(); check("stop, when it has just come up: no key", False)
         except PermissionError: check("stop, when it has just come up: no key", sent == ["bring_to_front"], sent)
     finally: vars(deaf).update(was)
+    # A video can go on moving even when the key did nothing.
+    from unittest.mock import patch
+    with patch.multiple(deaf, suspect=lambda h: True, native=types.SimpleNamespace(kind=lambda h: "Own"), learn=lambda *a: None,
+                        Watch=lambda h: types.SimpleNamespace(saw=lambda wait: seen)):
+        for seen in ("moving", "hidden", False, True):
+            sent.clear()
+            r = deaf.outcome(knob(deaf.watched, 7, "keys", "told", lambda: sent.append("up")))
+            check(f"picture {seen}: sent once, only a change counts", sent == ["up"] and r["ok"] and bool(r["back"]) == (seen is not True), (sent, r))
     # what is written, letter by letter
     was, keys, letters = {n: getattr(deaf, n) for n in ("u", "native", "chords", "strike")}, [], []
     deaf.u = types.SimpleNamespace(GetKeyboardLayout=lambda t: 0, GetWindowThreadProcessId=lambda h, p: 1, VkKeyScanExW=lambda ch, k: u.VkKeyScanW(ch), GetWindowLongW=lambda h, i: 0); kind = ["Own"]; deaf.native = types.SimpleNamespace(kind=lambda h: kind[0])

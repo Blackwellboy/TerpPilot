@@ -229,6 +229,7 @@ TESTS.append("asked_test.py")
 TESTS.append("webgate_test.py"); STRICT.add("webgate")
 TESTS.append("users_notes_test.py")
 TESTS.append("rowbook_test.py")          # rows that went into a form before a crash
+TESTS.append("roll_test.py")
 TESTS.append("users_stops_test.py"); STRICT.add("users_stops")          # what simulated users say to stop, hold on and be quiet
 TESTS.append("said_test.py"); STRICT.add("said")         # every sentence the documents tell people to say
 TESTS.append("pc_admin_test.py"); STRICT.add("pc_admin")
