@@ -6,6 +6,7 @@ import Testing
 // A window of plain values, a desktop with that one window, and a brain that writes what the test gives it.
 
 final class Fake: Screen {
+    var ownerPID: pid_t? = 1
     var app = "Notes", bundle = "test.notes", title = "Draft", url = "", key = 1, rows: [Row], isBrowser = false, frame = CGRect(x: 0, y: 0, width: 800, height: 600)
     var did: [String] = [], at: Int?, menus: [[String]] = [], commands: [String: String] = [:], dialog: [String]?, partial = false
     func command(_ c: Chord) -> [String]? { commands.first { Chord($0.key) == c }?.value.components(separatedBy: "/") }
@@ -65,11 +66,12 @@ final class Desk: WatchDesktop {
     func windows() -> [WindowInfo] { [] }
     func view(_ n: Int) throws -> Screen { s! }
     var onOpen: ((String) throws -> Screen)?
-    var invalidWindows = Set<Int>(), exactApps = Set<String>()
+    var invalidWindows = Set<Int>(), exactApps: [String: (bundle: String, pid: pid_t)] = [:]
     func confirmedClosed(_ screen: Screen) -> Bool { invalidWindows.contains(screen.key) }
-    func openExact(_ name: String) throws -> Screen {
-        guard exactApps.contains(name) else { throw Trouble("no unique match") }
-        return try open(name)
+    func owner(of screen: Screen) -> pid_t? { (screen as? Fake)?.ownerPID }
+    func openExact(_ name: String) throws -> ExactLaunch {
+        guard let exact = exactApps[name] else { throw Trouble("no unique match") }
+        return ExactLaunch(window: try open(name), bundle: exact.bundle, pid: exact.pid)
     }
     func open(_ a: String) throws -> Screen { did.append("open \(a)"); return try onOpen?(a) ?? s! }
     func openChrome() throws -> Screen {

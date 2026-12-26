@@ -150,7 +150,7 @@ private final class CloseWindow: Services {
         let other = Fake([]), notes = Fake([])
         other.key = 2; notes.key = 3
         d.apps.formUnion(["notes", "note"])     // ordinary opening accepts a partial match
-        if change != "ambiguous" { d.exactApps.insert("notes") }
+        if change != "ambiguous" { d.exactApps["notes"] = ("test.notes", 1) }
         close.pressed = { [weak p] in
             if change == "save sheet" { s.dialog = ["Save changes?", "Save", "Cancel"]; return }
             d.front = other
@@ -175,6 +175,30 @@ private final class CloseWindow: Services {
         #expect(other.did.isEmpty && notes.did.isEmpty)
         #expect(d.did == (["closed", "sibling"].contains(change) ? ["open notes"] : []))
         #expect(out?.status == (change == "closed" ? .done : change == "stop" ? .stopped : .fail))
+    }
+
+    @Test(arguments: ["localized", "wrong bundle", "wrong process", "unknown owner", "stale window", "front bundle", "front process"])
+    func localizedOpenAfterCloseChecksTheActualLaunch(_ change: String) async throws {
+        let s = Fake([]), d = Desk(s), close = CloseWindow(), (p, brain) = pilot(d, [], close)
+        s.app = "Uploader"; s.bundle = "test.uploader"
+        d.apps.insert("preview")
+        d.exactApps["preview"] = ("com.apple.Preview", 42)
+        let target = Fake([]), front = Fake([])
+        target.app = "Aperçu"; target.key = 2
+        target.bundle = change == "wrong bundle" ? "test.lookalike" : "com.apple.Preview"
+        target.ownerPID = change == "wrong process" ? 43 : change == "unknown owner" ? nil : 42
+        front.app = target.app; front.key = change == "stale window" ? 3 : target.key
+        front.bundle = change == "front bundle" ? "test.other" : target.bundle
+        front.ownerPID = change == "front process" ? 43 : target.ownerPID
+        close.pressed = { d.invalidWindows.insert(s.key) }
+        d.onOpen = { [weak d] _ in d?.front = front; return target }
+        p.approve = { _ in true }
+        let w = try Watch(s, .shows("Uploaded"), goal: "close this window and open Preview")
+        let result = await p.follow(w)
+        #expect(s.did == ["window close"] && d.did == ["open preview"] && brain.asked.isEmpty)
+        #expect(target.did.isEmpty && front.did.isEmpty)
+        #expect(result?.status == (change == "localized" ? .done : .fail))
+        #expect((result?.steps.last == "Opened Aperçu") == (change == "localized"))
     }
 
     @Test(arguments: ["finder", "sibling", "wrong bundle", "folder", "no window"])

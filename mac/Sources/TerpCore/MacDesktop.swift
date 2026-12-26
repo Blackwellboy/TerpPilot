@@ -1,10 +1,16 @@
 import AppKit
 import ApplicationServices
 
+/// The selected app's bundle and the process macOS opened, independent of its display name.
+struct ExactLaunch {
+    let window: Screen, bundle: String, pid: pid_t
+}
+
 /// After a watched Close, neither the foreground nor a fuzzy app match is a destination.
 protocol WatchDesktop: Desktop {
     func confirmedClosed(_ screen: Screen) -> Bool
-    func openExact(_ name: String) throws -> Screen
+    func openExact(_ name: String) throws -> ExactLaunch
+    func owner(of screen: Screen) -> pid_t?
 }
 
 /// The apps and windows of this Mac.
@@ -297,16 +303,25 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         return AXUIElementCopyAttributeValue(source.window, kAXRoleAttribute as CFString, &role) == .invalidUIElement
     }
 
-    func openExact(_ name: String) throws -> Screen {
+    func owner(of screen: Screen) -> pid_t? {
+        var pid: pid_t = 0
+        guard let s = screen as? AXScreen, AXUIElementGetPid(s.window, &pid) == .success, s.pid == pid else { return nil }
+        return pid
+    }
+
+    func openExact(_ name: String) throws -> ExactLaunch {
         let url = lock.withLock { () -> URL? in
             guard only == nil, let url = installed(refresh: true)[name], !ambiguous.contains(name) else { return nil }
             return url
         }
         guard let url, let bundle = Bundle(url: url)?.bundleIdentifier, !bundle.isEmpty,
               !Self.offLimits(bundle) else { throw Trouble("I couldn't identify one app called \(name.json)") }
-        let target = try launch(url, name)
-        guard target is AXScreen, target.bundle == bundle else { throw Trouble("I couldn't verify the window I opened") }
-        return target
+        guard let app = try start(url, name), app.bundleIdentifier == bundle, app.processIdentifier > 0,
+              app.bundleURL?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path else {
+            throw Trouble("I couldn't verify the app I opened")
+        }
+        let target = try wait(bundle, 10, launched: app)
+        return ExactLaunch(window: target, bundle: bundle, pid: app.processIdentifier)
     }
 
     public func open(_ name: String) throws -> Screen {
@@ -333,14 +348,20 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     }
 
     private func launch(_ url: URL, _ name: String) throws -> Screen {
+        _ = try start(url, name)
+        return try wait(Bundle(url: url)?.bundleIdentifier ?? "", 10)
+    }
+
+    private func start(_ url: URL, _ name: String) throws -> NSRunningApplication? {
         try check()
         let c = NSWorkspace.OpenConfiguration(); c.activates = true
         let gate = DispatchSemaphore(value: 0)
-        var bad: Error?
-        NSWorkspace.shared.openApplication(at: url, configuration: c) { _, e in bad = e; gate.signal() }
+        let reply = Locked<(NSRunningApplication?, Error?)>(wrappedValue: (nil, nil))
+        NSWorkspace.shared.openApplication(at: url, configuration: c) { app, e in reply.wrappedValue = (app, e); gate.signal() }
         try hold(gate, 12, "\(name) is taking too long to open")
+        let (app, bad) = reply.wrappedValue
         if let bad { throw Trouble("\(name) could not be opened: \(bad.localizedDescription.cut(120))") }
-        return try wait(Bundle(url: url)?.bundleIdentifier ?? "", 10)
+        return app
     }
 
     public func window(of name: String) throws -> Screen {
@@ -349,11 +370,12 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     }
 
     /// Until that app is in front and has a window.
-    private func wait(_ bundle: String, _ most: Double) throws -> Screen {
+    private func wait(_ bundle: String, _ most: Double, launched: NSRunningApplication? = nil) throws -> Screen {
         let end = Date().addingTimeInterval(most), patient = Date().addingTimeInterval(min(1, most / 2))
         while Date() < end {
             try check()
-            if let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
+            if launched?.isTerminated == true { throw Trouble("the app I opened closed") }
+            if let a = launched ?? NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
                 brief.withLock { front = a.processIdentifier }
                 let app = AXUIElementCreateApplication(a.processIdentifier)
                 AXUIElementSetMessagingTimeout(app, 0.5)
@@ -365,7 +387,7 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
             }
             Thread.sleep(forTimeInterval: 0.08)
         }
-        if let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { return bare(a) }
+        if launched == nil, let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { return bare(a) }
         throw Trouble("it was started, but did not come up")
     }
 

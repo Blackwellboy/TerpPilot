@@ -699,11 +699,15 @@ public final class Pilot: @unchecked Sendable {
                 try await Task.sleep(for: .milliseconds(40))
             }
             try check()
-            let target = try desk.openExact(name)
+            let opened = try desk.openExact(name), target = opened.window
             try check()
-            guard !target.bundle.isEmpty, !target.isClosed, target.key > 0, Words.joined(target.app) == name,
-                  let front = desk.current(), front.key == target.key, front.bundle == target.bundle,
-                  front.app == target.app, !front.isClosed else { throw Trouble("I couldn't verify the window I opened") }
+            // Preview.app may appear as “Aperçu”. Verify the launched process and its window.
+            guard !opened.bundle.isEmpty, opened.pid > 0, target.key > 0, !target.isClosed,
+                  target.bundle == opened.bundle, desk.owner(of: target) == opened.pid,
+                  let front = desk.current(), front.key == target.key, !front.isClosed,
+                  front.bundle == opened.bundle, desk.owner(of: front) == opened.pid else {
+                throw Trouble("I couldn't verify the window I opened")
+            }
             try check()
             screen = target
             openedHere = nil
