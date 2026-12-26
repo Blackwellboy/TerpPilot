@@ -338,6 +338,10 @@ class Talk:
             self.line.put(self._open)
         self._show()
 
+    def release_hold(self) -> None:
+        """The shortcut was held, so a slow first read need not keep capturing."""
+        self.release(pushed=True)
+
     def release(self, pushed: bool = False) -> None:
         def later():                                    # and let go on the last word
             stream = None

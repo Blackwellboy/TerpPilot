@@ -474,7 +474,9 @@ class Assistant:
         if cancel:
             return self._hang_up()              # no release timer and no final transcription
         pushed = time.monotonic() - self.pressed > PUSH
-        self._voice("release", pushed)
+        # Only voices that distinguish a hold from a tap need a separate release.
+        held = pushed and callable(getattr(self.parts.voice, "release_hold", None))
+        self._voice("release_hold" if held else "release")
         if not pushed:
             return
         self.end_after = self.settling = True                                  # the last word may still be on its way
