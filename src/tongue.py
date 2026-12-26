@@ -240,6 +240,15 @@ class Words:
         self.before_line = re.compile(rf"\b(?:{forms(d['the'] + d.get('before_line', []))})$", re.I)
         self.after_line = re.compile(rf" +(?:\d+|{forms(d.get('after_line', []))})\b", re.I)
         self.breaks = [(re.compile(rf"([,\u3001\uff0c\u060c]?) *+{OUTER}({forms(d[k])}){INNER}[,.\u3001\u3002\uff0c\u060c]? *", re.I), mark) for k, mark in (("paragraph", "\n\n"), ("line", "\n"))]
+        if of == "zh":
+            # The ordinary word boundaries above let 换行 match inside 自动换行功能. Require a pause
+            # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
+            self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
+            self.break_word = re.compile(forms(self.marks))
+            before = r"(?:[,，、][ \t]*+|(?<![ \t])[ \t]++|(?<![^\s,，、。.!！?？;；]))"
+            after = r"(?:[,，、.。!！]|(?=\s|$))[ \t]*+"
+            quote = r"""["“”‘「」『』＂《》«»]|(?<![A-Za-z])['’]|['’](?![A-Za-z])"""
+            self.break_run = re.compile(rf"{quote}|{before}((?:{self.break_word.pattern})++){after}")
         self.many = re.compile(rf"\b(?:\d+|{either(w for w, n in self.numbers.items() if n != 1)})\b")             # without "un" and "ein": "für die Nudeln und ein Ei" is one timer
         self.does = re.compile(rf"(?:{either(d['orders'])})(?:me|mi|te|le|les|lo|la|los|las|li|nos|gli)?(?: |$)")          # "mándale" as well
         self.clock = Clock(d["when"], self.numbers) if "when" in d else None
@@ -819,12 +828,37 @@ def wrong(text):
     return bool(WENT_WRONG.search(plain(text)))
 
 
+ZH_QUOTES = dict(('""', "''", "“”", "‘’", "「」", "『』", "＂＂", "《》", "«»"))
+ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許", "不必", "别", "別", "勿", "禁止", "无需", "無需", "自动", "自動")
+
+
+def mandarin_breaks(text, w):
+    closing = []
+
+    def replace(m):
+        if not m[1]:
+            if closing and m[0] == closing[-1]:
+                closing.pop()
+            elif m[0] in ZH_QUOTES:
+                closing.append(ZH_QUOTES[m[0]])
+            return m[0]
+        if closing or text.endswith(ZH_NO_BREAK, 0, m.start()):
+            return m[0]
+        if m[0][0] not in ",，、" and (w.before_line.search(text, 0, m.start()) or w.after_line.match(text, m.end(1))):
+            return m[0]
+        return "".join(w.marks[word] for word in w.break_word.findall(m[1]))
+
+    return w.break_run.sub(replace, text)
+
+
 def breaks(text):
     """"Neue Zeile" while he dictates. "Eine neue Zeile" belongs in the text, as does the
     full stop of the sentence before a break."""
     if code == "en":
         return text
     w = known(code)
+    if code == "zh":
+        return mandarin_breaks(text, w)
     def replace(m):
         if not m[1] and (w.before_line.search(m.string, 0, m.start()) or w.after_line.match(m.string, m.end(2))):
             return m[0]

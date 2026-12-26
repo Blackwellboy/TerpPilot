@@ -1,4 +1,4 @@
-"""Dictation in the other five languages: none of the English rules may touch it. Keep the punctuation of a complete sentence before a spoken line break. A comma that separates the words from the break command belongs to the command.
+"""Dictation in other languages. Keep the punctuation of a complete sentence before a spoken line break. A comma that separates the words from the break command belongs to the command.
 
     python lab/dictabroad_test.py
 """
@@ -32,6 +32,26 @@ FIT = [("de", "Wir kommen am ", "3. Mai um 15 Uhr.", "3. Mai um 15 Uhr."), ("de"
        ("de", "Das ist ", "Quatsch.", "Quatsch."), ("es", "Hola.", "¿Qué tal?", " ¿Qué tal?"), ("fr", "", "Bonjour Paul.", "Bonjour Paul."), ("it", "Sono le 3.", "Andiamo.", " Andiamo."), ("pt", "Eu moro na ", "Rua 12. É longe.", "Rua 12. É longe.")]
 
 
+def mandarin():
+    cases = {
+        "请检查自动换行功能。": None, "请检查自动 换行 功能。": None, "换行符是什么？": None,
+        "这里有一个新段落。": None, "一个 新段落": None, "换行 3": None,
+        "我不想换行。": None, "请不要 换行。": None, "不要，另起一段。": None, "換行？": None,
+        "换行": "\n", "另起一段": "\n\n", "换行换行": "\n\n", "你好 换行 明天见": "你好\n明天见",
+        "你好，换行，明天见。": "你好\n明天见。", "你好，换行，换行，明天见": "你好\n\n明天见",
+        "你好，换行，另起一段，明天见": "你好\n\n\n明天见", "你好。换行，明天见": "你好。\n明天见",
+        "你好！換行。明天見": "你好！\n明天見", "你好？ 新段落。 明天见": "你好？\n\n明天见",
+        "你好. 换行, 明天见": "你好.\n明天见", "他说“你好，换行，明天见。”，换行，再见": "他说“你好，换行，明天见。”\n再见",
+    }
+    for left, right in ("“”", "‘’", "「」", "『』", '""', "''", "＂＂"):
+        cases[f"请检查{left}换行{right}功能。"] = None
+        cases[f"他说{left}你好，另起一段，明天见。{right}"] = None
+    for heard, expected in cases.items():
+        got = dictate.written(heard)
+        check(heard, got, expected or heard)
+        check(f"read again: {heard}", dictate.written(got), expected or heard)
+
+
 def fit(had, text, many=True):
     b = dictate.Box.__new__(dictate.Box)
     b.window, b.brain, b.hwnd, b.row, b.reads, b.at_once, b.page, b.many = Fake(at=dict(window_id=1), app="pad", url="", title=""), None, None, {}, True, False, True, many
@@ -41,6 +61,8 @@ def fit(had, text, many=True):
 
 was = tongue.code
 try:
+    tongue.code = "zh"
+    mandarin()
     for tongue.code, said in WRITTEN.items():
         for heard, right in said.items():
             right = right or heard; right = FIRST.get(heard, right); got = dictate.written(heard)
