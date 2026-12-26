@@ -3200,12 +3200,16 @@ class TerpPilot:
             if not self.window or left_target():
                 return finish("stopped", "")
             try:
-                score = game.terminal(self.window, len(self.steps) > had)
+                def reread():
+                    self.check()
+                    self.window.read()
+                    self.check()
+                score = game.terminal(self.window, len(self.steps) > had, reread=reread)
                 if score is None:
                     return None
                 mate = game.mating_move(self.window, score) if score else None
-                self.check()
-                self.window.read()
+                if score:
+                    reread()
                 if not score or game.terminal(self.window, False) != score:
                     return finish("unverified", "I couldn't confirm a single result on this board.")
                 if mate and game.mating_move(self.window, score) == mate:
