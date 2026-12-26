@@ -269,6 +269,19 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
             return ChessMatch.Board(end, [button], tracking: collapsed)
         }
         let same = finish(865, 350)
+        var remembered = collapsed
+        let reply = read(900, 350, replied: true)
+        #expect(reply.hasAdjacentTable)
+        remembered.rememberHistory(reply)
+        let winner = Sight(image: nil, lines: [line("White won")], frame: window)
+        func ending(_ x: CGFloat) -> ChessMatch.Board {
+            let header = CGRect(x: x, y: 350, width: 1000 - x, height: 20)
+            let button = Row(id: 90, kind: .button, label: "Previous game", frame: header)
+            return ChessMatch.Board(winner, [button], tracking: remembered)
+        }
+        #expect(ending(900).confirms("White won", replacing: remembered))
+        #expect(ending(865).localResults(replacing: remembered).isEmpty)
+        #expect(!ending(900).confirms("White won", replacing: remembered, pending: ending(865)))
         #expect(same.confirms("White won", replacing: collapsed))
         #expect(same.confirms("White won", replacing: collapsed, pending: same))
         for changed in [finish(865, 100), finish(865, 350, id: 91), finish(780, 350), finish(200, 110)] {

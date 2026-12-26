@@ -483,6 +483,9 @@ enum ChessMatch {
             let a1: CGRect, h8: CGRect, index: CGRect
             let window: CGSize
             let grid: Slot, score: Slot
+            // This geometry and these headings come from one reading. A
+            // retained turn can outlive several changes to the move list.
+            let clearHeadings: [Slot]
             let moves: [Int: String]
 
             func continues(_ old: AdjacentTable) -> Bool {
@@ -838,7 +841,8 @@ enum ChessMatch {
                   }) else { return nil }
             func relative(_ r: CGRect) -> CGRect { r.offsetBy(dx: -sight.frame.minX, dy: -sight.frame.minY) }
             return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), window: sight.frame.size,
-                                 grid: Slot(grid, sight), score: Slot(bounds, sight), moves: moves)
+                                 grid: Slot(grid, sight), score: Slot(bounds, sight),
+                                 clearHeadings: otherHeadings, moves: moves)
         }
 
         init(_ sight: Sight, _ rows: [Row], tracking prior: Board? = nil, goal: String? = nil, side: String? = nil) {
@@ -881,7 +885,7 @@ enum ChessMatch {
                 let local = records.dropFirst(separate ? splitCount : 0)
                 let cleared = !hasTurn && groups.isEmpty && history.isEmpty && (prior?.adjacent.map {
                     !markedAsHistory($0.grid, visible: false) &&
-                    !markedAsHistory($0.score, visible: false, previouslyClear: prior?.otherHeadings ?? [])
+                    !markedAsHistory($0.score, visible: false, previouslyClear: $0.clearHeadings)
                 } ?? true)
                 if prior?.adjacent == nil, anchors.allSatisfy({ $0.near(anchor) }),
                    local.contains(where: { $0.slot.sameColumn(anchor) }),
