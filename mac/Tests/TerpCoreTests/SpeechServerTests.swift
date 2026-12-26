@@ -543,7 +543,11 @@ import Testing
             {"id":" \t ","voice_id":" third ","name":"Third Voice"},
             {"id":null,"voice_id":" ","name":" Fourth "},
             {"voice":"fifth"}, " sixth ", "  ", {"id":" ","voice_id":"\n","name":" "},
-            {"id":"second","name":"Duplicate"}, {"voice_id":"bad\u0000id"}, 42
+            {"id":"second","name":"Duplicate"}, {"voice_id":"bad\u0000id"}, 42,
+            {"voice_id":"bad\u0000id","name":"Seventh"},
+            {"id":"broken\u0007","voice_id":"eighth","name":"Eight"},
+            {"id":"\#(String(repeating: "x", count: 201))","name":" Ninth "},
+            {"id":"bad\u0001","voice_id":"eighth","name":"Ignore duplicate fallback"}
         ]
         """#
         for json in [rows, "{\"voices\":\(rows)}", "{\"data\":\(rows)}"] {
@@ -553,7 +557,7 @@ import Testing
                 let ok = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
                 return (Data(json.utf8), ok)
             }
-            #expect(voices == ["first", "second", "third", "Fourth", "fifth", "sixth"])
+            #expect(voices == ["first", "second", "third", "Fourth", "fifth", "sixth", "Seventh", "eighth", "Ninth"])
         }
     }
 

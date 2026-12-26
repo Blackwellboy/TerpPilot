@@ -285,10 +285,12 @@ public enum SpeechServer {
             else if let d = row as? [String: Any] {
                 candidates = ["id", "voice_id", "name", "voice"].compactMap { d[$0] as? String }
             } else { continue }
-            // A blank identifier must not mask the next field, or a label replace a usable ID.
-            let trimmed = candidates.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if let id = trimmed.first(where: { !$0.isEmpty }),
-               id.count <= 200, id.rangeOfCharacter(from: .controlCharacters) == nil, seen.insert(id).inserted {
+            // A broken identifier can fall through to a valid one, but a duplicate
+            // is the same voice and must never be advertised again under its label.
+            let trimmed = candidates.lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let id = trimmed.first(where: {
+                !$0.isEmpty && $0.count <= 200 && $0.rangeOfCharacter(from: .controlCharacters) == nil
+            }), seen.insert(id).inserted {
                 ids.append(id)
                 if ids.count == 512 { break }
             }
