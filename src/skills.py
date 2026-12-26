@@ -224,21 +224,30 @@ def open_in(name, title):
         profiles = storage.get("userDataProfiles", [])
         profiles = profiles if isinstance(profiles, list) else []
         names = {p["name"].casefold() for p in profiles if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]}
-        # A saved profile can also be the name of a folder. Strip it only
-        # after a separate file and workspace, never from file + folder.
-        heads = {before[:-len(sep + p)] for p in names if before.endswith(sep + p)}
-        heads = {stem for stem in heads if sep in stem}
+        # A recorded profile is positive evidence for a workspace only
+        # after file + folder. "backend - Writing" by itself could equally
+        # well be a file and its workspace, or a folder and its profile.
+        stems = {before[:-len(sep + p)] for p in names if before.endswith(sep + p)}
+        heads = {stem for stem in stems if sep in stem}
+        stem = before
         if heads:
             if candidates or len(heads) != 1:
                 return
-            candidates = matching(heads.pop())
-        elif "userDataProfiles" not in storage and before.count(sep) >= 2:
-            # A missing profile list cannot turn the previous workspace
-            # into proof of the middle field. The window may have switched
-            # from 'backend' to 'backend - tools' since the snapshot.
-            stem, _, last = before.rpartition(sep)
-            if matching(stem) and any(Path(p).name.casefold() == last for p in candidates):
-                return
+            stem = heads.pop()
+            candidates = matching(stem)
+
+        if len(candidates) != 1:
+            return
+        label = Path(next(iter(candidates))).name.casefold()
+        if stem == label or stem.endswith(sep + label):
+            # A different folder could start a longer profile name even
+            # after a recorded suffix was stripped. Consider overlapping
+            # separators ("backend - - Writing") and fileless alternatives.
+            # A displayed absolute path does not need this inference.
+            for pos in re.finditer(rf"(?={re.escape(sep)})", stem):
+                prefix = stem[:pos.start()]
+                if (pos.start() < len(stem) - len(label) or prefix in stems) and matching(prefix):
+                    return
     # "notes - backend" may name one folder or a file in backend. Never
     # visit either project to break a tie. A displayed full path can do so.
     if len(candidates) == 1:
