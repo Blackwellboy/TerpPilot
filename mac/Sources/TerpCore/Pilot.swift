@@ -1866,9 +1866,6 @@ public final class Pilot: @unchecked Sendable {
             if chess && window.isBrowser { return !page.isEmpty && page == window.currentPage }
             return window.host == home
         }
-        func stillPlaying() throws {
-            if chess && !sameGame(s) { throw Halt() }
-        }
         if chess && s.isBrowser && page.isEmpty { return finish(.unproven, "I couldn't identify the chess page. Please open the match first.") }
         // Bind the page before asking. Check both sides of every capture,
         // including a retry after an unchanged thumbnail.
@@ -1915,11 +1912,17 @@ public final class Pilot: @unchecked Sendable {
                 board = ChessMatch.Board(now, s.rows)
             }
             guard sameGame(s) else { return away(moves) }
+            if chess && board.hasAdjacentTable && s.partial {
+                return finish(.unproven, "I couldn't verify the whole chessboard.")
+            }
             // Don't consume a result from a sidebar. It may appear on the board later.
             let result = progress.observed(board.localResults(replacing: lastStatus), moved: changed && chess, at: began.duration(to: clock.now))
             changed = false
             if chess {
                 if let held = pending {
+                    if held.first.confirmAtAnchor && (s.partial || !board.confirmAtAnchor && board.recordedPly == 0) {
+                        return finish(.unproven, "I couldn't confirm the result on the chessboard.")
+                    }
                     guard let shared = board.sharedResult(held.line, ending: s.partial ? .unknown : held.ending,
                                                          replacing: lastStatus, pending: held.first, middle: held.middle) else {
                         return finish(.unproven, "I couldn't confirm the result on the chessboard.")
@@ -1938,12 +1941,13 @@ public final class Pilot: @unchecked Sendable {
                     }
                     pending = (shared.line, held.first, board, shared.ending, mate, score)
                 } else if let result, moves > 0 {
+                    if board.confirmAtAnchor && s.partial { return finish(.unproven, "I couldn't read the whole result.") }
                     let ending: ChessMatch.Ending = s.partial ? .unknown : board.candidateEnding(result, replacing: lastStatus)
                     let mate = recap && !s.partial && ChessMatch.winShown(goal, result, side: side, ending: ending) ? board.matingMove(result, replacing: lastStatus, after: earlierPly) : nil
                     let score: String? = wantsScore && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
                         earlierScores?.contains($0) == false ? $0 : nil
                     } : nil
-                    if mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
+                    if !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
                         return reportMatch(result, ending: ending, mate: nil, score: nil)
                     }
                     // Allow two fresh readings to clear a stale turn label. Also
@@ -1963,7 +1967,7 @@ public final class Pilot: @unchecked Sendable {
                 } else if !lastStatus.hasStatus && board.hasStatus {
                     lastStatus = board
                 }
-                lastStatus.rememberHistory(board)
+                if pending == nil { lastStatus.rememberHistory(board) }
                 if pending == nil && misplaced == 0 && board.needsSide {
                     if direct && moves == 0 && !s.partial && board.canAskSide && sameGame(s) {
                         let question = SideQuestion(goal: goal, key: s.key, bundle: s.bundle, page: page, board: board)
@@ -1973,8 +1977,8 @@ public final class Pilot: @unchecked Sendable {
                     }
                     return finish(.ask, "Are you playing White or Black? I need to know which side is yours before moving.")
                 }
-                if recap && pending == nil { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
-                if wantsScore && pending == nil {
+                if recap && pending == nil && misplaced == 0 { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
+                if wantsScore && pending == nil && misplaced == 0 {
                     if s.partial { earlierScores = nil }
                     else { earlierScores?.formUnion(board.localScores(replacing: lastStatus)) }
                 }
@@ -2001,6 +2005,11 @@ public final class Pilot: @unchecked Sendable {
             emit(.thinking); trouble = ""; turn += 1
             var ending: Step?, made = 0, waited = false
             var handoff: (Sight, ChessMatch.Board)?
+            let plannedFrame = chess && board.hasAdjacentTable ? now.frame : nil
+            func stillPlaying() throws {
+                if chess && !sameGame(s) { throw Halt() }
+                if let plannedFrame, !Self.lies(s, plannedFrame) { throw Halt() }
+            }
             let (stream, over) = try listen(brain, q, sees ? now.image : nil)
             defer { over() }
             for await piece in stream {
@@ -2016,14 +2025,27 @@ public final class Pilot: @unchecked Sendable {
                 if step.act != "note", !sameGame(s) { brain.stop(); return away(moves + made) }
                 // Two clicks may select a piece and its destination. Once the board
                 // advances, the remainder of that answer belongs to the old position.
-                if chess, made > 0 || waited, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
-                    for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                // A new game can replace the live board in the same tab
+                // while the model is thinking, even before the first click.
+                if chess, made > 0 || waited || board.hasBoundHistory, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
+                    if made > 0 || waited {
+                        for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                    }
                     guard let view = try await gameView(s) else { brain.stop(); return finish(.fail, "I can't see the game any more.") }
-                    try? s.read()
-                    try stillPlaying()
+                    // A partial AX tree can hide a second board or preserve
+                    // the old move buttons after a same-tab game change.
+                    let read = (try? s.read()) != nil
+                    guard sameGame(s) else { throw Halt() }
                     try check()
+                    if board.hasAdjacentTable && (!read || s.partial) {
+                        brain.stop()
+                        return finish(.unproven, "I couldn't verify the chessboard before moving.")
+                    }
                     let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
-                    if current.waiting || current.lostTurn || current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
+                    // A verified resize preserves the game, not the places
+                    // chosen by the old plan. Start again on this capture.
+                    if now.frame != view.frame || current.waiting || current.lostTurn ||
+                        current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
                         handoff = (view, current)
                         brain.stop()
                         break
