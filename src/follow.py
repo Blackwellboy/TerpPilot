@@ -96,6 +96,7 @@ class Together:
     def __init__(self, host, window):
         self.host, self.window, self.hwnd = host, window, window.at["window_id"]
         self.key, self.tab, self.player = video_id(window.url), window.open_tab(), LessonPlayer(window, self.check_video)
+        self.origin = self.player_id()             # before a refresh can replace window.doc with another tab's page
         self.on, self.planning, self.orders, self.halt = True, True, deque(), False         # halt: he said stop, so the video does not play on either
         self.steps, self.n, self.why = [], 0, ""        # n: the step he is at, counted from 0. why: what kept the plan from being made
         self.place = self.app = None                    # his own window; the name of the program, if none is open for it
@@ -241,6 +242,19 @@ class Together:
             raise Stop("That's another video now, so I stopped following.")
         self.lengths.add(self.player.long)
 
+    def player_id(self):
+        """Firefox can hide the whole tab strip in fullscreen. Its visible tab's container survives."""
+        try:
+            if self.window.fox:
+                part = page.holder(self.window.doc)
+                if part is not None and not page.covered(part) and (key := part.GetRuntimeId()):
+                    return "holder", tuple(key)
+            elif self.tab is None and (key := self.window.which()):
+                return "document", key             # a standalone browser window with no tabs
+        except (comtypes.COMError, ValueError, TypeError):
+            pass
+        return None
+
     def check_video(self, stopping=False):
         """A hidden tab can keep its old document, and the same lesson may be open twice."""
         if not self.on and not stopping:
@@ -249,8 +263,15 @@ class Together:
         key, live = doc and video_id(page.address_of(doc)), video_id(page.address(self.hwnd))
         if not key or not live:
             raise Stop("I lost the video, so I stopped following it.")
-        if key != self.key or live != self.key or self.tab is not None and not any(t["id"] == self.tab and t["selected"] for t in page.tabs(self.hwnd)):
+        if key != self.key or live != self.key:
             raise Stop("That's another video now, so I stopped following.")
+        selected = [t["id"] for t in page.tabs(self.hwnd) or () if t["selected"]]
+        if len(selected) > 1 or selected and self.tab is not None and selected[0] != self.tab:
+            raise Stop("That's another video now, so I stopped following.")
+        # A cached Firefox strip can still report its old selection while it is being replaced.
+        if self.origin or self.tab is None or not selected:
+            if not self.origin or self.player_id() != self.origin or not self.window.still_there():
+                raise Stop("I lost the video, so I stopped following it.")
         if not self.on and not stopping:
             raise Stop("")
 

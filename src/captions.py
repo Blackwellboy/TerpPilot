@@ -16,6 +16,7 @@ import unicodedata
 from ctypes import wintypes as w
 from difflib import SequenceMatcher
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -227,9 +228,40 @@ BOTH = re.compile(r"(?!both$|original$)(?:(?:and )?(?:show|keep|give|add|with|pu
 SINGLE = re.compile(r"(?:hide|without|remove|drop|no|not) (?:the )?original(?: (?:one|text|words|language))?(?: any ?more)?|(?:show )?(?:me )?(?:only|just) (?:the )?(?:translation|english)")
 SAVE = re.compile(rf"(?:save|keep|export) (?:the |these |those |my )?{CAPS}(?: (?:as|to|in) (?:a |an )?(?:file|srt(?: file)?|subtitle file|my downloads|downloads))?")
 WHERE = re.compile(rf"\b(?:on(?:to)?|to) ({monitors.NAME})")
-SITES = re.compile(r"(?i)\b(?:youtube|twitch|netflix|prime video|disney\+?|vimeo|crunchyroll|hulu|vlc|hbo|plex|jellyfin|dailymotion|bilibili|tiktok)\b|\.(?:mp4|mkv|mov|webm|avi)\b")
-
+VIDEO = r"\.(?:mp4|mkv|mov|webm|avi)"
+SITES = re.compile(rf"(?i)\b(?:youtube|twitch|netflix|prime video|disney\+?|vimeo|crunchyroll|hulu|vlc|hbo|plex|jellyfin|dailymotion|bilibili|tiktok)\b|{VIDEO}\b")
 CALLS = re.compile(r"(?i)\b(?:zoom|teams|meet|discord)\b")          # these are open all day, so they only count where he is
+SERVICES = ("youtube.com", "youtube-nocookie.com", "youtu.be", "twitch.tv", "netflix.com", "primevideo.com", "disneyplus.com",
+            "vimeo.com", "crunchyroll.com", "hulu.com", "hbo.com", "hbomax.com", "max.com", "plex.tv", "jellyfin.org",
+            "dailymotion.com", "dai.ly", "bilibili.com", "tiktok.com")
+MEETINGS = ("zoom.us", "zoom.com", "zoomgov.com", "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft",
+            "meet.google.com", "discord.com", "discord.gg")
+ADDRESS = re.compile(r"(?i)\b(?:https?|file)://\S+")
+
+
+def media_window(title, url="", calls=False):
+    """Use the title as words and an address as an address, even when a browser puts it in the title."""
+    if not url and (address := ADDRESS.match(title)):
+        url = address.group()
+    title = ADDRESS.sub("", title)
+    if SITES.search(title) or calls and CALLS.search(title):
+        return True
+    if not url:
+        return False
+    try:
+        page = urlsplit(url)
+        host = (page.hostname or "").removesuffix(".")
+        if page.username is not None or re.search(r"[\\\s]", page.netloc) or page.port == 0:
+            return False
+    except ValueError:
+        return False
+    video = bool(re.search(VIDEO + "$", page.path, re.I))
+    if page.scheme == "file":
+        return video
+    if page.scheme not in ("http", "https") or not all(host.split(".")):
+        return False
+    sites = SERVICES + MEETINGS if calls else SERVICES
+    return video or any(host == site or host.endswith("." + site) for site in sites)
 
 
 class Captions:
@@ -303,7 +335,7 @@ class Captions:
 
     def shows(self, window):
         """Is this the window of a video or a call?"""
-        return window is not None and any(x.search(f"{window.title} {getattr(window, 'url', '')}") for x in (SITES, CALLS))
+        return window is not None and media_window(window.title, getattr(window, "url", ""), calls=True)
 
     def playing(self, window):
         ring = self.listen and self.listen.ring
@@ -355,7 +387,7 @@ class Captions:
     def film(self, window):
         """The window with the video: the one in front, or one whose title says what it is: he may be at work on one screen and watch on another."""
         if not self.shows(window):
-            if found := next((h for h, _, title in native.titles() if SITES.search(title)), None):
+            if found := next((h for h, _, title in native.titles() if media_window(title)), None):
                 return found
         return window and window.at["window_id"]
 
