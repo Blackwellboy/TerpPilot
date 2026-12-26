@@ -38,14 +38,27 @@ def texts():
     try:
         page.text_in = lambda *a: None
         check("a field that cannot be read is not taken for an empty one", "cannot be read" in (refused(lambda: t.really(empty, window(empty))) or ""))
+        page.text_in = lambda *a: "milk\r"
+        check("the line end that Windows adds to a rich text is not part of it", t.really(empty, window(empty)) == "milk")
         page.text_in = lambda *a: "milk"
         check("what Windows itself can read is kept", t.really(empty, window(empty)) == "milk")
     finally:
         page.text_in = real
 
 
+def behind():
+    document, edit = dict(role="Document"), dict(role="Edit")
+    for row, had, text, want in ((edit, "milk\r\neggs", "bread", "\r\n"), (document, "milk", "bread", "\r\n"), (document, "milk\reggs", "bread", "\r"), (edit, "Good", "morning", " "), (edit, "Good", ", yes", ""), (document, "", "bread", ""),
+                                 (edit, "milk\r\n", "bread", ""), (edit, "milk", "bread\ntea", "\r\n")):
+        got = pilot.joint(row, had, text)
+        check(f"{text!r} behind {had!r}", got == want, repr(got))
+    snapshot = dict(ok=True, data=dict(snapshot_id="s", window_title="Note", app_name="x", tree_markdown="", elements=[dict(element_index=0, role="Document", label="Text", value="milk\r\r")]))
+    w = pilot.Window(Fake(call=lambda *a, **k: snapshot), 1, 1).read()
+    check("nor does reading and writing back make an empty line more each time", w.rows[0]["value"] == "milk\r", w.rows)
+
+
 if __name__ == "__main__":
-    for f in (texts,):
+    for f in (texts, behind):
         try:
             f()
         except Exception as e:
