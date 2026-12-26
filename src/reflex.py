@@ -1248,6 +1248,10 @@ _MINE = r"(?:my|our|the|this|that|these|those|his|her|their|your)"
 _LOCAL = r"(?:all (?:of )?)?(?:my|this|the) (?:computer|pc|laptop|files)"
 LOCAL_FILES = re.compile(rf"search (?:(?:in|on|through|across) )?{_LOCAL} for\b")
 LOCAL_AFTER = re.compile(rf"(?:search|look) for (.+?) (?:in|on|across) {_LOCAL}")
+# Reserve even incomplete vault requests for Files. Stop at "for" so a web
+# query about a vault never supplies a local folder.
+VAULT_SEARCH = re.compile(r'(?:please\s+)?search\s+(?:(?:in|through)\s+)?(?:my|our|the)\s+'
+                          r'("[^"]+"\s+|(?:(?!for\b)\S+\s+)*?)vaults?\b', re.I)
 WEB_END = re.compile(rf" (?:on|in) (?:(?:{WHERE})(?: (?:dot )?(?:com|tv))?|the web|the internet)$")
 
 
@@ -1391,7 +1395,7 @@ def find(text, page, look=None, desktop=None):
         # plain() would turn 'Open Disc. "Open Discord."' into "open discord".
         return None
     said = plain(text)
-    if local_files(text) or re.match(r"look for (?:my |the |a )?(?:markdown|obsidian) note\b", said):
+    if VAULT_SEARCH.match(said) or local_files(text) or re.match(r"look for (?:my |the |a )?(?:markdown|obsidian) note\b", said):
         return None                             # even a trailing "on Google" cannot turn a local request into a web search
     look, tabs, web = look or (lambda: getattr(page, "body", [])), getattr(page, "tabs", ()), hasattr(page, "tap")
     recent, raw = getattr(desktop, "seen", {}), " ".join(words.clean(text))

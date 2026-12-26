@@ -729,15 +729,32 @@ def under(path, folder):
 
 
 NOTE_LOOKUP = re.compile(r"(?:please )?(?:find|locate|look for|where is) (?:the |my |a )?(?:obsidian|markdown) note\b", re.I)
+VAULT_WORDS = re.compile(r'[\w-]+(?: [\w-]+)*(?:\.(?:md|markdown))?', re.I)
+VAULT_JOIN = re.compile(r'\b(?:and|or|then|on|in|using|via|with|from|to|for|across|through)\b', re.I)
 
 
 def named_note(text):
     """Only a request to locate a named Markdown file, never to read or act on it."""
     if not isinstance(text, str) or len(text) > 600:
         return None
+    text = text.strip().replace("“", '"').replace("”", '"')
+    if vault := reflex.VAULT_SEARCH.match(text):
+        # Only one named folder and one filename. "My Obsidian vault" is
+        # not permission to guess which folder, even if one is named Obsidian.
+        folder = vault[1].strip()
+        tail = re.fullmatch(r'\s+for\s+("[^"]+"|[^"]+?)[?.!]?', text[vault.end():], re.I)
+        if not tail or vault[0].lower().endswith("vaults") or folder.casefold() in ("", "obsidian", "markdown"):
+            return None
+        title = tail[1].strip()
+        if any(not VAULT_WORDS.fullmatch(x) or VAULT_JOIN.search(x) for x in (folder, title) if not re.fullmatch(r'"[^"]+"', x)):
+            return None
+        title, folder = (x.strip('"').strip() for x in (title, folder))
+        if title and folder and not title.startswith(".") and not re.search(r'[\\/:*?<>|]', title + folder):
+            return title, folder
+        return None
     m = re.fullmatch(NOTE_LOOKUP.pattern + ' '
                      r'(?:(?:named|called|titled) )?("[^"]+"|[^"\\/]+?) in (?:the |my )?(?:(?:obsidian )?(?:vault|folder) )?'
-                     r'("[^"]+"|[^"]+?)(?: (vault|folder))?[?.!]?', text.strip().replace("“", '"').replace("”", '"'), re.I)
+                     r'("[^"]+"|[^"]+?)(?: (vault|folder))?[?.!]?', text, re.I)
     if m:
         title, folder = (x.strip().strip('"') for x in (m[1], m[2]))
         if m[3] and not m[2].startswith('"') and re.search(r"[\\/]", folder):
@@ -1074,15 +1091,19 @@ class Files:
             roots = [Path(scope)]
         elif ":" in scope:
             raise Trouble("Name one local folder or vault for the note.")
-        elif first.casefold() in self.places:
+        elif rest and first.casefold() in self.places:
             roots = [p / rest for p in self.places[first.casefold()]]
         else:
-            roots = []
+            # A short name needs an unambiguous folder. A usual folder
+            # (Documents, for example) can share its name with another vault.
+            roots = list(self.places.get(scope.casefold(), ()))
             with self.lock:
+                if self.rest or self.dirty or any(not ready.is_set() for ready in self.ready.values()):
+                    raise Trouble("The folder list is incomplete. Give the full path of one local vault.")
                 for d in self.dirs:
                     left -= 1
                     check()
-                    if os.path.basename(d).casefold() == scope.casefold():
+                    if os.path.basename(d).casefold() == scope.casefold() and Path(d) not in roots:
                         roots.append(Path(d))
                         if len(roots) > 1:
                             break
@@ -1108,12 +1129,23 @@ class Files:
                     at /= part
                     if os.lstat(at).st_file_attributes & 0x441400:
                         raise Trouble("Name one local folder without links for the note.")
+                check()
                 with os.scandir(folder) as entries:
                     for e in entries:
                         left -= 1
                         check()
-                        if e.name.startswith(".") or e.stat(follow_symlinks=False).st_file_attributes & 0x441402:
-                            continue               # hidden, links and online-only files
+                        if e.name.startswith("."):
+                            continue
+                        attributes = e.stat(follow_symlinks=False).st_file_attributes
+                        check()
+                        if attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+                            continue
+                        if attributes & 0x441400:
+                            # An inaccessible subtree or exact match prevents
+                            # both a negative result and a claim of uniqueness.
+                            if attributes & stat.FILE_ATTRIBUTE_DIRECTORY or e.name.casefold() in names:
+                                raise Trouble("I could not check the whole vault. Name a local folder without links or online-only notes.")
+                            continue
                         if e.is_dir(follow_symlinks=False):
                             if self.inside(e.name, "folder"):
                                 todo.append(Path(e.path))
@@ -2332,13 +2364,16 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         kind, where = str(step.get("kind") or ""), step.get("in")
         goal = getattr(getattr(self.host, "terppilot", None), "goal", "")
         note = named_note(goal)
-        if note or kind.casefold() == "markdown note":
+        vault = isinstance(goal, str) and reflex.VAULT_SEARCH.match(goal.strip())
+        if note or vault or kind.casefold() == "markdown note":
             # Only the user's current request can supply a title and scope, never a planner step.
-            if not note or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
+            if not (note or vault) or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
                 raise Trouble("Ask for the Markdown note by name and say which folder to look in.")
             self.found, self.every, self.files.stopped = [], [], False
             if getattr(self.host.terppilot, "halted", False):
                 raise Trouble("Stopped looking for the note.")
+            if not note:
+                return 'Name one local folder and the exact note title. Try “Search my Work vault for Roadmap 42”.'
             hits = self.files.markdown(*note)
             if not hits:
                 return "I found no local Markdown note with that exact name in that folder."
@@ -3375,6 +3410,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             raw = getattr(self.host, "hummed", "")
             if reflex.local_files(raw if raw and reflex.plain(raw) == t else t):
                 return dict(do="sys", act="filenames")
+            if reflex.VAULT_SEARCH.match(t):
+                return dict(do="sys", act="find", kind="markdown note")
         if not t or len(t) > 110:
             return None
         if done := self.kept["done"]:

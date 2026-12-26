@@ -2,6 +2,7 @@
 
     python lab/weather_test.py          what he may say, what is told, what goes out, and what is kept
     python lab/weather_test.py pictures     only which thinker gets a picture and which answers can be drawn
+    python lab/weather_test.py research     only web capability, progress, failure and Stop with stand-in models
     python lab/weather_test.py live     asks the real service about London twenty times, and says how long that took and how often it did not answer
 """
 import datetime, json, statistics, sys, tempfile, threading, time
@@ -263,13 +264,115 @@ def path():
 def thinking():
     for needs in ("nothing", "window", "picture", "web"):
         s = app.Session.__new__(app.Session); heard = []
-        brain = Fake(ask=lambda text, flow=None, picture=None: heard.append(text) or dict(final="Fine."))
+        brain = Fake(runs=dict(use="chatgpt"), gone=lambda: False, ask=lambda text, flow=None, picture=None: heard.append(text) or dict(final="Fine.", search="completed"))
+        s.search_setup = lambda: dict(brain=brain.runs)
+        s.push, s.speak = lambda **k: None, lambda *a: None
         s.searcher, s.thinker, s.pictures, s.mode, s.alone = (brain if needs == "web" else None), brain, 0, "", False
         s.host = Fake(addons=dict(weather=Fake(town=lambda: "Oslo, Norway"))); s.terppilot = Fake(window=Fake(at=dict(window_id=1), describe=lambda: "A window."))
         s.notes, s.draws, s.picture = Fake(fit=lambda *a: []), lambda q: False, lambda: "practice picture"
         s.thought(brain, "Is the bakery open?", [], needs)
         check(f"it knows today's date ({needs})", time.strftime("%A, %B %d, %Y") in heard[0].split("\n")[0], heard)
         check(f"his town goes {'along' if needs == 'web' else 'nowhere'} ({needs})", ("Oslo" in heard[0]) == (needs == "web"), heard)
+
+
+def research():
+    """No provider, spare, browser or real setup. Exercise the decision before the question leaves the session."""
+    from unittest.mock import patch
+    goal = "Look up how to reset the Windows print queue"
+    answer = "Open the printer queue in Settings."
+
+    def run(use="chatgpt", *, needs="web", result=answer, state="", maker="", receipt="provider"):
+        s = app.Session.__new__(app.Session)
+        events, requests = [], []
+        setup = dict(brain=dict(use=use, maker=maker))
+        s.limited, s.searcher, s.pictures, s.alone = state == "offline", None, 0, False
+        s.host, s.draws = Fake(), lambda _: False
+        s.terppilot = Fake(halted=False, gone=lambda: False, window=Fake(describe=lambda: "private-window"), came=["private-result"])
+        s.notes = Fake(fit=lambda *a: events.append("notes") or ['private-note'])
+        s.push = lambda **k: events.append("web" if k["web"] else "thinking")
+        def speak(cue):
+            events.append("look" if cue in app.LOOK else "ponder")
+            if state == "switched":
+                setup["brain"] = dict(use="claude")
+        s.speak = speak
+        s.spare = Fake(gave_up=lambda *a: events.append("spare"))
+        s.standin = Fake(offer=lambda *a: events.append("stand-in"))
+        s.thinker = Fake(gone=lambda: False, ask=lambda *a, **k: events.append("thinker") or dict(final="General steps."))
+
+        def read(host, addon, *a, **k):
+            events.append(addon)
+            if state == "changed":
+                setup["brain"] = dict(use="claude")
+            return "private-context" if addon in ("skills", "gamefeed", "reader") else ""
+
+        def ask(text, heard, picture):
+            events.append("asked")
+            requests.append((text, picture))
+            if state == "stop":
+                s.terppilot.halted = True
+            if isinstance(result, Exception):
+                raise result
+            if state == "late switch":
+                setup["brain"] = dict(use="claude")
+            proof = ("completed" if use == "chatgpt" else "hits") if receipt == "provider" else receipt
+            return dict(final=result, search=proof) if proof is not None else dict(final=result)
+
+        def make(role, system, web, setup):
+            events.append((role, web, setup["brain"]["use"]))
+            if state == "unavailable":
+                raise RuntimeError("private-account")
+            return Fake(runs=setup["brain"], gone=lambda: False, ask=ask, kill=lambda: events.append("retired"))
+
+        if state == "stale":
+            s.searcher = Fake(runs=dict(use="claude"), gone=lambda: False, ask=ask, kill=lambda: events.append("retired"))
+        if state == "warming":
+            s.warming = Fake(join=lambda _: setattr(s.terppilot, "halted", True), is_alive=lambda: not s.terppilot.halted)
+        with patch.object(app.parts, "now", return_value=setup), patch.object(app.spare, "setup", return_value=None), \
+                patch.object(app.brains, "make", make), patch.object(app.gaming, "playing", return_value=state == 'gaming'), \
+                patch.object(app.door, "ask", read), patch.object(app.tongue, "note", return_value=""):
+            try:
+                say = s.think(goal if needs == "web" else "Give me general steps without a search", [("me", "Earlier context")], needs)
+                return "answer", say, events, requests
+            except app.NoSearch as e:
+                return "fail", str(e), events, requests
+
+    for use, maker in (("local", ""), ("local", "anthropic"), ("api", "openai")):
+        status, say, events, requests = run(use, maker=maker)
+        check("no search capability: no cue, private context or fallback " + use + maker,
+              status == "fail" and "can't search the web" in say and "without a search" in say and not events and not requests, (say, events))
+    status, say, events, _ = run("local", needs="nothing")
+    check("explicit general help still uses the ordinary thinker", (status, say) == ("answer", "General steps.")
+          and events[:2] == ["thinking", "ponder"] and events[-1] == "thinker", events)
+    for use, maker in (("chatgpt", ""), ("claude", ""), ("api", "anthropic")):
+        status, say, events, requests = run(use, maker=maker)
+        check("only the chosen search model gets the request " + use, (status, say) == ("answer", answer)
+              and events[0] == ("brain", True, use) and events[-3:] == ["web", "look", "asked"] and len(requests) == 1
+              and goal in requests[0][0] and "Earlier context" in requests[0][0] and "private-" not in requests[0][0] and requests[0][1] is None, events)
+        for proof in (None, "none", "hits" if use == "chatgpt" else "completed"):
+            status, say, events, requests = run(use, maker=maker, receipt=proof)
+            check(f"{use} needs proof of its own search ({proof})", status == "fail" and "web" in say
+                  and answer not in say and len(requests) == 1 and events[-1] == "asked", (say, events))
+    status, say, events, requests = run(state="gaming")
+    check("a web request doesn't pull in game details, project skills, notes or the screen", say == answer
+          and not {"notes", "skills", "reader", "gamefeed"}.intersection(events) and "private-" not in requests[0][0], events)
+    status, say, events, requests = run(state="late switch")
+    check("discard an answer after the selected model has changed", status == "fail" and "model changed" in say
+          and len(requests) == 1 and events[-2:] == ["asked", "retired"], (say, events))
+    for state in ("offline", "unavailable", "stale", "changed"):
+        status, say, events, requests = run(state=state)
+        check("no lookup cue or disclosure before a ready destination: " + state,
+              status == "fail" and "private-" not in say and not requests and not {"web", "look", "thinker", "spare", "stand-in"}.intersection(events)
+              and ("retired" in events) == (state in ("stale", "changed")), (say, events))
+    status, say, events, requests = run(state="switched")
+    check("a model change during the cue cancels the request", status == "fail" and events[-2:] == ["look", "retired"] and not requests, events)
+    for result in ("", "NO_SEARCH", "NO_SEARCH: private-response", RuntimeError("private-account"), app.brains.Refused("private-policy")):
+        status, say, events, requests = run(result=result)
+        check("no invented answer or fallback after a failed lookup", status == "fail" and "web" in say and "private-" not in say
+              and len(requests) == 1 and events[-1] == "asked", (say, events))
+    for state in ("warming", "stop"):
+        _, say, events, requests = run(state=state)
+        check("Stop suppresses the lookup or its answer: " + state, not say and len(requests) == int(state == "stop")
+              and ("look" in events) == (state == "stop"), events)
 
 
 def pictures():
@@ -376,11 +479,13 @@ if sys.argv[1:] == ["live"]:
     live()
 elif sys.argv[1:] == ["pictures"]:
     pictures()
+elif sys.argv[1:] == ["research"]:
+    research()
 else:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Service); threading.Thread(target=server.serve_forever, daemon=True).start()
     weather.TOWNS, weather.FORECAST = (f"http://127.0.0.1:{server.server_port}/{x}" for x in ("towns", "forecast"))
     weather.time = Clock()
-    for part in (words_, days, told, town, outside, path, thinking, pictures):
+    for part in (words_, days, told, town, outside, path, thinking, research, pictures):
         print(f"-- {part.__name__.strip('_')}"); part()
     server.shutdown()
 print(f"{good} passed, {bad} failed"); sys.exit(bool(bad))
