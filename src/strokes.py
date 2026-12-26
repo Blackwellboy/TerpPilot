@@ -34,6 +34,7 @@ import overlay
 import reflex
 import scene
 import system
+import tongue
 import undo
 import words
 from borrow import Clip, QUIET
@@ -1688,10 +1689,13 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         names = ", ".join(map(os.path.basename, paths))
         if 0 < moves < len(plan) or len(names) > 200:
             # Even in Explorer, "drag" alone does not approve a mixture of moves and copies.
-            lines = [f"{'Move' if move else 'Copy'} {p}" for p, _, move in plan]
+            moving, copying = tongue.card("Move"), tongue.card("Copy")
+            lines = [f"{moving if move else copying} {p}" for p, _, move in plan]
             if len("\n".join(lines)) > 30000:   # the approval card would leave out part of the list
                 raise Trouble("too many files to show together for approval, so please choose fewer at once")
-            if not self.host.approve(f"Transfer to {folder} ({moves} to move, {len(plan) - moves} to copy)", many=lines):
+            # Keep a folder such as "My things" out of the translator's "{} things" rule.
+            target = f'"{folder}"' if tongue.code != "en" else folder
+            if not self.host.approve(f"Transfer to {target} ({moves} to move, {len(plan) - moves} to copy)", many=lines):
                 raise Declined("the user said no, so nothing was moved or copied")
         else:
             what = f"{'Move' if moves else 'Copy'} {names} to {os.path.basename(folder) or folder}"

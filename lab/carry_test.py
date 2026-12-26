@@ -193,6 +193,45 @@ def mixed():
     check("a copy and a move must not replace each other", "same name" in str(r.error) and not (r.cards or r.calls), r.error)
 
 
+def localized():
+    """From the drag to the actual approval card, stopping before speech or any transfer."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    import app, carry, strokes, tongue
+    folder = r"C:\Data\my things"     # "{} things" is itself a translation rule
+    photo, paper, note = r"C:\in\photo.png", r"D:\folder\paper.pdf", r"C:\in\note.txt"
+    class Shown(Exception): pass
+    def show(**card):
+        if card["t"] == "hold":
+            raise Shown(card)
+
+    for code, header, move, copy in (
+        ("de", 'Nach "{}" übertragen (2 verschieben, 1 kopieren)', "Verschieben", "Kopieren"),
+        ("es", 'Transferir a "{}" (2 para mover, 1 para copiar)', "Mover", "Copiar"),
+        ("fr", 'Transférer vers "{}" (2 à déplacer, 1 à copier)', "Déplacer", "Copier"),
+        ("pt", 'Transferir para "{}" (2 para mover, 1 para copiar)', "Mover", "Copiar"),
+        ("it", 'Trasferire in "{}" (2 da spostare, 1 da copiare)', "Spostare", "Copiare"),
+    ):
+        s = object.__new__(app.Session)
+        s.__dict__.update(terppilot=Fake(window=None, card=None), pending=None, mode="", alone=False, state="idle",
+                          worker=None, showing=threading.Lock(), asking=threading.Lock(), push=show)
+        hand = object.__new__(strokes.Strokes)
+        hand.host = Fake(system=None, approve=s.approve)
+        with patch.object(tongue, "code", code), patch.object(tongue, "asked", False), \
+                patch.object(carry, "folders", lambda: [(1, folder, [])]), patch.object(os.path, "isdir", lambda p: p == folder):
+            try:
+                hand.filed([photo, paper, note], "my things", False)
+            except Shown as shown:
+                card, question = shown.args[0], s.pending["question"]
+                lines = [f"{move} {photo}", f"{copy} {paper}", f"{move} {note}"]
+                check(f"{code}: exact destination, counts and operation beside every path",
+                      card.get("many") and card["what"] == header.format(folder) and card["item"] == "\n".join(lines)
+                      and question.startswith("; ".join(lines) + ". " + card["what"]) and "Should I?" not in question,
+                      (card["what"], card["item"], question))
+            else:
+                check(f"{code}: the mixed transfer must show a card", False)
+
+
 def between():
     """Folder windows are only acted here: a real one would open on his own desktop."""
     import carry, shutil, strokes
@@ -238,6 +277,7 @@ def between():
 
 if __name__ == "__main__":
     mixed()
+    localized()
     between()
     page()
     print("FAILED: " + ", ".join(bad) if bad else "all good"); sys.exit(bool(bad))
