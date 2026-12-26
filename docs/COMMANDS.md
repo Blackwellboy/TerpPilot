@@ -189,7 +189,9 @@ More: [Drawing and teaching](DRAW.md).
 
 Try “Watch my sessions until I tell you to stop.” On Windows, this simple watch counts new requests for your attention and reports when a session you saw working finishes. It uses the status lists from your connected apps. It can keep reporting changes if the planner goes offline. It doesn’t ask the planner to read or answer a conversation.
 
-To watch just one project, say “Watch my Codex sessions for project Atlas until I say stop.” Use the exact folder name for Codex or Claude Code, or the project name for T3 Code. You can leave out the app when the name identifies one project. If two accessible projects share a name, specify the app. If that still leaves a choice, open just the one you mean and try again. A chat title alone never identifies its project.
+To watch just one project, say “Watch my Codex sessions for project Atlas until I say stop.” Use the exact folder name for Codex or Claude Code, or the project name for T3 Code. You can leave out the app when the name identifies one project. If two accessible projects share a name, specify the app. For a local watch you can also type `Watch my Codex sessions for project "C:\work\Atlas" until I say stop`. Specify the app and put the full folder in quotes. This watches that exact folder, excluding subfolders. A chat title alone never identifies its project.
+
+A watch checks up to 500 sessions per app. If it could only check some, it says so. With a large Codex history it can take several checks to reach older sessions. A new request can still be announced during a partial scan. A partial list cannot establish a unique project name or authorize a reply.
 
 For active work, try “Handle my sessions while I’m gone.” This uses the planner when something changes. A request to watch for a specific event also uses the planner. Your normal approvals still apply.
 

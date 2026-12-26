@@ -176,7 +176,7 @@ class CodexAdapter(Adapter):
     name = "codex"
     client_receipts = True
     verbs = ("ls", "read", "status", "send", "ask", "watch", "new")
-    # The watch asks for 80 rows, resolve() for 100. Share a deadline instead of
+    # The panel asks for 80 rows and a watch can ask for 500. Share a deadline instead of
     # allowing every summary to block the next interactive list for 30 seconds.
     STATUS_LIMIT = 100
     STATUS_SECONDS = 1.5
@@ -188,6 +188,8 @@ class CodexAdapter(Adapter):
         self._working = set()
         self._pending = {}
         self._finished = {}
+        self._recent = []
+        self._resume = None
 
     def _server(self) -> AppServer:
         """The one warm app-server; a new one when the old one has died."""
@@ -228,7 +230,7 @@ class CodexAdapter(Adapter):
     def _threads(self, limit: int) -> ThreadList:
         # From Codex's own index. Without useStateDbOnly it first reads through every rollout file on the
         # disk (33 GB here): 24 s for a list that takes 60 ms.
-        # The panel and watches need only one page. Larger target lookups
+        # The panel needs one page. Watches and larger target lookups
         # can follow up to five pages, sharing one deadline.
         pages = 5 if limit > 100 else 1
         end = time.monotonic() + (3 if pages > 1 else 20)
@@ -284,9 +286,10 @@ class CodexAdapter(Adapter):
             # The deduplication token below survives a missing summary. A
             # scoped send needs evidence from this read, even on the same thread.
             row["_live_turn"] = hash(current)
-            if row["id"] not in self._pending or prior and current != prior:
-                key = uuid.uuid4().hex
+            if prior and current != prior:
+                key = None
             prior = current
+        key = key or uuid.uuid4().hex
         row["_pending"] = prior, key
         row["_request"] = tuple((kind, key) for kind in waiting)
         return NEEDS_YOU
@@ -301,46 +304,82 @@ class CodexAdapter(Adapter):
                          "state": IDLE, "updated": t.get("updatedAt") or "",
                          "steps": t["turns"] if isinstance(t.get("turns"), int) else 0,
                          "extra": t.get("cwd") or "", "kind": t.get("originator") or "", "_path": t.get("path")})
-        # The index knows our active turns. Desktop turns can belong to a different
-        # process, so check the latest summary even beyond the first screen.
+        # A small panel read must not evict the watch's progress on older pages.
+        # Keep at most one deep list's worth of identities, never the transcript.
+        ids = [r["id"] for r in rows]
+        history = dict.fromkeys(ids + (self._recent if threads.partial else []))
+        self._recent = list(history)[:5 * self.STATUS_LIMIT]
+        keep = set(self._recent)
+        self._finished = {k: v for k, v in self._finished.items() if k in keep}
+
+        # Only fresh summary reads count. Start at the first unchecked thread
+        # next time, including when the rollout has no usable file stamp.
+        deep = len(rows) > self.STATUS_LIMIT
+        start = ids.index(self._resume) if deep and self._resume in ids else 0
+        resume, unknown = None, set()
         end, left = time.monotonic() + self.STATUS_SECONDS, self.STATUS_LIMIT
-        self._finished = {r["id"]: self._finished[r["id"]] for r in rows[:self.STATUS_LIMIT]
-                          if r["status"] != "active" and r["id"] in self._finished}
-        unknown = set()
-        for r, thread in zip(rows, threads):
-            if r["status"] == "active" and not self._questions(thread["status"]):
+        for i in range(len(rows)):
+            index = (start + i) % len(rows)
+            r, thread = rows[index], threads[index]
+            tid = r["id"]
+            indexed = thread.get("status") or {}
+            active = r["status"] == "active"
+            if active or r["status"] == "systemError" or tid in self._pending:
+                self._finished.pop(tid, None)
+            if active and not self._questions(indexed):
                 r["state"] = WORKING
-            elif r["status"] == "systemError":
-                # A previously completed turn says nothing about this error.
-                unknown.add(r["id"])
-            elif (r["status"] == "active" or r["id"] in self._pending or r["id"] in self._working
-                  or time.time() - when(r["updated"]) < 86400):
-                left -= 1
-                if left < 0:
-                    raise ConnectError("codex: too many thread statuses for one check")
-                # A slow first scan can resume past confirmed, unchanged completions.
-                # Never cache a running turn or infer completion from a file date.
-                stamp = self._stamp(r) if r["status"] != "active" and r["id"] not in self._pending else None
-                if stamp and self._finished.get(r["id"]) == stamp:
+                continue
+            if r["status"] == "systemError":
+                unknown.add(tid)
+                continue
+            if not (active or tid in self._pending or tid in self._working or time.time() - when(r["updated"]) < 86400):
+                continue
+
+            # Never infer completion from a file date. Reuse only a verified,
+            # unchanged completion and recompute whether it's still recent.
+            stamp = None
+            if not active and tid not in self._pending and time.monotonic() < end:
+                stamp = self._stamp(r)
+                if stamp and self._finished.get(tid) == stamp:
                     r["state"] = rest_state(r["updated"])
                     continue
-                self._finished.pop(r["id"], None)
-                r["state"] = self._state(r, end, thread.get("status") or {})
-                if r["state"] is None:
-                    unknown.add(r["id"])
-                if stamp and r["state"] == DONE and self._stamp(r) == stamp:
-                    self._finished[r["id"]] = stamp
-        if unknown:
-            rows = [r for r in rows if r["id"] not in unknown]
-        # A shorter panel read may omit a waiting thread from the watch.
-        pending = self._pending.copy() if threads.partial else {k: v for k, v in self._pending.items() if k in unknown}
-        for r in rows:
-            if r["state"] == NEEDS_YOU:
-                pending[r["id"]] = r.pop("_pending")
+                self._finished.pop(tid, None)
+            if deep and (not left or time.monotonic() >= end):
+                resume = resume or tid
+                # The index alone can show a question. It cannot prove which
+                # live turn would receive an approved message.
+                r["state"] = self._active_state(indexed, r, {}) if active else None
             else:
-                pending.pop(r["id"], None)
-        self._pending = pending
-        self._working = (self._working & unknown) | {r["id"] for r in rows if r["state"] in (WORKING, NEEDS_YOU)}
+                left -= 1
+                try:
+                    r["state"] = self._state(r, end, indexed)
+                except _Denied:
+                    raise
+                except ConnectError:
+                    if not deep or time.monotonic() < end:
+                        raise
+                    r["state"] = None
+            if r["state"] is None:
+                unknown.add(tid)
+            elif r["state"] == DONE:
+                if stamp and self._stamp(r) == stamp:
+                    self._finished[tid] = stamp
+                r["state"] = rest_state(r["updated"])
+        if deep:
+            self._resume = resume
+        rows = [r for r in rows if r["id"] not in unknown]
+        self._pending = {k: v for k, v in self._pending.items() if k in keep}
+        self._working.intersection_update(keep)
+        for r in rows:
+            tid = r["id"]
+            if r["state"] == NEEDS_YOU:
+                self._pending[tid] = r.pop("_pending")
+            else:
+                self._pending.pop(tid, None)
+            if r["state"] in (WORKING, NEEDS_YOU):
+                self._working.add(tid)
+            else:
+                self._working.discard(tid)
         return ThreadList(rows, limit, partial=threads.partial or unknown)
 
     @staticmethod
@@ -391,7 +430,7 @@ class CodexAdapter(Adapter):
             if current.get("type") not in ("idle", "notLoaded") or not expected or (turn or {}).get("id") != expected:
                 return None
         if status == "completed":
-            return rest_state(conv["updated"])
+            return DONE                            # list() applies the freshness window after verifying the stamp
         if status in ("failed", "interrupted"):
             return IDLE
         if status == "inProgress":

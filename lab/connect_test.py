@@ -31,7 +31,7 @@ def claude_desktop():
     check("a matching CLI session still identifies an older desktop record without a folder",
           row["title"] == "Older desktop" and row["_stop_source"] == ("host", True))
     for change in (dict(cliSessionId="old", cwd=r"C:\work\Billing"), dict(cliSessionId="old"),
-                   dict(cliSessionId=None), dict(cwd=r"D:\elsewhere\Atlas"), dict(sessionId="other-host")):
+                   dict(cliSessionId=None), dict(cwd=r"D:\folder\elsewhere\Atlas"), dict(sessionId="other-host")):
         ad._records = lambda change=change: {"host": dict(record, title="Private billing", **change)}
         row, = ad.list()
         check(f"unverified desktop details cannot name a live chat or create a wait: {change}",
@@ -206,8 +206,13 @@ def codex_verification():
     ad = codex.CodexAdapter()
     r = dict(id="fixture")
     status = dict(activeFlags=["waitingOnUserInput"])
+    ad._active_state(status, r, {})
+    initial = r["_request"]
+    ad._pending[r["id"]] = r["_pending"]
     ad._active_state(status, r, dict(id="first", status="inProgress"))
     request = r["_request"]
+    check("the first live summary verifies the same question without replaying it",
+          initial == request and request[0][1] and r.get("_live_turn") is not None)
     live = r.get("_live_turn")
     ad._pending[r["id"]] = r["_pending"]
     ad._active_state(status, r, {})
@@ -384,6 +389,147 @@ def codex_status():
               ad.list(5)[1]["state"] == "working" and len(calls) == 1, calls)
 
 
+def codex_deep_status():
+    """Several pages of desktop work. Neither the helper nor a rollout file is real."""
+    import horizon
+    from agent_connect.hub import Hub
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    now, calls, turns, cost = int(time.time()), [], {}, 0.
+    denied, secret = None, "PRIVATE_SENTINEL"
+    rows = [dict(id=str(i), updatedAt=now - i, status=dict(type="notLoaded")) for i in range(1, 201)]
+    stamps = {r["id"]: (r["updatedAt"], 1) for r in rows}
+
+    def call(method, params, timeout):
+        if method == "thread/list":
+            assert params["useStateDbOnly"]
+            start = int(params.get("cursor", 0))
+            end = start + params["limit"]
+            return dict(data=rows[start:end], nextCursor=str(end) if end < len(rows) else None)
+        assert method == "thread/turns/list" and params["itemsView"] == "summary" and params["limit"] == 1
+        tid = params["threadId"]
+        calls.append((tid, timeout))
+        if tid == denied:
+            raise codex._rpc_error(method, dict(code=403, message=secret))
+        return dict(data=[turns.get(tid, dict(status="completed"))])
+
+    def adapter():
+        ad = codex.CodexAdapter()
+        ad._server = lambda: Fake(call=call)
+        ad._stamp = lambda r: stamps.get(r["id"])
+        return ad
+
+    def bounded():
+        return len(calls) <= 100 and all(0 < t <= 1.5 - i * cost + 1e-9 for i, (_, t) in enumerate(calls))
+
+    clock = Fake(time=lambda: now, monotonic=lambda: len(calls) * cost)
+    with patch.object(codex, "time", clock), patch.object(codex, "os", Fake(path=Fake(getmtime=lambda _: now))):
+        ad = adapter()
+        first = ad.list(500)
+        verified = {tid for tid, _ in calls}
+        check("a deep scan publishes only the verified completions when the probe budget runs out",
+              bounded() and first.partial and len(first) == len(verified) == 100
+              and all(r["id"] in verified and r["state"] == "done" for r in first))
+        calls.clear()
+        panel = ad.list(80)
+        check("the interactive panel still reports its own limited coverage", bounded() and panel.partial and len(panel) == 80)
+        verified.update(tid for tid, _ in calls)
+        calls.clear()
+        second = ad.list(500)
+        check("a panel refresh does not erase deep progress or charge unchanged completions twice",
+              bounded() and not second.partial and {tid for tid, _ in calls} == stamps.keys() - verified
+              and {r["id"] for r in second} == stamps.keys() and all(r["state"] == "done" for r in second))
+
+        # A partial status can still wake the watch for a newly indexed question.
+        # Start with an unambiguous working baseline so no old finish is an alert.
+        stamps.clear()
+        for row in rows:
+            row["status"] = dict(type="active")
+        calls.clear()
+        hub = Hub({"codex": adapter()})
+        try:
+            part = Fake(fresh=0, known=[], look=lambda wait: hub.list(limit=500, wait=wait))
+            session = Fake(host=Fake(addons={"agents": part}), terppilot=Fake(steps=[], written=[]))
+            watch = horizon.Watch(1, "Watch my sessions until I say stop", "sessions", session)
+            check("indexed active work does not use the status budget", not calls and len(watch.last["codex"]) == 200)
+            for row in rows:
+                row["status"] = dict(type="notLoaded")
+            rows[129]["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+            rows[130]["status"] = dict(type="active")
+            turns["130"] = dict(id="pending-turn", status="inProgress")
+            turns["175"] = dict(id="desktop-turn", status="inProgress")
+
+            def partial_states():
+                visible, _ = watch.portions.get("codex", ((), ()))
+                return {key: state for key, state, _ in visible}
+
+            cost = .6
+            got = watch.seen(session)
+            notice = watch.notice(got)
+            visible = partial_states()
+            check("one shared deadline leaves unprobed rows unknown and keeps the indexed work on page two",
+                  bounded() and len(calls) == 3 and watch.partial == {"codex"}
+                  and visible.get("130") == "needs_you" and visible.get("131") == "working"
+                  and set(visible) <= {"130", "131"} | {tid for tid, _ in calls} and "idle" not in visible.values())
+            check("the request on row 130 reaches the watch without a false finish",
+                  "needs you" in notice and "only check some" in notice and "finished" not in notice, notice)
+            watch.last, cost = got, 0.
+            found = False
+            for _ in range(3):
+                calls.clear()
+                got = watch.seen(session)
+                visible = partial_states()
+                check("unstamped scans stay bounded and never repeat the pending question",
+                      bounded() and watch.partial == {"codex"} and visible.get("130") == "needs_you"
+                      and set(visible) <= {"130", "131"} | {tid for tid, _ in calls}
+                      and "idle" not in visible.values() and not watch.notice(got))
+                watch.last = got
+                if visible.get("175") == "working" and "175" in {tid for tid, _ in calls}:
+                    found = True
+                    break
+            check("without stamps the watch rotates to a live desktop turn beyond row 100", found)
+        finally:
+            hub.close()
+
+        # Two to nineteen hours old: the index still requires verification,
+        # but a verified completion should now be displayed as idle.
+        rows = [dict(id=f"older-{i}", updatedAt=now - 7200 - 120 * i, status=dict(type="notLoaded"))
+                for i in range(1, 501)]
+        stamps = {r["id"]: (r["updatedAt"], 1) for r in rows}
+        ad, verified = adapter(), set()
+        for scan in range(1, 6):
+            calls.clear()
+            got = ad.list(500)
+            batch = {tid for tid, _ in calls}
+            check(f"deep pass {scan} verifies 100 new older completions",
+                  bounded() and len(batch) == 100 and not verified.intersection(batch))
+            verified.update(batch)
+            check(f"pass {scan} shows exactly the verified older rows and reports coverage honestly",
+                  got.partial == (scan < 5) and len(got) == 100 * scan and {r["id"] for r in got} == verified
+                  and all(r["state"] == "idle" for r in got))
+            if scan < 5:
+                calls.clear()
+                panel = ad.list(80)
+                check("the panel reuses verified older rows without displacing later pages",
+                      not calls and panel.partial and [r["id"] for r in panel] == [r["id"] for r in rows[:80]])
+
+        # Three changed rollouts on page four. The third reply is a denial
+        # arriving after the shared deadline, not an ordinary missed status.
+        for row in rows[370:373]:
+            stamps[row["id"]] = (row["updatedAt"], 2)
+        denied, cost = rows[372]["id"], .6
+        calls.clear()
+        hub = Hub({"codex": ad})
+        try:
+            result = hub.list(limit=500)[0]
+            check("a late denial on a deep page cannot be turned into a partial success",
+                  bounded() and [tid for tid, _ in calls] == [r["id"] for r in rows[370:373]]
+                  and clock.monotonic() > 1.5 and not result["ok"] and not result["rows"]
+                  and "permission denied" in result["why"] and secret not in result["why"])
+        finally:
+            hub.close()
+
+
 if __name__ == "__main__":
-    claude_desktop(); chat(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_status()
+    claude_desktop(); chat(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_status(); codex_deep_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))

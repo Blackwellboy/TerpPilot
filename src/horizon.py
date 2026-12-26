@@ -362,7 +362,11 @@ def project_scope(goal):
         # Do not interpret a second command or a list as part of the name.
         if (UNTIL.fullmatch(duration.rstrip(".!?")) and (quoted or not re.search(
                 r"\b(?:and|or|also|except|but|then|only|until|while|for|unless|if)\b", raw, re.I))):
-            return ProjectWatch(raw[1:-1].strip() if quoted else raw, app.lower().split()[0] if app else None, bool(MANAGE.search(order(goal))))
+            name = raw[1:-1].strip() if quoted else raw
+            scope = ProjectWatch(name, app.lower().split()[0] if app else None, bool(MANAGE.search(order(goal))))
+            if scope.path and (not quoted or name not in goal or scope.app not in ("codex", "claude") or scope.manage):
+                return ProjectWatch("", None, False)
+            return scope
     return ProjectWatch("", None, False)
 
 
@@ -372,9 +376,24 @@ class ProjectWatch:
     """
     def __init__(self, name, app, manage):
         self.name, self.app, self.manage = name, app, manage
+        self.path = self.folder(name) if app != "t3" else None
         self.home = None
         self.context = object()    # conversation boundary, never a name or directory
         self.listed = {}
+
+    @staticmethod
+    def folder(path):
+        # Compare metadata only. Resolving a path could touch a network share.
+        if not isinstance(path, str) or not path.isprintable():
+            return None
+        if re.match(r"^[a-zA-Z]:[\\/]", path):
+            path = path.replace("\\", "/").lower()
+        elif not path.startswith("/") or path.startswith("//") or "\\" in path:
+            return None
+        path = path.rstrip("/")
+        if "/" not in path or any(p in ("", ".", "..") for p in path.split("/")[1:]):
+            return None
+        return path
 
     def identity(self, row):
         if row["app"] == "t3":
@@ -382,20 +401,8 @@ class ProjectWatch:
             if isinstance(key, str) and key.strip() and isinstance(title, str) and title.casefold() == self.name.casefold():
                 return "t3", key
         elif row["app"] in ("claude", "codex"):
-            path = row.get("extra")
-            if not isinstance(path, str):
-                return None
-            # Compare paths lexically. Looking up directories would touch
-            # the filesystem and could even connect to a network share.
-            win = re.match(r"^[a-zA-Z]:[\\/]", path)
-            if win:
-                path = path.replace("\\", "/").casefold()
-            elif not path.startswith("/") or path.startswith("//") or "\\" in path:
-                return None
-            path = path.rstrip("/")
-            if any(part in ("", ".", "..") for part in path.split("/")[1:]):
-                return None
-            if path.rsplit("/", 1)[-1].casefold() == self.name.casefold():
+            path = self.folder(row.get("extra"))
+            if path and (path == self.path if self.path else path.rsplit("/", 1)[-1].casefold() == self.name.casefold()):
                 return "folder", path
         # A workspace label alone, or just the first of several workspaces,
         # is not proof of the project that owns a session.
@@ -441,7 +448,9 @@ class ProjectWatch:
         if len(homes) > 1 or self.home and homes and self.home not in homes:
             raise ProjectChanged("I can't tell which project you mean. Specify the app and one project.")
         if not self.home:
-            if not homes or any(a.get("partial") for a in selected) or part.missing_lists(selected):
+            if any(a.get("partial") for a in selected) and not self.path:
+                raise ProjectChanged("I could only check some sessions. For a local watch, specify Codex or Claude and the full project folder in quotes.")
+            if not homes or part.missing_lists(selected):
                 raise ProjectChanged("I couldn't verify one open project by that name. Check the name and connected apps.")
             self.home = next(iter(homes))
         return selected

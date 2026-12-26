@@ -4440,6 +4440,28 @@ class Calls(unittest.TestCase):
         self.assertIsNone(horizon.project_scope(SESSIONS))
         self.assertFalse(horizon.watching("Type ‘Manage my sessions for project A until I say stop’"))
 
+    def test_project_folder_on_an_incomplete_list(self):
+        from agent_connect.core import ThreadList
+        goal = 'Watch my Codex sessions for project "C:/work/Atlas" until I say stop'
+        self.assertEqual(horizon.watching(goal), "sessions")
+        x = self.project_agents(goal)
+        x.rows.append(dict(x.target, id="another", extra=r"D:\folder\work\Atlas", state="needs_you"))
+        x.adapter.list = lambda limit: ThreadList([dict(r) for r in x.rows], limit, partial=True)
+        scope = horizon.project_scope(goal)
+        self.assertFalse(scope.manage)
+        list_ = scope.read(x.part)
+        self.assertTrue(list_[0]["partial"])
+        self.assertEqual([r["id"] for r in list_[0]["rows"]], ["build"])
+        x.target.update(extra=r"C:\work\Atlas\subdir")
+        self.assertEqual(scope.read(x.part)[0]["rows"], [])
+        for request in (goal.replace('"C:/work/Atlas"', "Atlas"), goal.replace("Watch", "Manage"),
+                        goal.replace("Codex ", ""), goal.replace("/work/", "/work/../work/"),
+                        goal.replace("work", "my  work"), goal.replace("C:/", "//server/")):
+            with self.subTest(request=request), self.assertRaises(horizon.ProjectChanged):
+                horizon.project_scope(request).read(x.part)
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+
     def test_project_watch_rejects_duplicate_ids_across_roots(self):
         goal = "Watch my Codex sessions for project Atlas while I'm away"
         x = self.project_agents(goal)
@@ -4489,7 +4511,7 @@ class Calls(unittest.TestCase):
         if blocked == "private":
             x.part.private = lambda app, title="": title == x.target["title"]
         if blocked == "ambiguous":
-            x.rows.append(dict(x.target, id="second", title="Unrelated draft", extra=r"D:\other\Atlas"))
+            x.rows.append(dict(x.target, id="second", title="Unrelated draft", extra=r"D:\folder\other\Atlas"))
         answer = dict(conv=x.other, text="Unheard invoice total", pos=0, heard=False)
         x.part.answers["codex", "invoice"] = answer
 
