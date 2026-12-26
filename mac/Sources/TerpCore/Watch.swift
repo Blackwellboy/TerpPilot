@@ -15,6 +15,9 @@ public final class Watch: Identifiable, @unchecked Sendable {
     public let goal: String?
     let until: Until
     private let screen: Screen, bar: Int?, home: String, bundle: String, browser: Bool, allowed: Bool
+    // AX row IDs belong to one reader. Keep the selection from this watch's
+    // own fresh scan, never the caller's cached rows or another window scan.
+    private var tabSource: (page: String, selected: Int?)?
     private var missed = 0, sure = 0, last = "", unseen = 0
     var whole = Date()                                  // when all of it was read last
     private var mark: (id: Int, n: Double, text: String)?              // the number, or what stood beside the words, at the beginning
@@ -30,7 +33,8 @@ public final class Watch: Identifiable, @unchecked Sendable {
         screen = s.twin(); app = s.app; key = s.key; bundle = s.bundle; browser = s.isBrowser
         self.until = until; self.goal = goal; self.allowed = allowed
         // The live page is not the cached host of the last accessibility scan.
-        let original = s.isBrowser ? Shut.site(s.currentPage) : ""
+        let page = s.isBrowser ? s.currentPage : ""
+        let original = Shut.site(page)
         try screen.read()
         if screen.partial { try screen.readAll() }
         if case .there = until { home = original } else { home = goal == nil ? screen.host : original }
@@ -69,6 +73,9 @@ public final class Watch: Identifiable, @unchecked Sendable {
             name = "a change in \(app)"
         }
         bar = id; what = name + (goal.map { ", then: \($0.cut(80))" } ?? "")
+        if browser, needsWindow, let goal, Reflexes.parts(goal).contains(where: Reflexes.relativeTab) {
+            tabSource = (page, try selectionAfterRead())
+        }
         if canAct { try requireTarget(screen) }
         if until == .changes(nil) { first = Watch.texts(screen); before = first; tops = Watch.places(screen) }
     }
@@ -138,7 +145,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     nonisolated(unsafe) static var pause = 10.0
     public func same(as o: Watch) -> Bool {
         key == o.key && until == o.until && goal == o.goal && bar == o.bar &&
-            (!canAct || bundle == o.bundle && browser == o.browser && home == o.home)
+            (!canAct || bundle == o.bundle && browser == o.browser && home == o.home && tabSource?.page == o.tabSource?.page)
     }
     public var progress: String { last }
     #if DEBUG
@@ -160,8 +167,36 @@ public final class Watch: Identifiable, @unchecked Sendable {
     #endif
 
     private func matches(_ s: Screen) -> Bool {
-        s.key == key && s.bundle == bundle && s.isBrowser == browser && !s.isClosed &&
-            (!browser || !home.isEmpty && Shut.site(s.currentPage) == home)
+        guard s.key == key, s.bundle == bundle, s.isBrowser == browser, !s.isClosed else { return false }
+        guard browser else { return true }
+        guard !home.isEmpty else { return false }
+        if let tabSource { return s.currentPage == tabSource.page }
+        return Shut.site(s.currentPage) == home
+    }
+
+    private func selectionAfterRead() throws -> Int? {
+        let strip: [Row]
+        if screen.partial {
+            guard let native = try screen.readNativeTabs(), !native.isEmpty else { throw Trouble("I couldn't verify the watched tab") }
+            strip = native
+        } else { strip = screen.tabs }
+        return try selectedTab(strip)
+    }
+
+    private func selectedTab(_ strip: [Row]) throws -> Int? {
+        if strip.isEmpty, bundle == "com.apple.Safari" { return nil } // One tab can have a hidden strip.
+        let selected = strip.filter { $0.selected == true }
+        guard selected.count == 1, strip.allSatisfy({ !$0.web && $0.kind == .tab && $0.selected != nil }),
+              Set(strip.map(\.id)).count == strip.count else { throw Trouble("I couldn't verify the watched tab") }
+        return selected[0].id
+    }
+
+    func requireTabSource() throws {
+        guard let tabSource else { return }
+        try requireTarget(screen)
+        let strip = try screen.readNativeTabs() ?? screen.readTabs()
+        try requireTarget(screen)
+        guard try selectedTab(strip) == tabSource.selected else { throw Trouble("the watched tab changed") }
     }
 
     func requireTarget(_ s: Screen?) throws {
@@ -172,6 +207,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     /// Approval and making room can both take time. Do not turn a button already there into a later press.
     func beforeArming() throws {
         try requireTarget(screen)
+        try requireTabSource()
         if allowed, case .there(let n) = until {
             try screen.read()
             if screen.partial { try screen.readAll() }
@@ -214,6 +250,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
                 whole = Date(); try screen.readAll()          // also after one that failed, the next waits its turn
                 if away { sure = 0; return .nothing }
             }
+            if let tabSource, try selectionAfterRead() != tabSource.selected { sure = 0; return .nothing }
             missed = 0
         } catch { missed += 1; sure = 0; return missed > (presses ? 25 : 4) ? .lost("I can't see \(app) any more, so I don't know whether it finished") : .nothing }
         if cancelled { return .nothing }

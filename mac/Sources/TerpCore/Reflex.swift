@@ -581,6 +581,7 @@ public enum Reflexes {
         // native tab command. Resolve the full path, including its browser.
         static func tabCommand(_ path: [String], in bundle: String) -> String? {
             guard path.count == 2 else { return nil }
+            if bundle == "com.microsoft.edgemac", path == ["File", "New Tab"] { return "new tab" }
             if ["com.apple.Safari", "com.google.Chrome"].contains(bundle), AXScreen.newTabMenus.contains(path) {
                 return "new tab"
             }
