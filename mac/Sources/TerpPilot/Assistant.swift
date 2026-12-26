@@ -218,7 +218,7 @@ struct MCPSession {
     @ObservationIgnored private var endAfter = false
     @ObservationIgnored private var settling = false             // the key was let go just now, and the last word may still be on its way
     @ObservationIgnored private var endingDictation: Int?         // only the end-of-call drain may take this round's final words
-    @ObservationIgnored private var aiming: Task<Int?, Never>?   // the window in front when this phrase of a dictation began
+    @ObservationIgnored private var aiming: (window: Task<Int?, Never>, canEdit: Bool)?   // destination and finality of this phrase
     @ObservationIgnored private var round = 0                    // which opening of the microphone this is
     @ObservationIgnored private var trying = false               // a short command runs while the sentence may still go on
     @ObservationIgnored private var trial: (goal: String, place: CMTime, began: Date?, shown: Bool)?          // that command. Once it is known and takes longer, it is shown like any other job
@@ -504,8 +504,9 @@ struct MCPSession {
             // Server phrases already consumed by receive() have no receipt.
             // Apple may have finished before its last callback reached MainActor.
             guard page == sheet, session == book, dictating, !busy, !muted, !locked, !speaking, Date() >= deaf,
-                  let latest = ears.latest, latest.age == age, let phrase = ears.consume(latest, finishing: true) else { return }
-            receipt = nil; tried = ""; aiming = phrase.target
+                  let latest = ears.latest, latest.age == age,
+                  let phrase = ears.consumeDictation(latest, tongue: tongue, unchanged: 0, finishing: true) else { return }
+            receipt = nil; tried = ""; aiming = phrase.target.map { ($0, phrase.isFinal) }
             submit(phrase.text)
         }
     }
@@ -668,7 +669,7 @@ struct MCPSession {
             }
             let words = Words.mend(phrase.latest)
             guard !Words.clean(words).isEmpty else { return }
-            aiming = target
+            aiming = (target, true)   // server utterances are final
             write(words)
             return
         }
@@ -769,8 +770,17 @@ struct MCPSession {
 
     private func takeHeard(finishing: Bool) -> String? {
         guard let settled = receipt else { return nil }
-        guard let phrase = ears.consume(settled, finishing: finishing) else { return nil }
-        if dictating && !pen { aiming = job == nil || unasked ? phrase.target : nil }
+        let phrase: Ears.Phrase?
+        if dictating && !pen {
+            let old = written[book]
+            phrase = ears.consumeDictation(settled, tongue: tongue, unchanged: Date().timeIntervalSince(changedAt),
+                                           previous: old?.sheet, many: old?.many ?? true, writing: writer != nil,
+                                           finishing: finishing)
+        } else {
+            phrase = ears.consume(settled, finishing: finishing)
+        }
+        guard let phrase else { return nil }
+        if dictating && !pen { aiming = job == nil || unasked ? phrase.target.map { ($0, phrase.isFinal) } : nil }
         receipt = nil; tried = ""
         return phrase.text
     }
@@ -939,7 +949,7 @@ struct MCPSession {
         if job == nil { pilot.arm() }                       // from here on, "stop" is for this
         enqueueWrite { permit in
             var target = heldIn?.window
-            if let aim { target = await aim.value }
+            if let aim { target = await aim.window.value }
             guard await MainActor.run(body: { self.sheet == mine && !self.locked && !self.spoiled.contains(book) }) else { return }
             guard let s = desktop.current(), target == s.key, heldIn?.matches(s) != false else {
                 return await MainActor.run {
@@ -961,15 +971,26 @@ struct MCPSession {
                 let said = tongue.dictated(t)          // nothing for "scratch that"
                 if said == nil, !same { throw Trouble("I can only take back what I wrote last, where I wrote it") }
                 var page = same && old?.sheet.language == tongue ? old!.sheet : Dictation.Sheet(language: tongue)
-                let change = try page.hear(said ?? "scratch that", before: s.before(80), many: box?.kind != .field)
-                try heldIn?.validateInsertion(change.put)
+                let many = box?.kind != .field
+                let change = try page.hear(said ?? "scratch that", before: s.before(80), many: many)
+                // Recheck the actual change after queued writes and a fresh
+                // field read. A provisional append must never erase text.
+                var destination = heldIn
+                if !held, !change.back.isEmpty {
+                    guard aim?.canEdit == true else { throw Trouble("I couldn't finish hearing that. Please try again") }
+                    guard same, let box, let field = Dictation.Target(s), field.allowsRewrite, s.focused()?.id == box.id else {
+                        throw Trouble("I can only take back what I wrote last, where I wrote it")
+                    }
+                    destination = field
+                }
+                try destination?.validateInsertion(change.put)
                 guard await MainActor.run(body: {
                     guard self.sheet == mine, !self.locked, !self.spoiled.contains(book) else { return false }
                     self.written[book] = nil
                     return true
                 }) else { return }
                 let out: Screen
-                if let ax = s as? AXScreen { out = try ax.writer(for: heldIn, permit: permit) }
+                if let ax = s as? AXScreen { out = try ax.writer(for: destination, permit: permit) }
                 else if held { throw Trouble("I couldn't confirm the original text box") }
                 else { out = s }
                 guard permit.wrappedValue else { return }
@@ -979,7 +1000,7 @@ struct MCPSession {
                 let done = page
                 await MainActor.run {
                     guard self.sheet == mine, !self.locked else { return }
-                    self.written[book] = (s.key, box?.id, done, Date())
+                    self.written[book] = (s.key, box?.id, done, many, Date())
                     if held, self.round == call { self.put("Written") }
                 }
             } catch is Halt {} catch {
@@ -999,7 +1020,7 @@ struct MCPSession {
         dictating = false; return true
     }
     @ObservationIgnored private var spoiled: Set<Int> = []
-    @ObservationIgnored private var written: [Int: (key: Int, box: Int?, sheet: Dictation.Sheet, at: Date)] = [:]          // by dictation. 0 is the one with the key
+    @ObservationIgnored private var written: [Int: (key: Int, box: Int?, sheet: Dictation.Sheet, many: Bool, at: Date)] = [:]          // by dictation. 0 is the one with the key
 
     // MARK: the key for dictation. Hold it, speak, let go. No call, and no brain, unless something is selected and the words say how to change it.
 
