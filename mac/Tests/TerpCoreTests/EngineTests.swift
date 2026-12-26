@@ -83,6 +83,7 @@ final class Desk: Desktop {
         switch name {
         case "music": return ("Music", "com.apple.Music")
         case "chrome": return ("Google Chrome", "com.google.Chrome")
+        case "settings": return ("System Settings", "com.apple.systempreferences")
         default: return nil
         }
     }
@@ -274,6 +275,7 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
 
     @Test func oneReceiptCanOpenAndQuitOnlyTheNamedApp() async {
         for goal in ["Go to Apple Music and shut it down", "Go to Apple Music. And shut it down.",
+                     "Go to Apple Music Shut it down", "Open the Apple Music app and shut it down",
                      "Please open Music, then shut it down!", "Launch Apple Music. Shut it down."] {
             let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
             let d = Desk(s), (p, brain) = pilot(d, [])
@@ -290,6 +292,20 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         let d = Desk(s), (p, brain) = pilot(d, []); d.apps.insert("chrome")
         let done = await p.run("Open Chrome and then shut it down", direct: true)
         #expect(done?.status == .done && d.did == ["open chrome", "quit google chrome"] && brain.asked.isEmpty)
+    }
+
+    @Test func joinedQuitCannotTurnAControlIntoAnApp() async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Settings", web: true)])
+        s.isBrowser = true; s.app = "Safari"; s.bundle = "com.apple.Safari"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        d.apps.insert("settings")
+        let single = Reflexes.find("Open Settings", screen: s, desktop: d) { s.rows }
+        #expect(single == .click(s.rows[0]))
+        for request in ["Open Settings and shut it down", "Open Settings Shut it down"] {
+            let result = await p.run(request, direct: true)
+            #expect(result?.status == .ask)
+        }
+        #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
     }
 
     @Test func combinedQuitNeedsFreshEvidence() async {

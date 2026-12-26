@@ -339,10 +339,10 @@ public enum Reflexes {
     // Two speech segments can arrive in one receipt. Keep the entire tail for
     // verification instead of splitting "shut" out of searches or dictation.
     private static let openAndShut = Rule(
-        #"(?:(?:please|can you|could you|would you|i want you to),? )*(?:go to|open|launch) ([\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;] )((?:please )?shut it down\b.*)"#, .caseInsensitive)
-    static func openThenQuit(_ text: String) -> (name: String, tail: String)? {
-        guard let pair = openAndShut.full(text.flat), let app = pair[1], let tail = pair[2] else { return nil }
-        return (Words.joined(app), tail)
+        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;]? )((?:please )?shut it down\b.*)"#, .caseInsensitive)
+    static func openThenQuit(_ text: String) -> (command: String, tail: String)? {
+        guard let pair = openAndShut.full(text.flat), let command = pair[1], let tail = pair[2] else { return nil }
+        return (command, tail)
     }
 
     static func outsideQuotes(_ text: String) -> String {

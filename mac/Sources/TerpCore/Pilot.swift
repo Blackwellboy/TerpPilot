@@ -438,8 +438,17 @@ public final class Pilot: @unchecked Sendable {
             do {
                 let target: OpenedApp?
                 if let pair {
-                    let name = pair.name == "apple music" ? "music" : pair.name
-                    guard interactive, !pair.tail.contains("?"), Self.quitsOpenedApp(pair.tail),
+                    guard interactive, !pair.tail.contains("?"), Self.quitsOpenedApp(pair.tail) else {
+                        return finish(.ask, "Which app should I open and quit?")
+                    }
+                    // Resolve the first instruction exactly as if spoken alone.
+                    // A matching control, tab or site is not an app to quit.
+                    var missing = false
+                    let opening = Reflexes.find(pair.command, screen: screen, desktop: desktop) { [self] in
+                        do { try screen?.read() } catch { missing = true }
+                        return screen?.rows ?? []
+                    }
+                    guard !missing, case .app(let name) = opening,
                           !Reflexes.itself.contains(name), let app = desktop.named(name),
                           !app.bundle.isEmpty, app.bundle != "com.apple.finder",
                           name != "music" || app.bundle == "com.apple.Music" else {
