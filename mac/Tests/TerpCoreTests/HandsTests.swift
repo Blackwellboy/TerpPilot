@@ -1380,6 +1380,47 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(conflict.lostTurn && !conflict.canSuggest && !conflict.advanced(from: prior))
     }
 
+    @Test(arguments: [true, false])
+    func anOlderDisagreementBlocksAdviceButNotTheLiveReply(_ agreeOnFour: Bool) async {
+        func read(_ white: String, replied: Bool) -> (Sight, [Row]) {
+            let moves = ["1. e4 e5", "2. d4 d6", "3. Nc3 Nf6", "4. Be2 Be7", "5. h3 O-O",
+                         "6. \(white)" + (replied ? " Nc6" : "")]
+            let lines: [(String, Double, Double)] = moves.enumerated().map { i, move in
+                (move, 180, 160 + Double(i) * 40)
+            }
+            var view = see([(replied ? "Your turn" : "Opponent's turn", 190, 100)] + lines)
+            view.image = nil  // No independent picture to advise from.
+            // Only OCR saw the turn. The advice path must compare both histories.
+            let rows = moves.enumerated().map { i, move in
+                var label = i == 3 && !agreeOnFour ? "4. Bd3 Be7" : move
+                if i == 5 && replied { label = "6. \(white) 6... Nc6" }
+                return Row(id: i + 1, kind: .text, label: label, frame: view.lines[i + 1].at)
+            }
+            return (view, rows)
+        }
+        let (start, before) = read("Nf3", replied: false)
+        let prior = ChessMatch.Board(start, before)
+        #expect(prior.hasBoundHistory && prior.waiting && prior.recordedPly == 11)
+        let (view, rows) = read("Nf3", replied: true)
+        let next = ChessMatch.Board(view, rows, tracking: prior)
+        #expect(next.follows(prior) && next.advanced(from: prior) && next.recordedPly == 12)
+        #expect(next.notation.count == (agreeOnFour ? 6 : 0))
+
+        // Even if both readings agree on Nc6, they cannot replace the bound Nf3.
+        let (other, altered) = read("a3", replied: true)
+        let changed = ChessMatch.Board(other, altered, tracking: prior)
+        #expect(changed.lostTurn && !changed.advanced(from: prior) && !changed.canSuggest)
+
+        let s = blank()
+        s.bundle = "com.apple.Chess"; s.rows = rows
+        let (p, brain) = pilot(Desk(s), [#"{"do":"answer","say":"d4d5"}"#])
+        p.sight = { _ in view }
+        let answer = await p.run("Show me the best chess move, but ask before playing it.")
+        #expect(answer?.status == .ask && answer?.say.contains("d4 to d5") == agreeOnFour)
+        #expect(brain.asked.count == (agreeOnFour ? 1 : 0))
+        #expect(s.pressed.isEmpty && s.touched.isEmpty)
+    }
+
     @Test func theLivePairMustCarryOurMoveWhenTheOtherPanelDisappears() {
         let prior = ChessMatch.Board(see([("Opponent's turn", 190, 100), ("2. Nf3", 180, 220),
                                           ("Previous game", 950, 60), ("2... Nc6", 950, 220)]), [])

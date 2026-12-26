@@ -538,13 +538,13 @@ enum ChessMatch {
             let latestHere = records.filter {
                 $0.ply >= mate.ply && ($0.slot.near(mate.slot) || $0.slot.containsPrintedLine(mate.slot))
             }
-            guard latestHere.count == mates.count, movesByPly != nil,
+            guard latestHere.count == mates.count, agreesOnPair(endingAt: mate.ply),
                   latestHere.allSatisfy({ $0.ply == mate.ply }) else { return nil }
             if let first, first.mates.first?.slot.near(mate.slot) != true { return nil }
             return mate.notation
         }
         private var latest: (ply: Int, text: String, slot: Slot)? {
-            guard let last = records.max(by: { $0.ply < $1.ply }), movesByPly != nil,
+            guard let last = records.max(by: { $0.ply < $1.ply }), agreesOnPair(endingAt: last.ply),
                   records.allSatisfy({ $0.ply != last.ply || $0.slot.near(last.slot)
                        || $0.slot.containsPrintedLine(last.slot) || last.slot.containsPrintedLine($0.slot) }) else { return nil }
             return last
@@ -602,8 +602,13 @@ enum ChessMatch {
 
         // Compare the plies that were actually read. OCR may show a pair
         // where AX exposes only Black's reply, or the entire move list.
-        // Missing earlier rows are allowed for continuity, not for advice.
-        private var movesByPly: [Int: String]? {
+        // A disagreement on an older move invalidates advice. It needn't
+        // obscure an agreed current move and its connection to the prior turn.
+        private func agreesOnPair(endingAt ply: Int) -> Bool {
+            let first = ply.isMultiple(of: 2) ? ply - 1 : ply
+            return movesByPly(in: first...ply) != nil
+        }
+        private func movesByPly(in range: ClosedRange<Int> = 1...512) -> [Int: String]? {
             var moves: [Int: String] = [:]
             for line in history {
                 for row in line.pairs {
@@ -611,8 +616,10 @@ enum ChessMatch {
                           row[2] == nil || row[4] == nil else { return nil }
                     var ply = 2 * number - (row[2] == nil ? 1 : 0)
                     for case let move? in [row[3], row[4]] {
-                        if let duplicate = moves[ply], duplicate != move { return nil }
-                        moves[ply] = move
+                        if range.contains(ply) {
+                            if let duplicate = moves[ply], duplicate != move { return nil }
+                            moves[ply] = move
+                        }
                         ply += 1
                     }
                 }
@@ -622,7 +629,7 @@ enum ChessMatch {
 
         var notation: [String] {
             guard historyColumn != nil, history.allSatisfy({ !$0.pairs.isEmpty }),
-                  let moves = movesByPly else { return [] }
+                  let moves = movesByPly() else { return [] }
             // Deduplicate agreeing OCR and AX readings. Never fill a gap with
             // guesses, truncate to a prefix or use a disconnected second game.
             guard let last = moves.keys.max(), moves.count == last, last >= recordedPly else { return [] }
@@ -751,7 +758,11 @@ enum ChessMatch {
                         let reset = current.ply < old.ply || current.ply == old.ply && current != old
                         let jump = current.ply > old.ply + 2
                         advancedAlone = distant == nil && hasTurn && !jump && (current.ply > old.ply || prior.advancedAlone)
-                        let overlap = movesByPly?[old.ply]
+                        guard let bound = movesByPly(in: old.ply...old.ply) else {
+                            self = Board(displacedFrom: prior)
+                            return
+                        }
+                        let overlap = bound[old.ply]
                         let contradicted = overlap != nil && overlap != old.san
                         let reflow = current == prior.otherMove && current != distant && current != old &&
                             (jump || overlap != old.san)
