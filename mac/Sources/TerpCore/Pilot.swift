@@ -572,7 +572,7 @@ public final class Pilot: @unchecked Sendable {
             stopRolling()
             return await planned(goal, talk, [], version: version)
         }
-        if !quick, !guest, let k = Reflexes.kept(goal), k.act != "private" || k.bool("list") || k.bool("sure") || (k.bool("off") ? services?.isPrivate(k.string("name") ?? "", screen) == true : desktop.has(k.string("name") ?? "")) {
+        if !quick, !guest, let k = Reflexes.kept(goal) ?? (tongue == .de ? Reflexes.kept(tongue.command(goal)) : nil), k.act != "private" || k.bool("list") || k.bool("sure") || (k.bool("off") ? services?.isPrivate(k.string("name") ?? "", screen) == true : desktop.has(k.string("name") ?? "")) {
             do {
                 if k.act == "private", k.bool("off") {
                     guard services?.isPrivate(k.string("name") ?? "", screen) == true else { return finish(.fail, "That is not on the list of what is private.") }
@@ -839,7 +839,7 @@ public final class Pilot: @unchecked Sendable {
         }
         let again = sought.flatMap { Reflexes.onward.full(Reflexes.plain(text)) != nil && $0.screen.key == screen?.key ? $0 : nil }
         guard let hit = again != nil ? .onward : Reflexes.find(text, screen: screen, desktop: desktop, rolling: rolling, rows: look) else { return nil }
-        if case .chromeTab = hit, quick || !Reflexes.wantsChromeTab(spoken) { return nil }
+        if case .chromeTab = hit, quick || !(Reflexes.wantsChromeTab(spoken) || tongue == .de && Reflexes.wantsChromeTab(tongue.command(spoken))) { return nil }
         // A window, location or condition can still follow the app name.
         if quick {
             if case .quit = hit { return nil }
@@ -881,7 +881,10 @@ public final class Pilot: @unchecked Sendable {
                 try await serve(Step(raw), checkingTab: verify ? tab : nil)
                 if raw["do"] == "pc", told.count > before { return finish(.done, told.last!) }          // "nothing is playing"
                 if raw["do"] == "timer", let s = raw["seconds"].flatMap(Int.init) {          // it was heard, so the user hears what was understood
-                    let what = raw["for"] ?? "", long = Reflexes.lasting(s)
+                    let what = raw["for"] ?? "", long = Reflexes.lasting(s, tongue: tongue)
+                    if tongue == .de {
+                        return finish(.done, what.hasPrefix("to ") ? "Okay, ich erinnere dich in \(long) an \(what.dropFirst(3))" : "Okay, \(long)" + (what.isEmpty ? "" : " für \(what)"))
+                    }
                     return finish(.done, what.hasPrefix("to ") ? "Okay, I'll remind you in \(long) \(what)" : "Okay, \(long)" + (what.isEmpty ? "" : " for \(what)"))
                 }
             case .page(let what):
@@ -947,19 +950,19 @@ public final class Pilot: @unchecked Sendable {
             case .unmark:
                 guard marked else { return nil }
                 marked = false; emit(.unmark); emit(.numbers([])); note("Cleared")
-            case .choose(let rows): return offer(rows, "Which one? Say its number")
+            case .choose(let rows): return offer(rows, tongue == .de ? "Welches? Sag die Nummer" : "Which one? Say its number")
             case .numbers:
                 let all = Reflexes.inOrder(look().filter { ($0.kind.pressable || $0.kind.holdsText) && $0.enabled && $0.frame.width > 6 })
-                guard !all.isEmpty else { return try grid("I see no buttons here, so there is a grid. Say a number, then click") }
-                return offer(Array(all.prefix(80)), "Say a number")
-            case .grid: return try grid("Say a number to go in, then click")
+                guard !all.isEmpty else { return try grid(tongue == .de ? "Ich sehe hier keine Schaltflächen, daher ein Raster. Sag eine Nummer und dann Klick" : "I see no buttons here, so there is a grid. Say a number, then click") }
+                return offer(Array(all.prefix(80)), tongue == .de ? "Sag eine Nummer" : "Say a number")
+            case .grid: return try grid(tongue == .de ? "Sag eine Nummer und dann Klick" : "Say a number to go in, then click")
             case .seek(let what, let up): return try await seek(what, up, past: [])
             case .onward: return try await seek(again!.what, again!.up, past: again!.past)
             case .arrange(let all): try arrange(all); note(all.map { "\($0.name.capital) \($0.way)" }.joined(separator: ", "))
             case .aloud:
                 guard let t = screen?.selection else { return nil }
                 note("Reading what is selected")
-                var o = finish(.done, "Reading what is selected"); o.voice = String(t.prefix(20_000)); return o
+                var o = finish(.done, tongue == .de ? "Ich lese die Auswahl vor" : "Reading what is selected"); o.voice = String(t.prefix(20_000)); return o
             case .watch(let words):
                 guard let s = screen else { return nil }
                 let w: Watch

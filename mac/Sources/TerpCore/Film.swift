@@ -45,7 +45,7 @@ public enum Film: Equatable, Sendable {
 
     // MARK: what the page shows
 
-    private static let skips = Rule(#"skip(?: ads?)?"#, .caseInsensitive)
+    private static let skips = Rule(#"(?:skip(?: ads?)?|(?:(?:werbung|anzeige) )?überspringen)"#, .caseInsensitive)
     private static let signs = Rule(#"sponsored(?:\W.*)?|my ad cent(?:er|re)|ad(?: \d+ of \d+)?(?:\s*·.*)?|visit advertiser.*|video will play after ads?.*"#, .caseInsensitive)
     static func slider(_ rows: [Row]) -> Row? { rows.first { $0.kind == .slider && $0.label.lowercased().hasPrefix("seek") } }
     static func skipButton(_ rows: [Row]) -> Row? { rows.first { $0.kind.pressable && $0.enabled && skips.full($0.label.trimmingCharacters(in: .whitespaces)) != nil } }
