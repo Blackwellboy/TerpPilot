@@ -266,7 +266,8 @@ def test_paused_type_preserves_the_boundary_between_verb_and_words():
     ("Type", '"Close the window and press Enter"', "Close the window and press Enter"),
 ])
 def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
-    assert reflex.paused_type(prefix, rest, form(cursor=1)) == {"do": "type", "text": written}
+    for verb in (("Type", "Type in") if prefix == "Type" else (prefix,)):
+        assert reflex.paused_type(verb, rest, form(cursor=1)) == {"do": "type", "text": written}
 
 
 @pytest.mark.parametrize("prefix,rest", [
@@ -337,7 +338,8 @@ def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
     ("Type", '"hello" and send it'),
 ])
 def test_paused_type_ambiguous_or_mixed_is_not_a_shortcut(prefix, rest):
-    assert reflex.paused_type(prefix, rest, form(cursor=1)) is None
+    for verb in (("Type", "Type in") if prefix == "Type" else (prefix,)):
+        assert reflex.paused_type(verb, rest, form(cursor=1)) is None
 
 
 def test_paused_type_with_visible_button_does_not_paste_a_second_command():
