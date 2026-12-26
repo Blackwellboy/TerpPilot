@@ -23,6 +23,7 @@ public struct FilesKnack: Knack {
     private static let folderPlaces = ["desktop", "downloads", "documents"], countPlaces = folderPlaces + ["pictures", "movies", "music", "home"]
     private static let counts = Rule("(?:how many files(?: and folders)? (?:are(?: there)?|do i have)|count (?:the )?files(?: and folders)?) (?:on (?:my |the )?(desktop)|in (?:my |the )?(\(countPlaces.joined(separator: "|")))(?: folder)?)")
     private static let pathSyntax = Rule(#"[/\\:~]|\.\p{L}"#)
+    static let countReceipt = "Counted the files"
     static func isCount(_ step: [String: String]?) -> Bool { step?["do"] == "files" && step?["act"] == "count" }
     private static let thing = #"(?:files?|folders?|items?|things?|ones?|documents?|pdfs?|pictures?|photos?|images?|videos?|screenshots?|selection)"#
     private static let these = "(?:(?:this|these|those|that)(?: \(thing))?|the selected \(thing)|the selection|(?:the \(thing) )?(?:that )?i(?:'ve| have)? selected)"
@@ -235,7 +236,7 @@ public struct FilesKnack: Knack {
         case "duplicate": return "Duplicated it"
         case "path": return "Copied the path"
         case "size": return "Looked at the size"
-        case "count": return "Counted the files"
+        case "count": return Self.countReceipt
         case "trash": return "Moved it to the Trash"
         case "rename": return "Renamed it to \(n)"
         case "folder": return "Made a folder" + (n.isEmpty ? "" : " called \(n)")

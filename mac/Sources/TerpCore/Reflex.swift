@@ -286,6 +286,20 @@ public enum Reflexes {
     }
     private static let afterSearch: Set<String> = ["tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"]
 
+    // "Count" can be part of a title, search or dictation. Only detach a
+    // whole local question following a separate navigation or fixed command.
+    private static let countJoin = Rule(#"(?:[\s,.;]*\b(?:and then|and|then)\b,?|[.!;]+)\s+(?=(?:(?:can|could|would|will) you |please |also |just |now )*(?:count|how many)\b)"#, .caseInsensitive)
+    private static let literalCount = Rule(#"["“”‘’'«»`]|\b(?:called|named|titled|saying|says)\b"#, .caseInsensitive)
+    private static func withCount(_ text: String) -> [String] {
+        guard let join = countJoin.find(text), !literalCount.has(text) else { return [text] }
+        let first = String(text[..<join.range.lowerBound]), last = String(text[join.range.upperBound...])
+        let command = plain(first)
+        let navigation = firm.has(command) && (aim.full(command) != nil || close.full(command) != nil)
+        guard !joinedUp.has(command), navigation || fixed.contains(where: { $0.0.full(command) != nil }),
+              FilesKnack.isCount(Knacks.asked(last)) else { return [text] }
+        return [first, last]
+    }
+
     /// "Open Hacker News and tell me the top story" is two requests, "search for salt and pepper" is one.
     public static func parts(_ text: String) -> [String] {
         if arrange(plain(text))?.count == 2 { return [text] }          // "put Safari left and move Notes right": both or none
@@ -301,7 +315,7 @@ public enum Reflexes {
             at = m.range.upperBound
             hunting = hunt.start(plain(String(text[at...]))) != nil
         }
-        let all = (out + [String(text[at...])]).filter { !plain($0).isEmpty }
+        let all = (out + [String(text[at...])]).filter { !plain($0).isEmpty }.flatMap(withCount)
         // "How many files are on my desktop and put them in a folder": the number has to be said, and "them" are the files that were counted.
         return all.dropLast().contains { FilesKnack.isCount(Knacks.asked($0)) } ? [text] : all
     }

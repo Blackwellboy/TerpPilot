@@ -355,7 +355,7 @@ public enum Slips {
     /// `before`: what that request had to know, if it was a correction itself.
     public static func fix(_ old: String, steps: [String], granted: [String], over: Bool, exact: Bool, before: Fix? = nil) -> Fix {
         let steps = (before?.steps ?? []) + steps
-        let real = steps.filter { light.full($0) == nil }
+        let real = steps.filter { $0 != FilesKnack.countReceipt && light.full($0) == nil }
         var t = "\nThe user corrected the request before, \(old.cut(400).json). It was \(over ? "carried out" : "stopped on the way"), and the goal above is what they mean now."
         t += steps.isEmpty ? " Nothing of it was done yet." : " Done already: \(steps.suffix(12).map { $0.cut(120).json }.joined(separator: ", ")). Look at what is there now, keep what still fits, change what does not, and take back what is wrong now. Do not do the same thing a second time."
         if !granted.isEmpty { t += " The user had said yes to this, so it is out already: \(granted.suffix(4).map { $0.cut(200).json }.joined(separator: ", ")). Never send, post or buy the same thing again. If it can't be taken back, do only what is still missing, and say so." }

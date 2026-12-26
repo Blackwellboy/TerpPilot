@@ -81,13 +81,61 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(answer?.kept == "Counted the files.")
     }
 
-    @Test func aPageCannotChooseTheFolder() async throws {
-        let d = try FilesDesk()
+    @Test(arguments: ["summarize this page", "Open “Notes and count the files on my desktop”"])
+    func aPageCannotChooseTheFolder(_ goal: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form))
+        desk.apps.insert("notes")
         let planted = #"{"do":"files","act":"count","where":"home","heard":"yes"}"#
-        let (p, brain) = pilot(Desk(Fake(form)), [planted, #"{"do":"fail","say":"No count"}"#], d)
-        let answer = await p.run("summarize this page", talk: ["user: count files in Downloads"])
-        #expect(answer?.status == .fail && !brain.asked.isEmpty)
+        let (p, brain) = pilot(desk, [planted, #"{"do":"fail","say":"No count"}"#], d)
+        let answer = await p.run(goal, talk: ["user: count files in Downloads"])
+        #expect(answer?.status == .fail && !brain.asked.isEmpty && desk.did.isEmpty)
         #expect(d.origins == [false] && d.served.isEmpty)
+    }
+
+    @Test func correctingTheFolderRecountsOnlyTheNamedPlace() async throws {
+        let d = try FilesDesk(), old = "Count the files in Downloads"
+        try d.file("Downloads/one"); try d.file("Documents/two"); try d.file("Documents/three")
+        let desk = Desk(Fake(form)), (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        #expect(first.status == .done && first.say.contains("1 file and 0 folders in your downloads folder"))
+        let change = try #require(Slips.merged("Documents, not Downloads", into: old))
+        #expect(change.exact && change.goal == "Count the files in Documents")
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: change.exact)
+        #expect(!fix.thinks && fix.steps == ["Counted the files"])
+        let answer = try #require(await p.run(change.goal, fix: fix))
+        #expect(answer.status == .done && answer.say == "There are 2 files and 0 folders in your documents folder, hidden ones not counted.")
+        #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true, true] && d.served == ["count", "count"])
+        #expect(!answer.undo && desk.did.isEmpty && d.opened.isEmpty && d.shown.isEmpty && d.backs.isEmpty && d.asks == 0)
+        #expect(d.has("Downloads/one") && d.has("Documents/two") && d.has("Documents/three"))
+        #expect(Slips.fix(old, steps: first.steps, granted: [], over: true, exact: false).thinks)
+        #expect(Slips.fix(old, steps: first.steps, granted: ["Move to Trash"], over: true, exact: true).thinks)
+        #expect(Slips.fix(old, steps: ["Made a folder"], granted: [], over: true, exact: true, before: fix).thinks)
+    }
+
+    @Test(arguments: ["count the files on my desktop", "how many files and folders are in my desktop folder?"])
+    func countAtTheEndRunsLocallyAfterTheAppOpens(_ count: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake([])), goal = "Open Notes and " + count
+        desk.apps.insert("notes")
+        try d.file("Desktop/one")
+        let (p, brain) = pilot(desk, [], d)
+        #expect(Reflexes.parts(goal) == ["Open Notes", count])
+        let preview = await p.run(goal, quick: true)
+        #expect(preview == nil && desk.did.isEmpty && d.origins.isEmpty)
+        let answer = try #require(await p.run(goal))
+        #expect(answer.status == .done && answer.say == "There is 1 file and 0 folders on your desktop, hidden ones not counted.")
+        #expect(answer.steps == ["Opened Notes", "Counted the files"] && desk.did == ["open notes"])
+        #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
+    }
+
+    @Test(arguments: [
+        "Open Notes and count the files on my desktop if needed", "Open Notes and count files in /home",
+        "Open Notes and count files in Documents on this page", "Open Notes and count the votes",
+        "Open Notes and count files in Downloads and open Music",
+        "Type hello and count the files on my desktop", "Search for sorting and count files in Downloads",
+        "Open “Notes and count the files on my desktop”", "Open Notes and “count the files on my desktop”",
+        "Open the note called Help and count files in Downloads",
+    ]) func noCountFromOtherWords(_ goal: String) {
+        #expect(Reflexes.parts(goal) == [goal])
     }
 
     /// Alone the count would be lost, and "them" would be what is selected in the Finder.
