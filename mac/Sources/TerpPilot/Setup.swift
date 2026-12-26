@@ -90,40 +90,58 @@ enum Keychain {
 /// The key that works in every app. A tap opens or ends a call; holding it is push to talk.
 final class Shortcut {
     static let choices = TalkShortcut.choices
-    var down: () -> Void = {}, up: () -> Void = {}
+    var down: @MainActor (Double) -> Void = { _ in }, up: @MainActor (Double) -> Void = { _ in }
     /// Hold it, speak, let go: it is written where the cursor is. The first of these that no other app has.
     static let pens: [(name: String, code: Int, mods: Int)] = [("⌃⌥D", kVK_ANSI_D, controlKey | optionKey), ("⌃⌥E", kVK_ANSI_E, controlKey | optionKey), ("⌃⌥W", kVK_ANSI_W, controlKey | optionKey), ("⌃⌥T", kVK_ANSI_T, controlKey | optionKey), ("F7", kVK_F7, 0)]
     private let binding = HotKeyBinding<EventHotKeyRef> { UnregisterEventHotKey($0) == noErr }
     private var handler: EventHandlerRef?
-    private let id: UInt32
+    private var nextID: UInt32
+    private var listening: UInt32?
+    private var generation: UInt64 = 0
+
+    // Discard events already enqueued for an interrupted call.
+    func discardEvents() { generation &+= 1 }
 
     /// Every one of them hears of every key, so each has a number of its own.
     init(_ id: UInt32 = 1) {
-        self.id = id
+        nextID = id
         var kinds = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)), EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, e, me in
             let s = Unmanaged<Shortcut>.fromOpaque(me!).takeUnretainedValue()
             var which = EventHotKeyID()
             let told = GetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &which)
-            guard told == noErr, which.signature == 0x54455250, let active = s.binding.active, which.id == s.eventID(active) else { return OSStatus(eventNotHandledErr) }
-            GetEventKind(e) == UInt32(kEventHotKeyPressed) ? s.down() : s.up()
+            guard told == noErr, which.signature == 0x54455250, which.id == s.listening else { return OSStatus(eventNotHandledErr) }
+            let time = GetEventTime(e), press = GetEventKind(e) == UInt32(kEventHotKeyPressed)
+            let generation = s.generation, id = which.id
+            // Enqueue both edges in Carbon delivery order. Do not keep EventRef.
+            DispatchQueue.main.async { [weak s] in
+                guard let s, generation == s.generation, id == s.listening else { return }
+                if press { s.down(time) } else { s.up(time) }
+            }
             return noErr
         }, 2, &kinds, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
     deinit { if let handler { RemoveEventHandler(handler) } }
-    // Keep the two registrations distinct during a swap. Talk uses odd IDs and dictation even ones.
-    private func eventID(_ index: Int) -> UInt32 { id + 2 * UInt32(index) }
     /// On a collision, report the previous binding or none at all. Never pick a new microphone key unasked.
-    func use(_ n: Int) -> String? {
-        if Self.choices.indices.contains(n) { take(n, Self.choices[n]) }
+    func use(_ n: Int, refresh: Bool = false) -> String? {
+        if Self.choices.indices.contains(n) { take(n, Self.choices[n], refresh: refresh) }
         return binding.active.map { Self.choices[$0].name }
     }
-    @discardableResult private func take(_ index: Int, _ c: (name: String, code: Int, mods: Int)) -> Bool {
-        binding.select(index) {
+    @discardableResult private func take(_ index: Int, _ c: (name: String, code: Int, mods: Int), refresh: Bool = false) -> Bool {
+        if !refresh, binding.active == index { return true }
+        // Never reuse the old registration's ID on retry. A late event
+        // from it must not reach a new call. Talk uses odd IDs, pen even.
+        let candidate = nextID
+        nextID &+= 2
+        let success = binding.select(index, refresh: refresh) {
             var key: EventHotKeyRef?
-            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), EventHotKeyID(signature: 0x54455250, id: eventID(index)), GetApplicationEventTarget(), 0, &key) == noErr else { return nil }
+            let hotKey = EventHotKeyID(signature: 0x54455250, id: candidate)
+            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), hotKey, GetApplicationEventTarget(), 0, &key) == noErr else { return nil }
             return key
         }
+        if success { listening = candidate }
+        if binding.active == nil { listening = nil }
+        return success
     }
     /// Gives the name of the one it got, or nothing.
     func usePen() -> String? { Self.pens.indices.first { take($0, Self.pens[$0]) }.map { Self.pens[$0].name } }

@@ -3,6 +3,66 @@ import Testing
 @testable import TerpCore
 
 @Suite struct TalkShortcutTests {
+    @Test func explicitRetryReclaimsTheSameKeyAndReportsAFailedClaim() {
+        var released: [Int] = [], claims = 0
+        let b = HotKeyBinding<Int> { released.append($0); return true }
+        b.select(1) { 10 }
+        let refreshed = b.select(1, refresh: true) { claims += 1; return 11 }
+        #expect(refreshed && released == [10] && claims == 1 && b.active == 1)
+        let failed = b.select(1, refresh: true) { claims += 1; return nil }
+        #expect(!failed && released == [10, 11] && claims == 2 && b.active == nil)
+        let next = b.select(1, refresh: true) { 12 }
+        #expect(next && b.active == 1)
+    }
+
+    @Test func retryNeverDropsTheFallbackKeyOrDoublesARegistration() {
+        var released: [Int] = [], claims = 0
+        let b = HotKeyBinding<Int> { released.append($0); return false }
+        b.select(2) { 21 }
+        let unavailable = b.select(5, refresh: true) { claims += 1; return nil }
+        #expect(!unavailable && claims == 1 && released.isEmpty && b.active == 2)
+        let failed = b.select(2, refresh: true) { claims += 1; return 22 }
+        #expect(!failed && claims == 1 && released == [21] && b.active == 2)
+    }
+
+    @Test func returnOnlyAfterTheLoginIsActiveAwakeAndUnlocked() {
+        var state = TalkKeyState()
+        let started = state.press(at: 10)
+        #expect(started && state.down)
+        state.suspend(.lock)
+        state.suspend(.sleep)
+        state.suspend(.session)
+        state.suspend(.sleep)
+        let late = state.release(at: 12)
+        #expect(!state.available && !state.down && late == nil)
+        let woke = state.resume(.sleep)
+        let active = state.resume(.session)
+        let stray = state.press(at: 13)
+        #expect(!woke && !active && !stray && !state.down)
+        let unlocked = state.resume(.lock)
+        let duplicate = state.resume(.lock)
+        #expect(unlocked && !duplicate && state.available && !state.down)
+        let stale = state.release(at: 14)
+        #expect(stale == nil)
+    }
+
+    @Test func aLateReleaseDoesNotFinishAFreshCall() throws {
+        var state = TalkKeyState()
+        _ = state.press(at: 1)
+        state.discard()
+        let old = state.release(at: 5)
+        #expect(old == nil)
+        let pressed = state.press(at: 8)
+        let stale = state.release(at: 7)
+        let repeated = state.press(at: 8.125)
+        #expect(pressed && state.down && !repeated && stale == nil)
+        let tap = state.release(at: 8.25)
+        #expect(tap == 0.25 && !state.down)
+        _ = state.press(at: 9)
+        let hold = state.release(at: 10.5)
+        #expect(hold == 1.5 && !state.down)
+    }
+
     @Test func savedIndicesKeepTheirPhysicalKeys() {
         let keys = TalkShortcut.choices
         #expect(keys.map { $0.name } == ["⌃⌥L", "⌥Space", "⌃⌥Space", "⇧⌘J", "F6", "⇧⌘Space", "⌃⌥J"])
