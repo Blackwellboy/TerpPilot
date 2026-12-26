@@ -245,6 +245,8 @@ class Words:
             # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
             self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
             self.break_word = re.compile(forms(self.marks))
+            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})")
+            self.list_item = re.compile(r"[^,，、。.!！?？;；:：\n]+、")
             ends = re.escape("".join(ZH_QUOTES.values()))
             quote = rf"[{re.escape(''.join(ZH_QUOTES))}{ends}]"
             before = rf"(?:[,，、][ \t]*+|(?<![ \t])[ \t]++|(?<![^\s,，、。.!！?？;；:：…{ends}]))"
@@ -830,6 +832,7 @@ def wrong(text):
 
 
 ZH_QUOTES = dict(('""', "''", "“”", "‘’", "「」", "『』", "＂＂", "《》", "«»"))
+ZH_SINGLE = re.compile(r"['‘’]")
 ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許", "不必", "勿", "禁止", "无需", "無需", "自动", "自動")
 
 
@@ -838,6 +841,17 @@ def mandarin_breaks(text, w):
 
     def letter(i):
         return 0 <= i < len(text) and text[i].isascii() and text[i].isalpha()
+
+    def possessive(m):
+        # For Kids' Day inside a quotation there must still be a closer after Day.
+        # In 'Windows' or Linux the next quote (if any) can start a separate label.
+        i = m.end()
+        if text[m.start() - 1] not in "sS":
+            return False
+        while i < len(text) and text[i] in " \t":
+            i += 1
+        later = letter(i) and ZH_SINGLE.search(text, i)
+        return later and later[0] == m[0] and text[later.start() - 1] not in " \t\n,，、:："
 
     def refused(i):
         # 别 by itself or after a request is "don't". In 性别 and 区别 it is part of the word.
@@ -849,23 +863,35 @@ def mandarin_breaks(text, w):
             return i == 1 or text[i - 2] not in "性区區级級类類差国國组組派识識辨判分个個告鉴鑑"
         return text.endswith(ZH_NO_BREAK, 0, i)
 
+    def literal(m):
+        # A quoted label isn't a pause (按“Enter”换行). A complete quoted sentence or a comma is.
+        i = m.start()
+        if m[0][0] not in ",，、" and i and text[i - 1] in ZH_QUOTES.values():
+            while i and text[i - 1] in ZH_QUOTES.values():
+                i -= 1
+            if not i or text[i - 1] not in "。.!！?？…":
+                return True
+        # Both a contrast (换行，不换行) and an enumeration (：换行、缩进、…) name the command.
+        if m.end(1) < m.end() and text[m.end(1)] in ",，、":
+            other = w.break_option.match(text, m.end())
+            if other and other[1] == m[1]:
+                return True
+            if i and text[i - 1] in ":：" and text[m.end(1)] == "、" and w.list_item.match(text, m.end()):
+                return not w.break_word.match(text, m.end())       # repeated break commands still count
+        return False
+
     def replace(m):
         if not m[1]:
             closes = closing and m[0] == closing[-1]
             if m[0] in "'’" and letter(m.start() - 1):
-                # An apostrophe can't open a quotation. Inside one it can join words (Kids' Day) or letters (don't).
-                following = m.end()
-                if text[m.start() - 1] in "sS":
-                    while following < len(text) and text[following] in " \t":
-                        following += 1
-                if not closes or letter(following):
+                if not closes or letter(m.end()) or possessive(m):
                     return m[0]
             if closes:
                 closing.pop()
             elif m[0] in ZH_QUOTES:
                 closing.append(ZH_QUOTES[m[0]])
             return m[0]
-        if closing or refused(m.start()):
+        if closing or refused(m.start()) or literal(m):
             return m[0]
         if m[0][0] not in ",，、" and (w.before_line.search(text, 0, m.start()) or w.after_line.match(text, m.end(1))):
             return m[0]
