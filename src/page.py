@@ -731,6 +731,25 @@ def pages_in(root, window_id):
     return [found.GetElement(i) for i in range(min(found.Length, 12))] if found else []
 
 
+def wrapped_document(doc, outer, pile):
+    """Chromium sometimes lists an empty-address document around the
+    addressed frame. Only unwrap its sole child, never an overlapping peer.
+    """
+    if not doc or not outer or not 2 < len(pile) < 12 or address_of(doc):
+        return doc
+    a = client()
+    if a.CompareElements(doc, outer):
+        return doc
+    walk = a.RawViewWalker
+    child = walk.GetFirstChildElement(doc)
+    if (not child or child.CurrentControlType != 50030 or child.CurrentIsOffscreen or walk.GetNextSiblingElement(child)
+            or not address_of(child).startswith(("http://", "https://")) or box_of(child) != box_of(doc)
+            or not (parent := walk.GetParentElement(child)) or not a.CompareElements(parent, doc)
+            or sum(bool(a.CompareElements(child, d)) for d in pile) != 1):
+        return doc
+    return child
+
+
 def holder(el):
     """The part of Firefox's window that one tab shows its pages in, or nothing. It stays the same while he goes from page to page in that tab."""
     walk = client().RawViewWalker
@@ -1524,6 +1543,11 @@ class Page(Window):
                         self.doc, body, known.layers = doc, rows, len(pile) > 1
                     if len(body) > 20:
                         break
+                if known.layers and not fox(hwnd):
+                    frame = wrapped_document(self.doc, outer, pile)
+                    if frame is not self.doc:
+                        self.allow(hwnd, address_of(frame))
+                        self.doc, body = frame, look(frame)
             self.url = (self.doc.GetCurrentPropertyValue(VALUE) or "") if self.doc else ""
             if known.layers:
                 self.allow(hwnd, self.url)

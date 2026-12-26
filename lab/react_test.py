@@ -107,6 +107,40 @@ def coloured():
     for text in ("Click now!", "Go", "Better luck"): got = field(text); check(f"a coloured field that says {text} is", got == (1, ""), got)
 
 
+def wrapped_pages():
+    """Identical bounds on their own never authorize a different frame."""
+    from unittest.mock import patch
+    import page
+
+    def document(address):
+        return Fake(CurrentControlType=50030, CurrentIsOffscreen=False,
+                    GetCurrentPropertyValue=lambda key: address,
+                    CurrentBoundingRectangle=Fake(left=0, top=0, right=800, bottom=600))
+
+    outer, box, frame = document("https://host.example"), document(""), document("https://practice.example")
+    walk = Fake(GetFirstChildElement=lambda el: frame, GetNextSiblingElement=lambda el: None, GetParentElement=lambda el: box)
+    tree = Fake(RawViewWalker=walk, CompareElements=lambda left, right: left is right)
+    docs = [outer, box, frame]
+    with patch.object(page, "client", return_value=tree):
+        take = lambda items=docs: page.wrapped_document(box, outer, items)
+        check("a sole, visible, addressed child identifies the document under the blank wrapper", take() is frame)
+        check("a missing frame keeps the wrapper", take([outer, box, document("https://practice.example")]) is box)
+        check("the list may be clipped", take(docs + [outer] * 9) is box)
+        check("the outer document is never substituted", page.wrapped_document(box, box, docs) is box)
+        with patch.object(walk, "GetParentElement", return_value=outer):
+            check("same bounds under another parent are not proof", take() is box)
+        with patch.object(walk, "GetParentElement", return_value=None):
+            check("a frame that just disappeared cannot replace the wrapper", take() is box)
+        with patch.object(walk, "GetNextSiblingElement", return_value=outer):
+            check("a sibling in the wrapper keeps the choice ambiguous", take() is box)
+        with patch.object(frame, "CurrentIsOffscreen", True):
+            check("the only child is hidden", take() is box)
+        with patch.object(frame.CurrentBoundingRectangle, "right", 790):
+            check("a smaller child does not own the whole wrapper", take() is box)
+        with patch.object(frame, "GetCurrentPropertyValue", return_value=""):
+            check("a second blank address is no improvement", take() is box)
+
+
 def light_in_button():
     """The green light occupies only the left edge of a much wider button."""
     from unittest.mock import patch
@@ -619,5 +653,5 @@ def number_game_manners():
 
 if __name__ == "__main__":
     if "page" in sys.argv: whole([x for x in sys.argv[1:] if x != "page"])
-    else: words_alone(); again(); coloured(); light_in_button(); standing(); board(); number_game_manners()
+    else: words_alone(); again(); coloured(); wrapped_pages(); light_in_button(); standing(); board(); number_game_manners()
     print("ALL GOOD" if not bad else f"{len(bad)} BAD: {bad}"); sys.stdout.flush(); os._exit(bool(bad))
