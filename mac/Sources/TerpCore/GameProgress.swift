@@ -416,6 +416,7 @@ enum ChessMatch {
         /// AX sometimes exposes no frame. Then use the same AX text row only.
         private struct Slot {
             let x: Int?, y: Int?, row: Int?
+            let left: Int?, right: Int?
             let bounds: CGRect
             init(_ frame: CGRect, _ sight: Sight, _ id: Int? = nil) {
                 bounds = frame
@@ -423,7 +424,9 @@ enum ChessMatch {
                 if !frame.isEmpty, !sight.frame.isEmpty {
                     let p = sight.spot(CGPoint(x: frame.midX, y: frame.midY))
                     x = p.0; y = p.1
-                } else { x = nil; y = nil }
+                    left = sight.spot(CGPoint(x: frame.minX, y: frame.midY)).0
+                    right = sight.spot(CGPoint(x: frame.maxX, y: frame.midY)).0
+                } else { x = nil; y = nil; left = nil; right = nil }
             }
             func near(_ b: Slot) -> Bool {
                 if let x, let y, let bx = b.x, let by = b.y {
@@ -441,7 +444,12 @@ enum ChessMatch {
             // somewhere in the status area.
             func replaces(_ b: Slot) -> Bool {
                 if let x, let y, let bx = b.x, let by = b.y {
-                    return abs(x - bx) <= 8 && abs(y - by) <= 6
+                    // Same line, but the new words may be wider. Match the
+                    // original alignment, never just the old status area.
+                    guard abs(y - by) <= 6, abs(x - bx) <= 140 else { return false }
+                    if abs(x - bx) <= 8 { return true }
+                    guard let left, let right, let bl = b.left, let br = b.right else { return false }
+                    return abs(left - bl) <= 8 || abs(right - br) <= 8
                 }
                 return row != nil && row == b.row
             }
@@ -530,14 +538,15 @@ enum ChessMatch {
             let latestHere = records.filter {
                 $0.ply >= mate.ply && ($0.slot.near(mate.slot) || $0.slot.containsPrintedLine(mate.slot))
             }
-            guard latestHere.count == mates.count, let record = latestHere.first,
-                  latestHere.allSatisfy({ $0.ply == mate.ply && $0.text == record.text }) else { return nil }
+            guard latestHere.count == mates.count, movesByPly != nil,
+                  latestHere.allSatisfy({ $0.ply == mate.ply }) else { return nil }
             if let first, first.mates.first?.slot.near(mate.slot) != true { return nil }
             return mate.notation
         }
         private var latest: (ply: Int, text: String, slot: Slot)? {
-            guard let last = records.max(by: { $0.ply < $1.ply }),
-                  records.allSatisfy({ $0.ply != last.ply || ($0.text == last.text && $0.slot.near(last.slot)) }) else { return nil }
+            guard let last = records.max(by: { $0.ply < $1.ply }), movesByPly != nil,
+                  records.allSatisfy({ $0.ply != last.ply || $0.slot.near(last.slot)
+                       || $0.slot.containsPrintedLine(last.slot) || last.slot.containsPrintedLine($0.slot) }) else { return nil }
             return last
         }
         // A move list or a stale AX value alongside a newer label doesn't
@@ -569,7 +578,7 @@ enum ChessMatch {
         }
         func answers(_ prior: Board) -> Bool {
             prior.canAskSide && !needsSide && player != nil && colours == prior.colours &&
-            follows(prior) && move?.number == prior.move?.number && latest?.text == prior.latest?.text &&
+            follows(prior) && move?.number == prior.move?.number && latest.flatMap(LastMove.init) == prior.latest.flatMap(LastMove.init) &&
             recordedPly == prior.recordedPly && notation == prior.notation &&
             localResults(replacing: prior).isEmpty
         }
@@ -591,22 +600,29 @@ enum ChessMatch {
             return last
         }
 
-        var notation: [String] {
-            guard historyColumn != nil else { return [] }
+        // Compare the plies that were actually read. OCR may show a pair
+        // where AX exposes only Black's reply, or the entire move list.
+        // Missing earlier rows are allowed for continuity, not for advice.
+        private var movesByPly: [Int: String]? {
             var moves: [Int: String] = [:]
             for line in history {
-                guard !line.pairs.isEmpty else { return [] }
                 for row in line.pairs {
                     guard let number = row[1].flatMap({ Int($0) }), (1...256).contains(number),
-                          row[2] == nil || row[4] == nil else { return [] }
+                          row[2] == nil || row[4] == nil else { return nil }
                     var ply = 2 * number - (row[2] == nil ? 1 : 0)
                     for case let move? in [row[3], row[4]] {
-                        if let duplicate = moves[ply], duplicate != move { return [] }
+                        if let duplicate = moves[ply], duplicate != move { return nil }
                         moves[ply] = move
                         ply += 1
                     }
                 }
             }
+            return moves
+        }
+
+        var notation: [String] {
+            guard historyColumn != nil, history.allSatisfy({ !$0.pairs.isEmpty }),
+                  let moves = movesByPly else { return [] }
             // Deduplicate agreeing OCR and AX readings. Never fill a gap with
             // guesses, truncate to a prefix or use a disconnected second game.
             guard let last = moves.keys.max(), moves.count == last, last >= recordedPly else { return [] }
@@ -735,9 +751,11 @@ enum ChessMatch {
                         let reset = current.ply < old.ply || current.ply == old.ply && current != old
                         let jump = current.ply > old.ply + 2
                         advancedAlone = distant == nil && hasTurn && !jump && (current.ply > old.ply || prior.advancedAlone)
+                        let overlap = movesByPly?[old.ply]
+                        let contradicted = overlap != nil && overlap != old.san
                         let reflow = current == prior.otherMove && current != distant && current != old &&
-                            (jump || !records.contains { LastMove($0) == old })
-                        if reset || reflow || prior.needsHistory && jump {
+                            (jump || overlap != old.san)
+                        if reset || contradicted || reflow || prior.needsHistory && jump {
                             self = Board(displacedFrom: prior)
                             return
                         }
@@ -943,7 +961,7 @@ enum ChessMatch {
                move.number > old.number, follows(prior) { return true }
             if let current = latest, let old = prior.latest, current.ply > old.ply,
                current.slot.near(old.slot) || records.contains(where: {
-                   current.ply - old.ply <= 2 && $0.ply == old.ply && $0.text == old.text && $0.slot.near(old.slot)
+                   current.ply - old.ply <= 2 && LastMove($0) == LastMove(old) && $0.slot.near(old.slot)
                }) { return true }
             return waiting && prior.us && !prior.other &&
                 turns.contains { here in prior.turns.contains { here.slot.near($0.slot) } }

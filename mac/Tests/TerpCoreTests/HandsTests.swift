@@ -1364,6 +1364,65 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(both.follows(start) && both.advanced(from: start))
     }
 
+    @Test(arguments: [true, false])
+    func thePrintedPairAndTheAccessibilityReplyMustAgree(_ printedPair: Bool) {
+        let prior = ChessMatch.Board(see([("Opponent's turn", 190, 100), ("2. Nf3", 180, 220)]), [])
+        func next(_ reply: String) -> ChessMatch.Board {
+            let pair = "2. Nf3 Nc6", black = "2... \(reply)"
+            let view = see([("Your turn", 190, 100), (printedPair ? pair : black, 180, 220)])
+            let row = Row(id: 2, kind: .text, label: printedPair ? black : pair, frame: view.lines[1].at.offsetBy(dx: 3, dy: 1))
+            return ChessMatch.Board(view, [row], tracking: prior)
+        }
+        let agreed = next("Nc6")
+        #expect(agreed.follows(prior) && agreed.canSuggest && agreed.recordedPly == 4)
+        #expect(agreed.advanced(from: prior))
+        let conflict = next("d6")
+        #expect(conflict.lostTurn && !conflict.canSuggest && !conflict.advanced(from: prior))
+    }
+
+    @Test func theLivePairMustCarryOurMoveWhenTheOtherPanelDisappears() {
+        let prior = ChessMatch.Board(see([("Opponent's turn", 190, 100), ("2. Nf3", 180, 220),
+                                          ("Previous game", 950, 60), ("2... Nc6", 950, 220)]), [])
+        #expect(prior.waiting && prior.recordedPly == 3)
+        func next(_ row: String) -> ChessMatch.Board {
+            ChessMatch.Board(see([("Your turn", 190, 100), (row, 180, 220)]), [], tracking: prior)
+        }
+        let continued = next("2. Nf3 Nc6")
+        #expect(continued.follows(prior) && continued.canSuggest && continued.advanced(from: prior))
+        #expect(continued.recordedPly == 4)
+        for row in ["2. Bc4 Nc6", "2... Nc6"] {
+            let displaced = next(row)
+            #expect(displaced.lostTurn && !displaced.canSuggest && !displaced.advanced(from: prior))
+        }
+    }
+
+    @Test func aDetachedResultCanGrowFromEitherEdgeOfTheLiveTurn() {
+        let frame = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        let turn = CGRect(x: 190, y: 100, width: 70, height: 20)
+        func board(_ lines: [Sight.Line], after prior: ChessMatch.Board? = nil) -> ChessMatch.Board {
+            ChessMatch.Board(Sight(image: nil, lines: lines, frame: frame), [], tracking: prior)
+        }
+        let list = turn.offsetBy(dx: 0, dy: 120)
+        let first = board([.init("Your turn", turn), .init("2. Nf3 Nc6", list),
+                           .init("23. Rxd8+ Kxd8", list.offsetBy(dx: 700, dy: 0))])
+        let live = board([.init("Your turn", turn), .init("3. Bb5 a6", list)], after: first)
+        #expect(live.advanced(from: first) && live.follows(first))
+        func ending(_ x: CGFloat, _ y: CGFloat = 100) -> Sight.Line {
+            Sight.Line("Black resigned", CGRect(x: x, y: y, width: 110, height: 20))
+        }
+        for x in [turn.minX, turn.maxX - 110] {
+            let label = ending(x)
+            let result = board([label], after: live)
+            #expect(result.confirmAtAnchor && result.localResults(replacing: live) == ["Black resigned"])
+            // Alignment alone never authorizes a result before independent progress.
+            #expect(board([label], after: first).localResults(replacing: first).isEmpty)
+        }
+        for label in [ending(120), ending(190, 130), ending(860)] {
+            let displaced = board([label], after: live)
+            #expect(!displaced.confirmAtAnchor && displaced.localResults(replacing: live).isEmpty)
+        }
+    }
+
     @Test(arguments: ["score", "winner", "heading", "turn", "recover one", "recover two"])
     func anOldPanelReplacingTheGameCannotSupplyAResultOrAnotherTurn(_ mode: String) async {
         let s = blank(), key = #"{"do":"key","keys":"left"}"#
