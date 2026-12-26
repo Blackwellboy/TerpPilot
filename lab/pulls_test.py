@@ -463,8 +463,84 @@ def title_privacy():
               not sent and len(a.kept) == 1 and not h.spoken and not h.known and not h.logged, (sent, h.spoken, h.known))
 
 
+def shared_approval():
+    """Three recipients compete with an old panel read. Only a fresh list can authorize delivery."""
+    from unittest.mock import patch
+    for change in ("unchanged", "renamed", "missing", "duplicate", "private", "private at dispatch", "failed", "Stop"):
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, apps = t3.agents_test.made("Tell Pricing, Billing and Inventory to run the tests")
+        ad, names = apps["claude"], ("Pricing", "Billing", "Inventory")
+        ad.rows = [(name.lower(), name, "idle", 10, "idle") for name in names]
+        rows, request, deliver = ad.list, a.hub._request, a.deliver
+        started, release = threading.Event(), threading.Event()
+        cards, reads, sent, hidden = [], [], [], set()
+        a.private = lambda app, title="": title in hidden
+        a.keeper = SimpleNamespace(is_alive=lambda: True)   # no real queue worker, even on failure
+        a.seen, a.follow = lambda *args: "landed", lambda *args, **kwargs: None
+
+        def listing(limit):
+            current = rows(limit)
+            if len(cards) != 3:
+                return current
+            reads.append(1)
+            if len(reads) == 1:
+                started.set()
+                assert release.wait(2)
+                return [dict(r, _pid=1) for r in current]  # stale, before he finished approving
+            if change == "renamed":
+                current[1]["title"] = "Other"
+            elif change == "missing":
+                current.pop(1)
+            elif change == "duplicate":
+                current.append(dict(current[1]))
+            elif change == "failed":
+                raise t3.ConnectError("claude: unavailable")
+            elif change == "Stop":
+                a.stop()
+            return [dict(r, _pid=2) for r in current]
+
+        def approve(*args, **kwargs):
+            cards.append(True)
+            if len(cards) == 3:
+                request("claude", 80, None)    # an unrelated caller owns the old read
+                assert started.wait(2)
+                if change == "private":
+                    hidden.add("Billing")
+            return True
+
+        def competing(name, limit, pending):
+            ticket, job = request(name, limit, pending)
+            if name == "claude" and ticket is None:
+                release.set()                  # deterministic contention without sleeps
+            return ticket, job
+
+        def dispatch(c, *args, **kwargs):
+            if change == "private at dispatch" and c["id"] == "billing":
+                hidden.add("Billing")
+            return deliver(c, *args, **kwargs)
+
+        h.approve, a.hub._request, ad.list, a.deliver = approve, competing, listing, dispatch
+        ad.send = lambda c, *args, **kwargs: sent.append((c["id"], c.get("_pid"))) or {}
+        step = dict(act="send", to=[name + " in Claude" for name in names], text="Run the tests.", pack="Note")
+        try:
+            got = says(lambda: a.serve(step))
+            want = [] if change in ("failed", "Stop") else [(name.lower(), 2) for name in names if name != "Billing" or change == "unchanged"]
+            check(f"three approved chats, {change}: one fresh read and only verified sends",
+                  len(cards) == 3 and release.is_set() and len(reads) == 2 and sorted(sent) == sorted(want) and not a.kept
+                  and (change == "unchanged" or "Billing" not in str(got)), (got, cards, reads, sent, a.kept))
+            if change == "renamed":
+                ad.list = lambda limit: [dict(r, _pid=3) for r in rows(limit)]
+                says(lambda: a.serve(step))
+                check("when the original chat returns, a retry skips both recipients that got it",
+                      sorted(sent) == sorted(want + [("billing", 3)]) and not a.kept, sent)
+        finally:
+            release.set()
+            a.close()
+
+
 def goes():
     """"The thread for PR 133", wherever a thread can be named."""
+    shared_approval()
     title_privacy()
     changing_targets()
     have(b2=[pull(133)], c3=[pull(140, "Prices")]); a, h, g, opened, shown = made(at="a1")
