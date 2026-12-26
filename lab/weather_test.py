@@ -285,7 +285,7 @@ def research():
     for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
                   "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",
                   *(goal[:-1] + tail for tail in (" without using the internet", " and do it", " then send a message",
-                                                  " using my notes", " from this screen", ", no, stop", " in D:/Work"))):
+                                                  " using my notes", " from this screen", ", no, stop", " in Documents/Work"))):
         check("not a standalone search question: " + other, not app.words.web_question(other))
     answer = "Open the printer queue in Settings."
 
