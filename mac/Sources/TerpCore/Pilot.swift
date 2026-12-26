@@ -57,6 +57,13 @@ public final class Pilot: @unchecked Sendable {
         /// Never read the old selection or field values over a redirected request.
         public var redirectedReceipt: String? = nil
 
+        /// A refusal or a receipt can quote the same draft as the approval
+        /// itself. A click-only approval does not appear in `granted`.
+        var askedApproval = false
+        public var localSpeechOnly: Bool {
+            askedApproval || !granted.isEmpty || kept != nil || (status != .done && status != .answer)
+        }
+
         public func resultSpeech(redirected: Bool) -> String? {
             guard status != .stopped else { return nil }
             if redirected { return status == .declined && aloud ? redirectedReceipt : nil }
@@ -337,7 +344,7 @@ public final class Pilot: @unchecked Sendable {
         let receipt: String? = status != .declined || steps.isEmpty ? nil
             : filled.isEmpty ? "I skipped that action. I didn't undo the earlier steps."
             : "I skipped that action. I didn't undo the earlier edits."
-        return Outcome(status: status, say: say, steps: steps, ms: Int(1000 * (Date().timeIntervalSince(started) - waited)), usedModel: usedModel, aloud: aloud && !say.isEmpty, undo: lock.withLock { past.last?.job == job }, granted: granted, kept: hushed.isEmpty ? nil : hushed.joined(separator: ". ") + ".", redirectedReceipt: receipt)
+        return Outcome(status: status, say: say, steps: steps, ms: Int(1000 * (Date().timeIntervalSince(started) - waited)), usedModel: usedModel, aloud: aloud && !say.isEmpty, undo: lock.withLock { past.last?.job == job }, granted: granted, kept: hushed.isEmpty ? nil : hushed.joined(separator: ". ") + ".", redirectedReceipt: receipt, askedApproval: held)
     }
 
     /// Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and nothing is returned.
@@ -479,6 +486,17 @@ public final class Pilot: @unchecked Sendable {
         }
         if !quick { endGuide(); if guest { dropNumbers() } }
         if Reflexes.onward.full(Reflexes.plain(tongue.command(goal))) == nil { sought = nil }
+        // A correction of the folder does not authorize repeating (or changing)
+        // an earlier action, even one like quitting an app that has no undo.
+        if let prefix = fix?.countedAfter {
+            if quick { return nil }
+            let changed = Reflexes.parts(goal)
+            guard !guest, changed.dropLast().elementsEqual(prefix), let count = changed.last,
+                  FilesKnack.isCount(Knacks.asked(count)) else {
+                return finish(.ask, "Which folder should I count? Please ask for just the file count.")
+            }
+            return await reflex(count, quick: false)
+        }
         // A half that was done before the correction would be done once more.
         if let fix, fix.thinks {
             if quick { return nil }
@@ -657,6 +675,7 @@ public final class Pilot: @unchecked Sendable {
         // A window, location or condition can still follow the app name.
         if quick {
             if case .quit = hit { return nil }
+            if case .step(let args) = hit, FilesKnack.isCount(args) { return nil }
             if case .step(let args) = hit, args["do"] == "pc",
                ["close", "close tab", "new tab", "shut down"].contains(args["act"] ?? "") { return nil }
         }

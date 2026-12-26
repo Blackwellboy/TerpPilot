@@ -127,6 +127,11 @@ enum Keychain {
         guard let c = URLComponents(string: address.trimmingCharacters(in: .whitespaces)), let h = c.host else { return "speech-server" }
         return "speech-server \(c.scheme ?? "")://\(h.lowercased())" + (c.port.map { ":\($0)" } ?? "")
     }
+    /// A reply server may share a host with transcription or another service behind a proxy.
+    static func speechVoice(_ address: String) -> String {
+        guard let base = try? SpeechServer.validatedVoiceURL(address) else { return "speech-voice" }
+        return "speech-voice " + base.absoluteString
+    }
 }
 
 /// The key that works in every app. A tap opens or ends a call; holding it is push to talk.
@@ -195,12 +200,75 @@ final class Shortcut {
     }
 }
 
-/// macOS's own voice, made on this Mac.
+/// macOS's own voice, or an optional reply server with automatic macOS fallback.
 @MainActor final class Voice: NSObject, AVSpeechSynthesizerDelegate {
+    private struct RemoteItem { let clean: String, voice: String, tongue: Tongue, speed: Double }
     private let mouth = AVSpeechSynthesizer()
     var changed: (Bool) -> Void = { _ in }
     private var queued: [ObjectIdentifier] = [], last = Date.distantPast
+    private var speechConfig = SpeechServerConfig(), speechKey = "", ttsCooldownUntil = Date.distantPast
+    private var remoteQueue: [RemoteItem] = [], playing: Playback?
+    // Capture only this identifier when work starts, never a key or URL.
+    // A helper may finish off the main thread before its notice is delivered.
+    private nonisolated let revision = Locked(wrappedValue: UUID())
+    nonisolated var replyID: UUID { revision.wrappedValue }
+    var wakeReplies = WakeReplies()
+    private var sounding = false
     override init() { super.init(); mouth.delegate = self }
+
+    func configureSpeechServer(_ config: SpeechServerConfig, key: String) {
+        let changed = config.ttsEnabled != speechConfig.ttsEnabled ||
+            !config.effectiveTTSAddress.utf8.elementsEqual(speechConfig.effectiveTTSAddress.utf8) ||
+            config.ttsModel != speechConfig.ttsModel || config.ttsVoice != speechConfig.ttsVoice || !key.utf8.elementsEqual(speechKey.utf8)
+        guard changed else { return }
+        discardRemote()
+        speechConfig = config
+        speechKey = key
+        ttsCooldownUntil = .distantPast
+        invalidateReplies()
+        updateSounding()
+    }
+
+    private func invalidateReplies() {
+        wakeReplies.clear()
+        revision.wrappedValue = UUID()
+    }
+
+    /// Stop also withdraws text not yet handed to a player. An ordinary
+    /// pause between jobs must keep deferred replies from the same call.
+    func stopReplies() {
+        invalidateReplies()
+        hush()
+    }
+
+    func currentNotices(_ notices: [(text: String, voice: UUID?)]) -> String {
+        let current = replyID
+        return notices.compactMap { $0.voice == current ? $0.text : nil }.joined(separator: ". ")
+    }
+
+    func result(_ text: String, from captured: UUID?, voice: String, _ t: Tongue, speed: Double,
+                wakeCall: Int?, listening: Bool, localOnly: Bool = false) -> UUID? {
+        guard captured == replyID else { return nil }
+        if let wakeCall, wakeReplies.hold(text, by: t, call: wakeCall, listening: listening, localOnly: localOnly) {
+            return wakeReplies.last
+        }
+        enqueue(text, voice: voice, t, speed: speed, local: localOnly)
+        return nil
+    }
+
+    func speakHeld(call: Int, listening: Bool, enabled: Bool, voice: String, speed: Double) {
+        let local = wakeReplies.localSpeechOnly
+        let lines = wakeReplies.take(call: call, listening: listening)
+        guard enabled else { return }
+        for line in lines {
+            enqueue(line.text, voice: voice, line.tongue, speed: speed, local: local)
+        }
+    }
+
+    func preview(_ text: String, voice: String, _ t: Tongue, speed: Double) {
+        hush()
+        sayLocal(text, voice: voice, t, speed: speed)
+    }
 
     static func all(_ t: Tongue) -> [AVSpeechSynthesisVoice] {
         AVSpeechSynthesisVoice.speechVoices().filter { t.fits($0.language) && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") }
@@ -221,14 +289,39 @@ final class Shortcut {
     private static let marks = Rule(#"[*_`#]+"#), links = Rule(#"https?://\S+"#)
     /// Several in a row are spoken one after the other.
     func say(_ text: String, voice: String, _ t: Tongue, speed: Double = 1.0) {
-        let u = AVSpeechUtterance(string: Self.marks.replace(Self.links.replace(text, "a link"), ""))
+        enqueue(text, voice: voice, t, speed: speed, local: false)
+    }
+
+    /// An approval or Apple preview must never reach a server or overlap its audio.
+    func sayLocal(_ text: String, voice: String, _ t: Tongue, speed: Double = 1.0) {
+        enqueue(text, voice: voice, t, speed: speed, local: true)
+    }
+
+    private func enqueue(_ text: String, voice: String, _ t: Tongue, speed: Double, local: Bool) {
+        let clean = Self.marks.replace(Self.links.replace(text, t == .de ? "ein Link" : "a link"), "")
+        guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if local { discardRemote() }
+        if !local, speechConfig.ttsEnabled, !speechConfig.effectiveTTSAddress.isEmpty, Date() >= ttsCooldownUntil {
+            remoteQueue.append(RemoteItem(clean: clean, voice: voice, tongue: t, speed: speed))
+            playNext()
+        } else {
+            speakLocal(clean, voice: voice, t, speed: speed)
+        }
+        updateSounding()
+    }
+
+    private func speakLocal(_ clean: String, voice: String, _ t: Tongue, speed: Double) {
+        #if DEBUG
+        if let localForTest { localForTest(clean); return }
+        #endif
+        let u = AVSpeechUtterance(string: clean)
         u.voice = Self.best(voice, t)
         if t == .zh && u.voice == nil { return }  // Leave the text visible instead of using a different spoken language.
         u.rate = Self.rate(for: speed); u.postUtteranceDelay = 0
         guard !u.speechString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let id = ObjectIdentifier(u), long = 12 + Double(u.speechString.count) * 0.13
         said[id] = u; queued.append(id)
-        if queued.count == 1 { changed(true) }
+        updateSounding()
         mouth.speak(u)
         // Should the voice never report back, Terp must not stay deaf for ever.
         last = max(last, Date()).addingTimeInterval(long)
@@ -239,10 +332,115 @@ final class Shortcut {
             over(id)
         }
     }
+
+    /// Each request has its own player, delegate and timeout. A late callback
+    /// cannot finish the next clip, even if Stop was immediately followed by Say.
+    @MainActor private final class Playback: NSObject, AVAudioPlayerDelegate {
+        var task: Task<Void, Never>?
+        private var player: AVAudioPlayer?
+        private let finish: (Playback, Bool) -> Void
+
+        init(_ finish: @escaping (Playback, Bool) -> Void) { self.finish = finish }
+
+        func play(_ wav: Data) throws -> TimeInterval {
+            let p = try AVAudioPlayer(data: wav)
+            guard p.duration.isFinite, p.duration > 0, p.duration <= 300 else { throw Down("Invalid speech duration.") }
+            player = p
+            p.delegate = self
+            guard p.play() else { throw Down("Audio playback failed.") }
+            return max(4.0, p.duration + 2.0)
+        }
+
+        func cancel() {
+            task?.cancel(); task = nil
+            player?.delegate = nil
+            player?.stop(); player = nil
+        }
+
+        func complete(_ success: Bool) { finish(self, success) }
+        nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+            Task { @MainActor [weak self] in self?.complete(flag) }
+        }
+        nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+            Task { @MainActor [weak self] in self?.complete(false) }
+        }
+    }
+
+    #if DEBUG
+    var localForTest: ((String) -> Void)?
+    var playbackForTest: ((String, String, String, @escaping (Bool) -> Void) -> Task<Void, Never>)?
+    #endif
+
+    private func playNext() {
+        guard playing == nil, queued.isEmpty, !remoteQueue.isEmpty else { return }
+        let item = remoteQueue.removeFirst()
+        let clip = Playback { [weak self] clip, success in
+            guard let self, self.playing === clip else { return }
+            self.playing = nil
+            clip.cancel()
+            if !success {
+                self.ttsCooldownUntil = Date().addingTimeInterval(SpeechServer.retryCooldown)
+                let fallback = [item] + self.remoteQueue
+                self.remoteQueue.removeAll()
+                for line in fallback {
+                    self.speakLocal(line.clean, voice: line.voice, line.tongue, speed: line.speed)
+                }
+            }
+            self.playNext()
+            self.updateSounding()
+        }
+        playing = clip
+        let config = speechConfig, key = speechKey
+        #if DEBUG
+        if let playbackForTest {
+            clip.task = playbackForTest(item.clean, config.effectiveTTSAddress, key, clip.complete)
+            return
+        }
+        #endif
+        clip.task = Task { @MainActor [weak clip] in
+            do {
+                try Task.checkCancellation()
+                let wav = try await SpeechServer.synthesize(text: item.clean, config: config, apiKey: key,
+                                                          language: item.tongue, speed: item.speed)
+                try Task.checkCancellation()
+                guard let clip else { return }
+                let limit = try clip.play(wav)
+                try await Task.sleep(for: .seconds(limit))
+            } catch {
+                // A cancelled clip has no fallback. Other errors and timeouts use Apple.
+            }
+            if !Task.isCancelled { clip?.complete(false) }
+        }
+    }
+
+    private func discardRemote() {
+        remoteQueue.removeAll()
+        let clip = playing
+        playing = nil
+        clip?.cancel()
+    }
+
+    private func updateSounding() {
+        let active = !queued.isEmpty || playing != nil
+        guard sounding != active else { return }
+        sounding = active
+        changed(active)
+    }
+
     private var said: [ObjectIdentifier: AVSpeechUtterance] = [:]
     /// Silent at once. Says so only if there was something to end, because Terp listens anew after speaking.
-    func hush() { guard !queued.isEmpty else { return }; queued = []; said = [:]; last = .distantPast; mouth.stopSpeaking(at: .immediate); changed(false) }
-    private func over(_ id: ObjectIdentifier) { guard let i = queued.firstIndex(of: id) else { return }; queued.remove(at: i); said[id] = nil; if queued.isEmpty { last = .distantPast; changed(false) } }
+    func hush() {
+        discardRemote()
+        if !queued.isEmpty {
+            queued = []; said = [:]; last = .distantPast; mouth.stopSpeaking(at: .immediate)
+        }
+        updateSounding()
+    }
+    private func over(_ id: ObjectIdentifier) {
+        guard let i = queued.firstIndex(of: id) else { return }
+        queued.remove(at: i); said[id] = nil
+        if queued.isEmpty { last = .distantPast; playNext(); updateSounding() }
+    }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { let id = ObjectIdentifier(u); Task { @MainActor in self.over(id) } }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { let id = ObjectIdentifier(u); Task { @MainActor in self.over(id) } }
 }
