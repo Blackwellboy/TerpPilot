@@ -137,6 +137,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         let at = Date()
         for (lead, middle, tail, whole, action, key, value) in [
             ("Can you?", "play me", "a song", "Can you play me a song", "pc", "act", "play song"),
+            ("Can you", "play me", "Blue Train by John Coltrane", "Can you play me Blue Train by John Coltrane", "music", "what", "Blue Train"),
+            ("Can you", "make a timer for", "ten minutes", "Can you make a timer for ten minutes", "timer", "seconds", "600"),
             ("How about", "a timer for", "ten minutes", "How about a timer for ten minutes", "timer", "seconds", "600"),
             ("I want you", "to set a timer for", "half an hour", "I want you to set a timer for half an hour", "timer", "seconds", "1800")
         ] {
@@ -151,6 +153,29 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
             let outcome = await p.run(command)
             #expect(outcome?.status == .done && brain.asked.isEmpty)
             #expect(services.steps.count == 1 && services.steps.first?.act == action && services.steps.first?.string(key) == value)
+            if action == "music" {
+                #expect(services.steps.first?.string("by") == "John Coltrane")
+                #expect(services.steps.first?.string("act") == "play")
+                #expect(!Reflexes.shaped(command))
+            }
+        }
+    }
+
+    @Test func aPauseBeforeTheDurationKeepsTheEntireTimer() throws {
+        for verb in ["Set", "Start", "Make", "Put on", "Give me", "Add", "Create"] {
+            let head = verb + " a timer for", tail = "ten minutes for Minute Rice"
+            var pending = Words.Beginning()
+            let held = pending.take(head, listening: true)
+            let result = pending.take(tail, listening: true)
+            let whole = try #require(result)
+            #expect(held == nil && whole == head + " " + tail)
+            let timer = try #require(Reflexes.clock(Reflexes.plain(whole)))
+            #expect(timer.seconds == 600 && timer.what == "minute rice")
+        }
+        for tail in ["ten minutes in two hours", "ten minutes tomorrow", "ten minutes at seven", "ten minutes if I leave"] {
+            let whole = Words.whole("Set a timer for", tail)
+            #expect(whole == "Set a timer for " + tail)
+            #expect(Reflexes.clock(Reflexes.plain(whole)) == nil)
         }
     }
 
@@ -163,8 +188,13 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
                 #expect(held == nil && result == next && !pending.waiting(), "\(head) / \(next)")
             }
         }
-        for text in ["Play", "Click Play", "Type play me", "Write set a timer for", "What is the timer for?"] {
+        for text in ["Play", "Click Play", "Type play me", "Write set a timer for", "Write a timer for",
+                     "Stop the timer for", "Cancel a timer for", "Don't make a timer for", "What is the timer for?"] {
             #expect(Words.stump(text) == nil, "\(text)")
+        }
+        for text in ["Type Blue Train by John Coltrane", "Play Blue Train by John Coltrane", "Listen to Blue Train by John Coltrane",
+                     "Cancel", "Stop", "Never mind"] {
+            #expect(Words.whole("Can you play me", text) == text)
         }
         let song = Words.whole("Can you play me", "a song by Alice")
         #expect(song == "Can you play me a song by Alice" && !Reflexes.wantsSong(song))

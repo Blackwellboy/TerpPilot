@@ -179,14 +179,12 @@ public enum Words {
     private static let hums = Rule(#"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+"#)
     // Use the same boundaries as the complete shortcuts. "Write play a" is dictation.
     private enum Missing { case down, music, song, artist, duration }
-    private static let timerHead = Rule(#"(?:(?:how|what) about (?:(?:set|start) )?a|(?:set|start)(?: a)?) timer for"#)
-    private static let duration = Rule("^" + Reflexes.spans + #"\b"#)
     private static func missing(_ t: String) -> Missing? {
         if t.hasSuffix("shut it"), Pilot.quitsOpenedApp(t + " down") { return .down }
         if t.hasSuffix(" me"), Reflexes.wantsSong(t + " a song") { return .music }
         if t.hasSuffix(" a"), Reflexes.wantsSong(t + " song") { return .song }
         if t.hasSuffix(" by"), Reflexes.wantsSong(String(t.dropLast(3))) { return .artist }
-        if t.hasSuffix("timer for"), timerHead.full(Reflexes.civil(t)) != nil, verdict(t) != false { return .duration }
+        if t.contains("timer "), Reflexes.awaitingDuration(t), verdict(t) != false { return .duration }
         return nil
     }
 
@@ -268,12 +266,15 @@ public enum Words {
             let word = cleanRest.split(separator: " ").first
             switch part {
             case .down: guard word == "down" else { return rest }
+            case .song: guard word == "song" || word == "track" else { return rest }
+            case .duration: guard Reflexes.startsDuration(cleanRest) else { return rest }
             case .music:
                 let subject = cleanRest.split(separator: " ").prefix(2).joined(separator: " ")
-                guard subject == "a" || Reflexes.wantsSong(first + " " + subject) else { return rest }
-            case .song: guard word == "song" || word == "track" else { return rest }
-            case .duration:
-                guard let span = duration.start(cleanRest)?[1], Reflexes.seconds(span) != nil else { return rest }
+                if subject == "a" || Reflexes.wantsSong(first + " " + subject) { break }
+                let music = MusicKnack(), request = trim + " " + rest.flat
+                guard music.asked(Reflexes.plain(request), request)?["act"] == "play",
+                      music.asked(Reflexes.plain(rest), rest) == nil else { return rest }
+                fallthrough       // a title, like an artist, must not take over a new command
             case .artist:
                 guard !cleanRest.isEmpty, anew.start(cleanRest) == nil, restartsLeadIn.start(cleanRest) == nil,
                       verdict(rest) == nil, !isGoodbye(rest), !Pilot.quitsOpenedApp(rest),
