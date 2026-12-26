@@ -21,6 +21,75 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
     }
 }
 
+@Suite struct SetupAccounts {
+    typealias Check = DoctorMac.AccountCheck
+
+    @Test @MainActor func onlyAnExplicitSignInCanStartTheBrowser() async {
+        var starts = 0, checks = 0
+        for provider in [Check.Provider.chatgpt, .claude, .antigravity] {
+            for status in [Doctor.Sign.no, .key, .unknown, .yes, .notNeeded] {
+                let attempt = Check(provider)
+                let answer = await attempt.read(current: { attempt }, status: { checks += 1; return status },
+                                                signIn: { starts += 1; return .yes })
+                #expect(answer == (status == .notNeeded ? .unknown : status))
+            }
+        }
+        #expect(starts == 0 && checks == 15)
+        for provider in [Check.Provider.chatgpt, .claude, .antigravity] {
+            let attempt = Check(provider, signIn: true)
+            let answer = await attempt.read(current: { attempt }, status: { checks += 1; return .no },
+                                            signIn: { starts += 1; return .yes })
+            #expect(answer == (provider == .chatgpt ? .no : .yes))
+        }
+        #expect(starts == 2 && checks == 16)
+    }
+
+    @Test func recoveryNamesTheAccountAndDistinguishesUncertainty() {
+        for provider in [Check.Provider.chatgpt, .claude, .antigravity] {
+            let unknown = provider.message(.unknown), key = provider.message(.key)
+            #expect(unknown.contains(provider.name) && unknown.contains("verify") && !unknown.contains("signed out"))
+            #expect(key.contains(provider.name) && key.contains("charges"))
+            #expect(provider.message(.no).contains("signed out"))
+        }
+        #expect(Check.Provider.chatgpt.message(.key).contains("codex login in Terminal"))
+        #expect(Check.Provider.chatgpt.message(.unknown).contains("codex login status"))
+        #expect(Check.Provider.claude.message(.no).contains("Claude app"))
+    }
+
+    @Test @MainActor func returningToTheSameProviderRejectsLateChecksAndSignIns() async {
+        let pending = Check(.claude, signIn: true), replacement = Check(.claude)
+        var started = false
+        let skipped = await pending.read(current: { replacement }, status: { .no }, signIn: { started = true; return .yes })
+        #expect(skipped == nil && !started)
+        for signing in [false, true] {
+            let first = Check(.claude, signIn: signing), retry = Check(.claude)
+            var current = first
+            func switchAway() async -> Doctor.Sign {
+                current = Check(.chatgpt)
+                await Task.yield()
+                current = retry
+                return .no
+            }
+            let stale = await first.read(current: { current }, status: switchAway, signIn: switchAway)
+            #expect(stale == nil)
+            let latest = await retry.read(current: { current }, status: { .yes }, signIn: { .no })
+            #expect(latest == .yes)
+        }
+    }
+
+    @Test @MainActor func aCancelledCheckCannotReportAnAccount() async {
+        let task = Task { @MainActor in
+            let check = Check(.chatgpt)
+            return await check.read(current: { check }, status: {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .yes
+            }, signIn: { .no })
+        }
+        let result = await task.value
+        #expect(result == nil)
+    }
+}
+
 @Suite struct DoctorsFindings {
     @Test func allWell() {
         let all = looked()
