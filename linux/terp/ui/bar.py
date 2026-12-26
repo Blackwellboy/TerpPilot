@@ -6,6 +6,7 @@ import time
 
 from . import look
 from .look import u
+from ..app import BY_HAND, CLICK
 
 WIDE, RIM_X, RIM_Y, TALL, GAP = 420, 50, 26, 560, 8          # the pill at its widest, the room around it for its shadow, the height of the stage it stands on, the least distance to an edge
 STATES = ("hidden", "idle", "listening", "working", "asking", "done", "trouble", "typing")
@@ -201,6 +202,8 @@ class Bar:
             state = "working" if state == "thinking" else "trouble" if state in ("fail", "error") else "done"
         if force:
             self.entry.set_text("")
+        elif self.state == "asking" and state == "typing" and self.host.get("manual_approval", False):
+            return
         elif self.state == "typing" and state in ("idle", "listening", "done") or self.state == "typing" and state == "hidden" and self.entry.get_text().strip():
             self.under = (state, more)                  # what the user is writing stays
             return
@@ -246,11 +249,12 @@ class Bar:
         self.answer, self.asked_at = answer, time.monotonic()
         self.asked.set_text(question)
         self.scroll.get_vadjustment().set_value(0)
-        self.show("asking", text="Should I do this?", sub="Say yes or no" if self.under[0] == "listening" or self.state == "listening" else "Nothing happens until you answer", keyboard=keyboard)
+        sub = "Say yes or no" if self.under[0] == "listening" or self.state == "listening" else "Nothing happens until you answer"
+        self.show("asking", text="Should I do this?", sub=BY_HAND if self.host.get("manual_approval", False) else sub, keyboard=keyboard)
 
     def reply(self, yes: bool, spoken: bool = False) -> None:
         """The user's answer. A click that was already on its way when the question came up does not count as a yes."""
-        if not self.answer or yes and not spoken and time.monotonic() - self.asked_at < .45:
+        if not self.answer or yes and not spoken and time.monotonic() - self.asked_at < CLICK:
             return
         a, self.answer = self.answer, None
         self._keys(False)

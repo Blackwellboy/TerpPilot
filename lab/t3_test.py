@@ -15,6 +15,7 @@ from agent_connect.hub import Hub                                               
 
 BAD, START = [], time.time()
 HOME = Path(SCRATCH) / "t3home"
+PRICE_HELPER = "price-helper"
 iso = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - ago))
 
 
@@ -36,7 +37,7 @@ class World:
                          dict(id="p2", title="weather notes", workspaceRoot=str(HOME / "code" / "weather"))]
         self.threads = [thread("a1", "Login page", 5), thread("b2", "Fix the Firefox menu", 60, status="running", modelSelection=dict(instanceId="claudeAgent", model="opus[1m]")),
                         thread("c3", "Price list", 300, latestRunCompletedAt=iso(300)), thread("mcp:d4", "Nightly report", 4000, project="p2", pendingRuntimeRequest=dict(id="q", blocking=True)),
-                        thread("e5", "Old login idea", 8 * 86400), thread("price-helper", "A helper of the price list", 20, lineage=dict(relationshipToParent="subagent", rootThreadId="c3")),
+                        thread("e5", "Old login idea", 8 * 86400), thread(PRICE_HELPER, "A helper of the price list", 20, lineage=dict(relationshipToParent="subagent", rootThreadId="c3")),
                         thread("z9", "Put away", 1, archivedAt=iso(10))]
         self.visits = 0; self.old = False; self.talk, self.tokens, self.calls, self.opened, self.asked, self.protocol = {}, set(), [], [], [], "2"
         self.talk["c3"] = [("user_message", "What does the lamp cost?"), ("assistant_message", "Nine dollars."), ("reasoning", "hm")]
@@ -45,8 +46,8 @@ class World:
     def command(self, args, text):
         self.calls.append((args, text))
         if args[:3] == ["auth", "session", "issue"]:
-            self.tokens = {f"secret{len(self.calls)}"}
-            return dict(sessionId="sess1", token=f"secret{len(self.calls)}")
+            self.tokens.add(new := f"secret{len(self.calls)}")          # the others stay good, as in the real one: two that ask at the same time do not lock each other out
+            return dict(sessionId="sess1", token=new)
         if args[:2] == ["thread", "send"]:
             if args[2] not in {t["id"] for t in self.threads}:
                 return "Error: The thread was not found. (404)\n    at somewhere"
@@ -132,6 +133,17 @@ def thread_coverage():
         for bad in ({}, dict(threads=None), dict(threads={}), dict(threads=[{}]), dict(threads=[rows[0], rows[0]])):
             shell = bad
             check("an incomplete T3 shell is not an empty app", not hub.list(only=["t3"])[0]["ok"])
+        helper = dict(id=PRICE_HELPER, lineage=dict(relationshipToParent="subagent", rootThreadId="a"),
+                      pendingRuntimeRequest=dict(id="approve", blocking=True), pullRequests=[dict(number=77)])
+        shell = dict(threads=[*rows, helper, dict(id=PRICE_HELPER, title="Search")])
+        reply = hub.list(limit=1, only=["t3"])[0]
+        check("a helper and a visible thread cannot share an ID, even beyond the panel", not reply["ok"] and not reply["rows"], reply)
+        shell["threads"][-1]["id"] = "s1"
+        reply = hub.list(only=["t3"])[0]
+        check("distinct helper and Search IDs recover without moving the request or its link",
+              reply["ok"] and {r["id"] for r in reply["rows"]} == {"a", "b", "s1"} and
+              [r["id"] for r in reply["rows"] if r["state"] == NEEDS_YOU] == ["a"] and
+              [r["id"] for r in reply["rows"] if 77 in r.get("linked", ())] == ["a"], reply)
         shell = dict(threads=[])
         reply = hub.list(only=["t3"])[0]
         check("a real empty T3 list is complete", reply["ok"] and not reply["rows"] and not reply.get("partial"))

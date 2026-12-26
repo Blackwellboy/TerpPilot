@@ -136,11 +136,21 @@ def test_leaving_out_that_it_is_an_agent_does_not_help(pc):
     assert got["outcome"]["status"] == "declined" and len(pc.questions) == 1 and not pc.order.did
 
 
-def test_switching_it_off_locks_everybody_out(pc):
+def test_switching_it_off_locks_everybody_out(pc, monkeypatch):
     pc.in_()
+    # "working" is displayed before the guest passes its admission check.
+    # Disable only once this check is actually running, not while still queued.
+    checking = threading.Event()
+    wait = guests.Work.wait
+    def active(work, step, most):
+        if step.act == "check":
+            checking.set()
+        return wait(work, step, most)
+    monkeypatch.setattr(guests.Work, "wait", active)
     got = []
     t = threading.Thread(target=lambda: got.append(pc.ask("check", shows="never there", seconds=15)))
     t.start()
+    assert checking.wait(5)
     assert until(lambda: pc.app.state()["phase"] == "working")
     pc.settings.set(agents=False)
     t.join(5)

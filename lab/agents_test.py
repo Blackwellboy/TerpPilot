@@ -243,6 +243,12 @@ def stop_identity(a, h, claude, codex, send, text):
     with patch.object(claude, "list", side_effect=[[original], [ad._conv(dict(reg, hostSessionId="B"))]]):
         fails(send, "session changed")
         assert not claude.sent
+    # The last read can block even after he said yes. A stop is tied to
+    # the running job, never to a later idle or replacement connection.
+    for changed in (dict(original, state=IDLE), dict(original, _pid=78), dict(original, _stop_source=None)):
+        with patch.object(claude, "list", side_effect=[[original], [original], [changed]]):
+            fails(send, "same visible chat")
+            assert not claude.sent and not a.kept
     with patch.object(claude, "list", return_value=[original]), patch.object(claude, "send", wraps=claude.send) as out:
         assert "cannot confirm" in send()
         target = out.call_args.args[0]
@@ -702,7 +708,11 @@ def waiting_chat():
         a.kept = [dict(app="claude", id="c1", name="Pricing", text="the draft", at=time.time(), answer=False, shut=False, ask=ask)]
         row = dict(app="claude", id="c1", title="Pricing", place="Shop", status="idle", _pid=1)
         a.private = lambda app, title="": title in hidden
-        a.look = lambda only: [dict(ok=not (a.host.asked and change == "timeout"), rows=[row])]
+        def lookup(only, *, exhaustive):
+            assert exhaustive and only == ["claude"]
+            return [dict(ok=not (a.host.asked and change == "timeout"), rows=[row],
+                         partial=bool(a.host.asked and change == "partial"))]
+        a.look = lookup
         a.save = lambda: None
         a.deliver = lambda conv, *args, **kw: sent.append(conv["_pid"])
 
@@ -725,7 +735,8 @@ def waiting_chat():
         assert len(a.host.asked) == int(ask)
         return a, sent
 
-    for change in ("private", "app", "id", "title", "place", "_project", "by", "replaced", "closed", "timeout"):
+    for change in ("private", "app", "id", "title", "place", "_project", "by", "replaced", "closed", "timeout",
+                   "partial", "_binding", "_request", "_live_turn", "extra", "_path"):
         a, sent = once(change)
         assert not sent and a.kept and not a.host.known, change
     a, sent = once("private", yes=False)

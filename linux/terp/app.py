@@ -5,6 +5,7 @@ The parts (voice, windows, brains, keys) come from wiring.py, some of them later
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import re
 import threading
@@ -13,13 +14,14 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from . import core
+from . import chess_game, core
 from .core import Halt, Outcome, Step, Trouble, cut, flat
 
 log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
+BY_HAND = "Click Yes or run terppilot yes in your terminal."
 LONG = 4000                 # milliseconds: who waited so long may have looked away
 LOCKED = "The screen is locked, so I do nothing"
 MANY = 12                   # watches at once, and requests that wait
@@ -37,6 +39,8 @@ class Next:
     enter: Callable[[Any], Outcome | None] | None = None    # asked before it begins: is this program let in? An Outcome ends it there
     work: Callable[[Any], Outcome] | None = None            # done with the pilot instead of a goal: a look or steps of another program
     first: str = ""                                         # short words to try before the goal: a correction may be a request of its own
+    direct: bool = False                                # a final phrase or the owner typing into this window
+    began: float = 0.0                                  # a reply must have begun after the side question
 
     def tell(self, what: str, **more: Any) -> None:
         if self.told:
@@ -95,9 +99,13 @@ class Assistant:
         self.loudness = 0.0
         self.waiting: deque[Next] = deque()
         self.watches: list[Any] = []
+        self._watch_epoch = 0
+        self._visit = 0
         # what goes on
         self.job: Next | None = None
         self.trial: Trial | None = None
+        self.chess_report = ""                          # only the latest requested return, in memory
+        self._report_job: Next | None = None             # Clear History can withdraw it before the game finishes
         self.talk_: list[str] = []                          # the conversation so far, for the brain
         self.partial, self.began, self.tried, self.held_final = "", 0.0, "", None
         self.begun: tuple[str, float] | None = None         # "Open", and then a pause
@@ -109,11 +117,13 @@ class Assistant:
         self.halting = self.instead = self.locked = self.looking = self.numbered = self.closing = self.cut_off = False
         self.amend: Next | None = None                      # what to do as soon as the job that it corrects has ended
         self.answer_: Callable[[bool], None] | None = None
+        self.manual_approval = threading.Event()            # once required, stays required for this question
+        self._manual_saving = threading.Event()            # covers new questions before the worker saves the switch
         self.chain: int | None = None
         self.runs = self.sheet = self.book = 0
         self.written: list[tuple[int, int | None, str]] = []
         self.escaped = self.looked_at = self.looked_again = self.settings_at = self.last_word = 0.0
-        self.late: list[str] = []
+        self.late: list[tuple[str, Callable[[], bool] | None]] = []
         self.streamed = ""
         self.did: list[str] = []                            # the steps of this job so far
         self.writer: threading.Thread | None = None
@@ -313,10 +323,10 @@ class Assistant:
         self._do(self._answer, yes, asked, at)
 
     def _answer(self, yes: bool, asked: float | None, at: float) -> None:
-        if asked is not None and abs(asked - self.asked_at) > .001:
+        if (yes or asked is not None) and asked != self.asked_at:
             return
         if not yes or at - self.asked_at > CLICK:
-            self._reply(yes)
+            self._reply(yes, by_hand=True)
 
     def run_routine(self, name: str) -> None:
         def go() -> None:
@@ -331,6 +341,10 @@ class Assistant:
     def clear_history(self) -> None:
         def go() -> None:
             self.talk_ = []
+            self.chess_report = ""
+            self._report_job = None
+            if self.parts.pilot:
+                self.parts.pilot.drop_side()
             self.parts.clear_history()
             self.parts.brains.reset()
         self._do(go)
@@ -381,11 +395,23 @@ class Assistant:
                 self.shortcut, self.shortcut_note = k.shown, k.note
         self._do(go)
 
+    def require_manual(self, saving: threading.Event) -> None:
+        # Settings are saved in order. An earlier write finishing must never
+        # release a later request to require the button (on, off, on).
+        self._manual_saving = saving
+        self.changed({"manual_approval"})
+
     def changed(self, names: set[str]) -> None:
         """Settings are different now."""
         from .wiring import BRAIN
+        if "manual_approval" in names:
+            # Either direction means this question was subject to manual approval.
+            # Close the voice route now, before an already queued transcript runs.
+            self.manual_approval.set()
 
         def go() -> None:
+            if "manual_approval" in names and self.phase == "holding" and self.manual_approval.is_set():
+                self.sub = BY_HAND
             if any(BRAIN.fullmatch(n) for n in names):
                 self.talk_ = []                             # what was said to one brain is not passed on to another
             if "speaks" in names and not self.settings.get("speaks"):
@@ -395,10 +421,17 @@ class Assistant:
     def away(self, gone: bool) -> None:
         """The screen is locked, or the PC goes to sleep. Nobody is there to talk to: the microphone closes, and nothing waits for a yes."""
         def go() -> None:
+            if self.locked != gone:
+                self._visit += 1
+                self._watch_epoch += 1
             self.locked = gone
             if gone:
+                if not self.looking:
+                    for w in self.watches:
+                        if getattr(w, "repeat", False):
+                            w.withheld(w.present)
                 if self.job or self.speaking or self.dictating:
-                    self._stop()
+                    self._stop(end_watches=False)
                 self._forget()
                 self._hang_up()
         self._do(go)
@@ -512,6 +545,7 @@ class Assistant:
     def _drop(self) -> None:
         self.numbered = False
         self.parts.pilot.drop_choice()
+        self.parts.pilot.drop_side()
 
     def _mute(self, on: bool | None = None) -> None:
         if not self.open or on == self.muted:
@@ -585,10 +619,13 @@ class Assistant:
         self.began = self.began or at
         rolling = bool(self.parts.pilot and self.parts.pilot.rolling)
         # "Stop" never waits for a pause.
-        if words.is_stop(text) and (self.busy or self.trial or rolling or self.speaking) or rolling and words.is_enough(text):
+        monitoring = any(getattr(w, "repeat", False) for w in self.watches)
+        if words.is_stop(text) and (self.busy or self.trial or rolling or self.speaking or monitoring) or rolling and words.is_enough(text):
             self.partial = ""
             self._voice("hush")
-            return self._stop() if self.busy or self.trial or rolling else None
+            if self.parts.pilot:
+                self.parts.pilot.drop_side()
+            return self._stop() if self.busy or self.trial or rolling or monitoring else None
         if not final:
             self.partial = text
             if self.phase == "holding" and words.verdict(text, self.question) == "no" and words.only_answer(text) and len(words.clean(text).split()) > 1:
@@ -650,14 +687,11 @@ class Assistant:
             return
         if self.phase == "holding":
             v = words.verdict(t, self.question)
-            late = at and at < self.asked_at + (CLICK if typed else 0)          # it was begun before the question was there
-            if v == "yes" and (late or not typed and self._echo(t, at)):
-                self.sub = "Say yes or no"
-                return
-            if v is None:
-                if late:
-                    return self._wait(Next(t))
-                self.sub = "Please say yes or no"
+            late = at and at <= self.asked_at + (CLICK if typed else 0)         # it must have begun after the question was there
+            if v is None and late:
+                return self._wait(Next(t, direct=True))
+            if v is None or v == "yes" and (late or not typed and self._echo(t, at)):
+                self.sub = BY_HAND if self.manual_approval.is_set() else "Please say yes or no" if v is None else "Say yes or no"
                 return
             if v == "no" and not words.only_answer(t) and not words.is_stop(t):
                 self.instead = True                                            # "no, send it to Ada instead"
@@ -666,6 +700,9 @@ class Assistant:
             return self._reply(v == "yes")
         if words.is_stop(t):
             return self._stop()
+        if (not typed and self.parts.pilot and self.parts.pilot.answering_chess_side(t)
+                and (self._talks() or 0 < at <= self.quiet_since)):
+            return  # part of our own question, not a choice
         if self.dictating:
             if words.ends_dictation(t):
                 self.dictating = False
@@ -675,6 +712,8 @@ class Assistant:
             self._voice("hush")
             return self._hang_up()
         mode = words.mode(t)
+        if mode and self.parts.pilot:
+            self.parts.pilot.drop_side()
         if mode == "hush":
             self._quiet(True)
             return self._tell("Quiet mode is on", aloud=False)
@@ -689,7 +728,7 @@ class Assistant:
             self.dictating, self.written = True, []
             self.book += 1
             return self._put("Dictating", "Say “done” to end")
-        self._request(Next(t))
+        self._request(Next(t, direct=True, began=at or time.time()))
 
     def _echo(self, t: str, at: float = 0.0) -> bool:
         """Terp may hear itself read the question out. A yes that stands in the question counts only once it is quiet."""
@@ -721,6 +760,8 @@ class Assistant:
             return self._halt()
         if self.job or self.busy or self.waiting:
             return self._wait(n)
+        if self._returning(n):
+            return self._begin(n)
         r = self.parts.routine(n.goal) if mine else None
         if r:
             return self._run(r)
@@ -802,8 +843,9 @@ class Assistant:
             raise Trouble("I don't dictate into a terminal")
         if gate.question(Step(do="type", text=text), s, text, gate.Context()):
             raise Trouble("I don't dictate into that box")
-        s.type(text + " ")
-        self.written.append((s.key, box.id if box is not None else None, text + " "))
+        written = text + core.word_space(text)
+        s.type(written)
+        self.written.append((s.key, box.id if box is not None else None, written))
 
     def _no_dictation(self, why: str, book: int) -> None:
         """This dictation cannot go on. A newer one can."""
@@ -814,6 +856,13 @@ class Assistant:
 
     # ---- a job ----
 
+    def _returning(self, n: Next) -> bool:
+        if not self.chess_report or not n.direct or n.source != "you" or n.of is not None or n.done or n.told:
+            return False
+        words = flat(n.goal).lower().replace("’", "'").rstrip(".!?")
+        return words in {"i'm back", "im back", "i am back", "we're back", "we are back", "i've returned", "i have returned",
+                         "what was the chess result", "what was the chess score", "tell me the chess score", "tell me the chess result"}
+
     def _begin(self, n: Next, quick: bool = False) -> None:
         if self._nobody():                                                      # every way to a job leads through here: undo, a routine, one that waited
             self._rested()
@@ -822,6 +871,25 @@ class Assistant:
         self._voice("hush")
         self.halting, self.cut_off, self.streamed, self.did, self.job = False, False, "", [], n
         self.trial = Trial(n.goal) if quick else None
+        p = self.parts.pilot
+        answering = (not quick and n.direct and n.source == "you" and p
+                     and p.answering_chess_side(n.goal, n.began))
+        # A new direct request consumes any question inside Pilot.run, including
+        # an ambiguous answer. Reject callers and early replies before that.
+        if p and not quick and (not n.direct or not answering and p.answering_chess_side(n.goal) or self._returning(n)):
+            p.drop_side()
+        if not quick and self._returning(n):
+            # The owner sees and hears this once. Normal job completion would
+            # copy it into history, the next model prompt and event callbacks.
+            report, self.chess_report = self.chess_report, ""
+            self.job = None
+            self._rested()
+            self._tell(report)
+            return self._finish_push()
+        if (not quick and n.source == "you" and n.of is None and not n.work and not n.enter
+                and (answering or chess_game.requested(n.goal))):
+            self.chess_report = ""
+            self._report_job = n
         if self.parts.pilot:
             self.parts.pilot.arm()
         if not quick:
@@ -858,7 +926,7 @@ class Assistant:
             if o is None and n.work:
                 theirs["work"] = lambda: n.work(p)
             if o is None:
-                o = p.run(n.goal, quick=quick, armed=True, more=more, talk=talk, **theirs)
+                o = p.run(n.goal, quick=quick, armed=True, more=more, talk=talk, direct=n.direct, **theirs)
         except Halt:
             o = Outcome("stopped", "Stopped")
         except (Trouble, core.Down, core.Failed, core.Unsure) as e:
@@ -875,6 +943,15 @@ class Assistant:
         shown = bool(self.trial and self.trial.shown)
         self.job = self.trial = None
         self.answer_ = None                                                    # nobody waits for one any more
+        reporting, self._report_job = self._report_job is n, None
+        if o and (report := getattr(o, "on_return", "")):
+            # Separate the deferred reply before history, callbacks or a
+            # correction can copy the outcome. A guest cannot replace it.
+            o = replace(o, on_return="")
+            if reporting and not self.amend and not self.halting and not private and o.status in ("done", "unproven"):
+                self.chess_report = report
+            elif not o.aloud:
+                o = replace(o, say="The chess game ended." if o.status == "done" else "I couldn't verify the result.")
         if self.amend:
             a, self.amend, self.halting = self.amend, None, False
             did = "; ".join(cut(d, 80) for d in self.did[-6:])
@@ -971,7 +1048,7 @@ class Assistant:
         if not self.waiting or self.job or self._talks() or self.busy:
             return
         n = self.waiting.popleft()
-        if n.of is None and n.source == "you" and (r := self.parts.routine(n.goal)):
+        if not self._returning(n) and n.of is None and n.source == "you" and (r := self.parts.routine(n.goal)):
             self.waiting.extendleft(reversed(self._steps(r)))
             n.over(Outcome("done", "Started"))
             return self._next()
@@ -993,11 +1070,18 @@ class Assistant:
         p = self.parts.pilot
         if p:
             p.halt()
+        self._watch_epoch += 1
         if self.answer_:
             self._reply(False)
 
-    def _stop(self) -> None:
+    def _stop(self, *, end_watches: bool = True) -> None:
+        self.chess_report = ""
+        self._report_job = None
         self._forget()
+        if end_watches:
+            self.watches = [w for w in self.watches if not getattr(w, "repeat", False)]
+        if not self.job:
+            self._watch_epoch += 1
         a, self.amend = self.amend, None
         if a:
             a.over(Outcome("stopped", "Stopped"))                               # or whoever asked for the correction waits for ever
@@ -1023,7 +1107,10 @@ class Assistant:
 
     def _escape(self) -> None:
         now = time.monotonic()
-        if now - self.escaped < .7 and (self.job or self.speaking or self.dictating or self.parts.pilot and self.parts.pilot.rolling):
+        if now - self.escaped < .7 and self.parts.pilot:
+            self.parts.pilot.drop_side()
+        if now - self.escaped < .7 and (self.job or self.speaking or self.dictating or self.parts.pilot and self.parts.pilot.rolling
+                                       or any(getattr(w, "repeat", False) for w in self.watches)):
             self._stop()
         self.escaped = now
 
@@ -1031,9 +1118,12 @@ class Assistant:
 
     def tell(self, what: str, **more: Any) -> None:
         """The pilot's `emit`, from any thread. In this order, and all of it before the job counts as over."""
-        self._do(self._on, what, more)
+        self._do(self._on, what, more, self._watch_epoch)
 
-    def _on(self, what: str, more: dict[str, Any]) -> None:
+    def _on(self, what: str, more: dict[str, Any], watch_epoch: int) -> None:
+        # A Stop can already be queued when the pilot reports a new watch.
+        if what in ("watch", "unwatch") and (watch_epoch != self._watch_epoch or self.halting or self.closing or self._nobody()):
+            return
         if what == "thinking":
             if self.phase == "working":
                 self.sub = "Thinking"
@@ -1054,6 +1144,8 @@ class Assistant:
         elif what == "watch":
             w = more.get("watch")
             if w is not None:
+                if getattr(w, "repeat", False) and self.parts.shut(w.screen):
+                    return
                 same = getattr(w, "same", None)
                 self.watches = [o for o in self.watches if not (same and same(o))] + [w]
         elif what == "unwatch":
@@ -1093,9 +1185,14 @@ class Assistant:
             question = f"Another program on this PC ({cut(flat(self.job.source), 30)}) asked for this. {question}"
         if self.trial:
             self.trial.shown = True
+        self.manual_approval = threading.Event()
+        if self._manual_saving.is_set() or self.settings.get("manual_approval"):
+            self.manual_approval.set()
         self.answer_, self.phase, self.question = reply, "holding", question
-        self.asked_at = self.shown_at = time.time()
-        self.line, self.sub, self.yours = "Should I do this?", "Say yes or no" if self.open and not self.muted else "", False
+        # The terminal and the bar send this timestamp back as the question's identity.
+        self.asked_at = self.shown_at = max(time.time(), math.nextafter(self.asked_at, math.inf))
+        self.line, self.yours = "Should I do this?", False
+        self.sub = BY_HAND if self.manual_approval.is_set() else "Say yes or no" if self.open and not self.muted else ""
         self.partial = ""                                                      # a yes from before the question does not count
         self.job.tell("hold", question=question)
         self._emit("hold", question=question, asked=self.asked_at)
@@ -1104,9 +1201,14 @@ class Assistant:
             self.parts.later(self.parts.notify, "TerpPilot needs your yes", question + "\nNothing happens until you answer in the bar, or with “terppilot yes” or “terppilot no” in a terminal.", True)
         if self.open and not self.quiet and self.settings.get("speaks"):
             q = flat(question)
-            self._voice("say", cut(q, 200) + " There is more on the screen. Should I?" if len(q) > 240 else q.rstrip(".?") + ". Should I?")
+            prompt = cut(q, 200) + " There is more on the screen." if len(q) > 240 else q.rstrip(".?") + "."
+            self._voice("say", prompt + " " + (BY_HAND if self.manual_approval.is_set() else "Should I?"))
 
-    def _reply(self, yes: bool) -> None:
+    def _reply(self, yes: bool, *, by_hand: bool = False) -> None:
+        if yes and not by_hand and (self.settings.get("manual_approval") or self.manual_approval.is_set()):
+            self.manual_approval.set()
+            self.sub = BY_HAND
+            return
         reply, self.answer_ = self.answer_, None
         if not reply:
             return
@@ -1149,8 +1251,10 @@ class Assistant:
         if self.phase == "holding" and wall - self.asked_at > STALE:
             self._reply(False)
         if self.late and not self.busy and not self._talks() and not self.locked:
-            l, self.late = ". ".join(self.late), []
-            self._tell(l)
+            waiting, self.late = self.late, []
+            messages = [text for text, current in waiting if current is None or current()]
+            if messages:
+                self._tell(". ".join(messages))
         # What was said or done stays for a moment, then only the mark is left.
         idle = self.line and not self.speaking and not self.partial
         if idle and self.phase == "listening" and self.line not in ("Muted", "Listening") and not self.dictating and wall - self.shown_at > max(2.6, 1.2 + len(self.line) * .055):
@@ -1171,32 +1275,72 @@ class Assistant:
 
     def _look_out(self) -> None:
         self.looking, self.looked_at, all_ = True, time.monotonic(), list(self.watches)
+        visit = self._visit
+        previous = {id(w): w.present for w in all_ if getattr(w, "repeat", False)}
 
         def go() -> None:
             news = []
             for w in all_:
                 try:
+                    if not self._watch_current(w, visit):
+                        # Still return a result so a lock clears any pending confirmation.
+                        news.append((w, "nothing", ""))
+                        continue
                     s = getattr(w, "screen", None)
                     if s is not None and self.parts.shut(s):                    # it was not when the watch began
                         news.append((w, "lost", f"I stopped waiting for {w.what}, because that window is private now"))
                     else:
-                        news.append((w, *w.look()))
+                        result = w.look(lambda w=w: self._watch_live(w, visit)) if getattr(w, "repeat", False) else w.look()
+                        if s is not None and self.parts.shut(s):
+                            result = "lost", "I stopped watching because the window became private"
+                        news.append((w, *result))
                 except Exception as e:
                     log.error("watch: %s", trace(e))
                     news.append((w, "lost", f"I can't watch {getattr(w, 'what', 'that')} any more"))
-            self._do(self._seen, news)
+            self._do(self._seen, news, visit, previous)
         self.parts.later(go)
 
-    def _seen(self, news: list) -> None:
+    def _watch_current(self, watch: Any, visit: int) -> bool:
+        # Stop/removal and screen changes can happen while a notification
+        # is in the worker queue or the voice is waiting for a quiet moment.
+        return (not self.closing and visit == self._visit and not self._nobody()
+                and any(w is watch for w in self.watches))
+
+    def _watch_live(self, watch: Any, visit: int) -> bool:
+        return (self._watch_current(watch, visit) and not getattr(watch.screen, "private_now", False)
+                and not self.parts.shut(watch.screen))
+
+    def _seen(self, news: list, visit: int | None = None, previous: dict[int, bool] | None = None) -> None:
         self.looking = False
+        if visit is None:
+            visit = self._visit
         for w, kind, text in news:
-            if kind != "nothing" and w in self.watches:
+            if w not in self.watches:
+                continue
+            repeating = getattr(w, "repeat", False)
+            if self.closing or self.locked or repeating and not self._watch_live(w, visit):
+                if kind == "lost":
+                    self.watches.remove(w)
+                elif repeating:
+                    # A read that straddled a lock must not count, even
+                    # if the owner returned before this callback ran.
+                    w.withheld((previous or {}).get(id(w), False))
+                continue
+            if kind == "nothing":
+                continue
+            current = None
+            if kind != "happened" or not repeating:
                 self.watches.remove(w)
-                if kind == "happened":
-                    self.parts.sound("complete")
-                if self.unseen():
-                    self.parts.later(self.parts.notify, "TerpPilot", sentence(text))
-                self._announce(sentence(text))
+            else:
+                current = lambda w=w: self._watch_live(w, visit)
+            if kind == "happened":
+                self.parts.sound("complete", current)
+            if self.unseen():
+                def notify(message=sentence(text), live=current):
+                    if live is None or live():
+                        self.parts.notify("TerpPilot", message)
+                self.parts.later(notify)
+            self._announce(sentence(text), current)
 
     # ---- telling ----
 
@@ -1222,10 +1366,10 @@ class Assistant:
         """A timer is due. The sound and the notification are done already."""
         self._do(lambda: self._announce(str(getattr(rung, "words", "") or "Your timer is done")))
 
-    def _announce(self, text: str) -> None:
+    def _announce(self, text: str, current: Callable[[], bool] | None = None) -> None:
         """After the question, or the job."""
         if self.busy or self.job or self._talks() or self.locked:
-            self.late.append(text.rstrip("."))
-        else:
+            self.late.append((text.rstrip("."), current))
+        elif current is None or current():
             self._tell(text)
         self.refresh()

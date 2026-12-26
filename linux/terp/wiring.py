@@ -147,7 +147,7 @@ def voice_settings(s: Any) -> dict[str, Any]:
                 ears_address=s.get("ears_address") or "", ears_server_model=s.get("ears_server_model") or "", ears_key=s.get("ears_key") or "",
                 voice="off" if voice == "off" else "server" if s.get("voice_address") else "local", voice_name="" if voice == "off" else voice,
                 voice_address=s.get("voice_address") or "", voice_server_model=s.get("voice_server_model") or "", voice_key=s.get("voice_key") or "",
-                language=(s.get("language") or "").replace("-", "_").split("_")[0], speed=round(100 * float(s.get("speed") or 1)), mic=s.get("mic") or "", barge=bool(s.get("barge", True)))
+                language=(s.get("language") or "").replace("-", "_").split("_")[0].lower(), speed=round(100 * float(s.get("speed") or 1)), mic=s.get("mic") or "", barge=bool(s.get("barge", True)))
 
 
 USE = dict(server="local", anthropic="api")                 # as brains/ calls them
@@ -382,10 +382,17 @@ class Parts:
 
     def deaf(self) -> str:
         """Why it cannot hear although there is a voice, or ""."""
-        if not type(self.voice).__module__.endswith("voice.talk") or voice_settings(self.settings)["ears"] != "local":
+        if not type(self.voice).__module__.endswith("voice.talk"):
+            return ""
+        settings = voice_settings(self.settings)
+        if settings["ears"] != "local":
             return ""
         from .voice import ears
-        return "" if ears.installed() else "I can't hear yet: there is no speech model on this PC. Choose one under Settings, Voice. Until then, type to me."
+        try:
+            ears.local_name(settings)
+        except Down as e:
+            return str(e)
+        return self.voice.ears.failed
 
     def shut(self, screen: Any) -> str:
         """Why TerpPilot stays out of this window, or ""."""
@@ -428,10 +435,13 @@ class Parts:
         if self.services:
             self.services.history.add(goal, o, app=app, private=private)
 
-    def sound(self, name: str) -> None:
+    def sound(self, name: str, current: Callable[[], bool] | None = None) -> None:
         system = getattr(self.services, "system", None)
         if system and self.settings.get("sounds", True):
-            self.later(system.sound, name)
+            def play():
+                if current is None or current():
+                    system.sound(name)
+            self.later(play)
 
     def notify(self, title: str, text: str = "", urgent: bool = False) -> None:
         """For when nobody may see the bar. Only a question stays until it is answered."""

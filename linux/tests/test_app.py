@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fake import FakeDesktop, FakeScreen, row  # noqa: E402
 from terp.app import Assistant, corrects  # noqa: E402
 from terp.core import Halt, Outcome, Trouble  # noqa: E402
+from terp.pilot import Told  # noqa: E402
 from terp.services import LinuxServices  # noqa: E402
 from terp.wiring import Parts  # noqa: E402
 
@@ -27,7 +28,7 @@ class Pilot:
 
     halted = property(lambda s: s._halted.is_set())
 
-    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False):
+    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True):
         self.ran.append(goal)
         self.guests.append(guest)
         self.quick.append(quick)
@@ -42,6 +43,8 @@ class Pilot:
     def chooses(self, t): return False
     def may_choose(self, t): return False
     def drop_choice(self): pass
+    def answering_chess_side(self, goal, at=0): return False
+    def drop_side(self): pass
     def look_again(self): pass
     def keep(self, back): pass
 
@@ -122,6 +125,181 @@ def test_typed(terp):
     assert until(lambda: [h["goal"] for h in terp.history()] == ["rename the file"])
 
 
+CHESS = "Play chess and tell me who won when I get back"
+READY = "Chess report ready. Say “I’m back”."
+
+
+def chess_report(text="White won."):
+    return Told(status="done", say=READY, aloud=False, on_return=text)
+
+
+def play_chess(terp):
+    terp.pilot.does[CHESS] = chess_report()
+    terp.said(CHESS)
+    assert until(lambda: terp.state()["line"] == READY) and idle(terp)
+
+
+@pytest.mark.parametrize("before", ["normal", "stop", "clear", "locked", "request", "early", "escape", "voice stop"])
+def test_only_the_owners_next_answer_can_continue_a_chess_report(terp, before):
+    from fake import FakeBrain
+    from terp.pilot import Pilot as RealPilot
+
+    s = FakeScreen([row(1, "button", "Square e4"), row(2, "text", "White to move"),
+                    row(3, "text", "1. Nf3 Nc6"), row(4, "text", "00:59")], app="Chess")
+    s.on_press = lambda screen, _: screen.swap(2, label="1-0")
+    brain = FakeBrain(dict(do="click", id=1))
+    p = RealPilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    p._rest = lambda _: None
+    terp.parts.desktop = p.desktop
+    terp.parts.pilot = p
+    earlier = time.time()
+    terp.said(CHESS)
+    assert until(lambda: p.answering_chess_side("White")) and idle(terp)
+    assert not brain.freshened and not s.pressed
+    if before == "stop":
+        terp.said("stop")
+    elif before == "clear":
+        terp.clear_history()
+    elif before == "locked":
+        terp.away(True)
+        terp.away(False)
+    elif before == "escape":
+        terp.escape()
+        terp.escape()
+    elif before == "voice stop":
+        call(terp)
+        terp.voice_is("speaking")
+        terp.heard("Stop", False)
+    if before == "request":
+        terp.request("White", source="you")
+    elif before == "early":
+        terp._do(terp._said, "White", earlier)
+    else:
+        terp.said("White")
+    assert until(lambda: terp.talk_ and terp.talk_[-2] == "user: White") and idle(terp)
+    if before == "normal":
+        assert s.pressed == [1] and "White won" in terp.chess_report
+        assert "White won" not in repr(terp.talk_)
+        terp.said("I'm back")
+        assert until(lambda: "White won" in terp.state()["line"]) and not terp.chess_report
+    else:
+        assert not s.pressed and not brain.freshened and not terp.chess_report
+
+
+def test_chess_report_is_private_until_the_owner_returns_once(terp, caplog):
+    caplog.set_level("DEBUG", logger="terp")
+    events, done = [], []
+    terp.on_event(lambda name, data: events.append((name, repr(data))))
+    terp.pilot.does[CHESS] = chess_report()
+    terp.request(CHESS, done=done.append)
+    assert until(lambda: done) and idle(terp)
+    assert done[0].say == READY and not terp.v.said
+    assert until(lambda: any(h["say"] == READY for h in terp.history()))
+    assert any(name == "rest" and READY in data for name, data in events)
+
+    # A caller that can see the response does not count as the owner returning.
+    terp.request("tell me the chess result", done=done.append)
+    assert until(lambda: len(done) == 2) and idle(terp)
+    assert "White won" not in repr((done, events, terp.history(), terp.pilot.talk, terp.v.said))
+    ran = list(terp.pilot.ran)
+    terp.said("I’m back")
+    assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
+    assert terp.pilot.ran == ran and terp.v.said.count("White won.") == 1
+    terp.said("tell me the chess result")
+    assert until(lambda: terp.pilot.ran == ran + ["tell me the chess result"]) and idle(terp)
+    assert "White won" not in repr((terp.state(), done, events, terp.history(), terp.talk_, terp.pilot.talk, caplog.text))
+
+
+@pytest.mark.parametrize("second", ["immediate", "unproven", "deferred"])
+def test_a_new_owner_game_supersedes_the_previous_report(terp, second):
+    play_chess(terp)
+    goal = "Play a full game of chess."
+    if second == "deferred":
+        goal += " Report the score on my return."
+        terp.pilot.does[goal] = chess_report("0-1")
+    else:
+        terp.pilot.does[goal] = Outcome("done", "Black won.") if second == "immediate" else Outcome("unproven", "Result unclear.")
+    terp.said(goal)
+    assert until(lambda: goal in terp.pilot.ran) and idle(terp)
+    terp.said("I'm back")
+    expected = "0-1" if second == "deferred" else "Did I'm back"
+    assert until(lambda: terp.state()["line"] == expected) and idle(terp)
+    assert "White won" not in repr((terp.v.said, terp.history(), terp.pilot.talk))
+
+
+def test_clear_history_withdraws_a_chess_report_still_in_flight(terp):
+    release = threading.Event()
+    def playing(p, goal):
+        release.wait(5)
+        return chess_report()
+    terp.pilot.does[CHESS] = playing
+    try:
+        terp.said(CHESS)
+        assert until(lambda: terp.pilot.ran == [CHESS])
+        resets = terp.parts.brains.resets
+        terp.clear_history()
+        assert until(lambda: terp.parts.brains.resets > resets)
+    finally:
+        release.set()
+    assert idle(terp) and not terp.chess_report
+    terp.said("I'm back")
+    assert until(lambda: terp.state()["line"] == "Did I'm back") and idle(terp)
+    assert "White won" not in repr((terp.v.said, terp.history(), terp.pilot.talk))
+
+
+def test_queued_return_uses_the_finished_game_without_another_plan(terp):
+    release = threading.Event()
+
+    def playing(p, goal):
+        release.wait(5)
+        return chess_report()
+
+    terp.pilot.does[CHESS] = playing
+    try:
+        terp.said(CHESS)
+        assert until(lambda: terp.pilot.ran == [CHESS])
+        terp.said("tell me the chess result")
+        assert until(lambda: terp.state()["next"] == ["tell me the chess result"])
+    finally:
+        release.set()
+    assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
+    assert terp.pilot.ran == [CHESS]
+
+
+@pytest.mark.parametrize("source", ["codex", "schedule", "routine"])
+def test_automation_cannot_read_or_replace_the_owners_chess_report(terp, source):
+    play_chess(terp)
+    got = []
+    ask, plant = "tell me the chess result", "Play a full game of chess. Report the result when I return."
+    terp.pilot.does[plant] = chess_report("Black won.")
+    if source == "routine":
+        terp.parts.services.routines.add("morning", [ask, plant])
+        terp.run_routine("morning")
+        assert until(lambda: plant in terp.pilot.ran) and idle(terp)
+    else:
+        terp.request(ask, source=source, done=got.append)
+        terp.request(plant, source=source, done=got.append)
+        assert until(lambda: len(got) == 2) and idle(terp)
+    assert "White won" not in repr((got, terp.v.said, terp.history()))
+    assert "Black won" not in repr(got)
+    ran = list(terp.pilot.ran)
+    terp.said("tell me the chess result")
+    assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
+    assert terp.pilot.ran == ran
+
+
+@pytest.mark.parametrize("cancel", ["stop", "clear_history"])
+def test_forgetting_the_chess_report(terp, cancel):
+    play_chess(terp)
+    getattr(terp, cancel)()
+    terp.said("check the time")
+    assert until(lambda: terp.state()["line"] == "Did check the time") and idle(terp)
+    terp.said("I’m back")
+    assert until(lambda: terp.state()["line"] != "Did check the time") and idle(terp)
+    assert "White won" not in repr((terp.state(), terp.v.said))
+
+
 def test_one_at_a_time(terp):
     terp.pilot.does["first"] = lambda p, g: time.sleep(.2) or Outcome("done", "One")
     terp.said("first")
@@ -194,6 +372,132 @@ def test_yes_by_voice(terp):
     assert terp.v.said[-1].endswith("Should I?")
     say(terp, "yes")
     assert idle(terp) and terp.state()["line"] == "Sent"
+
+
+def test_manual_approval_only_the_current_button(terp, face, monkeypatch):
+    monkeypatch.setattr("terp.app.CLICK", 0)                                # exercise the gate after the click delay
+    terp.settings.set(manual_approval=True)
+    call(terp)
+    held(terp)
+    assert until(lambda: face.ui.named("ask"))
+    (_, answer), _ = face.ui.named("ask")[0]
+    asked = terp.state()["asked"]
+    assert until(lambda: time.time() > asked)
+    assert "Click Yes" in terp.state()["sub"] and "Click Yes" in terp.v.said[-1]
+    say(terp, "yes")
+    terp.said("yes, do it")
+    terp.request("yes")
+    terp.show("type")
+    terp.answer(True)                                                       # no question attached
+    terp.answer(True, asked - .0005)                                        # almost the same is not this one
+    seen = []
+    terp._do(lambda: seen.append((terp.phase, terp.asked_at)))
+    assert until(lambda: seen) and seen == [("holding", asked)] and not face.ui.named("answered")
+    assert not any(a == ("typing",) for a, _ in face.ui.named("show"))
+    answer(True)
+    assert idle(terp) and terp.state()["line"] == "Sent"
+    held(terp)                                                              # even the same question is a new one
+    answer(True)
+    say(terp, "no")
+    assert idle(terp) and terp.state()["line"] == "I left it"
+
+
+def test_manual_approval_toggle_blocks_already_heard_yes(terp):
+    call(terp)
+    held(terp)
+    entered, resume = threading.Event(), threading.Event()
+    terp._do(lambda: (entered.set(), resume.wait(2)))
+    try:
+        assert entered.wait(1)
+        say(terp, "yes")
+        for on in (True, False):
+            terp.settings.set(manual_approval=on)
+            terp.changed({"manual_approval"})
+    finally:
+        resume.set()
+    assert until(lambda: "Click Yes" in terp.state()["sub"])
+    say(terp, "yes")                                                         # off applies only to the next question
+    say(terp, "no")
+    assert idle(terp) and terp.state()["line"] == "I left it"
+    held(terp)
+    say(terp, "yes")
+    assert idle(terp) and terp.state()["line"] == "Sent"
+
+
+def test_manual_approval_switch_precedes_settings_worker(terp, face, monkeypatch):
+    from terp.ui import Ui as Window
+    call(terp)
+    held(terp)
+    assert until(lambda: time.time() > terp.state()["asked"])
+    face.ui._mine = {}
+
+    def switch_on(*args):
+        Window.setting(face.ui, "manual_approval", True)                     # the fake UI records the worker call without running it
+        return False
+    monkeypatch.setattr(terp, "_echo", switch_on)
+    say(terp, "yes")
+    assert until(lambda: "Click Yes" in terp.state()["sub"]) and not terp.settings.get("manual_approval")
+    say(terp, "no")
+    assert idle(terp) and terp.state()["line"] == "I left it"
+
+
+@pytest.mark.parametrize("switches", [(True,), (True, False, True)])
+def test_manual_approval_new_question_while_saving(terp, face, switches):
+    from terp.ui import Ui as Window
+    call(terp)
+    face.ui._mine = {}
+    for on in switches:
+        Window.setting(face.ui, "manual_approval", on)
+    jobs = face.ui.named("call")
+    for (save, *args), kwargs in jobs[:-1]:
+        save(*args, **kwargs)
+    assert not terp.settings.get("manual_approval")                        # the final enable is still queued
+    held(terp)
+    assert "Click Yes" in terp.state()["sub"]
+    say(terp, "yes")
+    say(terp, "no")
+    assert idle(terp) and terp.state()["line"] == "I left it"
+    (save, *args), kwargs = jobs[-1]
+    save(*args, **kwargs)
+    assert terp.settings.get("manual_approval")
+
+
+def test_manual_approval_failed_save_keeps_only_the_open_question_manual(terp, face, monkeypatch):
+    from terp.ui import Ui as Window
+    call(terp)
+    face.ui._mine = {}
+    Window.setting(face.ui, "manual_approval", True)
+    held(terp)
+
+    def fail(*args):
+        raise Trouble("could not save the switch")
+    monkeypatch.setattr(face.names, "set", fail)
+    (save, *args), kwargs = face.ui.named("call")[-1]
+    save(*args, **kwargs)
+    assert any("save the switch" in a[0] for a, _ in face.ui.named("note"))
+    assert not any(a == ("trouble",) for a, _ in face.ui.named("show"))
+    say(terp, "yes")
+    say(terp, "no")
+    assert idle(terp) and terp.state()["line"] == "I left it"
+    held(terp)
+    say(terp, "yes")
+    assert idle(terp) and terp.state()["line"] == "Sent"
+
+
+def test_manual_approval_stop_never_needs_a_click(terp):
+    terp.settings.set(manual_approval=True)
+    call(terp)
+    held(terp)
+    terp.heard("stop", False)
+    assert idle(terp) and terp.pilot.halted and terp.state()["line"] != "Sent"
+
+
+def test_a_yes_with_the_same_timestamp_as_the_question(terp):
+    call(terp)
+    held(terp)
+    terp._do(terp._said, "yes", terp.state()["asked"])
+    say(terp, "no")
+    assert idle(terp) and terp.state()["line"] == "I left it"
 
 
 def test_a_yes_that_began_before_the_question(terp):
@@ -359,6 +663,22 @@ def test_dictation(terp):
     assert until(lambda: terp.d.s.row(1).value == "Dear Ada ")
     say(terp, "done")
     assert until(lambda: not terp.state()["dictating"]) and terp.pilot.ran == []
+
+
+def test_chinese_dictation_and_scratch_that(terp):
+    call(terp)
+    say(terp, "start dictation")
+    assert until(lambda: terp.state()["dictating"])
+    say(terp, "你好，")
+    say(terp, "世界")
+    say(terp, "再见。")
+    assert until(lambda: terp.d.s.row(1).value == "你好，世界再见。")
+    say(terp, "scratch that")
+    assert until(lambda: terp.d.s.row(1).value == "你好，世界")
+    terp.d.s.swap(1, value="你好，世界已改")
+    say(terp, "scratch that")
+    assert until(lambda: not terp.state()["dictating"]) and terp.d.s.row(1).value == "你好，世界已改"
+    assert not terp.pilot.ran
 
 
 def test_no_dictation_into_a_password(terp):
@@ -554,6 +874,194 @@ def test_without_a_voice(terp):
     assert until(lambda: pages == ["type"]) and not terp.state()["open"]
     terp.said("still works")
     assert until(lambda: terp.pilot.ran == ["still works"])
+
+
+def test_stop_during_queued_watch_registration(terp):
+    from terp.watch import Watch
+    w = Watch(FakeScreen(), shows="Order shipped")
+    def overlap():
+        # tell enqueues a registration. Stop runs on the app loop before delivery.
+        terp.tell("watch", watch=w)
+        terp._stop()
+    terp._do(overlap)
+    end = threading.Event()
+    terp._do(lambda: terp._do(end.set))
+    assert end.wait(2) and not terp.watches
+    terp.tell("watch", watch=w)
+    assert until(lambda: terp.watches == [w])
+
+
+def test_watch_that_was_hidden_at_lock_checks_again(terp):
+    from terp.watch import Watch
+    s = FakeScreen([row(1, "text", "Ready")])
+    w = Watch(s, shows="Failed", repeat=True)
+    reminder = Watch(s, shows="Finished")
+    s.swap(1, label="Failed")
+    assert w.look()[0] == "nothing"
+    result = w.look()
+    assert result[0] == "happened"
+    terp.away(True)
+    done = threading.Event()
+    def while_locked():
+        terp.watches = [w, reminder]
+        terp._seen([(w, *result), (reminder, "happened", "Finished")])
+        done.set()
+    terp._do(while_locked)
+    assert done.wait(2) and terp.watches == [w, reminder]
+    assert w.look()[0] == "nothing" and w.look()[0] == "happened"
+    assert "Failed" not in terp.state()["line"]
+
+
+def test_stop_clears_an_ongoing_watch_but_keeps_a_reminder(terp):
+    from terp.watch import Watch
+    reminder = Watch(FakeScreen(), shows="Order shipped")
+    ongoing = Watch(FakeScreen(), shows="Build failed", repeat=True)
+    terp.tell("watch", watch=reminder)
+    terp.tell("watch", watch=ongoing)
+    assert until(lambda: len(terp.watches) == 2)
+    handled = threading.Event()
+    terp._do(terp._seen, [(ongoing, "happened", "A build failed")])
+    terp._do(handled.set)
+    assert handled.wait(2) and ongoing in terp.watches
+    terp._do(terp._escape)
+    terp._do(terp._escape)
+    assert until(lambda: terp.watches == [reminder])
+
+
+@pytest.mark.parametrize("action", ["stop", "remove", "keep", "lock", "private"])
+def test_deferred_recurring_alert_respects_cancellation_but_timer_survives(terp, monkeypatch, action):
+    from terp.watch import Watch
+    w = Watch(FakeScreen(), shows="Build failed", repeat=True)
+    release, handled = threading.Event(), threading.Event()
+    pending, notices, sounds = [], [], []
+    monkeypatch.setitem(terp.settings, "sounds", True)
+    monkeypatch.setattr(terp.parts.services.system, "sound", sounds.append)
+    def job(p, goal):
+        release.wait(4)
+        return Outcome("done", "Over")
+    def alert():
+        terp.watches = [w]
+        terp.looked_at = time.monotonic()
+        # Hold just the worker callbacks scheduled by this result until after cancellation.
+        with monkeypatch.context() as m:
+            m.setattr(terp.parts, "later", lambda fn, *args: pending.append((fn, args)))
+            terp._seen([(w, "happened", "Build failed")])
+    terp.unseen = lambda: True
+    monkeypatch.setattr(terp.parts, "notify", lambda title, text="", **kw: notices.append(text))
+    terp.pilot.does["long"] = job
+    terp.said("long")
+    try:
+        assert until(lambda: terp.pilot.ran)
+        terp._do(alert)
+        terp.ring(type("R", (), dict(words="The pasta is ready")))
+        if action == "stop":
+            terp.stop()
+        elif action == "remove":
+            terp.remove_watch(str(id(w)))
+        elif action == "lock":
+            terp.away(True)
+            terp.away(False)
+        elif action == "private":
+            terp._do(monkeypatch.setattr, terp.parts, "shut", lambda s: "private")
+        terp._do(handled.set)
+        assert handled.wait(2) and (w in terp.watches) == (action not in ("remove", "stop"))
+        for fn, args in pending:
+            fn(*args)
+    finally:
+        release.set()
+    assert until(lambda: any("pasta" in text for text in terp.v.said))
+    assert [any("Build failed" in t for t in channel) for channel in (terp.v.said, notices)] == [action == "keep"] * 2
+    assert ("complete" in sounds) == (action == "keep")
+
+
+def watch_queue():
+    """Run the loop inline and hold the worker, without a desktop or a clock race."""
+    from types import SimpleNamespace
+    pending = []
+    a = Assistant(SimpleNamespace(settings={}, services=None, voice=None, pilot=None, hush=lambda: None,
+                                  later=pending.append, shut=lambda s: "", away=SimpleNamespace(now=lambda: False)))
+    a._do = lambda fn, *args: fn(*args)
+    return a, pending
+
+
+@pytest.mark.parametrize("event", ["stop", "remove", "lock", "unlock", "away", "private", "close", "keep"])
+def test_recurring_worker_checks_each_queued_read(event):
+    from terp.watch import Watch
+    a, pending = watch_queue()
+    s = FakeScreen([row(1, "text", "Ready")])
+    w = Watch(s, shows="Failed", repeat=True)
+    a.watches = [w]
+    s.reads = 0
+    a._look_out()
+    if event == "stop":
+        a._stop()
+    elif event == "remove":
+        a.remove_watch(str(id(w)))
+    elif event in ("lock", "unlock"):
+        a.away(True)
+        if event == "unlock":
+            a.away(False)
+    elif event == "away":
+        a.parts.away.now = lambda: True
+    elif event == "private":
+        a.parts.shut = lambda screen: "private"
+    elif event == "close":
+        a.closing = True
+    pending.pop(0)()
+    assert s.reads == int(event == "keep") and not a.looking
+    assert (w in a.watches) == (event not in ("stop", "remove", "private"))
+
+
+@pytest.mark.parametrize("event", ["unlock", "private"])
+def test_recurring_registration_and_long_reads_recheck_permission(event):
+    from terp.watch import Watch
+    a, pending = watch_queue()
+    first, second = FakeScreen(), FakeScreen()
+    one, two = [Watch(s, shows="Failed", repeat=True) for s in (first, second)]
+    epoch = a._watch_epoch
+    a.watches = [one, two]
+    first.rows, first.partial = [row(1, "area", "Log")], True
+    first.reads = second.reads = 0
+    whole = []
+    first.whole = lambda r: whole.append(r) or ""
+    one.whole -= 99
+    def changed(screen):
+        if event == "unlock":
+            a.away(True)
+            a.away(False)
+        else:
+            a.parts.shut = lambda s: "private"
+    first.on_read = changed
+    a._look_out()
+    pending.pop()()
+    assert (first.reads, second.reads, whole) == (1, 0, [])
+    assert a.watches == ([one, two] if event == "unlock" else [])
+    a.watches.clear()
+    a._on("watch", {"watch": one}, epoch)
+    assert not a.watches
+
+
+def test_recurring_read_spanning_lock_and_unlock_needs_fresh_confirmation(terp):
+    from terp.watch import Watch
+    s = FakeScreen([row(1, "text", "Ready")])
+    w = Watch(s, shows="Failed", repeat=True)
+    s.swap(1, label="Failed")
+    assert w.look()[0] == "nothing"
+    reading, resume, handled = threading.Event(), threading.Event(), threading.Event()
+    def pause(screen):
+        reading.set()
+        resume.wait(4)
+    s.on_read = pause
+    terp.tell("watch", watch=w)
+    assert reading.wait(2)
+    terp.away(True)
+    terp.away(False)
+    terp._do(resume.set)
+    assert resume.wait(2) and until(lambda: not terp.looking)
+    terp._do(handled.set)
+    assert handled.wait(2) and w in terp.watches
+    assert not any("Failed" in text for text in terp.v.said)
+    assert w.look()[0] == "nothing" and w.look()[0] == "happened"
 
 
 def test_watch(terp):

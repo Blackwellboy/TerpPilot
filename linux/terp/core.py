@@ -37,6 +37,13 @@ class Unsure(Exception):
     """It may have been done, or not. Nobody should do it a second time without looking."""
 
 
+class TruncatedField(Unsure):
+    """An acknowledged write to a blank field left this exact prefix. For guarded Undo only."""
+    def __init__(self, applied: str):
+        super().__init__("the field kept only part of the text I wrote")
+        self.applied = applied
+
+
 class Halt(Exception):
     """The user said stop."""
 
@@ -330,6 +337,13 @@ def cut(s: str, n: int) -> str:
 def flat(s: str) -> str:
     """One line, no doubled spaces."""
     return " ".join(s.split())
+
+
+def word_space(left: str, right: str = "") -> str:
+    """A space between recognized pieces, or after a dictated phrase. Leave the pieces themselves alone."""
+    def compact(c: str) -> bool:
+        return bool(c and (_SIGN.fullmatch(c) or "\u3041" <= c <= "\u30ff" or c in "、。，：；！？《》〈〉【】（）「」『』"))
+    return "" if compact(left[-1:]) and (not right or compact(right[:1])) else " "
 
 
 def quote(v: Any) -> str:

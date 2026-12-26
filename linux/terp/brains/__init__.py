@@ -3,7 +3,7 @@
 The settings, as a dict:
 
     {"brain":   {"use": "claude" | "chatgpt" | "local" | "api",
-                 "model": "",          "" is the best known one: see MODELS. For "local" the one that is loaded, or the first
+                 "model": "",          ChatGPT: choose from the signed-in account. Local: the one that is loaded, or the first. Otherwise see MODELS.
                  "address": "",        local: "http://127.0.0.1:11434/v1" is the default. api: "" is Anthropic, else an OpenAI-style address ending in /v1
                  "key": "ENV_NAME",    the NAME of an environment variable, or of a key in the desktop's keyring: see keys.py. Never the key itself
                  "effort": "low",      optional
@@ -37,7 +37,7 @@ from .keys import key_drop, key_get, key_set, key_where
 from .program import Refused
 from .web import AnthropicBrain, OpenBrain, models
 
-MODELS = dict(claude=("claude-sonnet-5-6", "claude-opus-5-6"), chatgpt=("gpt-6.2-sol", "gpt-6.3-astra"), anthropic=("claude-sonnet-5-6", "claude-opus-5-6"))        # who plans, who thinks
+MODELS = dict(claude=("claude-sonnet-5-6", "claude-opus-5-6"), chatgpt=(codex.BEST["planner"], codex.BEST["thinker"]), anthropic=("claude-sonnet-5-6", "claude-opus-5-6"))        # who plans, who thinks
 OLLAMA = "http://127.0.0.1:11434/v1"
 ROLES = ("planner", "thinker")
 __all__ = ["AnthropicBrain", "ClaudeBrain", "CodexBrain", "OpenBrain", "Refused", "discover", "key_drop", "key_get", "key_set", "key_where", "models", "pick", "status"]
@@ -64,7 +64,9 @@ def mind(settings: dict | None, role: str = "planner") -> dict:
         if not m.get("address") and m.get("key") == "OPENAI_API_KEY":
             m["address"] = "https://api.openai.com/v1"
         m.setdefault("key", "ANTHROPIC_API_KEY" if _maker(m) == "anthropic" else "OPENROUTER_API_KEY" if net.host_of(m["address"]).endswith("openrouter.ai") else "OPENAI_API_KEY")
-    if known := MODELS.get(_maker(m)):
+    if use == "chatgpt":
+        m.setdefault("model", "")  # Best available is resolved after Codex verifies the account.
+    elif known := MODELS.get(_maker(m)):
         m.setdefault("model", known[role == "thinker"])
     return m
 

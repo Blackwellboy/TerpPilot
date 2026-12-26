@@ -60,6 +60,14 @@ FORM = rows(("field", "Message"), ("button", "Send"), ("button", "Save draft"), 
 MENUS = (("File", "New Folder"), ("File", "Export…"), ("File", "Export as PDF…"), ("View", "Show Sidebar"), ("Edit", "Copy"), ("Format", "Font", "Bold"), ("File", "Save"))
 
 
+@pytest.mark.parametrize("phrase", ['"Open a new Chrome tab"', "Don't open a new tab in Chrome", "No, open a new tab in Chrome",
+                                    "Type open a new Chrome tab", "Open a new Chrome tab and print the page", "Open a private Chrome tab",
+                                    "Open a new tab in Chrome and mute", "Open a new tab in Chrome and open Spotify"])
+def test_named_tab_requires_a_direct_request(phrase):
+    steps = reflex.match(phrase, web(), Desk())
+    assert not any(s.act == "chrome tab" or s.get("act") == "new tab" for s in steps or ())
+
+
 def form(**more):
     return Screen(FORM, **dict(dict(menus=MENUS), **more))
 

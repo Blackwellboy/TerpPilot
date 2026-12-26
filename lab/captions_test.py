@@ -53,6 +53,45 @@ class Speaks:
         return [Fake(text=" ".join(w), no_speech_prob=0, avg_logprob=0, compression_ratio=1)], None
 
 
+def placement(c):
+    """Work on the main screen, VLC on the left. Only an actual video or call in front should win."""
+    from unittest.mock import patch
+
+    def bounds(h, box):
+        box._obj.left, box._obj.top, box._obj.right, box._obj.bottom = (-1500, 50, -100, 800) if h.value == 22 else (100, 50, 1500, 800)
+        return True
+
+    front = Fake(title="Engineering", at=dict(window_id=33))
+    windows = Fake(IsWindow=lambda h: True, IsIconic=lambda h: False, GetWindowRect=bounds)
+    def titles():
+        return [(33, 1, front.title), (44, 3, "https://meet.google.com/abc - Browser"), (22, 2, "Movie - VLC")]
+
+    with patch.object(captions, "u", windows), patch.object(captions.native, "titles", titles):
+        for url in ("https://example.org/teams/engineering", "https://example.org/watch?next=https://meet.google.com/abc",
+                    "https://example.org/?file=movie.mp4", "https://example.org/movie.mp4/notes#zoom",
+                    "https://meet.google.com@example.org/", "https://guest:@teams.microsoft.com/", "https://@teams.microsoft.com/",
+                    "https://teams.microsoft.com.example.org/", "https://not-youtube.com/", "https://zoom.example.org/",
+                    "https://teams.microsoft.com:bad/", "https://[invalid/teams"):
+            front.url = url
+            c.window = c.film(front)
+            check(f"VLC stays on the left with {url} in front", c.follow() and (c.window, c.screen) == (22, 1), (c.window, c.screen))
+        front.title = "https://example.org/youtube - Browser"
+        front.url = "https://example.org/youtube"
+        check("a URL repeated in the window title is still just a URL", c.film(front) == 22)
+        front.title = "Language class"
+        for url in ("https://teams.microsoft.com/l/meetup-join", "https://teams.live.com/", "https://teams.cloud.microsoft/",
+                    "https://us02web.zoom.us/j/1", "https://MUSIC.YouTube.COM:443/watch", "https://player.vimeo.com/video/1",
+                    "https://media.example.org/lesson.MP4?part=2", "file:///C:/Videos/lesson.webm"):
+            front.url = url
+            c.window = c.film(front)
+            check(f"the foreground player or call wins at {url}", c.follow() and (c.window, c.screen) == (33, 0), (c.window, c.screen))
+        front.url = ""
+        for title in ("Language class - Microsoft Teams", "Zoom Meeting", "Lesson.mkv - Player", "Movie - Jellyfin",
+                      "https://meet.google.com/abc - Browser", "https://player.vimeo.com/video/7 - Browser"):
+            front.title = title
+            check(f"the foreground title alone can identify {title}", c.shows(front) and c.film(front) == 33)
+
+
 def says():
     h = Host(); c = h.c; film, plain = Fake(title="Big Buck Bunny - YouTube", at=dict(window_id=0)), Fake(title="Budget - Excel", at=dict(window_id=0))
     q = lambda text, w=film: c.quick(reflex.plain(text), w)
@@ -75,6 +114,7 @@ def says():
     captions.native.titles = lambda: [(22, 2, "Movie - VLC")]
     meeting = Fake(title="Language class", url="https://meet.google.com/", at=dict(window_id=33))
     check("the meeting in front, known by its address, before a player on another screen", c.film(meeting) == 33, c.film(meeting)); captions.native.titles = lambda: []
+    placement(c)
     c.asked -= 100; check("a minute later a bare word is about something else", not q("bigger") and not q("higher") and not q("show both") and q("make the captions bigger") and q("show me the original as well"))
     c.on = False
 

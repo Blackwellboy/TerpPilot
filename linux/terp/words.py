@@ -66,11 +66,22 @@ _STOP = re.compile(rf"(?:(?:no|nah|nope|wait|okay|ok|hey|oh|terp ?pilot|terp|ple
                    r"(?: (?:please|terp ?pilot|terp|thanks|thank you|now|it|that|stop|cancel|right now|right away|immediately|at once|already|here|no|wait|man|bro|dude))*")
 
 
+_MANDARIN_STOP = re.compile(r"(?:[请請]\s*[,，]?\s*)?(停\s*止|取\s*消)\s*[。.！!]*")
+
+
+def mandarin_stop(text: str) -> str:
+    """Only a complete command, keeping quotes and questions distinct from punctuation."""
+    m = _MANDARIN_STOP.fullmatch(text.strip()) if len(text) <= 160 else None
+    return "".join(m[1].split()) if m else ""
+
+
 def is_stop(text: str) -> bool:
     """The stop of every language works in every language."""
-    if len(text) > 160 or "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
+    if len(text) > 160 or re.search(r"""[¿？"“”«»「」『』]|^\s*['‘]""", text):
         return False
-    return bool(_STOP.fullmatch(clean(text))) or _foreign_stop(text)
+    if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
+        return False
+    return bool(mandarin_stop(text) or _STOP.fullmatch(clean(text))) or _foreign_stop(text)
 
 
 _ENOUGH = re.compile(r"(?:(?:ok|okay|alright|all right|yeah|yep|terp ?pilot|terp|right|perfect|nice|cool|and|just|you can|please) )*(?:stop (?:the )?scroll(?:ing)?|stop there|(?:right )?there|that's (?:good|enough|fine|it|perfect)|"

@@ -52,6 +52,7 @@ QUOTES = {
     "what counts only with a text marked, changed or dictated a moment ago, see rewrite_test.py, onward_test.py, joins_test.py": "make the last sentence friendlier|all caps|title case|sort them alphabetically|number these lines|remove the emojis|How many words is this?|even shorter|no, warmer|try again|back to the original|the first version|paste what I said",
     "what counts only while a video is followed, see follow_test.py": "go back a step|which step is this?|let it play",
     "what counts only in the window of T3 Code, or right after it named a thread, see t3_test.py": "Switch back.|Go there.",
+    "what counts only when a thread in T3 Code has such a pull request, see pulls_test.py": "How are my PRs doing?|Which of my PRs are failing?|Is PR 133 merged yet?|Are the checks green on PR 133?|How's the PR for the login thread?|Tell me when PR 133 is merged.|Tell me when the checks are done on PR 133.|Go to the thread for PR 133.|Open PR 133.",
     "what counts only while a test runs, see quiz_test.py": "Give me a hint|skip it|stop the quiz",
     "what was said in the clip on top of the README": "On my right monitor, draw me a diagram of how a rocket gets to orbit.",
     "what needs OBS, which is not here: obs_test.py has one": "Switch to the gaming scene.|Hide the webcam in OBS.|Mute my mic in OBS.|Start the replay buffer|Clip that|Clip that and make it vertical with subtitles|Any dropped frames?|Go live|End the stream|Start recording.|Pause the recording.|Stop recording.",

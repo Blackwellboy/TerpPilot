@@ -295,3 +295,211 @@ def test_whose_process(pc):
 
 def test_plain():
     assert plain("The Firefox app") == "firefox" and plain("app") == "app" and plain("Notepad++") == "notepad plus plus"
+
+
+@pytest.fixture
+def omarchy(pc, monkeypatch):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    monkeypatch.setenv("OMARCHY_PATH", "/usr/share/omarchy")
+    pc("btop", "Name=btop++", "Categories=System;Monitor;", "Terminal=true")
+    pc("lstopo", "Name=Hardware Locality", "Categories=Monitor;")
+    pc("cliamp", "Name=cliamp", "Categories=Audio;Music;", "Terminal=true")
+    pc("amberol", "Name=Amberol", "Categories=Audio;Music;")
+    pc("gliff", "Name=Remote Omarchy")
+    return Apps()
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("activity", "btop"), ("system monitor", "btop"), ("task manager", "btop"),
+    ("music TUI", "cliamp"), ("music", "cliamp"), ("audio player", "cliamp"),
+])
+def test_omarchy_shortcut_names(omarchy, name, expected):
+    app = omarchy.find(name)
+    assert app.id == expected and app.terminal
+
+
+def test_omarchy_is_not_remote_omarchy(omarchy):
+    assert omarchy.find("Omarchy") is None
+    assert omarchy.find("remote Omarchy").id == "gliff"
+
+
+def test_omarchy_keeps_user_choices(omarchy, pc):
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "hyprland-mimeapps.list").write_text("[Default Applications]\naudio/mpeg=amberol.desktop;\n")
+    pc("custom", "Name=Activity")
+    assert omarchy.find("activity").id == "custom"
+    assert omarchy.find("music").id == "amberol"
+    assert omarchy.find("music TUI").id == "cliamp"
+
+
+@pytest.mark.parametrize("hidden", ["NoDisplay=true", "Hidden=true"])
+def test_omarchy_activity_uses_visible_btop_launcher(omarchy, pc, hidden):
+    pc("btop", "Name=btop++", hidden, user=True)
+    pc("Activity Monitor", "Name=Activity Monitor", "Exec=omarchy-launch-tui btop", exec="omarchy-launch-tui")
+    pc("other", "Name=Activity Log")
+    app = omarchy.find("activity")
+    assert app.id == "Activity Monitor" and app.exec == ["omarchy-launch-tui", "btop"]
+
+
+@pytest.mark.parametrize("command, extra", [
+    ("omarchy-launch-tui btop", "NoDisplay=true"), ("omarchy-launch-tui btop", "NotShowIn=Hyprland;"),
+    ("omarchy-launch-tui other", ""), ("omarchy-launch-tui btop --other", ""), ("other btop", ""),
+])
+def test_omarchy_activity_does_not_guess(omarchy, pc, command, extra):
+    pc("btop", "Name=btop++", "NoDisplay=true", user=True)
+    pc("other", "Name=Activity Log")
+    pc("monitor", "Name=Activity Monitor", extra, f"Exec={command}", exec="omarchy-launch-tui")
+    assert omarchy.find("activity") is None
+
+
+def test_omarchy_activity_needs_one_launcher(omarchy, pc):
+    pc("btop", "Name=btop++", "Hidden=true", user=True)
+    for name in ("one", "two"):
+        pc(name, "Name=Activity Monitor", "Exec=omarchy-launch-tui btop", exec="omarchy-launch-tui")
+    with pytest.raises(Ambiguous):
+        omarchy.find("activity")
+
+
+def test_omarchy_no_display_editor_is_only_an_explicit_default(omarchy, pc):
+    pc("omarchy-launch-editor", "Name=Local Editor", "NoDisplay=true", "Categories=Utility;TextEditor;")
+    pc("kate", "Name=Kate", "Categories=TextEditor;")
+    assert omarchy.find("text editor").id == "kate"
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "mimeapps.list").write_text("[Default Applications]\ntext/plain=omarchy-launch-editor.desktop;\n")
+    assert omarchy.find("text editor").id == omarchy.role("text editor").id == "omarchy-launch-editor"
+    assert omarchy.find("Local Editor") is None and "Local Editor" not in omarchy.names()
+
+
+@pytest.mark.parametrize("target, extra", [
+    ("other", ""), ("omarchy-launch-editor", "Hidden=true"), ("omarchy-launch-editor", "OnlyShowIn=KDE;"),
+    ("omarchy-launch-editor", "NotShowIn=Hyprland;"), ("omarchy-launch-editor", "Categories=Utility;"),
+    ("omarchy-launch-editor", "TryExec=not-installed-anywhere"), ("omarchy-launch-editor", "Exec=kate %F"),
+])
+def test_omarchy_editor_exception_is_narrow(omarchy, pc, target, extra):
+    pc("kate", "Name=Kate", "Categories=TextEditor;")
+    pc(target, "Name=Local Editor", "NoDisplay=true", extra, "" if extra.startswith("Categories=") else "Categories=TextEditor;")
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "mimeapps.list").write_text(f"[Default Applications]\ntext/plain={target}.desktop;\n")
+    assert omarchy.find("editor").id == "kate"
+
+
+@pytest.mark.parametrize("mime", ["x-scheme-handler/https", "x-scheme-handler/http", "text/html"])
+def test_omarchy_browser_proxy_defers_to_configured_browser_for_launch(omarchy, pc, mime):
+    pc("omarchy-browser", "Name=Browser", "Categories=WebBrowser;")
+    pc("firefox", "Name=Firefox", "Categories=WebBrowser;")
+    pc("chromium", "Name=Chromium", "Categories=WebBrowser;")
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "hyprland-mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/https=omarchy-browser.desktop;\n")
+    (conf / "mimeapps.list").write_text(f"[Default Applications]\n{mime}=gone.desktop;firefox.desktop;\n")
+    assert omarchy.find("browser").id == omarchy.find("default browser").id == "firefox"
+    assert omarchy.find("Omarchy Browser").id == omarchy.browser().id == "omarchy-browser"
+
+
+@pytest.mark.parametrize("category, extra", [("WebBrowser", "NoDisplay=true"), ("TextEditor", ""), ("WebBrowser", "Hidden=true")])
+def test_omarchy_browser_proxy_remains_without_real_target(omarchy, pc, category, extra):
+    pc("omarchy-browser", "Name=Browser", "Categories=WebBrowser;")
+    pc("candidate", "Name=Another", extra, f"Categories={category};")
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "hyprland-mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/https=omarchy-browser.desktop;\n")
+    (conf / "mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/https=candidate.desktop;\n")
+    assert omarchy.find("browser").id == omarchy.find("default browser").id == "omarchy-browser"
+
+
+@pytest.mark.parametrize("mime", ["x-scheme-handler/https", "x-scheme-handler/http", "text/html"])
+def test_omarchy_browser_preferences(omarchy, pc, monkeypatch, mime):
+    pc("omarchy-browser", "Name=Omarchy Browser", "Categories=WebBrowser;")
+    pc("firefox", "Name=Firefox", "Categories=WebBrowser;")
+    pc("chromium", "Name=Chromium", "Categories=WebBrowser;")
+    monkeypatch.setenv("BROWSER", "chromium")
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "mimeapps.list").write_text(f"[Default Applications]\n{mime}=firefox.desktop;\n")
+    assert omarchy.find("browser").id == omarchy.browser().id == "firefox"
+    assert omarchy.find("Omarchy Browser").id == "omarchy-browser"
+
+
+def test_omarchy_browser_skips_hidden_and_html_editors(omarchy, pc):
+    pc("omarchy-browser", "Name=Omarchy Browser")
+    pc("hidden", "Name=Hidden Browser", "Categories=WebBrowser;", "NoDisplay=true")
+    pc("editor", "Name=Editor", "Categories=TextEditor;")
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "mimeapps.list").write_text("[Default Applications]\nx-scheme-handler/https=hidden.desktop;\ntext/html=editor.desktop;\n")
+    assert omarchy.find("browser").id == "omarchy-browser"
+
+
+def test_omarchy_browser_program_needs_one_visible_browser(omarchy, pc, monkeypatch):
+    pc("omarchy-browser", "Name=Omarchy Browser")
+    pc("firefox", "Name=Firefox", "Categories=WebBrowser;")
+    pc("hidden", "Name=Hidden Browser", "Categories=WebBrowser;", "NoDisplay=true")
+    pc("copy1", "Name=One", "Categories=WebBrowser;", "Exec=shared %U", exec="shared")
+    pc("copy2", "Name=Two", "Categories=WebBrowser;", "Exec=shared --other %U", exec="shared")
+    for folder in (pc.share / "applications", pc.home / ".local/share/applications"):
+        os.utime(folder, (1, 1))
+    assert omarchy.find("browser").id == "omarchy-browser"
+    monkeypatch.setenv("BROWSER", "firefox")
+    assert omarchy.find("browser").id == "firefox"
+    for value in ("firefox --private-window %s", "firefox;other", "hidden", "shared", "amberol"):
+        monkeypatch.setenv("BROWSER", value)
+        assert omarchy.find("browser").id == "omarchy-browser"
+
+
+@pytest.mark.parametrize("categories, extra, expected", [
+    ("AudioVideo;Player;", "", "vlc"),
+    ("Player;", "MimeType=audio/mpeg;", "vlc"),
+    ("AudioVideo;Player;", "NoDisplay=true", "cliamp"),
+    ("Video;Player;", "", "cliamp"),
+    ("Audio;Recorder;", "", "cliamp"),
+])
+def test_omarchy_music_default_must_be_a_visible_audio_player(omarchy, pc, categories, extra, expected):
+    pc("vlc", "Name=VLC", f"Categories={categories}", extra)
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "mimeapps.list").write_text("[Default Applications]\naudio/mpeg=vlc.desktop;\n")
+    assert omarchy.find("music player").id == expected
+    assert omarchy.find("music TUI").id == "cliamp"
+
+
+def test_omarchy_ignores_hidden_launchers(omarchy, pc):
+    pc("btop", "Name=btop++", "NoDisplay=true", user=True)
+    pc("cliamp", "Name=cliamp", "Hidden=true", user=True)
+    assert omarchy.find("system monitor").id == "lstopo"
+    assert omarchy.find("music").id == "amberol"
+    assert omarchy.find("music TUI") is None
+
+
+@pytest.mark.parametrize("desktop, path", [("Hyprland", ""), ("GNOME", "/usr/share/omarchy")])
+def test_omarchy_defaults_stay_in_omarchy(omarchy, monkeypatch, desktop, path):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    monkeypatch.setenv("OMARCHY_PATH", path)
+    assert omarchy.find("activity") is None
+    with pytest.raises(Ambiguous):
+        omarchy.find("system monitor")
+
+
+def test_terminal_preference_changes_while_running(omarchy, pc):
+    pc("kitty", "Name=Kitty", "Categories=TerminalEmulator;")
+    pc("ghostty", "Name=Ghostty", "Categories=TerminalEmulator;")
+    conf = pc.home / ".config"
+    conf.mkdir()
+    (conf / "xdg-terminals.list").write_text("kitty.desktop\n")
+    for folder in (pc.share / "applications", pc.home / ".local/share/applications"):
+        os.utime(folder, (1, 1))  # old enough to cache the first answer
+    assert omarchy.find("console").id == "kitty"
+    (conf / "hyprland-xdg-terminals.list").write_text("ghostty.desktop\n")
+    assert omarchy.find("console").id == "ghostty"
+
+
+@pytest.mark.parametrize("role, target", [
+    ("browser", "omarchy-browser"), ("terminal", "omarchy-terminal"), ("text editor", "omarchy-launch-editor"),
+    ("files", "folio"), ("calculator", "omacalc"), ("photos", "omaview"), ("video player", "omaview"),
+])
+def test_omarchy_installed_fallbacks(omarchy, pc, role, target):
+    pc(target, "Name=Local Launcher")
+    pc("kitty", "Name=Kitty", "Categories=TerminalEmulator;")
+    assert omarchy.role(role).id == target

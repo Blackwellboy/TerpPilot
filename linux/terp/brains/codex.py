@@ -22,10 +22,25 @@ LESS = ("agents.enabled=false", "skills.include_instructions=false", "skills.bun
         "include_apps_instructions=false", "include_collaboration_mode_instructions=false", "project_doc_max_bytes=0", "notify=[]")
 FINE = {"userMessage", "agentMessage", "reasoning"}
 OUT = "ChatGPT is signed out in Codex. Sign in under Settings, Brain, then ask me again."
+AUTH = "Codex couldn't verify your ChatGPT sign-in. In Settings, Brain, choose ChatGPT and press Sign in if you're signed out."
+AUTH_ERROR = re.compile(r"\b401\b|unauthori[sz]ed|token_(?:revoked|expired|invalidated)|invalidated oauth|not (?:logged|signed) in|signed out|sign in again|could not be refreshed", re.I)
 BILLED = "Codex is signed in with a key, so this would be billed. Sign in with ChatGPT under Settings, Brain, then ask me again."
-MISSING = "Codex is not installed on this computer."
+MISSING = "I couldn't find Codex. If it's not installed, install it first. Then run terppilot doctor."
 AWAY = "ChatGPT cannot be reached. Is this computer online?"
 BEST = dict(planner="gpt-6.2-sol", thinker="gpt-6.3-astra")
+
+
+class ModelIssue(core.Down):
+    """Only these fixed diagnoses may be included in a Doctor report."""
+    guidance = {
+        "unavailable": ("ChatGPT couldn't use this model.", "In Settings under Brain, clear Model for Best available or enter one your plan offers."),
+        "empty": ("Codex listed no usable models.", "Update Codex or enter a model your ChatGPT plan offers in Settings under Brain."),
+        "list": ("Codex couldn't list your models.", "Check your ChatGPT sign-in and update Codex, or enter a model in Settings under Brain."),
+    }
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(" ".join(self.guidance[code]))
 
 
 def env(exe: str = "") -> dict[str, str]:
@@ -45,22 +60,43 @@ def down(why: str, model: str = "", kind: str = "") -> core.Down:
     has = lambda p: re.search(p, why, re.I)
     if re.search(r"policy|safety|cyber", kind, re.I):
         return Refused("ChatGPT turned that one down.")
-    if has(r"\b401\b|unauthori[sz]ed|token_(?:revoked|expired|invalidated)|invalidated oauth|not signed in|signed out|sign in again|could not be refreshed"):
-        return core.Down(OUT)
-    if m := has(r"(?:you've (?:hit|reached)|you have hit|usage limit|limit reached)[^\n]{0,90}"):
-        said = m[0].strip().rstrip(".")
-        return core.Down(said[0].upper() + said[1:] + ".")
-    if re.search(r"usageLimit", kind, re.I):
-        return core.Down("Your ChatGPT plan's limit is reached for now.")
-    if has(r"\b404\b|model[^\n]{0,60}(?:not (?:found|supported|exist)|does not exist)"):
-        return core.Down(f"ChatGPT has no model called {model}, or your plan does not include it. Choose another in Settings.")
+    if issue := program.launch_problem(why, "Codex"):
+        return issue
+    if AUTH_ERROR.search(why):
+        return core.Down(AUTH)
+    if has(r"you've (?:hit|reached)|you have hit|usage limit|limit reached") or re.search(r"usageLimit", kind, re.I):
+        return program.limit(why, "ChatGPT")
+    if has(r"\b404\b|\b(?:unknown|invalid|unsupported|unavailable) model\b|model(?:_not_found|\b[^\n]{0,150}(?:not (?:found|supported|available|allowed|exist)|does not exist|do not have access))"):
+        return ModelIssue("unavailable")
     if has(r"\b429\b"):
         return core.Down("ChatGPT says that is too much right now. Try again in a minute.")
     if re.search(r"contextWindow", kind, re.I):
         return core.Down("That was too much for ChatGPT to read at once.")
     if has(r"waiting for network|lookup address|error sending request|connection failed|dns"):
         return core.Down(AWAY)
-    return core.Down("ChatGPT had a problem: " + program.tidy(why).rstrip(".") + "." if why.strip() else "ChatGPT stopped working on that. Ask me once more.")
+    return core.Down("ChatGPT had a problem. Ask me once more. If it happens again, run terppilot doctor to check Codex.")
+
+
+def available_model(reply: dict, role: str) -> str:
+    """Prefer the model for this role, then the account's default, then its first usable model."""
+    models = reply.get("data") if isinstance(reply, dict) else None
+    first = default = ""
+    if not isinstance(models, list):
+        models = []
+    for entry in models:
+        if not isinstance(entry, dict) or entry.get("hidden") or not isinstance(entry.get("model"), str):
+            continue
+        name = entry["model"].strip()
+        if not name or not name.isprintable():
+            continue
+        if name == BEST.get(role):
+            return name
+        if not default and entry.get("isDefault") is True:
+            default = name
+        first = first or name
+    if not first:
+        raise ModelIssue("empty")
+    return default or first
 
 
 class CodexBrain:
@@ -69,7 +105,8 @@ class CodexBrain:
     patience, first, away = 60, 90, 8           # seconds without a word: in the middle of an answer, before it, and while it says that it finds no network
 
     def __init__(self, model: str, rules: str, effort: str = "low", web: bool = False, role: str = "planner", extra: list[str] | None = None):
-        self.name, self.rules, self.effort, self.web, self.role, self.extra = model, rules, effort or "low", web, role, extra or []
+        self._chosen = model.strip()
+        self.name, self.rules, self.effort, self.web, self.role, self.extra = self._chosen, rules, effort or "low", web, role, extra or []
         self.fine = FINE | ({"webSearch"} if web else set())
         self.lock, self.busy = threading.RLock(), threading.Lock()
         self.p: Program | None = None
@@ -95,7 +132,7 @@ class CodexBrain:
             try:
                 p = self.p = Program(self.args(exe), env(exe))
             except OSError:
-                raise core.Down("Codex could not be started on this computer.") from None
+                raise core.Down("I couldn't start Codex. Check that codex --version works in a terminal, then run terppilot doctor.") from None
             self.thread = self.turn = None
         try:
             try:
@@ -111,10 +148,12 @@ class CodexBrain:
                 return self._start(off)
             p.send(dict(jsonrpc="2.0", method="initialized"))
             self._check(p, off)
-            if not self.name:
-                models = [m for m in self._rpc(p, "model/list", {}, off).get("data") or [] if m.get("model")]
-                ids = [m["model"] for m in models]
-                self.name = next((i for i in ids if i == BEST.get(self.role)), None) or next((m["model"] for m in models if m.get("isDefault")), None) or (ids or [BEST["planner"]])[0]
+            if not self._chosen:  # A new Codex process can belong to a different account.
+                try:
+                    reply = self._rpc(p, "model/list", {}, off)
+                except (Gone, core.Down):
+                    raise ModelIssue("list") from None
+                self.name = available_model(reply, self.role)
         except BaseException:
             self._drop(p)
             raise
@@ -122,12 +161,15 @@ class CodexBrain:
 
     def _check(self, p: Program, off) -> None:
         """Only a ChatGPT sign-in, and nothing its agent could use."""
-        who = self._rpc(p, "account/read", {}, off).get("account") or {}
-        if who.get("type") != "chatgpt":
-            raise core.Down(BILLED if who else OUT)
-        left = [s.get("name", "?") for s in self._rpc(p, "mcpServerStatus/list", {}, off).get("data") or [] if s.get("tools")]
-        if left:
-            raise core.Down(f"Codex still offers tools to its own agent: {', '.join(left[:4])}. I will not use it like that.")
+        account = self._rpc(p, "account/read", {}, off)
+        who = account.get("account")
+        kind = who.get("type") if isinstance(who, dict) else None
+        if kind != "chatgpt":
+            if kind == "apiKey":
+                raise core.Down(BILLED)
+            raise core.Down(OUT if "account" in account and who is None else AUTH)
+        if any(s.get("tools") for s in self._rpc(p, "mcpServerStatus/list", {}, off).get("data") or []):
+            raise core.Down("Codex still offers tools to its own agent. I will not use it like that.")
 
     def _open(self, p: Program, off) -> str:
         if self.again:
@@ -211,7 +253,7 @@ class CodexBrain:
                 self.p and self._drop(self.p)
                 if off():
                     raise core.Halt() from None
-                raise down(str(e) if re.search(r"401|limit", str(e)) else "", self.name) from None
+                raise down(str(e), self.name) from None
             finally:
                 self.at = False
 
@@ -262,6 +304,10 @@ class CodexBrain:
                 self._aside(p, m)
                 continue
             if method == "error" and params.get("willRetry"):
+                error = params.get("error") or {}
+                if AUTH_ERROR.search(str(error.get("message") if isinstance(error, dict) else error)):
+                    self._drop(p)
+                    raise core.Down(AUTH)
                 lost = lost or now                      # it would try for ever
                 continue
             heard = now

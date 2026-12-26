@@ -40,6 +40,18 @@ def test_is_no_stop(t):
     assert not words.is_stop(t)
 
 
+@pytest.mark.parametrize("text", ["停止。", "取消", "请停止！", "請取消。", "請，停 止", "取 消!"])
+def test_mandarin_stop_is_never_approval(text):
+    assert words.is_stop(text)
+    assert words.verdict(text, "Should I send it?") != "yes"
+
+
+@pytest.mark.parametrize("text", ["停止？", "取消?", "不要停止", "请不要取消", "取消订阅", "停止播放", "输入停止", "“停止”", "「取消」", '"detente"', "¿Detente?"])
+def test_mentioning_stop_is_not_a_command(text):
+    assert not words.is_stop(text)
+    assert words.dictated(text) == text
+
+
 YES = ["yes", "Yes, do it.", "yeah go ahead", "sure", "yep", "yes please", "please do", "go for it", "okay do it", "of course", "confirm", "Yes, that's right", "oh yes", "yes yes yes", "absolutely", "ja", "Ja, klar", "sí", "Sí, claro", "oui", "sim", "sì", "Ja genau", "vas-y", "fallo", "mach das", "yes, do it please", "hazlo"]
 NO = ["no", "No, don't.", "don't send it", "wait", "yes no wait", "nope", "nah", "not now", "stop", "cancel", "leave it", "never", "please don't", "no no no", "actually no", "yes but not this one", "sure, but later", "no, send it to Ada and Brook with the other file instead please", "nein", "Nein danke", "não", "non", "non merci", "nee", "mejor no", "skip it"]
 UNCLEAR = ["what is this about?", "the yesterday report", "you sure?", "are you sure", "yes?", "sure about that?", "is that right", "okay", "ok", "fine", "hm", "", "maybe", "I guess", "open Firefox", "yesterday", "the sure thing company", "si", "claro", "why not", "why not?", "uh huh", "good", "right", "no problem", "what", "who is it",
