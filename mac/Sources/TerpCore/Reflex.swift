@@ -293,7 +293,13 @@ public enum Reflexes {
     private static let otherTitles = Rule(#""[^"]+"|“[^”]+”|„[^“]+“|«[^»]+»"#)
     private static func quotedParts(_ text: String) -> [Range<String.Index>] {
         var ranges = otherTitles.all(text).map(\.range)
-        let marks = singleMarks.all(text)
+        // A year in “Invoices for '26” cannot open a single-quoted title
+        // that closes on an apostrophe in the next command.
+        var titles = ranges[...]
+        let marks = singleMarks.all(text).filter { mark in
+            while let first = titles.first, first.upperBound <= mark.range.lowerBound { titles = titles.dropFirst() }
+            return titles.first?.contains(mark.range.lowerBound) != true
+        }
         // If the previous title might already have closed ('Books' hardcover),
         // reserve complete padded pairs to its right before deciding. A possible
         // possessive on its own is never evidence of a new pair.
@@ -343,7 +349,7 @@ public enum Reflexes {
 
     // "Count" can be part of a title, search or dictation. Only detach a
     // whole local question following a separate navigation or fixed command.
-    private static let countJoin = Rule(#"(?:[\s,.;]*\b(?:and then|and|then)\b,?|[.!;]+)\s+(?=(?:(?:can|could|would|will) you |please |also |just |now )*(?:count|how many)\b)"#, .caseInsensitive)
+    private static let countJoin = Rule(#"(?:[\s,.;]*\b(?:and then|and|then)\b,?|[.!;]+)\s+(?=(?:(?:can|could|would|will) you |please |also |just |now )*(?:count|(?:tell me )?how many)\b)"#, .caseInsensitive)
     private static let literalCount = Rule(#"["“”‘’'«»`]|\b(?:called|named|titled|saying|says)\b"#, .caseInsensitive)
     private static func withCount(_ text: String) -> [String] {
         guard let join = countJoin.find(text), !literalCount.has(text) else { return [text] }

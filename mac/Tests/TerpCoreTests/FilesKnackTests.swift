@@ -161,6 +161,19 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
         #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
     }
 
+    @Test(arguments: ["Open Notes. Would you tell me how many folders I have in Downloads?",
+                      "Open Notes and will you tell me how many folders I have in Downloads?"])
+    func aPoliteCountAfterNavigationStaysLocal(_ goal: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake([]))
+        desk.apps.insert("notes")
+        try d.file("Downloads/One/inside")
+        let (p, brain) = pilot(desk, [], d)
+        let answer = try #require(await p.run(goal))
+        #expect(answer.status == .done && answer.say.contains("0 files and 1 folder in your downloads folder"))
+        #expect(answer.steps == ["Opened Notes", "Counted the files"] && desk.did == ["open notes"])
+        #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
+    }
+
     @Test(arguments: ["Close Music", "Open Notes"])
     func changingOnlyTheFolderNeverRepeatsAnAppAction(_ command: String) async throws {
         let d = try FilesDesk(), desk = Desk(Fake(form)), old = command + " and count files in Downloads"
@@ -194,6 +207,7 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
 
     @Test(arguments: [
         ("Uploaded", "Uploaded"),
+        ("“Invoices for '26 are ready and read the students' grades”", "Invoices for '26 are ready and read the students' grades"),
         ("“Uploaded and open Notes”", "Uploaded and open Notes"),
         (#""Uploaded, then count files in Documents""#, "Uploaded, then count files in Documents"),
         (#""She said “Uploaded and open Notes” today""#, "She said “Uploaded and open Notes” today"),
@@ -229,6 +243,9 @@ private func files(_ t: String) -> [String: String]? { var s = FilesKnack().aske
 
     @Test(arguments: ["private", "guest", "Uploaded and close Music", "Uploaded, then count files in Documents",
                       #""She said “Uploaded”" and open "Music""#, #"“She said "Uploaded"” and open “Music”"#,
+                      "“Invoices for '26 are ready” and read the students' grades",
+                      #""Invoices for '26 are ready" and read the students' grades"#,
+                      "“Invoices for ‘26 are ready” and read the students’ grades",
                       "Uploaded and how many files are on my desktop?", "Uploaded and how many folders do I have in Documents?", "“Uploaded and open Notes”, then count the files in Documents"])
     func theTrailingWatchCannotExpandAuthority(_ mode: String) async throws {
         let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
