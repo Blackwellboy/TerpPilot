@@ -78,6 +78,9 @@ def mandarin():
         "按「回車」換行！換行，下一項。": "按「回車」換行！\n下一項。",
         "按“Enter”换行. 换行，下一项。": "按“Enter”换行.\n下一项。",
         "按键说明：《Enter》换行换行，下一项。": "按键说明：《Enter》换行\n下一项。",
+        "按鍵說明：「請按『儲存！』」換行另起一段，下一項。": "按鍵說明：「請按『儲存！』」\n\n\n下一項。",
+        "快捷键：“Ctrl+S”、换行換行，功能：保存。": "快捷键：“Ctrl+S”\n\n功能：保存。",
+        "按键说明：“按下 Ctrl+S 即可保存。”换行符保留。": None,
         "书名：《Enter》换行。 换行，作者。": "书名：《Enter》\n\n作者。",
         "按键说明。書名：《回車》換行！換行，作者。": "按键说明。書名：《回車》\n\n作者。",
         "用键盘输入书名：《三体》换行。 换行，作者。": "用键盘输入书名：《三体》\n\n作者。",
@@ -116,6 +119,14 @@ def mandarin():
     for left, right in ("“”", "‘’", "「」", "『』", '""', "''", "＂＂", "《》", "«»"):
         cases[f"请检查{left}换行{right}功能。"] = None
         cases[f"按{left}Return{right}换行，继续。"] = None
+        shortcut = f"快捷键：{left}Ctrl+S{right}"
+        note = f"按键说明：{left}按下 Ctrl+S 即可保存。{right}"
+        for prefix, pause, tail in ((shortcut, "，", "功能：保存。"), (shortcut, ", ", "儲存。"), (note, "", "下一项。")):
+            cases[prefix + pause + "换行，" + tail] = prefix + "\n" + tail
+            d.old = dictate.written(prefix + pause)
+            check("after the label: " + d.old, d.all("换行，" + tail), prefix + "\n" + tail)
+        d.old = f"按键说明：{left}Enter{right}"
+        check("attached verb: " + d.old, d.all("换行。"), d.old + " 换行。")
         for field, key, verb in (("按键说明：", "Enter", "换行"), ("快捷鍵說明: ", "Shift+回車", "換行"), ("请按下", "F9", "另起一段")):
             phrase = field + left + key + right + verb
             for stop in ("。", "!", "，"):

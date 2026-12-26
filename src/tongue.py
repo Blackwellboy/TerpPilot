@@ -905,23 +905,27 @@ def mandarin_breaks(text, w):
             i = annotations[i]
 
     def quoted_label(m):
+        # A separating comma or a sentence completed inside the quotes ends
+        # the label's reach, even in a keyboard instruction.
+        i = m.start()
+        if m[0][0] in ",，、" or not i or text[i - 1] not in ZH_QUOTES.values():
+            return False
+        while i and text[i - 1] in ZH_QUOTES.values():
+            i -= 1
+        if i and text[i - 1] in "。.!！?？…":
+            return False
+        if m.start() == key_end:
+            return True
         # A repeated instruction can follow a quoted title. Require a whole
         # second command, not the start of a noun such as 换行符.
         if not w.break_word.fullmatch(m[1]):
             return False
-        i = m.start()
-        if m[0][0] not in ",，、" and i and text[i - 1] in ZH_QUOTES.values():
-            more = w.break_run.match(text, m.end())
-            if more and more[1] and not literal(more):
-                # Across a sentence ending, only a standalone 《title》 and
-                # a second usable command distinguish a run from 按“Enter”换行。
-                if i == title_end or not text[m.end(1):m.end()].strip(" \t,，、"):
-                    return False
-            while i and text[i - 1] in ZH_QUOTES.values():
-                i -= 1
-            if not i or text[i - 1] not in "。.!！?？…":
-                return True
-        return False
+        more = w.break_run.match(text, m.end())
+        if more and more[1] and not literal(more):
+            # Only a standalone 《title》 permits a run across a sentence ending.
+            if m.start() == title_end or not text[m.end(1):m.end()].strip(" \t,，、"):
+                return False
+        return True
 
     def literal(m):
         i = m.start()
@@ -961,14 +965,12 @@ def mandarin_breaks(text, w):
             return m[0]
         if closing or literal(m):
             return m[0]
-        if m.start() == key_end:
+        if quoted_label(m):
             # The first verb describes the key. Only further commands break the line.
             first, *rest = w.break_word.findall(m[1])
             if not rest:
                 return m[0]
             return text[m.start():m.start(1)] + first + "".join(w.marks[word] for word in rest)
-        if quoted_label(m):
-            return m[0]
         return "".join(w.marks[word] for word in w.break_word.findall(m[1]))
 
     return w.break_run.sub(replace, text)
