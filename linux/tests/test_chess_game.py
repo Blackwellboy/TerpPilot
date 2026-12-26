@@ -1,4 +1,6 @@
 """Chess intent and result checks with no planner or desktop."""
+from types import SimpleNamespace
+
 import pytest
 from fake import FakeScreen, row
 
@@ -509,6 +511,76 @@ def test_unlabelled_history_moving_into_the_turn_area(competing):
                    row(11, "text", "23. Rxd8+ Kxd8", frame=Rect(10, 60, 160, 20))]
     assert match.read(game.Board(screen, None))[0] == "wait"
     assert match.read(game.Board(screen, None))[0] == ("unproven" if competing else "done")
+
+
+@pytest.mark.parametrize("native,ocr,previous,ok", [
+    ("2.Nf3 Nc6", "2...Nc6", False, True),
+    ("1.e4 e5 2.Nf3 Nc6", "1.d4 e5 2.Nf3 Nc6", False, True),
+    ("1.e4 e5 2.Nf3 Nc6", "1.e4 e5 2.Nf3 d6", False, False),
+    ("2.Nf3 Nc6", "2...d6", False, False),
+    ("2.Nf3 Nc6", "2.Bc4 Nc6", False, False),
+    ("2.Bc4 d6", "", False, False),
+    ("2.Nf3 Nc6", "", True, True),
+    ("2...Nc6", "2. Nf3 Nc6", True, True),
+    ("2...Nc6", "", True, False),
+    ("2.Nf3", "2...Nc6", True, False),
+    ("2.Bc4 Nc6", "", True, False),
+])
+def test_a_reply_shared_with_a_previous_game_needs_the_live_move(native, ocr, previous, ok):
+    match = game.Match("Play chess")
+    rows = [row(1, "text", "Your turn"), row(2, "text", "2.Nf3")]
+    if previous:
+        rows.extend([row(3, "text", "Previous game", frame=Rect(950, 30, 130, 20)),
+                     row(4, "text", "2...Nc6", frame=Rect(950, 60, 130, 20))])
+    s = FakeScreen(rows, app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = match.pending = True
+    s.rows = s.rows[:2]
+    s.swap(2, label=native)
+    picture = SimpleNamespace(lines=[(ocr, Rect(11, 60, 80, 24))]) if ocr else None
+    board = game.Board(s, picture)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.pending) == ((4, False) if ok else (3, True))
+    if ok:
+        s.swap(2, label="2...Nc6")
+        assert not match.displaced(game.Board(s, None))
+        s.swap(2, label="2.Bc4 Nc6")
+        assert match.displaced(game.Board(s, None))
+
+
+@pytest.mark.parametrize("x,y,belongs", [(450, 50, True), (50, 50, True), (600, 50, False),
+                                        (450, 85, False), (50, 85, False), (410, 50, False)])
+def test_wide_status_can_replace_the_turn_from_either_edge(x, y, belongs):
+    match = game.Match("Play chess")
+    s = FakeScreen([row(1, "text", "Your turn", frame=Rect(450, 50, 80, 20))], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.rows.append(row(2, "text", "White won by resignation", frame=Rect(x, y, 480, 20)))
+    assert match.blocked(game.Board(s, None)) == belongs  # before the turn caption clears
+    s.rows = s.rows[1:]
+    board = game.Board(s, None)
+    assert match.blocked(board)  # losing the turn also blocks further input
+    if belongs:
+        assert [match.read(board)[0] for _ in range(2)] == ["wait", "done"]
+    else:
+        assert match.read(board)[0] == "unproven" and not match.result_verified
+
+
+@pytest.mark.parametrize("native,ocr,ok", [
+    ("2.g4 Qh4#", "2...Qh4#", True), ("2...Qh4#", "2.g4 Qh4#", True),
+    ("2.g4 Qh4#", "2...Qh5#", False), ("2.g4 Qh4#", "2.e4 Qh4#", False),
+])
+def test_mate_can_be_read_as_only_the_matching_reply(native, ocr, ok):
+    match = game.Match("Play chess. Explain your best move.")
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", "Move 2")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="Black won")
+    s.swap(2, label=native, frame=Rect(10, 60, 120, 20))
+    board = game.Board(s, SimpleNamespace(lines=[(ocr, Rect(60, 60, 70, 20))]))
+    assert match.read(board)[0] == "wait"
+    status, report = match.read(board)
+    assert status == "done" and ("2...Qh4#" in report) == ok
 
 
 def test_grouped_history_progress_and_advice_stay_on_the_live_board():

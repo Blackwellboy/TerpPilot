@@ -579,12 +579,22 @@ class Spot:
             return abs(a.x + a.w / 2 - b.x - b.w / 2) <= 150 and abs(a.y + a.h / 2 - b.y - b.h / 2) <= 75
         return self.row is not None and self.row == other.row
 
+    def aligned(self, other: Spot) -> bool:
+        """The same line can grow to the left or right when its caption changes."""
+        a, b = self.at, other.at
+        if not a or not b or min(a.w, a.h, b.w, b.h) <= 0 or abs(a.middle[1] - b.middle[1]) > 6:
+            return False
+        return abs(a.x - b.x) <= 8 or abs(a.x + a.w - b.x - b.w) <= 8
+
+    def same_status(self, other: Spot) -> bool:
+        return self.near(other) or self.aligned(other)
+
     def same_line(self, other: Spot) -> bool:
         """An accessible row and its OCR reading. The status area can span several lines."""
         a, b = self.at, other.at
         if self.row is None or other.row is not None or not a or not b or min(a.w, a.h, b.w, b.h) <= 0:
             return False
-        return abs(a.middle[0] - b.middle[0]) <= 8 and abs(a.middle[1] - b.middle[1]) <= 6
+        return self.aligned(other) or abs(a.middle[0] - b.middle[0]) <= 8 and abs(a.middle[1] - b.middle[1]) <= 6
 
 
 class Board:
@@ -702,7 +712,7 @@ class Match:
         self.on_return = ""
         self.aloud = True
         self._prior_ply = 0
-        self._live_move: tuple[int, str] | None = None
+        self._live_pair: dict[int, str] = {}
         self._away_moves: set[tuple[int, str]] = set()
         self._saw_previous = self._rechecking = False
         self._mate: tuple[int, str, Spot] | None = None
@@ -757,6 +767,9 @@ class Match:
     def local(self, spot: Spot) -> bool:
         return not self.anchors or any(spot.near(at) for at in self.anchors)
 
+    def local_result(self, spot: Spot) -> bool:
+        return not self.anchors or any(spot.same_status(at) for at in self.anchors)
+
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
         """A responsive layout can slide a completed game into the old turn's place."""
         if not self.anchors:
@@ -765,26 +778,43 @@ class Match:
             return True
         here = {move for move, at in board.moves if self.local(at)}
         away = {move for move, at in board.moves if not self.local(at)}
-        if (here & self._away_moves) - away:
+        # A full pair and its abbreviated reply agree on the same ply.
+        # Don't let lexical ordering pick a winner between conflicting moves.
+        has_result = any(self.local_result(at) for _, at in board.results)
+        number = (max(here)[0] + 1) // 2 if here else 0
+        # Earlier OCR noise makes a full reconstruction unreliable, but
+        # cannot erase agreement on the live pair and the preceding move.
+        current = {move for move in here if (move[0] + 1) // 2 == number}
+        if (board.turns or not has_result) and len(dict(current)) != len(current):
             return True
-        if self._live_move and here:
-            latest = max(here)
-            if latest[0] < self._live_move[0] or latest[0] == self._live_move[0] and latest != self._live_move:
-                return True  # a restart or a replay can keep the same tab and turn label
+        last = max(self._live_pair, default=0)
+        live = (last, self._live_pair[last]) if last else None
+        if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in here)):
+            return True  # a restart or a replay can keep the same tab and turn label
+        if shifted := (here & self._away_moves) - away:
+            # The opponent can play the same reply as in the sidebar. It
+            # must extend our last move on one line, not just appear nearby.
+            retained = {at for move, at in board.moves if move == live and self.local(at)}
+            if (len(shifted) != 1 or max(shifted)[0] != last + 1
+                    or not any(move in shifted and at in retained for move, at in board.moves)):
+                return True
         # If both panels collapsed to a lone score, two readings of it
         # cannot establish whose score it was. The same score is fine when
         # our moves remain or the other panel is still separately visible.
         # A lone move list beside a turn can be the live game's own list.
         separate = bool(board.previous)
         if away:
-            separate |= any(not self.local(at) for _, at in board.results)
+            separate |= any(not self.local_result(at) for _, at in board.results)
             separate |= bool(here and max(away)[0] > max(here)[0])
-        if (self._saw_previous or self._rechecking) and not separate and self._live_move not in here:
-            if any(self.local(at) for _, at in board.results):
-                return True
+        if has_result and (self._saw_previous or self._rechecking) and not separate and live not in here:
+            return True
         if remember and board.turns:
             if here:
-                self._live_move = max(here)
+                # Keep only the most recent numbered pair, including the
+                # first move if a later reading shows only Black's reply.
+                self._live_pair.update(current)
+                self._live_pair = {n: move for n, move in self._live_pair.items() if (n + 1) // 2 == number}
+                self._away_moves.difference_update(here)
             if separate and away:
                 self._away_moves = set(sorted(away - here)[-16:])
             self._saw_previous |= separate
@@ -811,7 +841,7 @@ class Match:
         if not board.turns and any(at.row is not None for at in self.turns):
             return True  # a previously readable turn disappeared before dispatch
         return self._turn(board) in ("theirs", "unknown") or any(
-            self.local(at) and line not in self.initial for line, at in board.results)
+            self.local_result(at) and line not in self.initial for line, at in board.results)
 
     def _finish_move(self, board: Board, result: str) -> tuple[int, str, Spot] | None:
         """The board can identify a mating move. It can't rank our moves or say who pressed a square."""
@@ -821,8 +851,15 @@ class Match:
         ply, line, spot = mates[0]                 # native rows are read first. Never quote OCR alone.
         if spot.row is None or not self.local(spot) or ply <= self._prior_ply or (ply + 1) // 2 < self.number:
             return None
-        if len(mates) == 2 and (mates[1][:2] != (ply, line) or not spot.same_line(mates[1][2]) or not self.local(mates[1][2])):
-            return None
+        if len(mates) == 2:
+            n, other, at = mates[1]
+            if n != ply or not spot.same_line(at) or not self.local(at):
+                return None
+            # Accept a reading of just "2...Qh4#" alongside "2.g4 Qh4#".
+            # Two full lines still have to agree on every printed move.
+            if other != line and (ply % 2 or not any(short == f"{ply // 2}...{full.split()[-1]}"
+                                                     for short, full in ((line, other), (other, line)))):
+                return None
         if sum(n >= ply and self.local(at) for n, at in board.history + board.table) != len(mates):
             return None
         color, score = ("white", "1-0") if ply % 2 else ("black", "0-1")
@@ -909,7 +946,7 @@ class Match:
             self._rechecking = True
             return "wait", ""
         self._rechecking = False
-        results = [(line, at) for line, at in board.results if local(at)]
+        results = [(line, at) for line, at in board.results if self.local_result(at)]
         if results and (not self.anchors or not self.moved and not (ours or theirs)):
             return "unproven", "I couldn't verify a live game in this window."
         if not self.moved:
@@ -934,11 +971,11 @@ class Match:
             if not fresh or len(labels) != 1:
                 return "unproven", "I couldn't confirm a single result on this board."
             line, spot = fresh[0]
-            if line == "game over" and (board.partial or not any(at.near(spot) for at in self.turns)):
+            if line == "game over" and (board.partial or not any(at.same_status(spot) for at in self.turns)):
                 return "unproven", "I couldn't verify that this game ended."
-            if self.candidate and self._more_specific(self.candidate[0], line) and self.candidate[1].near(spot):
+            if self.candidate and self._more_specific(self.candidate[0], line) and self.candidate[1].same_status(spot):
                 self.candidate = None                # the more specific result needs two readings of its own
-            if self.candidate and (self.candidate[0] != line or not self.candidate[1].near(spot)):
+            if self.candidate and (self.candidate[0] != line or not self.candidate[1].same_status(spot)):
                 return "unproven", "The result changed before I could confirm it."
             # A score can replace its caption above. Verify the requested
             # ending against both original readings, separately from who won.
@@ -952,7 +989,7 @@ class Match:
             if self.candidate and not (ours or theirs):
                 previous = self.candidate[2]
                 confirmed = (not self.ending or self._mate_allowed and self._mate is not None
-                             or bool(proof and previous and proof[0] == previous[0] and proof[1].near(previous[1])))
+                             or bool(proof and previous and proof[0] == previous[0] and proof[1].same_status(previous[1])))
                 return self._report(line, confirmed)
             self.candidate = line, spot, proof
             self.doubt += 1
