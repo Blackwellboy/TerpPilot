@@ -645,12 +645,9 @@ class LinuxDesktop:
         merely learned while waiting for startup, doesn't identify an app.
         """
         screen, target = self._open(app)
-        bundle = screen.bundle.lower().removesuffix(".desktop")
-        if not target or not bundle or target.is_browser or screen.is_browser or screen.app != target.name:
+        if not target or target.is_browser or screen.is_browser or screen.app != target.name:
             return screen, None
-        matches = [a for a in self.apps.all(hidden=True)
-                   if bundle in (a.id.lower(), a.id.rsplit(".", 1)[-1].lower(), a.wmclass.lower())]
-        return screen, target.name if matches == [target] else None
+        return screen, target.name if self.apps.unique_owner(screen.bundle) is target else None
 
     def _open(self, app: str) -> tuple[Screen, App | None]:
         self.check()
