@@ -951,13 +951,11 @@ class Apps:
             for other in programs:
                 if other is owner:
                     continue
-                # KDE installs hidden shortcuts like "systemsettings kcm_activities".
-                # They don't claim the main window. Never discount a second
-                # launcher on an ID suffix or a program-only match.
-                shortcut = _bare(other.exec)
-                if not (main and not owner.hidden and n in (owner.id.lower(), owner.wmclass.lower())
-                        and other.hidden and shortcut and shortcut[0] == argv[0]
-                        and any(arg not in fields for arg in shortcut[1:])):
+                # Only KDE's module shortcuts identify the same settings app.
+                # Other hidden modes (e.g. a terminal profile) can own this window.
+                if not (main and n == "systemsettings" == owner.id.lower() and not owner.hidden
+                        and other.hidden and not other.wmclass and re.fullmatch(r"kcm_[A-Za-z0-9][A-Za-z0-9_-]*", other.id)
+                        and other.exec == [argv[0], other.id]):
                     return None
 
             # Steam is both a native client and a wrapper for games. Only the

@@ -323,7 +323,7 @@ def test_open(desk):
 
 
 @pytest.mark.parametrize("mode", ["launch", "running", "executable", "shared executable", "unrelated", "ambiguous", "class collision",
-                                  "settings", "steam", "steam game", "changed class", "browser", "folder"])
+                                  "settings", "terminal profile", "steam", "steam game", "changed class", "browser", "folder"])
 def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     from fake import FakeBrain, FakeServices
     from terp import apps
@@ -355,6 +355,13 @@ def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
         store.list.extend([main, shortcut])
         store._programs["systemsettings"] = [main, shortcut]
         store.then = lambda a, u: comp.add(a.name, bundle="systemsettings")
+    elif mode == "terminal profile":
+        request = "Konsole"
+        main = App("konsole", "Konsole", exec=["konsole"], names=("konsole",))
+        work = App("work-terminal", "Work Terminal", exec=["konsole", "--profile", "Work"], hidden=True)
+        store.list.extend([main, work])
+        store._programs["konsole"] = [main, work]
+        comp.add("Konsole", title="Work Terminal", bundle="konsole")
     elif mode in ("steam", "steam game"):
         request = "Steam" if mode == "steam" else "Racer"
         store.list.append(App("steam", "Steam", exec=["/usr/bin/steam", "%U"], names=("steam",), wmclass="Steam"))
@@ -390,6 +397,9 @@ def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):
     p._rest = lambda _: p._check()
     assert p.run("Open " + request, quick=mode == "running").status == "done"
     assert len(comp.list) >= 1
+    if mode == "terminal profile":
+        assert not store.started and len(comp.list) == 1
+        p.approve = lambda question: pytest.fail("ask which app before offering to close the terminal")
     if mode == "changed class":
         # The desktop can reuse its cached Screen while the compositor
         # reports the same display name and a different application id.

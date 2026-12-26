@@ -298,6 +298,22 @@ def test_main_window_and_shortcuts(full, pc, monkeypatch):
     assert full.unique_owner("systemsettings") is None
 
 
+@pytest.mark.parametrize("program,shortcut,args", [
+    ("konsole", "work-terminal", "--profile Work"),
+    ("konsole", "kcm_activities", "kcm_activities"),
+    ("systemsettings", "work-settings", "kcm_activities"),
+    ("systemsettings", "kcm_activities", "kcm_other"),
+    ("systemsettings", "kcm_activities", "kcm_activities --profile Work"),
+    ("systemsettings", "kcm_activities", "--profile Work"),
+])
+def test_hidden_launch_modes_are_not_settings_modules(pc, program, shortcut, args):
+    pc(program, "Name=Main")
+    pc(shortcut, "Name=Work", f"Exec={program} {args}", "NoDisplay=true")
+    apps = Apps()
+    assert apps.owner(0, program).id == program
+    assert apps.unique_owner(program) is None
+
+
 def test_steam_main_window_only(full, pc):
     pc("steam", "Name=Steam", "Exec=steam %U", "StartupWMClass=Steam")
     pc("racer", "Name=Racer", "Exec=steam -applaunch 42", "StartupWMClass=Racer")
