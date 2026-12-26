@@ -195,7 +195,7 @@ import TerpCore
         Task.detached(priority: .utility) { Knacks.warm() }          // or the first request would wait for it
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"), object: nil, queue: .main) { _ in MainActor.assumeIsolated { Keys.learn() } }
         // Nobody is there to talk to: the microphone closes, and nothing waits for a yes.
-        let away: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.waker.close(); if self.canStop { self.stop() }; self.hangUp() } }
+        let away: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.waker.close(); self.awayFromKeyboard(); self.hangUp() } }
         // The numbers belong to the window they were made for.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } } } }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.permits.look(); self?.listenForEscape() } }
@@ -784,6 +784,7 @@ import TerpCore
         if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say) }          // asked for out loud, so it is said also when the voice is off
         if !speaking { finishPush() }
     }
+    func stopReading() { voice.hush() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -845,8 +846,16 @@ import TerpCore
     @ObservationIgnored private var unasked = false              // the job that runs began by itself, so what is dictated meanwhile still goes where it was said
     private func steps(of r: Routine, due: Bool = false) -> [Next] { runs += 1; return r.goals.map { Next(goal: $0, of: runs, due: due) } }
 
-    func stop() {
-        for w in watches where w.canAct { remove(w) }
+    func awayFromKeyboard() {
+        // Locking an idle Mac pauses the checks. It does not withdraw an
+        // earlier request for a follow-up when the owner is back.
+        if job != nil || speaking || dictating || phase == .holding { interrupt(cancelActions: false) }
+    }
+
+    func stop() { interrupt(cancelActions: true) }
+
+    private func interrupt(cancelActions: Bool) {
+        for w in watches where (cancelActions ? w.canAct : w.presses) { remove(w) }
         for n in waiting { n.after?.drop() }
         late += Turns.lost(waiting); waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; heard = ""; tried = ""; aiming = nil; if open { ears.cut() }
         if pen { hangUp() }

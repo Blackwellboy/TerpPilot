@@ -202,6 +202,10 @@ import TerpCore
                 let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
                 let reminder = Watch(picture: "Finished", "Build")
                 t.pretend(.asleep, open: false, "", watches: [pending, reminder])
+                t.stopReading()
+                t.awayFromKeyboard()
+                check("narration and idle screen lock leave the requested follow-up in place",
+                      !pending.cancelled && t.watches.contains { $0.id == pending.id })
                 switch route {
                 case "voice": t.said("stop", spoken: true)
                 case "escape":
