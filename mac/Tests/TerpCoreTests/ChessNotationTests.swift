@@ -2,6 +2,23 @@ import CoreGraphics
 import Testing
 @testable import TerpCore
 
+// A browser exposes the squares and the adjacent score as separate buttons.
+func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", "Nf3", "d6"]) -> [Row] {
+    let unit = min(frame.width, frame.height) / 12
+    var rows: [Row] = []
+    func add(_ label: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, kind: Kind = .button) {
+        let rect = CGRect(x: frame.minX + unit * x, y: frame.minY + unit * y, width: unit * size, height: unit * size)
+        rows.append(Row(id: rows.count + 1, kind: kind, label: label, frame: rect))
+    }
+    for (file, letter) in "abcdefgh".enumerated() {
+        for rank in 1...8 { add("\(letter)\(rank)", CGFloat(file + 1), CGFloat(10 - rank), 1) }
+    }
+    for (i, cell) in moves.enumerated() {
+        add(cell, 9.5 + CGFloat(i % 3) * 0.8, 3 + CGFloat(i / 3) * 0.6, 0.5, kind: i % 3 == 0 ? .text : .button)
+    }
+    return rows
+}
+
 @Suite struct ChessNotationTests {
     private let frame = CGRect(x: 0, y: 0, width: 1000, height: 1000)
     private func line(_ text: String, _ x: CGFloat = 200) -> Sight.Line {
@@ -68,6 +85,51 @@ import Testing
         #expect(board([], side: previous).notation.isEmpty)
         #expect(board(["2.Nf3 Nc6"], side: previous).notation.isEmpty)
         #expect(board(["1.e4 e5"], side: previous).notation == ["1.e4 e5"])
+    }
+
+    @Test func oneAdjacentTableCanFollowTheGridButCannotOwnItsResult() {
+        let rows = splitChessRows(frame)
+        let start = board([], rows: rows)
+        #expect(start.canSuggest && start.hasBoundHistory && start.recordedPly == 4)
+        var named = rows
+        for i in 0..<64 { named[i].label = "Square " + rows[i].label }
+        let namedBoard = board([], rows: named)
+        #expect(namedBoard.hasAdjacentTable && namedBoard.notation == start.notation)
+        #expect(start.notation == ["1.e4 e5", "2.Nf3 d6"])
+        let moved = frame.offsetBy(dx: -320, dy: 110)
+        let turn = Sight.Line("Your turn", line("").at.offsetBy(dx: -320, dy: 110))
+        let view = Sight(image: nil, lines: [turn], frame: moved)
+        let next = ChessMatch.Board(view, splitChessRows(moved, moves: ["1.", "e4", "e5", "2.", "Nf3", "d6", "3.", "Bc4", "Nf6"]), tracking: start)
+        #expect(next.advanced(from: start) && next.follows(start) && next.recordedPly == 6)
+        let finish = ChessMatch.Board(Sight(image: nil, lines: [line("White won", 860), line("1-0", 860)], frame: frame), rows, tracking: start)
+        #expect(finish.localResults(replacing: start).isEmpty && finish.localScores(replacing: start).isEmpty)
+        let local = ChessMatch.Board(Sight(image: nil, lines: [line("White won")], frame: frame), [], tracking: start)
+        #expect(local.confirms("White won", replacing: start))
+        let replay = ChessMatch.Board(Sight(image: nil, lines: [line("White won"), line("Previous game", 860)], frame: frame), rows, tracking: start)
+        #expect(replay.localResults(replacing: start).isEmpty)
+        let changed = splitChessRows(frame, moves: ["1.", "d4", "e5", "2.", "Nf3", "d6"])
+        let swapped = ChessMatch.Board(Sight(image: nil, lines: [line("White won")], frame: frame), changed, tracking: start)
+        #expect(swapped.localResults(replacing: start).isEmpty)
+    }
+
+    @Test func anAmbiguousOrDetachedTableCannotSupplyAdvice() {
+        let rows = splitChessRows(frame)
+        for heading in ["Previous game", "Game history", "Analysis", "Opponent's turn", "1. d4 d5"] {
+            let other = board([], side: [heading], rows: rows)
+            #expect(!other.canSuggest && other.notation.isEmpty)
+        }
+        var swapped = rows, offscreen = rows, detached = rows
+        swapped.swapAt(1, 2) // AX order is immaterial, physical identity matters.
+        #expect(board([], rows: swapped).hasBoundHistory)
+        swapped[1].label = rows[1].label
+        swapped[2].label = rows[2].label
+        offscreen[0].frame.origin.x = -10
+        detached[65].frame.origin.y += 80
+        let second = Array(rows[64...])
+        for invalid in [Array(rows.dropFirst()), rows + rows, rows + second, swapped, offscreen, detached] {
+            let bad = board([], rows: invalid)
+            #expect(!bad.canSuggest && bad.notation.isEmpty && !bad.hasBoundHistory)
+        }
     }
 
     @Test func onlyAnIndependentPrintedLineLocatesMateInsideATallScore() {

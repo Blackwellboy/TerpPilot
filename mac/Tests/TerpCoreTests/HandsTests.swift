@@ -1296,6 +1296,20 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         }
     }
 
+    @Test func aBrowserGridWithOneAdjacentTableCanSupplyAdviceWithoutAnImage() async {
+        let s = blank()
+        s.isBrowser = true; s.url = "https://lichess.org/first"; s.title = "Chess"
+        s.rows = [Row(id: 0, kind: .text, label: "Your turn", frame: see([("Your turn", 300, 100)]).lines[0].at)]
+            + splitChessRows(room)
+        let (p, brain) = pilot(Desk(s), [#"{"do":"answer","say":"f1b5"}"#])
+        var pictures = 0
+        p.sight = { _ in pictures += 1; return nil }
+        let result = await p.run("Show me the best chess move, but ask before playing it.")
+        #expect(result?.status == .ask && result?.say.contains("f1 to b5") == true)
+        #expect(brain.asked.count == 1 && brain.asked.first?.contains("1.e4 e5 2.Nf3 d6") == true)
+        #expect(pictures == 0 && s.pressed.isEmpty && s.touched.isEmpty)
+    }
+
     @Test func noSuggestionForAGuestOrAnOutdatedPosition() async {
         for guest in [true, false] {
             let s = blank()
@@ -1511,6 +1525,34 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         let result = await p.run("Play a game of chess")
         #expect(result?.status == .unproven && changed == 3)
         #expect(s.touched.isEmpty && brain.asked.count == 2)
+    }
+
+    @Test(arguments: ["unchanged", "different opening", "replay", "partial", "gone"])
+    func aSideTableMustStillBelongToTheSameGameBeforeTheFirstClick(_ change: String) async {
+        let s = blank(), point = #"{"do":"point","x":350,"y":700,"on":"e2"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let (p, brain) = pilot(Desk(s), [go, point + "\n" + point])
+        var reads = 0
+        p.sight = { _ in
+            s.rows = splitChessRows(room)
+            if brain.asked.count < 2 { return see([("Your turn", 300, 100)]) }
+            reads += 1
+            if reads > 4 { p.halt() }
+            if !s.touched.isEmpty { return see([("Opponent resigned", 300, 100)], 100) }
+            // Same URL, count, last move and turn. Only the first move differs.
+            if change == "different opening" { s.rows[65].label = "d4" }
+            if change == "gone" { s.rows.removeLast(6) }
+            if change == "partial" { s.partial = true }
+            if change == "replay" { return see([("Your turn", 300, 100), ("Previous game", 660, 150)]) }
+            return see([("Your turn", 300, 100)])
+        }
+        let result = await p.run("Play a game of chess")
+        #expect(brain.asked.count == 2 && reads > 0)
+        if change == "unchanged" {
+            #expect(result?.status == .done && s.touched.count == 1)
+        } else {
+            #expect(result?.status == .unproven && s.touched.isEmpty && s.pressed.isEmpty)
+        }
     }
 
     @Test func sideAnswerResumesOnlyTheWaitingGame() async {

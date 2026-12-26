@@ -466,6 +466,19 @@ enum ChessMatch {
         private var turns: [(slot: Slot, ours: Bool?, colour: String?)] = []
         private var player: String?
         private var historyColumn: Slot?
+        // A detached move list never owns the turn or its result. Keep the
+        // original grid orientation and the whole score across rereads.
+        private struct AdjacentTable {
+            let a1: CGRect, h8: CGRect, index: CGRect
+            let moves: [Int: String]
+
+            func continues(_ old: AdjacentTable) -> Bool {
+                a1 == old.a1 && h8 == old.h8 && index == old.index &&
+                moves.count <= old.moves.count + 2 && old.moves.allSatisfy { moves[$0.key] == $0.value }
+            }
+        }
+        private var adjacent: AdjacentTable?
+        var hasAdjacentTable: Bool { adjacent != nil }
         // A layout change can put an earlier game's entire panel in the
         // trusted column. Keep just its last move and the last live move.
         // Compare the final SAN token so "3...a6" and "3.Bb5 a6" agree.
@@ -480,6 +493,8 @@ enum ChessMatch {
         }
         private var liveMove: LastMove?, otherMove: LastMove?
         private var previousHeadings: [Slot] = []
+        private static let otherPanel = Rule(#"(?:(?:previous|last|other|past) (?:game|match)|(?:(?:game|move) )?history|analysis|game review|replay)[:.]?"#, .caseInsensitive)
+        private var hasOtherPanel = false
         private var advancedAlone = false
         private(set) var confirmAtAnchor = false
         private var needsHistory = false
@@ -491,6 +506,7 @@ enum ChessMatch {
             needsHistory = observed.needsHistory
             guard !observed.lostTurn else { return }
             if historyColumn == nil { historyColumn = observed.historyColumn }
+            adjacent = observed.adjacent
             liveMove = observed.liveMove
             otherMove = observed.otherMove
             advancedAlone = observed.advancedAlone
@@ -501,6 +517,7 @@ enum ChessMatch {
         private init(displacedFrom prior: Board) {
             player = prior.player
             historyColumn = prior.historyColumn
+            adjacent = prior.adjacent
             liveMove = prior.liveMove
             otherMove = prior.otherMove
             needsHistory = prior.hasBoundHistory
@@ -578,6 +595,7 @@ enum ChessMatch {
         }
         func answers(_ prior: Board) -> Bool {
             prior.canAskSide && !needsSide && player != nil && colours == prior.colours &&
+            (prior.adjacent.map { adjacent?.continues($0) == true } ?? true) &&
             follows(prior) && move?.number == prior.move?.number && latest.flatMap(LastMove.init) == prior.latest.flatMap(LastMove.init) &&
             recordedPly == prior.recordedPly && notation == prior.notation &&
             localResults(replacing: prior).isEmpty
@@ -628,7 +646,7 @@ enum ChessMatch {
         }
 
         var notation: [String] {
-            guard historyColumn != nil, history.allSatisfy({ !$0.pairs.isEmpty }),
+            guard historyColumn != nil || adjacent != nil, history.allSatisfy({ !$0.pairs.isEmpty }),
                   let moves = movesByPly() else { return [] }
             // Deduplicate agreeing OCR and AX readings. Never fill a gap with
             // guesses, truncate to a prefix or use a disconnected second game.
@@ -683,7 +701,7 @@ enum ChessMatch {
         // single text row. Buttons can show progress, never a result.
         private static let moveCell = Rule(ChessMatch.san)
         private static let indexCell = Rule(#"([1-9]\d{0,3})(\.|\.\.\.)?"#)
-        private mutating func readTable(_ rows: [Row], _ sight: Sight) {
+        private mutating func readTable(_ rows: [Row], _ sight: Sight, groups: inout [ClosedRange<Int>]) {
             let cells = rows.map { row in
                 row.kind == .text || row.kind == .button ? (row.label.isEmpty ? row.value : row.label).flat : ""
             }
@@ -694,6 +712,7 @@ enum ChessMatch {
                 let moves = cells.dropFirst(i + 1).prefix(3).prefix { Self.moveCell.full($0) != nil }
                 let black = marker[2] == "..."
                 guard (1...2).contains(moves.count), !black || moves.count == 1 else { continue }
+                groups.append(i...(i + moves.count))
                 // A second game's list can be nearby. Only join full rows
                 // and split rows that belong to the same run of controls.
                 if end == nil, let last = cells.indices.prefix(i).last(where: {
@@ -714,9 +733,64 @@ enum ChessMatch {
             for entry in table { history.append((entry.slot, pair.all(entry.text))) }
         }
 
+        // AX order alone cannot associate a sidebar with this board. Require
+        // all 64 named buttons in a single, visible grid, in either orientation.
+        private static let square = Rule(#"(?:square )?([a-h][1-8])"#, .caseInsensitive)
+        private func adjacentTable(_ sight: Sight, _ rows: [Row], _ groups: [ClosedRange<Int>], at turn: Slot) -> AdjacentTable? {
+            guard let first = groups.first, let last = groups.last, !hasOtherPanel,
+                  !turn.bounds.isEmpty, sight.frame.contains(turn.bounds),
+                  let moves = movesByPly(), !moves.isEmpty, moves.count == recordedPly,
+                  groups.reduce(0, { $0 + $1.count - 1 }) == moves.count,
+                  records[groups.count - 1].ply == moves.count else { return nil }
+            let table = first.lowerBound...last.upperBound
+            var squares: [String: CGRect] = [:]
+            for i in rows.indices where !table.contains(i) && rows[i].kind == .button {
+                guard let name = Self.square.full(rows[i].name.flat)?[1]?.lowercased() else { continue }
+                guard squares[name] == nil, sight.frame.contains(rows[i].frame) else { return nil }
+                squares[name] = rows[i].frame
+            }
+            guard squares.count == 64, let a = squares["a1"], let h = squares["h8"] else { return nil }
+            let dx = (h.midX - a.midX) / 7, dy = (h.midY - a.midY) / 7
+            let unit = abs(dx)
+            guard unit >= 8, dx * dy < 0, abs(unit - abs(dy)) <= unit / 10 else { return nil }
+            for (file, letter) in "abcdefgh".enumerated() {
+                for rank in 1...8 {
+                    guard let f = squares["\(letter)\(rank)"],
+                          abs(f.width - unit) <= unit / 4, abs(f.height - unit) <= unit / 4,
+                          abs(f.midX - a.midX - CGFloat(file) * dx) <= unit / 10,
+                          abs(f.midY - a.midY - CGFloat(rank - 1) * dy) <= unit / 10 else { return nil }
+                }
+            }
+            let grid = a.union(h), index = rows[first.lowerBound].frame
+            guard (grid.minX...grid.maxX).contains(turn.bounds.midX),
+                  grid.insetBy(dx: 0, dy: -2 * unit).intersects(turn.bounds) else { return nil }
+            var bounds = CGRect.null
+            for group in groups {
+                let marker = rows[group.lowerBound].frame
+                guard abs(marker.midX - index.midX) <= unit / 4,
+                      bounds.isNull || (marker.midY > bounds.maxY && marker.minY - bounds.maxY <= unit) else { return nil }
+                var right = marker.minX
+                for i in group {
+                    let f = rows[i].frame
+                    guard !f.isEmpty, sight.frame.contains(f), f.midX > right, f.minX - right <= unit,
+                          abs(f.midY - marker.midY) <= marker.height / 2 else { return nil }
+                    bounds = bounds.union(f)
+                    right = f.maxX
+                }
+            }
+            guard !grid.intersects(bounds), grid.insetBy(dx: -2 * unit, dy: 0).intersects(bounds),
+                  history.dropFirst(groups.count).allSatisfy({ line in
+                      line.slot.row == nil && !line.pairs.isEmpty && bounds.intersects(line.slot.bounds)
+                  }) else { return nil }
+            func relative(_ r: CGRect) -> CGRect { r.offsetBy(dx: -sight.frame.minX, dy: -sight.frame.minY) }
+            return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), moves: moves)
+        }
+
         init(_ sight: Sight, _ rows: [Row], tracking prior: Board? = nil, goal: String? = nil, side: String? = nil) {
             player = prior?.player ?? goal.flatMap { assignedSide(analyze($0).command) } ?? side
-            readTable(rows, sight)
+            var groups: [ClosedRange<Int>] = []
+            readTable(rows, sight, groups: &groups)
+            let splitCount = records.count
             for line in sight.lines {
                 read(line.text, at: Slot(line.at, sight))
             }
@@ -726,7 +800,27 @@ enum ChessMatch {
             }
             let anchors = prior.flatMap { $0.hasTurn ? $0.active : nil } ?? active
             historyColumn = prior?.historyColumn
-            if historyColumn == nil, let anchor = anchors.first,
+            if prior?.adjacent != nil || !groups.isEmpty {
+                hasOtherPanel = hasOtherPanel || rows.contains { $0.kind == .button && Self.otherPanel.full($0.name.flat) != nil }
+            }
+            // An end screen may remove the whole board. Any score still
+            // displayed must belong to the same game, even without a turn.
+            let cleared = !hasTurn && groups.isEmpty && history.isEmpty && !hasOtherPanel
+            if historyColumn == nil, let anchor = anchors.first, !cleared,
+               prior?.adjacent != nil || hasTurn && groups.contains(where: {
+                   let marker = Slot(rows[$0.lowerBound].frame, sight)
+                   return marker.x != nil && !marker.sameColumn(anchor)
+               }) {
+                guard splitCount == groups.count, !(us && other), active.allSatisfy({ $0.near(anchor) }),
+                      let panel = adjacentTable(sight, rows, groups, at: active.first ?? anchor),
+                      prior?.adjacent.map({ panel.continues($0) }) ?? true,
+                      let current = latest.flatMap(LastMove.init) else {
+                    self = Board(displacedFrom: prior ?? self)
+                    return
+                }
+                adjacent = panel
+                liveMove = current
+            } else if historyColumn == nil, let anchor = anchors.first,
                anchors.allSatisfy({ $0.near(anchor) }),
                records.contains(where: { $0.slot.sameColumn(anchor) }) {
                 historyColumn = anchor
@@ -783,7 +877,7 @@ enum ChessMatch {
                 // Only a counter already present in the same place can keep
                 // a counter-only view. Never use one to excuse a displaced turn.
                 if !hasTurn {
-                    if !sawTurn, let move, let old = prior.move, move.slot.near(old.slot) { return }
+                    if prior.adjacent == nil, !sawTurn, let move, let old = prior.move, move.slot.near(old.slot) { return }
                     lostTurn = true
                 }
             }
@@ -800,6 +894,7 @@ enum ChessMatch {
             let line = raw.flat
             guard raw.utf8.count <= 160 || Self.numbered.has(line) else { return }
             if line.lowercased() == "previous game" { previousHeadings.append(slot) }
+            if Self.otherPanel.full(line) != nil { hasOtherPanel = true }
             if opponent.full(line) != nil { turns.append((slot, false, nil)) }
             if ours.full(line) != nil { turns.append((slot, true, nil)) }
             if let colour = colourTurn.full(line)?[1]?.lowercased() {

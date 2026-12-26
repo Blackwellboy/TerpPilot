@@ -1640,6 +1640,9 @@ public final class Pilot: @unchecked Sendable {
                 board = ChessMatch.Board(now, s.rows)
             }
             guard sameGame(s) else { return away(moves) }
+            if chess && board.hasAdjacentTable && s.partial {
+                return finish(.unproven, "I couldn't verify the whole chessboard.")
+            }
             // Don't consume a result from a sidebar. It may appear on the board later.
             let result = progress.observed(board.localResults(replacing: lastStatus), moved: changed && chess, at: began.duration(to: clock.now))
             changed = false
@@ -1752,9 +1755,15 @@ public final class Pilot: @unchecked Sendable {
                         for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
                     }
                     guard let view = try await gameView(s) else { brain.stop(); return finish(.fail, "I can't see the game any more.") }
-                    try? s.read()
+                    // A partial AX tree can hide a second board or preserve
+                    // the old move buttons after a same-tab game change.
+                    let read = (try? s.read()) != nil
                     try stillPlaying()
                     try check()
+                    if board.hasAdjacentTable && (!read || s.partial) {
+                        brain.stop()
+                        return finish(.unproven, "I couldn't verify the chessboard before moving.")
+                    }
                     let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
                     if current.waiting || current.lostTurn || current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
                         handoff = (view, current)
