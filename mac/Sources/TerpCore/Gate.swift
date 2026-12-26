@@ -48,22 +48,39 @@ public enum Gate {
     private static let pastes = Rule(#"\b(?:paste|run|execute)\b"#, .caseInsensitive)
     private static let sends = Rule(#"\b(send|submit|post|publish|share|reply|tweet|repost)\b"#, .caseInsensitive)
 
-    // Only a direct suggestion is affirmative. "Why don't you stop sending"
-    // and "why don't we avoid sending" still forbid Send and Return.
-    private static let direct = #"(?:send|post|submit|publish|share|reply|tweet|delete|buy|order|save|close|quit|forward|remove|archive|install)"#
-    private static let no = #"\b(?:(?<!\bwhy )don['’]?t|don['’]?t(?! (?:you|we) \#(direct)\b)|do not|never|without)\b(?! (?:forget|hesitate|fail|neglect) to \#(direct)\b)"#
-    private static let existing = #"(send|post|submit|publish|share|reply|tweet|delete|buy|order|save|clos|quit)"#
-    private static let hold = Rule(no + #"(?: \w+){0,2}? "# + existing, .caseInsensitive)
-    // The first match consumes the negation. Both verbs in "don't send or
-    // delete" are out, while "don't delete but archive" permits Archive.
-    private static let either = #"\#(direct)(?: it| this| that)? (?:or|nor)"#
-    private static let second = Rule(no + " " + either + " " + existing, .caseInsensitive)
-    // Whole words only, so "Installed Apps" isn't the Install command.
     private static let exact = ["forward", "remov", "archiv", "install"]
-    private static let holdExact = exact.map {
-        Rule(no + #"(?: (?:\#(either)|\w+ (?:or|nor)|(?:want|need|have|like|try) to|(?:you|we) (?:stop|avoid|skip)|ever|even|you|please))? (\#($0))(?:e|ing)?\b"#, .caseInsensitive)
+    private static let quoted = Rule(#""[^"]*"|“[^”]*”|«[^»]*»|(?<!\w)'(?:[^']|'(?=\w))*'(?!\w)|‘(?:[^’]|’(?=\w))*’(?!\w)"#)
+    private static let modifiers = #"(?:(?:please|ever|even|just|(?!reply\b)[a-z]+ly) ){0,3}"#
+    // "Why don't you send" is affirmative. "Why don't you stop sending" isn't.
+    private static let no = #"\b(?:(?<!\bwhy )don['’]?t|don['’]?t(?= (?:you|we) \#(modifiers)(?:stop|avoid|skip)\b)|do not|never|without) (?:you |we )?"#
+    private static let indirect = #"(?:(?:want|need|have|like|try) (?:you )?to |let (?:it|them) |go and |(?:stop|avoid|skip|mind|dare) |(?:press|hit|click) (?:the )?|\w+ (?:or|nor) )??"#
+    // Match complete verbs and gerunds, never "sender", "installed" or "archiveable".
+    private static let action = #"(?:(send|post|publish|reply|tweet|buy|order|forward|install)(?:ing)?|(submit|quit)(?:ting)?|(clos|remov|archiv|delet|shar|sav)(?:e|ing))\b"#
+    private static let phrase = modifiers + indirect + modifiers + action
+    private static let hold = Pat(no + phrase)
+    private static let another = Pat(phrase)
+    // Allow an object between verbs. A comma alone starts a new command
+    // unless the list ends with an explicit "or" or "nor".
+    private static let connect = Pat(#"(?: (?!(?:and|or|nor|but|then|instead|however|until|unless|if|when|while|before|after|rather|without|never|don['’]?t|do not)\b)[\w'’-]+){0,12}(?:(?:, ?| )(or|nor) |, ?)"#)
+    private static func held(_ goal: String) -> [String] {
+        func stem(_ m: Pat.Hit) -> String {
+            let word = (m[1] ?? m[2] ?? m[3] ?? "").lowercased()
+            return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
+        }
+        let text = quoted.replace(goal, "item").flat
+        var result: [String] = []
+        for start in hold.all(text) {
+            result.append(stem(start))
+            var pending: [String] = [], at = start.end
+            while let link = connect.find(text, from: at, here: true),
+                  let next = another.find(text, from: link.end, here: true) {
+                pending.append(stem(next))
+                if link[1] != nil { result += pending; pending.removeAll() }
+                at = next.end
+            }
+        }
+        return result
     }
-    private static func held(_ goal: String) -> [String] { ([hold, second] + holdExact).flatMap { $0.all(goal) }.compactMap { $0[1]?.lowercased() } }
     private static let machine = #"(?:(?:the|this|my|our) )?(?:mac|macbook(?: pro| air)?|imac|computer|laptop|machine|system|pc|device)"#
     private static let power: [String: Rule] = {
         let start = #"(?:(?:ok|okay|please|hey|terp ?pilot|terp|can you|could you|would you|i want you to|now|just|go ahead and) )*"#
@@ -94,6 +111,15 @@ public enum Gate {
         if verb == "save", GermanControls.requestedDiscard(name, goal: goal) { return false }
         return Words.clean(plain(name.folding(options: .diacriticInsensitive, locale: nil))).contains { w in (exact.contains(verb) ? w == verb || w == verb + "e" : w.hasPrefix(verb)) || kin[verb]?.contains { w.hasPrefix($0) } ?? false }
     }
+    // An explicitly requested mailbox in Apple Mail's native outline is a
+    // destination. Web rows and links can themselves archive a message.
+    private static let openArchive = Rule(#"^(?:(?:please|can you|could you|would you|now) )*(?:open|show(?: me)?|view|go to|switch to) (?:the |my )?archive (?:mailbox|folder)\b"#)
+    private static func mailbox(_ step: Step, _ s: Screen, _ goal: String) -> Bool {
+        guard step.act == "click", s.bundle == "com.apple.mail", !s.isBrowser,
+              let row = s.row(step.id), row.kind == .row, row.nativeOutline, !row.web,
+              row.url.isEmpty, row.enabled, Words.joined(row.label) == "archive" else { return false }
+        return openArchive.has(Words.joined(goal))
+    }
     static func ruledOut(_ step: Step, _ s: Screen, goal: String, seen: [String] = []) -> String? {
         if let why = powerMismatch(step, goal: goal) { return why }
         let verbs = held(goal)
@@ -107,7 +133,10 @@ public enum Gate {
         case "pc": step.string("act") ?? ""
         default: ""
         }
-        let hit = verbs.first { v in ([name] + seen).contains { says($0, v, goal) } }
+        let hit = verbs.first { v in
+            if v == "archiv", seen.isEmpty, mailbox(step, s, goal) { return false }
+            return ([name] + seen).contains { says($0, v, goal) }
+        }
         let enters = (step.act == "key" && Chord(step.string("keys") ?? "")?.key == "return" || step.act == "hold" && Fingers.keys(step.string("keys") ?? "")?.contains("return") == true) && verbs.contains { ["send", "post", "submit", "publish", "reply", "tweet"].contains($0) }
         return hit != nil || enters ? "the user said not to \(hit.map { ["clos", "remov", "archiv"].contains($0) ? $0 + "e" : $0 } ?? "send") it. Leave that out and end with done" : nil
     }

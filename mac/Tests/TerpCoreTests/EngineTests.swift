@@ -386,6 +386,27 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
     @Test func neverCutsSilently() { #expect(Gate.whole(String(repeating: "a", count: 700)).contains("100 more characters")) }
     @Test func enterSends() { let s = Fake(form); s.rows[0].value = "Hello"; s.at = 1; #expect(Gate.risk(Step(["do": "key", "keys": "return"]), s, typed: nil)?.contains("Hello") == true) }
     @Test func ruledOut() { #expect(Gate.ruledOut(Step(["do": "click", "id": 2]), Fake(form), goal: "write hello but don't send it") != nil) }
+    @Test func openingMailArchiveDoesNotPermitArchivingTheMessage() {
+        let goal = "Open the Archive mailbox, but don’t archive the selected email"
+        var folder = Row(id: 1, kind: .row, label: "Archive")
+        folder.nativeOutline = true
+        let s = Fake([folder, Row(id: 2, kind: .button, label: "Archive"), Row(id: 3, kind: .row, label: "Archive"),
+                      Row(id: 4, kind: .link, label: "Archive", web: true)])
+        s.bundle = "com.apple.mail"
+        let choose = Step(["do": "click", "id": 1])
+        #expect(Gate.ruledOut(choose, s, goal: goal) == nil)
+        for id in 2...4 {
+            #expect(Gate.ruledOut(Step(["do": "click", "id": id]), s, goal: goal) != nil)
+        }
+        #expect(Gate.ruledOut(choose, s, goal: "Read the email but don't archive it") != nil)
+        #expect(Gate.ruledOut(choose, s, goal: "Don't open the Archive folder and don't archive it") != nil)
+        #expect(Gate.ruledOut(choose, s, goal: goal, seen: ["Archive"]) != nil)
+        s.rows[0].web = true
+        #expect(Gate.ruledOut(choose, s, goal: goal) != nil)
+        s.rows[0].web = false
+        s.bundle = "test.mail"
+        #expect(Gate.ruledOut(choose, s, goal: goal) != nil)
+    }
     private func refused(_ button: String, _ goal: String) -> Bool { Gate.ruledOut(Step(["do": "click", "id": 1]), Fake([Row(id: 1, kind: .button, label: button)]), goal: goal) != nil }
     @Test(arguments: [("Archive", "read me the message but don't archive it"), ("Forward", "open the last mail, do not forward it"), ("Remove", "show me the list without removing anything"), ("Install Now", "download it but never install it"),
         ("Send", "read the draft but don't forward or send it"), ("Forward", "read the draft but don't forward or send it"), ("Forward", "read the draft but don't send or forward it"), ("Delete", "don't archive or delete it"), ("Archive", "don't archive or remove it"), ("Remove", "don't archive or remove it"),
@@ -396,10 +417,36 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         ("Installed Apps", "show me the installed apps but don't install anything"), ("Install Now", "install the update but don't show installed apps"), ("Removable Drives", "show the drives but don't remove anything"), ("Archived Messages", "show the old ones but don't archive this one"), ("Installation History", "open the history but don't install anything")])
     func notRuledOut(_ button: String, _ goal: String) { #expect(!refused(button, goal)) }
     @Test(arguments: ["Why don't you stop sending it", "Why don’t we avoid sending it", "why dont we skip sending it",
+                      "don't let it send", "don't you dare send this", "Don't forward the draft or click the Send button",
                       "don't delete it or send it", "don't archive this or send it"])
     func anIndirectRefusalStillBlocksSendAndReturn(_ goal: String) {
         #expect(refused("Send", goal))
         #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), Fake(form), goal: goal) != nil)
+    }
+    @Test func refusalFollowsObjectsAndModifiersToTheLastVerb() {
+        let pair = "Read the latest email, but don’t forward the email or archive it"
+        #expect(refused("Forward", pair) && refused("Archive", pair))
+        #expect(refused("Archive", "Read the message, but don’t automatically archive it"))
+        for goal in ["Never forward the invoice to Ada, automatically archive the email, or send it",
+                     "Don't forward “Q4 figures” or archive the email or immediately send a copy",
+                     "Read it without forwarding the message, archiving it, or sending a reply"] {
+            #expect(refused("Forward", goal) && refused("Archive", goal) && refused("Send", goal))
+            #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), Fake(form), goal: goal) != nil)
+        }
+        #expect(refused("Löschen", "Don’t permanently remove the file or delete it"))
+        #expect(refused("Send", "写一封邮件，但不要发送" + Tongue.zh.withheld("写一封邮件，但不要发送")))
+    }
+    @Test func refusalEndsAtASeparateInstruction() {
+        for goal in ["Don't forward it, archive the email", "Don't forward it but archive it or send a copy",
+                     "Don't forward it. Archive it or send it", "Don't forward it and then archive it",
+                     "Don't forget to automatically archive it", "Why don’t we automatically archive it?",
+                     "Type “don't forward it or archive the email”", "Find 'don’t archive this' in the message",
+                     "Don't forward archived messages or archives"] {
+            #expect(!refused("Archive", goal) && !refused("Send", goal))
+        }
+        let quoted = #"Write "don't send or archive it", but don't forward the draft"#
+        #expect(!refused("Send", quoted) && !refused("Archive", quoted) && refused("Forward", quoted))
+        #expect(!refused("Send", "Don't show sender details or resend the message"))
     }
     @Test func preserveBothPartsOfARefusal() {
         #expect(refused("Delete", "don't send or delete it"))
