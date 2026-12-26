@@ -146,7 +146,11 @@ extension Reflexes {
     }
     // What is meant with these is in the window that was watched, and by then another one may be in front.
     private static let there0 = Rule(#"\b(?:it|this|that|these|those|here|(?:the|this|that) (?:page|window|tab|form|file|video|button|link|field|app))\b|^\W*(?:please |then |just )*(?:click|press|hit|tap|push|scroll|type|write|paste|select|choose|submit|send|post|reply|refresh|reload|close|save|copy|go back|read|skip)\b"#, ci)
-    static func needsWindow(_ goal: String) -> Bool { there0.has(goal) }
+    static func needsWindow(_ goal: String) -> Bool {
+        if there0.has(goal) { return true }
+        guard Words.clean(goal).contains("tab"), let first = parts(goal).first else { return false }
+        return relativeTab(first)
+    }
     /// A press that costs money, or takes a place from somebody. That decision is made when the price is on the screen, not before.
     static let costs = Rule(#"\b(?:buy|pay|purchase|order|check ?out|subscribe|donate|transfer|bid|bet|book|wager|stake|gamble|trade|deposit|reserve|tickets?|swap|withdraw|sell|upgrade|renew|trial)\b"#, ci)
     static let human = Rule(#"\b(?:robot|human|captcha)\b"#, ci)

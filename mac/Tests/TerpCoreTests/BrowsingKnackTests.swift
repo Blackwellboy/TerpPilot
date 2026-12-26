@@ -57,6 +57,66 @@ private final class TabServices: Services {
 }
 
 @Suite struct BrowserDestination {
+    @Test func relativeTabsBelongToTheWatchedWindow() {
+        for goal in ["next tab", "go one more tab to the left", "go to the last tab", "next tab in Safari",
+                     "switch to the next tab and open Notes", "open a new tab"] {
+            #expect(Reflexes.needsWindow(goal), "\(goal)")
+        }
+        for goal in ["open Notes", "open a new Chrome tab", "open a new tab in Safari",
+                     "open Notes and switch to the next tab"] {
+            #expect(!Reflexes.needsWindow(goal), "\(goal)")
+        }
+    }
+
+    @Test(arguments: ["same", "queued", "window", "site", "page", "selection", "late", "stopped", "unconfirmed"])
+    func delayedTabSwitchRequiresTheOriginalSource(_ mode: String) async throws {
+        let safari = browser([]), other = browser([]), desk = Desk(safari), service = TabServices()
+        safari.rows = [Row(id: 1, kind: .tab, label: "First", selected: true),
+                       Row(id: 2, kind: .tab, label: "Second", selected: false),
+                       Row(id: 3, kind: .tab, label: "Third", selected: false)]
+        other.key = 2; other.rows = safari.rows
+        let (p, brain) = pilot(desk, [], service)
+        let w = try Watch(safari, .shows("Uploaded"), goal: mode == "queued" ? "Switch to the next tab" : "Go one tab to the right")
+        #expect(w.needsWindow)
+        if mode == "queued" { desk.front = other }
+        var clock = ContinuousClock.now, reads = 0
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        safari.partial = true
+        safari.onNativeTabs = { page in
+            let strip = page.tabs
+            reads += 1
+            if reads == 1 {
+                switch mode {
+                case "window": desk.front = other
+                case "site": page.url = "https://another.invalid/"
+                case "page": page.url = "https://shop.example/another"
+                case "selection": page.rows[0].selected = false; page.rows[2].selected = true
+                case "stopped": p.halt()
+                default: break
+                }
+            } else if reads == 2, mode == "late" {
+                // The original strip still looks right but a fresh foreground read disagrees.
+                desk.front = browser([], url: "https://another.invalid/")
+            }
+            return strip
+        }
+        service.onAction = { _ in
+            guard mode != "unconfirmed" else { return }
+            safari.rows[0].selected = false; safari.rows[1].selected = true
+            safari.url = "https://destination.example/" // A verified switch can take us to a different site.
+        }
+        let result = await p.follow(w)
+        #expect(brain.asked.isEmpty && safari.did.isEmpty && other.did.isEmpty)
+        #expect(service.did == (["same", "unconfirmed"].contains(mode) ? ["next tab"] : []))
+        if mode == "same" { #expect(result?.status == .done && result?.steps.count == 1) }
+        else {
+            #expect(result?.steps.isEmpty == true)
+            if mode == "unconfirmed" { #expect(result?.status == .unproven) }
+            else if mode == "stopped" { #expect(result?.status == .stopped) }
+            else { #expect(result?.status == .fail) }
+        }
+    }
+
     @Test(arguments: ["Go one tab to the right", "Go one more tab to the left", "Switch to the next tab", "Go to the previous tab"])
     func directionalShortcutsWaitForTheBrowserName(_ prefix: String) async {
         let chrome = browser([]), safari = browser([]), service = TabServices()
@@ -605,6 +665,21 @@ private final class TabServices: Services {
         s.bundle = "com.google.Chrome"; s.app = "Google Chrome"; s.isBrowser = true; s.key = 42
         s.menus = [["File", "New Tab"]]
         return s
+    }
+
+    @Test func delayedExplicitChromeLaunchIsIndependent() async throws {
+        let source = browser([]), target = chrome(), desk = Desk(Fake([])), (p, brain) = pilot(desk, [])
+        desk.others["chrome"] = target
+        let w = try Watch(source, .shows("Uploaded"), goal: "Open a new tab in Chrome")
+        target.onRead = { s in
+            if !s.did.isEmpty, s.rows.count == 1 {
+                s.rows[0].selected = false
+                s.rows.append(Row(id: 2, kind: .tab, label: "Untitled", selected: true))
+            }
+        }
+        let result = await p.follow(w)
+        #expect(result?.status == .done && brain.asked.isEmpty && source.did.isEmpty)
+        #expect(desk.did == ["open Chrome"] && target.did == ["Chrome New Tab"])
     }
 
     @Test(arguments: ["Open a new Chrome tab", "Open a new tab in Chrome.", "New Google Chrome tab", "Could you open a new tab in Google Chrome, please?"])

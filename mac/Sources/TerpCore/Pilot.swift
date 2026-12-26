@@ -812,7 +812,7 @@ public final class Pilot: @unchecked Sendable {
                     return result
                 }
                 let tab = raw["do"] == "pc" && screen?.isBrowser == true ? raw["act"] : nil
-                let verify = tab == "next tab" || tab == "previous tab" || (tab == "new tab" && screen?.bundle == "com.apple.Safari")
+                let verify = tab == "next tab" || tab == "previous tab" || (tab == "new tab" && (screen?.bundle == "com.apple.Safari" || Self.followTarget != nil))
                 try await serve(Step(raw), checkingTab: verify ? tab : nil)
                 if raw["do"] == "pc", told.count > before { return finish(.done, told.last!) }          // "nothing is playing"
                 if raw["do"] == "timer", let s = raw["seconds"].flatMap(Int.init) {          // it was heard, so the user hears what was understood
@@ -940,13 +940,15 @@ public final class Pilot: @unchecked Sendable {
         try check()
         guard s.bundle == bundle, s.isBrowser, !s.isClosed, front() else { throw Trouble("I could not confirm the Chrome window in front") }
         screen = s
-        let original = try s.readTabs(retryAll: true), before = Set(original.map(\.id))
+        let original = try sourceTabs(s, retryAll: true), before = Set(original.map(\.id))
         guard !before.isEmpty, before.count == original.count, let path = AXScreen.chromeTabPath(s),
               Gate.risk(Step(["do": "menu", "path": path]), s, typed: nil) == nil else {
             throw Trouble("I could not verify Chrome's tab bar and New Tab command")
         }
         try check()
         guard front(), !s.isClosed else { throw Trouble("the Chrome window changed") }
+        try checkFollowTarget()
+        try check()
         try s.pressChromeNewTab(path)
         let end = chromeNow().advanced(by: .milliseconds(1600))
         repeat {
@@ -2175,6 +2177,30 @@ public final class Pilot: @unchecked Sendable {
     public func dropPast() { seal("what was deleted") }
     public func keep(_ back: @escaping () throws -> Void) { lock.withLock { past.append((job, back)); sealed = nil; kept += 1; if past.count > 60 { past.removeFirst() } } }
 
+    /// A delayed command must not adopt a replacement tab while reading the
+    /// strip. Site alone cannot distinguish two tabs of the same service.
+    private func sourceTabs(_ s: Screen, retryAll: Bool = false) throws -> [Row] {
+        guard Self.followTarget != nil else { return try s.readTabs(retryAll: retryAll) }
+        try checkFollowTarget()
+        let page = s.currentPage, selected = s.tabs.filter { $0.selected == true }.map(\.id)
+        let original = try s.readTabs(retryAll: retryAll)
+        try check()
+        try checkFollowTarget()
+        guard !page.isEmpty, page == s.currentPage,
+              selected.isEmpty || selected == original.filter({ $0.selected == true }).map(\.id) else {
+            throw Trouble("the watched tab changed")
+        }
+        // Prefer just the native controls for the final check on a long page.
+        let current = try s.readNativeTabs() ?? s.readTabs(retryAll: retryAll)
+        try check()
+        guard page == s.currentPage, current.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
+              current.isEmpty || current.filter({ $0.selected == true }).count == 1,
+              original.elementsEqual(current, by: { $0.id == $1.id && $0.selected == $1.selected }) else {
+            throw Trouble("the watched tab changed")
+        }
+        return current
+    }
+
     // An accepted menu command or shortcut doesn't establish a tab change. Keep
     // the next destination locked until the expected tab is selected.
     private func changeTab(_ step: Step, to act: String, send: (Screen) throws -> Void) async throws {
@@ -2199,7 +2225,7 @@ public final class Pilot: @unchecked Sendable {
            Reflexes.BrowserScope.tabCommand(path, in: bundle) != act {
             throw Trouble("That shortcut is assigned to a different command")
         }
-        let tabs = try s.readTabs(), ids = tabs.map(\.id)
+        let tabs = try sourceTabs(s), ids = tabs.map(\.id)
         // Safari can hide the bar when there's just one tab. Bind that page
         // by its window title until the new tab exposes both native rows.
         let title = s.title.flat
@@ -2211,6 +2237,7 @@ public final class Pilot: @unchecked Sendable {
               (ids.count > 1 || act == "new tab")) else {
             throw Trouble("I couldn't verify the selected tab")
         }
+        try checkFollowTarget()
         try check()
         do { try send(s) }
         catch is Halt { throw Halt() }

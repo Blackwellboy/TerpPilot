@@ -532,6 +532,15 @@ public enum Reflexes {
         }
     }
 
+    /// Relative directions start at the watched tab. An explicit request for
+    /// a new tab in a named browser can start independently of that window.
+    static func relativeTab(_ text: String) -> Bool {
+        let (command, tail) = shortened(text)
+        guard case .step(let args) = fixedNavigation(command) else { return false }
+        if args["act"] != "new tab" { return true }
+        return !destination.all(tail).contains { ["chrome", "safari"].contains($0.first ?? "") }
+    }
+
     struct BrowserScope {
         let command: String, tail: String
 

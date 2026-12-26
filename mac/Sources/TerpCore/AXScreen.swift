@@ -730,13 +730,21 @@ public final class AXScreen: Screen, @unchecked Sendable {
         try copy.type(text)
     }
 
+    // The live box has already passed editorBox. Planned typing pins the
+    // approved field and page, but has no dictation target. Only dictation
+    // may rely on a placeholder, with a separate selection check below.
+    static func acceptsEditorWrite(_ box: Row, on screen: Screen, dictation target: Dictation.Target?) -> Bool {
+        guard let target else { return !Gate.isShell(screen, box) }
+        return target.acceptsEditor(box) && (!target.allowsRewrite || !Gate.isShell(screen, box))
+    }
+
     private func checkWriting() throws {
         guard let writing else { return }
         if let plannedPage, plannedPage != currentPage { throw Trouble("the page changed while I was typing") }
         if let field = writing.field {
             if Gate.isEditor(self) {
-                guard Trust.covers(bundle), let box = editorBox(field, id: 0), writing.target?.acceptsEditor(box) == true,
-                      writing.target?.allowsRewrite == false || !Gate.isShell(self, box) else {
+                guard Trust.covers(bundle), let box = editorBox(field, id: 0),
+                      Self.acceptsEditorWrite(box, on: self, dictation: writing.target) else {
                     throw Trouble("I couldn't verify the editor's text box")
                 }
             }
@@ -782,7 +790,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// In a page, a new line in a box of one line would send the form.
     static func oneLine(_ t: String) -> String { breaks.replace(t, " ") }
     private static let breaks = Rule(#"[ \t]*[\r\n]\s*"#)
-    /// Planned typing also pins a field. Only a held dictation has a Target
+    /// Planned typing also pins a field. Only dictation has a Target
     /// and must reject the raw insertion before any controls are normalized.
     static func typingLines(_ text: String, dictation: Dictation.Target?, single: Bool, tabs: Bool) throws -> [String] {
         try dictation?.validateInsertion(text)

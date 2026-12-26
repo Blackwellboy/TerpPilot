@@ -297,6 +297,12 @@ private struct Paper {
         s.bundle = "com.microsoft.VSCode"; s.at = 1
         let held = try #require(Dictation.Target(s))
         #expect(held.allowsRewrite && held.matches(s))
+        #expect(AXScreen.acceptsEditorWrite(s.rows[0], on: s, dictation: nil))
+        #expect(AXScreen.acceptsEditorWrite(s.rows[0], on: s, dictation: held))
+        for label in ["Terminal", "Run Task", ""] {
+            let unproven = Row(id: 1, kind: .area, label: label, hint: "Code editor")
+            #expect(!AXScreen.acceptsEditorWrite(unproven, on: s, dictation: nil))
+        }
         let code = "first\r\n\tsecond\n\nlast"
         let planned = try AXScreen.typingLines(code, dictation: nil, single: false, tabs: true)
         #expect(planned == ["first", "\tsecond", "", "last"])
@@ -331,6 +337,7 @@ private struct Paper {
         // Even if the control keeps its ID, the live writer has to see a code area.
         s.rows[0].label = "Chat input"
         #expect(!append.matches(s) && !append.acceptsEditor(s.rows[0]))
+        #expect(!AXScreen.acceptsEditorWrite(s.rows[0], on: s, dictation: append))
         let chat = try #require(Dictation.Target(s))
         #expect(throws: Trouble.self) { try chat.forWrite(held: false, retracting: false).validateInsertion(change.put) }
         s.rows[0].label = "Terminal"
