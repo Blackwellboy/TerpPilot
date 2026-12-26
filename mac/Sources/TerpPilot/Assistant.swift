@@ -994,14 +994,15 @@ struct MCPSession {
                     let field = Dictation.Target(s)
                     destination = field?.allowsRewrite == true && field?.focus != nil ? field : nil
                 }
-                try destination?.validateInsertion(change.put)
+                let insertion = destination?.forWrite(held: held, retracting: !change.back.isEmpty)
+                try insertion?.validateInsertion(change.put)
                 guard await MainActor.run(body: {
                     guard self.sheet == mine, !self.locked, !self.spoiled.contains(book) else { return false }
                     self.written[book] = nil
                     return true
                 }) else { return }
                 let out: Screen
-                if let ax = s as? AXScreen { out = try ax.writer(for: destination, permit: permit) }
+                if let ax = s as? AXScreen { out = try ax.writer(for: insertion, permit: permit) }
                 else if held { throw Trouble("I couldn't confirm the original text box") }
                 else { out = s }
                 guard permit.wrappedValue else { return }

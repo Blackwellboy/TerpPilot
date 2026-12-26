@@ -277,6 +277,7 @@ private struct Paper {
         #expect(throws: Trouble.self) { try target.validateMutation(selection: NSRange(location: 4, length: 1)) }
         #expect(throws: Trouble.self) { try target.validateMutation(selection: NSRange(location: 4, length: 0), retracting: true) }
         try target.validateInsertion("A single line.")
+        #expect(throws: Trouble.self) { try target.forWrite(held: false, retracting: false).validateInsertion("a\nb") }
         for text in ["a\nb", "a\r\nb", "a\tb", "a\u{2028}b", "\u{3}"] {
             #expect(throws: Trouble.self) { try target.validateInsertion(text) }
         }
@@ -289,6 +290,32 @@ private struct Paper {
         let (p, b) = pilot(Desk(s), [Self.good])
         let result = await p.run("Shorter.", marked: Self.mail, markedTarget: target)
         #expect(result?.status == .fail && s.selection == Self.mail && b.asked.isEmpty && s.did.isEmpty)
+    }
+
+    @Test func onlyAContinuousCodeAppendCanInsertANewLine() throws {
+        let s = Fake([Row(id: 1, kind: .area, label: "Code editor")])
+        s.bundle = "com.microsoft.VSCode"; s.at = 1
+        let target = try #require(Dictation.Target(s))
+        var page = Dictation.Sheet()
+        let change = try page.hear("Buy milk, new line, buy eggs.", before: "")
+        #expect(change.back.isEmpty && change.put == "Buy milk\nbuy eggs.")
+        let append = target.forWrite(held: false, retracting: !change.back.isEmpty)
+        #expect(append.matches(s) && append.acceptsEditor(s.rows[0]))
+        try append.validateInsertion(change.put)
+        for strict in [target, target.forWrite(held: true, retracting: false), target.forWrite(held: false, retracting: true)] {
+            try strict.validateInsertion("One line.")
+            #expect(throws: Trouble.self) { try strict.validateInsertion(change.put) }
+        }
+        for text in ["a\tb", "a\u{3}b", "a\u{2028}b", "a\rb"] {
+            #expect(throws: Trouble.self) { try append.validateInsertion(text) }
+        }
+        // Even if the control keeps its ID, the live writer has to see a code area.
+        s.rows[0].label = "Chat input"
+        #expect(!append.matches(s) && !append.acceptsEditor(s.rows[0]))
+        let chat = try #require(Dictation.Target(s))
+        #expect(throws: Trouble.self) { try chat.forWrite(held: false, retracting: false).validateInsertion(change.put) }
+        s.rows[0].label = "Terminal"
+        #expect(!append.matches(s) && Dictation.Target(s) == nil)
     }
 
     @Test func aNamedEditorRejectsMultilineRewriteBeforeReplacement() async throws {

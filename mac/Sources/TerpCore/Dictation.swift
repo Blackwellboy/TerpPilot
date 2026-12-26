@@ -79,11 +79,14 @@ public enum Dictation {
         let field: Int
         private let page: String, bundle: String
         private let editor: Bool
+        private let codeArea: Bool
+        private var multilineAppend = false
         public let allowsRewrite: Bool
 
         public init?(_ screen: Screen) {
             guard let box = Gate.dictationField(screen) else { return nil }
             bundle = screen.bundle; editor = Gate.isEditor(screen)
+            codeArea = editor && Self.isCodeArea(box)
             allowsRewrite = !editor || (!Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen))
             // A held-only exception must not overwrite a selection or send it to a model.
             guard allowsRewrite || screen.textRange?.length == 0 else { return nil }
@@ -105,12 +108,29 @@ public enum Dictation {
                   let box = Gate.dictationField(screen), box.id == field else { return false }
             if !editor { return true }
             if !allowsRewrite { return screen.textRange?.length == 0 }
-            return !Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen)
+            return acceptsEditor(box) && !Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen)
         }
+
+        private static func isCodeArea(_ box: Row) -> Bool {
+            box.kind == .area && ["code editor", "source editor", "source code editor", "editor content"].contains(box.label.flat.lowercased())
+        }
+
+        /// Pinning a continuous append does not turn it into held dictation.
+        /// Only this write gets the exception, never the saved target.
+        public func forWrite(held: Bool, retracting: Bool) -> Self {
+            var copy = self
+            copy.multilineAppend = !held && !retracting && codeArea && allowsRewrite && focus != nil
+            return copy
+        }
+
+        func acceptsEditor(_ box: Row) -> Bool { !multilineAppend || Self.isCodeArea(box) }
 
         /// Check the formatted insertion before retracting any previous words.
         public func validateInsertion(_ text: String) throws {
-            if editor { try Self.checkEditorText(text) }
+            guard editor else { return }
+            if (!multilineAppend && text.contains(where: \.isNewline)) || Lay.typed(text, tabs: false) != text {
+                throw Trouble("dictate one line at a time in an editor, without tabs")
+            }
         }
 
         /// A placeholder alone permits insertion at a caret. Never select and
@@ -119,12 +139,6 @@ public enum Dictation {
             guard !allowsRewrite else { return }
             if retracting { throw Trouble("I can only insert text here. Edit the earlier words by hand") }
             guard selection?.length == 0 else { throw Trouble("click where the words should go without selecting text") }
-        }
-
-        static func checkEditorText(_ text: String) throws {
-            if text.contains(where: \.isNewline) || Lay.typed(text, tabs: false) != text {
-                throw Trouble("dictate one line at a time in an editor, without tabs")
-            }
         }
     }
 

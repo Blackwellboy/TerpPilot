@@ -682,7 +682,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         guard let writing else { return }
         if let field = writing.field {
             if Gate.isEditor(self) {
-                guard Trust.covers(bundle), let box = editorBox(field, id: 0),
+                guard Trust.covers(bundle), let box = editorBox(field, id: 0), writing.target?.acceptsEditor(box) == true,
                       writing.target?.allowsRewrite == false || !Gate.isShell(self, box) else {
                     throw Trouble("I couldn't verify the editor's text box")
                 }
@@ -731,7 +731,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     private static let breaks = Rule(#"[ \t]*[\r\n]\s*"#)
     public func type(_ text: String) throws {
         try check(); try mine(); try neverSecret()
-        if writing?.field != nil, Gate.isEditor(self) { try Dictation.Target.checkEditorText(text) }
+        try writing?.target?.validateInsertion(text)
         let single = text.contains(where: \.isNewline) && inPage && ["AXTextField", "AXComboBox"].contains(AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } ?? "")
         let tabs = text.contains("\t") && !inPage && AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } == kAXTextAreaRole
         let text = Lay.typed(single ? Self.oneLine(text) : text, tabs: tabs)
