@@ -5,6 +5,15 @@ import Foundation
 struct PlanProgress {
     fileprivate struct Mark: Hashable {
         let window: Int, page: Int, control: Int, label: Int, change: Int
+        var choice: Int?
+
+        // A distinct target option may be required later in the same request.
+        // Credit still belongs to the control, even across a pause.
+        var credit: Mark {
+            var key = self
+            if key.choice != nil { key.choice = 0 }
+            return key
+        }
     }
     struct Edit {
         private let key: Int, bundle: String, page: String, id: Int, kind: Kind, label: String
@@ -66,7 +75,8 @@ struct PlanProgress {
         }
 
         fileprivate var mark: Mark {
-            Mark(window: key, page: page.hashValue, control: id, label: label.hashValue, change: change)
+            Mark(window: key, page: page.hashValue, control: id, label: label.hashValue, change: change,
+                 choice: kind == .popup ? expected.hashValue : nil)
         }
     }
 
@@ -203,7 +213,7 @@ struct PlanProgress {
     init(resuming pause: Pause? = nil) {
         // Do not pay for the same change twice, even across an explicit restart.
         order = pause?.marks ?? []
-        recent = Set(order)
+        recent = Set(order.map(\.credit))
     }
 
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
@@ -260,9 +270,9 @@ struct PlanProgress {
     }
 
     private mutating func credit(_ edit: Edit, turn: Int) {
-        guard recent.insert(edit.mark).inserted else { return }
+        guard recent.insert(edit.mark.credit).inserted else { return }
         order.append(edit.mark)
-        if order.count > 512 { recent.remove(order.removeFirst()) }
+        if order.count > 512 { recent.remove(order.removeFirst().credit) }
         last = turn; verified += 1
     }
 

@@ -41,6 +41,31 @@ import Testing
         }
     }
 
+    @Test func aRequestedRestoreIsNotAReplayAndDoesNotBuyMoreTime() async throws {
+        let manual = #"{"do":"set","id":1,"value":"Manual"}"# + "\n" + #"{"do":"look"}"#
+        let restore = #"{"do":"set","id":1,"value":"Default"}"# + "\n" + #"{"do":"look"}"#
+        let s = form()
+        s.rows[0] = Row(id: 1, kind: .popup, label: "Mode", value: "Default")
+        let (p, _) = pilot(Desk(s), [manual] + Array(stalled.dropFirst(2)) + [restore, manual])
+        let first = await p.run("Choose Manual, then restore Default.", direct: true)
+        #expect(first?.say.contains("keep going") == true && s.rows[0].value == "Manual")
+        let next = await p.run("keep going", direct: true)
+        #expect(next?.status == .ask && s.rows[0].value == "Default")
+        #expect(s.did == ["set Mode=Manual", "set Mode=Default"])
+
+        let step = Step(["do": "set", "id": 1, "value": "Manual"])
+        let edit = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[0].value = "Manual"
+        var progress = PlanProgress()
+        progress.observe([edit], on: s, turn: 1, resumable: true)
+        let pause = try #require(progress.pause(goal, [step], on: s, prior: nil))
+        let back = try #require(PlanProgress.Edit(Step(["do": "set", "id": 1, "value": "Default"]), on: s))
+        var resumed = PlanProgress(resuming: pause)
+        s.rows[0].value = "Default"
+        resumed.observe([back], on: s, turn: 1)
+        #expect(resumed.verified == 0)
+    }
+
     @Test func popupReadbackMustBeExactAndCyclingDoesNotEarnTime() throws {
         let s = Fake([Row(id: 1, kind: .popup, label: "Size", value: "Small")])
         var progress = PlanProgress()
