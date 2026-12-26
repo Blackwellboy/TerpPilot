@@ -167,6 +167,34 @@ def editor_titles():
     writing = "file:///C:/other/Writing"
     profiled = "main.py - backend - Writing - Visual Studio Code"
     admin = "main.py - backend - Visual Studio Code [Administrator]"
+    fileless = "backend - Writing - Visual Studio Code"
+    for profiles in (None, [], ["Writing"], ["Other"]):
+        check(f"fileless workspace and profile collide ({profiles})",
+              not opened(writing, active=backend, caption=fileless, profiles=profiles)
+              and not opened(backend, active=writing, caption=fileless + " [Administrator]", profiles=profiles))
+    check("a fileless profile can also have dashes",
+          all(not opened(backend, "file:///C:/other/Work%20-%20Writing", caption=fileless.replace("Writing", "Work - Writing"), profiles=profiles)
+              for profiles in (None, ["Work - Writing"])))
+    check("a dashed workspace or profile cannot promote the final field",
+          all(not opened(folder, writing, caption=caption, profiles=profiles)
+              for profiles in (None, [], ["Other"], ["Writing"])
+              for folder, caption in [(backend, "backend - Work - Writing - Visual Studio Code"),
+                                      ("file:///C:/work/backend%20-%20tools", "backend - tools - Writing - Visual Studio Code")]))
+    check("a displayed full path still identifies the workspace",
+          opened(backend, writing, caption=r"backend - C:\other\Writing - Visual Studio Code") == ["C:/other/Writing"])
+    check("a lone possible filename does not prove a workspace",
+          not opened(backend, caption=fileless, profiles=["Writing"]) and not opened(backend, caption=fileless))
+    check("the folder alone still names its workspace",
+          opened(backend, writing, caption="backend - Visual Studio Code", profiles=["Writing"]) == ["C:/work/backend"])
+    with patch.object(skills, "ctypes") as native, patch.object(skills, "top", return_value=[]) as top:
+        native.windll.kernel32.GetDriveTypeW.return_value = 3
+        state = dict(windowsState=dict(lastActiveWindow=dict(folder=writing), openedWindows=[dict(folder=backend)]))
+        with patch.object(skills, "data", return_value=state):
+            for profiles in (None, [dict(name="Writing", location="work")]):
+                if profiles:
+                    state["userDataProfiles"] = profiles
+                skills.projects([dict(app_name="Code.exe", title=fileless)])
+        check("ambiguous editor titles never probe a drive or a project", not native.windll.kernel32.GetDriveTypeW.called and not top.called)
     check("the active profile is recorded", opened(backend, caption=profiled, profiles=["Writing"]) == ["C:/work/backend"])
     check("an unrecorded suffix cannot make a stale folder current",
           not opened(backend, caption=profiled)
