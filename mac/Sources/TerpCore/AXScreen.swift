@@ -415,6 +415,34 @@ public final class AXScreen: Screen, @unchecked Sendable {
         return field
     }
 
+    /// A row number belongs to one reading. Keep the actual AX object for
+    /// dictation edits without fetching its value or selected text.
+    struct Writable: @unchecked Sendable, Equatable {
+        let element: AXUIElement
+        static func == (a: Self, b: Self) -> Bool { CFEqual(a.element, b.element) }
+    }
+
+    func writableFocus() -> (id: Int, field: Writable)? {
+        guard !vault, !isClosed, let f = liveField(), !Self.secret(f),
+              let role = AX.string(f, kAXRoleAttribute), Self.kinds[role]?.holdsText == true,
+              AX.get(f, kAXEnabledAttribute) as? Bool == true,
+              AX.settable(f, kAXValueAttribute) || AX.settable(f, kAXSelectedTextAttribute),
+              let w = AX.element(root, kAXFocusedWindowAttribute), CFEqual(w, window),
+              let now = liveField(), CFEqual(now, f) else { return nil }
+        return (lock.withLock { number(f) }, Writable(element: f))
+    }
+
+    // A delayed lookup or a nearby observation reused for several buffers
+    // cannot prove the onset field across a click or a focus-changing key.
+    static func undisturbed(since start: Double) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let click = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].map {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+        }.min() ?? 0
+        return MacDesktop.samePress(start, now: now,
+            keyAge: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown), clickAge: click)
+    }
+
     func heldSource(_ field: AXUIElement, current: () -> Bool) -> (safe: Bool, source: (target: Dictation.Target, text: String?)?) {
         Self.$heldField.withValue(HeldField(element: field)) {
             guard !vault, !isClosed, current(), liveField() != nil else { return (false, nil) }
@@ -676,7 +704,8 @@ public final class AXScreen: Screen, @unchecked Sendable {
         var field: AXUIElement?
         if let target {
             guard target.matches(self), let f = AX.element(root, kAXFocusedUIElementAttribute),
-                  lock.withLock({ numbers[f] }) == target.field, !Self.secret(f) else {
+                  lock.withLock({ numbers[f] }) == target.field, !Self.secret(f),
+                  target.focus?.native.map({ CFEqual($0.element, f) }) != false else {
                 throw Trouble("the text box changed before I could write")
             }
             field = f
@@ -706,7 +735,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         if let plannedPage, plannedPage != currentPage { throw Trouble("the page changed while I was typing") }
         if let field = writing.field {
             if Gate.isEditor(self) {
-                guard Trust.covers(bundle), let box = editorBox(field, id: 0),
+                guard Trust.covers(bundle), let box = editorBox(field, id: 0), writing.target?.acceptsEditor(box) == true,
                       writing.target?.allowsRewrite == false || !Gate.isShell(self, box) else {
                     throw Trouble("I couldn't verify the editor's text box")
                 }

@@ -22,6 +22,152 @@ import Testing
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
     }
 
+    @Test func aPartialScratchCanBecomeDictatedProse() async throws {
+        let ears = Ears(), front = Locked(wrappedValue: 17)
+        ears.pretendCall()
+        let stream = ears.pretendAnalyzer(try heard(), session: 1)
+        defer { withExtendedLifetime(stream) {} }
+        ears.trackDictation { front.wrappedValue }
+        let soft = try sound(0.006)
+        ears.sift(soft, session: 1, route: 0)
+        let onset = await ears.lastObservation?.value
+        #expect(onset == 17)
+        var page = Dictation.Sheet(language: .zh)
+        _ = try page.hear("请保留这句话。", before: "")
+        ears.got("删除上一句", range(0, 64), false, session: 1)
+        let partial = try #require(ears.latest)
+        // The next syllables are already with Apple, below the meter's
+        // threshold. Silence must not force the first 64 ms to be final.
+        ears.sift(soft, session: 1, route: 0)
+        #expect(ears.levels.quietFor > 1 && partial.place == range(0, 64).end)
+        #expect(ears.consumeDictation(partial, tongue: .zh, unchanged: 1, previous: page) == nil)
+        #expect(ears.latest === partial && ears.age == partial.age)
+        front.wrappedValue = 29
+        let prose = "删除上一句这个指令是什么意思？"
+        ears.got(prose, range(0, 128), true, session: 1)
+        let final = try #require(ears.latest)
+        #expect(ears.consumeDictation(partial, tongue: .zh, unchanged: 11, previous: page) == nil)
+        let phrase = try #require(ears.consumeDictation(final, tongue: .zh, unchanged: 1, previous: page))
+        let target = await phrase.target?.value
+        #expect(target == 17 && phrase.text == prose && phrase.isFinal)
+        let words = try #require(Tongue.zh.dictated(phrase.text))
+        let change = try page.hear(words, before: "请保留这句话。")
+        #expect(change.back.isEmpty && page.typed == "请保留这句话。" + prose)
+        await ears.stop()
+    }
+
+    @Test(arguments: ["apple", "apple hold", "server", "server hold"], [1, 2, 0])
+    func editsBelongToTheFieldAtSpeechOnset(_ mode: String, _ field: Int) async throws {
+        let rows = [Row(id: 1, kind: .field, label: "A"), Row(id: 2, kind: .field, label: "B")]
+        let screen = Fake(rows)
+        screen.at = 1
+        let original = try #require(Dictation.Target(screen))
+        screen.at = field == 0 ? nil : field
+        let onset = Dictation.Focus(screen)
+        #expect((onset == nil) == (field == 0))
+        let server = mode.hasPrefix("server"), held = mode.hasSuffix("hold")
+        let ears = Ears(recognize: { _, _, _ in "Scratch that." }, local: { _ in "Unexpected." })
+        ears.pretendCall()
+        if server {
+            ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+            try #require(ears.beginBatch())
+        }
+        let stream = server ? nil : ears.pretendAnalyzer(try heard(), session: 1)
+        defer { withExtendedLifetime(stream) {} }
+        let published = Locked<Ears.Observation?>(wrappedValue: nil)
+        ears.serverHeard = { phrase, _ in published.wrappedValue = phrase.onset }
+        ears.trackField { _ in (1, onset) }
+        if server {
+            ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        } else {
+            ears.sift(try sound(0.2), session: 1, route: 0)
+            _ = await ears.lastObservation?.value
+            ears.got("Scratch that", range(0, 64), false, session: 1)
+        }
+        // Back to A by the time the final arrives, in the same window.
+        screen.at = 1
+        if held { ears.finishCapture() }
+        if !server { ears.got("Scratch that.", range(0, 64), true, session: 1) }
+        if held || server {
+            let drained = await ears.flush(endStream: held)
+            try #require(drained)
+        }
+        let receipt = try #require(ears.latest)
+        let phrase = try #require(ears.consumeDictation(receipt, tongue: .en, unchanged: 1, finishing: held))
+        #expect(phrase.isFinal && Words.isScratch(phrase.text))
+        if server { #expect(published.wrappedValue == phrase.target) }
+        let observed = await phrase.target?.place.value
+        #expect(observed?.window == 1)
+        #expect(original.canRetract(from: observed?.field, in: screen) == (field == 1))
+        screen.at = 2
+        #expect(!original.canRetract(from: observed?.field, in: screen))
+        let replacement = Fake(rows)
+        replacement.at = 1
+        #expect(!original.canRetract(from: observed?.field, in: replacement))
+        await ears.stop()
+    }
+
+    @Test(arguments: [
+        (Tongue.zh, "删除上一句"), (.en, "Delete the last sentence."), (.de, "Lösch das"),
+        (.es, "Borra eso"), (.fr, "Efface ça"), (.pt, "Apaga isso"), (.it, "Cancella questo"),
+        (.zh, "Scratch that.")
+    ])
+    func onlyAFinalScratchCanRetractOnce(_ tongue: Tongue, _ text: String) throws {
+        var page = Dictation.Sheet(language: tongue)
+        _ = try page.hear("First.", before: "")
+        let ears = Ears(), span = range(0, 700)
+        ears.got(text, span, false)
+        let partial = try #require(ears.latest)
+        #expect(ears.consumeDictation(partial, tongue: tongue, unchanged: 1, previous: page) == nil)
+        ears.got(text, span, true)
+        let final = try #require(ears.latest)
+        #expect(final !== partial && final.isFinal && final.text == partial.text)
+        #expect(ears.consumeDictation(partial, tongue: tongue, unchanged: 1, previous: page) == nil)
+        let phrase = try #require(ears.consumeDictation(final, tongue: tongue, unchanged: 1, previous: page))
+        #expect(phrase.isFinal)
+        let said = tongue.dictated(phrase.text) ?? "scratch that"
+        #expect(throws: Trouble.self) { try page.hear(said, before: "Changed.") }
+        let change = try page.hear(said, before: "First.")
+        #expect(change.back == "First." && change.put.isEmpty)
+        #expect(ears.consumeDictation(final, tongue: tongue, unchanged: 1, previous: page) == nil)
+    }
+
+    @Test func correctionsWaitButAppendsAndStopStillSettle() throws {
+        var page = Dictation.Sheet()
+        _ = try page.hear("We meet on Tuesday.", before: "")
+        let ears = Ears(), span = range(0, 700)
+        ears.got("No, make that Thursday.", span, false)
+        let edit = try #require(ears.latest)
+        #expect(ears.consumeDictation(edit, tongue: .en, unchanged: 1, previous: page) == nil)
+        ears.got(".", span, false)
+        #expect(!ears.pendingSpeech && !ears.accept(edit))
+        ears.got("Bring your notes.", span, false)
+        let append = try #require(ears.latest)
+        let words = try #require(ears.consumeDictation(append, tongue: .en, unchanged: 1, previous: page))
+        #expect(words.text == "Bring your notes." && !words.isFinal)
+        ears.got("停止", range(700, 1100), false)
+        let stop = try #require(ears.latest)
+        #expect(ears.consumeDictation(stop, tongue: .zh, unchanged: 1, writing: true)?.text == "停止")
+    }
+
+    @Test func endingOrTimingOutNeverConfirmsAnEdit() throws {
+        let ears = Ears(), span = range(0, 700)
+        ears.got("Keep writing", span, false)
+        let old = try #require(ears.latest)
+        ears.finishCapture()
+        ears.got("Scratch that", span, false)
+        #expect(ears.consumeDictation(old, tongue: .en, unchanged: 1, finishing: true) == nil)
+        ears.got("Scratch that", span, true)
+        let phrase = try #require(ears.consumeDictation(old, tongue: .en, unchanged: 1, finishing: true))
+        #expect(phrase.text == "Scratch that" && phrase.isFinal)
+        let stalled = Ears()
+        stalled.got("删除上一句", span, false, session: 0)
+        let partial = try #require(stalled.latest)
+        #expect(stalled.consumeDictation(partial, tongue: .zh, unchanged: 11) == nil)
+        stalled.got("删除上一句", span, true, session: 0)
+        #expect(stalled.latest == nil)
+    }
+
     @Test(arguments: [false, true]) func quietWordsAfterClickAndSwitch(warming: Bool) async throws {
         let ears = Ears(), front = Locked(wrappedValue: 17)
         let quiet = try sound(0.006)
@@ -354,7 +500,7 @@ import Testing
         ears.got("Open Calculator", segment(start, start + 600), true)
         let final = try #require(ears.latest)
         #expect(final !== stop && final.age == stop.age && !ears.accept(stop))
-        let consumed = try #require(ears.consumeReceipt(stop, finishing: true))
+        let consumed = try #require(ears.consume(stop, finishing: true))
         #expect(consumed.receipt === final)
         #expect(consumed.receipt.revises(stop) == (start < 600))
         #expect(ears.latest == nil && !ears.accept(final))
@@ -647,7 +793,7 @@ import Testing
         ears.capture([Float](repeating: 0.2, count: 4000), age: age)
         #expect(!ears.beginHold() && ears.age == age)
         await ears.flush()
-        #expect(ears.latest?.text == "Buffered speech.")
+        #expect(ears.latest?.text == "Buffered speech." && ears.latest?.isFinal == true)
         await ears.stop()
     }
 
