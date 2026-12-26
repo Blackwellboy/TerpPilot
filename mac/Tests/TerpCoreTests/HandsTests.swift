@@ -1334,6 +1334,79 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(last.matingMove("White won", replacing: first, after: 5) != nil)
     }
 
+    @Test func shiftingAHistoryIntoTheLiveColumnIsNotProgress() {
+        let first = ChessMatch.Board(see([("Your turn", 190, 100), ("2. Nf3 Nc6", 180, 220),
+                                          ("23. Rxd8+ Kxd8", 950, 220)]), [])
+        let next = ChessMatch.Board(see([("Opponent's turn", 190, 100), ("3. Bb5", 180, 220)]), [], tracking: first)
+        let scoreOnly = ChessMatch.Board(see([("White won", 120, 100), ("1-0", 120, 130)]), [], tracking: next)
+        #expect(scoreOnly.lostTurn && scoreOnly.localResults(replacing: next).isEmpty)
+        #expect(scoreOnly.localScores(replacing: next).isEmpty)
+        let shifted = ChessMatch.Board(see([("Your turn", 120, 100), ("23... Kxd8", 120, 220),
+                                            ("White won", 120, 110), ("1-0", 120, 130)]), [], tracking: next)
+        #expect(shifted.lostTurn && !shifted.advanced(from: next) && !shifted.follows(next))
+        #expect(shifted.recordedPly == 0 && shifted.localScores(replacing: next).isEmpty)
+        #expect(shifted.localResults(replacing: next).isEmpty && !shifted.canSuggest)
+        let bare = ChessMatch.Board(see([("White won", 120, 100)]), [], tracking: shifted)
+        #expect(bare.localResults(replacing: next).isEmpty)
+        let back = ChessMatch.Board(see([("Your turn", 190, 100), ("3. Bb5 a6", 180, 220)]), [], tracking: bare)
+        #expect(back.follows(next) && back.advanced(from: next) && back.recordedPly == 6)
+        // The same opening in two panels is not a reflow when both remain.
+        let start = ChessMatch.Board(see([("Your turn", 190, 100), ("1. e4 e5", 180, 220),
+                                          ("2. Nf3 Nc6", 950, 220)]), [])
+        let both = ChessMatch.Board(see([("Your turn", 190, 100), ("2. Nf3 Nc6", 180, 220),
+                                         ("2. Nf3 Nc6", 950, 220)]), [], tracking: start)
+        #expect(both.follows(start) && both.advanced(from: start))
+    }
+
+    @Test(arguments: ["score", "winner", "heading", "turn", "recover one", "recover two"])
+    func anOldPanelReplacingTheGameCannotSupplyAResultOrAnotherTurn(_ mode: String) async {
+        let s = blank(), key = #"{"do":"key","keys":"left"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let (p, brain) = pilot(Desk(s), [go, key + "\n" + key, key])
+        let sidebar: [(String, Double, Double)] = [("Previous game", 950, 60), ("23. Rxd8+ Kxd8", 950, 220), ("1-0", 950, 130)]
+        let recover = mode == "recover one" ? 1 : mode == "recover two" ? 2 : 0
+        var reads = 0
+        p.sight = { _ in
+            if s.touched.isEmpty { return see([("White to move", 190, 100), ("2. Nf3 Nc6", 180, 220)] + sidebar) }
+            reads += 1
+            if reads > 8 { p.halt() }
+            if reads == 1 { return see([("Black to move", 190, 100), ("3. Bb5", 180, 220)] + sidebar, 50) }
+            if recover > 0 && reads > 1 + recover {
+                if s.touched.count == 1 { return see([("White to move", 190, 100), ("3. Bb5 a6", 180, 220)], 150) }
+                return see([("White won", 190, 100), ("4. Qxf7#", 180, 135), ("1-0", 190, 150)], 200)
+            }
+            var panel: [(String, Double, Double)] = [("1-0", 120, 130)]
+            panel.append((mode == "heading" ? "Previous game" : "23. Rxd8+ Kxd8", 120, mode == "heading" ? 60 : 220))
+            if mode != "score" { panel.append((mode == "turn" ? "White to move" : "White won", 120, 100)) }
+            return see(panel, 100)
+        }
+        let result = await p.run("Play chess as White. Tell me the final score. Explain your best move.")
+        let say = result?.say ?? ""
+        if recover > 0 {
+            #expect(result?.status == .done && say.contains("White won") && say.contains("1-0") && say.contains("4.Qxf7#"))
+            #expect(s.touched.count == 2 && brain.asked.count == 3)
+        } else {
+            #expect(result?.status == .unproven && !say.contains("White won") && !say.contains("1-0"))
+            #expect(reads == 4 && s.touched.count == 1 && brain.asked.count == 2)
+        }
+    }
+
+    @Test(arguments: ["1. d4 d5", "3. Bc4 Nf6", ""]) func aFreshGameInTheSameTabCannotReceiveTheFirstPlannedMove(_ moves: String) async {
+        let s = blank(), key = #"{"do":"key","keys":"left"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let (p, brain) = pilot(Desk(s), [go, key, key])
+        var changed = 0
+        p.sight = { _ in
+            if brain.asked.count < 2 { return see([("Your turn", 190, 100), ("3. Bb5 a6", 180, 220)]) }
+            changed += 1
+            if changed > 3 { p.halt() }
+            return see([("Your turn", 190, 100), (moves, 180, 220)], 100)
+        }
+        let result = await p.run("Play a game of chess")
+        #expect(result?.status == .unproven && changed == 3)
+        #expect(s.touched.isEmpty && brain.asked.count == 2)
+    }
+
     @Test func sideAnswerResumesOnlyTheWaitingGame() async {
         for change in ["none", "draw", "page", "window", "position", "turn", "indirect"] {
             let s = blank()

@@ -450,10 +450,42 @@ enum ChessMatch {
         private var turns: [(slot: Slot, ours: Bool?, colour: String?)] = []
         private var player: String?
         private var historyColumn: Slot?
+        // A layout change can put an earlier game's entire panel in the
+        // trusted column. Keep just its last move and the last live move.
+        // Compare the final SAN token so "3...a6" and "3.Bb5 a6" agree.
+        private struct LastMove: Equatable {
+            let ply: Int
+            let san: String
+            init?(_ record: (ply: Int, text: String, slot: Slot)) {
+                guard let pair = ChessMatch.pair.full(record.text), let last = pair[4] ?? pair[3] else { return nil }
+                ply = record.ply
+                san = last
+            }
+        }
+        private var liveMove: LastMove?, otherMove: LastMove?
+        private var previousHeadings: [Slot] = []
+        private var needsHistory = false
+        var hasBoundHistory: Bool { liveMove != nil }
+
         // Bind a local history once seen. A separate move list remains
         // useful on boards with no history in their own status column.
         mutating func rememberHistory(_ observed: Board) {
+            needsHistory = observed.needsHistory
+            guard !observed.lostTurn else { return }
             if historyColumn == nil { historyColumn = observed.historyColumn }
+            liveMove = observed.liveMove
+            otherMove = observed.otherMove
+        }
+
+        // Discard the entire reading, including any apparent winner. An
+        // ordinary lost turn alone is also how a genuine game ends.
+        private init(displacedFrom prior: Board) {
+            player = prior.player
+            historyColumn = prior.historyColumn
+            liveMove = prior.liveMove
+            otherMove = prior.otherMove
+            needsHistory = prior.hasBoundHistory
+            lostTurn = true
         }
         private var numbers: [(number: Int, slot: Slot)] = []
         private var records: [(ply: Int, text: String, slot: Slot)] = []
@@ -666,8 +698,36 @@ enum ChessMatch {
                 historyColumn = anchor
             }
             if let historyColumn {
+                let distant = records.filter { !$0.slot.sameColumn(historyColumn) }
+                    .max { $0.ply < $1.ply }.flatMap(LastMove.init)
                 records.removeAll { !$0.slot.sameColumn(historyColumn) }
                 history.removeAll { !$0.slot.sameColumn(historyColumn) }
+                let current = latest.flatMap(LastMove.init)
+                if let prior {
+                    let previous = previousHeadings.contains { $0.near(historyColumn) }
+                    // A new board can have a turn but no moves. After a
+                    // displacement, even a bare winner needs the history back.
+                    let missing = prior.hasBoundHistory && hasTurn && results.isEmpty
+                    // If both panels vanish, a bare result where they used
+                    // to be cannot tell us which game ended.
+                    let detached = prior.otherMove != nil && distant == nil && !results.isEmpty
+                    if previous || (prior.needsHistory || missing || detached) && current == nil {
+                        self = Board(displacedFrom: prior)
+                        return
+                    }
+                    if let old = prior.liveMove, let current {
+                        let reset = current.ply < old.ply || current.ply == old.ply && current != old
+                        let jump = current.ply > old.ply + 2
+                        let reflow = current == prior.otherMove && current != distant && current != old &&
+                            (jump || !records.contains { LastMove($0) == old })
+                        if reset || reflow || prior.needsHistory && jump {
+                            self = Board(displacedFrom: prior)
+                            return
+                        }
+                    }
+                }
+                liveMove = current ?? prior?.liveMove
+                otherMove = distant ?? prior?.otherMove
             }
             // Use the original turn position for both ownership and stale
             // labels over a result. A second board may show the opposite turn.
@@ -693,6 +753,7 @@ enum ChessMatch {
             }
             let line = raw.flat
             guard raw.utf8.count <= 160 || Self.numbered.has(line) else { return }
+            if line.lowercased() == "previous game" { previousHeadings.append(slot) }
             if opponent.full(line) != nil { turns.append((slot, false, nil)) }
             if ours.full(line) != nil { turns.append((slot, true, nil)) }
             if let colour = colourTurn.full(line)?[1]?.lowercased() {

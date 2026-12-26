@@ -1688,7 +1688,7 @@ public final class Pilot: @unchecked Sendable {
                 } else if !lastStatus.hasStatus && board.hasStatus {
                     lastStatus = board
                 }
-                lastStatus.rememberHistory(board)
+                if pending == nil { lastStatus.rememberHistory(board) }
                 if pending == nil && misplaced == 0 && board.needsSide {
                     if direct && moves == 0 && !s.partial && board.canAskSide && sameGame(s) {
                         let question = SideQuestion(goal: goal, key: s.key, bundle: s.bundle, page: page, board: board)
@@ -1698,8 +1698,8 @@ public final class Pilot: @unchecked Sendable {
                     }
                     return finish(.ask, "Are you playing White or Black? I need to know which side is yours before moving.")
                 }
-                if recap && pending == nil { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
-                if wantsScore && pending == nil {
+                if recap && pending == nil && misplaced == 0 { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
+                if wantsScore && pending == nil && misplaced == 0 {
                     if s.partial { earlierScores = nil }
                     else { earlierScores?.formUnion(board.localScores(replacing: lastStatus)) }
                 }
@@ -1741,8 +1741,12 @@ public final class Pilot: @unchecked Sendable {
                 if step.act != "note", !sameGame(s) { brain.stop(); return away(moves + made) }
                 // Two clicks may select a piece and its destination. Once the board
                 // advances, the remainder of that answer belongs to the old position.
-                if chess, made > 0 || waited, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
-                    for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                // A new game can replace the live board in the same tab
+                // while the model is thinking, even before the first click.
+                if chess, made > 0 || waited || board.hasBoundHistory, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
+                    if made > 0 || waited {
+                        for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                    }
                     guard let view = try await gameView(s) else { brain.stop(); return finish(.fail, "I can't see the game any more.") }
                     try? s.read()
                     try stillPlaying()
