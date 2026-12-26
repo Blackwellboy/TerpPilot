@@ -82,13 +82,17 @@ public enum Tongue: String, Codable, CaseIterable, Sendable {
         return isOpen(text) ? 0.4 : lingo?.settles(text) ?? Words.settles(text)
     }
 
-    /// In German the verb can still be coming even after the recognizer
-    /// stops revising the first few words. Both the early and normal paths wait.
+    /// A gap in transcript revisions is not necessarily a gap in speech.
+    /// Bound the wait in case steady background sound keeps resetting the meter.
     public func speechContinues(quietFor: TimeInterval, unchangedFor: TimeInterval, text: String = "", beginning: Words.Beginning = .init()) -> Bool {
         guard unchangedFor < 4 else { return false }
         if self == .de || self == .zh { return quietFor < 0.65 }
-        // An artist or condition can follow a seemingly complete shortcut. Keep other English commands fast.
-        return self == .en && quietFor < 0.45 && !text.isEmpty && beginning.needsPause(text)
+        guard self == .en, quietFor < 0.65, !text.isEmpty else { return false }
+        // An artist or condition can follow a seemingly complete shortcut.
+        if beginning.needsPause(text) { return quietFor < 0.45 }
+        // Leave the early shortcut path alone. At the normal commit point,
+        // wait for a real pause before acting on free speech like “I want you to look”.
+        return unchangedFor >= Words.settles(text) && !Words.isStop(text) && !Reflexes.shaped(text)
     }
 
     public func stump(_ text: String) -> String? {

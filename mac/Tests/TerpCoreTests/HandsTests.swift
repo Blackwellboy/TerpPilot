@@ -98,6 +98,89 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
     @Test func names() { #expect(Fingers.keys("ArrowLeft") == ["left"] && Fingers.keys("space") == ["space"] && Fingers.keys("Enter") == ["return"] && Fingers.keys("w a s d q e") == nil) }
 }
 
+@Suite struct PlannedTyping {
+    private func fields() -> Fake {
+        // The field names, contents and window are identical. Only the control IDs differ.
+        let s = Fake([Row(id: 1, kind: .field, label: "Note"), Row(id: 2, kind: .field, label: "Note"),
+                      Row(id: 3, kind: .button, label: "Preview"), Row(id: 4, kind: .text, label: "Before planning")])
+        s.at = 1
+        return s
+    }
+
+    private final class DuringPlan: Brain, @unchecked Sendable {
+        let name = "fixture", room = 48_000, sees = false
+        let script: Script, change: () -> Void
+        init(_ lines: [String], change: @escaping () -> Void) { script = Script(lines); self.change = change }
+        func ask(_ text: String, picture: Data?, onText: @escaping @Sendable (String) -> Void) async throws -> String {
+            if script.asked.isEmpty { change() }   // the prompt is fixed, no step has arrived yet
+            return try await script.ask(text, picture: picture, onText: onText)
+        }
+        func stop() {}
+        func fresh() {}
+    }
+
+    private let write = #"{"do":"type","text":"Orchid"}"#
+    private let clarify = #"{"do":"ask","say":"Which note?"}"#
+    private let goal = "Put Orchid where the cursor is"
+
+    @Test func changedOrUnknownFocusDropsTheWholeAnswerAndLooksAgain() async {
+        let changes: [(Int?, Int?)] = [(1, 2), (1, nil), (nil, 2), (nil, nil)]
+        for (before, after) in changes {
+            let s = fields()
+            s.at = before
+            let b = DuringPlan([write + "\n" + #"{"do":"click","id":3}"#, clarify]) {
+                s.at = after
+                s.onRead = { $0.rows[3].label = "Fresh observation" }
+            }
+            let p = Pilot(desktop: Desk(s), services: nil, planner: { b }, thinker: { _ in b })
+            let result = await p.run(goal)
+            #expect(s.did.isEmpty && s.at == after)
+            #expect(result?.status == .ask && b.script.asked.count == 2)
+            #expect(b.script.asked.first?.contains("Before planning") == true)
+            #expect(b.script.asked.last?.contains("Fresh observation") == true)
+        }
+    }
+
+    @Test func aNewLookCannotAuthorizeARetryInTheOtherField() async {
+        let s = fields()
+        let b = DuringPlan([write, write + "\n" + clarify]) { s.at = 2 }
+        let p = Pilot(desktop: Desk(s), services: nil, planner: { b }, thinker: { _ in b })
+        let result = await p.run(goal)
+        #expect(s.did.isEmpty && s.at == 2 && b.script.asked.count == 2)
+        #expect(result?.status == .ask)
+    }
+
+    @Test func aPageChangeRevokesEvenTheSameFieldNumber() async {
+        let s = fields()
+        s.isBrowser = true; s.url = "https://notes.example/first"
+        let b = DuringPlan([write, clarify]) { s.url = "https://notes.example/second" }
+        let p = Pilot(desktop: Desk(s), services: nil, planner: { b }, thinker: { _ in b })
+        let result = await p.run(goal)
+        #expect(s.did.isEmpty && b.script.asked.count == 2 && result?.status == .ask)
+    }
+
+    @Test func unchangedFieldWritesOnce() async {
+        let s = fields(), (p, b) = pilot(Desk(s), [write + "\n" + clarify])
+        _ = await p.run(goal)
+        #expect(s.did == ["type Orchid"] && s.at == 1 && b.asked.count == 1)
+    }
+
+    @Test(arguments: [false, true]) func approvalBelongsToOneField(_ moved: Bool) async {
+        let s = fields(), questions = Notes()
+        s.bundle = "com.apple.Terminal"
+        let (p, b) = pilot(Desk(s), [write + "\n" + clarify, clarify])
+        p.approve = { question in
+            questions.add(question)
+            if moved { s.at = 2 }
+            return true
+        }
+        _ = await p.run(goal)
+        #expect(questions.all.count == 1)
+        #expect(s.did == (moved ? [] : ["type Orchid"]))
+        #expect(b.asked.count == (moved ? 2 : 1))
+    }
+}
+
 @Suite struct ByPicture {
     @Test func looksPressesAndProves() async {
         let s = blank(); var on = false; s.onTouch = { _, _ in on = true }
@@ -243,6 +326,87 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
             #expect(result?.status == .stopped && reads == 3)
             #expect(s.touched.count == 1 && brain.asked.count == 2 && brain.lines == early)
         }
+    }
+
+    private let choose = #"{"do":"click","id":2}"#, guess = #"{"do":"type","text":"CRANE"}"#
+    private func wordGame() -> Fake {
+        let s = blank()
+        s.app = "Words"; s.bundle = "test.words"
+        s.isBrowser = true; s.url = "https://game.example/one"
+        s.rows = [Row(id: 1, kind: .field, label: "Player"), Row(id: 2, kind: .field, label: "Guess")]
+        s.at = 1
+        return s
+    }
+
+    @Test(arguments: ["same answer", "next answer", "already focused"])
+    func gameTypesInTheVerifiedBox(_ when: String) async {
+        let s = wordGame(), done = #"{"do":"done","say":"Finished."}"#
+        if when == "same answer" { s.at = nil }
+        if when == "already focused" { s.at = 2 }
+        s.onPress = { game, row in game.at = row.id }
+        let moves = when == "already focused" ? [guess] : when == "same answer" ? [choose + "\n" + guess] : [choose, guess]
+        let (p, b) = pilot(Desk(s), [go] + moves + [done])
+        p.sight = { _ in see([("Guess", 500, 500)], UInt8(s.did.count * 60)) }
+        let result = await p.run("play this game for me")
+        #expect(result?.status == .done && b.asked.count == moves.count + 2)
+        #expect(s.at == 2 && s.did == (when == "already focused" ? ["type CRANE"] : ["press Guess", "type CRANE"]))
+    }
+
+    @Test(arguments: ["stable", "before click", "on click"])
+    func gameNameFormNeedsAClickOnTheObservedPage(_ change: String) async {
+        let s = wordGame(), start = s.url, form = "https://game.example/name"
+        s.at = 2
+        s.onTouch = { game, _ in
+            game.url = form
+            game.rows[1].label = "Player name"       // same ID on a different page
+            if change == "before click" { game.at = nil }
+        }
+        s.onPress = { game, row in
+            game.at = row.id
+            if change == "on click" { game.url = start }
+        }
+        // Try typing into the inherited focus first. After a failed click
+        // another look must not grant permission to type on the old page.
+        let tail = change == "stable" ? [#"{"do":"done","say":"Finished."}"#] : [guess, #"{"do":"ask","say":"Which box?"}"#]
+        let (p, b) = pilot(Desk(s), [go, #"{"do":"key","keys":"left"}"#, guess, choose + "\n" + guess] + tail)
+        p.emit = {
+            if case .touch(_, false) = $0, change == "before click", s.url == form { s.url = start }
+        }
+        p.sight = { _ in see([(s.rows[1].label, 500, 500)], s.touched.isEmpty ? 0 : 100) }
+        let result = await p.run("play this game for me")
+        #expect(result?.status == (change == "stable" ? .done : .ask))
+        #expect(s.touched.count == 1 && b.asked.count == 4 + tail.count)
+        #expect(s.url == (change == "stable" ? form : start))
+        if change == "stable" { #expect(s.did == ["press Player name", "type CRANE"]) }
+        else { #expect(s.did == (change == "before click" ? [] : ["press Player name"])) }
+    }
+
+    @Test(arguments: ["miss", "page on press", "page at dispatch", "focus at dispatch", "next focus", "next page", "stop"])
+    func gameCannotRedirectTypingOrRetryElsewhere(_ change: String) async {
+        let s = wordGame(), other = "https://game.example/two"
+        let first = change.hasPrefix("next") ? choose : choose + "\n" + guess
+        let (p, _) = pilot(Desk(s), [go, first, guess, #"{"do":"ask","say":"Which box?"}"#])
+        p.emit = {
+            if case .touch(_, false) = $0 {
+                if change == "page at dispatch" { s.url = other }
+                if change == "focus at dispatch" { s.at = nil }
+            }
+        }
+        s.onPress = { [weak p] game, row in
+            if change != "miss" { game.at = row.id }
+            if change == "page on press" { game.url = other }
+            if change == "stop" { p?.halt() }
+        }
+        p.sight = { _ in
+            if !s.pressed.isEmpty {
+                if change == "next focus" { s.at = 1 }
+                if change == "next page" { s.url = other }
+            }
+            return see([("Guess", 500, 500)], s.pressed.isEmpty ? 0 : 100)
+        }
+        let result = await p.run("play this game for me")
+        #expect(result?.status == (change == "stop" ? .stopped : .ask))
+        #expect(s.did == (change.hasSuffix("at dispatch") ? [] : ["press Guess"]))
     }
 
     @Test func untilItIsOver() async {

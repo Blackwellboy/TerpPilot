@@ -556,6 +556,29 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
             #expect(!pending.waiting(at: at.addingTimeInterval(3)), "\(first)")
         }
     }
+    @Test func aLateTranscriptUpdateIsNotAPauseInSpeech() {
+        var pause = Levels.Pause()
+        let at = Date(), request = "I want you to look at the files on my desktop and tell me which one is the oldest."
+        // Apple has not changed the words for longer than the normal commit
+        // delay, but audio is still arriving throughout the same sentence.
+        for (i, text) in ["I want you to look", "I want you to look at the files on my desktop",
+                          "I want you to look at the files on my desktop and tell me which one"].enumerated() {
+            let last = at.addingTimeInterval(Double(i))
+            pause.take(0.18, at: last.addingTimeInterval(0.85))
+            let quiet = pause.quiet(at: last.addingTimeInterval(0.9))
+            #expect(Words.settles(text) < 0.9)
+            #expect(Tongue.en.speechContinues(quietFor: quiet, unchangedFor: 0.9, text: text), "\(text)")
+            #expect(!Tongue.en.speechContinues(quietFor: 0, unchangedFor: 4, text: text))
+        }
+        pause.take(0.18, at: at.addingTimeInterval(3))
+        let quiet = pause.quiet(at: at.addingTimeInterval(3.9))
+        #expect(!Tongue.en.speechContinues(quietFor: quiet, unchangedFor: 0.9, text: request))
+        var pending = Words.Beginning()
+        #expect(pending.take(request, listening: true) == request)
+        for text in ["open Music", "scroll down", "stop", "cancel"] {
+            #expect(!Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.9, text: text), "\(text)")
+        }
+    }
     @Test func finishedRequestsKeepTheirTiming() {
         for text in ["open Music", "scroll down", "tell me which one is the oldest"] {
             #expect(Words.stump(text) == nil)

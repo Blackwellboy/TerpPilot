@@ -292,6 +292,29 @@ private struct Paper {
         #expect(result?.status == .fail && s.selection == Self.mail && b.asked.isEmpty && s.did.isEmpty)
     }
 
+    @Test func plannedEditorTypingKeepsLinesButHeldDictationChecksTheOriginalText() throws {
+        let s = Fake([Row(id: 1, kind: .area, label: "Code editor")])
+        s.bundle = "com.microsoft.VSCode"; s.at = 1
+        let held = try #require(Dictation.Target(s))
+        #expect(held.allowsRewrite && held.matches(s))
+        #expect(AXScreen.acceptsEditorWrite(s.rows[0], on: s, dictation: nil))
+        #expect(AXScreen.acceptsEditorWrite(s.rows[0], on: s, dictation: held))
+        for label in ["Terminal", "Run Task", ""] {
+            let unproven = Row(id: 1, kind: .area, label: label, hint: "Code editor")
+            #expect(!AXScreen.acceptsEditorWrite(unproven, on: s, dictation: nil))
+        }
+        let code = "first\r\n\tsecond\n\nlast"
+        let planned = try AXScreen.typingLines(code, dictation: nil, single: false, tabs: true)
+        #expect(planned == ["first", "\tsecond", "", "last"])
+        let web = try AXScreen.typingLines("first\u{2028}second\u{3}", dictation: nil, single: true, tabs: false)
+        #expect(web == ["first second"])
+        let spoken = try AXScreen.typingLines("first", dictation: held, single: false, tabs: false)
+        #expect(spoken == ["first"])
+        for text in [code, "first\nsecond", "first\tsecond", "first\u{2028}second", "first\u{3}"] {
+            #expect(throws: Trouble.self) { try AXScreen.typingLines(text, dictation: held, single: false, tabs: true) }
+        }
+    }
+
     @Test func onlyAContinuousCodeAppendCanInsertANewLine() throws {
         let s = Fake([Row(id: 1, kind: .area, label: "Code editor")])
         s.bundle = "com.microsoft.VSCode"; s.at = 1
@@ -302,6 +325,8 @@ private struct Paper {
         let append = target.forWrite(held: false, retracting: !change.back.isEmpty)
         #expect(append.matches(s) && append.acceptsEditor(s.rows[0]))
         try append.validateInsertion(change.put)
+        let lines = try AXScreen.typingLines(change.put, dictation: append, single: false, tabs: true)
+        #expect(lines == ["Buy milk", "buy eggs."])
         for strict in [target, target.forWrite(held: true, retracting: false), target.forWrite(held: false, retracting: true)] {
             try strict.validateInsertion("One line.")
             #expect(throws: Trouble.self) { try strict.validateInsertion(change.put) }
@@ -312,6 +337,7 @@ private struct Paper {
         // Even if the control keeps its ID, the live writer has to see a code area.
         s.rows[0].label = "Chat input"
         #expect(!append.matches(s) && !append.acceptsEditor(s.rows[0]))
+        #expect(!AXScreen.acceptsEditorWrite(s.rows[0], on: s, dictation: append))
         let chat = try #require(Dictation.Target(s))
         #expect(throws: Trouble.self) { try chat.forWrite(held: false, retracting: false).validateInsertion(change.put) }
         s.rows[0].label = "Terminal"

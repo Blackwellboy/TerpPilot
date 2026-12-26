@@ -122,6 +122,9 @@ public protocol Screen: AnyObject {
     var partial: Bool { get }
     /// The same as `read`, but with more patience: for what a yes depends on.
     func readAll() throws
+    /// A separate complete native strip when page content exhausted the ordinary read.
+    /// Return nil if any of the strip could be missing.
+    func readNativeTabs() throws -> [Row]?
     /// Is it a whole display, and no window?
     var display: Bool { get }
     /// What the user said to stay out of, if this window is part of it.
@@ -183,10 +186,37 @@ public extension Screen {
     var cover: Shut? { nil }
     var isClosed: Bool { cover != nil }
     func readAll() throws { try read() }
+    func readNativeTabs() throws -> [Row]? {
+        try readAll()
+        return partial ? nil : tabs
+    }
     var place: CGRect? { nil }
     func move(to r: CGRect) throws { throw Trouble("that window does not let itself be moved") }
     func row(_ id: Int?) -> Row? { id.flatMap { i in rows.first { $0.id == i } } }
     var tabs: [Row] { rows.filter { $0.kind == .tab && !$0.web } }
+    func readTabs(retryAll: Bool = false) throws -> [Row] {
+        try read()
+        let seen = tabs
+        guard partial else { return seen }
+        // Missing rows on a partial read cannot establish a hidden single tab.
+        // A complete strip must also agree with every native tab already seen.
+        let ids = Set(seen.map(\.id))
+        guard !isClosed else { throw Closed.no }
+        var native = try readNativeTabs()
+        // A browser control outside the tab strip may have no children
+        // attribute. Before opening a new tab, allow one fuller reading.
+        // Never replace a conflicting strip or retry a press.
+        if native == nil, retryAll, !isClosed {
+            try readAll()
+            if !partial { native = tabs }
+        }
+        guard !isClosed, let strip = native, !strip.isEmpty,
+              strip.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
+              Set(strip.map(\.id)).count == strip.count,
+              strip.filter({ ids.contains($0.id) }).elementsEqual(seen, by: { $0.id == $1.id && $0.selected == $1.selected })
+        else { throw Trouble("I couldn't verify the complete tab bar") }
+        return strip
+    }
     var text: String { rows.map { $0.label + "\n" + $0.value }.joined(separator: "\n") }
 }
 

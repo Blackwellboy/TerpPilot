@@ -683,6 +683,92 @@ import TerpCore
                 check("approval result for \(route)", accepted == (route == "default" || route == "click"))
             }
             t.prefs.buttonApprovals = false
+            // Hold the dispatcher in its working state so the actual settled
+            // request is visible in the queue without running it.
+            for (first, whole, scrolling) in [
+                ("Cancel", "Cancel the timer in the kitchen", false),
+                ("Stop!", "Stop the print job", false), ("Stop", "Stop listening", false),
+                ("Stop", "Stop the print job", true), ("Stop", "Stop listening", true)
+            ] {
+                let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                t.pretend(.working, open: true, "Working", watches: [pending])
+                let age = t.demoSpeechAge
+                t.demoHear(first, scrolling: scrolling)
+                check("“\(first)” halts work before the pause without splitting the utterance", pending.cancelled && t.demoSpeechAge == age && t.waiting.isEmpty)
+                t.demoHear(whole)
+                check("no preview while “\(whole)” is still changing", t.waiting.isEmpty && t.open)
+                t.demoPause()
+                if whole == "Stop listening" {
+                    check("the whole request closes the microphone", !t.open && t.waiting.isEmpty)
+                    await t.demoAfterClose()
+                } else {
+                    check("the complete request reaches the queue once", t.waiting.map(\.goal) == [whole])
+                }
+                t.stop()
+            }
+            // Only the initial Stop sees a moving page. The revision arrives
+            // after it has stopped and another task is already waiting.
+            for whole in ["Stop scrolling", "Stop the scroll please"] {
+                let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                t.pretend(.listening, open: true, "Scrolling", watches: [pending])
+                let age = t.demoSpeechAge
+                t.demoHear("Stop", scrolling: true)
+                check("Stop acts immediately during auto-scroll", pending.cancelled && t.demoSpeechAge == age)
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear(whole); t.demoPause()
+                check("“\(whole)” ends only the original scroll", !later.cancelled && t.demoSpeechAge != age && t.waiting.isEmpty)
+                t.demoHear("Stop"); t.demoHear(whole); t.demoPause()
+                check("a fresh “\(whole)” without scrolling remains a request", later.cancelled && t.waiting.map(\.goal) == [whole])
+                t.stop()
+            }
+            for tail in ["Stop!", "Stop stop", "Yes", "Cancel, yes", "the print job", ""] {
+                t.pretend(.working, open: true, "Working")
+                t.demoHear(tail.hasPrefix("Cancel") ? "Cancel" : "Stop")
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear(tail); t.demoCommit()
+                check("a revision “\(tail)” neither stops twice nor issues a new request", !later.cancelled && t.waiting.isEmpty)
+                t.stop()
+            }
+            // A withdrawal can outlast the pause without ending the original
+            // audio range. A revision must not interrupt newer work.
+            for replacement in ["Stop", "Can you stop", "Open Calculator", "Yes", "Stop the print job"] {
+                t.pretend(.working, open: true, "Working")
+                t.demoHear("Stop", from: 0, to: 600)
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear("", from: 0, to: 600)
+                t.demoPause()
+                t.demoHear(replacement, from: 0, to: 600)
+                t.demoPause()
+                let expected = replacement == "Stop the print job" ? [replacement] : []
+                check("withdrawn Stop revised to “\(replacement)” keeps its original owner",
+                      !later.cancelled && t.waiting.map(\.goal) == expected)
+                t.stop()
+            }
+            t.pretend(.working, open: true, "Working")
+            t.demoHear("Stop", from: 0, to: 600)
+            t.demoHear("", from: 0, to: 600)
+            t.demoPause()
+            t.demoHear("Open Calculator", from: 800, to: 1600)
+            t.demoPause()
+            check("new speech after a withdrawal can still be queued", t.waiting.map(\.goal) == ["Open Calculator"])
+            t.stop()
+            t.pretend(.working, open: true, "Working")
+            t.demoHear("Stop"); t.demoHear("yes")
+            async let shadow = t.pretendAsk("Send: “Hi”")
+            await wait(1) { t.phase == .holding }
+            t.demoCommit()
+            check("an interrupted phrase cannot answer the next question", t.phase == .holding)
+            t.demoHear("Cancel")
+            check("Cancel still declines a live approval immediately", t.phase != .holding)
+            if t.phase == .holding { t.reply(false) }
+            check("the shadow yes never counted", await shadow == false)
+            t.demoHear("Cancel"); t.mute(); t.demoHear("Cancel the print job"); t.demoCommit(); t.mute()
+            check("muting drops an interrupted sentence", t.waiting.isEmpty)
+            t.demoHear("Stop"); t.hangUp(); t.demoHear("Stop the print job"); t.demoCommit()
+            check("no tail after hang-up", !t.open && t.waiting.isEmpty)
             t.pretend(.asleep, open: false, "")
             // Use the real Stop paths with inert watches and an isolated store.
             for route in ["voice", "escape", "approval"] {
