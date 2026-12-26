@@ -182,6 +182,31 @@ import TerpCore
         check("the former approval cannot start the retained server", !session.change(server, from: reviewed, enabled: true))
     }
 
+    private static func localGuides(_ check: (String, Bool) -> Void) {
+        var p = Preferences()
+        check("the built-in planner has no guide destination", p.brain == .apple && p.skillDestination == nil)
+        p.brain = .claude; p.claudeModel = "steps"; p.thinkerModel = "questions"
+        check("the guide names the planner, not the questions model", p.skillDestination == "Claude Code (steps)")
+        p.brain = .server; p.serverModel = "org/example"
+        p.serverAddress = "https://models.invalid:8443/private/v1?token=hidden"
+        check("the destination omits paths and queries", p.skillDestination == "https models.invalid:8443 (org:example)")
+        let snapshot = p
+        p.serverAddress = "https://models.invalid:8443/other/v1"
+        check("a matching label cannot carry approval to another path", p.skillDestination == snapshot.skillDestination && !p.sameBrain(as: snapshot))
+        p.serverAddress = "https://someone:secret@models.invalid/v1"
+        check("addresses with credentials cannot be reviewed", p.skillDestination == nil)
+        p.serverAddress = "https://studio/v1"
+        check("a host that could be replaced by a .local address is ineligible", p.skillDestination == nil)
+        p.serverAddress = "http://localhost:1234/v1"
+        check("the loopback server remains identifiable", p.skillDestination == "http localhost:1234 (org:example)")
+        p = snapshot; p.serverModel = "/Users/example/weights"
+        check("model paths stay out of the prompt", p.skillDestination == nil)
+        p.serverModel = "sk-not-a-model"
+        check("a key pasted into the model field stays out of the prompt", p.skillDestination == nil)
+        let saved = try? JSONDecoder().decode(Preferences.self, from: Data(#"{"skills":true}"#.utf8))
+        check("a saved setting cannot opt in to guides", saved == Preferences())
+    }
+
     /// `TerpPilot --try FOLDER`: the real assistant, bar and window, with a store of their own, given harmless commands.
     static func live(to folder: String) {
         let dir = URL(fileURLWithPath: folder); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -194,11 +219,14 @@ import TerpCore
         func check(_ what: String, _ ok: Bool) { print(ok ? "ok  " : "BAD ", what); if !ok { bad += 1 } }
         modelChoices(check)
         localTools(check)
+        localGuides(check)
+        check("guide loading starts off in the app's own folder", t.guides == .off &&
+              t.skillsFolder == t.store.folder.appendingPathComponent("Skills", isDirectory: true))
         check("launch loads no tool configuration", t.mcpFile == .unread && t.mcpSession.servers.isEmpty)
         // The isolated store starts with Apple's planner. No model or server is contacted.
-        check("Apple Intelligence cannot start local tools", t.prefs.brain == .apple && !t.canStartMCP)
-        t.prefs.brain = .server
-        check("a planner that can use tools can review them when idle", t.canStartMCP)
+        check("Apple Intelligence cannot start local tools or load guides", t.prefs.brain == .apple && !t.canStartMCP && !t.canLoadSkills)
+        t.prefs.brain = .chatgpt
+        check("a supported planner can review servers and load guides when idle", t.canStartMCP && t.canLoadSkills)
         t.prefs.brain = .apple
         func shot(_ n: String, _ w: NSWindow) { if let i = grab?(.null, 1 << 3, UInt32(w.windowNumber), 1)?.takeRetainedValue() { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(n + ".png")) } }
         func wait(_ s: Double, _ until: () -> Bool = { false }) async { let end = Date() + s; while Date() < end && !until() { try? await Task.sleep(for: .milliseconds(20)) } }
@@ -358,6 +386,8 @@ import TerpCore
             t.prefs.brain = .server
             async let tool = t.pretendAsk("Use MCP tool fixture.read", mcp: true)
             await wait(1) { t.phase == .holding }
+            t.disableSkills()
+            check("turning off guides preserves an MCP question", t.phase == .holding)
             t.said("yes", spoken: true); t.reply(true)
             check("MCP ignores spoken and automatic yes even when other requests accept them", t.phase == .holding)
             t.awayFromKeyboard()
@@ -372,6 +402,33 @@ import TerpCore
             if t.phase == .holding { t.reply(false) }
             let clicked = await reviewed
             check("a fresh click can approve this tool call", clicked)
+            t.prefs.brain = .chatgpt
+            let priorModel = t.prefs.chatgptModel
+            for action in ["disable", "reload", "model", "lock", "click", "apple"] {
+                let destination = t.prefs.skillDestination ?? ""
+                check("the guide prompt has a supported destination before \(action)", !destination.isEmpty)
+                async let shared = t.pretendAsk("Share guide with \(destination)", skill: true)
+                await wait(1) { t.phase == .holding }
+                t.agePromptForTest(by: 1)
+                t.said("yes", spoken: true); t.reply(true)
+                check("a guide needs its own click before \(action)", t.phase == .holding)
+                let asked = t.questionID
+                switch action {
+                case "disable": t.disableSkills()
+                case "reload": t.reloadSkills()       // the pending job prevents a new scan
+                case "model": t.prefs.chatgptModel = "new-model"
+                case "lock": t.awayFromKeyboard()
+                case "apple": t.prefs.brain = .apple
+                default: t.click(true, asked: asked)
+                }
+                let resolved = t.phase != .holding
+                t.click(true, asked: asked)
+                if t.phase == .holding { t.reply(false) }
+                let allowed = await shared
+                check("guide approval after \(action)", resolved && allowed == (action == "click") && t.guides == .off)
+            }
+            t.prefs.chatgptModel = priorModel
+            t.prefs.brain = .server
             async let switching = t.pretendAsk("Use MCP tool fixture.read", mcp: true)
             await wait(1) { t.phase == .holding }
             let held = t.phase == .holding, revision = t.mcpSession.revision

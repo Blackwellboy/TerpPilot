@@ -115,6 +115,8 @@ struct SettingsPage: View {
             Heading(text: "What Terp may do")
             Permissions(terp: terp, all: true)
             DoctorView(terp: terp)
+            Heading(text: terp.prefs.language == .de ? "Lokale Anleitungen" : "Local skills")
+            GuideSettings(terp: terp)
             Heading(text: terp.prefs.language == .de ? "MCP-Tools" : "MCP tools")
             MCPSettings(terp: terp)
             Heading(text: "Never look at")
@@ -131,6 +133,57 @@ struct SettingsPage: View {
             if t == terp.prefs.language { deaf = none }
         }
         .onAppear { terp.permits.look(); login = SMAppService.mainApp.status == .enabled }
+    }
+}
+
+private struct GuideSettings: View {
+    @Bindable var terp: Assistant
+    private var german: Bool { terp.prefs.language == .de }
+    private var status: String {
+        switch terp.guides {
+        case .off: return german ? "Aus" : "Off"
+        case .loading: return german ? "Wird geladen…" : "Loading…"
+        case .empty: return german ? "Keine Anleitungen gefunden" : "No guides found"
+        case .ready(let count): return german ? "\(count) geladen" : "\(count) loaded"
+        }
+    }
+    private var sharing: String {
+        guard terp.prefs.brain.supportsLocalTools else {
+            return german
+                ? "Apple Intelligence kann lokale Anleitungen weder suchen noch lesen. Wähle ein anderes Modell und lade die Anleitungen erneut. Deine Dateien bleiben erhalten."
+                : "Apple Intelligence can’t search or read local guides. Choose another brain and load the guides to use them. Your files stay in place."
+        }
+        guard let destination = terp.prefs.skillDestination else {
+            return german ? "Prüfe den Modellnamen unter „Brain“. Nutze bei einem Server den vollständigen Hostnamen, localhost oder eine IP-Adresse."
+                : "Check the model name under Brain. For a server, use a full host name, localhost or an IP address."
+        }
+        return german
+            ? "Laden erstellt eine lokale Liste für diese Sitzung. Vor jeder Übermittlung an \(destination) musst du klicken. Eine Suche teilt nur die passenden Namen, das Lesen teilt Name und Inhalt der Anleitung."
+            : "Load builds a local list for this session. Each transfer to \(destination) requires your click. A search shares matching names only. Reading shares the guide’s name and contents."
+    }
+    var body: some View {
+        Block {
+            Line(title: status, about: sharing) {
+                HStack(spacing: 8) {
+                    if terp.guides != .off {
+                        Button(german ? "Ausschalten" : "Disable") { terp.disableSkills() }.buttonStyle(Pill(tall: 30))
+                    }
+                    if case .loading = terp.guides {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(terp.guides == .off ? (german ? "Laden" : "Load") : (german ? "Neu laden" : "Reload")) {
+                            terp.reloadSkills()
+                        }.buttonStyle(Pill(tall: 30)).disabled(!terp.canLoadSkills)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(german ? "Lege hier pro Unterordner eine SKILL.md ab. Laden ist nur außerhalb eines Anrufs möglich, wenn Terp nichts ausführt."
+                     : "Put one SKILL.md in each subfolder here. Load when Terp is idle and the call has ended.")
+                    .font(.system(size: 13)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+                Text(terp.skillsFolder.path).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

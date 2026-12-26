@@ -40,8 +40,8 @@ public enum GermanText {
 
     // Only the app may choose a template. Never infer where a message ends by
     // looking for a quotation mark in a window title or in user-supplied text.
-    enum Source {
-        case literal, generated, mcp
+    enum Source: Sendable {
+        case literal, generated, mcp, skill
         case send(String, to: String)
         case fileReturn(app: String, field: String, value: String, selection: String?, warning: String?)
         case type(String, inApp: String, noBox: Bool)
@@ -51,14 +51,16 @@ public enum GermanText {
         case open(String, carrying: String?)
 
         var requiresClick: Bool {
-            if case .mcp = self { return true }
-            return false
+            switch self {
+            case .mcp, .skill: return true
+            default: return false
+            }
         }
 
         func render(_ text: String) -> String {
             switch self {
             case .literal: return text
-            case .generated, .mcp: return GermanText.question(text)
+            case .generated, .mcp, .skill: return GermanText.question(text)
             case .send(let message, let target): return "Senden in \(target): “\(message)”"
             case .fileReturn(let app, let field, let value, let selection, let warning):
                 return "In \(app) im Feld „\(field)“ mit „\(value)“ die Eingabetaste drücken"
@@ -98,6 +100,16 @@ public enum GermanText {
         if text.hasPrefix(play), text.hasSuffix(moves) {
             return "In \(text.dropFirst(play.count).dropLast(moves.count)) spielen. Ich mache die Züge dann, ohne jedes Mal zu fragen"
         }
+        let read = text.hasPrefix(Gate.skillReadPrefix)
+        if read || text.hasPrefix(Gate.skillNamesPrefix) {
+            let lines = text.components(separatedBy: "\n")
+            guard lines.count == 3, lines[2] == Gate.skillNotice, lines[0].hasSuffix("”?") else { return text }
+            let prefix = read ? Gate.skillReadPrefix : Gate.skillNamesPrefix
+            let model = lines[0].dropFirst(prefix.count + 1).dropLast(2)
+            let names = lines[1].replacingOccurrences(of: "“", with: "„").replacingOccurrences(of: "”", with: "“")
+            let scope = read ? "die vollständigen Anweisungen für diesen lokalen Skill" : "nur diese lokalen Skill-Namen"
+            return "Darf das Modell „\(model)“ \(scope) erhalten?\n\(names)\nKlicke auf Ja, um dies einmal zu erlauben. Befehle und MCP-Tools brauchen weiterhin eine eigene Freigabe."
+        }
         let mcp = "Use MCP tool ", notice = "\n\(Gate.mcpNotice)"
         if text.hasPrefix(mcp), text.hasSuffix(notice) {
             let call = text.dropFirst(mcp.count).dropLast(notice.count)
@@ -110,14 +122,18 @@ public enum GermanText {
     /// callback, authorization and repeat checks all see the canonical wording.
     @TaskLocal private static var current: String?
     public static var approvalCaption: String? { current }
-    @TaskLocal private static var click = false
-    public static var approvalRequiresClick: Bool { click }
+    @TaskLocal private static var activeSource: Source?
+    public static var approvalRequiresClick: Bool { activeSource?.requiresClick == true }
+    public static var approvalIsSkill: Bool {
+        if case .skill? = activeSource { return true }
+        return false
+    }
 
     static func ask(_ text: String, source: Source, original: String, language: Tongue,
                     approve: (String) async -> Bool) async -> Bool {
         let shown = caption(text, source: source, repeated: original != text, language: language)
         return await $current.withValue(shown) {
-            await $click.withValue(source.requiresClick) { await approve(original) }
+            await $activeSource.withValue(source) { await approve(original) }
         }
     }
 

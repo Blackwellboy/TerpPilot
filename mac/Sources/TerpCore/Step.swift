@@ -69,6 +69,7 @@ public struct Step: @unchecked Sendable, CustomStringConvertible {
         case "private": return bool("list") ? "Looked up what is private" : bool("off") ? "Looks there again" : "Keeps out of it"
         case "routine": return "Saved the routine \(string("name") ?? "")"
         case "find": return "Looked for files"
+        case "skill": return raw["name"] == nil ? "Searched local skills" : "Read a local skill"
         case "mcp": return "Used \(string("server") ?? "mcp").\(string("tool") ?? "")"
         case "undo": return "Took it back"
         case "pc":

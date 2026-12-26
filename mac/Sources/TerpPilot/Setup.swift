@@ -65,6 +65,42 @@ struct Preferences: Codable, Equatable {
         do { penShortcut = try c.decodeIfPresent(Int.self, forKey: .penShortcut) }
         catch { penShortcut = -1 }
     }
+
+    /// Compare the complete settings used by Brains, not the short label a
+    /// person sees. Two endpoints behind the same host can be different.
+    func sameBrain(as other: Preferences) -> Bool {
+        brain == other.brain && chatgptModel == other.chatgptModel &&
+            claudeModel == other.claudeModel && thinkerModel == other.thinkerModel &&
+            geminiModel == other.geminiModel && geminiThinker == other.geminiThinker &&
+            serverAddress == other.serverAddress && serverModel == other.serverModel &&
+            serverSees == other.serverSees && serverThinks == other.serverThinks
+    }
+
+    /// Only the steps model receives local guides. Never put a whole URL,
+    /// credentials, a local file path or arbitrary model text in a prompt.
+    var skillDestination: String? {
+        let provider: String, model: String
+        switch brain {
+        case .apple: return brain.supportsLocalTools ? "Apple Intelligence" : nil
+        case .chatgpt: provider = "ChatGPT"; model = chatgptModel.isEmpty ? "auto" : chatgptModel
+        case .claude: provider = "Claude Code"; model = claudeModel
+        case .anthropic: provider = "Anthropic"; model = claudeModel
+        case .antigravity: provider = "Gemini"; model = geminiModel
+        case .server:
+            guard let url = URLComponents(string: serverAddress), let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https", url.user == nil, url.password == nil,
+                  // A short hostname could be retried as a different .local host.
+                  let name = url.host, name == "localhost" || name.contains(".") || name.contains(":"),
+                  let host = url.url?.host, !host.isEmpty, !host.contains(where: { "() ".contains($0) }) else { return nil }
+            provider = scheme + " " + host + (url.port.map { ":\($0)" } ?? "")
+            model = serverModel
+        }
+        let parts = model.components(separatedBy: "/")
+        guard parts.count <= 2, !model.contains(where: { "()".contains($0) }),
+              parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else { return nil }
+        let label = "\(provider) (\(parts.joined(separator: ":")))"
+        return Gate.validSkillDestination(label) ? label : nil
+    }
 }
 
 /// Keys live in the Keychain, never in a file.

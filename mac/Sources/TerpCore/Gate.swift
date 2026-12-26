@@ -326,6 +326,28 @@ public enum Gate {
         return ["restart": "Restart this Mac", "shut down": "Shut down this Mac", "log out": "Log out of this Mac", "empty trash": "Empty the Trash. What is in it is gone for good", "wifi off": "Turn off Wi-Fi", "sleep": "Put this Mac to sleep"][a]
     }
 
+    static let skillNamesPrefix = "Share only these local skill names with the model "
+    static let skillReadPrefix = "Share the full instructions for this local skill with the model "
+    static let skillNotice = "Click Yes for this use only. Commands and MCP tools still need separate approval."
+    private static let modelLabel = #"[A-Za-z0-9_][A-Za-z0-9_+.:-]*(?: [A-Za-z0-9_][A-Za-z0-9_+.:-]*)*"#
+    // A provider label or a scheme and host, optionally followed by the model.
+    // Never echo a URL, user info, path or query into the approval.
+    private static let skillDestination = Rule(#"\A(?:https? (?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[A-Fa-f0-9:]+\])(?::[0-9]{1,5})?|"#
+        + modelLabel + #")(?: \("# + modelLabel + #"\))?\z"#)
+    private static let keyPrefix = Rule(#"\bsk-"#, .caseInsensitive)
+
+    public static func validSkillDestination(_ label: String) -> Bool {
+        label.utf8.count <= 128 && skillDestination.has(label) && !keyPrefix.has(label)
+    }
+
+    static func skillQuestion(names: [String], destination: String, contents: Bool) -> String? {
+        guard SkillIndex.validNames(names), !contents || names.count == 1,
+              validSkillDestination(destination) else { return nil }
+        let prefix = contents ? skillReadPrefix : skillNamesPrefix
+        let exact = names.map { "“\($0)”" }.joined(separator: ", ")
+        return "\(prefix)“\(destination)”?\n\(exact)\n\(skillNotice)"
+    }
+
     static let mcpNotice = "The arguments go to the server. The results go to your model."
 
     /// Every tool must be reviewable in full. Check keys and values before JSON
