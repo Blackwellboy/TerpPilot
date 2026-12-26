@@ -1982,16 +1982,28 @@ class Page(Window):
         What needs his yes anywhere else, such as "Accept only necessary", is not pressed on the way here either."""
         if not over:
             over = box_of(self.doc) if self.doc else (0, 0, 0, 0)
-        notice = {k: r for k, r in (overlay.notice(self.body, self.url) or {}).items() if inside(r["at"], over)}
-        choices = [notice["no"]] if "no" in notice else []
+        buttons = overlay.notice(self.body, self.url) or {}
+        notice = {k: r for k, r in buttons.items() if inside(r["at"], over)}
+        no, letters = notice.get("no"), {}
+        # A single consent form can also advertise a newsletter. Its vague
+        # "No thanks" need not turn down cookies, even beside "Accept all".
+        if no and overlay.SOFT.fullmatch(overlay.plain(no["label"])):
+            at = next(i for i, r in enumerate(self.body) if r is no)
+            near = (overlay.plain(r["label"]) for r in self.body[max(0, at - 14):at + 15]
+                    if r["role"] in overlay.PRESS or r["role"] == "Text")
+            if any(re.search(r"\b(?:newsletter|subscribe|sign (?:me )?up)\b", text) or overlay.BY_CLOSING.search(text) for text in near):
+                no = None
+        choices = [no] if no else []
         if popups:
             closers = overlay.closer(self.body, over, self.url)
-            if notice and closers:
+            if buttons and closers:
                 # A backdrop can cover a separate cookie bar. Never restore
                 # a "Close" or a cross that the notice ruled out as consent.
                 index = {id(r): i for i, r in enumerate(self.body)}
-                closers = [r for r in closers if r is notice.get("close") or
-                           (all(r is not b for b in notice.values()) and letter_refusal(self.body, index[id(r)], over))]
+                letters = {id(r): group for r in closers if all(r is not b for b in buttons.values())
+                           and (group := letter_refusal(self.body, index[id(r)], over))}
+                closers = [r for r in closers if r is notice.get("close") or id(r) in letters
+                           or not notice and not overlay.SOFT.fullmatch(overlay.plain(r["label"]))]
             choices += closers
         for r in choices:
             if FIRST.search(r["label"]) or STRONG.search(r["label"]) or overlay.AGREES.match(r["label"]):
@@ -1999,6 +2011,8 @@ class Page(Window):
             try:
                 what = self.lying(over)         # first, because it takes a moment, and between looking and pressing there must be none
                 x, y = self.point(r)
+                if id(r) in letters and not separate_letter(self.doc, letters[id(r)], buttons.values()):
+                    continue
                 if not notice_spot(self, r, x, y):
                     continue
                 self.tap(x, y)
@@ -4219,19 +4233,23 @@ def holds_spot(box, x, y):
 
 
 def letter_refusal(rows, i, over):
-    """A separate sign-up offer must have its own words and its own pair of buttons."""
+    """Which rows look like a sign-up offer? Their live containers must still be checked."""
     no = rows[i]
-    if (not overlay.SOFT.fullmatch(overlay.plain(no["label"])) or overlay.switch(no)
+    label = overlay.plain(no["label"])
+    if (not overlay.SOFT.fullmatch(label) or not overlay.LATER.fullmatch(label) or overlay.switch(no)
             or not no.get("web", True) or no.get("is_password") or not inside(no["at"], over)):
         return False
     signup = email = False
-    for r in reversed(rows[max(0, i - 6):i]):
+    for n in range(i - 1, max(-1, i - 7), -1):
+        r = rows[n]
         if len(r.get("at") or ()) != 4 or not inside(r["at"], over) or r.get("is_password") or overlay.switch(r):
             return False
         text = overlay.plain(r["label"])
         if r["role"] == "Text":
-            return (signup and bool(text.strip()) and (email or bool(re.search(r"\bnewsletter\b", text)))
-                    and not overlay.told(r["label"]) and not overlay.BY_CLOSING.search(text))
+            if (signup and text.strip() and (email or re.search(r"\bnewsletter\b", text))
+                    and not overlay.told(r["label"]) and not overlay.BY_CLOSING.search(text)):
+                return rows[n:i + 1]
+            return False
         if r["role"] == "Edit":
             if not re.search(r"\be ?mail\b", text):
                 return False
@@ -4241,6 +4259,43 @@ def letter_refusal(rows, i, over):
                 return False
             signup = True
     return False
+
+
+def separate_letter(doc, offer, notice):
+    """Require distinct top-level panels under this document, not a form nested in consent."""
+    if not doc or not all(r.get("el") for r in (*offer, *notice)):
+        return False
+    a = client()
+
+    def panel(r):
+        el, found = r["el"], None
+        if ROLES.get(el.CurrentControlType) != r["role"] or (el.CurrentName or "").strip() != r["label"]:
+            return None
+        if r["role"] == "Edit" and (el.CurrentIsPassword or el.GetCurrentPropertyValue(VALUE)):
+            return None
+        for _ in range(24):
+            el = a.RawViewWalker.GetParentElement(el)
+            if not el:
+                return None
+            if el.CurrentControlType == 50030:
+                return found if a.CompareElements(el, doc) else None
+            if (el.CurrentAriaRole or "").casefold() in ("dialog", "alertdialog", "banner"):
+                if found is not None:
+                    return None
+                found = el
+        return None
+
+    try:
+        letter = panel(offer[-1])
+        if not letter or (letter.CurrentAriaRole or "").casefold() != "dialog":
+            return False
+        name = overlay.plain(letter.CurrentName)
+        if overlay.COOKIE.search(name) or overlay.told(name) or overlay.BY_CLOSING.search(name):
+            return False
+        return (all((other := panel(r)) and not a.CompareElements(letter, other) for r in notice)
+                and all((same := panel(r)) and a.CompareElements(letter, same) for r in offer[:-1]))
+    except (comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
 
 
 def notice_spot(page, row, x, y):

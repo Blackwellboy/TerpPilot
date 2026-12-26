@@ -120,8 +120,10 @@ got = pressed("We use cookies to improve your visit.", "[Accept all]", "[Close]"
 check("an ordinary cookie notice can still be closed", got == "Close", got)
 
 
-def layered(change="", *, popups=True, first=False, closing=False):
+def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 800, 600)):
     """The backdrop covers the cookie bar too. Only the newsletter receives a press."""
+    from unittest.mock import patch
+    Fake = types.SimpleNamespace
     banner = rows("By closing this banner, you agree to our use of cookies." if closing else ask, "[Accept all]")
     banner[0]["at"], banner[1]["at"] = (20, 520, 650, 572), (680, 520, 780, 572)
     letter = rows("Join our newsletter", "<>", "[Subscribe]", "[No thanks]")
@@ -142,27 +144,58 @@ def layered(change="", *, popups=True, first=False, closing=False):
         letter.pop(1)
     if change == "close":
         letter[-1]["label"] = "Close"
+    doc = Fake(CurrentControlType=50030)
+    bar = Fake(CurrentControlType=50026, CurrentAriaRole="banner", CurrentName="Cookie notice", up=doc)
+    dialog = Fake(CurrentControlType=50026, CurrentAriaRole="dialog", CurrentName="Newsletter", up=doc)
+    if change == "nested":
+        dialog.up = bar
+    if change == "same panel":
+        bar = dialog
+    if change == "generic":
+        dialog.CurrentAriaRole = "group"
+    if change == "unknown notice":
+        bar.CurrentAriaRole = ""
+    if change == "other document":
+        bar.up = Fake(CurrentControlType=50030)
+    if change == "consent":
+        dialog.CurrentName = "Cookie choices and newsletter"
+    for panel, group in ((bar, banner), (dialog, letter)):
+        for r in group:
+            l, t, right, bottom = r["at"]
+            r["el"] = Fake(CurrentName=r["label"], CurrentControlType={"Button": 50000, "Text": 50020, "Edit": 50004}[r["role"]],
+                           CurrentIsEnabled=True, CurrentIsPassword=r.get("is_password", False),
+                           GetCurrentPropertyValue=lambda key: "typed" if change == "late input" else None,
+                           CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=panel)
+    if change == "missing":
+        letter[-1].pop("el")
+    if change == "split":
+        letter[-2]["el"].up = bar
     body, taps = (letter + banner if first else banner + letter), []
     for i, r in enumerate(body):
         r["id"] = i
     def point(r):
+        if change == "reparented":
+            r["el"].up = bar
         l, t, right, b = r["at"]
         return (l + right) // 2, (t + b) // 2
     p = types.SimpleNamespace(
-        body=body, url="", lying=lambda box: "Join our newsletter", point=point,
+        body=body, url="", doc=doc, lying=lambda box: "Join our newsletter", point=point,
         lands=lambda *args: change != "covered", hits=[] if change == "unknown" else [True],
         owns=lambda r, box: r is letter[-1] and change != "replaced",
         named=lambda r: "Accept all" if change == "renamed" else r["label"],
         tap=lambda x, y: taps.append(next(r["label"] for r in body if point(r) == (x, y))),
         steady=lambda: types.SimpleNamespace(rows={r["id"]: r for r in banner}))
-    said = page.Page.clear_way(p, (0, 0, 800, 600), popups)
+    client = Fake(RawViewWalker=Fake(GetParentElement=lambda el: el.up), CompareElements=lambda a, b: a is b)
+    with patch.object(page, "client", return_value=client):
+        said = page.Page.clear_way(p, over, popups)
     return said, taps
 
 
 for first in (True, False):
     got = layered(first=first)
     check(f"only the letter is dismissed over an accept-only notice (letter first: {first})", got == ("No thanks", ["No thanks"]), got)
-for change in ("covered", "unknown", "replaced", "renamed", "typed", "password", "other question", "same notice", "covered notice", "close"):
+for change in ("covered", "unknown", "replaced", "renamed", "typed", "password", "other question", "same notice", "covered notice", "close",
+               "same panel", "nested", "generic", "unknown notice", "other document", "consent", "missing", "split", "reparented", "late input"):
     got = layered(change, closing=True)
     check(f"overlapping notice, left alone: {change}", got == (None, []), got)
 got = layered(popups=False)
@@ -171,8 +204,14 @@ got = layered(closing=True)
 check("the letter can be refused without closing the consent banner", got == ("No thanks", ["No thanks"]), got)
 got = layered("no email")
 check("a distinct newsletter offer can be refused before it asks for email", got == ("No thanks", ["No thanks"]), got)
+got = layered("same panel", over=(220, 290, 580, 500))
+check("a small occluding box alone cannot separate the controls of one dialog", got == (None, []), got)
 got = pressed(ask, "[Accept all]", "[No thanks]", popups=False)
 check("a real cookie refusal still belongs to the notice", got == "No thanks", got)
+got = pressed(ask + " Join our newsletter.", "[Accept all]", "[Subscribe]", "[No thanks]")
+check("a newsletter inside the cookie question has no unambiguous refusal", got is None, got)
+got = pressed(ask, "[Accept all]", "[No thanks]", *(["Article text"] * 15), "Newsletter", "[Subscribe]")
+check("an unrelated footer does not change the cookie refusal", got == "No thanks", got)
 got = pressed(ask, "[Accept all]", "[Cookie settings]", "[Reject all]", "Sam invites you to lunch", "[Accept]", "[Decline]"); check("nor one below it", got == "Reject all", got)
 got = pressed("[Continuer sans accepter]", "Nous utilisons des cookies pour faire fonctionner ce site.", "[Paramétrer]", "[Accepter]"); check("a no that stands above the words", got == "Continuer sans accepter", got)
 # ---- what belongs to his own task

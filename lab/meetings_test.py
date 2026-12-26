@@ -184,14 +184,14 @@ def web_exits(m):
         if pressed and change == "two": return [dict(id=n, selected=True) for n in (1, 2)]
         if pressed and change == "late stop": m.host.terppilot.halted = True
         return [dict(id=2 if pressed and change == "tab" else 1, selected=True)]
-    def button(name):
+    def button(name, runtime=()):
         def invoke():
             pressed.append(name)
             if change == "stop": m.host.terppilot.halted = True
         pattern = Fake(QueryInterface=lambda _: Fake(Invoke=invoke))
         return Fake(CachedName=name, CurrentName=name, CachedControlType=50000, CurrentIsEnabled=True,
                     CachedIsEnabled=not (pressed and change == "disabled"), CurrentIsOffscreen=change == "hidden",
-                    GetCachedPropertyValue=lambda _: None, GetCurrentPropertyValue=lambda _: None, GetCurrentPattern=lambda _: pattern)
+                    GetCachedPropertyValue=lambda prop: runtime if prop == page.RUNTIME else None, GetCurrentPropertyValue=lambda _: None, GetCurrentPattern=lambda _: pattern)
     def document(top, h):
         nonlocal waiting
         if not pressed: names = ["Mute", "Leave call", "Host controls" if change == "menu" else "End the call"]
@@ -226,6 +226,37 @@ def web_exits(m):
                 want = [] if change == "unknown" else ["Leave call" if act == "leave" else "End the call"]
                 if change == "follow": want.append("Just leave the call" if act == "leave" else "End")
                 check(f"{act}: {change}", pressed == want and failed != ok and bool(step.get("did")) == ok and len(notes) == int(ok), (pressed, step, len(notes)))
+
+        # Slack can stay on the channel. No invitation elsewhere on that page proves the huddle was left.
+        channel = "https://app.slack.com/client/T12345678/C12345678"
+        def location(h):
+            if change == "workspace only": return channel.rsplit("/", 1)[0]
+            if change == "not Slack": return room
+            if not pressed: return channel
+            if change == "channel": return channel.replace("/C1", "/C2")
+            if change == "workspace": return channel.replace("/T1", "/T2")
+            if change == "query": return channel + "?view=other"
+            return channel
+        def huddle(top, h):
+            key = () if change == "no ID" else (42, 1)
+            if not pressed:
+                rows = [button("Mute mic"), button("Leave huddle", key)]
+            else:
+                label = {"start": "Start a huddle", "generic": "Join", "prompt": "Join huddle in #other"}.get(change, "Join huddle")
+                rows = [button(label, (42, 2) if change == "other button" else key)]
+                if change == "stale": rows[0].CurrentName = "Leave huddle"
+                if change == "duplicate": rows.append(button("Join huddle", (42, 2)))
+                if change == "partial": rows.append(button("Mute mic"))
+            return Fake(GetCurrentPropertyValue=lambda _: location(h), FindAllBuildCache=lambda *_: Fake(Length=len(rows), GetElement=rows.__getitem__))
+        with patch.multiple(page, address=location, awake=huddle):
+            for change in ("join", "start", "generic", "prompt", "other button", "no ID", "workspace only", "channel", "workspace", "query", "tab", "two", "owner", "stop", "partial", "duplicate", "disabled", "hidden", "stale", "not Slack"):
+                pressed.clear()
+                notes.clear()
+                host.terppilot.halted, step, failed = False, dict(act="leave", did=True), False
+                try: m.serve(step)
+                except meetings.pc.Trouble: failed = True
+                ok = change in ("join", "start")
+                check(f"huddle: {change}", pressed == ["Leave huddle"] and failed != ok and bool(step.get("did")) == ok and len(notes) == int(ok), (pressed, step, len(notes)))
 
 
 def afterwards():

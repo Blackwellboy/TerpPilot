@@ -57,6 +57,8 @@ KEYS = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$|,? *\bcurrently .*$|,? *\b(?:alt
 THING = dict(mic="microphone", cam="camera", hand="hand")
 IS = dict(mic=("muted", "on"), cam=("off", "on"), hand=("down", "up"))
 REJOIN = {"rejoin", "rejoin meeting", "rejoin call", "wieder teilnehmen", "volver a unirse", "rejoindre \u00e0 nouveau", "participar novamente", "partecipa di nuovo"}
+HUDDLE = {"join huddle", "join the huddle", "start huddle", "start a huddle"}
+CHANNEL = re.compile(r"https://app\.slack\.com/client/T[A-Z0-9]+/[CG][A-Z0-9]+/?(?:\?[^#]*)?")
 
 # ---- his words -------------------------------------------------------------
 IN = r"(?: (?:in|on|for|from) (?:my |the )?(?:google |microsoft )?(zoom|teams|meet|discord|slack)(?: call| meeting| huddle)?| (?:in|on|for) (?:the|this|my) (?:call|meeting|huddle))?(?: (?:now|please|right now))?"
@@ -139,6 +141,7 @@ class Call:
     def __init__(self, app, hwnd, pid, web, tab=None, tab_id=None):
         self.app, self.hwnd, self.pid, self.web, self.tab, self.parts = app, hwnd, pid, web, tab, {}
         self.url, self.tab_id, self.lost, self.after = "", tab_id, False, ""
+        self.huddle = ()
 
     def look(self):
         a, self.parts, self.lost, self.after = page.client(), {}, False, ""
@@ -156,10 +159,16 @@ class Call:
                         controls = True         # a disabled Leave is not a receipt either
                         if e.CachedIsEnabled:
                             self.parts.setdefault(hit[0], []).append((hit[1], e, e.CachedName))
-                    elif self.web and (e.CachedName or "").strip().casefold() in REJOIN:
-                        rejoin.append(e)
-                if not controls and len(rejoin) == 1 and rejoin[0].CachedControlType == 50000 and rejoin[0].CachedIsEnabled and not rejoin[0].CurrentIsOffscreen:
-                    self.after = page.address_of(part)
+                    elif self.web:
+                        name = (e.CachedName or "").strip().casefold()
+                        if name in REJOIN or self.app == "Slack" and name in HUDDLE:
+                            rejoin.append((name, e))
+                if not controls and len(rejoin) == 1:
+                    name, button = rejoin[0]
+                    if button.CachedControlType == 50000 and button.CachedIsEnabled and not button.CurrentIsOffscreen:
+                        if name in REJOIN or (self.huddle and self.huddle == tuple(button.GetCachedPropertyValue(page.RUNTIME) or ())
+                                              and button.CurrentIsEnabled and (button.CurrentName or "").strip().casefold() == name):
+                            self.after = page.address_of(part)
         except comtypes.COMError:                       # the window went away in the middle
             self.parts, self.lost = {}, True
         return self
@@ -492,6 +501,11 @@ class Meetings:
         if not call.joined:
             return f"That {call.app} call is over already."
         row, old = call.row("leave") or call.row("end"), {r[2] for rows in call.parts.values() for r in rows}
+        # A Slack channel can also show other huddles. Only this very button switching back counts.
+        if call.web and call.app == "Slack" and CHANNEL.fullmatch(call.url) and len(call.parts.get("leave", [])) == 1:
+            _, button, name = row
+            if name.strip().casefold() == "leave huddle" and button.CachedControlType == 50000 and button.CurrentName == name:
+                call.huddle = tuple(button.GetCachedPropertyValue(page.RUNTIME) or ())
         self.press(call, row)
         # a host is asked whether to end it as well; only the button that leaves is pressed then
         stay = lambda: new("stay", call, old) or new("leave", call, old)
