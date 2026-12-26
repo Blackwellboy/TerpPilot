@@ -15,6 +15,8 @@ final class Fake: Screen {
     var cover: Shut?
     var onRead: (Fake) -> Void = { _ in }
     func read() throws { if isClosed { throw Closed.no }; onRead(self) }
+    var onReadAll: (Fake) -> Void = { _ in }
+    func readAll() throws { try read(); onReadAll(self) }
     var pressed: [Int] = [], failing: Error?
     func press(_ r: Row) throws { if let failing { throw failing }; did.append("press \(r.label)"); pressed.append(r.id); onPress(self, r) }
     // A row may still show the prefix from the scan while a live AX read already sees another value.
@@ -479,6 +481,80 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
             #expect(refused("Send", goal) && refused("Send Later", goal))
             #expect(Gate.ruledOut(enter, s, goal: goal) != nil)
         }
+    }
+    @Test func aRefusalToSendAtAnyTimeIncludesImmediateSend() {
+        let s = Fake(form)
+        s.at = 1
+        for goal in ["Don’t click Send later or at all. Leave it in drafts.", "Don't tap Send later or tomorrow",
+                     "Never press Send later, or ever", "Don’t click Send later. Just keep the message in drafts.",
+                     "Don't archive the draft or tap Send later or at any time"] {
+            #expect(refused("Send", goal) && refused("Send Later", goal))
+            #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), s, goal: goal) != nil)
+            #expect(Gate.ruledOut(Step(["do": "hold", "keys": "enter"]), s, goal: goal) != nil)
+        }
+        let now = "Don't tap Send Later or archive it. Send it now."
+        #expect(!refused("Send", now) && refused("Send Later", now) && refused("Archive", now))
+        #expect(!refused("Send", "Don't tap Send Later. Don't leave it in drafts. Send now."))
+    }
+    @Test func pressingTheFocusedControlHonorsItsName() {
+        let s = Fake([Row(id: 1, kind: .button, label: "Send Later…"), Row(id: 2, kind: .area, label: "Send Later"),
+                      Row(id: 3, kind: .button, label: "Send"), Row(id: 4, kind: .button, label: "Archive")])
+        let goal = "Don’t tap Send Later; send it now"
+        for (act, keys) in [("key", "return"), ("key", "shift+enter"), ("key", "space"), ("key", "option+space"),
+                            ("hold", "spacebar"), ("hold", "return"), ("hold", "shift,enter")] {
+            let action = Step(["do": act, "keys": keys])
+            s.at = 1
+            #expect(Gate.ruledOut(action, s, goal: goal) != nil)
+            s.at = 2
+            #expect(Gate.ruledOut(action, s, goal: goal) == nil)
+            s.at = 3
+            #expect(Gate.ruledOut(action, s, goal: goal) == nil)
+            s.at = 4
+            #expect(Gate.ruledOut(action, s, goal: "Don't archive it") != nil)
+        }
+        s.at = 1
+        #expect(Gate.ruledOut(Step(["do": "key", "keys": "tab"]), s, goal: goal) == nil)
+        s.at = 2
+        s.commands["shift+return"] = "Message/Send Later"
+        #expect(Gate.ruledOut(Step(["do": "hold", "keys": "shift,enter"]), s, goal: goal) != nil)
+    }
+    @Test func aFocusedSendLaterIsRejectedBeforeAsking() async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Send Later")])
+        s.at = 1
+        let (p, brain) = pilot(Desk(s), [#"{"do":"key","keys":"return"}"#])
+        var asked = false
+        p.approve = { _ in asked = true; return true }
+        _ = await p.run("Don’t tap Send Later; send it now")
+        #expect(!brain.asked.isEmpty && !asked && s.did.isEmpty)
+    }
+    @Test func theApprovalReadCanRevealARefusedTarget() async {
+        for change in [true, false] {
+            let s = Fake([Row(id: 1, kind: .button, label: "Send"), Row(id: 2, kind: .button, label: "Send Later")])
+            s.at = 1
+            var refreshed = false, asked = false
+            s.onReadAll = { screen in
+                refreshed = true
+                if change { screen.at = 2 }
+            }
+            let (p, _) = pilot(Desk(s), [#"{"do":"key","keys":"return"}"#])
+            p.approve = { _ in asked = true; return false }
+            _ = await p.run("Don’t tap Send Later; send it now")
+            #expect(refreshed && asked != change && s.did.isEmpty)
+        }
+    }
+    @Test func aShortcutCannotAcquireARefusedCommandDuringApproval() async {
+        let s = Fake(form)
+        s.at = 1
+        s.commands["cmd+return"] = "Message/Send"
+        var asked = false
+        let (p, _) = pilot(Desk(s), [#"{"do":"key","keys":"cmd+return"}"#])
+        p.approve = { _ in
+            asked = true
+            s.commands["cmd+return"] = "Message/Send Later"
+            return true
+        }
+        _ = await p.run("Don’t tap Send Later; send it now")
+        #expect(asked && s.did.isEmpty)
     }
     @Test func skippingAnActionReversesTheSuggestion() {
         for verb in ["skip", "avoid", "stop"] {

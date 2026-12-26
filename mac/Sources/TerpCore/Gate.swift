@@ -66,18 +66,27 @@ public enum Gate {
     private static let phrase = modifiers + #"(?:\#(delayedButton)|\#(indirect)\#(modifiers)\#(action))"#
     private static let hold = Pat(no + phrase)
     private static let another = Pat(phrase)
+    // "Send Later or Archive" names controls. "Send later or at all"
+    // gives a time instead, so the refusal covers every way to send.
+    private static let orAfterLater = Pat(#"(?: (?:button|option|command)){0,2},? (?:or|nor) "#)
+    private static let keepDraft = Rule(#"(?:^|[.;,!?—] ?)(?:(?:and|but|please|instead|just) )*(?:leave|keep|save) (?:it|this|that|(?:the|this|that) (?:message|e-?mail)) (?:in (?:the |my )?drafts|as a draft|unsent)\b"#, .caseInsensitive)
     private static let alternative = Rule(#"\bjust "# + phrase, .caseInsensitive)
     private static let afterObject = Rule(#"\b(?!please\b)[\w'’-]+ (?:please )?just "# + phrase, .caseInsensitive)
     // Allow an object between verbs. A comma alone starts a new command
     // unless the list ends with an explicit "or" or "nor".
     private static let connect = Pat(#"(?: (?!(?:and|or|nor|but|then|instead|however|until|unless|if|when|while|before|after|rather|without|never|don['’]?t|do not)\b)[\w'’-]+){0,12}(?:(?:, ?| )(or|nor) |, ?)"#)
     private static func held(_ goal: String) -> [String] {
-        func stem(_ m: Pat.Hit) -> String {
-            let word = m.groups.dropFirst().compactMap { $0 }.first?.lowercased() ?? ""
-            return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
-        }
         // Preserve the end of the quoted label in "tap ‘Send’ later".
         let text = quoted.replace(namedButton.replace(goal.flat, "$1$2 button"), "item")
+        func stem(_ m: Pat.Hit) -> String {
+            let word = m.groups.dropFirst().compactMap { $0 }.first?.lowercased() ?? ""
+            if word == "send later" {
+                if keepDraft.has(text) { return "send" }
+                if let link = orAfterLater.find(text, from: m.end, here: true),
+                   another.find(text, from: link.end, here: true) == nil { return "send" }
+            }
+            return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
+        }
         var result: [String] = []
         for start in hold.all(text) {
             result.append(stem(start))
@@ -135,6 +144,16 @@ public enum Gate {
               row.url.isEmpty, row.enabled, Words.joined(row.label) == "archive" else { return false }
         return openArchive.has(Words.joined(goal))
     }
+    private static func activatesFocus(_ c: Chord) -> Bool {
+        (c.key == "return" || c.key == "space") && c.mods.isSubset(of: [.shift, .alt])
+    }
+    private static func chords(_ step: Step) -> [Chord] {
+        guard let text = step.string("keys") else { return [] }
+        if step.act == "key" { return Chord(text).map { [$0] } ?? [] }
+        guard step.act == "hold", let keys = Fingers.keys(text) else { return [] }
+        let mods = keys.filter { Fingers.held[$0] != nil }
+        return keys.filter { Fingers.held[$0] == nil }.compactMap { Chord((mods + [$0]).joined(separator: "+")) }
+    }
     static func ruledOut(_ step: Step, _ s: Screen, goal: String, seen: [String] = []) -> String? {
         if let why = powerMismatch(step, goal: goal) { return why }
         let verbs = held(goal)
@@ -143,17 +162,21 @@ public enum Gate {
         case "click": s.row(step.id)?.name ?? ""
         case "menu": step.strings("path").last ?? ""
         case "point", "drag": step.string("on") ?? ""
-        case "key", "hold": Chord(step.string("keys") ?? "").flatMap { s.command($0)?.last } ?? ""
         case "set": s.row(step.id)?.kind == .popup ? step.string("value") ?? "" : ""
         case "pc": step.string("act") ?? ""
         default: ""
         }
+        let keys = chords(step)
+        var targets = [name] + seen + keys.compactMap { s.command($0)?.last }
+        if keys.contains(where: activatesFocus), let row = s.focused(), !row.kind.holdsText {
+            targets.append(row.name)
+        }
         let hit = verbs.first { v in
             if v == "archiv", seen.isEmpty, mailbox(step, s, goal) { return false }
-            return ([name] + seen).contains { says($0, v, goal) }
+            return targets.contains { says($0, v, goal) }
         }
         if hit == "send later" { return "the user said not to press Send Later. Leave that out and end with done" }
-        let enters = (step.act == "key" && Chord(step.string("keys") ?? "")?.key == "return" || step.act == "hold" && Fingers.keys(step.string("keys") ?? "")?.contains("return") == true) && verbs.contains { ["send", "post", "submit", "publish", "reply", "tweet"].contains($0) }
+        let enters = keys.contains { $0.key == "return" } && verbs.contains { ["send", "post", "submit", "publish", "reply", "tweet"].contains($0) }
         return hit != nil || enters ? "the user said not to \(hit.map { ["clos", "remov", "archiv"].contains($0) ? $0 + "e" : $0 } ?? "send") it. Leave that out and end with done" : nil
     }
 
@@ -464,8 +487,8 @@ public enum Gate {
             // Nobody knows what an app does with a shortcut that is in none of its menus.
             if path == nil, !c.isPlain, c.key != "return", !c.erases { return "Press \(keys) in \(s.app)" }
         }
-        let presses = c.key == "return" || c.key == "space", plain = c.mods.isSubset(of: [.shift, .alt])         // a page takes shift and return for a press, too
-        if presses, plain, let r = at, !r.kind.holdsText { return s.dialog.flatMap { dialog(r.name, $0) } ?? press(r, typed) ?? opens(r, s) ?? (c.key == "space" || s.isBrowser && !r.label.isEmpty && r.label != AXScreen.hidden ? nil : "Press \(keys)") }
+        let plain = c.mods.isSubset(of: [.shift, .alt])
+        if activatesFocus(c), let r = at, !r.kind.holdsText { return s.dialog.flatMap { dialog(r.name, $0) } ?? press(r, typed) ?? opens(r, s) ?? (c.key == "space" || s.isBrowser && !r.label.isEmpty && r.label != AXScreen.hidden ? nil : "Press \(keys)") }
         // A page has commands on single letters, and no menu says which. Where text is written they are letters, and those of a video are known.
         if plain, c.key.count == 1, s.isBrowser || at?.web == true, at?.kind.holdsText != true, !Film.isOpen(s.url) { return "Press \(keys) in \(s.app), where no text box is chosen. A page can take letters for commands" }
         let box = at?.name ?? typed?.box ?? "", text = (at.map { s.whole($0) }).flatMap { $0.isEmpty ? nil : $0 } ?? typed?.text ?? ""

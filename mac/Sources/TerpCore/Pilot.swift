@@ -1118,11 +1118,15 @@ public final class Pilot: @unchecked Sendable {
             let seen = try signature(step, s), what = risk(present: { source = $0 }) ?? step.told(row?.name)
             guard try signature(step, s) == seen else { throw Trouble("the window is changing right now, so there was nothing certain to ask about") }
             try stillHere()
+            // The full accessibility read may have changed the target of Return,
+            // the name of a button or the command assigned to a shortcut.
+            if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
             try await ask(what, at: row?.frame, source: source); approved = what
             try stillHere()
             try s.readAll()
             guard try signature(step, s) == seen else { throw Trouble("the window changed while waiting for the yes, so the yes was dropped") }
             if let old = row { guard let now = s.row(old.id) else { throw Trouble("that control is gone") }; row = now }
+            if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
         }
         try check()
         guard stillValid() else { throw Trouble("the form changed before I could finish") }
@@ -1388,6 +1392,7 @@ public final class Pilot: @unchecked Sendable {
             // Something else may be there by now.
             guard desktop.current()?.key == s.key || s is Display else { throw Trouble("another window is in front now, so the yes was dropped") }
             if !(s is Display) { try s.read() }
+            if let blocked = Gate.ruledOut(step, s, goal: ruling, seen: seen) { throw Trouble(blocked) }
             let same = try was == nil || signature(Step(["do": "key"]), s) == was
             guard same, (s.place ?? s.frame) == room else { throw Trouble("the window changed while waiting for the yes, so the yes was dropped") }
             // Where no words stand, only the whole picture can tell.
