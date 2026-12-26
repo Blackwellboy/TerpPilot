@@ -206,6 +206,7 @@ def followed(change="", *terms, outside=("Latest news",)):
                        CurrentBoundingRectangle=Fake(left=l, top=t, right=right, bottom=bottom), up=bar)
     for r in body[-len(outside):]:
         heading = r["el"]
+        r["label"] = heading.CurrentName.strip()     # Page strips the cached label, UIA keeps the original
         heading.up = doc
         heading.CurrentAriaRole = "heading"
     if change in ("plain", "level", "no level", "invalid level", "conflict"):
@@ -243,6 +244,11 @@ def followed(change="", *terms, outside=("Latest news",)):
 for terms in ((), ("See our privacy policy for details.",)):
     got = followed("", *terms)
     check(f"the next page heading is outside the verified banner: {terms}", got == ("Close", [(10, 20)]), got)
+for title in ("Today\u2019s headlines", "Latest\u00a0news", "  Today\u2019s \u202f headlines  "):
+    got = followed(outside=(title,))
+    check(f"typography in a verified heading: {title!a}", got == ("Close", [(10, 20)]), got)
+    got = followed(outside=(title + "; you agree",))
+    check(f"typography cannot conceal consent: {title!a}", got == (None, []), got)
 got = followed("level", outside=("Latest news", "Top stories"))
 check("the live heading level also identifies a page section", got == ("Close", [(10, 20)]), got)
 for change in ("generic", "unknown", "other document", "split", "stale", "ambiguous", "moved",

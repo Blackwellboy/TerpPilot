@@ -4300,7 +4300,8 @@ def consent_warning(label, *, close=False, headings=()):
             return True
     # A heading can still be a clause such as "You agree" or "We share
     # your data". Only complete, neutral titles can follow a verified refusal.
-    return any(not refusal or not PAGE_SECTION.fullmatch(title) for title in headings)
+    return any(not refusal or not PAGE_SECTION.fullmatch(" ".join(title.split()).replace("\u2019", "'"))
+               for title in headings)
 
 
 def safe_dismissal(rows, row, notice, *, doc=None):
