@@ -865,20 +865,50 @@ def mandarin_breaks(text, w):
             return i == 1 or text[i - 2] not in "性区區级級类類差国國组組派识識辨判分个個告鉴鑑"
         return text.endswith(ZH_NO_BREAK, 0, i)
 
+    annotations = None
+
+    def option_ends(i):
+        """An annotated choice ends after the brackets. A sentence can continue there."""
+        nonlocal annotations
+        brackets = {"(": ")", "（": "）", "[": "]", "【": "】", "［": "］", "〔": "〕"}
+        while True:
+            while i < len(text) and text[i] in " \t":
+                i += 1
+            if i == len(text) or text[i] not in brackets:
+                return i == len(text) or not (text[i].isalnum() or text[i] == "_")
+            if annotations is None:
+                # Index nested annotations once, even with many unmatched openers.
+                annotations, stack = {}, []
+                for j, ch in enumerate(text):
+                    if ch in brackets:
+                        stack.append((j, brackets[ch]))
+                    elif stack and ch == stack[-1][1]:
+                        start, _ = stack.pop()
+                        annotations[start] = j + 1
+                    elif ch == "\n":
+                        stack.clear()
+            if i not in annotations:
+                return True       # incomplete annotation: keep the literal choice
+            i = annotations[i]
+
     def literal(m):
-        # A quoted label isn't a pause (按“Enter”换行). A complete quoted sentence or a comma is.
+        # A repeated instruction can follow a quoted title. Require a whole
+        # second command, not the start of a noun such as 换行符.
+        if not w.break_word.fullmatch(m[1]):
+            return False
         i = m.start()
         if m[0][0] not in ",，、" and i and text[i - 1] in ZH_QUOTES.values():
+            more = w.break_run.match(text, m.end())
+            if more and more[1]:
+                return False
             while i and text[i - 1] in ZH_QUOTES.values():
                 i -= 1
             if not i or text[i - 1] not in "。.!！?？…":
                 return True
         # Both a contrast (换行，不换行) and an enumeration (：换行、缩进、…) name the command.
-        if not w.break_word.fullmatch(m[1]):
-            return False        # several adjacent commands are a run, not one item in a list
         if m.end(1) < m.end() and text[m.end(1)] in ",，、":
             other = w.break_option.match(text, m.end())
-            if other and other[1] == m[1]:
+            if other and other[1] == m[1] and option_ends(other.end()):
                 return True
             if i and text[i - 1] in ":：" and text[m.end(1)] == "、" and w.list_item.match(text, m.end()):
                 return not w.break_word.match(text, m.end())       # repeated break commands still count
