@@ -149,6 +149,155 @@ import TerpCore
         } catch { check("model discovery settings", false) }
     }
 
+    /// No audio or networking. Deliver callbacks by hand, including after cancellation.
+    private static func checkPlayback(_ check: (String, Bool) -> Void) {
+        let a = "https://voice.invalid/a", b = "https://voice.invalid/b"
+        check("reply credentials belong to one service and path",
+              Keychain.speechVoice(a) != Keychain.speechVoice(b) && Keychain.speechVoice(a) != Keychain.speechServer(a))
+        let voice = Voice()
+        var sent = [String](), here = [String](), edges = [Bool]()
+        var ends = [(Bool) -> Void](), tasks = [Task<Void, Never>]()
+        voice.changed = { edges.append($0) }
+        voice.localForTest = { here.append($0) }
+        voice.playbackForTest = { text, address, key, done in
+            sent.append("\(address) \(key) \(text)")
+            ends.append(done)
+            let task = Task { @MainActor in }
+            tasks.append(task)
+            return task
+        }
+        func say(_ text: String) { voice.say(text, voice: "", .en) }
+        let first = SpeechServerConfig(ttsEnabled: true, ttsAddress: a)
+        var second = SpeechServerConfig(ttsEnabled: true, ttsAddress: b)
+        say("default")
+        voice.configureSpeechServer(first, key: "one")
+        say("first"); say("private")
+        voice.configureSpeechServer(second, key: "one")
+        say("second"); say("next")
+        ends.first?(false)
+        check("changing servers cancels old requests and drops queued text",
+              tasks.first?.isCancelled == true && sent == ["\(a) one first", "\(b) one second"]
+              && here == ["default"] && edges == [true, false, true])
+        let secondClip = ends.last
+        secondClip?(true)
+        secondClip?(false)
+        check("an old playback deadline cannot stop the next clip",
+              sent.count == 3 && sent.last == "\(b) one next" && edges == [true, false, true] && here == ["default"])
+        let prior = ends.last
+        say("old queue")
+        voice.configureSpeechServer(second, key: "two")
+        say("fresh")
+        prior?(true)
+        check("rotating credentials discards queued speech", sent.count == 4 && sent.last == "\(b) two fresh")
+        voice.sayLocal("approval", voice: "", .en)
+        ends.last?(false)
+        check("approval stays local and supersedes remote speech",
+              here == ["default", "approval"] && sent.count == 4 && tasks.last?.isCancelled == true)
+        say("last"); say("unsent")
+        second.ttsEnabled = false
+        voice.configureSpeechServer(second, key: "")
+        ends.last?(false)
+        say("off")
+        check("opting out silences callbacks without replaying old text",
+              here == ["default", "approval", "off"] && sent.count == 5 && tasks.allSatisfy { $0.isCancelled })
+        voice.configureSpeechServer(first, key: "one")
+        say("interrupted")
+        let interrupted = ends.last
+        voice.hush()
+        say("reply"); say("continued")
+        interrupted?(false)
+        check("Stop cannot leave a late callback that unmutes a new reply",
+              edges.last == true && sent.count == 7 && here.last == "off")
+        ends.last?(false)
+        check("a current failure falls back in order and unmutes once",
+              here.suffix(2) == ["reply", "continued"] && edges.suffix(2) == [true, false] && sent.count == 7)
+
+        // Wake results can wait upstream of the player. Deliver a late
+        // callback both ways, directly and while a follow-up is still live.
+        let pending = Voice()
+        var delivered: [String] = []
+        pending.localForTest = { delivered.append("local " + $0) }
+        var complete: ((Bool) -> Void)?
+        pending.playbackForTest = { text, address, _, done in
+            complete = done
+            delivered.append(address + " " + text)
+            return Task { @MainActor in }
+        }
+        func result(_ text: String, _ route: UUID, held: Bool) -> UUID? {
+            pending.result(text, from: route, voice: "", .en, speed: 1, wakeCall: held ? 7 : nil, listening: held)
+        }
+        func revoked(_ label: String, change: () -> Void) {
+            let captured = pending.replyID
+            let queued = result("private", captured, held: true)
+            change()
+            let late = result("delayed", captured, held: true)
+            _ = result("direct", captured, held: false)
+            let drained = pending.wakeReplies.take(call: 7, listening: false)
+            let notices = pending.currentNotices([("old", captured), ("fresh", pending.replyID)])
+            check(label, queued != nil && late == nil && drained.isEmpty && delivered.isEmpty && notices == "fresh")
+        }
+        revoked("enabling server speech cannot forward a deferred Apple reply") {
+            pending.configureSpeechServer(first, key: "one")
+        }
+        second.ttsEnabled = true
+        revoked("a different reply destination cannot inherit a wake reply") {
+            pending.configureSpeechServer(second, key: "one")
+        }
+        revoked("key rotation revokes queued and unfinished replies") {
+            pending.configureSpeechServer(second, key: "two")
+        }
+        revoked("changing the voice model revokes pending text") {
+            second.ttsModel = "other"
+            pending.configureSpeechServer(second, key: "two")
+        }
+        revoked("opting out and back in cannot revive the original reply") {
+            pending.configureSpeechServer(SpeechServerConfig(), key: "")
+            pending.configureSpeechServer(second, key: "two")
+        }
+        revoked("Stop also withdraws an in-flight result") { pending.stopReplies() }
+        let current = pending.replyID
+        let held = result("kept", current, held: true)
+        pending.configureSpeechServer(second, key: "two")
+        second.enabled = true
+        second.address = "https://transcription.invalid/v1"
+        pending.configureSpeechServer(second, key: "two")
+        let kept = pending.wakeReplies.take(call: 7, listening: false)
+        _ = result("fresh", current, held: false)
+        check("unchanged speech and transcription-only edits preserve replies",
+              held != nil && kept.map(\.text) == ["kept"] && delivered == ["\(b) fresh"])
+        pending.stopReplies()
+
+        delivered.removeAll()
+        let route = pending.replyID
+        func receipt(held: Bool) {
+            _ = pending.result("declined draft", from: route, voice: "", .en, speed: 1,
+                               wakeCall: held ? 7 : nil, listening: held, localOnly: true)
+        }
+        receipt(held: false)
+        _ = result("first", route, held: true)
+        receipt(held: true)
+        _ = result("last", route, held: true)
+        pending.speakHeld(call: 7, listening: true, enabled: true, voice: "", speed: 1)
+        check("an immediate refusal stays local and a wake result waits", delivered == ["local declined draft"])
+        pending.speakHeld(call: 7, listening: false, enabled: true, voice: "", speed: 1)
+        check("a mixed wake batch stays in order and never sends a refused draft",
+              delivered == ["local declined draft", "local first", "local declined draft", "local last"])
+        delivered.removeAll()
+        receipt(held: true)
+        pending.speakHeld(call: 7, listening: false, enabled: false, voice: "", speed: 1)
+        check("muting drains protected replies silently", pending.wakeReplies.isEmpty && delivered.isEmpty)
+        _ = result("old", route, held: false)
+        _ = result("queued", route, held: false)
+        let stale = complete
+        _ = result("waiting", route, held: true)
+        pending.preview("sample", voice: "", .en, speed: 1.25)
+        stale?(false)
+        pending.speakHeld(call: 7, listening: false, enabled: true, voice: "", speed: 1)
+        check("a preview replaces playback without handing old audio to the next reply",
+              delivered == ["\(b) old", "local sample", "\(b) waiting"])
+        pending.stopReplies()
+    }
+
     /// Session state and the exact review text, without reading a file,
     /// opening a confirmation panel or creating a process.
     private static func localTools(_ check: (String, Bool) -> Void) {
@@ -182,6 +331,31 @@ import TerpCore
         check("the former approval cannot start the retained server", !session.change(server, from: reviewed, enabled: true))
     }
 
+    private static func localGuides(_ check: (String, Bool) -> Void) {
+        var p = Preferences()
+        check("the built-in planner has no guide destination", p.brain == .apple && p.skillDestination == nil)
+        p.brain = .claude; p.claudeModel = "steps"; p.thinkerModel = "questions"
+        check("the guide names the planner, not the questions model", p.skillDestination == "Claude Code (steps)")
+        p.brain = .server; p.serverModel = "org/example"
+        p.serverAddress = "https://models.invalid:8443/private/v1?token=hidden"
+        check("the destination omits paths and queries", p.skillDestination == "https models.invalid:8443 (org:example)")
+        let snapshot = p
+        p.serverAddress = "https://models.invalid:8443/other/v1"
+        check("a matching label cannot carry approval to another path", p.skillDestination == snapshot.skillDestination && !p.sameBrain(as: snapshot))
+        p.serverAddress = "https://someone:secret@models.invalid/v1"
+        check("addresses with credentials cannot be reviewed", p.skillDestination == nil)
+        p.serverAddress = "https://studio/v1"
+        check("a host that could be replaced by a .local address is ineligible", p.skillDestination == nil)
+        p.serverAddress = "http://localhost:1234/v1"
+        check("the loopback server remains identifiable", p.skillDestination == "http localhost:1234 (org:example)")
+        p = snapshot; p.serverModel = "/Users/example/weights"
+        check("model paths stay out of the prompt", p.skillDestination == nil)
+        p.serverModel = "sk-not-a-model"
+        check("a key pasted into the model field stays out of the prompt", p.skillDestination == nil)
+        let saved = try? JSONDecoder().decode(Preferences.self, from: Data(#"{"skills":true}"#.utf8))
+        check("a saved setting cannot opt in to guides", saved == Preferences())
+    }
+
     /// `TerpPilot --try FOLDER`: the real assistant, bar and window, with a store of their own, given harmless commands.
     static func live(to folder: String) {
         let dir = URL(fileURLWithPath: folder); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -194,15 +368,19 @@ import TerpCore
         func check(_ what: String, _ ok: Bool) { print(ok ? "ok  " : "BAD ", what); if !ok { bad += 1 } }
         modelChoices(check)
         localTools(check)
+        localGuides(check)
+        check("guide loading starts off in the app's own folder", t.guides == .off &&
+              t.skillsFolder == t.store.folder.appendingPathComponent("Skills", isDirectory: true))
         check("launch loads no tool configuration", t.mcpFile == .unread && t.mcpSession.servers.isEmpty)
         // The isolated store starts with Apple's planner. No model or server is contacted.
-        check("Apple Intelligence cannot start local tools", t.prefs.brain == .apple && !t.canStartMCP)
-        t.prefs.brain = .server
-        check("a planner that can use tools can review them when idle", t.canStartMCP)
+        check("Apple Intelligence cannot start local tools or load guides", t.prefs.brain == .apple && !t.canStartMCP && !t.canLoadSkills)
+        t.prefs.brain = .chatgpt
+        check("a supported planner can review servers and load guides when idle", t.canStartMCP && t.canLoadSkills)
         t.prefs.brain = .apple
         func shot(_ n: String, _ w: NSWindow) { if let i = grab?(.null, 1 << 3, UInt32(w.windowNumber), 1)?.takeRetainedValue() { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(n + ".png")) } }
         func wait(_ s: Double, _ until: () -> Bool = { false }) async { let end = Date() + s; while Date() < end && !until() { try? await Task.sleep(for: .milliseconds(20)) } }
         Task { @MainActor in
+            checkPlayback(check)
             await wait(1); check("the bar is on screen", bar.isVisible)
             for (say, right) in [("set a timer for 10 minutes", { t.alarms.count == 1 }), ("remember that Ada likes tea", { t.notes.count == 1 }),
                                  ("when I say quiet time, set a timer for 5 minutes and set a timer for 6 minutes", { t.routines.count == 1 })] as [(String, () -> Bool)] {
@@ -358,6 +536,8 @@ import TerpCore
             t.prefs.brain = .server
             async let tool = t.pretendAsk("Use MCP tool fixture.read", mcp: true)
             await wait(1) { t.phase == .holding }
+            t.disableSkills()
+            check("turning off guides preserves an MCP question", t.phase == .holding)
             t.said("yes", spoken: true); t.reply(true)
             check("MCP ignores spoken and automatic yes even when other requests accept them", t.phase == .holding)
             t.awayFromKeyboard()
@@ -372,6 +552,33 @@ import TerpCore
             if t.phase == .holding { t.reply(false) }
             let clicked = await reviewed
             check("a fresh click can approve this tool call", clicked)
+            t.prefs.brain = .chatgpt
+            let priorModel = t.prefs.chatgptModel
+            for action in ["disable", "reload", "model", "lock", "click", "apple"] {
+                let destination = t.prefs.skillDestination ?? ""
+                check("the guide prompt has a supported destination before \(action)", !destination.isEmpty)
+                async let shared = t.pretendAsk("Share guide with \(destination)", skill: true)
+                await wait(1) { t.phase == .holding }
+                t.agePromptForTest(by: 1)
+                t.said("yes", spoken: true); t.reply(true)
+                check("a guide needs its own click before \(action)", t.phase == .holding)
+                let asked = t.questionID
+                switch action {
+                case "disable": t.disableSkills()
+                case "reload": t.reloadSkills()       // the pending job prevents a new scan
+                case "model": t.prefs.chatgptModel = "new-model"
+                case "lock": t.awayFromKeyboard()
+                case "apple": t.prefs.brain = .apple
+                default: t.click(true, asked: asked)
+                }
+                let resolved = t.phase != .holding
+                t.click(true, asked: asked)
+                if t.phase == .holding { t.reply(false) }
+                let allowed = await shared
+                check("guide approval after \(action)", resolved && allowed == (action == "click") && t.guides == .off)
+            }
+            t.prefs.chatgptModel = priorModel
+            t.prefs.brain = .server
             async let switching = t.pretendAsk("Use MCP tool fixture.read", mcp: true)
             await wait(1) { t.phase == .holding }
             let held = t.phase == .holding, revision = t.mcpSession.revision

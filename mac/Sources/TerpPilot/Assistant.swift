@@ -4,7 +4,7 @@ import SwiftUI
 import TerpCore
 
 extension BrainKind {
-    /// AppleBrain's fixed action schema cannot request a tool or consume its result.
+    /// AppleBrain's fixed schema cannot request tools or guides and consume their results.
     /// This is independent of other agents asking TerpPilot to do something.
     var supportsLocalTools: Bool { self != .apple }
 }
@@ -75,11 +75,20 @@ struct MCPSession {
     private(set) var routines: [Routine]
     private(set) var privates: [Shut]
     private(set) var helped: [Helper] = []                       // what helpers work on, and what they found
+    enum Guides: Equatable { case off, loading(UUID), empty, ready(Int) }
+    private(set) var guides = Guides.off
     private(set) var mcpSession = MCPSession()
     enum MCPFile { case unread, missing, invalid, loaded }
     private(set) var mcpFile = MCPFile.unread
     private(set) var mcpStatus: [String: String] = [:]
-    var prefs: Preferences { didSet { if prefs != oldValue { store.save("settings", prefs); applied(oldValue) } } }
+    var prefs: Preferences {
+        didSet {
+            guard prefs != oldValue else { return }
+            if oldValue.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
+            if !prefs.sameBrain(as: oldValue) || !prefs.ready { disableSkills() }
+            store.save("settings", prefs); applied(oldValue)
+        }
+    }
     private(set) var shortcut: String?             // the one macOS actually registered
     var shortcutTaken: Bool { !Shortcut.choices.indices.contains(prefs.shortcut) || shortcut != Shortcut.choices[prefs.shortcut].name }
     let permits = Permits(), overlay = Overlay()
@@ -154,6 +163,8 @@ struct MCPSession {
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let services: MacServices
+    @ObservationIgnored private var skillScan: Task<Void, Never>?
+    @ObservationIgnored private var skillQuestion: UUID?
     @ObservationIgnored private let mcpHub = MCPHub()
     private var mcpDialog: NSAlert?
     @ObservationIgnored private var mcpQuestion: UUID?
@@ -164,8 +175,7 @@ struct MCPSession {
     @ObservationIgnored private var penPress = TalkKeyState()
     @ObservationIgnored private var pendingPenRetry = false
     @ObservationIgnored private var woken = false                // this call began with the phrase
-    @ObservationIgnored private var wakeReplies = WakeReplies()
-    @ObservationIgnored private var dismissedWakeJob = false
+    @ObservationIgnored private var jobVoice: UUID?
     @ObservationIgnored private let desktop: MacDesktop
     @ObservationIgnored private let pilot: Pilot
     @ObservationIgnored private let key = Shortcut()
@@ -255,7 +265,10 @@ struct MCPSession {
         brains.use(prefs); speakIn(prefs.language)
         helped = helpers.all
         helpers.changed = { [weak self] _ in Task { @MainActor in if let self { self.helped = self.helpers.all } } }
-        helpers.finished = { [weak self] words in Task { @MainActor in self?.announce(words) } }
+        helpers.finished = { [weak self, voice = self.voice] words in
+            let captured = voice.replyID
+            Task { @MainActor in self?.announce(words, from: captured) }
+        }
         services.stopped = { [weak pilot] in pilot?.halted ?? true }
         services.keep = { [weak pilot] in pilot?.keep($0) }
         services.erased = { [weak self, weak pilot] since in
@@ -272,7 +285,7 @@ struct MCPSession {
             }
         }
         pilot.approve = { [weak self] what in
-            await self?.ask(what, caption: GermanText.approvalCaption, mcp: GermanText.approvalRequiresClick) ?? false
+            await self?.approveAction(what) ?? false
         }
         pilot.room = { [weak self] w in await MainActor.run { self.map { $0.watches.count < 12 || $0.watches.contains { $0.same(as: w) } } ?? false } }
         ears.heard = { [weak self, weak ears = self.ears] text, age in
@@ -373,7 +386,6 @@ struct MCPSession {
     @ObservationIgnored private var trusted = false
 
     private func applied(_ old: Preferences) {
-        if old.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
         // A pending prompt can become stricter, never looser. A yes may
         // already be waiting for a pause when the switch changes.
         if phase == .holding, prefs.buttonApprovals, !old.buttonApprovals {
@@ -400,11 +412,47 @@ struct MCPSession {
     func applySpeechServer() {
         let config = prefs.speechServer
         let key = config.enabled ? Keychain.get(Keychain.speechServer(config.address)) : ""
-        if ears.configureSpeechServer(config, key: key) {
+        let voiceReady = config.ttsEnabled && (try? SpeechServer.validatedVoiceURL(config.effectiveTTSAddress)) != nil
+        let ttsKey = voiceReady ? Keychain.get(Keychain.speechVoice(config.effectiveTTSAddress)) : ""
+        if ears.configureSpeechServer(config.transcription, key: key) {
             beginning.clear(); pilot.forgetOpenedApp()
             receipt = nil; tried = ""
             put("Using Apple for the rest of this call. Please repeat any unfinished request.")
         }
+        voice.configureSpeechServer(config, key: ttsKey)
+    }
+    var skillsFolder: URL { store.folder.appendingPathComponent("Skills", isDirectory: true) }
+    var canLoadSkills: Bool { prefs.ready && idle && !open && !pilot.rolling && prefs.skillDestination != nil }
+
+    func disableSkills() {
+        skillScan?.cancel(); skillScan = nil
+        pilot.configureSkills(nil, destination: "")
+        guides = .off
+        if skillQuestion == questionID { reply(false) }
+    }
+
+    func reloadSkills() {
+        disableSkills()
+        guard canLoadSkills, NSApp.isActive, NSApp.keyWindow != nil,
+              NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUserData) != Fingers.mark,
+              let destination = prefs.skillDestination else { return }
+        let token = UUID(), folder = skillsFolder
+        guides = .loading(token)
+        skillScan = Task.detached(priority: .utility) { [weak self] in
+            guard !Task.isCancelled else { return }
+            let index = SkillIndex(directory: folder)
+            guard !Task.isCancelled else { return }
+            await self?.attachSkills(index, destination: destination, token: token)
+        }
+    }
+
+    private func attachSkills(_ index: SkillIndex, destination: String, token: UUID) {
+        guard guides == .loading(token) else { return }
+        skillScan = nil
+        guard canLoadSkills, prefs.skillDestination == destination else { guides = .off; return }
+        guard index.count > 0 else { guides = .empty; return }
+        pilot.configureSkills(index, destination: destination)
+        guides = .ready(index.count)
     }
     private func refresh() {
         alarms = services.alarms; notes = services.notes; routines = services.routines
@@ -515,7 +563,7 @@ struct MCPSession {
         cancelMCPStart()
         guard prefs.ready else { discardTalkPress(); return show("home") }
         opening = true; endAfter = false; woken = false; settling = false; failed = false; typing = false
-        wakeReplies.clear()
+        voice.wakeReplies.clear()
         round += 1
         let mine = round, start = ears.open(after: waker.close())
         if phase == .asleep { phase = .opening; put(ui("One moment")) }
@@ -559,7 +607,6 @@ struct MCPSession {
         beginning.clear()
         if woken {
             // A result still being computed must not start speaking in a later call.
-            dismissedWakeJob = job != nil
             stopReading()
         }
         // Automatic end of a push-to-talk or wake-word turn keeps the offer.
@@ -710,7 +757,13 @@ struct MCPSession {
         if !halting, let t = trial, let b = t.began, !t.shown, phase == .listening, Date().timeIntervalSince(b) > 0.3 { promote(t.goal, t.place, b) }
         if turn != nil, job == nil, !busy, !speaking { next() }
         if phase == .holding, approvalExpired { reply(false) }          // an old question is not answered by accident
-        if !busy, !speaking, !locked, !talking, !late.isEmpty { let l = late.joined(separator: ". "); late = []; put(l); speak(l) }
+        if !busy, !speaking, !locked, !talking, !late.isEmpty {
+            let notices = late
+            late = []
+            put(notices.map(\.text).joined(separator: ". "))
+            let current = voice.currentNotices(notices)
+            if !current.isEmpty { speak(current) }
+        }
         if endingDictation != round, !heard.isEmpty, open, !muted, !speaking, !ears.transcribing, receipt === ears.latest {
             let still = Date().timeIntervalSince(changedAt)
             // A no counts at once. After a yes there may still come a "wait".
@@ -738,10 +791,9 @@ struct MCPSession {
             } else if still > (dictating ? 0.9 : pilot.onGrid(heard) ? 0.75 : tongue.settles(heard)) { commit() }
         }
         // A wake follow-up may have settled, been withdrawn, or timed out.
-        if woken, open, !wakeReplies.isEmpty, job == nil, !busy, !speaking, !locked, !dictating, Date() >= deaf {
-            for reply in wakeReplies.take(call: round, listening: wakeInput) {
-                speak(reply.text, by: reply.tongue)
-            }
+        if woken, open, !voice.wakeReplies.isEmpty, job == nil, !busy, !speaking, !locked, !dictating, Date() >= deaf {
+            voice.speakHeld(call: round, listening: wakeInput, enabled: prefs.speaks && !quiet,
+                            voice: prefs.voice, speed: prefs.voiceSpeed)
         }
         if woken, endAfter, open { finishPush() }
         // What was said or done stays for a moment, then only the mark is left.
@@ -909,7 +961,7 @@ struct MCPSession {
             return true
         }
         guard let p = past, p.goal == asked, p.out.status != .ask, Date().timeIntervalSince(p.at) < 45, let m = Slips.merged(t, into: p.goal) else { return false }
-        wakeReplies.withdraw(p.speech)
+        voice.wakeReplies.withdraw(p.speech)
         asked = m.goal
         let fix = Slips.fix(p.goal, steps: p.out.steps, granted: p.out.granted, over: isOver(p.out), exact: m.exact, before: p.fix)
         if job != nil { waiting.insert(Next(goal: m.goal, fix: fix, accepted: accepted), at: 0); sub = "Next: \(m.goal.cut(44))" } else { begin(m.goal, quick: false, fix: fix, accepted: accepted) }          // another program's goal is just being stopped
@@ -934,7 +986,7 @@ struct MCPSession {
 
     /// Held dictation has a book of its own and is bound to the original field.
     private func write(_ t: String, heldIn: Dictation.Target? = nil) {
-        let held = heldIn != nil, call = round
+        let held = heldIn != nil, call = round, captured = voice.replyID
         let desktop = desktop, tongue = tongue, mine = sheet, book = held ? 0 : self.book
         let aim = held ? nil : aiming
         aiming = nil
@@ -954,7 +1006,7 @@ struct MCPSession {
             if held ? Pilot.dictationBlocked(s) : Pilot.needsYes(step, s) {
                 return await MainActor.run {
                     guard self.sheet == mine, !self.locked, !held || call == self.round else { return }
-                    self.tell("I don't dictate there. Click into a text box first.", aloud: self.wrong(book))
+                    self.tell("I don't dictate there. Click into a text box first.", aloud: self.wrong(book) && captured == self.voice.replyID)
                 }
             }
             do {
@@ -987,7 +1039,7 @@ struct MCPSession {
             } catch is Halt {} catch {
                 await MainActor.run {
                     guard self.sheet == mine, !self.locked, !held || call == self.round else { return }
-                    self.tell("\(error)".capital + ".", bad: true, aloud: self.wrong(book))
+                    self.tell("\(error)".capital + ".", bad: true, aloud: self.wrong(book) && captured == self.voice.replyID)
                 }
             }
         }
@@ -1146,7 +1198,7 @@ struct MCPSession {
     /// `marked`: the goal says how to change this selected text.
     private func begin(_ goal: String, quick: Bool, of: Int? = nil, after: Watch? = nil, fix: Slips.Fix? = nil, more: Bool = false, marked: String? = nil, markedTarget: Dictation.Target? = nil, alone: Bool = false, accepted: ContinuousClock.Instant = .now) {
         cancelMCPStart()
-        dismissedWakeJob = false
+        jobVoice = prefs.speaks && !quiet ? voice.replyID : nil
         unasked = alone
         if !quick { rewrote = .distantPast }
         let direct = !alone && of == nil && after == nil && fix == nil && marked == nil
@@ -1188,7 +1240,8 @@ struct MCPSession {
     /// For the helpers. They work beside everything else, so nothing waits for them.
     private func help(_ o: Helpers.Order, _ goal: String) {
         voice.hush(); trying = false; trial = nil; failed = false; undoable = false; rested()
-        guard Helpers.points(o) else { return helped(goal, helpers.obey(o, searches: prefs.brain.searches)) }
+        let captured = voice.replyID
+        guard Helpers.points(o) else { return helped(goal, helpers.obey(o, searches: prefs.brain.searches), from: captured) }
         put(ui("One moment"))
         let desktop = desktop
         Task {                                              // "these three laptops": what is in front goes along, unless it is private
@@ -1196,11 +1249,11 @@ struct MCPSession {
                 guard let s = desktop.current()?.twin(), (try? s.read()) != nil else { return nil }
                 return "\(s.title) in \(s.app)\n\(s.text.flat)"
             }.value
-            guard let window else { return tell("I can't read the window in front, so I don't know what you mean. Name it, and I'll have a helper look.", bad: true) }
-            helped(goal, helpers.obey(o, window: window, searches: prefs.brain.searches))
+            guard let window else { return tell("I can't read the window in front, so I don't know what you mean. Name it, and I'll have a helper look.", bad: true, aloud: captured == voice.replyID) }
+            helped(goal, helpers.obey(o, window: window, searches: prefs.brain.searches), from: captured)
         }
     }
-    private func helped(_ goal: String, _ r: Helpers.Reply) {
+    private func helped(_ goal: String, _ r: Helpers.Reply, from captured: UUID) {
         var say = r.say, out: String?
         switch r.deed {
         case .none: break
@@ -1215,10 +1268,12 @@ struct MCPSession {
         if history.count > 500 { history.removeLast(history.count - 500) }
         store.save("history", history)
         put(say)
-        if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say) }          // asked for out loud, so it is said also when the voice is off
+        if captured == voice.replyID {
+            if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say) }          // explicitly requested even when the voice is off
+        }
         if !speaking { finishPush() }
     }
-    func stopReading() { wakeReplies.clear(); voice.hush() }
+    func stopReading() { voice.stopReplies() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -1260,9 +1315,10 @@ struct MCPSession {
         overlay.rest()
         var speech: UUID?
         if let result = o.resultSpeech(redirected: instead) {
-            speech = speakResult(result, by: o.usedModel && !instead ? tongue : .en)
+            speech = speakResult(result, by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
         }
-        let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits; late += left.lost
+        let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits
+        late += left.lost.map { ($0, jobVoice) }
         past = (goal, o, mending, Date(), speech)
         if let m = fixing, instead, let i = waiting.firstIndex(where: { $0.goal == m.goal }) { waiting[i].fix = Slips.fix(goal, steps: o.steps, granted: o.granted, over: isOver(o), exact: m.exact, before: mending) }
         fixing = nil; instead = false
@@ -1277,7 +1333,7 @@ struct MCPSession {
         guard free() else { return }
         var closing: Task<Void, Never>?
         if woken {
-            guard wakeReplies.isEmpty, Date() >= deaf, !beginning.waiting(), let task = ears.closeWakeIfIdle() else { return }
+            guard voice.wakeReplies.isEmpty, Date() >= deaf, !beginning.waiting(), let task = ears.closeWakeIfIdle() else { return }
             closing = task
         } else if !heard.isEmpty {
             commit(finishing: true)
@@ -1316,6 +1372,7 @@ struct MCPSession {
     }
 
     func awayFromKeyboard() {
+        disableSkills()
         retireMCP()
         // Locking an idle Mac pauses the checks. It does not withdraw an
         // earlier request for a follow-up when the owner is back.
@@ -1328,7 +1385,8 @@ struct MCPSession {
         cancelMCPStart()
         for w in watches where (cancelActions ? w.canAct : w.presses) { remove(w) }
         for n in waiting { n.after?.drop() }
-        late += Turns.lost(waiting); waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; tried = ""; aiming = nil
+        for lost in Turns.lost(waiting) { late.append((lost, nil)) }
+        waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; tried = ""; aiming = nil
         if !keepingSpeech { receipt = nil; if open { ears.cut() } }
         if pen { hangUp() }
         halting = job != nil; stopReading(); pilot.stopRolling(); pilot.halt(); pilot.dropChoice()
@@ -1368,9 +1426,17 @@ struct MCPSession {
     // MARK: asking
 
     @ObservationIgnored private var admission: UUID?
-    private func ask(_ step: String, caption: String? = nil, admissionPrompt: Bool = false, mcp: Bool = false) async -> Bool {
+    private func approveAction(_ what: String) async -> Bool {
+        let skill = GermanText.approvalIsSkill
+        if skill { guard case .ready = guides else { return false } }
+        return await ask(what, caption: GermanText.approvalCaption, requiresClick: GermanText.approvalRequiresClick, skill: skill)
+    }
+
+    private func ask(_ step: String, caption: String? = nil, admissionPrompt: Bool = false,
+                     requiresClick: Bool = false, skill: Bool = false) async -> Bool {
         if halting { return false }
-        if mcp && (!prefs.brain.supportsLocalTools || locked || guest != nil) { return false }
+        let manual = requiresClick || skill
+        if manual && (!prefs.brain.supportsLocalTools || locked || guest != nil) { return false }
         cancelMCPStart()
         // An approval takes ownership of the next press even when a quick
         // selection asks before it would have been promoted on the timer.
@@ -1380,18 +1446,23 @@ struct MCPSession {
         let body = german ? caption ?? step : step
         let what = guest.map { german ? "Für \($0): \(body)" : "For \($0): \(body)" } ?? body
         let more = german ? " Auf dem Bildschirm steht noch mehr." : " There is more on the screen."
-        questionID = UUID(); wants = step; buttonRequired = mcp || prefs.buttonApprovals
-        mcpQuestion = mcp ? questionID : nil
+        questionID = UUID(); wants = step; buttonRequired = manual || prefs.buttonApprovals
+        mcpQuestion = manual && !skill ? questionID : nil
+        skillQuestion = skill ? questionID : nil
         if admissionPrompt { admission = questionID }
         let guidance = buttonRequired ? " " + answerHint + "." : ""
-        let announcement = mcp ? (german ? "MCP-Tool auf dem Bildschirm prüfen." : "Review the MCP tool on screen.") : (what.count > 300 ? what.cut(300) + more : what)
+        let announcement: String
+        if skill { announcement = german ? "Freigabe der lokalen Anleitung auf dem Bildschirm prüfen." : "Review the local guide request on screen." }
+        else if manual { announcement = german ? "MCP-Tool auf dem Bildschirm prüfen." : "Review the MCP tool on screen." }
+        else { announcement = what.count > 300 ? what.cut(300) + more : what }
         AccessibilityNotification.Announcement((german ? "TerpPilot fragt: " : "TerpPilot asks: ") + announcement + guidance).post()
         phase = .holding; question = what; line = ui("Should I do this?"); sub = answerHint; yours = false
         receipt = nil; ears.cut(question: true)            // a yes from before the question does not count
         NSSound(named: "Pop")?.play()
-        if !mcp && open && !quiet && prefs.speaks && !NSWorkspace.shared.isVoiceOverEnabled {
+        if !manual && open && !quiet && prefs.speaks && !NSWorkspace.shared.isVoiceOverEnabled {
             let spoken = what.count > 240 ? what.flat.cut(200) + more : what.flat + "."
-            speak(spoken + (buttonRequired ? guidance : (german ? " Soll ich das tun?" : " Should I?")), by: german ? .de : .en)
+            voice.sayLocal(spoken + (buttonRequired ? guidance : (german ? " Soll ich das tun?" : " Should I?")),
+                           voice: prefs.voice, german ? .de : .en, speed: prefs.voiceSpeed)
         }
         // Start the click-entry delay only once setup (including cold NSSound init) has finished and the prompt is ready to render.
         askedAt = .now
@@ -1402,7 +1473,7 @@ struct MCPSession {
     func click(_ yes: Bool, asked: UUID) { reply(yes, clicked: asked) }
     func reply(_ yes: Bool, clicked: UUID? = nil) {
         guard let a = answer else { return }
-        if yes, mcpQuestion == questionID, !approvalExpired {
+        if yes, mcpQuestion == questionID || skillQuestion == questionID, !approvalExpired {
             guard !locked, clicked == questionID, NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUserData) != Fingers.mark else { return }
         }
         if let clicked {
@@ -1415,7 +1486,7 @@ struct MCPSession {
         // A delayed timer tick must not leave a stale prompt open to a click or a spoken yes.
         let accepted = yes && !approvalExpired
         answerPress = nil; ears.answered(); receipt = nil; tried = ""
-        mcpQuestion = nil; answer = nil; question = ""; phase = .working; line = accepted ? "On it" : "Leaving it"; sub = ""
+        mcpQuestion = nil; skillQuestion = nil; answer = nil; question = ""; phase = .working; line = accepted ? "On it" : "Leaving it"; sub = ""
         voice.hush(); a.resume(returning: accepted)
     }
 
@@ -1506,7 +1577,7 @@ struct MCPSession {
     /// The trigger has fired. Time spent behind another task or dictation
     /// counts from here, not from when the watch or schedule was created.
     func enqueueDue(_ goal: String, after watch: Watch? = nil) {
-        guard !locked else { late.append("I did not do this, because the Mac was locked: \(goal.cut(80))"); return }
+        guard !locked else { late.append(("I did not do this, because the Mac was locked: \(goal.cut(80))", voice.replyID)); return }
         waiting.append(Next(goal: goal, after: watch, due: watch == nil, accepted: .now))
     }
 
@@ -1514,6 +1585,7 @@ struct MCPSession {
         looking = true; lookedAt = Date()
         let all = watches.filter { $0.isDue() }
         if all.isEmpty { looking = false; return }
+        let captured = voice.replyID
         Task {
             let news = await Task.detached { all.map { ($0.id, $0.look()) } }.value
             looking = false
@@ -1522,10 +1594,10 @@ struct MCPSession {
                 case .nothing: break
                 case .happened(let t):
                     let w = watches.first { $0.id == id }
-                    watches.removeAll { $0.id == id }; NSSound(named: "Glass")?.play(); announce(t)
+                    watches.removeAll { $0.id == id }; NSSound(named: "Glass")?.play(); announce(t, from: captured)
                     guard let w, !w.cancelled, let goal = w.goal else { break }
                     enqueueDue(goal, after: w)
-                case .lost(let t): watches.removeAll { $0.id == id }; announce(t + ".")
+                case .lost(let t): watches.removeAll { $0.id == id }; announce(t + ".", from: captured)
                 }
             }
         }
@@ -1539,28 +1611,28 @@ struct MCPSession {
     private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text) } }
     /// Preserve the spoken result without masking a second request with our echo.
     /// Approval prompts never go through this queue.
-    private func speakResult(_ text: String, by who: Tongue) -> UUID? {
-        guard !text.isEmpty, !halting, !dismissedWakeJob, !locked, prefs.speaks, !quiet else { return nil }
-        if woken, wakeReplies.hold(text, by: who, call: round, listening: wakeInput) { return wakeReplies.last }
-        speak(text, by: who)
-        return nil
+    private func speakResult(_ text: String, by who: Tongue, localOnly: Bool = false) -> UUID? {
+        guard !text.isEmpty, !halting, !locked, prefs.speaks, !quiet else { return nil }
+        return voice.result(text, from: jobVoice, voice: prefs.voice, who, speed: prefs.voiceSpeed,
+                            wakeCall: woken ? round : nil, listening: woken && wakeInput, localOnly: localOnly)
     }
     /// Terp's own lines are English, and an English voice reads them. What a brain wrote is in the language of the user.
     private func speak(_ t: String, by who: Tongue = .en) { if prefs.speaks && !quiet { voice.say(t, voice: prefs.voice, who, speed: prefs.voiceSpeed) } }
-    func sample(_ id: String, speed: Double? = nil) { voice.hush(); voice.say(tongue.sample, voice: id, tongue, speed: speed ?? prefs.voiceSpeed) }
+    func sample(_ id: String, speed: Double? = nil) { voice.preview(tongue.sample, voice: id, tongue, speed: speed ?? prefs.voiceSpeed) }
 
     /// Every other second: is there something they want to tell or do by themselves?
     private func askKnacks() {
         guard !askingKnacks, prefs.ready, Date().timeIntervalSince(askedKnacks) > 2 else { return }
         askingKnacks = true; askedKnacks = Date()
+        let captured = voice.replyID
         Task {
             let all = await Task.detached { [services] in services.dueKnacks() }.value, shown = await Task.detached { [store] in AgendaKnack.shown(store) }.value
             askingKnacks = false
             if plans != shown { plans = shown }
             for d in all {
                 switch d {
-                case .say(let t): announce(t)
-                case .ring(let t): for k in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 1.1) { NSSound(named: "Glass")?.play() } }; announce(t)
+                case .say(let t): announce(t, from: captured)
+                case .ring(let t): for k in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 1.1) { NSSound(named: "Glass")?.play() } }; announce(t, from: captured)
                 case .run(let goal): enqueueDue(goal)
                 }
             }
@@ -1568,16 +1640,19 @@ struct MCPSession {
     }
     @ObservationIgnored private var askingKnacks = false
     @ObservationIgnored private var askedKnacks = Date.distantPast
-    @ObservationIgnored private var late: [String] = []
+    @ObservationIgnored private var late: [(text: String, voice: UUID?)] = []
     private func ring(_ a: Alarm) {
         for k in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 1.1) { NSSound(named: "Glass")?.play() } }
         let what = a.what.isEmpty ? "Your timer is done" : a.what.hasPrefix("to ") ? "Time \(a.what)" : "Time for \(a.what)"          // "Time to call mom"
-        announce(what)
+        announce(what, from: voice.replyID)
     }
     private var wakeInput: Bool { ears.pendingSpeech || beginning.waiting() }
     /// Leave a wake follow-up and its pending reply ahead of unrelated announcements.
-    private var talking: Bool { pen || !heard.isEmpty || woken && (wakeInput || !wakeReplies.isEmpty) }
-    private func announce(_ what: String) { if busy || speaking || locked || talking { late.append(what) } else { put(what); speak(what) } }          // after the question, or the job
+    private var talking: Bool { pen || !heard.isEmpty || woken && (wakeInput || !voice.wakeReplies.isEmpty) }
+    private func announce(_ what: String, from captured: UUID) {
+        if busy || speaking || locked || talking { late.append((what, prefs.speaks && !quiet ? captured : nil)) }
+        else { put(what); if captured == voice.replyID { speak(what) } }
+    }
 
     // MARK: from the window
 
@@ -1604,9 +1679,9 @@ struct MCPSession {
         do { NSWorkspace.shared.activateFileViewerSelecting([try r.save(in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"))]) } catch { tell("\(error)".capital + ".", bad: true, aloud: false) }
     }
     func clearHistory() { history = []; talk = []; brains.reset(); store.save("history", history) }
-    func renew() { brains.reset() }
+    func renew() { disableSkills(); brains.reset() }
     /// TerpPilot ends, and whatever it started with it.
-    func quit() { cancelMCPStart(); mcpHub.closeAll(); helpers.close(); brains.reset() }
+    func quit() { disableSkills(); cancelMCPStart(); mcpHub.closeAll(); helpers.close(); brains.reset() }
 
     // MARK: local tools
 
@@ -1737,7 +1812,9 @@ struct MCPSession {
     func demoPenUp(at time: Double) { penUp(at: time) }
     var hasTalkPressForTest: Bool { isDown || pushing || settling || endAfter }
     func agePromptForTest(by seconds: Int = 181) { askedAt = askedAt.advanced(by: .seconds(-seconds)) }
-    func pretendAsk(_ q: String, caption: String? = nil, mcp: Bool = false) async -> Bool { await ask(q, caption: caption, mcp: mcp) }
+    func pretendAsk(_ q: String, caption: String? = nil, mcp: Bool = false, skill: Bool = false) async -> Bool {
+        await ask(q, caption: caption, requiresClick: mcp || skill, skill: skill)
+    }
     func pretend(_ p: Phase, open o: Bool = true, _ l: String, sub s: String = "", yours y: Bool = false, took t: String = "", question q: String = "", history h: [Record]? = nil, routines r: [Routine]? = nil, notes n: [String]? = nil, privates v: [Shut]? = nil, alarms a: [Alarm]? = nil, undo: Bool = false, watches w: [Watch] = [], plans p2: [Planned]? = nil) {
         ticker?.invalidate(); open = o; if y { ears.levels.pretend() }; phase = p; line = l; sub = s; yours = y; took = t; question = q; since = Date(); undoable = undo; watches = w
         if let h { history = h }; if let r { routines = r }; if let n { notes = n }; if let v { privates = v }; if let a { alarms = a }; if let p2 { plans = p2 }
@@ -1755,7 +1832,7 @@ final class Brains: @unchecked Sendable {
         old.forEach { $0.close() }
     }
     private func change(_ p: Preferences) -> [Brain] {
-        let same = p.brain == prefs.brain && p.chatgptModel == prefs.chatgptModel && p.claudeModel == prefs.claudeModel && p.thinkerModel == prefs.thinkerModel && p.geminiModel == prefs.geminiModel && p.geminiThinker == prefs.geminiThinker && p.serverAddress == prefs.serverAddress && p.serverModel == prefs.serverModel && p.serverSees == prefs.serverSees && p.serverThinks == prefs.serverThinks
+        let same = p.sameBrain(as: prefs)
         prefs = p
         return same ? [] : drop()
     }

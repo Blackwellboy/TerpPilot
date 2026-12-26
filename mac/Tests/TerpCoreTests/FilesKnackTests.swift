@@ -3,7 +3,7 @@ import Testing
 @testable import TerpCore
 
 /// A home folder of its own, with a Trash beside it. Nothing of the real Mac is touched.
-private final class FilesDesk: @unchecked Sendable {
+private final class FilesDesk: Services, @unchecked Sendable {
     let root: URL, home: URL, bin: URL, store = temporary()
     var front = "com.apple.finder", picked: [String] = [], opened: [String] = [], shown: [String] = [], clip = "", window = "", clock = Date(), odd: Set<String> = [], ages: [String: Date] = [:]
     var disks: [(name: String, path: String)] = [], stays = false, backs: [() throws -> Void] = [], asks = 0
@@ -31,15 +31,316 @@ private final class FilesDesk: @unchecked Sendable {
         untrash: { try FileManager.default.moveItem(atPath: $0, toPath: $1) }, clip: { [unowned self] in clip = $0; return true }, disks: { [unowned self] in disks },
         eject: { [unowned self] p in if stays { throw Trouble("busy") }; disks.removeAll { $0.path == p } }, zip: { all, to, _ in try Data("zip of \(all.count)".utf8).write(to: URL(fileURLWithPath: to)) }))
     var moment: Moment { Moment(store: store, keep: { [unowned self] in backs.append($0) }) }
+    var origins: [Bool] = [], served: [String] = []
+    func ready(_ step: Step, _ screen: Screen?, heard: Bool) throws -> Step {
+        origins.append(heard)
+        return try knack.ready(step, moment, heard: heard)
+    }
+    func serve(_ step: Step, _ screen: Screen?) throws -> String {
+        served.append(step.string("act") ?? "")
+        return try knack.serve(step, moment)
+    }
+    func facts() -> String { "" }
     /// As it goes in the program: understood, asked, done.
     @discardableResult func say(_ t: String) throws -> String {
         guard let raw = knack.asked(Reflexes.plain(t), t) else { throw Trouble("not understood") }
-        _ = knack.question(Step(raw), spoken: t)
-        return try knack.serve(Step(raw), moment)
+        let step = try knack.ready(Step(raw), moment, heard: true)
+        _ = knack.question(step, spoken: t)
+        return try knack.serve(step, moment)
     }
     func undo() throws { let all = backs.reversed(); backs = []; for b in all { try b() } }
 }
 private func files(_ t: String) -> [String: String]? { var s = FilesKnack().asked(Reflexes.plain(t), t); s?["do"] = nil; return s }
+
+@Suite struct FilesCounting {
+    private func step(_ where_: String) -> Step { Step(["do": "files", "act": "count", "where": where_]) }
+
+    @Test(arguments: [
+        ("How many files are on my desktop?", "desktop"), ("count the files on my desktop", "desktop"),
+        ("how many files and folders do I have in my downloads folder", "downloads"),
+        ("Can you tell me how many folders and files I have in Documents?", "documents"),
+        ("Could you count the folders in my downloads folder please?", "downloads"),
+    ]) func understood(_ t: String, _ where_: String) { #expect(files(t) == ["act": "count", "where": where_]) }
+
+    @Test(arguments: [
+        "Tell me how many files I have in Downloads/folder", "Tell me how many folders I have in ../Documents",
+        "Tell me how many folders are on my desktop and open the first", "Don't tell me how many files are in Music",
+        "how many PDFs are on my desktop", "how many files from yesterday are on my desktop", "how many files are in this folder",
+        "how many files are on my desktop and delete them", "count the files on my desktop if there are any", "do not count the files on my desktop",
+        "how many files are in the documents folder on this page", "how many files are in my downloads folder in my browser", "how many files are on my screen",
+        "count the files in /home", "count files in Downloads/folder", "count files in ../Documents", "count files in .Music",
+        "count files in ~/Pictures", "count files in Downloads\\folder", "count files in Downloads:folder",
+    ]) func leftAlone(_ t: String) { #expect(files(t) == nil) }
+
+    @Test(arguments: ["How many files do I have on my desktop?",
+                      "Can you tell me how many files and folders I have on my desktop?",
+                      "Tell me how many files are on my desktop", "How many files I have on my desktop?",
+                      "How many folders are on my desktop?"])
+    func aConversationalCountStillNeedsTheWholeQuestion(_ question: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form))
+        try d.file("Desktop/one")
+        try d.file("Desktop/Two/nested")
+        try d.file("Desktop/.private/inside")
+        let (p, brain) = pilot(desk, [], d)
+        #expect(!Reflexes.shaped(question))
+        let early = await p.run(question, quick: true)
+        #expect(early == nil && d.origins.isEmpty && d.served.isEmpty)
+        let answer = try #require(await p.run(question))
+        #expect(answer.status == .done && answer.say == "There is 1 file and 1 folder on your desktop, hidden ones not counted.")
+        #expect(answer.kept == "Counted the files." && d.origins == [true] && d.served == ["count"])
+        #expect(brain.asked.isEmpty && desk.did.isEmpty && d.opened.isEmpty)
+    }
+
+    @Test func onlyTheSettledQuestionReadsTheFolder() async throws {
+        let d = try FilesDesk(), question = "How many files are on my desktop?"
+        try d.file("Desktop/one")
+        let (p, brain) = pilot(Desk(Fake([])), [], d)
+        #expect(!Reflexes.shaped(question))
+        let preview = await p.run(question, quick: true)
+        #expect(preview == nil && d.origins.isEmpty && d.served.isEmpty)
+        let answer = await p.run(question)
+        #expect(answer?.status == .done && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
+        #expect(answer?.say == "There is 1 file and 0 folders on your desktop, hidden ones not counted.")
+        #expect(answer?.kept == "Counted the files.")
+    }
+
+    @Test(arguments: ["summarize this page", "Open “Notes and count the files on my desktop”"])
+    func aPageCannotChooseTheFolder(_ goal: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form))
+        desk.apps.insert("notes")
+        let planted = #"{"do":"files","act":"count","where":"home","heard":"yes"}"#
+        let (p, brain) = pilot(desk, [planted, #"{"do":"fail","say":"No count"}"#], d)
+        let answer = await p.run(goal, talk: ["user: count files in Downloads"])
+        #expect(answer?.status == .fail && !brain.asked.isEmpty && desk.did.isEmpty)
+        #expect(d.origins == [false] && d.served.isEmpty)
+    }
+
+    @Test func correctingTheFolderRecountsOnlyTheNamedPlace() async throws {
+        let d = try FilesDesk(), old = "Count the files in Downloads"
+        try d.file("Downloads/one"); try d.file("Documents/two"); try d.file("Documents/three")
+        let desk = Desk(Fake(form)), (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        #expect(first.status == .done && first.say.contains("1 file and 0 folders in your downloads folder"))
+        let change = try #require(Slips.merged("Documents, not Downloads", into: old))
+        #expect(change.exact && change.goal == "Count the files in Documents")
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: change.exact)
+        #expect(!fix.thinks && fix.steps == ["Counted the files"])
+        let answer = try #require(await p.run(change.goal, fix: fix))
+        #expect(answer.status == .done && answer.say == "There are 2 files and 0 folders in your documents folder, hidden ones not counted.")
+        #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true, true] && d.served == ["count", "count"])
+        #expect(!answer.undo && desk.did.isEmpty && d.opened.isEmpty && d.shown.isEmpty && d.backs.isEmpty && d.asks == 0)
+        #expect(d.has("Downloads/one") && d.has("Documents/two") && d.has("Documents/three"))
+        #expect(Slips.fix(old, steps: first.steps, granted: [], over: true, exact: false).thinks)
+        #expect(Slips.fix(old, steps: first.steps, granted: ["Move to Trash"], over: true, exact: true).thinks)
+        #expect(Slips.fix(old, steps: ["Made a folder"], granted: [], over: true, exact: true, before: fix).thinks)
+    }
+
+    @Test func aStandaloneCountCanBeReplacedByAnotherRequest() async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form)), old = "Count files in Downloads"
+        let (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        let edit = try #require(Slips.merged("No, open Calculator", into: old))
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: edit.exact)
+        let result = await p.run(edit.goal, more: true, fix: fix)
+        #expect(edit.exact && result?.status == .done && desk.did == ["open calculator"])
+        #expect(brain.asked.isEmpty && d.served == ["count"] && d.origins == [true])
+    }
+
+    @Test(arguments: ["Open Notes", "Launch Notes"], ["count the files on my desktop", "how many files and folders are in my desktop folder?"])
+    func countAtTheEndRunsLocallyAfterTheAppOpens(_ open: String, _ count: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake([])), goal = open + " and " + count
+        desk.apps.insert("notes")
+        try d.file("Desktop/one")
+        let (p, brain) = pilot(desk, [], d)
+        #expect(Reflexes.parts(goal) == [open, count])
+        let preview = await p.run(goal, quick: true)
+        #expect(preview == nil && desk.did.isEmpty && d.origins.isEmpty)
+        let answer = try #require(await p.run(goal))
+        #expect(answer.status == .done && answer.say == "There is 1 file and 0 folders on your desktop, hidden ones not counted.")
+        #expect(answer.steps == ["Opened Notes", "Counted the files"] && desk.did == ["open notes"])
+        #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
+    }
+
+    @Test(arguments: ["Open Notes. Would you tell me how many folders I have in Downloads?",
+                      "Open Notes and will you tell me how many folders I have in Downloads?"])
+    func aPoliteCountAfterNavigationStaysLocal(_ goal: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake([]))
+        desk.apps.insert("notes")
+        try d.file("Downloads/One/inside")
+        let (p, brain) = pilot(desk, [], d)
+        let answer = try #require(await p.run(goal))
+        #expect(answer.status == .done && answer.say.contains("0 files and 1 folder in your downloads folder"))
+        #expect(answer.steps == ["Opened Notes", "Counted the files"] && desk.did == ["open notes"])
+        #expect(!answer.usedModel && brain.asked.isEmpty && d.origins == [true] && d.served == ["count"])
+    }
+
+    @Test(arguments: ["Close Music", "Open Notes"])
+    func changingOnlyTheFolderNeverRepeatsAnAppAction(_ command: String) async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form)), old = command + " and count files in Downloads"
+        desk.apps.insert("notes")
+        try d.file("Documents/visible"); try d.file("Documents/.hidden")
+        let (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        let once = command == "Close Music" ? ["quit music"] : ["open notes"]
+        #expect(first.status == .done && desk.did == once && first.say.contains("0 files and 0 folders in your downloads folder"))
+        let change = try #require(Slips.merged("Documents, not Downloads", into: old))
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: change.exact)
+        let answer = try #require(await p.run(change.goal, more: true, fix: fix))
+        #expect(answer.steps == ["Counted the files"] && answer.say == "There is 1 file and 0 folders in your documents folder, hidden ones not counted.")
+        #expect(answer.status == .done && !answer.usedModel && brain.asked.isEmpty && desk.did == once)
+        #expect(d.served == ["count", "count"] && d.origins == [true, true] && d.asks == 0)
+    }
+
+    @Test func aCountCorrectionCannotSubstituteAnotherAction() async throws {
+        let d = try FilesDesk(), desk = Desk(Fake(form)), old = "Launch Notes and count files in Downloads"
+        desk.apps.insert("notes")
+        let (p, brain) = pilot(desk, [], d)
+        let first = try #require(await p.run(old))
+        let edit = try #require(Slips.merged("Calculator, not Notes", into: old))
+        let fix = Slips.fix(old, steps: first.steps, granted: first.granted, over: true, exact: edit.exact)
+        for changed in [edit.goal, "Close Music and count files in Documents", "Launch Notes and count files in /home", "Launch Notes and delete them"] {
+            let result = await p.run(changed, more: true, fix: fix)
+            #expect(result?.status == .ask && result?.steps.isEmpty == true)
+        }
+        #expect(brain.asked.isEmpty && desk.did == ["open notes"] && d.origins == [true] && d.served == ["count"])
+    }
+
+    @Test(arguments: [
+        ("Uploaded", "Uploaded"),
+        ("“Invoices for '26 are ready and read the students' grades”", "Invoices for '26 are ready and read the students' grades"),
+        ("“Uploaded and open Notes”", "Uploaded and open Notes"),
+        (#""Uploaded, then count files in Documents""#, "Uploaded, then count files in Documents"),
+        (#""She said “Uploaded and open Notes” today""#, "She said “Uploaded and open Notes” today"),
+        (#"“She said "Uploaded and open Notes" today”"#, #"She said "Uploaded and open Notes" today"#),
+        (#""She said “Uploaded” and open Music""#, "She said “Uploaded” and open Music"),
+        (#"“She said "Uploaded" and open Music”"#, #"She said "Uploaded" and open Music"#),
+    ])
+    func trailingConditionWaitsBeforeOpeningOrCounting(_ trigger: (String, String)) async throws {
+        let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
+        desk.apps.insert("notes")
+        let (p, brain) = pilot(desk, [], d), goal = "Open Notes and count files in Downloads"
+        var watches: [Watch] = []
+        p.emit = { if case .watch(let w) = $0 { watches.append(w) } }
+        let waiting = await p.run(goal + " when it says " + trigger.0)
+        #expect(waiting?.status == .done && watches.count == 1)
+        let watch = try #require(watches.first)
+        let deferred = try #require(watch.goal)
+        #expect(watch.until == .shows(trigger.1) && deferred == goal && watch.look() == .nothing)
+        if trigger.1 != "Uploaded" {
+            screen.rows.append(Row(id: 5, kind: .text, label: trigger.1.hasPrefix("She said") ? "She said Uploaded" : "Uploaded"))
+            #expect(watch.look() == .nothing)
+            #expect(watch.look() == .nothing)
+        }
+        screen.rows.append(Row(id: 6, kind: .text, label: trigger.1))
+        #expect(watch.look() == .nothing)
+        #expect(desk.did.isEmpty && d.origins.isEmpty && brain.asked.isEmpty)
+        try d.file("Downloads/arrived")
+        guard case .happened = watch.look() else { Issue.record("the second observation should fire the watch"); return }
+        let done = await p.run(deferred)
+        #expect(done?.say == "There is 1 file and 0 folders in your downloads folder, hidden ones not counted.")
+        #expect(done?.status == .done && desk.did == ["open notes"] && d.origins == [true] && d.served == ["count"] && brain.asked.isEmpty)
+    }
+
+    @Test(arguments: ["private", "guest", "Uploaded and close Music", "Uploaded, then count files in Documents",
+                      #""She said “Uploaded”" and open "Music""#, #"“She said "Uploaded"” and open “Music”"#,
+                      "“Invoices for '26 are ready” and read the students' grades",
+                      #""Invoices for '26 are ready" and read the students' grades"#,
+                      "“Invoices for ‘26 are ready” and read the students’ grades",
+                      "Uploaded and how many files are on my desktop?", "Uploaded and how many folders do I have in Documents?", "“Uploaded and open Notes”, then count the files in Documents"])
+    func theTrailingWatchCannotExpandAuthority(_ mode: String) async throws {
+        let d = try FilesDesk(), screen = Fake(form), desk = Desk(screen)
+        desk.apps.insert("notes")
+        if mode == "private" { screen.cover = Shut(name: "Notes") }
+        let (p, brain) = pilot(desk, [], d)
+        p.emit = { if case .watch = $0 { Issue.record("unexpected watch") } }
+        let goal = "Open Notes and count files in Downloads when it says " + (["private", "guest"].contains(mode) ? "Uploaded" : mode)
+        let result = await p.run(goal, guest: mode == "guest")
+        #expect(result?.status == .fail && brain.asked.isEmpty && desk.did.isEmpty && d.origins.isEmpty)
+    }
+
+    @Test(arguments: [
+        "Open Notes and count the files on my desktop if needed", "Open Notes and count files in /home",
+        "Launch “Notes and count files in Downloads”", "Launch Notes and count files in /home",
+        "Open Notes and count files in Documents on this page", "Open Notes and count the votes",
+        "Open Notes and count files in Downloads and open Music",
+        "Type hello and count the files on my desktop", "Search for sorting and count files in Downloads",
+        "Open “Notes and count the files on my desktop”", "Open Notes and “count the files on my desktop”",
+        "Open the note called Help and count files in Downloads",
+    ]) func noCountFromOtherWords(_ goal: String) {
+        #expect(Reflexes.parts(goal) == [goal])
+    }
+
+    /// Alone the count would be lost, and "them" would be what is selected in the Finder.
+    @Test(arguments: ["How many files are on my desktop and open Notes", "Tell me how many folders I have in Downloads and open Notes", "How many files are on my desktop and put them in a new folder called Old", "Count the files on my desktop, then make a zip of them"])
+    func staysWhole(_ t: String) { #expect(Reflexes.parts(t) == [t]) }
+
+    @Test func countsOnlyWhatIsThere() throws {
+        let d = try FilesDesk(), fm = FileManager.default, desktop = d.home.appendingPathComponent("Desktop")
+        try d.file("Desktop/note", ""); try d.file("Desktop/Box/inside"); try d.file("Desktop/Another/inside")
+        try d.file("Desktop/Demo.app/inside"); try d.file("Desktop/Draft.pages/inside"); try d.file("Desktop/.hidden/inside")
+        var invisible = URL(fileURLWithPath: try d.file("Desktop/invisible"))
+        var values = URLResourceValues(); values.isHidden = true; try invisible.setResourceValues(values)
+        try fm.createSymbolicLink(at: desktop.appendingPathComponent("link"), withDestinationURL: desktop.appendingPathComponent("Box"))
+        try fm.createSymbolicLink(at: desktop.appendingPathComponent("broken"), withDestinationURL: desktop.appendingPathComponent("missing"))
+        #expect(try d.say("how many files are on my desktop") == "There are 5 files and 2 folders on your desktop, hidden ones not counted.")
+        #expect(d.opened.isEmpty && d.shown.isEmpty && d.backs.isEmpty && d.asks == 0)
+    }
+
+    @Test func emptyAndSingular() throws {
+        let d = try FilesDesk(), s = step("downloads")
+        #expect(d.knack.question(s, spoken: "how many files are in my downloads folder") == nil)
+        #expect(d.knack.told(s) == "Counted the files")
+        #expect(try d.knack.serve(s, d.moment) == "There are 0 files and 0 folders in your downloads folder, hidden ones not counted.")
+        try d.file("Downloads/a")
+        #expect(try d.knack.serve(s, d.moment) == "There is 1 file and 0 folders in your downloads folder, hidden ones not counted.")
+        try d.file("Downloads/Box/inside")
+        #expect(try d.knack.serve(s, d.moment) == "There is 1 file and 1 folder in your downloads folder, hidden ones not counted.")
+    }
+
+    @Test(arguments: ["desktop", "downloads", "documents", "pictures", "movies", "music", "home"]) func places(_ where_: String) throws {
+        let d = try FilesDesk()
+        try d.file(where_ == "home" ? "a" : where_.capitalized + "/a")
+        #expect(try d.knack.serve(step(where_), d.moment).contains("1 file and"))
+    }
+
+    @Test func cannotReadIt() throws {
+        let d = try FilesDesk(), fm = FileManager.default, path = d.home.path + "/Downloads"
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) }
+        let denied = #expect(throws: Trouble.self) { try d.knack.serve(step("downloads"), d.moment) }
+        #expect(denied?.description.contains("macOS did not let me read your downloads folder") == true)
+        let missing = #expect(throws: Trouble.self) { try d.knack.serve(step("pictures"), d.moment) }
+        #expect(missing?.description.contains("can't find your pictures folder") == true)
+    }
+
+    @Test(arguments: [true, false]) func incompleteMetadataNeverGivesAnExactTotal(_ denied: Bool) throws {
+        let d = try FilesDesk()
+        try d.file("Desktop/one"); try d.file("Desktop/private-name")
+        var hand = try #require(d.knack.own)
+        hand.countValues = { url, keys in
+            if url.lastPathComponent != "private-name" { return try url.resourceValues(forKeys: keys) }
+            if denied { throw CocoaError(.fileReadNoPermission) }
+            return URLResourceValues()
+        }
+        let failure = #expect(throws: Trouble.self) { try FilesKnack(hand: hand).serve(step("desktop"), d.moment) }
+        #expect(failure?.description.contains("every item") == true)
+        #expect(failure?.description.contains("private-name") == false)
+    }
+
+    @Test func downloadsOnAnotherDisk() throws {
+        let d = try FilesDesk(), fm = FileManager.default, there = d.home.appendingPathComponent("Disk")
+        try d.file("Disk/a"); try d.file("Disk/Box/inside")
+        try fm.removeItem(at: d.home.appendingPathComponent("Downloads")); try fm.createSymbolicLink(at: d.home.appendingPathComponent("Downloads"), withDestinationURL: there)
+        #expect(try d.say("how many files are in my downloads") == "There is 1 file and 1 folder in your downloads folder, hidden ones not counted.")
+    }
+
+    @Test func onlyKnownPlacesAndNoPractice() throws {
+        let d = try FilesDesk()
+        let bad = #expect(throws: Trouble.self) { try d.knack.serve(step(d.home.path), d.moment) }
+        #expect(bad?.description.contains(d.home.path) == false)
+        #expect(throws: Trouble.self) { try FilesKnack().serve(step("desktop"), Moment(store: d.store)) }
+    }
+}
 
 @Suite struct FilesWords {
     @Test(arguments: [

@@ -5,19 +5,22 @@ import Foundation
 public struct WakeReplies {
     public typealias Line = (text: String, tongue: Tongue)
     private var call: Int?
-    private var lines: [Line] = []
+    private var lines: [(text: String, tongue: Tongue, localOnly: Bool)] = []
+    /// Keep a mixed batch in order on one local player. Withdrawing the
+    /// protected line removes the restriction if nothing else requires it.
+    public var localSpeechOnly: Bool { lines.contains { $0.localOnly } }
     public private(set) var last: UUID?
     public init() {}
     public var isEmpty: Bool { lines.isEmpty }
     public mutating func clear() { self = Self() }
 
     /// False means speak now. Later lines stay behind a deferred line.
-    public mutating func hold(_ text: String, by tongue: Tongue, call: Int, listening: Bool) -> Bool {
+    public mutating func hold(_ text: String, by tongue: Tongue, call: Int, listening: Bool, localOnly: Bool = false) -> Bool {
         if self.call != call { clear() }
         guard listening || !isEmpty else { return false }
         self.call = call
         if !text.isEmpty {
-            lines.append((text, tongue))
+            lines.append((text, tongue, localOnly))
             last = UUID()
         }
         return true
@@ -33,7 +36,7 @@ public struct WakeReplies {
         guard self.call == call else { clear(); return [] }
         guard !listening else { return [] }
         defer { clear() }
-        return lines
+        return lines.map { ($0.text, $0.tongue) }
     }
 }
 
