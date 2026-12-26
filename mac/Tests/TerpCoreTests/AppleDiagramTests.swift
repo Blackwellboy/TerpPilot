@@ -67,7 +67,7 @@ private final class FlowServices: Services {
         #expect(undo?.status == .done && service.board.now == nil)
     }
 
-    @Test(arguments: ["Draw me a diagram to explain this tweet", "Make a flow chart explaining the selected text", "Explain this post with a diagram"])
+    @Test(arguments: ["Draw me a diagram to explain this tweet", "Make a flow chart explaining the selected text", "Explain the text as a flowchart", "Explain this post with a diagram"])
     func quotesAreConfinedToTheDiagram(_ goal: String) async throws {
         let prompt = "Goal: \(goal.json)\n\nWindow: \"Post\"\nControls:\nSelected text (“this” may mean it): \(passage.json)"
         let reply = try await AppleDiagram.plan(prompt) { _ in flow }
@@ -122,6 +122,25 @@ private final class FlowServices: Services {
             }
             let step = try #require(reply.flatMap(Step.parse))
             #expect(step.act == "ask" && step.say.contains("Select"))
+        }
+    }
+
+    @Test func shortPostsStillNeedDisambiguation() async throws {
+        let window = "Window: \"Feed\"\nControls:\n[1] text \"Launch, coast, then land\"\n[2] text \(passage.json)"
+        let reply = try await AppleDiagram.plan("Goal: \(explainPost.json)\n\n\(window)") { _ in
+            Issue.record("Two posts were visible"); return flow
+        }
+        #expect(reply.flatMap(Step.parse)?.act == "ask")
+    }
+
+    @Test func aShortTopicMustStillMatchAWholeWord() async throws {
+        let prompt = "Goal: \"Draw a flowchart of AI\"\n\nNo window is open in front."
+        for title in ["AI", "Rail"] {
+            let reply = try await AppleDiagram.plan(prompt) { _ in
+                .init(title: title, labels: ["Collect training data", "Train the model"])
+            }
+            let first = try #require(reply).split(separator: "\n").first.flatMap { Step.parse(String($0)) }
+            #expect(first?.act == (title == "AI" ? "diagram" : "ask"))
         }
     }
 

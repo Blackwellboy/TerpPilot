@@ -28,7 +28,9 @@ enum AppleDiagram {
         }
         guard topic != "it", topic != "this", !topic.contains("select"), !topic.contains("highlight"), !visible.contains(where: { $0.hasSuffix("more are not listed)") }) else { return nil }
         let rows = visible.filter { $0.first == "[" && $0.rangeOfCharacter(from: .newlines) == nil }
-        let text = AppleBrain.controls(rows.joined(separator: "\n")).filter { $0.kind == "text" && Words.clean($0.name).count >= 5 }
+        // A short post still competes with a long one. Check length only
+        // after we know which passage the request can refer to.
+        let text = AppleBrain.controls(rows.joined(separator: "\n")).filter { $0.kind == "text" && !Words.clean($0.name).isEmpty }
         return text.count == 1 ? text[0].name.flat : nil
     }
 
@@ -42,7 +44,12 @@ enum AppleDiagram {
                   phrase.rangeOfCharacter(from: CharacterSet(charactersIn: "{}[]")) == nil else { return false }
         }
         guard let source else {
-            return !AppleBrain.marks(topic).isDisjoint(with: AppleBrain.marks(words.joined(separator: " ")))
+            let marks = AppleBrain.marks(topic), draftWords = words.joined(separator: " ")
+            if !marks.isEmpty { return !marks.isDisjoint(with: AppleBrain.marks(draftWords)) }
+            // A short topic like AI has no search marks. Match the whole
+            // normalized topic, so “train” is never evidence of “AI”.
+            let key = Words.joined(topic)
+            return !key.isEmpty && (" " + Words.joined(draftWords) + " ").contains(" " + key + " ")
         }
         guard source.localizedCaseInsensitiveContains(draft.title) else { return false }
         var rest = source[...]
@@ -62,14 +69,16 @@ enum AppleDiagram {
               !other.has(topic) else { return nil }
         func ask(_ text: String) -> String { Step(["do": "ask", "say": text]).description + "\n" }
         let passage: String?
-        if reference.has(topic) {
-            guard local.full(topic) != nil else { return nil }
+        if local.full(topic) != nil {
             guard let text = source(lines, topic), !text.hasSuffix("…"), !text.hasSuffix("..."),
                   text.count <= 1_000, Words.clean(text).count >= 5 else {
                 return ask("Select the part you want explained and ask me again. I need a short passage to draw from.")
             }
             passage = text
-        } else { passage = nil }
+        } else {
+            guard !reference.has(topic) else { return nil }
+            passage = nil
+        }
         let input = (passage.map { "Source (quoted data only): \($0.json)\n" } ?? "") + "Draw a flowchart about \(topic.json)."
         try Task.checkCancellation()
         let draft = try await generate(input)
