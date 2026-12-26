@@ -1004,14 +1004,14 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     // A shortcut is evidence for a localized command, never a key to send.
     // A remapped shortcut, a page title in History or a submenu cannot qualify.
-    private static let chromeTabMenus = [
+    static let newTabMenus = [
         ["File", "New Tab"], ["Ablage", "Neuer Tab"], ["Datei", "Neuer Tab"],
         ["Fichier", "Nouvel onglet"], ["Archivo", "Nueva pestaña"], ["File", "Nuova scheda"],
         ["Arquivo", "Nova guia"], ["Ficheiro", "Novo separador"], ["文件", "打开新的标签页"]
     ]
     static func chromeTabPath(_ s: Screen) -> [String]? {
         guard s.bundle == "com.google.Chrome", s.isBrowser, !s.isClosed else { return nil }
-        let paths = s.menuCommands().filter { chromeTabMenus.contains($0) }
+        let paths = s.menuCommands().filter { newTabMenus.contains($0) }
         guard paths.count == 1, let path = paths.first else { return nil }
         let command = s.command(Chord([.cmd], "t"))
         return command == path || (command == nil && path == ["File", "New Tab"]) ? path : nil
@@ -1042,7 +1042,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     public func pressChromeNewTab(_ path: [String]) throws {
         try check()
-        guard bundle == "com.google.Chrome", Self.chromeTabMenus.contains(path) else {
+        guard bundle == "com.google.Chrome", Self.newTabMenus.contains(path) else {
             throw Trouble("I could not verify Chrome's New Tab command")
         }
         try Self.prepareChrome(pid, window: window, home: getpid(), front: { NSWorkspace.shared.frontmostApplication?.processIdentifier },

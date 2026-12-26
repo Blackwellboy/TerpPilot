@@ -674,7 +674,9 @@ public final class Pilot: @unchecked Sendable {
                     if let q, kept == n { seal(q.cut(80)) }          // or "undo" would take back something older
                     return finish(.done, told.count > before ? told.last! : "", aloud: told.count > before)
                 }
-                try await serve(Step(raw))
+                let tab = raw["do"] == "pc" && screen?.isBrowser == true ? raw["act"] : nil
+                let verify = tab == "next tab" || tab == "previous tab" || (tab == "new tab" && screen?.bundle == "com.apple.Safari")
+                try await serve(Step(raw), checkingTab: verify ? tab : nil)
                 if raw["do"] == "pc", told.count > before { return finish(.done, told.last!) }          // "nothing is playing"
                 if raw["do"] == "timer", let s = raw["seconds"].flatMap(Int.init) {          // it was heard, so the user hears what was understood
                     let what = raw["for"] ?? "", long = Reflexes.lasting(s)
@@ -2022,9 +2024,8 @@ public final class Pilot: @unchecked Sendable {
             try await newChromeTab()
             return
         }
-        if step.act == "pc", let keys = ["new tab": "cmd+t", "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab"][act],
-           let chord = Chord(keys), let path = s.command(chord),
-           Reflexes.BrowserScope.tabAction(Step(["do": "menu", "path": path]), s) != act {
+        if step.act == "pc", let chord = Reflexes.BrowserScope.tabKeys[act], let path = s.command(chord),
+           Reflexes.BrowserScope.tabCommand(path, in: bundle) != act {
             throw Trouble("That shortcut is assigned to a different command")
         }
         try s.read()

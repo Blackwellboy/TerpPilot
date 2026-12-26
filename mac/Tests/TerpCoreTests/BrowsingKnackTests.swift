@@ -284,12 +284,16 @@ private final class TabServices: Services {
         #expect(result?.status == .done)
     }
 
-    @Test(arguments: ["opened", "unchanged", "old selected", "other title", "ambiguous", "page only",
-                      "partial", "other window", "no title", "remapped", "failed command"])
+    @Test(arguments: ["opened", "German", "unchanged", "old selected", "other title", "ambiguous", "page only",
+                      "partial", "other window", "no title", "remapped", "history", "failed command"])
     func aHiddenSafariTabNeedsTheOriginalPageAndANewSelection(_ mode: String) async {
         let safari = browser([(.text, "Editing")]), desktop = Handoff(safari), service = TabServices()
         safari.title = mode == "no title" ? "" : "Invoice"
         safari.commands["cmd+t"] = mode == "remapped" ? "File/Close Window" : "File/New Tab"
+        if mode == "German" || mode == "history" {
+            safari.menus = [["Ablage", "Neuer Tab"], ["Verlauf", "Neuer Tab"]]
+            safari.commands["cmd+t"] = mode == "German" ? "Ablage/Neuer Tab" : "Verlauf/Neuer Tab"
+        }
         service.onAction = { _ in
             #expect(safari.pressed == [3] && desktop.current()?.key == safari.key)
             if mode == "unchanged" { return }
@@ -304,15 +308,74 @@ private final class TabServices: Services {
         let tab = #"{"do":"pc","act":"new tab"}"#
         let first = [#"{"do":"click","id":3}"#, tab, #"{"do":"open","app":"Notes"}"#]
         let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
-        let (p, _) = buttonPlan(desktop, [first.joined(separator: "\n"), mode == "opened" ? done : tab], service)
+        let opened = mode == "opened" || mode == "German"
+        let (p, _) = buttonPlan(desktop, [first.joined(separator: "\n"), opened ? done : tab], service)
         var clock = ContinuousClock.now
         p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
         let result = await p.run("Click Save in Safari, then open a new tab, then open Notes")
-        let blocked = mode == "no title" || mode == "remapped"
+        let blocked = ["no title", "remapped", "history"].contains(mode)
         #expect(safari.pressed == [3] && service.did == (blocked ? [] : ["new tab"]))
-        #expect(desktop.desk.did == (mode == "opened" ? ["open notes"] : []))
+        #expect(desktop.desk.did == (opened ? ["open notes"] : []))
         if blocked { #expect(result?.status != .done) }
-        else { #expect(result?.status == (mode == "opened" ? .done : .unproven)) }
+        else { #expect(result?.status == (opened ? .done : .unproven)) }
+    }
+
+    @Test func localizedTabCommandsRequireTheRightMenuAndShortcut() {
+        let safari = browser([])
+        for path in AXScreen.newTabMenus {
+            safari.commands = ["cmd+t": path.joined(separator: "/")]
+            let key = Step(["do": "key", "keys": "cmd+t"])
+            #expect(Reflexes.BrowserScope.tabAction(key, safari) == "new tab")
+            #expect(Reflexes.BrowserScope.tabCommand(["History", path[1]], in: safari.bundle) == nil)
+        }
+        for label in ["Nächsten Tab anzeigen", "Nächsten Tab einblenden", "Vorherigen Tab anzeigen", "Vorherigen Tab einblenden"] {
+            let next = label.hasPrefix("Nächsten"), path = ["Fenster", label]
+            let menu = Step(["do": "menu", "path": path])
+            #expect(Reflexes.BrowserScope.tabAction(menu, safari) == (next ? "next tab" : "previous tab"))
+            let wrong = next ? "ctrl+shift+tab" : "ctrl+tab"
+            safari.commands = [wrong: path.joined(separator: "/")]
+            #expect(Reflexes.BrowserScope.tabAction(Step(["do": "key", "keys": wrong]), safari) == nil)
+            #expect(Reflexes.BrowserScope.tabCommand(["Fenster", "Tabs", label], in: safari.bundle) == nil)
+        }
+    }
+
+    @Test(arguments: ["right", "left", "wrong direction", "stalled", "local right", "local left", "local stalled"])
+    func oneMoreTabIsASeparateVerifiedSwitch(_ mode: String) async {
+        let safari = browser([]), desk = Desk(safari), service = TabServices()
+        let local = mode.hasPrefix("local"), left = mode.hasSuffix("left")
+        desk.possible = [safari]
+        if !local { desk.front = Fake(form); desk.front?.key = 2 }
+        safari.rows = [Row(id: 1, kind: .tab, label: "First", selected: true),
+                       Row(id: 2, kind: .tab, label: "Second", selected: false),
+                       Row(id: 3, kind: .tab, label: "Third", selected: false)]
+        safari.commands = ["ctrl+tab": "Fenster/Nächsten Tab anzeigen", "ctrl+shift+tab": "Fenster/Vorherigen Tab anzeigen"]
+        let direction = left ? "previous" : "next", side = left ? "left" : "right"
+        let action = "\(direction) tab"
+        var selections: [Int] = []
+        service.onAction = { step in
+            guard let index = safari.rows.firstIndex(where: { $0.selected == true }) else { return }
+            selections.append(index)
+            if mode.hasSuffix("stalled") && selections.count == 2 { return }
+            safari.rows[index].selected = false
+            safari.rows[(index + (step.string("act") == "next tab" ? 1 : 2)) % 3].selected = true
+        }
+        let bring = #"{"do":"open","app":"Safari"}"#
+        let change = #"{"do":"pc","act":"\#(action)"}"#
+        let second = mode == "wrong direction" ? #"{"do":"pc","act":"previous tab"}"# : change
+        let steps = [change, second, #"{"do":"done"}"#].joined(separator: "\n")
+        let (p, brain) = pilot(desk, local ? [] : [bring, steps], service)
+        var clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        let result = await p.run("Switch to the \(direction) tab in Safari, then go one more tab to the \(side)")
+        #expect(brain.asked.isEmpty == local)
+        #expect(desk.did == (local ? [] : ["window 1"]))
+        if mode == "wrong direction" {
+            #expect(service.did == [action] && result?.status == .ask)
+        } else {
+            #expect(service.did == [action, action] && selections == [0, left ? 2 : 1])
+            if mode.hasSuffix("stalled") { #expect(result?.status == .unproven) }
+            else { #expect(result?.status == .done && safari.rows[left ? 1 : 2].selected == true) }
+        }
     }
 
     @Test(arguments: ["next", "previous", "shortcut", "standalone", "wrong direction", "wrong menu", "missing",
