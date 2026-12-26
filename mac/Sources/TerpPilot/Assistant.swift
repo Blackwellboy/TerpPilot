@@ -185,10 +185,10 @@ struct MCPSession {
     @ObservationIgnored private var pendingStop: (origin: Ears.Receipt, job: Task<Void, Never>?)?
     // A provisional Stop halts work immediately. Keep Apple's whole utterance
     // until the pause: cutting at "Cancel" would turn its object into a command.
-    @ObservationIgnored private var stoppedPrefix: Ears.Receipt?
+    @ObservationIgnored private var stoppedPrefix: (words: Ears.Receipt, scrolling: Bool)?
     @ObservationIgnored private var receipt: Ears.Receipt? {
         didSet {
-            if receipt?.age != stoppedPrefix?.age { stoppedPrefix = nil }
+            if receipt?.age != stoppedPrefix?.words.age { stoppedPrefix = nil }
             if let pendingStop, receipt?.revises(pendingStop.origin) != true { self.pendingStop = nil }
         }
     }
@@ -670,12 +670,12 @@ struct MCPSession {
         if cancel { stop() }
     }
 
-    private func hear(_ current: Ears.Receipt) {
+    private func hear(_ current: Ears.Receipt, scrolling: Bool? = nil) {
         guard open, !muted, current === ears.latest else { return }
         // Even an empty hypothesis can come back as different words. Keep it
         // with the interruption before considering playback or another Stop.
         if let stoppedPrefix {
-            if current.revises(stoppedPrefix) {
+            if current.revises(stoppedPrefix.words) {
                 remember(current)
                 return
             }
@@ -710,15 +710,16 @@ struct MCPSession {
         // Only the settled words at release can stop a held dictation.
         if pen { return }
         // "Stop" never waits for a pause.
-        if !tongue.isOpen(text), tongue.isStop(text), busy || trying || pilot.rolling {
+        let rolling = scrolling ?? pilot.rolling
+        if !tongue.isOpen(text), tongue.isStop(text), busy || trying || rolling {
             // Approval answers and dictation must never become fresh commands.
             if phase == .holding || dictating {
                 if ears.accept(current) { stop() }
             } else if current === ears.latest {
-                stoppedPrefix = current
+                stoppedPrefix = (current, rolling)
                 interrupt(cancelActions: true, keepingSpeech: true)
             }
-        } else if !tongue.isOpen(text), pilot.rolling, tongue.isEnough(text), ears.accept(current) { stop() }
+        } else if !tongue.isOpen(text), rolling, tongue.isEnough(text), ears.accept(current) { stop() }
     }
 
     /// A final result can move the end of the same words. Refresh the
@@ -827,10 +828,13 @@ struct MCPSession {
         // Release can substitute unseen words. They cannot become an
         // interruption or start a fresh job after the previous one finished.
         if consumed !== expected, !dictating, !tongue.isStop(t), tongue.isStopRequest(t) { return }
-        if let stopped, consumed.revises(stopped) {
+        if let stopped, consumed.revises(stopped.words) {
+            // “Stop scrolling” already ended that scroll. Neither submit a
+            // new request nor interrupt anything that has started since.
+            if stopped.scrolling, tongue.isEnough(t) { return }
             // An unanchored revision, another Stop or a stray answer to the
             // interrupted task cannot authorize a new action.
-            let prefix = Words.clean(stopped.text), whole = Words.clean(t)
+            let prefix = Words.clean(stopped.words.text), whole = Words.clean(t)
             guard open, !muted, !locked, phase != .holding, !tongue.isStop(t),
                   !prefix.isEmpty, whole.starts(with: prefix), whole.count > prefix.count else { return }
             let tail = whole.dropFirst(prefix.count).joined(separator: " ")
@@ -1758,7 +1762,7 @@ struct MCPSession {
     /// For pictures of every state, without a microphone or a job.
     /// Listens without a microphone: `demoHear` brings the words instead. From there on everything is real.
     func demo() { prefs.ready = true; prefs.speaks = false; open = true; phase = .listening; ticker = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } } }
-    func demoHear(_ t: String) { ears.levels.pretend(); hear(ears.pretend(t)) }
+    func demoHear(_ t: String, scrolling: Bool? = nil) { ears.levels.pretend(); hear(ears.pretend(t), scrolling: scrolling) }
     func demoSettleStop(after delay: TimeInterval, quiet: TimeInterval = 1) {
         settleStop(at: changedAt.addingTimeInterval(delay), quiet: quiet)
     }

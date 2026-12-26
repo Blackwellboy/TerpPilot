@@ -562,11 +562,15 @@ import TerpCore
             t.stop()
             // Hold the dispatcher in its working state so the actual settled
             // request is visible in the queue without running it.
-            for (first, whole) in [("Cancel", "Cancel the timer in the kitchen"), ("Stop!", "Stop the print job"), ("Stop", "Stop listening")] {
+            for (first, whole, scrolling) in [
+                ("Cancel", "Cancel the timer in the kitchen", false),
+                ("Stop!", "Stop the print job", false), ("Stop", "Stop listening", false),
+                ("Stop", "Stop the print job", true), ("Stop", "Stop listening", true)
+            ] {
                 let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
                 t.pretend(.working, open: true, "Working", watches: [pending])
                 let age = t.demoSpeechAge
-                t.demoHear(first)
+                t.demoHear(first, scrolling: scrolling)
                 check("“\(first)” halts work before the pause without splitting the utterance", pending.cancelled && t.demoSpeechAge == age && t.waiting.isEmpty)
                 t.demoHear(whole)
                 check("no preview while “\(whole)” is still changing", t.waiting.isEmpty && t.open)
@@ -577,6 +581,22 @@ import TerpCore
                 } else {
                     check("the complete request reaches the queue once", t.waiting.map(\.goal) == [whole])
                 }
+                t.stop()
+            }
+            // Only the initial Stop sees a moving page. The revision arrives
+            // after it has stopped and another task is already waiting.
+            for whole in ["Stop scrolling", "Stop the scroll please"] {
+                let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                t.pretend(.listening, open: true, "Scrolling", watches: [pending])
+                let age = t.demoSpeechAge
+                t.demoHear("Stop", scrolling: true)
+                check("Stop acts immediately during auto-scroll", pending.cancelled && t.demoSpeechAge == age)
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear(whole); t.demoPause()
+                check("“\(whole)” ends only the original scroll", !later.cancelled && t.demoSpeechAge != age && t.waiting.isEmpty)
+                t.demoHear("Stop"); t.demoHear(whole); t.demoPause()
+                check("a fresh “\(whole)” without scrolling remains a request", later.cancelled && t.waiting.map(\.goal) == [whole])
                 t.stop()
             }
             for tail in ["Stop!", "Stop stop", "Stop, can you stop", "Cancel, scrap that", "Yes", "Cancel, yes", "the print job", ""] {

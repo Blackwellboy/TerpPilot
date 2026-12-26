@@ -714,14 +714,20 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// In a page, a new line in a box of one line would send the form.
     static func oneLine(_ t: String) -> String { breaks.replace(t, " ") }
     private static let breaks = Rule(#"[ \t]*[\r\n]\s*"#)
+    /// Planned typing also pins a field. Only a held dictation has a Target
+    /// and must reject the raw insertion before any controls are normalized.
+    static func typingLines(_ text: String, dictation: Dictation.Target?, single: Bool, tabs: Bool) throws -> [String] {
+        try dictation?.validateInsertion(text)
+        let typed = Lay.typed(text, tabs: tabs)
+        return (single ? oneLine(typed) : typed).components(separatedBy: "\n")
+    }
     public func type(_ text: String) throws {
         try check(); try mine(); try neverSecret()
-        if writing?.field != nil, Gate.isEditor(self) { try Dictation.Target.checkEditorText(text) }
         let single = text.contains(where: \.isNewline) && inPage && ["AXTextField", "AXComboBox"].contains(AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } ?? "")
         let tabs = text.contains("\t") && !inPage && AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } == kAXTextAreaRole
-        let text = Lay.typed(single ? Self.oneLine(text) : text, tabs: tabs)
-        let newLine = text.contains("\n") ? inPage ? "shift+return" : "alt+return" : ""
-        for (n, line) in text.components(separatedBy: "\n").enumerated() {
+        let lines = try Self.typingLines(text, dictation: writing?.target, single: single, tabs: tabs)
+        let newLine = lines.count > 1 ? inPage ? "shift+return" : "alt+return" : ""
+        for (n, line) in lines.enumerated() {
             if n > 0 { try key(newLine); try neverSecret() }        // a new line, never "send"
             var rest = Array(line.utf16)[...]
             while !rest.isEmpty {

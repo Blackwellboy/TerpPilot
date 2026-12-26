@@ -388,18 +388,82 @@ public enum Reflexes {
     }
 
     /// A trailing destination is part of the order. A name on a window or a matching menu shortcut cannot identify the app.
-    private static func here(_ tail: String, _ screen: Screen?, _ desktop: Desktop?) -> Bool {
+    // A shortcut miss doesn't release the named destination. Only window
+    // commands carry this requirement, not text like "type ... in Chrome".
+    private static let browserControl = Rule(#"^(?:close|reopen|restore|refresh|reload|zoom|scroll|go back|go forward|switch to|next tab|previous tab|click|press|tap|select|choose)\b"#)
+    private static let tabName = Rule(#" (?:in|on) (?:the|my|that) (\w+) tab\b"#)
+    struct BrowserScope {
+        let command: String, tail: String
+
+        func here(_ screen: Screen?, _ desktop: Desktop) -> Bool {
+            Reflexes.here(tail, screen, desktop, planned: true)
+        }
+
+        // A switch can only raise an existing window of the requested browser.
+        // An app with a similar name, a different bundle or an ambiguous window is not enough.
+        func window(for step: Step, on desktop: Desktop) -> Int? {
+            let targets = destination.all(tail)
+            guard targets.count == 1, let name = targets[0].first, ["chrome", "safari"].contains(name) else { return nil }
+            let bundle = name == "chrome" ? "com.google.Chrome" : "com.apple.Safari"
+            let choices: [Int]
+            if step.act == "window", let n = step.int("window") { choices = [n] }
+            else if step.act == "open" {
+                let app = (step.string("app") ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+                guard app == name || (name == "chrome" && app == "google chrome") else { return nil }
+                choices = desktop.windows().map(\.number)
+            } else { return nil }
+            let matches = choices.filter { n in
+                guard let s = try? desktop.peek(n) else { return false }
+                return s.key == n && s.bundle == bundle && s.isBrowser && !s.isClosed
+            }
+            return matches.count == 1 ? matches.first : nil
+        }
+
+        // Only a successful effect belonging to this clause can release the
+        // next destination. Looking, switching windows or a failed click cannot.
+        func matches(_ step: Step, _ screen: Screen?) -> Bool {
+            let verb = command.split(separator: " ").first
+            let act = step.act == "pc" ? step.string("act") : nil
+            let chord = step.act == "key" ? Chord(step.string("keys") ?? "") : nil
+            if step.act == "click", let row = screen?.row(step.id) {
+                let name = Words.joined(row.name)
+                if !name.isEmpty, (" " + command + " ").contains(" " + name + " ") { return true }
+            }
+            switch verb {
+            case "reload", "refresh": return act == "reload" || chord == Chord("cmd+r")
+            case "close": return act == "close" || act == "close tab" || chord == Chord("cmd+w")
+            case "scroll": return step.act == "scroll" || step.act == "wheel"
+            case "go": return (act == "back" && command == "go back") || (act == "forward" && command == "go forward")
+            default: return false
+            }
+        }
+    }
+
+    static func browserScope(_ text: String) -> BrowserScope? {
+        let (command, tail) = shortened(text)
+        guard destination.has(tail), browserControl.has(command) || fixed.contains(where: { $0.0.full(command) != nil }) else { return nil }
+        return BrowserScope(command: command, tail: tail)
+    }
+
+    private static func here(_ tail: String, _ screen: Screen?, _ desktop: Desktop?, planned: Bool = false) -> Bool {
         let targets = destination.all(tail)
         if targets.isEmpty { return true }
-        guard targets.count == 1, let s = screen, s.isBrowser, !s.isClosed else { return false }
+        guard targets.count == 1, let s = screen, s.isBrowser, !s.isClosed,
+              let now = desktop?.current(), now.isBrowser, !now.isClosed,
+              now.bundle == s.bundle, now.key == s.key else { return false }
         switch targets[0].first {
-        case "chrome": guard s.bundle == "com.google.Chrome" else { return false }
-        case "safari": guard s.bundle == "com.apple.Safari" else { return false }
-        case "browser": break
-        default: return false                    // identifying a particular tab takes a plan
+        case "chrome": return s.bundle == "com.google.Chrome"
+        case "safari": return s.bundle == "com.apple.Safari"
+        case "browser": return true
+        case "tab":
+            // Page controls and window titles cannot speak for the tab strip.
+            guard planned, let name = tabName.find(tail)?[1], name != "private",
+                  (try? now.read()) != nil, !now.isClosed else { return false }
+            let tabs = now.tabs
+            let matches = tabs.filter { Words.joined($0.label) == name }
+            return matches.count == 1 && matches[0].selected == true && tabs.filter { $0.selected == true }.count == 1
+        default: return false
         }
-        guard let now = desktop?.current(), now.isBrowser, !now.isClosed else { return false }
-        return now.bundle == s.bundle && now.key == s.key
     }
 
     public static func find(_ text: String, screen: Screen?, desktop: Desktop?, rolling: Bool = false, rows look: () -> [Row]) -> Reflex? {

@@ -1634,6 +1634,7 @@ public final class Pilot: @unchecked Sendable {
             if chess && !sameGame(window) { throw Halt() }
             return view
         }
+        var typing = TypingPlace(s)
         if let q = Gate.start(spoken, s) {
             do { try await ask(q, at: nil, source: .generated) } catch is Declined { return finish(.declined, "Okay, I don't play.") }
             guard desktop.current()?.key == s.key else { return finish(.fail, "Another window is in front now, so the yes was dropped.") }
@@ -1644,7 +1645,6 @@ public final class Pilot: @unchecked Sendable {
         if !sees, now.lines.isEmpty, s.rows.count < 3 { return finish(.fail, "I can't see this game: there are no words in it, and " + (brain.sees ? "“Pictures of windows” is off in Settings." : "the brain you chose can't look at pictures.")) }
         playing = true; eyes = true
         defer { playing = false }
-        let typing = TypingPlace(s)
         var notes: [String] = how.flat.isEmpty ? [] : [how.flat], log: [String] = [], moves = 0, dead = 0, bad = 0, idle = 0, trouble = "", turn = 0
         let clock = ContinuousClock(), began = clock.now
         var board = ChessMatch.Board(now, s.rows, goal: chess ? goal : nil, side: side), lastStatus = board
@@ -1744,7 +1744,14 @@ public final class Pilot: @unchecked Sendable {
             if dead > 7 { return finish(.unproven, "The game does not react to me any more, so I stopped after \(moves) moves.") }
             glance = (s.key, now); heard = String((heard + " " + now.text).suffix(20_000))
             if turn % 8 == 0 { brain.fresh() }              // what matters is in the notes
-            let controls = s.rows.filter { $0.kind != .text && $0.kind != .image }.prefix(40).map { $0.line(120) }.joined(separator: "\n")
+            // A new look can revoke a destination, never grant a different one.
+            var cursor = TypingPlace(s)
+            // AX reads the URL with the rows. A game may open a name form
+            // on another page of the same site. Chess stays on its original board.
+            let shownPage = chess ? page : (s.isBrowser ? s.url : "")
+            if cursor != typing || typing?.page != shownPage { typing = nil }
+            let shown = s.rows.filter { $0.kind != .text && $0.kind != .image }.prefix(40)
+            let controls = shown.map { $0.line(120) }.joined(separator: "\n")
             var q = (turn % 8 == 0 ? Prompts.player + "\n\n" : "") + "The user asked: \(goal.json)\nGame: \(s.title.json) in \(s.app.json). Move \(moves + 1)."
             if let side { q += "\nThe user picked \(side) as our side." }
             if chess { q += "\nPlay this chess game through its result. Keep going after a few moves. If it is their turn, wait. Never start a second game." }
@@ -1791,13 +1798,42 @@ public final class Pilot: @unchecked Sendable {
                     case "wait": try await reach(step); waited = true; log.append("waited")
                     case "key": try await reach(Step(["do": "hold", "keys": step.string("keys") ?? "", "seconds": step.double("seconds") ?? 0.08]), stillHere: stillPlaying); made += 1; log.append("key \(step.string("keys") ?? "")")
                     case "point", "drag", "hold", "turn", "wheel": try await reach(step, stillHere: stillPlaying); made += 1; log.append(step.description.cut(110))
-                    case "click", "type": try await act(step, typing: typing, stillHere: stillPlaying); made += 1; log.append(step.description.cut(110))
+                    case "click", "type":
+                        let box = step.act == "click" ? shown.first(where: { $0.id == step.id }) : nil
+                        if box?.kind.holdsText == true || step.act == "click" && s.row(step.id)?.kind.holdsText == true {
+                            // A missed click must not leave the old field authorized.
+                            typing = nil
+                            guard let box, box.kind.holdsText, box.enabled else { throw Trouble("I couldn't verify that text box") }
+                            func sameBox() -> Bool {
+                                guard !s.isClosed, desktop.current()?.key == s.key,
+                                      !s.isBrowser || !shownPage.isEmpty && s.currentPage == shownPage,
+                                      let live = s.row(box.id), live.enabled else { return false }
+                                return live.kind == box.kind && live.label == box.label
+                            }
+                            shownAs[box.id] = box.wording
+                            try await act(step, stillHere: {
+                                try stillPlaying()
+                                guard sameBox(), TypingPlace(s) == cursor else { throw Trouble("the text box changed before I could click it") }
+                            })
+                            try check()
+                            guard sameBox(), let placed = TypingPlace(s), placed.field == box.id, placed.page == shownPage else {
+                                throw Trouble("the text box did not keep the cursor")
+                            }
+                            cursor = placed
+                            typing = placed
+                        } else {
+                            try await act(step, typing: typing, stillHere: stillPlaying)
+                        }
+                        made += 1; log.append(step.description.cut(110))
                     case "done", "ask", "fail", "answer": ending = step
                     case "look", "see", "play": break
                     default: throw Trouble("in a game there is no step \(step.act.cut(40).json)")
                     }
                 } catch let d as Declined { brain.stop(); return finish(.declined, "Okay, I left it, and stopped playing: \(d.what.cut(60)).")
-                } catch let h as Halt { throw h } catch { trouble = "\(error)" }
+                } catch let h as Halt { throw h } catch {
+                    if step.act == "type" { typing = nil }
+                    trouble = "\(error)"
+                }
             }
             over(); moves += made; if log.count > 40 { log.removeFirst(20) }; if ran.count > 400 { ran.removeFirst(200) }
             try check()
@@ -2072,6 +2108,15 @@ public final class Pilot: @unchecked Sendable {
         usedModel = true
         var typing = TypingPlace(screen)
         var lostCursor = false
+        let requests = tongue.parts(goal)
+        let destinations = (requests.isEmpty ? [goal] : requests).dropFirst(already.count).compactMap(Reflexes.browserScope)
+        var completedBrowsers = 0, switchedBrowser = false
+        // The last destination still guards any follow-up input in the plan.
+        var destination: Reflexes.BrowserScope? { destinations.dropFirst(completedBrowsers).first ?? destinations.last }
+        let wrongWindow = "Bring the browser window or tab you meant to the front and ask again."
+        func stillThere() throws {
+            if let destination, !destination.here(screen, desktop) { throw News(description: wrongWindow) }
+        }
         emit(.thinking)
         let brain = try await patient(60) { [planner] in try await planner() }
         try check()
@@ -2137,6 +2182,18 @@ public final class Pilot: @unchecked Sendable {
                     return finish(.ask, "The text box changed. Click where you want me to write and ask again.")
                 }
                 guard matchesForm(read: true) else { return changedForm() }
+                let switching = destination != nil && ["window", "open"].contains(step.act)
+                if !switching, !["ask", "fail", "look", "see", "answer", "think", "done"].contains(step.act),
+                   let destination, !destination.here(screen, desktop) {
+                    brain.stop()
+                    return finish(.ask, wrongWindow)
+                }
+                let priorSteps = ran.count
+                let matchesBrowser = completedBrowsers < destinations.count && destination?.matches(step, screen) == true
+                if !matchesBrowser, destinations.dropFirst(completedBrowsers + 1).contains(where: { $0.matches(step, screen) }) {
+                    brain.stop()
+                    return finish(.ask, wrongWindow)
+                }
                 // Looking at the same window, with or without a picture, is not another action.
                 if step.act != "look" && step.act != "see" { scroll = nil }
                 do {
@@ -2160,7 +2217,7 @@ public final class Pilot: @unchecked Sendable {
                             scroll = PlanProgress.Scroll(pending, on: s)
                         }
                         do {
-                            try await act(step, typing: typing, stillValid: { matchesForm() })
+                            try await act(step, typing: typing, stillValid: { matchesForm() }, stillHere: stillThere)
                         } catch {
                             if step.act == "type" { lostCursor = true }
                             throw error
@@ -2190,7 +2247,7 @@ public final class Pilot: @unchecked Sendable {
                             } else { edits.append(edit) }
                         }
                     } else if step.act == "each" { try await each(step) }
-                    else if Self.reaching.contains(step.act) { try await reach(step) }
+                    else if Self.reaching.contains(step.act) { try await reach(step, stillHere: stillThere) }
                     else if Self.hosted.contains(step.act) {
                         if step.act == "mcp" {
                             let result = try await callMCP(step, offered: offered)
@@ -2211,11 +2268,16 @@ public final class Pilot: @unchecked Sendable {
                         let own = Knacks.question(step, spoken: words), n = kept
                         if let q = grave ?? Gate.planted(step, spoken: words) ?? own { try await ask(q, at: nil, source: grave == nil ? .literal : .generated) }
                         // Also when it broke off: a part of it is done then, and "undo" must not reach behind it.
+                        try stillThere()
                         do { try await serve(step) } catch { if let q = grave ?? own, !(error is Trouble), !(error is Pass) { seal(q.cut(80)) }; throw error }
                         if let grave { seal(grave) } else if let own, kept == n { seal(own.cut(80)) }
                     }
                     else if Self.going.contains(step.act) || Self.endings.contains(step.act) { ending = step }
                     else { trouble = "unknown step \(step.act.cut(90).json)" }
+                    if ran.count > priorSteps && matchesBrowser {
+                        completedBrowsers += 1
+                        switchedBrowser = false
+                    }
                 } catch let d as Declined {
                     brain.stop()
                     return finish(.declined, "Okay, I left it. Nothing was sent or changed by “\(d.what.cut(50))”.\(soFar())")
@@ -2238,6 +2300,10 @@ public final class Pilot: @unchecked Sendable {
             if trouble == nil, already.isEmpty, !failed, ["", "look", "see"].contains(kind), !ran.isEmpty, ran.allSatisfy({ $0.act == "watch" }) { return finish(.done, after?.used?.vow ?? Self.promise) }
             if !guest, trouble == nil, ["answer", "done", "think"].contains(kind), ChessMatch.requested(goal, in: screen) {
                 trouble = "Opening the board or making a few moves does not finish a match. Use play once the game is ready, or ask what is missing."
+            }
+            if ["done", "answer"].contains(kind), trouble == nil,
+               switchedBrowser || (destinations.count > 1 && completedBrowsers < destinations.count) {
+                trouble = "a requested browser action is still missing. Check which browser is in front before acting"
             }
             if kind == "answer", trouble == nil, ran.count > served, !tongue.wantsWords(goal), !failed { trouble = "you did something, so end with done and a check that shows it worked" }
             if kind == "answer" && failed && trouble == nil { trouble = "you said this was done and the check failed, so end with done and a check that holds now, or with fail" }
@@ -2265,8 +2331,17 @@ public final class Pilot: @unchecked Sendable {
                 case "think": return try await think(goal, talk, needs: e.string("needs") ?? "nothing")
                 case "go", "open", "window":
                     do {
-                        try await move(e, words)
-                        if !e.say.isEmpty, !(halves && one), guest || !ChessMatch.requested(goal, in: screen) { return finish(.done, e.say) }
+                        if let destination, kind != "go" {
+                            guard completedBrowsers < destinations.count, let n = destination.window(for: e, on: desktop) else {
+                                return finish(.ask, wrongWindow)
+                            }
+                            try await move(Step(["do": "window", "window": n]), words)
+                            guard screen?.key == n, destination.here(screen, desktop) else { return finish(.ask, wrongWindow) }
+                            switchedBrowser = true
+                        } else {
+                            try await move(e, words)
+                            if destinations.isEmpty, !e.say.isEmpty, !(halves && one), guest || !ChessMatch.requested(goal, in: screen) { return finish(.done, e.say) }
+                        }
                         halves = false                      // it sees now where it is, and goes on from there
                         await settle()
                     } catch is Declined { return finish(.declined, "Okay, I left that page alone.\(soFar())") }

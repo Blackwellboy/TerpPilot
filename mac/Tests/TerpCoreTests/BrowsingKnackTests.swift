@@ -43,7 +43,110 @@ private func trouble(_ job: () throws -> Void) -> String { do { try job(); retur
     }
 }
 
+private final class TabServices: Services {
+    var did: [String] = []
+    var onAction: (Step) -> Void = { _ in }
+    func serve(_ step: Step, _ screen: Screen?) throws -> String {
+        did.append(step.string("act") ?? step.act)
+        onAction(step)
+        return ""
+    }
+    func facts() -> String { "" }
+}
+
 @Suite struct BrowserDestination {
+    @Test(arguments: [
+        #"{"do":"pc","act":"close tab"}"#,
+        #"{"do":"key","keys":"cmd+w"}"#,
+        #"{"do":"menu","path":["Shell","Close Tab"]}"#,
+        #"{"do":"click","id":1}"#
+    ])
+    func plannedCloseCannotLandInAnotherApp(_ step: String) async {
+        for s in [Fake([Row(id: 1, kind: .button, label: "Close Tab")]), browser([(.tab, "Other")])] {
+            if !s.isBrowser { s.app = "Terminal"; s.bundle = "com.apple.Terminal"; s.commands["cmd+w"] = "Shell/Close Tab" }
+            let desk = Desk(s), service = TabServices()
+            let (p, b) = pilot(desk, [step], service)
+            p.approve = { _ in true }
+            let answer = await p.run("Please close this tab in Chrome.")
+            #expect(b.asked.count == 1)
+            #expect(answer?.status == .ask)
+            #expect(service.did.isEmpty && desk.did.isEmpty && s.did.isEmpty)
+        }
+    }
+
+    @Test func noRestrictionOnTheRightBrowserOrAnUnqualifiedTab() async {
+        let s = browser([(.tab, "Current"), (.tab, "Second")])
+        let service = TabServices()
+        let (p, b) = pilot(Desk(s), [], service)
+        let first = await p.run("Close this tab in Safari")
+        let second = await p.run("Close the tab")
+        #expect(first?.status == .done && second?.status == .done)
+        #expect(service.did == ["close tab", "close tab"] && b.asked.isEmpty)
+        #expect(Reflexes.browserScope("Type close this tab in Chrome") == nil)
+    }
+
+    @Test(arguments: ["selected", "other", "page", "duplicate", "private", "background"])
+    func namedReloadNeedsTheSelectedNativeTab(_ state: String) async {
+        let s = browser([(.tab, "Mail"), (.tab, "Second")])
+        s.rows[0].web = state == "page"
+        s.rows[1].web = false
+        s.rows[0].selected = state != "other"
+        s.rows[1].selected = state == "other"
+        if state == "duplicate" { s.rows[1].label = "Mail" }
+        if state == "private" { s.rows[0].label = "private tab" }
+        let desk = Desk(s), service = TabServices()
+        if state == "background" { desk.front = Fake(form) }
+        let (p, brain) = pilot(desk, [#"{"do":"pc","act":"reload"}"# + "\n" + #"{"do":"done"}"#], service)
+        let result = await p.run("Reload in the Mail tab")
+        #expect(brain.asked.count == 1)
+        #expect(result?.status == (state == "selected" ? .done : .ask))
+        #expect(service.did == (state == "selected" ? ["reload"] : []))
+        #expect(desk.did.isEmpty && s.did.isEmpty)
+    }
+
+    @Test func closingTheRequestedWindowDoesNotRequireItToStayInFront() async {
+        let s = browser([(.tab, "Mail")]), desk = Desk(s), service = TabServices()
+        service.onAction = { _ in desk.front = Fake(form) }
+        let (p, brain) = pilot(desk, [#"{"do":"pc","act":"close"}"# + "\n" + #"{"do":"done"}"#], service)
+        p.approve = { _ in true }
+        let result = await p.run("Close the current window in Safari")
+        #expect(result?.status == .done && brain.asked.count == 1)
+        #expect(service.did == ["close"] && desk.front?.app == "Notes")
+    }
+
+    @Test(arguments: ["open", "window", "early", "out of order", "wrong", "ambiguous", "unrelated", "no switch", "no action"])
+    func twoBrowsersRequireAnOrderedSwitch(_ mode: String) async {
+        let safari = browser([(.button, "Settings"), (.button, "Other")])
+        let chrome = browser([(.button, "Start"), (.button, "Back")])
+        chrome.key = 2
+        chrome.app = "Google Chrome"
+        chrome.bundle = mode == "wrong" ? "com.apple.Terminal" : "com.google.Chrome"
+        let desk = Desk(safari), service = TabServices()
+        desk.possible = [safari, chrome]
+        if mode == "ambiguous" {
+            let extra = browser([])
+            extra.key = 3; extra.bundle = chrome.bundle
+            desk.possible.append(extra)
+        }
+        let click = mode == "unrelated" ? #"{"do":"click","id":2}"# : #"{"do":"click","id":1}"#
+        let bring = mode == "window" ? #"{"do":"window","window":2}"# : #"{"do":"open","app":"Chrome","say":"Ready"}"#
+        let reload = #"{"do":"pc","act":"reload"}"#
+        let first = mode == "out of order" ? reload : mode == "early" ? bring : click + "\n" + (mode == "no switch" ? reload : bring)
+        let done = #"{"do":"done","expect":"Refreshed"}"#
+        let second = mode == "no action" ? done : reload + "\n" + done
+        service.onAction = { _ in chrome.rows[0].label = "Refreshed" }
+        let (p, _) = pilot(desk, [first, second, #"{"do":"ask","say":"Which window?"}"#], service)
+        p.approve = { _ in true }
+        let result = await p.run("Click the settings button below the invoice in Safari, then reload in Chrome")
+        let yes = mode == "open" || mode == "window"
+        #expect(safari.pressed == (["early", "out of order"].contains(mode) ? [] : [mode == "unrelated" ? 2 : 1]))
+        #expect(service.did == (yes ? ["reload"] : []))
+        #expect(desk.did == (yes || mode == "no action" ? ["window 2"] : []))
+        #expect(chrome.did.isEmpty)
+        if yes { #expect(result?.status == .done) }
+        else { #expect(result?.status != .done) }
+    }
+
     @Test func terminalCannotTakeChromesCloseShortcut() async {
         let s = Fake([Row(id: 1, kind: .tab, label: "Shell")])
         s.app = "Terminal"; s.bundle = "com.apple.Terminal"; s.commands["cmd+w"] = "Shell/Close Tab"
