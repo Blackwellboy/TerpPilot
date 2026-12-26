@@ -2251,6 +2251,92 @@ class ChessSidebar(unittest.TestCase):
         w.labels = ["Connection failed"]
         self.assertIsNone(horizon.waiting(w, game))
 
+    def test_result_wakes_before_the_opponent_label_clears(self):
+        for score, clears, expected in (("Black won by checkmate", True, "fail"),
+                                        ("Draw by agreement", True, "fail"),
+                                        ("Black timed out", True, "done"),
+                                        ("Black won by checkmate", False, "unverified")):
+            with self.subTest(score=score, clears=clears):
+                w = self.board("Your turn", "1. f3 e5", "1-0")
+                for i, square in enumerate(("g2", "g4", "e1"), 6):
+                    w.rows[i] = dict(w.rows[1], id=i, role="Button", label="Square " + square,
+                                     at=(40 * i, 240, 40 * i + 35, 275))
+                clock, reads = Fake(now=0), []
+                clock.monotonic = lambda: clock.now
+                def sleep(seconds):
+                    clock.now += seconds
+                    if clock.now > 80:
+                        p.halted = True
+                clock.sleep = sleep
+                def click(row):
+                    w.did.append(row["label"])
+                    if len(w.did) == 2:
+                        w.rows[1]["label"], w.rows[2]["label"] = "Opponent is thinking", "2. g4"
+                def read():
+                    if clock.now >= 5:
+                        w.rows[5]["label"] = "White won"    # unrelated result in the sidebar
+                    if clock.now >= 65:
+                        reads.append(clock.now)
+                        if len(reads) > 20:
+                            p.halted = True
+                        if clears and len(reads) > 1:
+                            w.rows[1]["label"] = ""
+                        moves = "2. g4 Qh4#" if "checkmate" in score else "2. g4"
+                        w.rows[2]["label"] = moves + "\n" + score
+                    return w
+                def plan(text):
+                    if len(w.did) == 2 and not reads:
+                        return [dict(do="look", wait=True)]
+                    if len(w.did) >= 3:
+                        return [dict(do="fail", say="Played after the result.")]
+                    # A fourth call would play on after the result.
+                    return [dict(do="click", id=6 + len(w.did)), dict(do="look")]
+                w.click, w.read = click, read
+                p, d = planner(w, plan)
+                with patch.object(horizon, "time", clock):
+                    result = p.run(GAME + " Tell me who won.", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.did, len(p.brain.prompts)), (["Square g2", "Square g4"], 3))
+                self.assertTrue(2 <= len(reads) <= 20)
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(result.get("proof"), [dict(shows=score)] if clears else None)
+
+    def test_result_overlap_has_one_chance_to_clear_on_the_same_board(self):
+        for change in ("switch", "lost", "different board", "partial", "still active", "stop"):
+            with self.subTest(change=change):
+                w = self.board("Your turn", "1. f3 e5", "1-0")
+                game = horizon.match(GAME + " Tell me who won.", w, [])
+                w.rows[1]["label"] = "Opponent is thinking"
+                w.rows[2]["label"] = "2. g4 Qh4#\nBlack won by checkmate"
+                def update():
+                    if change == "stop":
+                        raise pilot.Halt()
+                    if change != "still active":
+                        w.rows[1]["label"] = ""
+                    if change == "switch":
+                        w.rows[2]["label"] = "2. g4\nWhite won"
+                    if change == "lost":
+                        w.rows[2]["label"] = "2. g4"
+                    if change == "different board":
+                        w.at["window_id"] = 9001
+                    if change == "partial":
+                        w.partial = True
+                once = Mock(side_effect=update)
+                if change == "stop":
+                    with self.assertRaises(pilot.Halt):
+                        game.terminal(w, True, reread=once)
+                else:
+                    self.assertEqual(game.terminal(w, True, reread=once), "")
+                once.assert_called_once_with()
+
+    def test_clearing_the_turn_does_not_refresh_a_preexisting_result(self):
+        w = self.board("Your turn", "1. f3 e5\nWhite won", "0-1")
+        game = horizon.match(GAME + " Tell me who won.", w, [])
+        w.rows[1]["label"], w.rows[2]["label"] = "Opponent is thinking", "2. g4\nWhite won"
+        self.assertIsNone(game.terminal(w, True))
+        w.rows[1]["label"] = ""
+        self.assertIsNone(game.terminal(w, False))
+        self.assertFalse(game.result(dict(expect=[dict(shows="White won")]), w))
+
     def test_previous_game_cannot_end_move_three(self):
         for before, after in (("1-0", "White won"), ("", "1-0")):
             start = self.board("White to move", "2. Nf3 Nc6", before)
