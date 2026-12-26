@@ -769,20 +769,23 @@ class React:
         raise Trouble("the page is gone")
 
     @staticmethod
-    def parents(page, el):
+    def parents(page, el, outer=None):
         """A button can be moved into a dialog without changing its own name, ID or box."""
         a, path = pages.client(), []
-        walk = a.RawViewWalker if page.fox else a.ControlViewWalker
-        for _ in range(40 if page.fox else 25):
+        raw = page.fox or outer is not None
+        walk = a.RawViewWalker if raw else a.ControlViewWalker
+        for _ in range(40 if raw else 25):
             el = walk.GetParentElement(el)
             if not el:
                 break
-            if a.CompareElements(el, page.doc):
+            if a.CompareElements(el, page.doc if outer is None else outer):
                 return path
             identity = tuple(el.GetRuntimeId() or ())
             if not identity:
                 break
-            path.append((identity, el.CurrentControlType, el.CurrentName, el.CurrentAriaRole, el.CurrentLocalizedControlType))
+            kind = el.CurrentControlType
+            path.append((identity, kind, el.CurrentName, el.CurrentAriaRole, el.CurrentLocalizedControlType,
+                         el.GetCurrentPropertyValue(pages.VALUE) if kind == 50030 else None))
         raise Trouble("I could not verify where the button belongs")
 
     def press(self, row, page, step, seen):
@@ -801,9 +804,17 @@ class React:
             if colour:
                 if hits:
                     time.sleep(max(0, asked + ANSWER - time.perf_counter()))
-                if (page.at["window_id"] != hwnd or not page.doc or page.gone() or not page.still_there() or page.url != address
+                if (page.at["window_id"] != hwnd or not page.doc or page.gone() or page.url != address
                         or not pages.client().CompareElements(doc, page.doc) or (page.doc.GetCurrentPropertyValue(pages.VALUE) or "") != address
                         or tuple(h for h, _ in pages.bubbles(hwnd)) != bubbles):
+                    raise Trouble("another page is showing now, so I stopped waiting")
+                if outer:
+                    top, url = outer
+                    if (not page.still_there(expected=top) or top.CurrentIsOffscreen or pages.address_of(top) != url
+                            or not all(pages.holds_spot(pages.box_of(d), x, y) for d in (top, page.doc))
+                            or self.parents(page, page.doc, top) != frames):
+                        raise Trouble("the page around that spot changed, so I did not press it")
+                elif not page.still_there():
                     raise Trouble("another page is showing now, so I stopped waiting")
                 live = local(self.scene(page))
                 if len(live) != len(near) or any(a[:3] != b[:3] or not pages.client().CompareElements(a[3], b[3])
@@ -831,6 +842,11 @@ class React:
             if colour:
                 hwnd, doc, address, near = page.at["window_id"], page.doc, page.url, local(scene)
                 bubbles = tuple(h for h, _ in pages.bubbles(hwnd))
+                # A second document found by Page.once may instead be a sibling
+                # or another tab. Only a proven child of the original page counts.
+                outer = getattr(page, "outer_page", None)
+                if outer:
+                    frames = self.parents(page, doc, outer[0])
             if not hits:
                 if not self.unchanged(page, row, scene) and not colour:
                     # A new button can cover the spot during the full reading, even without navigation.

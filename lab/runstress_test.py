@@ -154,6 +154,47 @@ for pause in (True, False):
     ok("the branch resumes once without repeating its first step", host.did == ["press Tab", "type hello", "press Enter"] and told == [7, 7, 7], (host.did, told))
     h.close()
 
+# A condition can begin with no earlier wait. A wait inside it belongs to
+# the branch, not to the window where the condition was first read.
+for case in ("again", "nested", "changed", "closed", "continued"):
+    nested = case in ("nested", "continued")
+    export = ["open Twitch", "wait until it says Ready"] + ["ask me before you go on"] * (case == "continued") + ["press Enter"]
+    host, h = begin("condition_" + case, stream_mode=["if it says Offline, run tea, otherwise type wrong", "ask me before you go on"],
+                    tea=["if it says Offline, run export"] if nested else export, export=export)
+    host.yes, at, live, read, told, do = False, [7], {7: 107, 9: 109}, [], [], host.do
+    text_at = {7: "Offline", 9: "Ready"}
+    h.front, h.standing, h.window_identity = lambda: at[0], lambda: set(live), live.get
+    def shown(hwnd):
+        hwnd = hwnd or at[0]
+        read.append(hwnd)
+        return text_at[hwnd]
+    def launch(text, window=None, still=None):
+        if not still(): return dict(status="stopped")
+        told.append((text, window))
+        if text == "open Twitch":
+            at[0] = 9
+            return dict(status="done", steps=[dict(do="open")])
+        return do(text)
+    h.shown, host.do = shown, launch
+    h.begin("stream mode"); over(h)
+    if case == "continued":
+        at[0] = 7
+        say(h, "go on"); over(h)
+        host.yes = True
+    expected = [7] * (1 + nested) + [9]
+    ok(f"the branch waits in the app it opened ({case})", read == expected and told == [("open Twitch", None), ("press Enter", 9)], (read, told))
+    at[0] = 9; told.clear(); read.clear()
+    if case == "closed": live.pop(7)
+    if case == "changed": text_at[7] = "Online"
+    back = say(h, "go on from step one" if case == "nested" else "do step one again"); over(h)
+    if case == "closed":
+        ok("a missing condition window cannot redirect the branch", isinstance(back, Trouble) and not told and not read and h.state["course"].get("asked"), (back, read, told))
+    elif case == "changed":
+        ok("a replay reevaluates the original condition", read == [7] and told == [("type wrong", 7)], (read, told))
+    else:
+        ok(f"replaying the condition starts before its inner wait ({case})", read == expected and told == [("open Twitch", 7), ("press Enter", 9)], (read, told, back))
+    h.close()
+
 # ---- a pause after a wait
 host, h = begin("paused_window", stream_mode=["wait until it says Ready", "ask me before you go on", "type hello"])
 h.window, host.yes, at, told, do = "Ready", False, [7], [], host.do

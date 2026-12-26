@@ -1332,7 +1332,8 @@ class Page(Window):
     """Same as a Window for the brain: rows with ids. Only what is visible on the page is listed."""
     settle_for = 2.5
     in_bar = False                              # an address is being typed, so it is right that the address field has the cursor
-    kept, keeps = "title doc tabs body url rows options labels text snapshot blind canvas asks".split(), Known
+    kept, keeps = "title doc outer_page tabs body url rows options labels text snapshot blind canvas asks".split(), Known
+    outer_page = None                          # the browser's document when the reading below chose a different one
     url, title, body, tabs, doc = "", "", (), (), None              # until it has been read
     home = None                 # a browser window belongs to no other, see onward() in pilot.py
     loudness = None             # what the video's sound was before it was changed, for undo
@@ -1490,7 +1491,9 @@ class Page(Window):
                         self.doc = awake(root, hwnd)
             if self.doc and fox(hwnd) and (page := tuple(self.doc.GetRuntimeId())) != known.page:
                 known.page, known.since = page, time.perf_counter()
-            self.allow(hwnd, (self.doc.GetCurrentPropertyValue(VALUE) or "") if self.doc else "")        # before anything on it is read
+            outer = self.doc
+            address = (outer.GetCurrentPropertyValue(VALUE) or "") if outer else ""
+            self.allow(hwnd, address)        # before anything on it is read
             self.tabs = tabs(hwnd)
             if self.doc and fox(hwnd) and self.doc.CurrentIsOffscreen:
                 if behind(self.doc):
@@ -1524,6 +1527,7 @@ class Page(Window):
             self.url = (self.doc.GetCurrentPropertyValue(VALUE) or "") if self.doc else ""
             if known.layers:
                 self.allow(hwnd, self.url)
+            self.outer_page = (outer, address) if self.doc is not outer and not a.CompareElements(self.doc, outer) else None
             if not self.doc:
                 body = rows_of(root.FindAllBuildCache(4, a.showing, a.wanted), known, False)
             question = lambda rows: " ".join(r["label"] for r in rows if r["role"] == "Text")[:400] if any(r["focused"] and r["role"] == "Button" for r in rows) else ""
@@ -1583,6 +1587,7 @@ class Page(Window):
         """Stops here when this is an app or a site that he wants left alone. Nothing of it stays, not even its title."""
         shut = gaming.closed(hwnd, url)
         if shut:
+            self.outer_page = None
             self.title, self.url, self.doc, self.tabs, self.body, self.rows, self.options, self.labels, self.text = "(private)", "", None, [], (), {}, {}, [], ""
             raise Private(shut)
 
@@ -3650,11 +3655,12 @@ class Page(Window):
         """Is it another page than that one? No as long as one of them cannot be told."""
         return bool(old) and self.which() not in (old, None)
 
-    def still_there(self):
+    def still_there(self, *, expected=None):
         """Is the page that was read here the one that shows?"""
         try:
             now = showing(client().ElementFromHandle(self.at["window_id"]), self.at["window_id"])
-            return bool(now and self.doc and client().CompareElements(now, self.doc))
+            doc = self.doc if expected is None else expected
+            return bool(now and doc and client().CompareElements(now, doc))
         except comtypes.COMError:
             return False
 

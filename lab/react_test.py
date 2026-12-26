@@ -126,7 +126,7 @@ def light_in_button():
         el = Fake(CurrentName="Ready", CurrentIsEnabled=True, CurrentControlType=50000,
                   CurrentBoundingRectangle=Fake(left=10, top=10, right=310, bottom=70))
         el.BuildUpdatedCache = lambda cache: el
-        row = dict(id=3, label="Ready", role="Button", selected=None, enabled=True, at=box, el=el, web=True)
+        row = dict(id=3, label="Ready", role="Button", value="", selected=None, enabled=True, at=box, el=el, web=True)
         doc = Fake(CurrentBoundingRectangle=Fake(left=0, top=0, right=320, bottom=80),
                    GetCurrentPropertyValue=lambda key: "https://game.test/")
         parent = Fake(GetRuntimeId=lambda: (8,), CurrentName="Game", CurrentControlType=50026,
@@ -154,6 +154,12 @@ def light_in_button():
             if change == "ask-row": page.rows[3] = dict(row, el=Fake())
             if change == "ask-tab": page.still_there = lambda: False
             if change == "ask-blind": page.blind = True
+            if change == "ask-frame-tab": root.visible = Fake(**vars(top))
+            if change == "ask-frame-url": top.GetCurrentPropertyValue = lambda key: "https://host.test/checkout"
+            if change == "ask-frame-hidden": top.CurrentIsOffscreen = True
+            if change == "ask-frame-outside": top.CurrentBoundingRectangle.left = 100
+            if change == "ask-frame-parent": doc.up = modal
+            if change == "ask-frame-replaced": page.doc = Fake(**vars(doc))
             return change != "ask-no"
         def about(owner, step, window, approved, protected):
             assert protected and approved is page.rows[3] and step == dict(do="click", id=3, careful="Confirm")
@@ -195,13 +201,32 @@ def light_in_button():
         r.unchanged = refresh
         client = Fake(wanted=None, CompareElements=lambda a, b: a is b,
                       ControlViewWalker=Fake(GetParentElement=lambda e: el.parent if e is el else doc))
+        if "frame" in change:
+            # Page.once sees an empty browser document, then selects the richer document inside it.
+            top = Fake(CurrentIsOffscreen=False, CurrentBoundingRectangle=Fake(left=0, top=0, right=350, bottom=120),
+                       GetCurrentPropertyValue=lambda key: "https://host.test/", FindAllBuildCache=lambda *a: [])
+            root = Fake(CurrentName="Practice", visible=top)
+            parent.up = modal.up = top
+            doc.up = None if change == "frame-sibling" else parent
+            doc.FindAllBuildCache = lambda *a: [row, dict(id=4, role="Text", label="Practice", value="", selected=None, at=(0, 0, 5, 5))]
+            client.showing, client.ElementFromHandle = None, lambda hwnd: root
+            client.RawViewWalker = Fake(GetParentElement=lambda el: el.up)
+            page.known_page = Fake(layers=False, placed=True)
+            page.allow, page.now, page.paints_in, page.choices, page.painted = nothing, nothing, nothing, dict, {}
+            page.still_there = lambda **kw: react.pages.Page.still_there(page, **kw)
         with patch.object(react.pages, "client", return_value=client), patch.object(react.pages, "depth", return_value=None), \
                 patch.object(react.pages, "bubbles", return_value=bubbles), patch.object(engine.native, "kind", return_value="Chrome"), \
                 patch.object(engine.native, "press", side_effect=AssertionError("never dispatch a native click")), \
                 patch.object(engine.gaming, "closed", return_value=False), patch.object(engine.handover, "above", return_value=False), \
                 patch.object(engine.door, "ask", nothing), patch.object(engine.held, "let_go", nothing), patch.object(engine.java, "waits", return_value=False), \
                 patch.object(engine.proof, "Press", return_value=Fake()), patch.object(engine.undo, "about", about), \
-                patch.object(react.pages, "rows_of", return_value=[row]):
+                patch.object(react.pages, "rows_of", return_value=[row]), \
+                patch.object(react.pages, "showing", side_effect=lambda root, hwnd: root.visible):
+            if "frame" in change:
+                with patch.multiple(react.pages, fox=lambda hwnd: False, tabs=lambda hwnd: [], pages_in=lambda *a: [top, doc],
+                                    rows_of=lambda rows, *a: rows, tidy=lambda rows: rows):
+                    react.pages.Page.once(page)
+                assert page.doc is doc and page.known_page.layers and not page.still_there()
             look = r.painted(page, "green", None)
             light[:] = (0, 255, 0)
             target, = look().values()
@@ -212,7 +237,7 @@ def light_in_button():
                     r.press(target, page, dict(colour="green"), clock())
             except (react.Stop, react.Trouble, react.No, engine.Halt):
                 pass
-        if change in ("ask", "ask-named"):
+        if change in ("ask", "ask-named", "ask-frame"):
             check("approval kept the ordinary serializable click and Undo receipt",
                   receipts == ["started", dict(do="click", id=3, careful="Confirm")] and
                   len(pilot.steps) == 1 and json.loads(json.dumps(pilot.steps))[0]["id"] == 3, receipts)
@@ -226,13 +251,17 @@ def light_in_button():
     check("approval presses only the original light", got == ([(36, 40)], [(3, "Confirm")]), got)
     got = attempt("ask-named")
     check("a named button still uses the ordinary approved click", got == ([(160, 40)], [(3, "Confirm")]), got)
-    for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind"):
+    for change in ("frame", "canvas-frame", "ask-frame"):
+        got = attempt(change)
+        check(f"the same nested document accepts its exact spot: {change}", got == ([(36, 40)], [(3, "Confirm")] if change == "ask-frame" else []), got)
+    for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind",
+                   "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced"):
         got = attempt(change)
         check(f"the question cannot authorize a different spot: {change}", got == ([], [(3, "Confirm")]), got)
     got = attempt("canvas")
     check("the unchanged canvas accepts one tap on a cached reading", got == ([(36, 40)], []), got)
     for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop",
-                   "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab"):
+                   "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab", "frame-sibling"):
         got = attempt(change)
         check(f"no press on a changed light or button: {change}", got == ([], []), got)
 
