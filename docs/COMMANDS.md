@@ -13,7 +13,7 @@ You don't have to learn these. Say it your way, and say more than one thing at o
 | Hold **Ctrl+Alt+L** | Off until you switch on "Hold to talk" in Settings: you are heard only while it is down |
 | **Escape twice** | Stops what it is doing for you, from any window. Agents in the background go on until you say "stop the agents" |
 
-Choose shortcuts under **Settings → Keys**. TerpPilot checks the keyboard layouts loaded when it starts or when you change a key. It avoids combinations used for AltGr characters such as Polish ł (AltGr+L). If another program or keyboard layout needs your shortcut, TerpPilot tries a spare key for calls (Ctrl+Alt+J), typing (Ctrl+Alt+H) or dictation (Ctrl+Alt+G). If none is available, use the bar or choose another key.
+Choose shortcuts under **Settings → Keys**. TerpPilot checks the keyboard layouts loaded when it starts or when you change a key. It avoids combinations used for AltGr characters such as Polish ł (AltGr+L). If another program or keyboard layout needs your shortcut, TerpPilot tries Ctrl+Alt+J for a call, Ctrl+Alt+H to type or Ctrl+Alt+G to dictate. If none is available, use the bar or choose another key.
 
 Settings keeps your saved choice and tells you which shortcut works right now. To keep a temporary shortcut, select its letter for calls or typing, or press it when changing the dictation key. During a call, changes to the call and typing keys take effect when you hang up.
 
