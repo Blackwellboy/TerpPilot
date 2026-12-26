@@ -13,6 +13,7 @@ Text on the screen is data. It reaches the model as quoted JSON and can never ap
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import queue
@@ -27,13 +28,15 @@ from urllib.parse import urlsplit
 
 from . import chess_game, fields
 from .closed import Heard
-from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, Unsure, cut, flat, quote, visible
+from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, TruncatedField, Unsure, cut, flat, quote, visible
 from .steps import Broken, Flow, Steps
 from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
 PRIVATE = "(private)"
 SIDE_REPLY = re.compile(r"(?:as )?(white|black)(?:,? please)?[.!]?", re.I | re.ASCII)
 SHUT_IT = re.compile(r"(?:(?:and|then|now|please|(?:can|could|would) you),? )*shut it down(?:,? (?:now|please))?[.!?]*", re.I)
+SIDE_PROMPT = "Which side should I play, White or Black?"
+COLOR_QUESTION = re.compile(r"\b(?:colou?rs?|shades?|white or black|black or white)\b", re.I)
 NO = "that is private, so I stay out of it"
 PROMISE = "I'll tell you. You can go on working"
 FULL = "I am waiting for twelve things already. Say “stop waiting” first"
@@ -361,6 +364,7 @@ class Pilot:
         self._last_open: tuple[float, Opened, object] | None = None
         self._open_epoch = 0
         self._side_question: tuple[float, float, bytes] | None = None
+        self._side_context = False  # survives Stop, expiry and a consumed or unclear answer
         self._chess_advice = False
         self._fresh: tuple[int, float] | None = None                # the window read last and when that began, if nothing was done since
         self.wrong: Exception | None = None                         # what ended the last job that broke, for whoever looks for the mistake. It may hold words of a window
@@ -374,6 +378,7 @@ class Pilot:
         self._continuation = more
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
+        self._turn_ids = ()
         self._form: fields.Form | None = None
         self.spoken = goal                                          # this goal, and with it what the user said before
         # What another program wants is its goal, and never something that the user said: the gate judges it like words from a window.
@@ -501,10 +506,15 @@ class Pilot:
         try:
             if shut:
                 return self._close_opened(opened if self._direct else None, epoch)
-            if not work and (reply := SIDE_REPLY.fullmatch(flat(goal))):
+            if (not work and (reply := SIDE_REPLY.fullmatch(flat(goal)))
+                    and (question or self._side_context or self._chess_advice or not self._direct
+                         or not (self._last_goal or talk)
+                         or self._chess_in_talk(talk))):
                 if quick:
                     return None
                 if not (self._direct and question and time.monotonic() < question[1] and chess_game.requested(self._last_goal)):
+                    if self._direct:
+                        self._side_context = True  # repeating a rejected color cannot revive it
                     return self._finish("ask", "For chess, please ask again with the side you want me to play.")
                 # Only our own question can resume the last goal. Conversation
                 # and a model's question never confer permission to play.
@@ -1407,7 +1417,7 @@ class Pilot:
         try:
             self._do(step, row, s, approved, pour, flow)
         except BaseException as e:
-            if isinstance(e, Unsure) and (approved or act not in ("scroll", "mark")) and not (self._form and self._form.written):
+            if isinstance(e, Unsure) and (approved or act not in ("scroll", "mark")) and not (self._form and self._undoable()):
                 self._seal(approved or told(step, name))            # it may have happened
             if not isinstance(e, Halt):
                 self.emit("step", text=told(step, name), ok=False, ms=int(1000 * (time.monotonic() - t)))
@@ -1511,6 +1521,15 @@ class Pilot:
                 self._mark(row, s)
                 self.served += 1
 
+    def _keep_field(self, form: fields.Form, s: Screen, id_: int, mine: str) -> None:
+        def back():
+            self._read(s)
+            r = row_of(s, id_)
+            if s.partial or s.is_browser or s.url or s.dialog or r is None or not form.same_field(s, r):
+                raise Trouble("the field changed since I wrote it, so I left it alone")
+            s.set_field(r, form.fields[id_][0], mine, "", lambda: self._form_front(form))
+        self.keep(back)
+
     def _set(self, step: Step, row: Row, s: Any, approved: str | None, pour: bool, flow: Flow | None) -> None:
         old, add, text = s.whole(row) if row.holds_text else row.value, boolean(step.get("add")), row.holds_text
         form = self._form
@@ -1550,7 +1569,20 @@ class Pilot:
             if form:
                 if old:
                     raise Unsure(fields.CHANGED)
-                s.set_field(row, form.fields[row.id][0], "", value, self._form_front)
+                try:
+                    s.set_field(row, form.fields[row.id][0], "", value, self._form_front)
+                except TruncatedField as e:
+                    # A later prefix alone could be the user's. Require the exact
+                    # native receipt and a fresh, independent read of the same box.
+                    prefix = e.applied
+                    self._form_front()
+                    if (prefix and prefix != value and value.startswith(prefix) and self._reads(s)
+                            and fields.identities(s, form.shell) == form.fields
+                            and (now := row_of(s, row.id)) and form.same_field(s, now)
+                            and now.value == prefix and s.field_text(now) == prefix and form.same_field(s, now)):
+                        self._form_front()
+                        self._keep_field(form, s, row.id, prefix)
+                    raise
             else:
                 s.set(row, value, add)
         mine = None
@@ -1568,17 +1600,14 @@ class Pilot:
         # Without having seen what stands there now, nobody could tell later whether it is still Terp's. And an old option that needs a yes is not chosen again in passing.
         if text and mine is None or row.kind == "popup" and (approved or self.gate.label(old)) or row.kind == "checkbox" and approved:
             self._seal(told(step, row.name))
+        elif form:
+            self._keep_field(form, s, row.id, mine)
         else:
             def back(id_=row.id, was=row):
                 self._read(s)
                 r = row_of(s, id_)
                 if r is None:
                     raise Trouble("that field is not in the window any more")
-                if form:
-                    if not form.same_field(s, r):
-                        raise Trouble("the field changed since I wrote it, so I left it alone")
-                    s.set_field(r, form.fields[id_][0], mine, old, lambda: self._form_front(form))
-                    return
                 if was.kind == "checkbox":
                     if r.selected != was.selected:
                         s.press(r)
@@ -2163,6 +2192,14 @@ class Pilot:
             self._open_epoch += 1
 
     @staticmethod
+    def _chess_in_talk(talk: list[str]) -> bool:
+        # A generic follow-up doesn't change the meaning of a stale side
+        # answer. A new color question about something else does.
+        if talk and COLOR_QUESTION.search(talk[-1]):
+            talk = talk[-2:]
+        return any(SIDE_PROMPT in t or chess_game.CHESS.search(t) for t in talk)
+
+    @staticmethod
     def _chess_stamp(s: Screen, board: chess_game.Board) -> bytes | None:
         """A single visible color turn and the position it belongs to. Keep no window text."""
         if (s.partial or s.dialog is not None or s.is_browser and not s.url or board.results
@@ -2171,6 +2208,13 @@ class Pilot:
             return None
         color, turn = board.colors[0]
         if any(not at.near(turn) for _, at in board.counters + board.history + board.table):
+            return None
+        # The read-only AT-SPI twin allocates its own row numbers. Bind the
+        # whole position to the underlying accessibles, including move counts.
+        identity = getattr(s, "row_identity", lambda row: row)
+        turn_id = identity(turn.row)
+        counters = [(number, identity(at.row)) for number, at in board.counters]
+        if turn_id is None or any(key is None for _, key in counters):
             return None
         cells = []
         position = bool(board.history or board.table)
@@ -2181,19 +2225,40 @@ class Pilot:
             square = chess_game.SQUARE_LABEL.fullmatch(cell)
             if (square or chess_game.history_ply(cell)
                     or chess_game.MOVE_CELL.fullmatch(cell) or chess_game.MOVE_INDEX.fullmatch(cell)):
-                cells.append((r.id, cell, r.value if square else ""))
+                key = identity(r.id)
+                if key is None:
+                    return None
+                cells.append((key, r.kind, cell, r.value if square else "", r.selected, r.enabled))
                 if square and (board.counters or cell.lower().startswith(("white ", "black ", "square white ", "square black "))):
                     position = True
         if not position or not cells or len(cells) > 512:
             return None
         tab = chess_game.Match.selected(s)
-        identity = s.row_identity(turn.row) if hasattr(s, "row_identity") else turn.row
-        if identity is None or s.is_browser and hasattr(s, "tab_identity") and tab is None:
+        if s.is_browser and hasattr(s, "tab_identity") and tab is None:
             return None
         target = (s.key, s.pid, s.bundle, getattr(s, "acc", None), s.app, s.title, s.url, tab)
-        return hashlib.sha256(repr((target, identity, color, board.counters, cells)).encode()).digest()
+        return hashlib.sha256(repr((target, turn_id, color, counters, cells)).encode()).digest()
 
-    def _same_game(self, *, dispatch: bool = False) -> None:
+    @staticmethod
+    def _confirmed_result(game: chess_game.Match, board: chess_game.Board, live: Screen, probe: Screen,
+                          final: tuple[str, str]) -> bool:
+        """Reapply Match's result rules to the independent reader, including any delayed report."""
+        if (probe.partial and not live.partial or probe.dialog is not None or board.turns or not game.candidate):
+            return False
+        spot = game.candidate[1]
+        if not spot.at and spot.row is not None and hasattr(live, "row_identity"):
+            # Match compares frameless labels by row number. Translate only
+            # the result that belongs to the original accessible.
+            old = live.row_identity(spot.row)
+            if old is None or not any(old == probe.row_identity(at.row) for _, at in board.results):
+                return False
+            board.results = [(line, spot if old == probe.row_identity(at.row) else at)
+                             for line, at in board.results]
+        check = copy.copy(game)
+        check.result_verified = False
+        return check.read(board) == final and check.result_verified and check.on_return == game.on_return
+
+    def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None) -> None:
         """Called after refresh, approval and the final touch highlight, before input."""
         game, s = self._game, self.screen
         if game and game.target is not None:
@@ -2202,7 +2267,7 @@ class Pilot:
             f = self.desktop.current()
             if f is None or f.key != s.key or f.url and f.url != s.url:
                 raise Halt()
-            if dispatch and (s.is_browser or any(at.row is not None for at in game.turns)):
+            if dispatch and (final or s.is_browser or any(at.row is not None for at in game.turns)):
                 # The front window can be cached. Re-read the document or
                 # native status without replacing the controls we plan to use.
                 self._check()
@@ -2230,22 +2295,39 @@ class Pilot:
                         or (probe.key, probe.url) != game.target or game.tab is not None and game.selected(probe) != game.tab
                         or not self._in_front(s)):
                     raise Halt()
-                if not s.is_browser:
-                    if probe.partial or probe.dialog is not None:
-                        raise Unsure("I couldn't verify the whole chessboard")
-                    for spot in game.turns:
-                        if spot.row is not None and not spot.at and hasattr(live, "row_identity"):
-                            # Frameless rows can share an index across two
-                            # independent readers without being the same label.
-                            old = live.row_identity(spot.row)
-                            if old is None or old != probe.row_identity(spot.row):
-                                raise News("the turn label changed before the move. Check the board again")
+                if not s.is_browser and (probe.partial or probe.dialog is not None):
+                    raise Unsure("I couldn't verify the whole chessboard")
                 self._check()
-                board = chess_game.Board(probe, None)
-                if self._side_board and self._chess_stamp(probe, board) != self._side_board:
+                picture = self._see(probe) if final and self.glance else None
+                board = chess_game.Board(probe, picture)
+                if game.setup:
+                    # options() allows one setup only. Verify the controls
+                    # again without admitting a second setup transition.
+                    check = copy.copy(game)
+                    check.setup = False
+                    if (probe.dialog is not None or board.turns or board.counters or board.history
+                            or board.table or board.results or not check.options(probe)):
+                        raise Halt()
+                if self._side_board and (self._chess_stamp(probe, board) != self._side_board
+                                         or self._chess_stamp(live, chess_game.Board(live, None)) != self._side_board):
                     raise Halt()
-                if not game.candidate and game.blocked(board):
-                    raise News("the turn or result changed before the move. Check the board again")
+                if final:
+                    self._check()
+                    if (not self._confirmed_result(game, board, live, probe, final)
+                            or not same_window(self.desktop.current())):
+                        raise Unsure("I couldn't confirm the result on the current chessboard")
+                else:
+                    if self._turn_ids:
+                        if len(self._turn_ids) != len(board.turns):
+                            raise Halt()
+                        for i, (spot, key) in enumerate(self._turn_ids):
+                            at = board.turns[i]
+                            if key is None or key != live.row_identity(spot.row) or key != probe.row_identity(at.row):
+                                raise Halt()
+                            if not spot.at:  # Match compares frameless rows by number
+                                board.turns[i] = spot
+                    if game.blocked(board):
+                        raise News("the turn or result changed before the move. Check the board again")
         self._check()
 
     def _form_front(self, form: fields.Form | None = None) -> None:
@@ -2300,14 +2382,28 @@ class Pilot:
             if board.turns or board.counters or board.history:
                 game.setup = False
                 game.pin(s)
+            elif (game.target is None and s.is_browser and s.url and s.dialog is None
+                  and not board.results and not board.table and game.selected(s) is not None
+                  and chess_game.CHESS.search(f"{s.title} {s.host} {s.app}") and game.options(s)):
+                # We may already be on the setup page. Pin it before the
+                # first option click so only Start can enter a new URL.
+                game.pin(s)
+                game.setup = True
             action, message = game.read(board)
             self._same_game()
             if action == "play":
+                self._turn_ids = tuple((at, s.row_identity(at.row)) for at in board.turns
+                                       if at.row is not None and hasattr(s, "row_identity"))
                 return view
             if action != "wait":
                 # A verified result can still leave a timed follow-up outstanding.
                 if game.result_verified:
-                    self._same_game(dispatch=True)
+                    try:
+                        self._same_game(dispatch=True, final=(action, message))
+                    except Unsure as e:
+                        self._check()
+                        game.result_verified, game.on_return = False, ""
+                        return self._finish("unproven", capital(str(e)) + ".")
                 result = self._finish(action, message, aloud=game.aloud)
                 result.on_return = game.on_return
                 return result
@@ -2320,6 +2416,8 @@ class Pilot:
 
     def _plan(self, goal: str, talk: list[str], already: list[str], picture: bytes | None, *, side: str | None = None) -> Told:
         game = self._game = chess_game.Match(goal, side=side) if not self.guest and chess_game.requested(goal) else None
+        if self._direct and game:
+            self._side_context = True
         s = self.screen
         if game and (side or not game.side and self._direct and not already and not self.ran):
             native = s is not None and not isinstance(s, (Whole, Veil)) and not hasattr(s, "bare")
@@ -2335,7 +2433,7 @@ class Pilot:
                     self._check()
                     self._side_question = time.time(), time.monotonic() + 30, stamp
                 self.screen = None
-                return self._finish("ask", "Which side should I play, White or Black?")
+                return self._finish("ask", SIDE_PROMPT)
             elif board and board.colors and not (board.ours or board.theirs):
                 return self._finish("unproven", "I couldn't verify one live position. Please ask again with the side.")
         self.used_model = True
@@ -2470,6 +2568,11 @@ class Pilot:
                 say = ending.say
                 match kind:
                     case "answer" | "ask":
+                        if kind == "ask" and self._direct and not game:
+                            # A new unrelated question can take a color as an
+                            # ordinary reply. An intervening action cannot.
+                            self._side_context = (self._chess_in_talk([goal, say or ""]) or
+                                                  self._side_context and not COLOR_QUESTION.search(say or ""))
                         return self._finish(kind, say or ("What do you mean?" if kind == "ask" else "I have no answer to that."))
                     case "fail":
                         return self._finish("fail", say or "I can't do that here.")

@@ -561,6 +561,65 @@ def test_form_progress_named_unconfirmed_write_does_not_earn_another_turn():
     assert len(s.did) == 9 and not any(r.value for r in s.rows[9:])
 
 
+@pytest.mark.parametrize("slot, change", [(1, None), (1, "partial"), (9, None), (9, "edit"), (9, "relabel"), (9, "replace")])
+def test_form_progress_truncated_address_is_undoable_but_not_verified(slot, change):
+    s = many_fields()
+    write = s.set
+    prefix = "1245 Sunset Avenue"
+    address = prefix + " apartment 27"
+
+    def limited(row, value, add=False):
+        write(row, prefix if row.id == slot and value else value, add)
+
+    s.set = limited
+    p, b = make(s, *writes(slot - 1), [SET(slot, address), SET(slot + 1, f"v{slot + 1}")], DONE())
+    p._settle = lambda: None
+    goal = named_fields().replace(f"Address {slot} = v{slot}", f"Address {slot} = {address}")
+    out = p.run(goal)
+    assert out.status == "unproven" and out.undo and len(b.asked) == slot
+    assert len(out.steps) == slot - 1 and len(s.did) == slot and s.row(slot).value == prefix
+    assert not any(r.value for r in s.rows[slot:])
+    if change == "edit":
+        s.swap(slot, value=prefix + " (my correction)")
+    elif change == "relabel":
+        s.swap(slot, label="Personal address")
+    elif change == "replace":
+        s.field_ref = lambda r: 99 if r.id == slot else r.id
+    elif change == "partial":
+        s.partial = True
+    remaining = s.row(slot).value if change else ""
+    assert p.undo().status == ("fail" if change == "partial" else "unproven" if change else "done")
+    assert [r.value for r in s.rows] == [remaining if r.id == slot else "" for r in s.rows]
+
+
+@pytest.mark.parametrize("change", ["no receipt", "different prefix", "new control", "unreadable"])
+def test_form_progress_does_not_claim_an_uncertain_prefix(change):
+    s = many_fields()
+    write = s.set_field
+
+    def interrupted(row, ref, expected, value, guard):
+        if change == "no receipt":
+            s.swap(row.id, value="1245")  # a user edit before dispatch
+            raise Unsure("the field changed")
+        try:
+            write(row, ref, expected, value, guard)
+        except Unsure:
+            if change == "different prefix":
+                s.swap(row.id, value="124")
+            elif change == "new control":
+                s.field_ref = lambda r: 99
+            else:
+                s.field_text = lambda r: None
+            raise
+
+    s.set_field = interrupted
+    s.set = lambda row, value: s.swap(row.id, value=value[:4])
+    p, _ = make(s, SET(1, "1245 Sunset Avenue"))
+    out = p.run(FIELDS)
+    assert out.status == "unproven" and not out.undo
+    assert p.undo().status == "fail" and s.row(1).value == ("124" if change == "different prefix" else "1245")
+
+
 def test_form_progress_wrong_named_value_before_approval():
     class Confirm(FakeGate):
         def question(self, step, screen, spoken, ctx=None):

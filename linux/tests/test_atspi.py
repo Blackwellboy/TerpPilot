@@ -169,6 +169,40 @@ def test_form_progress_user_edit_wins_even_when_undo_saw_our_prefix(monkeypatch,
     assert not any(method == "SetTextContents" for _, _, method in bus.asked)
 
 
+@pytest.mark.parametrize("change", ["truncated", "refused", "timeout", "other text", "relabel", "unreadable"])
+def test_form_progress_only_acknowledged_truncation_reports_a_prefix(monkeypatch, change):
+    box = Thing(61, "Address", text="", states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    bus = Bus(monkeypatch, board)
+    s = S.AtspiScreen(board.acc)
+    r = rows(s)["Address"]
+    answer = bus.answer
+
+    def limited(a, iface, method, *args):
+        result = answer(a, iface, method, *args)
+        if method == "SetTextContents":
+            box.text = "1245"
+            if change == "refused":
+                return False
+            if change == "timeout":
+                return S.No("org.freedesktop.DBus.Error.NoReply")
+            if change == "other text":
+                box.text = "Personal"
+            if change == "relabel":
+                box.name = "Other address"
+            if change == "unreadable":
+                box.text = None
+        return result
+
+    monkeypatch.setattr(bus, "answer", limited)
+    with pytest.raises(S.Unsure) as failed:
+        s.set_field(r, box.acc, "", "1245 Sunset Avenue", lambda: None)
+    assert isinstance(failed.value, S.TruncatedField) == (change == "truncated")
+    if change == "truncated":
+        assert failed.value.applied == "1245" and "1245" not in str(failed.value)
+    assert sum(method == "SetTextContents" for _, _, method in bus.asked) == 1
+
+
 @pytest.mark.parametrize("old, value", [("", "Ann"), ("Ann", "")], ids=["write", "undo"])
 @pytest.mark.parametrize("when", ["during_guard", "during_read"])
 def test_form_progress_hidden_field_is_left_alone(monkeypatch, old, value, when):

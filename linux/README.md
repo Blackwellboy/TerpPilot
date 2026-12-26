@@ -189,6 +189,14 @@ XFCE and MATE on Wayland run on one of the desktops in the lines above, mostly l
 
 Real keys and the mouse are only needed where a control does not answer by itself: games, drawings, some terminals. To bind the key by hand, `terppilot bind` gives you the line.
 
+**On Omarchy**, try “Open Activity” for btop or “Open Music TUI” for cliamp. TerpPilot looks for installed menu entries.
+For “music player” and other general names, it checks your desktop defaults before trying Omarchy’s choices.
+To open Remote Omarchy, say its full name.
+
+Omarchy’s dictation shortcuts stay in place. If you need a manual Talk toggle, run `terppilot bind` inside Hyprland.
+It skips shortcuts reported as taken and labels the Lua binding **TerpPilot Talk**. It warns if `hyprctl` is unavailable
+or some shortcuts couldn’t be read. Check **Super+K** before adding it. Leave the manual binding out when the automatic shortcut works.
+
 **Known limits by app**
 
 - **Chrome and Electron apps**, such as VS Code, Slack and Discord, tell about their controls only if they were started with accessibility on. The installer offers to switch that on, and it counts from your next sign-in.

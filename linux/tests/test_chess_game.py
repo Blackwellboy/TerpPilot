@@ -401,6 +401,53 @@ def test_requested_ending_must_survive_both_score_reads(reason, score, first, se
     assert score in report
 
 
+@pytest.mark.parametrize("goal, caption, score, immediate, deferred", [
+    ("Play chess and tell me who won", "White won by checkmate", "1-0", "White won by checkmate", ""),
+    ("Play chess", "Black won", "0-1", "Black won", ""),
+    ("Play chess until stalemate", "Stalemate", "½-½", "Stalemate", ""),
+    ("Play chess until checkmate. Tell me who won when I return.", "White won by checkmate", "1-0", "", "White won by checkmate"),
+    ("Play chess. Tell me who won. Report the score when I return.", "White won by checkmate", "1-0", "White won", "1-0"),
+    ("Play chess. Report the score. Tell me who won when I return.", "Black won", "0-1", "0-1", "Black won"),
+])
+def test_matching_score_corroborates_the_caption_even_without_a_score_request(goal, caption, score, immediate, deferred):
+    match = game.Match(goal)
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", "Move 3")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label=caption)
+    s.swap(2, label=score)
+    assert match.read(game.Board(s, None)) == ("wait", "")
+    assert not match.result_verified and not match.on_return
+    s.swap(1, label=score)
+    s.swap(2, label=caption)
+    status, now = match.read(game.Board(s, None))
+    assert status == "done" and match.result_verified
+    assert match.aloud == bool(immediate) and bool(match.on_return) == bool(deferred)
+    for expected, report in ((immediate, now), (deferred, match.on_return)):
+        assert expected in report
+        assert (score in report) == (expected == score)
+        if not expected or expected == score:
+            assert "won" not in report
+
+
+@pytest.mark.parametrize("bad", ["old caption", "old score", "opposite", "draw", "changed", "personal"])
+def test_unrequested_score_cannot_hide_stale_or_conflicting_evidence(bad):
+    match = game.Match("Play chess and tell me who won")
+    caption, score = "White won by checkmate", "1-0"
+    old = {"old caption": caption, "old score": score}.get(bad, "Move 3")
+    s = FakeScreen([row(1, "text", "Your turn"), row(2, "text", old)], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="You lost" if bad == "personal" else caption)
+    s.swap(2, label={"opposite": "0-1", "draw": "½-½"}.get(bad, score))
+    if bad == "changed":
+        assert match.read(game.Board(s, None)) == ("wait", "")
+        s.swap(2, label="0-1")
+    status, report = match.read(game.Board(s, None))
+    assert status == "unproven" and "won" not in report
+    assert not match.result_verified and not match.on_return
+
+
 @pytest.mark.parametrize("mode", ["old", "sidebar", "conflict", "partial"])
 def test_requested_ending_cannot_borrow_a_mate(mode):
     match = game.Match("Play chess until checkmate. Tell me the final score.")

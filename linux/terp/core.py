@@ -37,6 +37,13 @@ class Unsure(Exception):
     """It may have been done, or not. Nobody should do it a second time without looking."""
 
 
+class TruncatedField(Unsure):
+    """An acknowledged write to a blank field left this exact prefix. For guarded Undo only."""
+    def __init__(self, applied: str):
+        super().__init__("the field kept only part of the text I wrote")
+        self.applied = applied
+
+
 class Halt(Exception):
     """The user said stop."""
 
