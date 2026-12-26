@@ -627,7 +627,7 @@ class Session:
                 if when.row(step, time.time()) != expected:
                     return False
                 if set(step) == {"at", "for", "on"}:
-                    if not step["for"] or timers.bare(step["for"]) != expected["what"]:
+                    if not step["for"] or privacy.secret(step["for"]) or timers.bare(step["for"]) != expected["what"]:
                         return False
                 elif set(step) != {"at", "alarm", "on"} or step["alarm"] is not True:
                     return False
@@ -3800,6 +3800,9 @@ class Session:
             if stopped:
                 n = len(r.get("steps") or [])
                 say = r["say"] if r.get("report") else too_long(n) if errand and errand.late else self.halfway(n)
+                if r.get("saved_reminders") and r["status"] != "stopped":
+                    # Stop crossed a completed disk write. No planner text or score.
+                    say = "I stopped. " + r["saved_reminders"]
                 self.push(t="result", status="stopped", text=say, ms=took, **way)
                 if errand and ("user", goal) in self.recent:        # "ok do it after all" has to know what "it" is. Behind his words, because he may have typed on since
                     at = len(self.recent) - self.recent[::-1].index(("user", goal))

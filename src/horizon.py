@@ -144,10 +144,15 @@ def split_reminder(goal):
     if not (m := SEPARATE.search(text)) or QUOTED.search(goal):
         return text, None
     prefix, what = text[:m.start()], m["what"]
-    if (bool(m["alarm"]) == bool(what) or not _clock(m["clock"])
-            or what and (len(what) > 120 or DEPENDENT.search(what))
-            or not any(x.end() == len(prefix) and not x["analysis"] for x in TIMED_DETAIL.finditer(prefix))
-            or re.search(r"\b(?:if|unless|whether|never|not|don't|instead|alarm|reminder|remind)\b", prefix, re.I)):
+    report = next((x for x in TIMED_DETAIL.finditer(prefix) if x.end() == len(prefix) and not x["analysis"]), None)
+    if not report or bool(m["alarm"]) == bool(what) or not _clock(m["clock"]):
+        return text, None
+    # "Then tell me" orders the report. "After the game ends" can govern
+    # both the report and the alarm, so neither is an independent request.
+    lead = re.sub(r"\bthen (?:please )?$", "", prefix[:report.start()], flags=re.I)
+    if (what and (len(what) > 120 or DEPENDENT.search(what))
+            or re.search(r"\b(?:if|unless|whether|never|not|don't|instead|alarm|reminder|remind|after|before|once|"
+                         r"when|whenever|until|then|while|only|provided|upon|as soon as)\b", lead, re.I)):
         return text, None
     return prefix, m
 
@@ -156,7 +161,7 @@ class FollowUp:
     """What the owner asked for, before a planner has seen the board."""
     def __init__(self, goal):
         details = []
-        self.separate, self.task = None, ""
+        self.separate, self.task, self.private = None, "", False
         text, extra = split_reminder(goal)
         _play_terms(text, details)
         self.timed = bool(details)
@@ -171,16 +176,20 @@ class FollowUp:
             return
         if m.string[m.end():].strip(".!? ") or re.search(r"\b(?:if|unless|whether|don't|do not|never|not|back|return|privately|quietly)\b", text, re.I):
             return
+        # The independent reminder has its own exact time. A vague time for
+        # the report isn't permission to guess that time or drop the reminder.
+        self.began = time.time()
+        if extra:
+            import privacy
+            if extra["what"] and privacy.secret(extra["what"]):
+                self.private = True
+                return
+            self.task = extra["task"]
+            self.separate = self._independent(extra)
         at = m["when"].strip().casefold()
-        if not at.startswith("at "):
-            return
-        self.at = _clock(at[3:])
-        if self.at:
-            self.began = time.time()
+        if at.startswith("at "):
+            self.at = _clock(at[3:])
             self.field = m["detail"].split()[-1].casefold()
-            if extra:
-                self.task = extra["task"]
-                self.separate = self._independent(extra)
 
     def _independent(self, extra):
         import reflex

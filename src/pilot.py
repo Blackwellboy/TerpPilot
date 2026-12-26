@@ -2871,6 +2871,8 @@ class TerpPilot:
             if not offer or not self.save_game_reminder or self.guest:
                 return ""
             step, expected = offer
+            if "for" in step and privacy.secret(step["for"]):
+                return ""
             when_due = step["on"] + " at " + step["at"]
             name = "alarm" if step.get("alarm") else "chess result reminder" if score else "reminder"
             label = f" with “{step['for']}”" if "for" in step else ""
@@ -2886,12 +2888,16 @@ class TerpPilot:
                     if left_target() or getattr(self.window, "partial", False) or game.result(proof, self.window) != score:
                         raise Halt()
                 if not said_more() and time.time() < expected["at"] and self.save_game_reminder(step, expected):
-                    return f"I saved {'an' if name == 'alarm' else 'a'} {name} for {when_due}."
+                    notice = f"I saved {'an' if name == 'alarm' else 'a'} {name} for {when_due}."
+                    receipts.append(notice)
+                    return notice
                 self.check()
             except (Stop, pc.Trouble, OSError, ValueError):
                 pass
             return ""
 
+        # A correction can replace the game, but cannot un-save an approved alarm.
+        receipts = []
         scheduled = {}  # An independent alarm needn't wait for the game, even if the planner forgets it.
 
         def finish(status, say, **extra):
@@ -2935,13 +2941,17 @@ class TerpPilot:
             if self.past.report and status != "stopped":
                 ok, back = self.past.report
                 status, say = ("ask" if back.endswith("?") else "answer") if status == "done" and not ok else status, back if all(s["do"] == "undo" for s in self.steps) else f"{back} {say}"
-            if game and status != "stopped" and (task := game.followup.task):
-                if notice := scheduled.get(task):
-                    say = (say + " " + notice).strip()
-                else:
-                    if status == "done":
-                        status = "unproven"
-                    say += " I couldn't save the separate " + ("alarm." if "alarm" in task.lower() else "reminder.")
+            if game and status != "stopped" and (task := game.followup.task) and not scheduled.get(task):
+                if status == "done":
+                    status = "unproven"
+                say += " I couldn't save the separate " + ("alarm." if "alarm" in task.lower() else "reminder.")
+            if receipts:
+                extra["saved_reminders"] = " ".join(receipts)
+                if status == "stopped":
+                    say, extra["report"] = "I stopped.", True
+                for receipt in receipts:
+                    if receipt not in say:
+                        say = (say + " " + receipt).strip()
             return dict(status=status, say=say, steps=self.steps, calls=calls, repairs=repairs,
                         first_action_ms=self.first, total_ms=round(1000 * total), focus_ms=round(self.focus_ms), **extra)
 
@@ -2954,9 +2964,12 @@ class TerpPilot:
         while calls < turns:
             if self.halted or progress and self.gone() or left_target():
                 return finish("stopped", "")
+            if game and not head and game.followup.private and not said_more():
+                return finish("ask", "I left that reminder private. Can you ask again without the secret?")
             if (game and not head and (task := game.followup.task) and task not in scheduled and not said_more()):
                 try:
                     scheduled[task] = save_once(game.followup.separate)
+                    acted = acted or bool(scheduled[task])
                 except Halt:
                     return finish("stopped", "")
                 if self.halted or self.gone() or left_target():
@@ -3035,7 +3048,7 @@ class TerpPilot:
                         mended, broke = mended + 1, item
                         break
                     self.emit("fault", error=item)
-                    return finish("error", brains.plainly(item), why=(repr(item) + " " + getattr(item, "why", ""))[:500], broke=item, untouched=calls == 1 and not self.steps and not trouble)
+                    return finish("error", brains.plainly(item), why=(repr(item) + " " + getattr(item, "why", ""))[:500], broke=item, untouched=calls == 1 and not self.steps and not receipts and not trouble)
                 if trouble or ending or misheard or more or stale:       # drain: nothing runs after a problem or an ending
                     continue
                 if second or late:
