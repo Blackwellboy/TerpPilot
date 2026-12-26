@@ -839,7 +839,12 @@ ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許"
 
 def mandarin_breaks(text, w):
     closing = []
-    title_end = key_end = None
+    title_end = key_start = key_end = None
+    endings = "。.!！?？…"
+    # Ctrl+. is a shortcut. In Ctrl+S. the period ends a sentence.
+    modifier = r"(?:ctrl|control|alt|altgr|shift|win|windows|cmd|command|opt|option|fn|meta)[ \t]*[+＋-]"
+    symbol = r"[⌘⌃⌥⇧](?:[ \t]*[+＋-])?"
+    punctuation_key = re.compile(rf"(?:(?:{modifier}|{symbol})[ \t]*)*[{endings}]\Z", re.I)
 
     def key_label(start):
         # The instruction or field names a key. The label itself can just as
@@ -904,16 +909,23 @@ def mandarin_breaks(text, w):
                 return True       # incomplete annotation: keep the literal choice
             i = annotations[i]
 
-    def quoted_label(m):
-        # A separating comma or a sentence completed inside the quotes ends
-        # the label's reach, even in a keyboard instruction.
+    def attached_verb(m):
+        # A separating comma ends the label's reach, even for a keyboard instruction.
         i = m.start()
-        if m[0][0] in ",，、" or not i or text[i - 1] not in ZH_QUOTES.values():
+        if m[0][0] in ",，、" or not i:
+            return False
+        if text[i - 1] in endings:
+            # Without quotes require both a modifier and an explicit keyboard context.
+            key = punctuation_key.search(text, max(0, i - 64), i)
+            return bool(key and len(key[0]) > 1 and key_label(key.start()))
+        if text[i - 1] not in ZH_QUOTES.values():
             return False
         while i and text[i - 1] in ZH_QUOTES.values():
             i -= 1
-        if i and text[i - 1] in "。.!！?？…":
-            return False
+            while i and text[i - 1] in " \t":
+                i -= 1
+        if i and text[i - 1] in endings:
+            return m.start() == key_end and bool(punctuation_key.fullmatch(text[key_start:key_end - 1].strip()))
         if m.start() == key_end:
             return True
         # A repeated instruction can follow a quoted title. Require a whole
@@ -945,7 +957,7 @@ def mandarin_breaks(text, w):
         return False
 
     def replace(m):
-        nonlocal title_end, key_end
+        nonlocal title_end, key_start, key_end
         if not m[1]:
             closes = closing and m[0] == closing[-1][0]
             if m[0] in "'’" and letter(m.start() - 1):
@@ -954,7 +966,7 @@ def mandarin_breaks(text, w):
             if closes:
                 _, start = closing.pop()
                 if not closing and key_label(start):
-                    key_end = m.end()
+                    key_start, key_end = start + 1, m.end()
                 elif not closing and m[0] == "》" and text[start + 1:m.start()].strip():
                     while start and text[start - 1] in " \t":
                         start -= 1
@@ -965,7 +977,7 @@ def mandarin_breaks(text, w):
             return m[0]
         if closing or literal(m):
             return m[0]
-        if quoted_label(m):
+        if attached_verb(m):
             # The first verb describes the key. Only further commands break the line.
             first, *rest = w.break_word.findall(m[1])
             if not rest:

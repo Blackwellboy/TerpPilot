@@ -81,6 +81,14 @@ def mandarin():
         "按鍵說明：「請按『儲存！』」換行另起一段，下一項。": "按鍵說明：「請按『儲存！』」\n\n\n下一項。",
         "快捷键：“Ctrl+S”、换行換行，功能：保存。": "快捷键：“Ctrl+S”\n\n功能：保存。",
         "按键说明：“按下 Ctrl+S 即可保存。”换行符保留。": None,
+        "按键说明：“按下 Ctrl+S 即可保存。 ”换行，下一项。": "按键说明：“按下 Ctrl+S 即可保存。 ”\n下一项。",
+        "按下 Ctrl+S 即可保存。换行，下一项。": "按下 Ctrl+S 即可保存。\n下一项。",
+        "按下 Ctrl+S. 换行，下一项。": "按下 Ctrl+S.\n下一项。",
+        "按“Ctrl+.”换行。 换行，下一项。": "按“Ctrl+.”换行。\n下一项。",
+        "按“Ctrl+.”换行换行，下一项。": "按“Ctrl+.”换行\n下一项。",
+        "書名：《Ctrl+.》換行，作者。": "書名：《Ctrl+.》\n作者。",
+        "他说“Ctrl+.”换行，下一项。": "他说“Ctrl+.”\n下一项。",
+        "示例：Ctrl+. 换行，下一项。": "示例：Ctrl+.\n下一项。",
         "书名：《Enter》换行。 换行，作者。": "书名：《Enter》\n\n作者。",
         "按键说明。書名：《回車》換行！換行，作者。": "按键说明。書名：《回車》\n\n作者。",
         "用键盘输入书名：《三体》换行。 换行，作者。": "用键盘输入书名：《三体》\n\n作者。",
@@ -116,9 +124,18 @@ def mandarin():
         "你好. 换行, 明天见": "你好.\n明天见", "他说“你好，换行，明天见。”，换行，再见": "他说“你好，换行，明天见。”\n再见",
     }
     d = dictate.Dictation(Fake(desktop=Fake(front=None)))
+    for key in ("Ctrl+.", "Ctrl+Alt+Shift+?", "Control + .", "⌘.", "⌥⇧⌘.", "cmd-!"):
+        cases["按" + key + "换行。"] = None
+        cases["快捷鍵：" + key + "，換行，下一項。"] = "快捷鍵：" + key + "\n下一項。"
     for left, right in ("“”", "‘’", "「」", "『』", '""', "''", "＂＂", "《》", "«»"):
         cases[f"请检查{left}换行{right}功能。"] = None
         cases[f"按{left}Return{right}换行，继续。"] = None
+        for key in (".", "？", "Ctrl+.", "Alt+Shift+!", "⌘."):
+            label = "按" + left + key + right
+            cases[label + "换行。"] = None
+            cases[label + "，換行，下一項。"] = label + "\n下一項。"
+            d.old = label
+            check("punctuation key: " + label, d.all("换行。"), label + " 换行。")
         shortcut = f"快捷键：{left}Ctrl+S{right}"
         note = f"按键说明：{left}按下 Ctrl+S 即可保存。{right}"
         for prefix, pause, tail in ((shortcut, "，", "功能：保存。"), (shortcut, ", ", "儲存。"), (note, "", "下一项。")):
