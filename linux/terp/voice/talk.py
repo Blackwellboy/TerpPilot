@@ -14,6 +14,7 @@ import time
 from typing import Callable, Iterable
 
 from .. import core
+from ..words import is_stop, mandarin_stop
 from . import ears as ears_
 from . import mic as mic_
 from . import tongue as tongue_
@@ -25,6 +26,8 @@ DIGITS = {w: str(n) for n, w in enumerate("zero one two three four five six seve
 STOP = re.compile(r"(?:(?:no|nah|okay|ok|hey|oh|wait|terp|please|just|now) )*(?:stop|cancel|quiet|be quiet|shut up|hush|enough|hold on|wait|never ?mind|no|nope|stop (?:it|that|talking|reading|there)|that's enough)(?: (?:please|now|it|that|thanks|thank you|stop|terp))*")
 # What people say while somebody else talks. It asks for nothing.
 NOD = re.compile(r"(?:(?:m+(?:h+m+)*h*|h+m+|uh+ ?huh+|ah|aha|oh|okay|ok|yeah|yep|yes|yup|right|cool|nice|great|wow|got it|i see|all ?right|sure|exactly|interesting|perfect)(?: |$))+")
+# A key name, a singing voice or a preposition alone is weak evidence over playback.
+AMBIGUOUS = {"alt": ("it",), "alto": ("es",), "para": ("es", "pt"), "pare": ("pt",)}
 
 
 def not_own(heard: str, saying: str) -> str:
@@ -35,6 +38,9 @@ def not_own(heard: str, saying: str) -> str:
     if not said or not own or STOP.fullmatch(" ".join(said)) and not set(said) & set(own):
         return heard
     known = set(own)                                    # "I look" is how "I looked" begins, and "invoices" is "invoice" once more
+    if len(said) == 1 and said[0] in AMBIGUOUS:
+        # Don't shorten a command into a common word ("Pare!" into "are").
+        known = {w for w in known if len(w) >= len(said[0])}
     said = [w if w in known else next((o for o in own if len(w) > 2 and o.startswith(w)), None) or next(iter(difflib.get_close_matches(w, known, 1, .8)), w) for w in said]
     runs = [m for m in difflib.SequenceMatcher(None, own, said, autojunk=False).get_matching_blocks() if m.size > 1 or m.size and m.size == len(said)]
     if not runs or 2 * sum(m.size for m in runs) < len(said):
@@ -478,6 +484,18 @@ class Talk:
         left = not_own(text, own) if own else text
         said = " ".join(words(left))
         stop = bool(STOP.fullmatch(said))
+        command = mandarin_stop(left)
+        if command or (during or own) and left and not stop and is_stop(left):
+            if not final:                                 # 取消 may become 取消订阅 (unsubscribe)
+                return
+            # Never promote a fragment of a longer sentence. Chinese playback may
+            # contain the entire command inside a single unspaced word.
+            language = self.settings.get("language")
+            if (left != text or command and command in "".join(words(own))
+                    or said in AMBIGUOUS and language and language not in AMBIGUOUS[said]):
+                left = ""
+            else:
+                stop = True
         if during and said and not stop and (not self.settings["barge"] or NOD.fullmatch(said) and "?" not in own):
             left = ""
         elif own and "?" not in own and not stop and not asks_something(said):

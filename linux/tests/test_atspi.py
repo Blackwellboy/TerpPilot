@@ -138,6 +138,183 @@ def test_rows(monkeypatch):
     assert rows(s)["Gift"].selected is True
 
 
+@pytest.mark.parametrize("expected, replacement, changed", [("", "Ann", "Personal"), ("Ann", "", "Ann Smith")])
+@pytest.mark.parametrize("when", ["during_guard", "during_read", "after_guard"])
+def test_form_progress_user_edit_wins_even_when_undo_saw_our_prefix(monkeypatch, expected, replacement, changed, when):
+    box = Thing(61, "Name", text=expected, states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    bus = Bus(monkeypatch, board)
+    s = S.AtspiScreen(board.acc, hands=object(), activate=lambda: pytest.fail("unexpected activation"))
+    r = rows(s)["Name"]
+    ref = s.field_ref(r)
+    answer = bus.answer
+    checked = False
+
+    def edit(a, iface, method, *args):
+        if a == ref and ((when == "during_read" and method == "GetText") or
+                         (when == "after_guard" and checked and method == "GetState")):
+            box.text = changed
+        return answer(a, iface, method, *args)
+
+    def guard():
+        nonlocal checked
+        checked = True
+        if when == "during_guard":
+            box.text = changed
+
+    monkeypatch.setattr(bus, "answer", edit)
+    with pytest.raises(S.Unsure):
+        s.set_field(r, ref, expected, replacement, guard)
+    assert box.text == changed
+    assert not any(method == "SetTextContents" for _, _, method in bus.asked)
+
+
+@pytest.mark.parametrize("change", ["truncated", "refused", "timeout", "other text", "relabel", "unreadable"])
+def test_form_progress_only_acknowledged_truncation_reports_a_prefix(monkeypatch, change):
+    box = Thing(61, "Address", text="", states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    bus = Bus(monkeypatch, board)
+    s = S.AtspiScreen(board.acc)
+    r = rows(s)["Address"]
+    answer = bus.answer
+
+    def limited(a, iface, method, *args):
+        result = answer(a, iface, method, *args)
+        if method == "SetTextContents":
+            box.text = "1245"
+            if change == "refused":
+                return False
+            if change == "timeout":
+                return S.No("org.freedesktop.DBus.Error.NoReply")
+            if change == "other text":
+                box.text = "Personal"
+            if change == "relabel":
+                box.name = "Other address"
+            if change == "unreadable":
+                box.text = None
+        return result
+
+    monkeypatch.setattr(bus, "answer", limited)
+    with pytest.raises(S.Unsure) as failed:
+        s.set_field(r, box.acc, "", "1245 Sunset Avenue", lambda: None)
+    assert isinstance(failed.value, S.TruncatedField) == (change == "truncated")
+    if change == "truncated":
+        assert failed.value.applied == "1245" and "1245" not in str(failed.value)
+    assert sum(method == "SetTextContents" for _, _, method in bus.asked) == 1
+
+
+@pytest.mark.parametrize("old, value", [("", "Ann"), ("Ann", "")], ids=["write", "undo"])
+@pytest.mark.parametrize("when", ["during_guard", "during_read"])
+def test_form_progress_hidden_field_is_left_alone(monkeypatch, old, value, when):
+    box = Thing(61, "Name", text=old, states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    bus = Bus(monkeypatch, board)
+    s = S.AtspiScreen(board.acc)
+    r = rows(s)["Name"]
+    ref = s.field_ref(r)
+    answer = bus.answer
+    bus.asked.clear()
+
+    def guard():
+        if when == "during_guard":
+            box.states &= ~S.SHOWING  # still VISIBLE, enabled and editable on the previous page
+
+    def hide(a, iface, method, *args):
+        if when == "during_read" and a == ref and method == "GetText":
+            box.states &= ~S.SHOWING
+        return answer(a, iface, method, *args)
+
+    monkeypatch.setattr(bus, "answer", hide)
+    with pytest.raises(S.Unsure):
+        s.set_field(r, ref, old, value, guard)
+    assert box.text == old and not any(m == "SetTextContents" for _, _, m in bus.asked)
+    if when == "during_guard":
+        assert not any(m == "GetText" for _, _, m in bus.asked)
+
+
+@pytest.mark.parametrize("change", ["password", "masked", "unknown", "hint", "reused", "refreshed", "readonly", "disabled", "role", "during_read"])
+def test_form_progress_refuses_a_repurposed_gtk4_field(monkeypatch, change):
+    # Undo may find the exact words we wrote, but now behind a mask.
+    old = "Ann" if change in ("masked", "unknown") else ""
+    box = Thing(61, "Name", text=old, states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    bus = Bus(monkeypatch, board, version="4.14")
+    s = S.AtspiScreen(board.acc)
+    r = rows(s)["Name"]
+    ref = s.field_ref(r)
+    bus.asked.clear()
+    answer = bus.answer
+
+    def guard():
+        if change == "password":
+            box.name = "Password"
+        elif change in ("masked", "unknown"):
+            box.shown = "●●●"
+        elif change == "hint":
+            box.attrs = {"placeholder-text": "Password"}
+        elif change in ("reused", "refreshed"):
+            box.name = "Other name"
+            if change == "refreshed":
+                s.read()
+                bus.asked.clear()
+        elif change == "readonly":
+            box.states |= S.READ_ONLY
+        elif change == "disabled":
+            box.states &= ~(S.ENABLED | S.SENSITIVE)
+        elif change == "role":
+            box.role = S.SECRET
+
+    def reply(a, iface, method, *args):
+        if change == "unknown" and a == ref and method == "GetStringAtOffset":
+            return S.No("org.freedesktop.DBus.Error.NoReply")
+        if change == "during_read" and a == ref and method == "GetText":
+            box.role = S.SECRET
+        return answer(a, iface, method, *args)
+
+    monkeypatch.setattr(bus, "answer", reply)
+    with pytest.raises(S.Unsure):
+        s.set_field(r, ref, old, "" if old else "Ann", guard)
+    assert box.text == old and not any(m == "SetTextContents" for _, _, m in bus.asked)
+    if change != "during_read":
+        assert not any(m == "GetText" for _, _, m in bus.asked)
+
+
+@pytest.mark.parametrize("change", ["stop", "edited", "missing", "replaced", "locked", "ok"])
+@pytest.mark.parametrize("version", ["3.24", "4.14"])
+def test_form_progress_only_direct_guarded_edits(monkeypatch, change, version):
+    box = Thing(61, "Name", text="", states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    bus = Bus(monkeypatch, board, version=version)
+    s = S.AtspiScreen(board.acc, hands=object(), activate=lambda: pytest.fail("unexpected activation"))
+    r = rows(s)["Name"]
+    ref = s.field_ref(r)
+    assert ref == box.acc
+    if change == "locked":
+        box.locked = True
+    elif change == "missing":
+        box.text = None
+    elif change == "replaced":
+        ref = S.Acc(":1.120", ref.path)
+    elif change == "edited":
+        box.text = "Personal"
+    def guard():
+        if change == "stop":
+            s.stopped = lambda: True
+    if change == "ok":
+        s.set_field(r, ref, "", "Ann", guard)
+        assert box.text == "Ann"
+        box.text = "Personal"
+        with pytest.raises(S.Unsure):
+            s.set_field(r, ref, "Ann", "", guard)
+        assert box.text == "Personal"
+    else:
+        with pytest.raises(S.Halt if change == "stop" else S.Unsure):
+            s.set_field(r, ref, "", "Ann", guard)
+        assert box.text in ("", "Personal", None)
+    assert sum(method == "SetTextContents" for _, _, method in bus.asked) == int(change in ("ok", "locked"))
+    assert not any(method in ("GrabFocus", "InsertText", "DoAction") for _, _, method in bus.asked)
+
+
 def test_writing(monkeypatch):
     box = Thing(61, "Name", text="", states=ON | S.EDITABLE | S.FOCUSABLE)
     stuck = Thing(61, "Stuck", text="old", locked=True, states=ON | S.EDITABLE | S.FOCUSABLE)
@@ -189,6 +366,87 @@ def test_gone_and_hanging(monkeypatch):
         s.press(pay)                                          # nothing old may be pressed
 
 
+def test_selection_after_square_press_skips_button_but_reads_labels(monkeypatch):
+    button = Thing(43, "e2", states=ON | S.FOCUSED | S.FOCUSABLE, acts=["Click"])
+    status = Thing(29, "Your turn", (5, 50, 200, 24))
+    w = window(button, status)
+    bus = Bus(monkeypatch, w)
+    s = S.AtspiScreen(w.acc)
+    rows(s)
+    bus.asked.clear()
+    assert s.selection() == ""
+    asked = [t for t, i, m in bus.asked if i == S.TEXT and m == "GetNSelections"]
+    assert button not in asked and status in asked
+
+
+def test_watch_never_follows_a_sibling_or_its_label(monkeypatch):
+    from terp.watch import Watch
+    secret = Thing(29, "Build failed")
+    sibling = window(secret, title="Private", role=69)
+    status = Thing(29, "Ready")
+    original = window(status, Thing(61, "", text="", rel=secret, states=ON | S.EDITABLE | S.FOCUSABLE))
+    bus = Bus(monkeypatch, original, sibling)
+    monkeypatch.setattr(S, "_pid", lambda bus: 4242)
+    monkeypatch.setattr(S.AtspiScreen, "_program", lambda self, name: "shop")
+    s = S.AtspiScreen(original.acc, is_private=lambda look: look.title == "Private")
+    w = Watch(s, shows="Build failed", repeat=True)
+    assert not w.present
+    sibling.states |= S.ACTIVE
+    assert w.look()[0] == w.look()[0] == "nothing"
+    status.name = "Build failed"
+    assert w.look()[0] == "nothing" and w.look()[0] == "happened"
+    assert not any(t in (sibling, secret) for t, _, _ in bus.asked)
+    assert (bus.root, S.ACC, "GetChildren") not in bus.asked
+    # A matching PID, title and window number cannot excuse a different accessible.
+    w.screen.acc = sibling.acc
+    bus.asked.clear()
+    assert w.look()[0] == "lost" and not bus.asked
+    assert "Build failed" in rows(s) and any(t is sibling for t, _, _ in bus.asked)
+
+
+def test_private_watch_stops_before_reading_area_text(monkeypatch):
+    from terp.watch import Watch
+    log = Thing(61, "Log", text="Ready", states=ON | S.MULTI_LINE)
+    original = window(log)
+    bus = Bus(monkeypatch, original)
+    monkeypatch.setattr(S, "_pid", lambda bus: 4242)
+    monkeypatch.setattr(S.AtspiScreen, "_program", lambda self, name: "shop")
+    s = S.AtspiScreen(original.acc, is_private=lambda look: look.title == "Private")
+    w = Watch(s, shows="Build failed", repeat=True)
+    assert any(t is log and op == "GetText" for t, _, op in bus.asked)
+    original.name = "Private"
+    bus.asked.clear()
+    assert w.look()[0] == "lost" and not w.screen.rows
+    with pytest.raises(Trouble, match="private"):
+        Watch(s, shows="Build failed", repeat=True)
+    assert not any(t is log for t, _, _ in bus.asked)
+
+
+def test_chess_same_tab_survives_renumbering_but_not_replacement(monkeypatch):
+    from terp.chess_game import Match
+    welcome = Thing(37, "Welcome", (10, 0, 90, 25))
+    game = Thing(37, "Game", (120, 0, 90, 25), states=ON | S.SELECTED)
+    page = Thing(95, "Game", (0, 100, 800, 500), [Thing(116, "Your turn", (10, 120, 100, 20))], url="https://chess.invalid/one")
+    w = window(welcome, game, page, title="Game - Firefox")
+    bus = Bus(monkeypatch, w, kit="Gecko", name="Firefox")
+    s = S.AtspiScreen(w.acc)
+    first = rows(s)["Game"].id
+    mark = Match.selected(s)
+    assert mark is not None
+    w.kids.remove(welcome)
+    fresh = s.twin()
+    fresh_id = rows(fresh)["Game"].id
+    assert fresh_id != first
+    assert Match.selected(fresh) == mark
+    other = Thing(37, "Game", (120, 0, 90, 25), states=ON | S.SELECTED)
+    bus.note(other)
+    other.up = w
+    w.kids[0] = other
+    changed = s.twin()
+    assert rows(changed)["Game"].id == fresh_id
+    assert Match.selected(changed) != mark
+
+
 def test_private(monkeypatch):
     page = Thing(95, "Bank", (0, 100, 800, 500), [Thing(116, "Balance 12", (10, 120, 100, 20))], url="https://www.chase.com/x")
     w = window(page, title="Bank - Firefox")
@@ -213,6 +471,75 @@ def test_page(monkeypatch):
     got = rows(s)
     assert got["help"].web and got["help"].url == "https://a.b/help" and not got["Reload"].web and "Far below" not in got
     assert got["help"].frame == Rect(150, 150, 50, 20) and s.frame == Rect(100, 50, 800, 600)
+
+
+@pytest.mark.parametrize("case", ["from Firefox", "already there", "spoof", "wrong bus", "two profiles", "twins", "private", "replaced", "rejected",
+                                  "focus changed", "stop", "web only", "changed label", "no action", "no proof", "unchanged tabs"])
+def test_named_chrome_tab(monkeypatch, case):
+    from fake import FakeBrain, FakeDesktop, FakeScreen
+    from terp import gate, reflex
+    from terp.core import WindowInfo
+    from terp.desktops import LinuxDesktop
+    from terp.pilot import Pilot
+    old = Thing(37, "First", states=ON | S.SELECTED)
+    button = Thing(43, "New tab", acts=[] if case == "no action" else ["Click"])
+    decoy = Thing(43, "New tab", (10, 110, 70, 30), acts=["Click"])
+    page = Thing(95, "Body", (0, 100, 800, 500), [decoy], url="https://example.com/")
+    w = window(old, page) if case == "web only" else window(old, button, page)
+    bus = Bus(monkeypatch, w, kit="chromium", name="Google Chrome")
+    monkeypatch.setattr(S, "_pid", lambda _: 4950 if case == "wrong bus" else 4949)
+    monkeypatch.setattr(S.AtspiScreen, "_program", lambda self, name: "google-chrome")
+    target = S.AtspiScreen(w.acc)
+    info = WindowInfo(2, "Google Chrome", "Order", case in ("already there", "twins"), "google-chrome", 4949, "Chrome")
+    other = FakeScreen(app="Firefox", bundle="firefox", browser=True)
+    desk = FakeDesktop(target if info.current else other)
+    native = object.__new__(LinuxDesktop)
+    native._spi_module, native._stop = S, lambda: False
+    native.stack = lambda: [info] + ([WindowInfo(3, "Chrome", "Order", pid=4949)] if case in ("two profiles", "twins") else [])
+    monkeypatch.setattr(S, "windows", lambda: [(w.acc, 4949, "Chrome", "Order", False), (button.acc, 4949, "Chrome", "Order", False)])
+    native._chrome = lambda pid: case != "spoof" and pid == 4949
+    native.private = lambda _: case == "private"
+    native.screen = lambda _: target
+    def front(window):
+        window.current, desk.front = True, target
+    native.front = front
+    desk.chrome_window = native.chrome_window
+    brain = FakeBrain()
+    p = Pilot(desk, None, lambda: brain, lambda web: brain, reflex=reflex, gate=gate)
+    target.stopped = lambda: p.halted
+    answer = bus.answer
+    def change(a, iface, method, *args):
+        got = answer(a, iface, method, *args)
+        if method == "GetActions" and a == button.acc:
+            if case == "focus changed":
+                info.current, desk.front = False, other
+            if case == "changed label":
+                button.name = "Close tab"
+            if case == "replaced":
+                target.acc = S.Acc(":1.10", w.acc.path)
+            if case == "stop":
+                p.halt()
+        if method == "DoAction":
+            if case == "no proof":
+                info.current, desk.front = False, other
+            elif case == "unchanged tabs":
+                w.name = "New Tab"
+            else:
+                old.states = ON
+                new = Thing(37, "Untitled", states=ON | S.SELECTED)
+                bus.note(new)
+                w.kids.append(new)
+            if case == "rejected":
+                return False
+        return got
+    bus.answer = change
+    for prefix in ("Open a new tab", "Open a new tab in Chrome"):
+        assert p.run(prefix, quick=True) is None and not button.pressed
+    result = p.run("Open a new Chrome tab" if info.current else "Open a new tab in Chrome.")
+    success, uncertain = case in ("from Firefox", "already there"), case in ("no proof", "unchanged tabs", "rejected")
+    assert result.status == ("done" if success else "unproven" if uncertain else "stopped" if case == "stop" else "fail"), result
+    assert button.pressed == int(success or uncertain) and not decoy.pressed
+    assert not brain.asked and not desk.did and not other.did
 
 
 def test_mute_chromium_says_why(monkeypatch):

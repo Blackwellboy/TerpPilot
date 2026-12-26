@@ -212,7 +212,7 @@ class Server:
                     except OSError:
                         return
 
-    def send(self, number, event, *args, fds=()):
+    def packet(self, number, event, *args):
         n, kinds = next((n, k) for n, (e, k) in enumerate(W._TABLE[self.things[number]][1]) if e == event)
         body = b""
         for k, v in zip(kinds, args):
@@ -221,7 +221,10 @@ class Server:
                 body += struct.pack("=I", len(raw)) + raw + bytes(-len(raw) % 4)
             elif k != "h":
                 body += struct.pack("=i" if k in "if" else "=I", v)
-        data = struct.pack("=II", number, (len(body) + 8) << 16 | n) + body
+        return struct.pack("=II", number, (len(body) + 8) << 16 | n) + body
+
+    def send(self, number, event, *args, fds=()):
+        data = self.packet(number, event, *args)
         socket.send_fds(self.sock, [data], fds) if fds else self.sock.sendall(data)
 
     def new(self, kind):
@@ -239,8 +242,8 @@ class Server:
             self.send(new, "global", n, kind, version)
 
     def wl_display_sync(self, me, new):
-        self.send(new, "done", 0)
-        self.send(1, "delete_id", new)
+        # A probe may disconnect as soon as it reads done. Flush both events together.
+        self.sock.sendall(self.packet(new, "done", 0) + self.packet(me, "delete_id", new))
 
     def wl_registry_bind(self, me, n, kind, version, new):
         if kind == "wl_output":

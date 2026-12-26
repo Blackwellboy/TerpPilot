@@ -21,7 +21,69 @@ def check(name, ok, seen=""):
 
 
 # ---- what needs no window ---------------------------------------------------------
+def fullscreen():
+    from types import SimpleNamespace as Fake
+    page = follow.page
+    url = "https://www.youtube.com/watch?v=" + "a" * 11
+    panel = lambda n: Fake(CurrentClassName="browserSidebarContainer deck-selected", GetRuntimeId=lambda: (2, n))
+    doc = lambda part: Fake(CurrentClassName="", parent=part, GetCurrentPropertyValue=lambda _: url)
+    original, other = doc(panel(11)), doc(panel(12))
+    root = Fake(front=original)
+    client = Fake(ElementFromHandle=lambda h: root, CompareElements=lambda a, b: a is b,
+                  RawViewWalker=Fake(GetParentElement=lambda e: e.parent))
+    window = Fake(fox=True, doc=original, at=dict(window_id=5), staying=lambda: lambda: None)
+    window.still_there = lambda: page.Page.still_there(window)
+    t = follow.Together.__new__(follow.Together)
+    t.window, t.hwnd, t.tab, t.key, t.on = window, 5, 7, "a" * 11, True
+    calls = []
+    t.player = Fake(press=lambda play: calls.append(play))
+    t.host = Fake(listen=Fake(seek=lambda w, at, still: still() or calls.append(at)))
+    t.certain = lambda: None
+    def attempts():
+        calls.clear()
+        for act in (lambda: t.press(True), lambda: t.jump(5), t.still):
+            try: act()
+            except follow.Stop: pass
+        return list(calls)
+    was = page.client, page.showing, page.tabs
+    try:
+        page.client, page.showing = lambda: client, lambda root, hwnd: root.front
+        strip = []
+        page.tabs = lambda h: strip
+        t.origin = t.player_id()
+        expected = [True, False, 5, False]
+        check("Firefox fullscreen: hidden tabs, same visible holder permits play, seek and pause", attempts() == expected, calls)
+        strip = [dict(id=7, selected=False)]
+        check("while Firefox rebuilds its strip the holder still identifies the lesson", attempts() == expected, calls)
+        strip = [dict(id=8, selected=True)]
+        check("a different selected tab overrides even a still visible holder", not attempts(), calls)
+        root.front = other
+        strip = [dict(id=7, selected=True)]
+        check("a stale selection cannot override another visible document", not attempts(), calls)
+        strip = []
+        check("a stale document of the same video cannot stand for the one showing", not attempts(), calls)
+        window.doc = other
+        check("a fresh read of another tab cannot replace the original holder", not attempts(), calls)
+        root.front = window.doc = doc(panel(11))
+        check("a refreshed document in the original holder still works", attempts() == expected, calls)
+        root.front = window.doc = original
+        t.tab = None                              # the lesson began already in fullscreen
+        t.origin = t.player_id()
+        check("a lesson begun in fullscreen stays on its holder", attempts() == expected, calls)
+        root.front = window.doc = other
+        check("a lesson begun in fullscreen does not move to a duplicate", not attempts(), calls)
+        root.front = window.doc = original
+        original.parent.CurrentClassName = "browserSidebarContainer"
+        check("a covered holder cannot authorize a button or seek", not attempts(), calls)
+        t.origin = t.player_id()
+        original.parent.CurrentClassName += " deck-selected"
+        check("no holder at the start: the URL alone never proves identity", not attempts(), calls)
+    finally:
+        page.client, page.showing, page.tabs = was
+
+
 def plain():
+    fullscreen()
     f = follow.Follow(type("H", (), dict(addons={}))())
     act = lambda x: (f.quick(x, None) or {}).get("act")
     starts = ("follow this video with me", "follow along with this tutorial with me", "let's do this tutorial together", "go through this video with me step by step", "pause the video after each step", "walk me through this recipe step by step", "help me follow this lesson one step at a time")
@@ -51,7 +113,7 @@ def plain():
     check("only steps whose times make sense", [(s["a"], s["to"], s["say"]) for s in T.steps] == [(5, 15, "one"), (15, 30, "two"), (45, 80, "to the end")], T.steps)
     from types import SimpleNamespace as Fake
     calls = []
-    T.key, T.lengths, T.on, T.hwnd, T.tab = "a" * 11, {45}, True, 5, 7
+    T.key, T.lengths, T.on, T.hwnd, T.tab, T.origin = "a" * 11, {45}, True, 5, 7, None
     T.window = Fake(doc=Fake(GetCurrentPropertyValue=lambda prop: "https://www.youtube.com/watch?v=" + "b" * 11))
     T.player = Fake(ad=False, long=45, look=lambda fully: True, press=lambda play: calls.append(play) or True)
     T.host = Fake(listen=Fake(seek=lambda w, at, still: still() or calls.append(at)))

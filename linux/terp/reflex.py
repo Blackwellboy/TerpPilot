@@ -20,7 +20,11 @@ from .when import JOINED, SPANS, lasting, number
 from .words import best_row, clean, rows_named
 
 # "do" words that no brain can do better. If one of these fails, the user is told, and no brain tries it again.
-OWN = frozenset("scroll arrange seek onward watch unwatch numbers pick aloud how pc timer film undo roll pace remember routine private".split()) | {"halt roll"}
+OWN = frozenset("scroll arrange seek onward watch unwatch numbers pick aloud how pc timer film undo roll pace remember routine private".split()) | {"halt roll", "chrome tab"}
+
+# plain() strips "in Chrome" and even a leading "no". Only the complete request can name the browser.
+CHROME_TAB = re.compile(r"(?:(?:hey|terp ?pilot|terp|please|can you|could you|would you),? )*(?:open (?:up )?(?:a )?)?new "
+                        r"(?:(?:google )?chrome tab|tab (?:in|on) (?:google )?chrome)(?:,? please)?[.!?]?", re.I)
 
 # ---- the command itself ----
 
@@ -1121,6 +1125,8 @@ _FREE = frozenset(("pc", "timer", "open", "go", "quit", "scroll", "arrange", "re
 
 
 def _one(text: str, at: _Look, lang: str) -> list[dict] | None:
+    if "chrome" in clean(text).split() and plain(text).endswith("new tab"):
+        return None                                 # never reduce one clause to a tab in the foreground app
     if lang not in ("en", "any"):                   # the language of the user first
         if (e := words.english(text, lang)) and (got := _find(e, at, full=True)):
             return got
@@ -1138,6 +1144,8 @@ def match(text: str, screen=None, desktop=None, context: dict | None = None) -> 
     text = " ".join((text or "").split())
     if not text or len(text) > 1000 or re.fullmatch(r"[\"“][^\"“”]*[\"”]\W*", text):
         return None
+    if CHROME_TAB.fullmatch(text):
+        return [Step(do="chrome tab")]
     lang = ctx.get("lang") or "any"
     made = lambda steps: [s if isinstance(s, Step) else Step(s) for s in steps] if steps else None
     if n := ctx.get("choice"):

@@ -18,6 +18,7 @@ class Ui:
         self.settings, self._look, self._do = settings if settings is not None else {}, look, do
         self._mine: dict = {}                           # changed here, until the settings say the same
         self.on_submit = self.on_stop = self.on_talk = self.on_setting = self.on_quit = lambda *a, **k: None
+        self.on_require_manual = lambda saving: None
         self._jobs: queue.SimpleQueue = queue.SimpleQueue()
         self._loop, self._level, self._window, self._over = None, None, None, False
         from . import look as looks
@@ -141,7 +142,19 @@ class Ui:
 
     def setting(self, key: str, value: Any) -> None:
         self._mine[key] = value
-        self.call(self.on_setting, key, value)
+        if key == "manual_approval" and value:
+            saving = threading.Event()
+            saving.set()
+            self.on_require_manual(saving)
+
+            def save():
+                try:
+                    self.on_setting(key, value)
+                finally:
+                    saving.clear()
+            self.call(save)
+        else:
+            self.call(self.on_setting, key, value)
 
     def submit(self, text: str) -> None: self.call(lambda: self.on_submit(text))
     def talk(self) -> None: self.call(lambda: self.on_talk())

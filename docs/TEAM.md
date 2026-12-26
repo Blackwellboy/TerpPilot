@@ -79,10 +79,16 @@ It works with your threads there, whichever agent is in them, and it knows which
 | "Tell the other thread to run the tests." | You see which thread it is and what goes there, and it is sent after your yes |
 | "Start a new thread in weather notes: check the links." | In that project. Without its name, in the one of the thread you have open. Say the project and the model first and then what to do, or it shows you where it would go |
 | "Start a new thread with Opus: review the last change." | With a model or an agent that you have used there before |
+| "How are my PRs doing?" "Which of my PRs are failing?" | The pull requests of your threads: failed checks, conflicts and reviews first |
+| "Is PR 133 merged yet?" "Are the checks green on PR 133?" "How's the PR for the login thread?" | One of them |
+| "Tell me when PR 133 is merged." "Tell me when the checks are done on PR 133." | You hear it when it has happened, also if it was closed or a check failed. T3 Code looks every few minutes. In a call with others you hear it afterwards. After a week it stops and says so, and "Stop waiting for my agents" ends it at once |
+| "Go to the thread for PR 133." "Open PR 133." | The thread in T3 Code, or the page in your browser |
 
 In another window say the app as well: "Go to the login thread in T3 Code." T3 Code has to be open. A step that wants your approval there, you approve in its window.
 
 If T3 Code refuses access to the list of threads, TerpPilot stops asking until you restart TerpPilot. To keep T3 Code out of future requests, put the app on your private list.
+
+Of pull requests TerpPilot knows what T3 Code shows beside the thread, and asks nobody else. What people wrote there is not part of that. For comments, or to have something repaired, ask the thread: "Ask the thread for PR 133 whether there are new comments."
 
 This uses parts of those apps that are not documented, so an update of theirs can break it.
 

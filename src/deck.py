@@ -16,6 +16,8 @@ import pc
 
 SKIP = {"next": "ytp-next-button", "previous": "ytp-prev-button"}
 AD_BUTTON = re.compile(r"\bytp-(?:skip-ad-button|ad-skip-button)\b")
+AD_BADGE = re.compile(r"(?:^|\s)ytp-ad-(?:simple-ad-badge|badge|text)(?=\s|$)")
+AD_POSITION = re.compile(r"(?i)(?:ad|advertisement|sponsored)\s*(?:[·•:]\s*)?([1-9]\d?) of ([1-9]\d?)(?:\s*[·•]\s*\d{1,2}:\d\d)?")
 VIDEO = re.compile(r"youtube\.com/(?:watch|shorts/|live/)")
 FILM = re.compile(r"youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)([\w-]+)")
 TITLE = listen.TUBE                                     # while a page is drawn anew its address can be missing
@@ -316,6 +318,45 @@ def ad(d):
     return next((e for e in (found.GetElement(i) for i in range(found.Length)) if AD_BUTTON.search(e.CurrentClassName or "")), True)
 
 
+def ad_number(button):
+    """Only a visible ad badge in this Skip's own player can identify the next advert."""
+    try:
+        a = page.client()
+        walk, player = a.RawViewWalker, button
+        for _ in range(12):
+            player = walk.GetParentElement(player)
+            if not player:
+                return None
+            classes = (player.CurrentClassName or "").split()
+            if "html5-video-player" in classes:
+                break
+        else:
+            return None
+        if "ad-showing" not in classes or not (key := tuple(player.GetRuntimeId() or ())):
+            return None
+        want = a.CreateCacheRequest()
+        for prop in (page.NAME, page.CLASS, page.OFF):
+            want.AddProperty(prop)
+        found = player.FindAllBuildCache(4, a.CreatePropertyCondition(page.KIND, 50020), want)
+        numbers = set()
+        for i in range(found.Length):
+            text = found.GetElement(i)
+            if text.CachedIsOffscreen or not (m := AD_POSITION.fullmatch(" ".join((text.CachedName or "").split()))):
+                continue
+            # The words can be a plain text node just inside the badge.
+            if not AD_BADGE.search(text.CachedClassName or ""):
+                parent = walk.GetParentElement(text)
+                if not parent or not AD_BADGE.search(parent.CurrentClassName or ""):
+                    continue
+            n, total = map(int, m.groups())
+            if n > total:
+                return None
+            numbers.add((key, total, n))
+        return numbers.pop() if len(numbers) == 1 else None
+    except (comtypes.COMError, AttributeError, ValueError):
+        return None
+
+
 def past(d, window, halted=bool):
     """Gets the advert out of the way: its Skip is pressed once there is one. Most have it after five seconds, and short ones are over by then. Gives whether there was an advert."""
     def target(w, live=False):
@@ -328,29 +369,57 @@ def past(d, window, halted=bool):
             raise pc.Trouble("I lost sight of the video while I waited for the ad")
         if halted():
             raise pc.Trouble("stopped")
+    def button(e, expected=None):
+        mark = e is not True and e and AD_BUTTON.search(e.CurrentClassName or "")
+        key = mark and (tuple(e.GetRuntimeId() or ()), mark[0], e.CurrentName)
+        if not key or not key[0] or expected and key != expected:
+            raise pc.Trouble("the Skip button changed, so I did not press it")
+        return key
+    waiting = number = None
     there = pressed = False
     end = time.perf_counter() + 8
+    latest = end + 8
     while skip_it := listen.steadily(lambda: ad(d)):
         there = True
         if halted():
             raise pc.Trouble("stopped")
         if time.perf_counter() > end:
             raise pc.Trouble("an ad is playing, and YouTube does not let me skip it yet")
-        if skip_it is True:
-            pressed = False                     # its button is gone and there still is one: that is the next advert
-        elif not pressed:
+        if skip_it is not True:                 # a missing button alone never starts a new advert
             try:
-                label = skip_it.CurrentName
-                invoke = skip_it.GetCurrentPattern(10000).QueryInterface(page.U.IUIAutomationInvokePattern).Invoke
-                check(live=True)
-                if not AD_BUTTON.search(skip_it.CurrentClassName or "") or not skip_it.CurrentIsEnabled or skip_it.CurrentName != label:
-                    raise pc.Trouble("the Skip button changed, so I did not press it")
-                if halted():
-                    raise pc.Trouble("stopped")
-                invoke()
+                key = button(skip_it)
+                # The player may keep its Skip across ads. Only a consecutive
+                # badge in the same series can rearm it, with or without a new ID.
+                seen = ad_number(skip_it) if waiting is None or number else None
+                if waiting is None:
+                    number = seen
+                elif key != waiting or (seen and seen != number):
+                    if not (was[1] is not None and listen.video_id(d.window.url)
+                            and key[1:] == waiting[1:] and number and seen == (*number[:2], number[2] + 1)):
+                        raise pc.Trouble("the Skip button changed, so I did not press it")
+                    check(live=True)
+                    pressed, number = False, seen
+                waiting = key
+                if not pressed and skip_it.CurrentIsEnabled:     # during the countdown it can be present without an Invoke pattern
+                    invoke = skip_it.GetCurrentPattern(10000).QueryInterface(page.U.IUIAutomationInvokePattern).Invoke
+                    current = ad(d)
+                    button(current, waiting)
+                    check(live=True)
+                    if number:
+                        if ad_number(current) != number:
+                            raise pc.Trouble("the Skip button changed, so I did not press it")
+                        check(live=True)        # the selected tab can change during the badge read
+                    button(current, waiting)
+                    button(skip_it, waiting)
+                    if current.CurrentIsEnabled and skip_it.CurrentIsEnabled:
+                        if halted():
+                            raise pc.Trouble("stopped")
+                        if time.perf_counter() > end:
+                            raise pc.Trouble("an ad is playing, and YouTube does not let me skip it yet")
+                        invoke()
+                        pressed, end = True, min(latest, time.perf_counter() + 8)
             except (comtypes.COMError, ValueError):
                 raise pc.Trouble("the Skip button did not answer") from None
-            pressed, end = True, time.perf_counter() + 8
         time.sleep(.15)
         d = deck(window)
         check()
