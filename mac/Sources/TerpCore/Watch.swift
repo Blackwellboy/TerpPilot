@@ -13,7 +13,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     /// What the user wants then.
     public let goal: String?
     let until: Until
-    private let screen: Screen, bar: Int?, home: String, allowed: Bool
+    private let screen: Screen, bar: Int?, home: String, bundle: String, browser: Bool, allowed: Bool
     private var missed = 0, sure = 0, last = "", unseen = 0
     var whole = Date()                                  // when all of it was read last
     private var mark: (id: Int, n: Double, text: String)?              // the number, or what stood beside the words, at the beginning
@@ -26,10 +26,13 @@ public final class Watch: Identifiable, @unchecked Sendable {
     convenience init(_ s: Screen, shows: String? = nil, gone: String? = nil) throws { try self.init(s, shows.map(Until.shows) ?? gone.map(Until.gone) ?? .bar) }
     /// `allowed`: the user has said yes to this very press.
     init(_ s: Screen, _ until: Until, goal: String? = nil, allowed: Bool = false) throws {
-        screen = s.twin(); app = s.app; key = s.key; self.until = until; self.goal = goal; self.allowed = allowed
+        screen = s.twin(); app = s.app; key = s.key; bundle = s.bundle; browser = s.isBrowser
+        self.until = until; self.goal = goal; self.allowed = allowed
+        // The live page is not the cached host of the last accessibility scan.
+        let original = s.isBrowser ? Shut.site(s.currentPage) : ""
         try screen.read()
         if screen.partial { try screen.readAll() }
-        home = screen.host
+        if case .there = until { home = original } else { home = goal == nil ? screen.host : original }
         let rows = screen.rows, app = app
         var id: Int?, name = ""
         switch until {
@@ -65,6 +68,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             name = "a change in \(app)"
         }
         bar = id; what = name + (goal.map { ", then: \($0.cut(80))" } ?? "")
+        if canAct { try requireTarget(screen) }
         if until == .changes(nil) { first = Watch.texts(screen); before = first; tops = Watch.places(screen) }
     }
     /// What a brain asks for. It can only look: a press and what comes afterwards are never its own.
@@ -86,7 +90,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     /// Is it about the window that is watched? By then another one may be in front.
     var needsWindow: Bool { goal.map(Reflexes.needsWindow) ?? false }
     /// Brings that window up, for a goal that is about it.
-    func raise() { screen.raise() }
+    func raise() { if !cancelled && matches(screen) { screen.raise() } }
     /// What is said when the waiting begins.
     var vow: String { presses ? "Okay, I'll press it once, as soon as it is there. I wait ten minutes at most" : goal.map { "Okay, I'm waiting for that. Then: \($0.cut(120))" } ?? Pilot.promise }
     /// Nobody waits for it any more. After this nothing is pressed, also when a look is under way.
@@ -129,11 +133,14 @@ public final class Watch: Identifiable, @unchecked Sendable {
         return s.rows.contains { (" " + Words.joined($0.label) + " " + ($0.kind == .field ? "" : Words.joined($0.kind == .area ? String(s.whole($0).suffix(6000)) : $0.value)) + " ").contains(w) }
     }
     nonisolated(unsafe) static var pause = 10.0
-    public func same(as o: Watch) -> Bool { key == o.key && until == o.until && goal == o.goal && bar == o.bar }
+    public func same(as o: Watch) -> Bool {
+        key == o.key && until == o.until && goal == o.goal && bar == o.bar &&
+            (!canAct || bundle == o.bundle && browser == o.browser && home == o.home)
+    }
     public var progress: String { last }
     #if DEBUG
     /// For pictures only: it never sees anything.
-    public init(picture what: String, _ app: String, goal: String? = nil) { screen = Nowhere(); self.app = app; key = 0; self.what = what; until = .shows(what); self.goal = goal; home = ""; allowed = false; bar = nil }
+    public init(picture what: String, _ app: String, goal: String? = nil) { screen = Nowhere(); self.app = app; key = 0; self.what = what; until = .shows(what); self.goal = goal; home = ""; bundle = ""; browser = false; allowed = false; bar = nil }
     private final class Nowhere: Screen {
         let app = "", bundle = "", title = "", url = "", key = 0, rows: [Row] = [], isBrowser = false, frame = CGRect.zero
         func read() throws { throw Trouble("nothing here") }
@@ -149,8 +156,36 @@ public final class Watch: Identifiable, @unchecked Sendable {
     }
     #endif
 
+    private func matches(_ s: Screen) -> Bool {
+        s.key == key && s.bundle == bundle && s.isBrowser == browser && !s.isClosed &&
+            (!browser || !home.isEmpty && Shut.site(s.currentPage) == home)
+    }
+
+    func requireTarget(_ s: Screen?) throws {
+        guard !cancelled else { throw Halt() }
+        guard let s, matches(s) else { throw Trouble("the window or site changed, so I didn't go ahead with that watch") }
+    }
+
+    /// Approval and making room can both take time. Do not turn a button already there into a later press.
+    func beforeArming() throws {
+        try requireTarget(screen)
+        if allowed, case .there(let n) = until {
+            try screen.read()
+            if screen.partial { try screen.readAll() }
+            try requireTarget(screen)
+            if Watch.buttons(n, screen.rows).contains(where: \.enabled) {
+                throw Trouble("“\(n.cut(40))” is there already, so I did not wait. Say “press \(n.cut(40))” if you want that now")
+            }
+        }
+    }
+
     /// Is it on the wrong page? Then nothing there counts, and the user may come back. For plain words it does not matter where they show up.
-    private var away: Bool { if case .shows = until, goal == nil { false } else if case .bar = until, goal == nil { false } else { screen.host != home } }
+    private var away: Bool {
+        if canAct { return !matches(screen) }
+        if case .shows = until { return false }
+        if case .bar = until { return false }
+        return screen.host != home
+    }
     /// Has an ordinary look already seen what there is to see?
     private var sees: Bool {
         switch until {
@@ -174,6 +209,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             if screen.partial, !sees {
                 guard sure > 0 || Date().timeIntervalSince(whole) >= (presses ? min(2, Watch.pause) : Watch.pause) else { return .nothing }
                 whole = Date(); try screen.readAll()          // also after one that failed, the next waits its turn
+                if away { sure = 0; return .nothing }
             }
             missed = 0
         } catch { missed += 1; sure = 0; return missed > (presses ? 25 : 4) ? .lost("I can't see \(app) any more, so I don't know whether it finished") : .nothing }
@@ -245,6 +281,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
                 return .lost("“\(name.cut(40))” is there in \(app) now. I did not press it, because that needs your yes. Say “press \(name.cut(40))”")
             }
             let was = Press(Step(["do": "click", "id": r.id]), r, screen)
+            guard !away else { return .nothing }
             guard lock.withLock({ let go = !over; over = true; return go }) else { return .nothing }
             do { try screen.press(r) } catch let t as Trouble {          // it did not happen: something may only be sliding in
                 tries += 1
@@ -253,7 +290,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             }
             let end = Date().addingTimeInterval(0.8)
             repeat {
-                guard (try? screen.read()) != nil else { return .happened("I pressed “\(name.cut(40))” in \(app)") }          // it closed, as many do
+                guard (try? screen.read()) != nil, !away else { return .happened("I pressed “\(name.cut(40))” in \(app)") }          // it closed or went elsewhere
                 if let what = was.complaint(screen), Press.bad(what) { return .happened("I pressed “\(name.cut(40))”, and the window says: “\(what)”") }
                 if was.moved(screen) { return .happened("I pressed “\(name.cut(40))” in \(app)") }
                 Thread.sleep(forTimeInterval: 0.05)

@@ -264,7 +264,7 @@ public final class Pilot: @unchecked Sendable {
     }
     /// A job is about to begin. From here on, "stop" counts for that job, also before it has really started.
     public func arm() { lock.withLock { _halted = false } }
-    private func check() throws { if halted { throw Halt() } }
+    private func check() throws { if halted || Self.followTarget?.cancelled == true { throw Halt() } }
 
     /// Waits for an answer, but not after a "stop", and not for ever.
     private func patient<T>(_ most: Double, _ f: @escaping () async throws -> T) async throws -> T {
@@ -367,6 +367,11 @@ public final class Pilot: @unchecked Sendable {
         screen = desktop.current(); spoken = goal
         openedHere = nil
         startedIn = lock.withLock { conversation }
+        if let w = Self.followTarget {
+            do { try w.requireTarget(screen) }
+            catch is Halt { return finish(.stopped, "", aloud: false) }
+            catch { return finish(.fail, plainly(error)) }
+        }
         let interactive = direct && !guest && !more && fix == nil && marked == nil
         let question = lock.withLock {
             let pending = sideQuestion
@@ -563,19 +568,23 @@ public final class Pilot: @unchecked Sendable {
         do {
             guard let s = screen else { throw Trouble("there is no window in front to watch") }
             guard let until = r.until else { return try await led(r, talk) }
-            var allowed = false, until2 = until, more = ""
+            var question: String?, until2 = until, more = ""
             if case .there(let n) = until {
                 if Reflexes.human.has(n) { throw Trouble("that is a check for people, so you have to press it yourself") }
                 if Gate.forbids(n, ruling) { throw Trouble("you said not to press that") }
                 if Reflexes.costs.has(n) {              // nobody knows the price yet
                     until2 = .shows(n); more = "I don't press “\(n.cut(40))” by myself, because it can cost you something. I'll tell you as soon as it is there"
                 } else if Gate.label(n) {
-                    _ = try Watch(s, until)             // is there anything to wait for at all?
-                    try await ask("Press “\(n.cut(80))” in \(s.app) by myself, once, as soon as it appears in the next ten minutes", at: nil); allowed = true
+                    question = "Press “\(n.cut(80))” in \(s.app) by myself, once, as soon as it appears in the next ten minutes"
                 }
             }
             let w: Watch
-            do { w = try Watch(s, until2, goal: r.goal, allowed: allowed) } catch { if until == .bar || error is Watch.Missing { return try await led(r, talk) }; throw error }          // the brain may know what to look for
+            // Keep this exact watch private until the user has approved it. Never recapture its site after asking.
+            do { w = try Watch(s, until2, goal: r.goal, allowed: question != nil) } catch { if until == .bar || error is Watch.Missing { return try await led(r, talk) }; throw error }          // the brain may know what to look for
+            if let question {
+                try await ask(question, at: nil)
+                try w.requireTarget(desktop.current())
+            }
             try await reserve(w)
             let line = "Waiting for \(w.what)"; vow = (w, line); emit(.watch(w)); steps.append(line); emit(.step(line, ok: true, ms: 0))
             return finish(.done, more.isEmpty ? w.vow : more)
@@ -591,9 +600,25 @@ public final class Pilot: @unchecked Sendable {
         return finish(.fail, (o.say.isEmpty ? "" : o.say + " ") + "But I can't see here when that happens, so I won't do this by myself then: \(goal.cut(80)).")
     }
     private func reserve(_ w: Watch) async throws {
-        let fits = await room(w)
-        try check()      // Stop may have arrived while the main actor checked for space.
-        guard fits else { throw Trouble(Self.full) }
+        do {
+            let fits = await room(w)
+            try check()      // Stop may have arrived while the main actor checked for space.
+            guard fits else { throw Trouble(Self.full) }
+            if w.canAct {
+                try w.beforeArming()
+                try w.requireTarget(desktop.current())
+                try check()
+            }
+        } catch { w.drop(); throw error }
+    }
+
+    /// A queued request about the watched window must not use a replacement picked up by run().
+    @TaskLocal private static var followTarget: Watch?
+    private func checkFollowTarget() throws {
+        if let w = Self.followTarget {
+            try w.requireTarget(screen)
+            try w.requireTarget(desktop.current())
+        }
     }
 
     /// It has happened. What the user wanted then goes the same way as anything they say, with all its questions.
@@ -608,7 +633,9 @@ public final class Pilot: @unchecked Sendable {
             guard desktop.current()?.key == w.key else { return Outcome(status: halted ? .stopped : .fail, say: halted ? "" : "I could not bring \(w.app) to the front, so I did not do this: \(goal.cut(80)).", steps: [], ms: 0, usedModel: false, aloud: !halted) }
         }
         if w.cancelled { return Outcome(status: .stopped, say: "", steps: [], ms: 0, usedModel: false, aloud: false) }
-        return await run(goal, talk: talk, armed: true)
+        return await Self.$followTarget.withValue(w.needsWindow ? w : nil) {
+            await run(goal, talk: talk, armed: true)
+        }
     }
 
     /// What was done before the user said no. That part stays as it is, so they have to know.
@@ -1186,6 +1213,7 @@ public final class Pilot: @unchecked Sendable {
         waited += Date().timeIntervalSince(t)
         try check()
         if !yes { throw Declined(what: source.requiresClick ? "local tool" : what) }
+        try checkFollowTarget()
         if !source.requiresClick { granted.append(what) }
     }
 
@@ -1241,6 +1269,7 @@ public final class Pilot: @unchecked Sendable {
         if let row, step.act != "mark" { emit(.touch(row.frame, amber: false)) }
         if ["click", "key", "menu"].contains(step.act) || prior.isEmpty { prior = Dictionary(s.rows.map { ($0.id, $0.looks) }, uniquingKeysWith: { a, _ in a }) }
         try stillHere()
+        try checkFollowTarget()
         try check()
         do {
             switch step.act {
@@ -1418,6 +1447,7 @@ public final class Pilot: @unchecked Sendable {
         while true {
             try check()
             guard (try? s.read()) != nil else { return fine }                     // it closed, as many do when they are done
+            if Self.followTarget != nil, (try? checkFollowTarget()) == nil { return fine }
             if let f = desktop.current(), f.key != s.key {
                 if let what = inFront(of: s).flatMap({ p.complaint($0) }), Press.bad(what) { return finish(.unproven, "After “\(p.name)” the window says: “\(what)”") }
                 return fine
@@ -1515,6 +1545,7 @@ public final class Pilot: @unchecked Sendable {
         before = g; draft = nil; moved = true; picked = true
         prior = Dictionary(s.rows.map { ($0.id, $0.looks) }, uniquingKeysWith: { a, _ in a })
         try sameTarget()
+        try checkFollowTarget()
         do { try s.touch(t) } catch { if why != nil, !(error is Trouble) { seal(why!) }; emit(.step(step.told(nil), ok: false, ms: Int(1000 * Date().timeIntervalSince(from)))); throw error }
         if case .click = t { typed = nil }; if pressing { aged = true }
         if let why { seal(why) }
@@ -1928,6 +1959,7 @@ public final class Pilot: @unchecked Sendable {
 
     private func serve(_ step: Step) async throws {
         try check()
+        try checkFollowTarget()
         let t = Date()
         if step.act == "undo" {
             let (all, no) = lock.withLock { () -> ([() throws -> Void], String?) in

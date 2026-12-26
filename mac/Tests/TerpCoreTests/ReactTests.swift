@@ -132,6 +132,113 @@ private final class Awaited: @unchecked Sendable {
 }
 
 @Suite struct ReactJobs {
+    @Test(arguments: ["site", "window", "unknown", "already there", "same site"])
+    func approvalKeepsItsOriginalWatch(_ change: String) async throws {
+        let s = Fake([text(1, "Soon")]), d = Desk(s), (p, _) = pilot(d, []), log = Awaited(p)
+        s.isBrowser = true; s.url = "https://shop.example/first"
+        let other = Fake(s.rows); other.key = 8; other.isBrowser = true; other.url = s.url
+        var questions = 0
+        p.approve = { _ in
+            questions += 1
+            switch change {
+            case "site": s.url = "https://other.example/first"
+            case "window": d.front = other
+            case "unknown": s.url = ""
+            case "already there": s.rows.append(key(2, "Submit"))
+            default: s.url = "https://shop.example/second"
+            }
+            return true
+        }
+        let out = await p.run("press Submit the moment it appears")
+        #expect(questions == 1 && s.pressed.isEmpty && other.pressed.isEmpty)
+        if change != "same site" {
+            #expect(out?.status == .fail && log.watches.isEmpty)
+            return
+        }
+        #expect(out?.status == .done && log.watches.count == 1)
+        let w = try #require(log.watches.first)
+        s.onPress = { view, _ in view.rows.append(text(3, "Done")) }
+        s.rows.append(key(2, "Submit"))
+        s.url = "https://other.example/second"
+        #expect(w.look() == .nothing && s.pressed.isEmpty)
+        s.url = "https://shop.example/third"
+        #expect(came(w.look()) != nil && s.pressed == [2])
+        #expect(w.look() == .nothing && s.pressed == [2])
+    }
+
+    @Test(arguments: ["site", "window"])
+    func changedWhileReserving(_ change: String) async throws {
+        let s = Fake([text(1, "Soon")]), d = Desk(s), (p, _) = pilot(d, []), log = Awaited(p)
+        s.isBrowser = true; s.url = "https://shop.example/"
+        var waiting: Watch?
+        p.approve = { _ in true }
+        p.room = { w in
+            waiting = w
+            if change == "site" { s.url = "https://other.example/" } else { s.key = 2 }
+            return true
+        }
+        let out = await p.run("press Submit the moment it appears")
+        #expect(out?.status == .fail && log.watches.isEmpty)
+        let dropped = try #require(waiting)
+        s.url = "https://shop.example/"; s.key = 1; s.rows.append(key(2, "Submit"))
+        #expect(dropped.cancelled && dropped.look() == .nothing && s.pressed.isEmpty)
+    }
+
+    @Test func siteChangeDuringTheLastRead() throws {
+        let s = Fake([text(1, "Soon")])
+        s.isBrowser = true; s.url = "https://shop.example/"
+        let w = try Watch(s, .there("Submit"), allowed: true)
+        s.rows.append(key(2, "Submit"))
+        var reads = 0
+        s.onRead = { view in
+            reads += 1
+            if reads == 2 { view.url = "https://other.example/" }
+        }
+        #expect(w.look() == .nothing && reads == 2 && s.pressed.isEmpty)
+    }
+
+    @Test func aReceiptDoesNotReadOutTheNextSite() throws {
+        let s = Fake([text(1, "Soon")])
+        s.isBrowser = true; s.url = "https://shop.example/"
+        let w = try Watch(s, .there("Submit"), allowed: true)
+        s.rows.append(key(2, "Submit"))
+        s.onPress = { view, _ in
+            view.url = "https://other.example/"
+            view.rows = [text(3, "Error: unrelated page")]
+        }
+        #expect(came(w.look()) == "I pressed “Submit” in Notes")
+        #expect(s.pressed == [2])
+        let other = try Watch(s, .there("Submit"), allowed: true)
+        #expect(!w.same(as: other))
+    }
+
+    @Test(arguments: ["queued", "approval", "window", "same site"])
+    func queuedActionKeepsItsSite(_ change: String) async throws {
+        let s = Fake(form), d = Desk(s), (p, _) = pilot(d, []), log = Awaited(p)
+        s.isBrowser = true; s.url = "https://mail.example/draft"
+        let other = Fake(form); other.key = 9; other.isBrowser = true; other.url = s.url
+        _ = await p.run("when it says Uploaded, press Send")
+        let w = try #require(log.watches.first)
+        s.rows.append(text(10, "Uploaded"))
+        #expect(w.look() == .nothing && came(w.look()) != nil)
+        s.url = change == "queued" ? "https://other.example/" : "https://mail.example/compose"
+        s.onPress = { view, _ in view.rows.append(text(11, "Sent")) }
+        var questions = 0
+        p.approve = { _ in
+            questions += 1
+            if change == "approval" { s.url = "https://other.example/" }
+            if change == "window" { d.front = other }
+            return true
+        }
+        let result = await p.follow(w)
+        #expect(questions == (change == "queued" ? 0 : 1) && other.pressed.isEmpty)
+        if change == "same site" {
+            #expect(result?.status == .done && s.pressed == [2])
+        } else {
+            #expect(result?.status == .fail && s.pressed.isEmpty)
+        }
+    }
+
     @Test func stopDuringTheFinalReading() async throws {
         let s = Fake(form), d = Desk(s), (p, _) = pilot(d, [])
         let w = try Watch(s, .shows("Uploaded"), goal: "open Calculator")
