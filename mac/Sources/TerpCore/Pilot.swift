@@ -1208,7 +1208,7 @@ public final class Pilot: @unchecked Sendable {
         }
     }
 
-    private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}) async throws {
+    private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, checkingTab: String? = nil, stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}) async throws {
         try check()
         guard let s = screen else { throw Trouble("there is no window in front; open an app first") }
         if let need = ["set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"][step.act], need == "path" ? step.strings(need).isEmpty : step.string(need) == nil { throw Trouble("\(step.act) needs \(need.json)") }          // null is no empty text
@@ -1336,7 +1336,11 @@ public final class Pilot: @unchecked Sendable {
                 typed = (s.key, at?.id, at?.name ?? "", (on ? typed!.text : "") + text); picked = false
             case "key":
                 let keys = step.string("keys") ?? ""
-                try s.key(keys); draft = nil
+                if let checkingTab {
+                    try await changeTab(step, to: checkingTab) { try $0.key(keys) }
+                    served += 1
+                } else { try s.key(keys) }
+                draft = nil
                 if let c = Chord(keys) { picked = c.mods.contains(.shift) || c.key == "a" && !c.mods.isEmpty || picked && !c.erases }
             case "replace":
                 // The brain rewrote what was selected when it looked. Something else may be selected by now.
@@ -1344,7 +1348,13 @@ public final class Pilot: @unchecked Sendable {
                 let back = try s.replace(step.string("text") ?? "")
                 marking = nil                               // if it was refused, the text is still selected, and still the one that was shown
                 keep(back); draft = nil; served += 1        // it was read back already
-            case "menu": try s.menu(step.strings("path")); draft = nil; picked = true
+            case "menu":
+                let path = step.strings("path")
+                if let checkingTab {
+                    try await changeTab(step, to: checkingTab) { try $0.menu(path) }
+                    served += 1
+                } else { try s.menu(path) }
+                draft = nil; picked = true
             case "scroll": try s.scroll(step.string("way") ?? "down"); served += 1
             case "mark": marked = true; emit(.mark(row!.frame, row!.name.cut(40))); served += 1
             default: throw Trouble("unknown step \(step.act)")
@@ -1992,29 +2002,48 @@ public final class Pilot: @unchecked Sendable {
     public func dropPast() { seal("what was deleted") }
     public func keep(_ back: @escaping () throws -> Void) { lock.withLock { past.append((job, back)); sealed = nil; kept += 1; if past.count > 60 { past.removeFirst() } } }
 
-    // An accepted keyboard shortcut doesn't establish a tab change. Keep
+    // An accepted menu command or shortcut doesn't establish a tab change. Keep
     // the next destination locked until the expected tab is selected.
-    private func changeTab(_ step: Step, to act: String, via services: Services) async throws {
-        guard let s = screen, s.isBrowser, step.act == "pc", step.string("act") == act else {
+    private func changeTab(_ step: Step, to act: String, send: (Screen) throws -> Void) async throws {
+        guard let s = screen, s.isBrowser, !s.isClosed, Reflexes.BrowserScope.tabAction(step, s) == act else {
             throw Trouble("I couldn't verify the requested tab action")
+        }
+        let window = s.key, bundle = s.bundle
+        func front() -> Bool {
+            guard let now = desktop.current() else { return false }
+            return !s.isClosed && !now.isClosed && s.key == window && s.bundle == bundle
+                && now.key == window && now.bundle == bundle && now.isBrowser
+        }
+        guard front() else { throw Trouble("The browser window changed") }
+        if step.act == "menu", s.menuCommands().filter({ $0 == step.strings("path") }).count != 1 {
+            throw Trouble("I couldn't verify the tab menu command")
         }
         if act == "new tab" && s.bundle == "com.google.Chrome" {
             try await newChromeTab()
             return
         }
-        func front() -> Bool {
-            guard let now = desktop.current() else { return false }
-            return !s.isClosed && !now.isClosed && s.key == now.key && s.bundle == now.bundle
+        if step.act == "pc", let keys = ["new tab": "cmd+t", "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab"][act],
+           let chord = Chord(keys), let path = s.command(chord),
+           Reflexes.BrowserScope.tabAction(Step(["do": "menu", "path": path]), s) != act {
+            throw Trouble("That shortcut is assigned to a different command")
         }
         try s.read()
         let tabs = s.tabs, ids = tabs.map(\.id)
-        guard front(), !s.partial, !ids.isEmpty, Set(ids).count == ids.count,
-              tabs.allSatisfy({ $0.selected != nil }), tabs.filter({ $0.selected == true }).count == 1,
-              let index = tabs.firstIndex(where: { $0.selected == true }), ids.count > 1 || act == "new tab" else {
+        // Safari can hide the bar when there's just one tab. Bind that page
+        // by its window title until the new tab exposes both native rows.
+        let title = s.title.flat
+        let hidden = bundle == "com.apple.Safari" && act == "new tab" && ids.isEmpty
+            && !title.isEmpty && title != Closed.title && title != "private tab" && s.dialog == nil
+        let index = tabs.firstIndex(where: { $0.selected == true })
+        guard front(), !s.partial, hidden || (Set(ids).count == ids.count &&
+              tabs.allSatisfy({ $0.selected != nil }) && tabs.filter({ $0.selected == true }).count == 1 &&
+              (ids.count > 1 || act == "new tab")) else {
             throw Trouble("I couldn't verify the selected tab")
         }
         try check()
-        _ = try services.serve(step, s)
+        do { try send(s) }
+        catch is Halt { throw Halt() }
+        catch { throw Unsure("I couldn't confirm the tab command") }
         let end = chromeNow().advanced(by: .milliseconds(1600))
         repeat {
             try check()
@@ -2025,9 +2054,14 @@ public final class Pilot: @unchecked Sendable {
                 let current = s.tabs, selected = current.filter { $0.selected == true }
                 if !s.partial, current.allSatisfy({ $0.selected != nil }), selected.count == 1, front() {
                     let next = current.map(\.id)
-                    if act == "new tab" {
+                    if hidden {
+                        if current.count == 2, Set(next).count == 2,
+                           current.first(where: { $0.selected == false })?.label.flat == title,
+                           !selected[0].label.flat.isEmpty, selected[0].label.flat != title,
+                           selected[0].label != "private tab" { return }
+                    } else if act == "new tab" {
                         if next.count == ids.count + 1, Set(next).isSuperset(of: ids), !ids.contains(selected[0].id) { return }
-                    } else if next == ids, selected[0].id == ids[(index + (act == "next tab" ? 1 : ids.count - 1)) % ids.count] {
+                    } else if let index, next == ids, selected[0].id == ids[(index + (act == "next tab" ? 1 : ids.count - 1)) % ids.count] {
                         return
                     }
                 }
@@ -2064,7 +2098,8 @@ public final class Pilot: @unchecked Sendable {
             guard let services else { throw Trouble("\(step.act) is not available here") }
             let back: String
             if let checkingTab {
-                try await changeTab(step, to: checkingTab, via: services)
+                guard step.act == "pc" else { throw Trouble("The requested tab command changed") }
+                try await changeTab(step, to: checkingTab) { _ = try services.serve(step, $0) }
                 back = ""
             } else { back = try services.serve(step, screen) }
             if !back.isEmpty { told.append(String(back.prefix(4000))); heard += " " + back; if Knacks.of(step.act)?.quiet(step) == true { hushed.append(step.told(nil)) } }
@@ -2426,6 +2461,11 @@ public final class Pilot: @unchecked Sendable {
                 let priorSteps = ran.count
                 let matchesBrowser = completedBrowsers < destinations.count && destination?.matches(step, screen) == true
                 let requiredTab = completedBrowsers < destinations.count ? destination?.requiredTab : nil
+                if completedBrowsers == destinations.count, let last = destination?.requiredTab,
+                   Reflexes.BrowserScope.tabAction(step, screen) == last {
+                    brain.stop()
+                    return finish(.ask, "I already checked that tab change. What should I do next?")
+                }
                 if requiredTab != nil, !matchesBrowser, !switching, !Self.endings.contains(step.act) {
                     brain.stop()
                     return finish(.ask, wrongWindow)
@@ -2462,7 +2502,7 @@ public final class Pilot: @unchecked Sendable {
                             scroll = PlanProgress.Scroll(pending, on: s)
                         }
                         do {
-                            try await act(step, typing: typing, stillValid: { matchesForm() }, stillHere: stillThere)
+                            try await act(step, typing: typing, checkingTab: requiredTab, stillValid: { matchesForm() }, stillHere: stillThere)
                         } catch {
                             if step.act == "type" { lostCursor = true }
                             throw error
@@ -2555,7 +2595,7 @@ public final class Pilot: @unchecked Sendable {
                 trouble = "Opening the board or making a few moves does not finish a match. Use play once the game is ready, or ask what is missing."
             }
             if ["done", "answer"].contains(kind), trouble == nil,
-               switchedBrowser || (destinations.count > 1 && completedBrowsers < destinations.count) {
+               switchedBrowser || (completedBrowsers < destinations.count && (destinations.count > 1 || destination?.requiredTab != nil)) {
                 trouble = "a requested browser action is still missing. Check which browser is in front before acting"
             }
             if kind == "answer", trouble == nil, ran.count > served, !tongue.wantsWords(goal), !failed { trouble = "you did something, so end with done and a check that shows it worked" }

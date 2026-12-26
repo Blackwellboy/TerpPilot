@@ -522,6 +522,31 @@ public enum Reflexes {
             return args["act"]
         }
 
+        // A page control or a similarly named item under History is not a
+        // native tab command. Resolve the full path, including its browser.
+        static func tabAction(_ step: Step, _ screen: Screen?) -> String? {
+            if step.act == "pc" { return step.string("act") }
+            guard let s = screen, s.isBrowser, !s.isClosed else { return nil }
+            let path: [String]
+            if step.act == "menu", let names = step.raw["path"] as? [String] {
+                path = names
+            } else if step.act == "key", let chord = Chord(step.string("keys") ?? ""),
+                      ["cmd+t", "ctrl+tab", "ctrl+shift+tab", "cmd+shift+[", "cmd+shift+]"].contains(where: { Chord($0) == chord }),
+                      let command = s.command(chord) {
+                path = command
+            } else { return nil }
+            guard path.count == 2 else { return nil }
+            switch (s.bundle, path[0], path[1]) {
+            case ("com.apple.Safari", "Window", "Show Next Tab"),
+                 ("com.google.Chrome", "Tab", "Select Next Tab"): return "next tab"
+            case ("com.apple.Safari", "Window", "Show Previous Tab"),
+                 ("com.google.Chrome", "Tab", "Select Previous Tab"): return "previous tab"
+            case ("com.apple.Safari", "File", "New Tab"),
+                 ("com.google.Chrome", "File", "New Tab"): return "new tab"
+            default: return nil
+            }
+        }
+
         // Only a successful effect belonging to this clause can release the
         // next destination. Looking, switching windows or a failed click cannot.
         func matches(_ step: Step, _ screen: Screen?) -> Bool {
@@ -537,7 +562,7 @@ public enum Reflexes {
             }
             switch fixedNavigation(command) {
             case .step(let args):
-                return act == args["act"]
+                return Self.tabAction(step, screen) == args["act"]
             case .page(let page) where page != "reload": return act == page
             case .scroll(let way): return step.act == "scroll" && (step.string("way") ?? "down") == way
             default: break

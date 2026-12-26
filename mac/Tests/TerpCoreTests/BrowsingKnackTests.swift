@@ -45,10 +45,12 @@ private func trouble(_ job: () throws -> Void) -> String { do { try job(); retur
 
 private final class TabServices: Services {
     var did: [String] = []
+    var failure: Error?
     var onAction: (Step) -> Void = { _ in }
     func serve(_ step: Step, _ screen: Screen?) throws -> String {
         did.append(step.string("act") ?? step.act)
         onAction(step)
+        if let failure { throw failure }
         return ""
     }
     func facts() -> String { "" }
@@ -280,6 +282,75 @@ private final class TabServices: Services {
         let result = await p.run("Click Save in Safari, then open a new tab, then open Notes")
         #expect(service.did == ["new tab"] && desktop.desk.did == ["open notes"])
         #expect(result?.status == .done)
+    }
+
+    @Test(arguments: ["opened", "unchanged", "old selected", "other title", "ambiguous", "page only",
+                      "partial", "other window", "no title", "remapped", "failed command"])
+    func aHiddenSafariTabNeedsTheOriginalPageAndANewSelection(_ mode: String) async {
+        let safari = browser([(.text, "Editing")]), desktop = Handoff(safari), service = TabServices()
+        safari.title = mode == "no title" ? "" : "Invoice"
+        safari.commands["cmd+t"] = mode == "remapped" ? "File/Close Window" : "File/New Tab"
+        service.onAction = { _ in
+            #expect(safari.pressed == [3] && desktop.current()?.key == safari.key)
+            if mode == "unchanged" { return }
+            if mode == "other window" { desktop.desk.front = desktop.notes }
+            safari.partial = mode == "partial"
+            safari.title = "Start Page"
+            let old = mode == "other title" ? "Mail" : "Invoice"
+            safari.rows += [Row(id: 4, kind: .tab, label: old, selected: mode == "old selected", web: mode == "page only"),
+                            Row(id: 5, kind: .tab, label: mode == "ambiguous" ? old : "Start Page", selected: mode != "old selected", web: mode == "page only")]
+        }
+        if mode == "failed command" { service.failure = Trouble("the key may already have been sent") }
+        let tab = #"{"do":"pc","act":"new tab"}"#
+        let first = [#"{"do":"click","id":3}"#, tab, #"{"do":"open","app":"Notes"}"#]
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        let (p, _) = buttonPlan(desktop, [first.joined(separator: "\n"), mode == "opened" ? done : tab], service)
+        var clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        let result = await p.run("Click Save in Safari, then open a new tab, then open Notes")
+        let blocked = mode == "no title" || mode == "remapped"
+        #expect(safari.pressed == [3] && service.did == (blocked ? [] : ["new tab"]))
+        #expect(desktop.desk.did == (mode == "opened" ? ["open notes"] : []))
+        if blocked { #expect(result?.status != .done) }
+        else { #expect(result?.status == (mode == "opened" ? .done : .unproven)) }
+    }
+
+    @Test(arguments: ["next", "previous", "shortcut", "standalone", "wrong direction", "wrong menu", "missing",
+                      "unchanged", "wrong selection", "replacement", "duplicate"])
+    func theRequestedSafariMenuSwitchIsVerifiedAfterRaisingTheWindow(_ mode: String) async {
+        let safari = browser([]), desktop = Handoff(safari), service = TabServices()
+        desktop.desk.front = desktop.notes
+        safari.rows = [Row(id: 1, kind: .tab, label: "First", selected: true),
+                       Row(id: 2, kind: .tab, label: "Second", selected: false),
+                       Row(id: 3, kind: .tab, label: "Third", selected: false)]
+        let direction = mode == "previous" ? "previous" : "next"
+        let command = mode == "previous" || mode == "wrong direction" ? "Show Previous Tab" : "Show Next Tab"
+        let menu = mode == "wrong menu" ? "History" : "Window"
+        if mode != "missing" { safari.menus = [[menu, command]] }
+        safari.commands["ctrl+tab"] = "Window/Show Next Tab"
+        safari.onRead = { page in
+            guard !page.did.isEmpty, mode != "unchanged" else { return }
+            page.rows[0].selected = false
+            page.rows[mode == "previous" || mode == "wrong selection" ? 2 : 1].selected = true
+            if mode == "replacement" { page.rows[1] = Row(id: 4, kind: .tab, label: "Second", selected: true) }
+        }
+        let bring = #"{"do":"open","app":"Safari"}"#
+        let choose = mode == "shortcut" ? #"{"do":"key","keys":"ctrl+tab"}"# : #"{"do":"menu","path":["\#(menu)","\#(command)"]}"#
+        let open = #"{"do":"open","app":"Notes"}"#
+        let done = #"{"do":"done","expect":["All Notes",{"changed":0}]}"#
+        let standalone = mode == "standalone" || mode == "duplicate"
+        let next = mode == "duplicate" ? #"{"do":"pc","act":"next tab"}"# : standalone ? #"{"do":"done"}"# : open
+        let steps = [choose, next].joined(separator: "\n")
+        let (p, _) = buttonPlan(desktop, [bring, steps, done], service, revealing: nil)
+        var clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        let result = await p.run("Switch to the \(direction) tab in Safari" + (standalone ? "" : ", then open Notes"))
+        let handoff = ["next", "previous", "shortcut"].contains(mode)
+        let sent = !["wrong direction", "wrong menu", "missing"].contains(mode)
+        let action = mode == "shortcut" ? "key ctrl+tab" : "menu \(menu)/\(command)"
+        #expect(safari.did == (sent ? [action] : []) && service.did.isEmpty)
+        #expect(desktop.desk.did == (handoff ? ["window 1", "open notes"] : ["window 1"]))
+        #expect((result?.status == .done) == (handoff || mode == "standalone"))
     }
 
     @Test(arguments: ["target", "landmark", "collapsed", "literal"])
