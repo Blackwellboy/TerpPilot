@@ -176,6 +176,29 @@ def test_the_question_goes_to_the_chosen_brain(monkeypatch, brain, use):
     assert asked[0]["brain"]["use"] == use and (brain != "server" or asked[0]["brain"]["address"] == "http://127.0.0.1:9/v1")
 
 
+@pytest.mark.parametrize("code, recovery", [("unavailable", "Best available"), ("empty", "Update Codex"), ("list", "sign-in"), ("other", ""), ("untyped", "")])
+def test_doctor_only_reports_known_chatgpt_model_issues(monkeypatch, code, recovery):
+    from terp import brains, core
+    secret = "private-input https://example.invalid/?key=private"
+    error = core.Down(secret) if code == "untyped" else brains.codex.ModelIssue("empty" if code == "other" else code)
+    error.args = (secret,)                         # even a recognized exception's text is private
+    error.code = "unavailable" if code == "untyped" else code
+
+    class One:
+        def ask(self, text):
+            raise error
+
+        def close(self): ...
+    monkeypatch.setattr(brains, "pick", lambda s: One())
+    check = d.answer(dict(brain="chatgpt"))
+    assert not check["ok"] and "private" not in str(check)
+    if recovery:
+        assert recovery in check["fix"] and check["detail"] != "The model test failed."
+    else:
+        assert check["detail"] == "The model test failed."
+    assert d.answer(dict(brain="claude"))["detail"] == "The model test failed."
+
+
 @pytest.mark.parametrize("cli, use, key", [("codex", "chatgpt", "OPENAI_API_KEY"), ("claude", "claude", "ANTHROPIC_API_KEY")])
 def test_doctor_checks_the_nvm_installation_with_its_own_node(monkeypatch, cli, use, key):
     from terp import brains

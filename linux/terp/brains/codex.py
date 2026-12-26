@@ -28,6 +28,19 @@ AWAY = "ChatGPT cannot be reached. Is this computer online?"
 BEST = dict(planner="gpt-6.2-sol", thinker="gpt-6.3-astra")
 
 
+class ModelIssue(core.Down):
+    """Only these fixed diagnoses may be included in a Doctor report."""
+    guidance = {
+        "unavailable": ("ChatGPT couldn't use this model.", "In Settings under Brain, clear Model for Best available or enter one your plan offers."),
+        "empty": ("Codex listed no usable models.", "Update Codex or enter a model your ChatGPT plan offers in Settings under Brain."),
+        "list": ("Codex couldn't list your models.", "Check your ChatGPT sign-in and update Codex, or enter a model in Settings under Brain."),
+    }
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(" ".join(self.guidance[code]))
+
+
 def env(exe: str = "") -> dict[str, str]:
     return program.around(lambda k: k.upper() in KEYS, None, exe)
 
@@ -52,8 +65,8 @@ def down(why: str, model: str = "", kind: str = "") -> core.Down:
         return core.Down(said[0].upper() + said[1:] + ".")
     if re.search(r"usageLimit", kind, re.I):
         return core.Down("Your ChatGPT plan's limit is reached for now.")
-    if has(r"\b404\b|model[^\n]{0,60}(?:not (?:found|supported|exist)|does not exist)"):
-        return core.Down(f"ChatGPT has no model called {model}, or your plan does not include it. Choose another in Settings.")
+    if has(r"\b404\b|\b(?:unknown|invalid|unsupported|unavailable) model\b|model(?:_not_found|\b[^\n]{0,150}(?:not (?:found|supported|available|allowed|exist)|does not exist|do not have access))"):
+        return ModelIssue("unavailable")
     if has(r"\b429\b"):
         return core.Down("ChatGPT says that is too much right now. Try again in a minute.")
     if re.search(r"contextWindow", kind, re.I):
@@ -63,13 +76,36 @@ def down(why: str, model: str = "", kind: str = "") -> core.Down:
     return core.Down("ChatGPT had a problem: " + program.tidy(why).rstrip(".") + "." if why.strip() else "ChatGPT stopped working on that. Ask me once more.")
 
 
+def available_model(reply: dict, role: str) -> str:
+    """Prefer the model for this role, then the account's default, then its first usable model."""
+    models = reply.get("data") if isinstance(reply, dict) else None
+    first = default = ""
+    if not isinstance(models, list):
+        models = []
+    for entry in models:
+        if not isinstance(entry, dict) or entry.get("hidden") or not isinstance(entry.get("model"), str):
+            continue
+        name = entry["model"].strip()
+        if not name or not name.isprintable():
+            continue
+        if name == BEST.get(role):
+            return name
+        if not default and entry.get("isDefault") is True:
+            default = name
+        first = first or name
+    if not first:
+        raise ModelIssue("empty")
+    return default or first
+
+
 class CodexBrain:
     room, sees, near, short = 48_000, True, False, True
     unknown: set[str] = set()                   # settings this Codex does not have: it is older or newer than the one these were written for
     patience, first, away = 60, 90, 8           # seconds without a word: in the middle of an answer, before it, and while it says that it finds no network
 
     def __init__(self, model: str, rules: str, effort: str = "low", web: bool = False, role: str = "planner", extra: list[str] | None = None):
-        self.name, self.rules, self.effort, self.web, self.role, self.extra = model, rules, effort or "low", web, role, extra or []
+        self._chosen = model.strip()
+        self.name, self.rules, self.effort, self.web, self.role, self.extra = self._chosen, rules, effort or "low", web, role, extra or []
         self.fine = FINE | ({"webSearch"} if web else set())
         self.lock, self.busy = threading.RLock(), threading.Lock()
         self.p: Program | None = None
@@ -111,10 +147,12 @@ class CodexBrain:
                 return self._start(off)
             p.send(dict(jsonrpc="2.0", method="initialized"))
             self._check(p, off)
-            if not self.name:
-                models = [m for m in self._rpc(p, "model/list", {}, off).get("data") or [] if m.get("model")]
-                ids = [m["model"] for m in models]
-                self.name = next((i for i in ids if i == BEST.get(self.role)), None) or next((m["model"] for m in models if m.get("isDefault")), None) or (ids or [BEST["planner"]])[0]
+            if not self._chosen:  # A new Codex process can belong to a different account.
+                try:
+                    reply = self._rpc(p, "model/list", {}, off)
+                except (Gone, core.Down):
+                    raise ModelIssue("list") from None
+                self.name = available_model(reply, self.role)
         except BaseException:
             self._drop(p)
             raise

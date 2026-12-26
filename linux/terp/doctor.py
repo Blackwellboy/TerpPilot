@@ -363,7 +363,11 @@ def answer(s: Any) -> dict:
         said = within(120, lambda: one.ask("The word for today is MANGO. Answer with that one word and nothing else."))
         ok = "MANGO" in said.upper()
         return row("The brain answers", ok, "The expected word came back." if ok else "The expected word did not come back.", "Choose another model in TerpPilot's settings")
-    except Exception:
+    except Exception as e:
+        # Never quote the exception or provider output in a shareable report.
+        if one is not None and s.get("brain") == "chatgpt" and type(e) is brains.codex.ModelIssue:
+            if guidance := brains.codex.ModelIssue.guidance.get(e.code):
+                return row("The brain answers", False, *guidance)
         return row("The brain answers", False, "The model test failed.", "Check the sign-in or the key, and the model's name")
     finally:
         if one:
