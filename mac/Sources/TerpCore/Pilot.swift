@@ -52,6 +52,8 @@ public final class Pilot: @unchecked Sendable {
         public var granted: [String] = []
         /// What the history and the talk keep instead of `say`, if that was private.
         public var kept: String? = nil
+        /// Available to the app for one local follow-up. Never read from history.
+        public internal(set) var folderCount: FolderCount? = nil
         public internal(set) var modelCalls = 0, plannerCalls = 0
         /// A correction can cancel the next step without undoing earlier work.
         /// Never read the old selection or field values over a redirected request.
@@ -394,6 +396,12 @@ public final class Pilot: @unchecked Sendable {
             } catch is Halt { return finish(.stopped, "", aloud: false) }
             catch { return finish(halted ? .stopped : .error, halted ? "" : plainly(error)) }
         }
+        // Only the app can display a recent count. A routine, a guest, or a
+        // missed follow-up must never turn this into typing in another app.
+        if Reflexes.wantsCountOnScreen(goal) {
+            if quick { return nil }
+            return finish(.ask, "Ask me to count a folder first.")
+        }
         let continuing = interactive && continuesPlan(goal)
         if continuing && quick { return nil }
         let (version, previous) = lock.withLock {
@@ -525,8 +533,9 @@ public final class Pilot: @unchecked Sendable {
         for (i, part) in parts.enumerated() {               // "open Hacker News and tell me the top story": the first half needs no thought
             if i < parts.count - 1, Reflexes.rolls(Reflexes.plain(part)) { break }
             if !guest, i > 0, i == parts.count - 1, let r = Reflexes.react(part) { return await react(r, talk) }          // "open the shop and press Claim the moment it appears"
-            var tried = await reflex(part, quick: quick)
-            if tried == nil, parts.count == 1, part != goal, !halted { tried = await reflex(goal, quick: quick) }          // "Fertig" may also be what the button says
+            let directCount = interactive && parts.count == 1 && !quick
+            var tried = await reflex(part, quick: quick, directCount: directCount)
+            if tried == nil, parts.count == 1, part != goal, !halted { tried = await reflex(goal, quick: quick, directCount: directCount) }          // "Fertig" may also be what the button says
             guard let done = tried else { break }
             if done.status != .done { return done }
             already.append(part)
@@ -632,7 +641,7 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: reflexes
 
-    private func reflex(_ text: String, quick: Bool) async -> Outcome? {
+    private func reflex(_ text: String, quick: Bool, directCount: Bool = false) async -> Outcome? {
         var read = false
         let look: () -> [Row] = { [self] in
             if !read { try? screen?.read(); read = true }
@@ -666,13 +675,16 @@ public final class Pilot: @unchecked Sendable {
             case .step(let raw):
                 let before = told.count, own = Knacks.of(raw["do"] ?? "") != nil
                 if own {
-                    let step = try services?.ready(Step(raw), screen, heard: true) ?? Step(raw)
+                    var step = try services?.ready(Step(raw), screen, heard: true) ?? Step(raw)
+                    if directCount, FilesKnack.isCount(raw) { step.folderTally = Locked(wrappedValue: nil) }
                     let q = Knacks.question(step, spoken: words)
                     if let q { try await ask(q, at: nil) }
                     let n = kept
                     do { try await serve(step) } catch { if let q, !(error is Trouble), !(error is Pass) { seal(q.cut(80)) }; throw error }
                     if let q, kept == n { seal(q.cut(80)) }          // or "undo" would take back something older
-                    return finish(.done, told.count > before ? told.last! : "", aloud: told.count > before)
+                    var result = finish(.done, told.count > before ? told.last! : "", aloud: told.count > before)
+                    if let count = step.folderTally?.wrappedValue, !halted, result.kept != nil { result.folderCount = count }
+                    return result
                 }
                 try await serve(Step(raw))
                 if raw["do"] == "pc", told.count > before { return finish(.done, told.last!) }          // "nothing is playing"
@@ -1955,7 +1967,7 @@ public final class Pilot: @unchecked Sendable {
             if !back.isEmpty { told.append(String(back.prefix(4000))); heard += " " + back; if Knacks.of(step.act)?.quiet(step) == true { hushed.append(step.told(nil)) } }
         }
         let line = step.told(nil)
-        steps.append(line); ran.append(step); served += 1
+        steps.append(line); ran.append(Step(step.raw)); served += 1
         emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(t))))
     }
 

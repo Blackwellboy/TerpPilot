@@ -382,6 +382,34 @@ import TerpCore
         Task { @MainActor in
             checkPlayback(check)
             await wait(1); check("the bar is on screen", bar.isVisible)
+            if let count = FolderCount(files: 12, folders: 1, place: "desktop") {
+                // No microphone, model or access to the runner's actual folders.
+                let a = Assistant(store: Store(folder: dir.appendingPathComponent("count-practice-\(UUID().uuidString)")))
+                a.prefs.ready = true; a.prefs.speaks = false
+                let key = NSApp.keyWindow
+                let draw = "Draw it on my screen"
+                a.demoCount(count)
+                a.hangUp(keep: true)
+                a.said("Can you write that on the screen so I can see it?", spoken: true)
+                check("a local count survives an automatic key release", a.overlay.readout?.count == count && a.canStopForTest)
+                check("showing it preserves focus and history", NSApp.keyWindow === key && a.history.isEmpty && !a.busy)
+                a.stop()
+                check("Stop removes a count immediately", a.overlay.readout == nil)
+                a.said(draw)
+                check("a display request cannot replay an old answer", a.overlay.readout == nil && !a.busy)
+                a.demoCount(count, age: 46); a.said(draw)
+                check("an expired count is unavailable", a.overlay.readout == nil)
+                a.demoCount(count); a.hangUp(); a.said(draw)
+                check("explicit hang-up forgets the offer", a.overlay.readout == nil)
+                a.demoCount(count); a.sendDraft(draw, fromLink: true) {}
+                check("a link cannot retrieve a count", a.overlay.readout == nil)
+                a.demoCount(count); a.clearHistory(); a.said(draw)
+                check("clearing history also revokes the offer", a.overlay.readout == nil)
+                a.demoCount(count); a.said(draw)
+                check("a new count works after Stop", a.overlay.readout?.count == count && a.history.isEmpty)
+                a.said(draw)
+                check("only the immediate follow-up can display it", a.overlay.readout == nil && a.history.isEmpty)
+            } else { check("a built-in place can be counted", false) }
             for (say, right) in [("set a timer for 10 minutes", { t.alarms.count == 1 }), ("remember that Ada likes tea", { t.notes.count == 1 }),
                                  ("when I say quiet time, set a timer for 5 minutes and set a timer for 6 minutes", { t.routines.count == 1 })] as [(String, () -> Bool)] {
                 let n = t.history.count, from = Date(); t.said(say); await wait(8) { t.history.count > n && !t.busy }

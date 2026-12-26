@@ -152,6 +152,7 @@ Windows and menus keep their original labels. For on-screen text, the app reques
 | "Every weekday at nine, open my calendar" · "Wake me at half past six" | Alarms and plans, while Terp is open |
 | "What does my day look like?" · "Add milk to my shopping list" · "Do I need an umbrella?" | Calendar, reminders, lists, weather |
 | "Make these small enough to send" · "Clean up my downloads" · "What does my lease say about pets?" | Files, pictures and documents |
+| "How many files and folders are on my desktop?" then "Draw it on my screen" | A six-second view of the visible file and folder totals. Ask within 45 seconds, before the next request. Stop hides it. Only a generic receipt goes into history. |
 | "Mute me" · "Switch the sound to my headphones" · "Why is my Mac slow?" | Calls, sound and the Mac itself |
 | "Reject the cookies" · "Put this in the top left corner" · "Check this before I send it" | The window in front |
 | "Undo that" | Takes back what the last request wrote or moved. What was sent stays sent |

@@ -1,5 +1,20 @@
 import Foundation
 
+/// Only the totals of a direct local count. The place is one of the built-in
+/// folder names. No path, file name or text supplied by a model travels here.
+public struct FolderCount: Equatable, Sendable {
+    public let files: Int
+    public let folders: Int
+    public let place: String
+    public init?(files: Int, folders: Int, place: String) {
+        guard files >= 0, folders >= 0, FilesKnack.countPlaces.contains(place) else { return nil }
+        self.files = files; self.folders = folders; self.place = place
+    }
+    public var totals: String {
+        "\(files) \(files == 1 ? "file" : "files")  ·  \(folders) \(folders == 1 ? "folder" : "folders")"
+    }
+}
+
 /// The newest screenshot or download, a download that is still coming in, what is selected in the Finder, new folders, and disks.
 /// Nothing is ever written over or deleted, and what could start a program is only shown in the Finder.
 public struct FilesKnack: Knack {
@@ -20,7 +35,8 @@ public struct FilesKnack: Knack {
     // MARK: the words
 
     private static let cue = Rule(#"\b(?:screen ?shots?|screen (?:shots?|grab|capture|recording)|download(?:ed|ing|s)?|zip|compress|duplicate|copy|rename|name|folder|how (?:big|large|heavy|much|many)|count|size|trash|bin|delete|throw|eject|unmount|safely)\b"#)
-    private static let folderPlaces = ["desktop", "downloads", "documents"], countPlaces = folderPlaces + ["pictures", "movies", "music", "home"]
+    private static let folderPlaces = ["desktop", "downloads", "documents"]
+    fileprivate static let countPlaces = folderPlaces + ["pictures", "movies", "music", "home"]
     // The polite form and the direct question use the same folder list.
     // Each answer gives the separate file and folder totals, never names.
     private static let countItems = #"(?:files(?: and folders)?|folders(?: and files)?)"#
@@ -334,6 +350,8 @@ public struct FilesKnack: Knack {
             }
             if directory, !h.package(u.path) { folders += 1 } else { files += 1 }
         }
+        try m.check()
+        step.folderTally?.wrappedValue = FolderCount(files: files, folders: folders, place: at)
         return "There \(files == 1 ? "is" : "are") \(files) \(files == 1 ? "file" : "files") and \(folders) \(folders == 1 ? "folder" : "folders") \(at == "desktop" ? "on" : "in") \(name), hidden ones not counted."
     }
 
