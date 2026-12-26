@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from terp.core import Halt, Rect, Row, Step, Trouble, WindowInfo  # noqa: E402
+from terp.core import Halt, Rect, Row, Step, Trouble, TruncatedField, Unsure, WindowInfo  # noqa: E402
 
 
 def row(id: int, kind: str, label: str = "", value: str = "", **more) -> Row:
@@ -136,10 +136,17 @@ class FakeScreen:
         return self.whole(row)
 
     def set_field(self, row, ref, expected, value, guard):
+        guard()
         if self.field_ref(row) != ref or self.field_text(row) != expected:
             raise Trouble("the field changed")
-        guard()
         self.set(row, value)
+        actual = self.field_text(row)
+        if self.field_ref(row) != ref:
+            raise Unsure("the field changed")
+        if actual != value:
+            if not expected and actual and value.startswith(actual):
+                raise TruncatedField(actual)
+            raise Unsure("the field did not confirm that change")
 
     def whole(self, row: Row) -> str:
         now = self.row(row.id)

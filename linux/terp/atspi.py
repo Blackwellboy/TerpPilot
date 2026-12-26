@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlsplit
 
-from .core import Halt, Rect, Row, Trouble, Unsure, cut, flat, quote
+from .core import Halt, Rect, Row, Trouble, TruncatedField, Unsure, cut, flat, quote
 
 # ---- the wire ----
 
@@ -1393,7 +1393,12 @@ class AtspiScreen:
         if self.stopped():
             raise Halt()
         took = ask_all([(ref, EDIT, "SetTextContents", "s", value)], 1.5)[0]
-        if took is not True or self.field_text(row) != value or self.field_ref(row) != ref:
+        actual = self.field_text(row) if took is True else None
+        if actual is None or self.field_ref(row) != ref:
+            raise Unsure("the field did not confirm that change")
+        if actual != value:
+            if not expected and actual and value.startswith(actual):
+                raise TruncatedField(actual)
             raise Unsure("the field did not confirm that change")
 
     def whole(self, row: Row) -> str:

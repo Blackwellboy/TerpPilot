@@ -197,20 +197,25 @@ class Watch:
             self.bar, self.progress = bars[0].id, bars[0].value
             self.what = f"{cut(bars[0].label, 40) or 'the progress bar'} in {self.app}"
 
-    @staticmethod
-    def there(want: str, s: Screen, current: Callable[[], bool] | None = None) -> bool:
-        """Keep punctuation inside the phrase: C++, C# and C are different requests."""
+    def there(self, want: str, s: Screen, current: Callable[[], bool] | None = None) -> bool:
+        """One-time watches compare consecutive words. Recurring alerts keep literal punctuation."""
         def literal(text: str) -> str:
             return flat(text).replace("’", "'").casefold()
 
-        phrase = re.compile(r"(?<!\w)" + re.escape(literal(want)) + r"(?!\w)")
+        if self.repeat:
+            phrase = re.compile(r"(?<!\w)" + re.escape(literal(want)) + r"(?!\w)")
+        else:
+            words = f" {clean(want)} "
         for r in s.rows:                # of a long text, such as the log in a terminal, the end counts. What stands in a field was written by the user
             if r.secret:
                 continue
             if r.kind == "area" and current and not current():
                 raise Halt()
             value = "" if r.kind == "field" else s.whole(r)[-6000:] if r.kind == "area" else r.value
-            if phrase.search(literal(f"{r.label} {value}")):
+            if self.repeat:
+                if phrase.search(literal(f"{r.label} {value}")):
+                    return True
+            elif words in f" {clean(r.label)} {clean(value)} ":
                 return True
         return False
 
