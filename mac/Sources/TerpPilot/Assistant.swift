@@ -906,7 +906,8 @@ struct MCPSession {
             }
             t = whole
         } else { beginning.clear() }
-        if Reflexes.wantsCountOnScreen(t) {
+        if Reflexes.wantsCountOnScreen(t),
+           pendingCount.map({ ContinuousClock.now < $0.until }) == true || services.routine(for: t) == nil {
             showLastCount()
             finishPush()
             return

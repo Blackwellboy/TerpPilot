@@ -409,6 +409,18 @@ import TerpCore
                 check("a new count works after Stop", a.overlay.readout?.count == count && a.history.isEmpty)
                 a.said(draw)
                 check("only the immediate follow-up can display it", a.overlay.readout == nil && a.history.isEmpty)
+                let phrase = "show it on screen"
+                a.services.put(Routine(name: phrase, goals: ["set a timer for 15 minutes"]))
+                a.demoCount(count)
+                a.said(phrase)
+                check("a live count wins for one turn", a.overlay.readout?.count == count && a.alarms.isEmpty)
+                a.demoCount(count, age: 46)
+                a.said(phrase)
+                await wait(4) { a.alarms.count == 1 && !a.busy }
+                check("an expired count leaves a saved routine available", a.overlay.readout == nil && a.alarms.count == 1)
+                a.said(phrase)
+                await wait(4) { a.alarms.count == 2 && !a.busy }
+                check("the same routine also works without a count", a.alarms.count == 2 && a.overlay.readout == nil)
             } else { check("a built-in place can be counted", false) }
             for (say, right) in [("set a timer for 10 minutes", { t.alarms.count == 1 }), ("remember that Ada likes tea", { t.notes.count == 1 }),
                                  ("when I say quiet time, set a timer for 5 minutes and set a timer for 6 minutes", { t.routines.count == 1 })] as [(String, () -> Bool)] {
