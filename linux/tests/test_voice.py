@@ -305,6 +305,84 @@ def test_chinese_whisper_segments(monkeypatch):
     assert options[0]["language"] == "zh"
 
 
+@pytest.mark.parametrize("mode", ["installed", "stop", "broken", "typing", "locked"])
+def test_talk_after_installer_adds_missing_model(monkeypatch, mode):
+    """A new local model can recover on Talk. No polling, implicit listening or retry of a broken model."""
+    from terp import wiring
+    from terp.app import Assistant
+
+    present, loaded, opened = set(), [], []
+    loading, release = threading.Event(), threading.Event()
+
+    class Local(Reader):
+        def __init__(self, name):
+            loaded.append(name)
+            if mode == "broken":
+                raise core.Down("Broken model")
+            if mode == "stop":
+                loading.set()
+                assert release.wait(3)
+            super().__init__(lambda _: "")
+
+    class Mic:
+        def __init__(self, *_):
+            self.open = False
+
+        def start(self):
+            opened.append(self)
+            self.open = True
+
+        def stop(self):
+            self.open = False
+
+    monkeypatch.setattr(models, "have", present.__contains__)
+    monkeypatch.setattr(ears, "Local", Local)
+    monkeypatch.setattr(mic, "Mic", Mic)
+    monkeypatch.setattr(tongue.Tongue, "warm", lambda self: None)
+    monkeypatch.setattr(wiring, "own_log", lambda: None)
+    settings = dict(ready=True, ears="local", voice="off", language="en", speaks=False)
+    parts = wiring.Parts(settings, tests=True)
+    parts.later = lambda *_: None  # no app discovery or planner warm-up
+    app = parts.app = Assistant(parts)
+    try:
+        parts.voice = parts._voice()
+        assert parts.voice.ears.ready.wait(2) and "no speech model" in parts.voice.ears.failed
+        app._key_down(None)
+        app._key_up(None)
+        assert not app.open and not opened and not loaded
+
+        present.add("parakeet")  # --keep installs files without changing any settings
+        if mode == "typing":
+            settings["ears"] = "off"
+        app.locked = mode == "locked"
+        before = settings.copy()
+        assert not opened and not loaded
+        app._key_down(None)
+        if mode in ("typing", "locked"):
+            assert not app.open and not opened and not loaded and settings == before
+            return
+        if mode == "stop":
+            assert loading.wait(2) and app.open
+            app._key_up(None, cancel=True)
+            release.set()
+        assert parts.voice.ears.ready.wait(2) and loaded == ["parakeet"]
+        if mode == "installed":
+            assert app.open and until(lambda: opened) and not parts.deaf()
+            assert parts.voice.ears.model.asked == 1  # real warm-up with the synthetic reader
+        app._key_up(None, cancel=True)
+        if mode == "broken":
+            failed = parts.voice
+            app._key_down(None)
+            assert "Broken model" in app.line and parts.voice is failed and loaded == ["parakeet"]
+        drained = threading.Event()
+        parts.voice.line.put(drained.set)
+        assert drained.wait(2) and not app.open and not any(m.open for m in opened)
+        assert settings == before
+    finally:
+        release.set()
+        parts.close()
+
+
 def test_chinese_never_uses_an_english_recognizer(monkeypatch):
     from terp.wiring import Parts
     monkeypatch.setattr(models, "have", lambda k: k in ("parakeet", "parakeet-many"))

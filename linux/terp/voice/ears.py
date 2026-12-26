@@ -354,6 +354,10 @@ def best(language: str = "en") -> str:
     return (fits or here or [""])[0]
 
 
+class NoLocalModel(core.Down):
+    """A download can resolve this without a settings change."""
+
+
 def local_name(settings: dict) -> str:
     """Check before opening the microphone, and again if a speech server needs a fallback."""
     want, language = settings.get("ears_model") or "", settings.get("language", "en")
@@ -366,7 +370,7 @@ def local_name(settings: dict) -> str:
     if language == "zh" and not chinese:
         raise core.Down("To hear Chinese, I need a multilingual Whisper model already on this PC or a speech server that understands Chinese. You can type meanwhile")
     if not name:
-        raise core.Down("I cannot hear yet: there is no speech model on this PC. The settings window can fetch one")
+        raise NoLocalModel("I cannot hear yet: there is no speech model on this PC. The settings window can fetch one")
     return name
 
 
@@ -459,6 +463,7 @@ class Ears:
         self.soon = False               # is the voice talking? Then begins() comes earlier: it only holds its breath
         self.sound: queue.Queue = queue.Queue(maxsize=1500)         # half a minute
         self.jobs, self.model, self.spare, self.failed, self.fell = Latest(), None, None, "", 0.0
+        self.missing_local = False
         self.ready, self.lock, self.up, self.holding, self.took = threading.Event(), threading.Lock(), False, False, .3
         self.talking, self.level, self.began, self.still = False, 0.0, 0.0, 0          # still: quiet windows since somebody talked
         self.last: dict = {}            # of the latest sentence: ended, told (monotonic seconds), took: for the tests and the doctor
@@ -470,6 +475,7 @@ class Ears:
                 return
             self.up = True
             self.failed = ""
+            self.missing_local = False
             self.ready.clear()
         self.sound, self.jobs = queue.Queue(maxsize=1500), Latest()
         threading.Thread(target=self._read, args=(self.jobs,), name="reading", daemon=True).start()
@@ -532,6 +538,7 @@ class Ears:
             if self.model.near:
                 self.model.read(np.zeros(RATE, np.float32), self.settings.get("language", "en"))         # the first time takes longer
         except core.Down as e:
+            self.missing_local = isinstance(e, NoLocalModel)
             self.failed = str(e)
         self.ready.set()
         if self.failed:
