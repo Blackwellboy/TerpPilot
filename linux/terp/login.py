@@ -1,8 +1,10 @@
 """Starting TerpPilot when the user signs in: the entry of the menu once more, in ~/.config/autostart. Every desktop here knows that folder; Sway and Hyprland do not, see hint()."""
 from __future__ import annotations
 
+import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from .core import Trouble
@@ -59,12 +61,39 @@ def hypr_config(part: str) -> Path:
     return hypr / "hyprland.conf"
 
 
+def hypr_command(target: Path, action: str, launcher: str = "") -> str | None:
+    """A shell command, additionally quoted as a string when embedded in Lua."""
+    if not launcher:
+        # Both install.sh and the distro packages keep the launcher beside
+        # terp/. The compositor's PATH may find a different copy, or none.
+        own = Path(__file__).resolve().parent.parent / "terppilot"
+        if own.is_symlink() or not own.is_file() or not os.access(own, os.X_OK):
+            return None
+        launcher = str(own)
+    if not launcher.isprintable():
+        return None
+    command = shlex.join([launcher, action])
+    if target.suffix == ".lua":
+        return json.dumps(command, ensure_ascii=False)
+    # Hyprlang interprets variables and comments before the shell sees quotes.
+    return None if any(c in launcher for c in "$#,\\") else command
+
+
+def hypr_manual(target: Path, action: str) -> str:
+    return (f"I couldn't safely generate a command for {target}. "
+            "Locate this installation's terppilot launcher and use its absolute path "
+            f"with {action}. If the path contains special characters, use a symlink with a simple name.")
+
+
 def hint() -> str:
     """For desktops that start nothing from that folder."""
     if os.environ.get("SWAYSOCK"):
         return "Sway starts nothing by itself. Add this line to ~/.config/sway/config: exec terppilot --quiet"
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         target = hypr_config("autostart.lua")
-        line = 'hl.on("hyprland.start", function() hl.exec_cmd("terppilot --quiet") end)' if target.suffix == ".lua" else "exec-once = terppilot --quiet"
+        command = hypr_command(target, "--quiet")
+        if not command:
+            return hypr_manual(target, "--quiet")
+        line = f'hl.on("hyprland.start", function() hl.exec_cmd({command}) end)' if target.suffix == ".lua" else f"exec-once = {command}"
         return f"To start TerpPilot at login, add this line to {target}: {line}"
     return ""

@@ -1,11 +1,13 @@
 """Which key is chosen, what is taken already, and the lines for a config file. What needs a display starts one of its own."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 import pytest
 
@@ -496,14 +498,64 @@ def test_login_hint_hyprland(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.delenv("SWAYSOCK", raising=False)
     monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "sig")
-    assert "hyprland.conf: exec-once = terppilot --quiet" in login.hint()
+    launcher = Path(__file__).resolve().parents[1] / "terppilot"
+    command = shlex.join([str(launcher), "--quiet"])
+    if any(c in str(launcher) for c in "$#,\\"):
+        assert "symlink" in login.hint() and "exec-once" not in login.hint()
+    else:
+        assert "hyprland.conf: exec-once = " + command in login.hint()
     hypr = tmp_path / "hypr"
     hypr.mkdir()
     (hypr / "hyprland.lua").write_text("")
-    once = 'hl.on("hyprland.start", function() hl.exec_cmd("terppilot --quiet") end)'
+    once = f'hl.on("hyprland.start", function() hl.exec_cmd({json.dumps(command, ensure_ascii=False)}) end)'
     assert str(hypr / "hyprland.lua") + ": " + once in login.hint()
     (hypr / "autostart.lua").write_text("")
     assert str(hypr / "autostart.lua") + ": " + once in login.hint()
+
+
+@pytest.mark.parametrize("lua", [True, False])
+@pytest.mark.parametrize("folder,found", [
+    ("/opt/My Projects/TerpPilot/linux", None),
+    ("/usr/share/terppilot", "/other/bin/terppilot"),
+    ("/work/Ada's \"棋\" folder", "/other/bin/terppilot"),
+    ("/work/$HOME", "/other/bin/terppilot"),
+    ("/work/#archive", None),
+    ("/work/line\nbreak", None),
+    ("/missing", "/other/bin/terppilot"),
+    ("/replaced", "/other/bin/terppilot"),
+])
+def test_hyprland_hints_use_only_this_installation(monkeypatch, lua, folder, found):
+    from terp import login
+    launcher = folder + "/terppilot"
+
+    class Files(PurePosixPath):
+        def resolve(self): return self
+        def is_symlink(self): return folder == "/replaced"
+        def is_file(self):
+            return folder != "/missing" if str(self) == launcher else lua and self.suffix == ".lua"
+
+    env = dict(HYPRLAND_INSTANCE_SIGNATURE="test", XDG_CONFIG_HOME="/config")
+    monkeypatch.setattr(login, "os", SimpleNamespace(environ=env, X_OK=os.X_OK, access=lambda path, mode: str(path) == launcher))
+    monkeypatch.setattr(login, "Path", Files)
+    monkeypatch.setattr(login, "__file__", folder + "/terp/login.py")
+    monkeypatch.setattr(h, "shutil", SimpleNamespace(which=lambda name: found))
+    key, startup = h.advice("hyprland"), login.hint()
+    assert "/other/bin" not in key + startup
+    if folder in ("/missing", "/replaced") or "\n" in folder or not lua and ("$" in folder or "#" in folder):
+        assert not h.lines("hyprland")
+        assert "symlink" in key and "talk" in key and "symlink" in startup and "--quiet" in startup
+        assert "exec" not in key + startup and folder not in key + startup
+        return
+    if lua:
+        assert "bindings.lua: hl.bind(" in key and "autostart.lua: hl.on(" in startup
+        assert "\\u" not in key + startup  # JSON's Unicode escapes aren't Lua strings
+        commands = [json.JSONDecoder().raw_decode(line.split("exec_cmd(", 1)[1])[0] for line in (key, startup)]
+    else:
+        commands = [key.split(", exec, ")[1], startup.split("exec-once = ")[1]]
+    for command, action in zip(commands, ("talk", "--quiet")):
+        assert shlex.split(command) == [launcher, action]
+        if "$" in folder:
+            assert command.startswith("'" + launcher + "'")  # no shell expansion
 
 
 # ---- real desktops ----

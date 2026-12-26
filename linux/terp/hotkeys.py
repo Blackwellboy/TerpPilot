@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .core import Trouble
-from .login import hypr_config
+from .login import hypr_command, hypr_config, hypr_manual
 
 CHOICES = ("ctrl+alt+l", "ctrl+alt+space", "alt+super+space", "ctrl+alt+j", "ctrl+shift+f9")
 ORDER = ("ctrl", "alt", "altgr", "shift", "super")
@@ -680,16 +680,21 @@ def program() -> str:
 
 def lines(where: str, combo: str = CHOICES[0], run: str = "") -> list[str]:
     """The lines for the config file of a desktop that has one, or [] if it has none."""
-    run, (*mods, key) = run or program(), re.split(r"\+(?=.)", combo)
+    *mods, key = re.split(r"\+(?=.)", combo)
+    if where == "hyprland":
+        target = hypr_config("bindings.lua")
+        command = hypr_command(target, "talk", run)
+        if not command:
+            return []
+        if target.suffix == ".lua":
+            k = " + ".join([HyprKeys.MODS[m] for m in mods] + [_xkb(key)])
+            return [f"hl.bind({json.dumps(k)}, hl.dsp.exec_cmd({command}))"]
+        return [f"bind = {' '.join(HyprKeys.MODS[m] for m in mods)}, {_xkb(key)}, exec, {command}"]
+    run = run or program()
     if where in ("sway", "i3"):
         k = "+".join([SwayKeys.MODS[m] for m in mods] + [_xkb(key)])
         start = "exec" if where == "sway" else "exec --no-startup-id"
         return [f"bindsym {k} {start} {run} talk"]
-    if where == "hyprland":
-        if hypr_config("bindings.lua").suffix == ".lua":
-            k = " + ".join([HyprKeys.MODS[m] for m in mods] + [_xkb(key)])
-            return [f"hl.bind({json.dumps(k)}, hl.dsp.exec_cmd({json.dumps(f'{run} talk')}))"]
-        return [f"bind = {' '.join(HyprKeys.MODS[m] for m in mods)}, {_xkb(key)}, exec, {run} talk"]
     if where == "niri":
         return [f"{pretty(combo)} {{ spawn {' '.join(json.dumps(w) for w in run.split())} \"talk\"; }}"]
     return []
@@ -704,6 +709,8 @@ def advice(where: str | None = None, combo: str = "") -> str:
     if got := lines(where, combo):
         target = hypr_config("bindings.lua") if where == "hyprland" else FILES[where]
         return f"Add this line to {target}: {got[0]}"
+    if where == "hyprland":
+        return hypr_manual(hypr_config("bindings.lua"), "talk")
     at = {"gnome": "Settings, Keyboard, View and Customize Shortcuts, Custom Shortcuts", "kde": "System Settings, Shortcuts, Add New, Command", "xfce": "Settings, Keyboard, Application Shortcuts",
           "cinnamon": "System Settings, Keyboard, Shortcuts, Custom Shortcuts", "mate": "Control Center, Keyboard Shortcuts, Add"}.get(where, "the keyboard settings of your desktop")
     return f"In {at}, add one for this command: {program()} talk"
