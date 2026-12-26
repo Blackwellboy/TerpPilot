@@ -270,6 +270,7 @@ TESTS.insert(1, "nearby_test.py")          # with "window" it clicks through the
 TESTS.append("setup_questions_test.py")
 TESTS += ["barmic_test.py", "barmic_test.py nl pl sv da no fi cs sk hu", "barmic_test.py ro tr ru uk el bg hr id vi", "barmic_test.py ca he ar hi ja zh ko th"]          # the bar while the microphone is blocked, held or silent, in a Chrome without a window
 TESTS.append("oneof_test.py")
+TESTS.append("alike_test.py"); ELSEWHERE["cover"] = "a hidden desktop"
 
 
 def name(test): return re.sub(r"_test$", "", Path(test.split()[0]).stem)
