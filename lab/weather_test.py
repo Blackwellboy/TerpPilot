@@ -278,7 +278,15 @@ def thinking():
 def research():
     """No provider, spare, browser or real setup. Exercise the decision before the question leaves the session."""
     from unittest.mock import patch
-    goal = "Look up how to reset the Windows print queue"
+    goal = "Use web search to explain how to reset the Windows print queue."
+    for question in (goal, "Look up on the web how to make a paper plane?",
+                     "hey terp pilot can you use web uh search to explain how to update Windows please"):
+        check("standalone search question: " + question, app.words.web_question(question))
+    for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
+                  "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",
+                  *(goal[:-1] + tail for tail in (" without using the internet", " and do it", " then send a message",
+                                                  " using my notes", " from this screen", ", no, stop", " in D:/Work"))):
+        check("not a standalone search question: " + other, not app.words.web_question(other))
     answer = "Open the printer queue in Settings."
 
     def run(use="chatgpt", *, needs="web", result=answer, state="", maker="", receipt="provider"):

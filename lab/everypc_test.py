@@ -684,6 +684,7 @@ def named_markdown():
             patch.object(Path, "open", side_effect=AssertionError):
         hit = ask('Find my Obsidian note named "Roadmap 42" in my Work vault.')
         assert r"Projects\Roadmap 42.md" in hit and "142" not in hit and "private text" not in hit
+        assert ask("Search my Work vault for Roadmap 42.") == hit
         assert ask('Search my Work vault for "Roadmap 42".') == hit
         assert ask('Search my Work vault for Roadmap 42.md') == hit
         files.dirs[str(docs / "Work Vault")] = []
@@ -693,6 +694,7 @@ def named_markdown():
         files.dirs[str(docs / "Second" / "Work")] = []
         with patch.object(os, "scandir", side_effect=AssertionError):
             assert "more than one folder" in said(lambda: ask('Search my Work vault for "Roadmap 42"'))
+        assert ask("Find the Markdown note Roadmap 42 in Documents/Work.") == r"Found Projects\Roadmap 42.md in Documents/Work."
         del files.dirs[str(docs / "Second" / "Work")]
         assert ask('Search my Work vault for "Roadmap 42"') == hit
         assert s.serve(dict(do="sys", act="find", kind="md", words="Budget", open=True), None) == hit

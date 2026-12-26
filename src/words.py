@@ -787,6 +787,26 @@ def wants_drawing(text):
     return bool(DRAWING.search(text.replace("\u2019", "'"))) or post_drawing(text)
 
 
+# A self-contained question explicitly addressed to web search. An ordinary
+# "look up ..." may refer to a note, a site, or something on the screen.
+WEB_START = re.compile(r"(?i)^(?:(?:hey|hi|terp ?pilot|terp|ok|okay|um|uh|please|just|(?:can|could|would|will) you)[, ]+)*"
+                       r"(?:use web (?:uh |um )?search|look up (?:uh |um )?on the web)\b")
+
+
+def web_question(text):
+    if not text or len(text) > 240 or not (lead := WEB_START.match(text)):
+        return False
+    rest = text[lead.end():].strip().lower()
+    # Leave corrections, references to local content and anything with a
+    # second step to ordinary routing. Don't strip quotes, paths or clauses.
+    match = re.fullmatch(r"(?:to (?:explain|find out|learn) )?how to ([a-z][a-z0-9 -]* [a-z0-9-]+)[.?!]?", rest)
+    if not match or wants_drawing(text):
+        return False
+    return not re.search(r"\b(?:and|then|but|also|instead|without|no|not|never|stop|cancel|offline|locally?|"
+                         r"my|our|your|me|it|this|that|these|those|here|above|private|notes?|vault|files?|"
+                         r"passwords?|credentials?|tokens?|secrets?|keys?|clipboard|emails?|screen)\b", match[1])
+
+
 # "In Chrome, open a new tab": where it is to be done comes first
 PLACED = re.compile(r"(?i)\W*(?:in|on|from) [^,]{2,40},\s*(?=\w)")
 

@@ -3775,6 +3775,8 @@ class Session:
                         if across.defer_notes(goal):
                             return None
                     ahead = head
+                    check_words = more and not self.alone and (head or upto == "whole")
+                    direct = local_command and not getattr(self.terppilot, "guest", None)
                     if head and turns is LOCAL_TURNS and not ours:
                         # This request may need neither the window nor a planner. The first
                         # words in the queue can already have been replaced, even from "".
@@ -3782,7 +3784,8 @@ class Session:
                             heard = head.text
                         if heard is None:
                             return None
-                        if horizon.status_only(heard, starting=True) or back_for_game(heard) or words.SHUT_IT.fullmatch(heard):
+                        if (horizon.status_only(heard, starting=True) or back_for_game(heard) or words.SHUT_IT.fullmatch(heard)
+                                or direct and words.WEB_START.match(heard)):
                             self.terppilot.halted = self.terppilot.gone()
                             while True:
                                 heard, sure = self.all_said(head, heard, slow)
@@ -3791,6 +3794,19 @@ class Session:
                                 if sure:
                                     break
                             goal, ahead = heard, None
+                    if direct and not ahead and words.web_question(goal):
+                        # No window or planner for an explicit search. Settle any
+                        # alternate reading or late correction before sending it.
+                        self.terppilot.halted = self.terppilot.gone()
+                        if check_words:
+                            goal = self.right_words(more) or goal
+                            check_words = False
+                        if more:
+                            goal = self.went_on(more) or goal
+                        if self.terppilot.halted or self.terppilot.gone():
+                            return dict(status="stopped", say="", steps=[], calls=0)
+                        if words.web_question(goal):
+                            return dict(status="think", needs="web", question_only=True, say="", steps=[], calls=0)
                     if not ahead and back_for_game(goal):
                         with self.lane:
                             if epoch == self.epoch and self.chess_report and not self.terppilot.gone():
@@ -3824,7 +3840,7 @@ class Session:
                                            **(dict(voice_app=previous) if previous and not (errand or returning or ours or early) else {}),
                                            **(dict(returning=returning) if returning else {}),
                                            **(dict(head=lambda known: self.all_said(head, known, slow)) if ahead else {}), **(dict(late=lambda: self.went_on(more)) if more else {}),
-                                           **(dict(second=lambda: self.right_words(more)) if more and not self.alone and (head or upto == "whole") else {}))
+                                           **(dict(second=lambda: self.right_words(more)) if check_words else {}))
                 if not ours:
                     deck.left.clear()           # what a watch, another agent or he himself has left behind is not this request's
                     deck.over[:] = None, []
@@ -3870,7 +3886,8 @@ class Session:
                     self.push(t="job", text=goal)
                 if r["status"] == "think":
                     try:
-                        r = self.drawn(goal, dict(r, say=self.think(goal, talk, r.get("needs")), status="answer"))
+                        context = [] if r.pop("question_only", False) else talk
+                        r = self.drawn(goal, dict(r, say=self.think(goal, context, r.get("needs")), status="answer"))
                     except (NoPicture, NoSearch) as e:
                         r = dict(r, status="fail", say=str(e))
                 if r["status"] in ("done", "answer") and r.get("steps") and all(step.get("do") == "feedback" for step in r["steps"]):
