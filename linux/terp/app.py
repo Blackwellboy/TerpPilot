@@ -756,7 +756,6 @@ class Assistant:
         return (self.speaking or time.time() - self.quiet_since < .4 or 0 < at < self.quiet_since) and set(words.clean(t).split()) <= ours
 
     def _request(self, n: Next) -> None:
-        from . import words
         if self.phase == "holding" and n.source == "you" and not n.done:
             return
         if self.dictating and n.source == "you":
