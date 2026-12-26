@@ -556,7 +556,11 @@ def waiting_chat():
         a.kept = [dict(app="claude", id="c1", name="Pricing", text="the draft", at=time.time(), answer=False, shut=False, ask=ask)]
         row = dict(app="claude", id="c1", title="Pricing", place="Shop", status="idle", _pid=1)
         a.private = lambda app, title="": title in hidden
-        a.look = lambda only: [dict(ok=not (a.host.asked and change == "timeout"), rows=[row])]
+        def lookup(only, *, exhaustive):
+            assert exhaustive and only == ["claude"]
+            return [dict(ok=not (a.host.asked and change == "timeout"), rows=[row],
+                         partial=bool(a.host.asked and change == "partial"))]
+        a.look = lookup
         a.save = lambda: None
         a.deliver = lambda conv, *args, **kw: sent.append(conv["_pid"])
 
@@ -579,7 +583,8 @@ def waiting_chat():
         assert len(a.host.asked) == int(ask)
         return a, sent
 
-    for change in ("private", "app", "id", "title", "place", "_project", "by", "replaced", "closed", "timeout"):
+    for change in ("private", "app", "id", "title", "place", "_project", "by", "replaced", "closed", "timeout",
+                   "partial", "_binding", "_request", "_live_turn", "extra", "_path"):
         a, sent = once(change)
         assert not sent and a.kept and not a.host.known, change
     a, sent = once("private", yes=False)

@@ -108,7 +108,7 @@ def system() -> list[dict]:
 
 def packages() -> list[dict]:
     """The list that install.sh goes by."""
-    wants = {"all"} | ({"wayland"} if wayland() else {"x11"}) | ({"speech"} if settings().get("ears") != "off" else set())
+    wants = {"all"} | ({"wayland"} if wayland() else {"x11"}) | ({"speech"} if settings().get("ears") not in ("none", "off") else set())
     if wayland() and not re.search(r"(?i)gnome|kde", desktop()):
         wants.add("wlroots")
     must, nice, have = [], [], manager()
@@ -210,7 +210,7 @@ def hotkey() -> list[dict]:
 
 def microphone() -> list[dict]:
     """Only asks which there are. None is opened."""
-    if settings().get("ears") == "off":
+    if settings().get("ears") in ("none", "off"):
         return []
     try:
         from .voice import mic
@@ -224,27 +224,63 @@ def microphone() -> list[dict]:
         return [row("Microphone", False, reason(e), AGAIN, needed=False)]
 
 
-def speech() -> list[dict]:
-    s = settings()
-    if s.get("ears") == "off":
-        return [row("Speech", True, "off in your settings: you type")]
-    out = []
+def recognition(config: dict) -> dict:
+    """Use the same choice as the microphone, without loading a model or contacting a server."""
+    if config["ears"] == "off":
+        return row("Speech recognition", True, "off in your settings: you type")
+    from .core import Down
+    from .voice import ears, models
+    name = "Speech recognition on this PC"
+    language = config["language"]
+    if config["ears"] == "server":
+        if not config["ears_address"]:
+            return row("Speech recognition", False, "no server address", "Enter a speech recognition server address, or type instead", needed=False)
+        detail = "your speech server is configured but has not been tested"
+        if language == "zh":
+            detail += ". It must understand Chinese"
+        return row("Speech recognition", ears.np is not None, detail, "Install numpy to send speech, or type instead", needed=False)
     try:
-        from .voice import models
-        if s.get("ears_address"):
-            out.append(row("Speech recognition", True, "on a server of your own"))
-        else:
-            lib = importlib.util.find_spec("sherpa_onnx")
-            ears = models.installed("ears") if models.have("vad") else []
-            out.append(row("Speech recognition on this PC", lib and ears, ", ".join(models.CATALOG[x].title for x in ears) if lib and ears else "the package sherpa-onnx is missing" if not lib else "no speech model is here yet",
-                           AGAIN + ". It offers to fetch what is missing. Typing works without", needed=False))
-        if s.get("speaks", True):
-            voices = models.installed("voice")
-            simple = shutil.which("espeak-ng") or shutil.which("spd-say")
-            voices = voices if shutil.which("espeak-ng") else []                # it tells them how words are pronounced
-            out.append(row("A voice to answer with", voices or simple or s.get("voice_address"), ", ".join(models.CATALOG[x].title for x in voices) or ("the simple one of the system" if simple else ""), "Install espeak-ng, or " + AGAIN[0].lower() + AGAIN[1:], needed=False))
-    except Exception as e:
-        out.append(row("Speech on this PC", False, reason(e), AGAIN, needed=False))
+        model = ears.local_name(config)
+    except Down as e:
+        if language == "zh":
+            return row(name, False, "no compatible Chinese recognizer selected", str(e), needed=False)
+        return row(name, False, "no speech model is here yet", AGAIN + ". It offers to fetch what is missing. Typing works without", needed=False)
+    if ears.np is None:
+        return row(name, False, "the package numpy is missing", AGAIN + ". Typing works without", needed=False)
+    if model.startswith("whisper"):
+        # The choice may contain a private folder. Neither look inside nor print it.
+        available = importlib.util.find_spec("faster_whisper")
+        return row(name, available, "Whisper configured. Local model files not checked" if available else "the package faster-whisper is missing",
+                   "Use faster-whisper with a multilingual model already on this PC, a speech server, or type instead", needed=False)
+    chosen = models.CATALOG[model]
+    if language and language not in chosen.languages:
+        return row(name, False, chosen.title + " does not cover the selected language",
+                   "Choose a model or speech server that understands your language, or type instead", needed=False)
+    if not importlib.util.find_spec("sherpa_onnx"):
+        return row(name, False, "the package sherpa-onnx is missing", AGAIN + ". Typing works without", needed=False)
+    detail = chosen.title
+    if config["ears_model"] and config["ears_model"] != model:
+        detail += " (fallback because the selected model is missing)"
+    return row(name, True, detail, needed=False)
+
+
+def speech() -> list[dict]:
+    from .wiring import voice_settings
+    from .voice import models
+    s = settings()
+    config = voice_settings(s)
+    out = [recognition(config)]
+    if not s.get("speaks", True) or config["voice"] == "off":
+        return out
+    name = "A voice to answer with"
+    if config["voice"] == "server":
+        return out + [row(name, True, "your reply server is configured but has not been tested", needed=False)]
+    simple = shutil.which("espeak-ng") or shutil.which("espeak") or shutil.which("spd-say")
+    voices = []
+    if config["voice_name"] not in ("speech-dispatcher", "espeak-ng") and shutil.which("espeak-ng") and importlib.util.find_spec("sherpa_onnx"):
+        voices = [models.CATALOG[x].title for x in models.installed("voice") if (config["language"] or "en") in models.CATALOG[x].languages]
+    out.append(row(name, voices or simple, ", ".join(voices) or ("the simple one of the system" if simple else ""),
+                   "Install espeak-ng or configure a server for spoken replies", needed=False))
     return out
 
 
@@ -363,7 +399,11 @@ def answer(s: Any) -> dict:
         said = within(120, lambda: one.ask("The word for today is MANGO. Answer with that one word and nothing else."))
         ok = "MANGO" in said.upper()
         return row("The brain answers", ok, "The expected word came back." if ok else "The expected word did not come back.", "Choose another model in TerpPilot's settings")
-    except Exception:
+    except Exception as e:
+        # Never quote the exception or provider output in a shareable report.
+        if one is not None and s.get("brain") == "chatgpt" and type(e) is brains.codex.ModelIssue:
+            if guidance := brains.codex.ModelIssue.guidance.get(e.code):
+                return row("The brain answers", False, *guidance)
         return row("The brain answers", False, "The model test failed.", "Check the sign-in or the key, and the model's name")
     finally:
         if one:
@@ -595,18 +635,38 @@ def find_server() -> str:
 
 def wanted() -> list[str]:
     """The speech models that suit this PC and are not here yet."""
+    from .wiring import voice_settings
     from .voice import models
-    if settings().get("ears") == "off" or settings().get("ears_address"):
+    s = settings()
+    config = voice_settings(s)
+    spoken = config["language"] or (os.environ.get("LC_ALL") or os.environ.get("LANG") or "en")[:2].lower()
+    # The catalogue has neither a Chinese recognizer nor a Chinese voice.
+    # Whisper uses local files only. Never offer English downloads in their place.
+    if config["ears"] == "off" or spoken == "zh":
         return []
     try:
         ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
     except (ValueError, OSError):
         ram = 4
     strong = ram > 7 and (os.cpu_count() or 1) >= 4
-    spoken = (settings().get("language") or os.environ.get("LC_ALL") or os.environ.get("LANG") or "en")[:2].lower()
-    ears = "parakeet-many" if spoken != "en" and spoken in models.CATALOG["parakeet-many"].languages else "parakeet" if strong else "moonshine-tiny"
-    voice = {"de": "thorsten", "es": "davefx", "fr": "siwis"}.get(spoken, "kokoro" if strong and (os.cpu_count() or 1) >= 16 else "alba")       # only those whose makers let everybody use them, also for work
-    return [x for x, some in (("vad", False), ("stop", ears == "parakeet-many"), (ears, models.installed("ears")), (voice, models.installed("voice"))) if not some and not models.have(x)]
+    names = []
+    if config["ears"] == "local":
+        many = spoken != "en" and spoken in models.CATALOG["parakeet-many"].languages
+        chosen = config["ears_model"]
+        model = chosen or ("parakeet-many" if many else "parakeet" if strong else "moonshine-tiny")
+        if model in models.choices("ears") and (not config["language"] or spoken in models.CATALOG[model].languages):
+            names.append("vad")
+            if not many and config["language"] in ("", "en"):
+                names.append("stop")
+            if chosen or not any(spoken in models.CATALOG[x].languages for x in models.installed("ears")):
+                names.append(model)
+    if s.get("speaks", True) and config["voice"] == "local":
+        voice = {"de": "thorsten", "es": "davefx", "fr": "siwis"}.get(spoken, "kokoro" if strong and (os.cpu_count() or 1) >= 16 else "alba")
+        # Only recordings whose makers let everybody use them, also for work.
+        if config["voice_name"] in ("", voice) and (not config["language"] or spoken in models.CATALOG[voice].languages):
+            if not any(spoken in models.CATALOG[x].languages for x in models.installed("voice")):
+                names.append(voice)
+    return [n for n in names if not models.have(n)]
 
 
 def fetch(names: list[str]) -> int:

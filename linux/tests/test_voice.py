@@ -8,6 +8,7 @@ import threading
 import time
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,53 @@ SAID = "I looked through your mail. There are three new messages from Priya, and
                                          ("new messages from Priya, and one of them stop", "stop"), ("one of them is about the invoice open the second one", "open the second one"), ("What about tomorrow?", "What about tomorrow?")])
 def test_not_own(heard, left):
     assert talk.not_own(heard, SAID) == left
+
+
+def _while_working(language, own, *phrases, barge=False):
+    """Drive the microphone and active-job callbacks without audio devices or a planner."""
+    from terp.app import Assistant
+    events = []
+    job = SimpleNamespace(open=True, muted=False, began=0, busy=True, parts=SimpleNamespace(pilot=None),
+                          phase="working", watches=[], _voice=lambda *_: None, _stop=lambda: events.append("stop"),
+                          _commit=events.append)
+
+    def send(kind, *args):
+        if kind == "heard":
+            Assistant._heard(job, *args, 1)
+
+    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False,
+                        settings=dict(language=language, barge=barge), _own=lambda: own, _send=send,
+                        _go_on=lambda: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
+    for text, final in phrases:
+        talk.Talk._heard(t, ears.tidy(text), final)
+    return events
+
+
+@pytest.mark.parametrize("language,text", [("zh", "停止。"), ("zh", "請取消！"), ("", "请停止"),
+                                            ("es", "Detente."), ("de", "Hör auf!"), ("fr", "Arrête!"),
+                                            ("it", "Fermati"), ("pt", "Pare!"), ("es", "Para")])
+def test_spoken_stop_reaches_the_job_even_over_playback(language, text):
+    assert _while_working(language, "", (text, True)) == ["stop"]
+    assert _while_working(language, SAID, (text, True)) == ["cut", "stop"]
+
+
+def test_partial_cancel_and_conversation_do_not_stop_the_job():
+    assert _while_working("zh", "", ("取消", False), ("取消订阅", True)) == ["取消订阅"]
+    assert _while_working("zh", SAID, ("取消", False), ("取消订阅", True)) == []
+    assert _while_working("es", SAID, ("Cancela", False), ("Cancela la suscripción", True)) == []
+    assert _while_working("zh", SAID, ("停止", False), ("停止。", True)) == ["cut", "stop"]
+    assert _while_working("en", SAID, ("Stop", False)) == ["cut", "stop"]
+    assert _while_working("en", SAID, ("Open Firefox.", True), barge=True) == ["cut", "Open Firefox."]
+
+
+@pytest.mark.parametrize("language,own,text", [
+    ("zh", "按停止按钮继续。", "停止。"), ("zh", "请取消下载", "請 取 消！"), ("es", "Di detente ahora.", "Detente"),
+    ("zh", SAID, "不要停止"), ("zh", SAID, "“停止”"), ("zh", SAID, "取消？"),
+    ("es", SAID, "no para"), ("es", SAID, "¿detente?"), ("en", SAID, "Alt"), ("en", SAID, "Para"),
+    ("pt", "Pare agora!", "Pare"), ("fr", "Arrête tout", "Arrête"), ("de", "Hör auf!", "Hör auf"),
+    ("en", SAID, "Okay"), ("en", SAID, "Yes")])
+def test_overheard_words_do_not_interrupt(language, own, text):
+    assert _while_working(language, own, (text, True), barge=True) == []
 
 
 def test_echo_or_somebody():
@@ -229,6 +277,65 @@ def test_a_very_long_one_is_whole(hearing):
     feed(e, sound(1, .0005) + (sound(.2, .1) + sound(.1, .001)) * 95 + sound(2.5, .0005))        # with the small gaps that speech has
     final = until(lambda: [x for x in got if x[1]], 8)
     assert len(final) == 1 and len(final[0][0].split()) == 2
+
+
+def test_chinese_long_phrase_keeps_the_characters_together(hearing, monkeypatch):
+    monkeypatch.setattr(ears, "LONGEST", 6 * ears.RATE)
+    e, got = hearing(lambda s: "你好", language="zh")
+    feed(e, sound(.5, .0005) + (sound(.2, .1) + sound(.1, .001)) * 20 + sound(2, .0005))
+    assert until(lambda: [x for x in got if x[1]]) == [("你好你好", True)]
+
+
+def test_chinese_whisper_segments(monkeypatch):
+    from terp.wiring import voice_settings
+    parts = ["你好，", " 世界", "。", "Open", " Source", "2026"]
+    options = []
+
+    def transcribe(sound, **kw):
+        options.append(kw)
+        return [SimpleNamespace(text=x, no_speech_prob=0, avg_logprob=0) for x in parts], None
+
+    def offline(self, name):
+        self.model = SimpleNamespace(transcribe=transcribe)
+    monkeypatch.setattr(ears.Whisper, "__init__", offline)
+    settings = voice_settings(dict(language="ZH-Hant", ears_model="whisper:small"))
+    listener = ears.Ears(lambda *_: None, settings)
+    listener.model = ears.load(settings)
+    assert listener._words(None) == "你好，世界。 Open Source 2026"
+    assert options[0]["language"] == "zh"
+
+
+def test_chinese_never_uses_an_english_recognizer(monkeypatch):
+    from terp.wiring import Parts
+    monkeypatch.setattr(models, "have", lambda k: k in ("parakeet", "parakeet-many"))
+    monkeypatch.setattr(ears, "Local", lambda name: pytest.fail("loaded " + name))
+    assert ears.best("en") == "parakeet" and ears.best("") == "parakeet-many"
+    voice = object.__new__(talk.Talk)
+    voice.ears = SimpleNamespace(failed="")
+    app = SimpleNamespace(voice=voice, settings=dict(language="zh"))
+    assert "Chinese" in Parts.deaf(app)
+    for name in ("", "parakeet-many", "whisper", "whisper:tiny.en"):
+        with pytest.raises(core.Down, match="Chinese"):
+            ears.load(dict(language="zh", ears_model=name))
+    monkeypatch.setattr(models, "have", lambda k: False)
+    app.settings["ears_model"] = "whisper:small"
+    assert not Parts.deaf(app)                      # no Sherpa models needed
+
+
+def test_chinese_speech_server_failure_does_not_guess_english(monkeypatch):
+    monkeypatch.setattr(models, "have", lambda k: k == "parakeet")
+    notes = []
+    listener = ears.Ears(lambda *_: None, dict(language="zh", ears="server"), note=notes.append)
+    listener.model = object.__new__(ears.Server)
+    listener.model.name = "test"
+
+    def unavailable(sound, language):
+        assert language == "zh"
+        raise core.Down("unavailable")
+    listener.model.read = unavailable
+    with pytest.raises(core.Down, match="Chinese"):
+        listener._words(None)
+    assert not notes and listener.spare is None
 
 
 def test_fewer_threads_on_a_busy_pc(monkeypatch):

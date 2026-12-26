@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from .. import core
 from . import program
-from .program import Refused, tidy
+from .program import Refused
 
 ANTHROPIC = "https://api.anthropic.com"
 VERSION = "2026-10-21"
@@ -376,20 +376,26 @@ class Web:
         if is_home(self.address):
             port = urlsplit(self.address).port
             name = PROGRAMS.get(port or 0)
+            check = "Check the address under Settings, Brain, then press Find models."
             if isinstance(e, TimeoutError):
-                return core.Down(f"{self.host} did not answer in time. Is it running, and is the address right?")
+                return core.Down(f"The model server did not answer in time. {check}")
             if isinstance(e, (ConnectionResetError, http.client.HTTPException)):
-                return core.Down(f"{self.host} answered something I cannot read. Is the address right?")
-            return core.Down(f"Nothing answers at {self.host}{f':{port}' if port else ''}. " + (f"Is {name} running?" if name else "Is the model's server running?"))
+                return core.Down(f"The model server broke off the connection. {check}")
+            where = self.host + (f":{port}" if port else "") if is_here(self.address) else "the configured model server"
+            start = f"If you use {name}, start its server." if name else "Make sure your model server is running."
+            return core.Down(f"Nothing answers at {where}. {start} {check}")
         return core.Down(f"{self.who} cannot be reached. Is this computer online?")
 
     def trouble(self, status: int, why: str) -> Exception:
         """For an answer that is not 200. `why` is what the server said, and may hold a part of the key."""
         has = lambda p: re.search(p, why, re.I)
         if 300 <= status < 400:
-            return core.Down(f"{self.who} points to another address. Enter that one in Settings.")
-        if status in (401, 403):
-            return core.Down(f"{self.who} did not accept the key." if self.key() else f"{self.who} wants a key.")
+            return core.Down(f"{self.who} points to another address. Check the server address under Settings, Brain.")
+        if status == 401:
+            return core.Down(f"{self.who} did not accept the key. Check it under Settings, Brain." if self.key() else
+                             f"{self.who} requires authentication. If it wants a key, set it under Settings, Brain.")
+        if status == 403:
+            return core.Down(f"{self.who} denied access. Check that this account can use the selected model under Settings, Brain.")
         if status == 402 or has(r"credit balance|insufficient_quota|insufficient credits"):
             return core.Down("The key's account has no credit left.")
         if status == 404:
@@ -400,14 +406,9 @@ class Web:
             return core.Down(f"{self.who} says that is too much right now. Try again in a minute.")
         if status >= 500:
             return core.Down(f"{self.who} has a problem on its side right now ({status}). Try again in a minute.")
-        said = ""
-        try:
-            o = json.loads(why)
-            e = o.get("error", o) if isinstance(o, dict) else ""
-            said = str(e.get("message") or "") if isinstance(e, dict) else str(e)
-        except ValueError:
-            pass
-        return core.Down(f"{self.who} did not take the request ({status})" + (f": {tidy(said, 120, [self.key()]).rstrip('.')}." if said else "."))
+        # Error bodies may echo a prompt, credentials or a URL. None of
+        # that belongs in the message read aloud.
+        return core.Down(f"{self.who} did not take the request ({status}). Check the model and address under Settings, Brain.")
 
     # ---- for the rest of TerpPilot ----
 
@@ -677,22 +678,25 @@ class OpenBrain(Web):
             r = c.getresponse()
             o = json.loads(r.read(1 << 23)) if r.status == 200 else {}
             return o if isinstance(o, dict) else {}
+        except ConnectionRefusedError as e:
+            if c is None and path == "/api/version":
+                # A refused connection to the server cannot be repaired by
+                # trying its other metadata paths before the actual request.
+                raise self.unreached(e) from None
+            return {}
         except (OSError, http.client.HTTPException, ValueError, core.Down, core.Halt):
             return {}
         finally:
             c and c.close()
 
     def learn(self) -> None:
-        """Looks once what is there. Quick, and silent when nobody answers."""
+        """Find a model and optional capabilities. Keep connection errors distinct from an empty list."""
         if not self.local:
             return
         if self.ollama is None and self.address.endswith("/v1") and (v := self._get("/api/version")):
             self.ollama = "version" in v
         if not self.name:
-            try:
-                all_ = models(self.address, self.key())[1]
-            except core.Down:
-                return
+            all_ = models(self.address, self.key())[1]
             pick = next((m for m in all_ if m["loaded"]), None) or (all_ or [None])[0]
             if pick:
                 self.name = pick["id"]
@@ -746,8 +750,9 @@ class OpenBrain(Web):
             if job.dead:
                 raise core.Halt()
         if not self.name:
-            self._open(job, "/models", None, 6)                 # says what is wrong, if anything is
-            raise core.Down("Say which model to use under Settings, Brain.")
+            if not self.local:
+                raise core.Down("Say which model to use under Settings, Brain.")
+            raise core.Down("The server listed no usable models. Load one, then press Find models under Settings, Brain.")
         asked, before = self.question(text, picture), [] if aside else list(self.talk)
         talk = before + [dict(role="user", content=asked)]
         try:

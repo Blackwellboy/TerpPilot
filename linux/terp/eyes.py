@@ -13,7 +13,7 @@ from typing import Any, Callable, NamedTuple
 
 import numpy as np
 
-from .core import Desktop, Rect, Row, Screen, Trouble, cut, quote
+from .core import Desktop, Rect, Row, Screen, Trouble, cut, quote, word_space
 from .ocr import Missing, Reader, Word, edges
 
 SEEN = "seen"                           # the hint of a row that was only read in the picture
@@ -26,6 +26,15 @@ class Line(NamedTuple):
     words: tuple[Word, ...] = ()        # these too
 
 
+def _line_text(words) -> str:
+    """Join adjacent glyphs, keeping the gap between distinct labels."""
+    out = [words[0].text]
+    for left, right in zip(words, words[1:]):
+        gap = right.x - left.x - left.w
+        out.extend((" " if gap > max(left.h, right.h) / 2 else word_space(left.text, right.text), right.text))
+    return "".join(out)
+
+
 class Sight:
     """One look at a window, or at the whole screen. The words are read when somebody asks for them first."""
 
@@ -33,6 +42,7 @@ class Sight:
         """`picture`: from Pillow, in colour. `keep`: it may go to a brain."""
         self.frame, self.keep, self.most = frame, keep, most
         self.why = ""                   # why no words could be read
+        self.partial: bool | None = None  # None until a reader has been asked
         self._picture, self._reader, self._lock = picture if keep else None, reader, threading.Lock()
         self.gray = np.asarray(picture.convert("L"))
         self._lines: list[Line] | None = None
@@ -53,9 +63,12 @@ class Sight:
         with self._lock:
             if self._lines is None:
                 self._lines = []
-                if self._reader:
+                if self._reader is not None:
+                    self.partial = True
                     try:
-                        self._lines = self._placed(self._reader.read(self.gray))
+                        found = self._reader.read(self.gray)
+                        self.partial = getattr(self._reader, "partial", False)
+                        self._lines = self._placed(found)
                     except Missing as e:
                         self.why = str(e)
             return self._lines
@@ -67,7 +80,7 @@ class Sight:
         for line in found:
             ws = tuple(map(out, line))
             x, y = min(w.x for w in ws), min(w.y for w in ws)
-            r.append(Line(" ".join(w.text for w in ws), Rect(x, y, max(w.x + w.w for w in ws) - x, max(w.y + w.h for w in ws) - y), ws))
+            r.append(Line(_line_text(ws), Rect(x, y, max(w.x + w.w for w in ws) - x, max(w.y + w.h for w in ws) - y), ws))
         return r
 
     # -- places --
@@ -129,7 +142,7 @@ class Sight:
                 out.insert(0, l)
             elif want in lt:
                 hit = _part(l, want)
-                out.append(Line(" ".join(w.text for w in hit), _around(hit), tuple(hit)) if hit else l)
+                out.append(Line(_line_text(hit), _around(hit), tuple(hit)) if hit else l)
         return out
 
     def shows(self, words: str) -> bool:
@@ -426,9 +439,10 @@ _SECRET = re.compile(r"(?i)pass ?(?:word|code|phrase|wort)|kennwort|mot de passe
 class Painted:
     """A window with what is only drawn in it as rows as well. Everything else goes to the window itself."""
 
-    def __init__(self, screen: Screen, eyes: Any, covered: Callable[[], list[Rect]] = list):
+    def __init__(self, screen: Screen, eyes: Any, covered: Callable[[], list[Rect]] = list, *, expect_picture: bool = False):
         """`eyes`: whatever gives sight(screen), as Eyes does. `covered`: where TerpPilot's own windows are, whose words are not those of this window."""
         self._screen, self._eyes, self._covered, self._drawn, self._lost, self._held, self.sight = screen, eyes, covered, [], [], [], None
+        self._ocr_partial: bool | None = True if expect_picture or getattr(eyes, "reader", None) is not None else None
 
     @property
     def bare(self) -> Screen:
@@ -458,12 +472,16 @@ class Painted:
 
     def _look(self) -> None:
         """Without a picture it is a window that tells nothing, as before."""
+        # A hold or a lost picture isn't a successful retry. Some windows never use OCR.
+        if self._ocr_partial is not None:
+            self._ocr_partial = True
         s = self._eyes.sight(self._screen)
         if s is None:
             self.sight = None
             self._keep([])
             return
-        if self.sight is None or self.sight.frame != s.frame or compare(self.sight, s):
+        # A retry can finish reading the same picture.
+        if self.sight is None or self.sight.frame != s.frame or self.sight.lines != s.lines or compare(self.sight, s):
             over, known = [*self._covered(), *self._held], self._drawn + self._lost
             name = loose(self._screen.title)            # the bar on top of the window looks another way while something else has the keyboard, and the title is known anyway
             now = [r for r in rows_from_picture(s, known) if not any(_meet(r.frame, o) for o in over) and not (r.frame.y < s.frame.y + 40 and loose(r.label) == name)]
@@ -471,6 +489,8 @@ class Painted:
                 have = {r.id for r in now}
                 now += [replace(r, enabled=False) for r in self._drawn if r.id not in have and any(_meet(r.frame, o) for o in over) and not re.search(r"[\d@:]", r.label)]
             self._keep(now)
+        if getattr(s, "partial", None) is not None:
+            self._ocr_partial = s.partial
         self.sight = s
 
     @property
@@ -508,6 +528,8 @@ class Painted:
     def type(self, text: str) -> None:
         """Nobody tells where the cursor is, so words about a password are enough to leave the typing to the user. In a terminal those in the last line."""
         from .gate import HIS, is_shell
+        if self._ocr_partial:
+            raise Trouble("I couldn't read all of this window to check for a password. Please try again")
         seen = [r.label for r in self._drawn]
         if any(_SECRET.search(t) for t in (seen[-1:] if is_shell(self._screen) else seen)):
             raise Trouble(HIS)

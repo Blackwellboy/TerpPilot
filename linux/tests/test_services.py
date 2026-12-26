@@ -160,6 +160,9 @@ def test_settings(tmp_path):
     b.bar = True
     a.set(pictures=True)
     assert a.bar and a.pictures                 # nobody's change is lost
+    assert not a.manual_approval
+    b.set(manual_approval=True)
+    assert a.refresh() == {"manual_approval"} and a.manual_approval
 
 
 @pytest.mark.parametrize("wrong", [dict(brain="x"), dict(speed=9), dict(speed=float("nan")), dict(speed=True), dict(hotkey="l"), dict(hotkey="ctrl+a+b"), dict(server_address="ftp://x"), dict(server_address="http://me:pw@x"),
