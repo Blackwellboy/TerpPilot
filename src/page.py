@@ -1641,8 +1641,9 @@ class Page(Window):
             body.append(line)
         if any(r.get("win") for r in self.body):
             body.append("The last lines are a question of the browser itself.")
-        no = (overlay.notice(self.body, self.url) or {}).get("no") if self.url.startswith("http") else None
-        if no and safe_dismissal(self.body, no):
+        notice = (overlay.notice(self.body, self.url) or {}) if self.url.startswith("http") else {}
+        no = notice.get("no")
+        if no and safe_dismissal(self.body, no, notice):
             body.append(f"There is a cookie notice. [{no['id']}] turns it down; accept only if he says so.")
         if handover.wall(self):
             body.append("Passwords, codes and proof that he is human are his to give. If the goal needs one, do what comes before it, then end with fail and \"Your turn: \" and what he has to do. You go on after that.")
@@ -1958,9 +1959,10 @@ class Page(Window):
         if clear and over[3] - over[1] < .45 * (box_of(self.doc)[3] - box_of(self.doc)[1]) and self.middle(y, r["el"]):
             return self.reach(r, False)         # a bar at the edge
         words = self.lying(over)
-        no = (overlay.notice(self.body, self.url) or {}).get("no")
+        notice = overlay.notice(self.body, self.url) or {}
+        no = notice.get("no")
         out = [f"[{o['id']}] {o['label']}" for o in ([no] if no else []) + overlay.closer(self.body, over, self.url)
-               if safe_dismissal(self.body, o)][:3]
+               if safe_dismissal(self.body, o, notice)][:3]
         raise Stop(f"something lies over {r['label'][:60]!r}" + (f": {words!r}" if words else "") + (f"; close it first, with {' or '.join(out)}" if out else ""))
 
     def lying(self, over):
@@ -2008,7 +2010,7 @@ class Page(Window):
                     continue
                 if id(r) in letters and not separate_letter(self.doc, letters[id(r)], buttons.values()):
                     continue
-                if not notice_spot(self, r, x, y):
+                if not notice_spot(self, r, x, y, buttons):
                     continue
                 self.tap(x, y)
                 end = time.perf_counter() + 1.5
@@ -4256,28 +4258,42 @@ def letter_refusal(rows, i, over):
     return False
 
 
-def consent_warning(text):
-    """Warnings can be outside the panel whose dismissal they describe."""
-    return overlay.BY_CLOSING.search(text) or (
-        re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", text)
-        and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", text))
+def consent_warning(label, *, close=False):
+    """Read the consequence of dismissal in its sentence, even outside the panel."""
+    for sentence in re.split(r"[.!?;]+", label or ""):
+        text = overlay.plain(sentence)
+        if closing := overlay.BY_CLOSING.search(text):
+            # A verified close can explicitly continue without accepting.
+            # A stray "reject" elsewhere on the page cannot authorize it.
+            if close and overlay.BUT.search(text):
+                consequence = re.sub(rf"^(?:{overlay.BOXED} ){{0,3}}", "", text[closing.end():].lstrip())
+                if overlay.kind(consequence) == "no" and not overlay.SOFT.fullmatch(consequence):
+                    continue
+            return True
+        if (re.search(r"\b(?:clos(?:e|ing|ed)|dismiss\w*|unchanged|without chang\w*|do nothing|take no action)\b", text)
+                and re.search(r"\b(?:accept\w*|consent\w*|agree\w*|allow\w*)\b", text)):
+            return True
+    return False
 
 
-def safe_dismissal(rows, row):
+def safe_dismissal(rows, row, notice):
     """Check every generic fallback, even when the notice reader found no cookie buttons."""
     label = row["label"]
+    if overlay.switch(row):
+        return False  # switches belong to the settings flow, never to automatic dismissal
     if row["role"] not in overlay.PRESS:
         return True
-    if overlay.kind(label) in ("no", "more", "save") and not overlay.SOFT.fullmatch(overlay.plain(label)):
-        return True  # e.g. Reject all is an explicit choice, not a dismissal
+    if (notice.get("no") is row or overlay.kind(label) in ("no", "more", "save")) and not overlay.SOFT.fullmatch(overlay.plain(label)):
+        return True  # includes a contextual no, e.g. both choices are for analytics only
     at = next((i for i, r in enumerate(rows) if r is row or row.get("id") is not None and r.get("id") == row["id"]), None)
     if at is None:
         return False
     near = rows[max(0, at - 14):at + 15]
     # Adjacent text runs can make up one sentence. Do not join button
     # captions: "Accept all" and "Close" are often simply two choices.
-    words = "".join(overlay.plain(r["label"]) for r in near if r["role"] in ("Text", "Image", "StatusBar"))
-    return not consent_warning(words) and not any(consent_warning(overlay.plain(r["label"])) for r in near if r["role"] in overlay.PRESS)
+    words = " ".join(r["label"] or "" for r in near if r["role"] in ("Text", "Image", "StatusBar"))
+    return not consent_warning(words, close=notice.get("close") is row) and not any(
+        consent_warning(r["label"]) for r in near if r["role"] in overlay.PRESS)
 
 
 def notice_panel(a, doc, r, *, allow_page=False):
@@ -4296,7 +4312,7 @@ def notice_panel(a, doc, r, *, allow_page=False):
                 return None
             return found or (doc if allow_page else None)
         if (el.CurrentAriaRole or "").casefold() in ("dialog", "alertdialog", "banner"):
-            if found is not None or consent_warning(overlay.plain(el.CurrentName or "")):
+            if found is not None or consent_warning(el.CurrentName):
                 return None
             found = el
     return None
@@ -4349,9 +4365,13 @@ def separate_letter(doc, offer, notice):
         return False
 
 
-def notice_spot(page, row, x, y):
+def notice_spot(page, row, x, y, buttons=None):
     """A button covering the old button can have exactly the same rectangle."""
-    if not safe_dismissal(page.body, row):
+    # Surf.pressed checked a settings switch against the entire notice,
+    # including controls scrolled out of page.body. Recheck its live state below.
+    if buttons is None and not overlay.switch(row):
+        buttons = overlay.notice(page.body, getattr(page, "url", "")) or {}
+    if buttons is not None and not safe_dismissal(page.body, row, buttons):
         return False
     el = row.get("el")
     box = box_of(el) if el is not None else row["at"]

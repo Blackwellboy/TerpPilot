@@ -118,6 +118,49 @@ got = pressed("By closing this banner, you agree to our use of cookies.", "[Acce
 check("a close that gives consent is not a popup shortcut", got is None, got)
 got = pressed("We use cookies to improve your visit.", "[Accept all]", "[Close]")
 check("an ordinary cookie notice can still be closed", got == "Close", got)
+italian = "Questo sito utilizza cookie tecnici e, previo tuo consenso, cookie di profilazione. Chiudendo questo banner prosegui senza accettare."
+got = pressed(italian, "[Chiudi]", "[Personalizza]", "[Accetta tutti]")
+check("the classified Italian close continues without accepting", got == "Chiudi", got)
+got = pressed(italian, "[No thanks]", "[Personalizza]", "[Accetta tutti]")
+check("the Italian close does not authorize a generic refusal", got is None, got)
+got = pressed(ask + " By closing you accept cookies. You may reject them later.", "[Close]", "[Accept all]")
+check("a separate rejection sentence does not undo consent on close", got is None, got)
+got = pressed("We accept Visa and Mastercard. Close this window to continue shopping.", "[Close]")
+check("accepted payment methods have no bearing on closing a window", got == "Close", got)
+analytics = "We use some essential cookies to make this service work. We'd also like to use analytics cookies so we can understand how you use the service and make improvements."
+got = pressed("Cookies on this service", analytics, "By closing you agree to tracking.", "[Accept analytics cookies]", "[Reject analytics cookies]")
+check("rejecting the only optional category is explicit even when closing would consent", got == "Reject analytics cookies", got)
+got = pressed(analytics, "By closing you agree to tracking.", "[Accept all]", "[Reject analytics cookies]", "[Close]")
+check("a partial rejection alongside Accept all is not enough", got is None, got)
+
+
+def offscreen_switch(change):
+    """Use the real settings check and final click, with only the visible rows on the page."""
+    import surf
+    Fake = types.SimpleNamespace
+    text, option, save = rows("Your cookie choices", "[Marketing]", "[Save choices]")
+    option["selected"] = True
+    option["el"] = Fake(CurrentControlType=50000, CurrentIsEnabled=True,
+                        CurrentBoundingRectangle=Fake(left=10, top=10, right=900, bottom=19),
+                        GetCurrentPropertyValue=lambda key: int(change != "off") if key == page.TOGGLE else False)
+    taps = []
+    p = Fake(body=[text, save], rows={save["id"]: save}, url="", steady=lambda: None,
+             named=lambda r: r["label"], reach=lambda r, clear: (20, 12),
+             lands=lambda *a: True, hits=[True], owns=lambda *a: change != "covered",
+             tap=lambda *a: taps.append(option["label"]))
+    p.click = lambda r, **k: page.Page.click(p, r, **k)
+    web = surf.Surf(Fake(terppilot=Fake(check=lambda: None, risk=lambda *a: None)))
+    web.whole = lambda p: [text, save] if change == "gone" else [text, option, save]
+    try:
+        web.pressed(p, option, save=save)
+    except (page.Stop, surf.Trouble):
+        pass
+    return taps, option["id"] in p.rows
+
+
+for change in ("unchanged", "off", "gone", "covered"):
+    got = offscreen_switch(change)
+    check(f"offscreen marketing switch: {change}", got == (["Marketing"] if change == "unchanged" else [], False), got)
 
 
 def layered(change="", *, popups=True, first=False, closing=False, over=(0, 0, 800, 600), cookie=False, warning=""):
