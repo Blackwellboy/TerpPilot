@@ -418,6 +418,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
     func notRuledOut(_ button: String, _ goal: String) { #expect(!refused(button, goal)) }
     @Test(arguments: ["Why don't you stop sending it", "Why don’t we avoid sending it", "why dont we skip sending it",
                       "don't let it send", "don't you dare send this", "Don't forward the draft or click the Send button",
+                      "don’t tap Send", "Do not tap on the “Send” button", "Read it without tapping Send",
+                      "Don't forward it or just tap Send", "Why don't we stop tapping Send?",
                       "don't delete it or send it", "don't archive this or send it"])
     func anIndirectRefusalStillBlocksSendAndReturn(_ goal: String) {
         #expect(refused("Send", goal))
@@ -435,6 +437,28 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         }
         #expect(refused("Löschen", "Don’t permanently remove the file or delete it"))
         #expect(refused("Send", "写一封邮件，但不要发送" + Tongue.zh.withheld("写一封邮件，但不要发送")))
+    }
+    @Test func anAlternativeIsNotAnotherRefusedAction() {
+        for goal in ["Don’t forward it, just archive it or send it instead",
+                     "Don't forward it, please just archive it or send it", "Don't forward it just archive it or send it"] {
+            #expect(refused("Forward", goal))
+            #expect(!refused("Archive", goal) && !refused("Send", goal))
+            #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), Fake(form), goal: goal) == nil)
+        }
+        let list = "Don't forward it, or just archive it or send it"
+        #expect(refused("Forward", list) && refused("Archive", list) && refused("Send", list))
+        #expect(refused("Archive", "Don't forward just the invoice or archive it"))
+    }
+    @Test func skippingAnActionReversesTheSuggestion() {
+        for verb in ["skip", "avoid", "stop"] {
+            #expect(!refused("Archive", "Don’t \(verb) archiving this message"))
+            #expect(refused("Archive", "Why don’t you \(verb) archiving it?"))
+        }
+        let mixed = "Don’t skip archiving this message, but don't tap Send"
+        #expect(!refused("Archive", mixed) && refused("Send", mixed))
+        #expect(!refused("Send", "Why don’t we tap Send?"))
+        #expect(!refused("Send", "Type “don’t tap Send” in the note"))
+        #expect(!refused("Send", "Don’t tap Sender details"))
     }
     @Test func refusalEndsAtASeparateInstruction() {
         for goal in ["Don't forward it, archive the email", "Don't forward it but archive it or send a copy",

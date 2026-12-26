@@ -51,14 +51,19 @@ public enum Gate {
     private static let exact = ["forward", "remov", "archiv", "install"]
     private static let quoted = Rule(#""[^"]*"|“[^”]*”|«[^»]*»|(?<!\w)'(?:[^']|'(?=\w))*'(?!\w)|‘(?:[^’]|’(?=\w))*’(?!\w)"#)
     private static let modifiers = #"(?:(?:please|ever|even|just|(?!reply\b)[a-z]+ly) ){0,3}"#
-    // "Why don't you send" is affirmative. "Why don't you stop sending" isn't.
-    private static let no = #"\b(?:(?<!\bwhy )don['’]?t|don['’]?t(?= (?:you|we) \#(modifiers)(?:stop|avoid|skip)\b)|do not|never|without) (?:you |we )?"#
-    private static let indirect = #"(?:(?:want|need|have|like|try) (?:you )?to |let (?:it|them) |go and |(?:stop|avoid|skip|mind|dare) |(?:press|hit|click) (?:the )?|\w+ (?:or|nor) )??"#
+    // "Don't skip sending" asks to send. Only a suggestion to skip, stop
+    // or avoid it ("why don't we skip sending?") withholds the action.
+    private static let no = #"\b(?:why don['’]?t (?:you|we) \#(modifiers)(?:stop|avoid|skip) |(?:(?<!\bwhy )don['’]?t|do not|never|without) (?:you |we )?)"#
+    private static let button = #"(?:press(?:ing)?|hit(?:ting)?|(?:click(?:ing)?|tap(?:ping)?)(?: on)?) (?:the )?"#
+    private static let indirect = #"(?:(?:want|need|have|like|try) (?:you )?to |let (?:it|them) |go and |(?:mind|dare) |\#(button)|\w+ (?:or|nor) )??"#
     // Match complete verbs and gerunds, never "sender", "installed" or "archiveable".
     private static let action = #"(?:(send|post|publish|reply|tweet|buy|order|forward|install)(?:ing)?|(submit|quit)(?:ting)?|(clos|remov|archiv|delet|shar|sav)(?:e|ing))\b"#
+    // A quoted button name after "tap" is still a control. Quoted prose stays literal.
+    private static let namedButton = Rule(#"(\b\#(button))["“‘'«](\#(action))["”’'»]"#, .caseInsensitive)
     private static let phrase = modifiers + indirect + modifiers + action
     private static let hold = Pat(no + phrase)
     private static let another = Pat(phrase)
+    private static let alternative = Rule(#"\bjust "# + phrase, .caseInsensitive)
     // Allow an object between verbs. A comma alone starts a new command
     // unless the list ends with an explicit "or" or "nor".
     private static let connect = Pat(#"(?: (?!(?:and|or|nor|but|then|instead|however|until|unless|if|when|while|before|after|rather|without|never|don['’]?t|do not)\b)[\w'’-]+){0,12}(?:(?:, ?| )(or|nor) |, ?)"#)
@@ -67,13 +72,15 @@ public enum Gate {
             let word = (m[1] ?? m[2] ?? m[3] ?? "").lowercased()
             return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
         }
-        let text = quoted.replace(goal, "item").flat
+        let text = quoted.replace(namedButton.replace(goal, "$1$2"), "item").flat
         var result: [String] = []
         for start in hold.all(text) {
             result.append(stem(start))
             var pending: [String] = [], at = start.end
             while let link = connect.find(text, from: at, here: true),
                   let next = another.find(text, from: link.end, here: true) {
+                // "Just archive it" starts an alternative, "or just archive it" continues the refusal.
+                if alternative.has(link.all) || (link[1] == nil && alternative.has(next.all)) { break }
                 pending.append(stem(next))
                 if link[1] != nil { result += pending; pending.removeAll() }
                 at = next.end
