@@ -64,6 +64,9 @@ SHARED = re.compile(r"(?i)(?:^|\.)(?:lichess\.org|chess\.com|typeracer\.com|nitr
 OTHERS = ("players online", "opponent", "multiplayer", "matchmaking", "find match", "find a match", "other players", "players joined", "waiting for players")
 TOGETHER = "there are other people in this game, so I don't press anything in it"
 LOST = comtypes.COMError, ValueError            # the page is being loaded anew, or gone
+# The same control must own the point in both UI Automation and MSAA.
+SPOT_ROLES = {"MenuItem": 12, "Hyperlink": 30, "ListItem": 34, "TabItem": 37,
+              "Button": 43, "CheckBox": 44, "RadioButton": 45, "SplitButton": 62}
 
 
 def site(url):
@@ -837,7 +840,7 @@ class React:
             path.append((identity, role, box))
             if role in pages.PUSHED or role in pages.ANSWERS:
                 if (not control or button or found or control["at"] != box or
-                        {"Button": 43, "Hyperlink": 30, "CheckBox": 44, "RadioButton": 45, "MenuItem": 12}.get(control["role"]) != role
+                        SPOT_ROLES.get(control["role"]) != role
                         or (item.accName(0) or "").strip() != control["label"]
                         or role == 30 and item.accValue(0) != control["value"]):
                     return None
@@ -860,7 +863,7 @@ class React:
         patch = row["at"] if colour else None
 
         def at_spot(items, x, y):
-            return [q for q in items if pages.ROLES.get(q[0]) in reflex.PRESSABLE | {"CheckBox"} and pages.holds_spot(q[2], x, y)]
+            return [q for q in items if pages.ROLES.get(q[0]) in SPOT_ROLES and pages.holds_spot(q[2], x, y)]
 
         def local(items):
             return [q for q in items if pages.inside(q[2], patch) or pages.holds_spot(q[2], x, y)]

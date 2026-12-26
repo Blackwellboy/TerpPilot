@@ -117,16 +117,16 @@ def light_in_button():
     class Pilot(Fake):
         act, on_page = engine.TerpPilot.act, engine.TerpPilot.on_page
 
-    def attempt(change):
+    def attempt(change, kind=50000, legacy_role=43):
         image = np.zeros((80, 320, 3), np.uint8)
         light = image[28:52, 24:48]
         light[:] = (0, 0, 255)
         taps, asks, receipts, bubbles = [], [], [], []
         box = (10, 10, 310, 70)
-        el = Fake(CurrentName="Ready", CurrentIsEnabled=True, CurrentControlType=50000,
+        el = Fake(CurrentName="Ready", CurrentIsEnabled=True, CurrentControlType=kind,
                   CurrentBoundingRectangle=Fake(left=10, top=10, right=310, bottom=70))
         el.BuildUpdatedCache = lambda cache: el
-        row = dict(id=3, label="Ready", role="Button", value="", selected=None, enabled=True, at=box, el=el, web=True)
+        row = dict(id=3, label="Ready", role=react.pages.ROLES[kind], value="", selected=None, enabled=True, at=box, el=el, web=True)
         doc = Fake(CurrentBoundingRectangle=Fake(left=0, top=0, right=320, bottom=80),
                    GetCurrentPropertyValue=lambda key: "https://game.test/")
         parent = Fake(GetRuntimeId=lambda: (8,), CurrentName="Game", CurrentControlType=50026,
@@ -181,7 +181,7 @@ def light_in_button():
             return image, (0, 0)
         r.shot = shot
         r.ask = lambda *a: None
-        current = [] if change.startswith("canvas") else [(50000, "Ready", box, el)]
+        current = [] if change.startswith("canvas") else [(kind, "Ready", box, el)]
         r.scene = lambda p: list(current)
         def refresh(*a):
             if change == "gone": light[:] = 0
@@ -257,11 +257,13 @@ def light_in_button():
                     return item
                 outer = legacy(1, 15, (0, 0, 350, 120), value="https://host.test/")
                 inner = legacy(2, 15, (0, 0, 320, 80), outer, page.url)
-                button = legacy(3, 43, (10, 10, 300, 60), inner, label="Ready")
+                button = legacy(3, legacy_role, (10, 10, 300, 60), inner, label="Ready")
                 if change.endswith("-identity"):
                     button.GetRuntimeId = lambda: (33 if asks else 3,)
                 spot = (90, 28, 24, 24) if change.endswith("-outside") else (24, 28, 24, 24)
                 graphic = legacy(4, 40, spot, inner if canvas else button)
+                page.hits = [graphic] if canvas else [graphic, button]
+                page.other = lambda candidate, hits: react.pages.Page.other(page, candidate, hits)
                 if change.endswith("-covered"): graphic.accParent = legacy(5, 43, (10, 10, 300, 60), inner, label="Pay")
                 def probe(x, y):
                     probes.append((x, y))
@@ -315,6 +317,12 @@ def light_in_button():
     for change in ("frame", "canvas-frame", "ask-frame", "canvas-frame-behind", "ask-frame-behind"):
         got = attempt(change)
         check(f"the same nested document accepts its exact spot: {change}", got == ([(36, 40)], [(3, "Confirm")] if change.startswith("ask") else []), got)
+    check("every pressable role has a point check", set(react.SPOT_ROLES) == react.reflex.PRESSABLE | {"CheckBox"})
+    for kind, role in ((50019, 37), (50007, 34), (50031, 62)):
+        got = attempt("frame-behind", kind, role)
+        check(f"covered {kind} keeps the same role", got == ([(36, 40)], []), got)
+        got = attempt("frame-behind", kind, 43)
+        check(f"an unrelated button cannot stand in for {kind}", got == ([], []), got)
     for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind",
                    "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced",
                    "ask-frame-overlay", "ask-frame-behind-identity"):
