@@ -84,10 +84,14 @@ final class Desk: Desktop {
         case "music": return ("Music", "com.apple.Music")
         case "chrome": return ("Google Chrome", "com.google.Chrome")
         case "settings": return ("System Settings", "com.apple.systempreferences")
+        case "home": return ("Home", "com.apple.Home")
         default: return nil
         }
     }
-    func isRunning(_ a: String) -> Bool { a == "music" || (apps.contains("chrome") && ["chrome", "google chrome"].contains(a)) }
+    func isRunning(_ a: String) -> Bool {
+        a == "music" || (apps.contains("chrome") && ["chrome", "google chrome"].contains(a))
+            || (apps.contains("home") && a == "home")
+    }
     func quit(_ a: String) throws { did.append("quit \(a)") }
 }
 final class Script: Brain, @unchecked Sendable {
@@ -276,7 +280,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
     @Test func oneReceiptCanOpenAndQuitOnlyTheNamedApp() async {
         for goal in ["Go to Apple Music and shut it down", "Go to Apple Music. And shut it down.",
                      "Go to Apple Music Shut it down", "Open the Apple Music app and shut it down",
-                     "Please open Music, then shut it down!", "Launch Apple Music. Shut it down."] {
+                     "Please open Music, then shut it down!", "Launch Apple Music. Shut it down.",
+                     "Open Music and shut it down", "Open the Music app and shut it down"] {
             let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
             let d = Desk(s), (p, brain) = pilot(d, [])
             let preview = await p.run(goal, quick: true, direct: true)
@@ -306,6 +311,35 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
             #expect(result?.status == .ask)
         }
         #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func joinedQuitCannotDiscardPartOfTheOpeningCommand() async {
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        for goal in ["Open Apple Music in Chrome and shut it down", "Open Music in Safari and shut it down",
+                     "Open Safari open Music and shut it down", "Go to Safari go to Music and shut it down",
+                     "Open Music tab and shut it down", "Open Apple Music website and shut it down"] {
+            let preview = await p.run(goal, quick: true, direct: true)
+            #expect(preview == nil)
+            let answer = await p.run(goal, direct: true)
+            #expect(answer?.status == .ask && answer?.usedModel == false)
+        }
+        #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func joinedQuitNeedsAnExplicitInstalledAppForAControlName() async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Home")])
+        s.app = "Home"; s.bundle = "com.apple.Home"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        let goal = "Open the Home app and shut it down"
+        let missing = await p.run(goal, direct: true)
+        #expect(missing?.status == .ask)
+        d.apps.insert("home")
+        let bare = await p.run("Open Home and shut it down", direct: true)
+        #expect(bare?.status == .ask && d.did.isEmpty)
+        let done = await p.run(goal, direct: true)
+        #expect(done?.status == .done && done?.usedModel == false)
+        #expect(d.did == ["open home", "quit home"] && s.pressed.isEmpty && brain.asked.isEmpty)
     }
 
     @Test func combinedQuitNeedsFreshEvidence() async {
