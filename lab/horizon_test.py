@@ -4403,6 +4403,256 @@ class Calls(unittest.TestCase):
                 self.assertFalse(w.did)
                 s.stop()
 
+    def project_agents(self, goal):
+        import agents
+        from agent_connect.hub import Hub
+
+        # Codex puts the working directory in extra. The title alone points
+        # at the wrong conversation.
+        target = dict(app="codex", id="build", title="Compiler fix", status="active",
+                      state="working", updated=1, extra=r"C:\work\Atlas")
+        other = dict(target, id="invoice", title="Atlas", extra=r"C:\work\Billing")
+        rows = [target, other]
+        adapter = Fake(list=lambda limit: [dict(r) for r in rows], read=Mock(return_value=[]),
+                       send=Mock(), close=lambda: None)
+        host = Fake(addons={}, said=goal, order=goal, push=Mock())
+        with patch.object(agents.parts, "stays", return_value=True):
+            part = agents.Agents(host, Hub(dict(codex=adapter)))
+        self.addCleanup(part.close)
+        part.private = lambda *args: False
+        part.session_rules = lambda: ()
+        host.addons["agents"] = part
+        return Fake(part=part, rows=rows, target=target, other=other, adapter=adapter)
+
+    def test_project_watch_matches_only_one_explicit_destination(self):
+        for name, app_id, phrase in (("Atlas", "t3", "Manage my T3 Code chats for project Atlas"),
+                                     ("Fix A-B", "t3", 'Watch all my T3 threads for project "Fix A-B"'),
+                                     ("Atlas One", "claude", "Monitor my Claude sessions in the Atlas One project"),
+                                     ("red and blue", "codex", "Watch my Codex sessions for project 'red and blue'")):
+            goal = phrase + " until I say stop"
+            self.assertTrue(horizon.status_only(phrase, starting=True))
+            self.assertEqual(horizon.watching(goal), "sessions")
+            scope = horizon.project_scope(goal)
+            self.assertEqual((scope.name, scope.app, scope.manage), (name, app_id, phrase.startswith("Manage")))
+        for text in ('"Project Atlas"', '"Project Atlas" and "Project Billing"', 'project Atlas and project Billing',
+                     'project Atlas then close Mail', 'two projects', 'project', 'workspace "Atlas"'):
+            self.assertFalse(horizon.project_scope("Watch my sessions for " + text + " until I say stop").name)
+        self.assertIsNone(horizon.project_scope(SESSIONS))
+        self.assertFalse(horizon.watching("Type ‘Manage my sessions for project A until I say stop’"))
+
+    def test_project_watch_rejects_duplicate_ids_across_roots(self):
+        goal = "Watch my Codex sessions for project Atlas while I'm away"
+        x = self.project_agents(goal)
+        x.other["id"] = x.target["id"]
+        with self.assertRaises(horizon.ProjectChanged):
+            horizon.project_scope(goal).read(x.part)
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+
+    def test_project_watch_wakes_only_for_the_verified_directory(self):
+        clock = Fake(now=0.)
+        self.enterContext(patch.object(horizon, "time", Fake(monotonic=lambda: clock.now, time=lambda: 1000 + clock.now)))
+        for verb in ("Watch", "Manage"):
+            with self.subTest(verb=verb):
+                goal = verb + " all my sessions for project Atlas until I say stop"
+                x = self.project_agents(goal)
+                s = Fake(host=x.part.host, epoch=1, terppilot=Fake(steps=[], written=[]),
+                         pending=False, dictation=Fake(on=False), push=Mock())
+                s.standing = w = horizon.Watch(1, goal, "sessions", s)
+                self.assertEqual(w.local_alerts, verb == "Watch")
+                self.assertEqual(w.last, {"codex": {("build", "working", None)}})
+
+                def poll():
+                    clock.now += 10
+                    s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+                    return w.next_job(s)
+
+                x.other.update(state="needs_you", updated=2)
+                self.assertIsNone(poll())
+                self.assertEqual(w.last, {"codex": {("build", "working", None)}})
+                self.assertFalse(w.error or w.announcement)
+                x.target.update(state="needs_you", updated=3)
+                self.assertEqual(poll(), (1, goal, [], w))
+                self.assertEqual(w.last, {"codex": {("build", "needs_you", 3)}})
+                if verb == "Watch":
+                    self.assertIn("needs you", w.announcement)
+                else:
+                    self.assertEqual(w.due, {"codex"})
+                x.adapter.read.assert_not_called()
+                x.adapter.send.assert_not_called()
+
+    def project_call(self, verb, blocked=None):
+        goal = verb + " all my sessions for project Atlas until I say stop"
+        x = self.project_agents(goal)
+        x.target.update(state="needs_you", _request=(("waitingOnUserInput", "turn"),))
+        x.other.update(state="needs_you", updated=2)
+        if blocked == "private":
+            x.part.private = lambda app, title="": title == x.target["title"]
+        if blocked == "ambiguous":
+            x.rows.append(dict(x.target, id="second", title="Unrelated draft", extra=r"D:\other\Atlas"))
+        answer = dict(conv=x.other, text="Unheard invoice total", pos=0, heard=False)
+        x.part.answers["codex", "invoice"] = answer
+
+        def plan(text):
+            if len(s.terppilot.brain.prompts) > 1:
+                return "look wait\n"
+            return [dict(do="agent", act="status"), dict(do="look")]
+
+        w = Stage()
+        s = self.begin(w, plan)
+        # The existing planner remembers the last conversation independently
+        # of Pilot's prompt. Watching stays local. Management needs a fresh one.
+        previous = s.terppilot.brain
+        s.terppilot.sent = 400
+        def renew():
+            s.terppilot.brain = Script(plan)
+            s.terppilot.sent = 0
+            return True
+        s.terppilot.renew = Mock(side_effect=renew)
+        s.host.addons["agents"] = x.part
+        s.host.owner = lambda do: x.part if do == "agent" else None
+        s.host.said = s.host.order = goal
+        s.host.push = Mock()
+        x.part.host = s.terppilot.host = s.host
+        s.desktop.current = w.read = w.see = screen = Mock(side_effect=AssertionError("read the screen"))
+        s.written(goal)
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        result = next(m for m in s.pushed if m.get("status"))
+        prompts = s.terppilot.brain.prompts
+        self.assertFalse(previous.prompts)
+        self.assertEqual(s.terppilot.renew.call_count, int(verb == "Manage"))
+        screen.assert_not_called()
+        self.assertFalse(w.did)
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+        self.assertFalse(answer["heard"])
+        for secret in ("Unheard invoice total", "Billing", "Unrelated draft"):
+            self.assertNotIn(secret, str((prompts, result)))
+        if verb == "Watch":
+            self.assertEqual(prompts, [])
+        if blocked:
+            self.assertIsNone(s.standing)
+            self.assertIn(result["status"], ("ask", "fail"), result)
+            self.assertNotIn("Compiler fix", str((prompts, result)))
+            return
+        self.assertEqual(result["status"], "watching", result)
+        self.assertEqual(s.standing.last, {"codex": {("build", "needs_you", x.target["_request"])}})
+        if verb == "Manage":
+            self.assertEqual(s.terppilot.first_sessions, (x.part, s.standing.last))
+            self.assertEqual(len(prompts), 2)
+            self.assertIn("Compiler fix", prompts[-1])
+            self.assertNotIn("Two are waiting", prompts[-1])
+        s.written("stop")
+        self.assertFalse(s.standing)
+
+    def test_project_conversation_does_not_cross_a_failed_restart(self):
+        p, desk = planner(Stage(), lambda t: "answer unrelated\n")
+        previous = p.brain
+        p.sent = 20
+        p.renew = Mock(return_value=False)
+        outcome = p.run("Manage my sessions for project Atlas until I say stop", None, pilot.LOCAL_TURNS, desk)
+        self.assertIn(outcome["status"], ("ask", "fail"))
+        self.assertFalse(previous.prompts)
+        p.renew.assert_called_once()
+        # A later ordinary question must also start outside a previous project.
+        p.project_context = object()
+        outcome = p.run("Explain the weather forecast", None, pilot.LOCAL_TURNS, desk)
+        self.assertIn(outcome["status"], ("ask", "fail"))
+        self.assertFalse(previous.prompts)
+        self.assertEqual(p.renew.call_count, 2)
+
+    def test_project_watch_stays_local(self):
+        self.project_call("Watch")
+
+    def test_project_management_filters_status_and_observation(self):
+        self.project_call("Manage")
+
+    def test_project_watch_cannot_fall_back_to_every_session(self):
+        for verb in ("Watch", "Manage"):
+            for blocked in ("private", "ambiguous"):
+                with self.subTest(verb=verb, blocked=blocked):
+                    self.project_call(verb, blocked)
+
+    def test_project_spoken_handoff_keeps_the_exact_final_name(self):
+        s = app.Session.__new__(app.Session)
+        s.lane, s.asked, s.piece, s.going = threading.RLock(), (0., 0.), ("", 0.), None
+        s.sure_of, s.meant, s.settle_claim, s.claim = lambda: False, lambda text: text, lambda: None, None
+        def handoff(first, final):
+            s.head = head = app.Head(first)
+            s.goes(final, [], None, known=True)
+            self.assertIs(s.going, head)
+            self.assertTrue(head.known and not head.waits)
+            return head.text
+        for before, after in (('project "A-B"', 'project "AB"'), ("project Atlas Pro", "project Atlas"),
+                              ("project Atlas", "project AtlasX"), ('"Project Atlas"', 'project "Atlas"')):
+            with self.subTest(before=before, after=after):
+                first, final = [f"Watch all my sessions for {name} until I say stop" for name in (before, after)]
+                self.assertEqual(handoff(first, final), final)
+                s.got_for, s.raw, s.got = (first, 0), final, app.words.clean(final)
+                self.assertEqual(s.second(first), final)
+        # Ordinary speech can still use the better spelling from the first listener.
+        self.assertEqual(handoff("Play lo-fi music", "Play lofi music"), "Play lo-fi music")
+
+    def test_project_spoken_watch_waits_for_the_whole_target(self):
+        prefix = "Watch all my sessions"
+        all_sessions = prefix + " until I say stop"
+        atlas = prefix + " for project Atlas until I say stop"
+        billing = "Watch my Codex sessions for project Billing until I say stop"
+        for first, final, expected in ((prefix, atlas, "build"), (all_sessions, atlas, "build"),
+                                       ("Manage my T3 Code threads for project Atlas until I say stop", billing, "invoice"),
+                                       (atlas, all_sessions, None), (atlas, prefix + " for project", None)):
+            with self.subTest(first=first, final=final):
+                x = self.project_agents(final)
+                x.adapter.list = Mock(wraps=x.adapter.list)
+                s = self.begin(Stage(), lambda _: "look wait\n")
+                s.host.addons["agents"] = x.part
+                s.host.approve = s.terppilot.approve = Mock(return_value=False)
+                s.desktop.current = Mock(side_effect=AssertionError("looked at the screen"))
+                s.head = head = app.Head(first)
+                self.addCleanup(head.over, None)
+                waiting, original = threading.Event(), s.all_said
+                def hear(*args):
+                    waiting.set()
+                    return original(*args)
+                s.all_said = hear
+                s.jobs.put((s.epoch, first, [], head))
+                self.assertTrue(waiting.wait(2))
+                self.assertFalse(s.standing or s.terppilot.brain.prompts)
+                x.adapter.list.assert_not_called()
+                s.goes(final, [], None, known=True)
+                self.until(s, lambda: any(m.get("status") for m in s.pushed))
+                if expected:
+                    self.assertEqual(s.standing.goal, final)
+                    self.assertEqual(s.standing.last, {"codex": {(expected, "working", None)}})
+                    s.stop()
+                else:
+                    self.assertIsNone(s.standing)
+                    self.assertTrue(any(m.get("status") == "ask" for m in s.pushed))
+                    x.adapter.list.assert_not_called()
+                self.assertEqual(s.terppilot.brain.prompts, [])
+                s.desktop.current.assert_not_called()
+                s.host.approve.assert_not_called()
+                x.adapter.read.assert_not_called()
+                x.adapter.send.assert_not_called()
+
+    def test_project_qualifier_after_a_pause_precedes_the_first_prompt(self):
+        prefix = "Watch all my sessions"
+        rest = "for project Atlas until I say stop"
+        x = self.project_agents(prefix + " " + rest)
+        s = self.begin(Stage(), lambda _: "look wait\n")
+        s.host.addons["agents"] = x.part
+        s.desktop.current = Mock(side_effect=AssertionError("looked at the screen"))
+        s.going = head = app.Head(prefix)
+        self.assertTrue(head.over(prefix))
+        head.added = rest
+        s.jobs.put((s.epoch, prefix, [], head))
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        self.assertEqual(s.standing.goal, prefix + " " + rest)
+        self.assertEqual(s.standing.last, {"codex": {("build", "working", None)}})
+        self.assertEqual(s.terppilot.brain.prompts, [])
+        s.desktop.current.assert_not_called()
+        s.stop()
+
     def test_passive_watch_reports_changes_without_a_planner(self):
         w = Stage()
         def disconnected(_):

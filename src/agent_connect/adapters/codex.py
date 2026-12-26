@@ -271,6 +271,7 @@ class CodexAdapter(Adapter):
         return tuple(k for k in kinds if k in flags) if isinstance(flags, list) else ()
 
     def _active_state(self, status, row, turn):
+        row.pop("_live_turn", None)
         waiting = self._questions(status)
         if not waiting:
             return WORKING
@@ -280,6 +281,9 @@ class CodexAdapter(Adapter):
         prior, key = self._pending.get(row["id"], (None, None))
         current = turn.get("id") if turn.get("status") == "inProgress" else None
         if isinstance(current, str) and current:
+            # The deduplication token below survives a missing summary. A
+            # scoped send needs evidence from this read, even on the same thread.
+            row["_live_turn"] = hash(current)
             if row["id"] not in self._pending or prior and current != prior:
                 key = uuid.uuid4().hex
             prior = current

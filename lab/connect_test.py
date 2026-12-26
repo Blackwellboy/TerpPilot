@@ -16,6 +16,36 @@ def check(what, ok, more=""):
     print(("  ok    " if ok else "  WRONG ") + what + ("" if ok or more == "" else f"   {more}"), flush=True); ok or bad.append(what)
 
 
+def claude_desktop():
+    """A desktop host can outlive its CLI session, including in the five-second record cache."""
+    ad = claude.ClaudeAdapter()
+    reg = dict(_pid=7, _regfile="fake", sessionId="new", hostSessionId="host", status="idle", cwd=r"C:\work\Atlas")
+    record = dict(sessionId="host", cliSessionId="new", cwd=reg["cwd"], title="Parser review",
+                  postTurnSummary=dict(needs_action=True))
+    ad._entries = lambda: claude.ThreadList([reg], 1)
+    ad._records = lambda: {"host": record}
+    row, = ad.list()
+    check("verified desktop title and waiting summary stay together",
+          row["title"] == "Parser review" and row["state"] == claude.NEEDS_YOU and row["_stop_source"] == ("host", True))
+    row = ad._conv(reg, dict(cliSessionId="new", title="Older desktop"))
+    check("a matching CLI session still identifies an older desktop record without a folder",
+          row["title"] == "Older desktop" and row["_stop_source"] == ("host", True))
+    for change in (dict(cliSessionId="old", cwd=r"C:\work\Billing"), dict(cliSessionId="old"),
+                   dict(cliSessionId=None), dict(cwd=r"D:\elsewhere\Atlas"), dict(sessionId="other-host")):
+        ad._records = lambda change=change: {"host": dict(record, title="Private billing", **change)}
+        row, = ad.list()
+        check(f"unverified desktop details cannot name a live chat or create a wait: {change}",
+              row["title"] == "Atlas" and row["state"] == claude.IDLE and not row["_stop_source"])
+    row = ad._conv(dict(reg, name="Live parser", status="waiting"), dict(record, cliSessionId="old"))
+    check("a stale desktop name cannot replace a current registry name or authorize a stop",
+          row["title"] == "Live parser" and row["state"] == claude.NEEDS_YOU and not row["_stop_source"])
+    row = ad._conv(dict(reg, name="Live parser"))
+    check("a current registry name with a stable session id is verified", row["_stop_source"] == ("host", False))
+    row = ad._conv(dict(reg, sessionId=None), dict(record, cliSessionId="7"))
+    check("a fallback PID resembling a session id proves no desktop title or request",
+          row["title"] == "Atlas" and row["state"] == claude.IDLE and not row["_stop_source"])
+
+
 def chat():
     """What Claude Code writes down of a session, line by line, the way JavaScript writes JSON."""
     file, reg = HOME / "projects/C--work/s1.jsonl", HOME / "sessions/7.json"; file.parent.mkdir(parents=True); reg.parent.mkdir()
@@ -169,6 +199,22 @@ def codex_receipts():
     check("a confirmed reply is still delivered", ad.answer(conv, receipt) == dict(seen=True, done=True, text="Done on B"))
     ad._last_turn = lambda *args: None
     check("an empty idle thread can still drain its first queued message", not ad.busy(conv))
+
+
+def codex_verification():
+    """Remember a notification without making an old turn a new approval."""
+    ad = codex.CodexAdapter()
+    r = dict(id="fixture")
+    status = dict(activeFlags=["waitingOnUserInput"])
+    ad._active_state(status, r, dict(id="first", status="inProgress"))
+    request = r["_request"]
+    live = r.get("_live_turn")
+    ad._pending[r["id"]] = r["_pending"]
+    ad._active_state(status, r, {})
+    check("missing summary keeps the alert, never permission to send",
+          live is not None and r["_request"] == request and "_live_turn" not in r)
+    ad._active_state(status, r, dict(id="second", status="inProgress"))
+    check("another live turn requires its own approval", r["_request"] != request and r.get("_live_turn") != live)
 
 
 def codex_status():
@@ -339,5 +385,5 @@ def codex_status():
 
 
 if __name__ == "__main__":
-    chat(); helper(); codex_replies(); codex_receipts(); codex_status()
+    claude_desktop(); chat(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))

@@ -13,6 +13,7 @@ from types import SimpleNamespace
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, ROOT)
 import agents                                                                   # noqa: E402
+import horizon                                                                  # noqa: E402
 import pc                                                                       # noqa: E402
 from agents import APPS, ME, NOTE, Agents, brief, promises, spoken, upto                      # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, receipt_for      # noqa: E402
@@ -713,6 +714,110 @@ def codex_waiting():
         a.close()
 
 
+def project_sessions():
+    """A watch can reply only to the waiting session it saw in this project."""
+    from unittest.mock import patch
+    goal = "Manage all my sessions for project Atlas until I say stop"
+    title, text = "Review parser", "Please report the first failing test."
+    atlas, billing = r"C:\work\Atlas", r"C:\work\Billing"
+    send = dict(act="send", to=title, text=text)
+
+    def attempt(step=send, *, listed=True, change=None, duplicate=False, working=False, decline=False, success=False,
+                service="codex", before=None):
+        scope = horizon.project_scope(goal)
+        assert scope is not None
+        target = dict(app="codex", id="x1", title=title, extra=atlas, state=NEEDS_YOU, status="active",
+                      steps=0, updated=time.time(), _request=(("waitingOnUserInput", "turn-1"),), _live_turn=1)
+        if service == "t3":
+            target.update(app=service, _project="project-key", place="Atlas", _request=(7,))
+        if service == "claude":
+            target.update(app=service, _binding=[True, "host", 1, None], _stop_source=("host", False),
+                          _pid=12, _request=(), status="waiting")
+        if before:
+            target.update(before)
+        other = dict(target, id="x2", title="Audit invoices", extra=billing, place="Billing", _project="other",
+                     _request=(("waitingOnUserInput", "turn-2"),))
+        if working:
+            target.update(state=WORKING, _request=())
+        rows = [target, other]
+        if duplicate:
+            rows.append(dict(target, id="x3"))
+        app = Desk(service, [(r["id"], r["title"], r["state"], 0, r["status"]) for r in rows])
+        app.list = lambda limit=20: [dict(r) for r in rows[:limit]]
+        app.words("x2", "Private billing transcript.")
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(goal, apps={service: app})
+        a.private = lambda *args: False
+        a.session_rules = lambda: (1, 1)
+
+        def approve(what, item="", **options):
+            h.asked.append(what)
+            if change:
+                target.update(change)  # same Codex id, different destination or question
+            return not decline
+
+        def call(request):
+            return a.serve(horizon.SessionRead(dict(do="agent", **request), scope=scope))
+
+        h.approve = approve
+        try:
+            with patch.object(app, "read", wraps=app.read) as read, patch.object(a, "book"), patch.object(a, "follow"), \
+                    patch.object(a, "keep", side_effect=AssertionError("queued a scoped reply")) as keep, \
+                    patch.object(a, "check", side_effect=AssertionError("started a project check")) as check:
+                if listed:
+                    status = call(dict(act="status"))
+                    assert other["title"] not in status and "turn-1" not in status and "turn-2" not in status, status
+                    if not working and not duplicate:
+                        assert title in status, status
+                    assert not read.called and not h.asked and not app.sent
+                if step["act"] == "more":
+                    cached = dict(conv=other, text="Private billing answer.", heard=False, pos=0)
+                    a.latest = a.answers["codex", "x2"] = cached
+                if success:
+                    answer = call(step)
+                    assert "submitted" in answer and "has it" not in answer, answer
+                    assert app.sent == [("x1", text, ME, NOTE)], app.sent
+                    fails(lambda: call(step))
+                    assert len(app.sent) == 1 and not a.follow.called
+                else:
+                    fails(lambda: call(step))
+                    assert not app.sent, (step, change, app.sent)
+                assert len(h.asked) == int(success or decline or bool(change)), (step, change, h.asked)
+                if h.asked:
+                    assert title in h.asked[0] and text in h.asked[0] and other["title"] not in h.asked[0], h.asked
+                assert all(c.args[0]["id"] == "x1" for c in read.call_args_list), read.call_args_list
+                if step["act"] == "more":
+                    assert not cached["heard"] and not cached["pos"]
+                assert not keep.called and not check.called and not a.kept and not a.open
+        finally:
+            a.close()
+
+    attempt(success=True)
+    for source in ("t3", "claude"):
+        attempt(service=source, success=True)
+    attempt(service="t3", change=dict(_project="another"))
+    attempt(service="t3", change=dict(_request=(8,)))
+    attempt(service="claude", change=dict(_pid=15))
+    attempt(service="claude", change=dict(_stop_source=None))
+    attempt(service="claude", change=dict(_binding=[True, "host", 2, None]))
+    for facts in (dict(_live_turn=None), dict(_request=(("waitingOnUserInput", None),)),
+                  dict(_request=(("waitingOnApproval", "turn-1"),))):
+        attempt(before=facts)
+    attempt(decline=True)
+    attempt(listed=False)
+    attempt(working=True)
+    attempt(duplicate=True)
+    for change in (dict(title="Review lexer"), dict(place="Billing"), dict(_project="replacement"), dict(extra=billing),
+                   dict(extra=r"D:\other\Atlas"), dict(_request=(("waitingOnUserInput", "turn-3"),)), dict(status="closed"),
+                   dict(_live_turn=2), dict(_live_turn=None), dict(updated=1), dict(_binding=["a"]), dict(_path="other"),
+                   dict(state=WORKING)):
+        attempt(change=change)
+    for step in (dict(send, act="ask"), dict(send, to="Audit invoices"), dict(send, to="parser"), dict(send, to=[title, "Audit invoices"]),
+                 dict(send, **{"from": "Audit invoices"}), dict(send, pack="Private billing answer."), dict(send, folder=billing),
+                 dict(act="more", of=["codex", "x2"]), dict(act="check", to="Audit invoices"), dict(act="read", to="Audit invoices")):
+        attempt(step)
+
+
 def chief():
     """What makes it more than a mailman: comparing, passing on, who waits and why, the rest on request, and nothing lost."""
     ask = lambda act, to, text, **more: dict(do="agent", act=act, to=to, text=text, **more)
@@ -1174,8 +1279,10 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["identity"]:
         claude_identity()
         stop_by_task()
+    elif sys.argv[1:2] == ["project"]:
+        project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, project_sessions, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

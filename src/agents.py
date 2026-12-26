@@ -827,7 +827,108 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if m and not NOT_NOW.search(text) and not re.search(r"\b(?:and|or|but|then|to|except)\b", m["topic"]):
             return m
 
+    def project_sessions(self, step):
+        """Keep a project request off the global panel, history and outbound queue."""
+        scope, act = step.scope, step.get("act")
+        if act not in ("status", "waiting", "read", "send") or any(step.get(k) for k in ("from", "pack", "folder")):
+            raise pc.Trouble("Use status for this project, then one of its waiting sessions.")
+        turn, hub = self.turn, self.hub
+        pilot = getattr(self.host, "terppilot", None)
+        def current():
+            if self.off.is_set() or turn != self.turn or hub is not self.hub or getattr(pilot, "halted", False):
+                raise pc.Trouble("I stopped checking this project.")
+            try:
+                got = scope.read(self)
+            except LookupError as e:
+                raise pc.Trouble(str(e)) from None
+            if self.off.is_set() or turn != self.turn or hub is not self.hub or getattr(pilot, "halted", False):
+                raise pc.Trouble("I stopped checking this project.")
+            return got, [r for a in got if a["ok"] for r in a["rows"]]
+
+        def binding(r):
+            return (self.digest_identity(r), tuple(r.get("_binding") or ()), r.get("_stop_source"),
+                    r.get("_path"), r["state"], r.get("status"), r.get("updated"), r.get("steps"),
+                    tuple(r.get("_request") or ()), r.get("_live_turn"))
+
+        def complete(got):
+            return not self.missing_lists(got) and not any(a.get("partial") for a in got)
+
+        if act in ("status", "waiting"):
+            scope.listed.clear()
+            got, rows = current()
+            step.observe([a for a in got if a["ok"] or APPS[a["app"]] in self.missing_lists(got)])
+            waiting = [r for r in rows if r["state"] == NEEDS_YOU]
+            if complete(got):
+                scope.listed = {(r["app"], r["id"]): binding(r) for r in rows}
+            # A status read never fetches messages. Do not append unrelated
+            # unanswered requests or change which chat "that one" refers to.
+            summary = f"{len(waiting)} waiting for you in this project"
+            if waiting:
+                summary += ": " + ", ".join(self.name(r) for r in waiting[:5])
+            if act == "status":
+                summary += f". {sum(r['state'] == WORKING for r in rows)} working"
+            if not complete(got):
+                summary += ". I could only check some sessions"
+            return summary + "."
+
+        to = step.get("to")
+        if not scope.manage or not scope.listed or not isinstance(to, str) or not to.strip():
+            raise pc.Trouble("Check project status and specify one exact session title.")
+
+        listed = scope.listed
+        if act == "send":
+            scope.listed = {}   # a second attempt, including after a No or timeout, needs its own status read
+
+        def target():
+            got, rows = current()
+            matches = [r for r in rows if to.strip().casefold() in (r["title"].strip().casefold(),
+                       f"{r['title']} in {APPS[r['app']]}".casefold())]
+            if not complete(got) or len(matches) != 1:
+                raise pc.Trouble("I couldn't verify one matching session in this project.")
+            r = matches[0]
+            key = r["app"], r["id"]
+            if (not key[1] or listed.get(key) != binding(r) or self.digest_private(r)
+                    or step.get("app") and step["app"] != key[0]
+                    or sum((x["app"], x["id"]) == key for x in rows) != 1
+                    or r["app"] == "claude" and not (r.get("_binding") and r["_binding"][0] and r.get("_stop_source") and r.get("_pid"))):
+                raise pc.Trouble("The project session changed. Check its status again.")
+            return dict(r, _in_project=True)
+
+        conv = target()
+        if act == "read":
+            try:
+                answer = self.read(conv)
+            except pc.Trouble:
+                raise pc.Trouble("I couldn't read that project session.") from None
+            target()
+            return answer
+        text = str(step.get("text") or "").strip()
+        if not text or conv["state"] != NEEDS_YOU or not (conv.get("_request") or conv.get("updated")):
+            raise pc.Trouble("Only a session waiting for your reply can receive a message during this watch.")
+        if conv["app"] == "codex" and (conv.get("_live_turn") is None
+                or not conv.get("_request") or any(kind != "waitingOnUserInput" or not key for kind, key in conv["_request"])):
+            raise pc.Trouble("Please handle that Codex request in the app. I can't verify a current question.")
+        if conv["app"] == "t3" and not conv.get("_request"):
+            raise pc.Trouble("I can't verify the current T3 request. Please answer it in the app.")
+        title = f"{scope.name} / {conv['title']} in {APPS[conv['app']]}"
+        if not conv["title"].strip() or len(title) > 60 or not title.isprintable() or '"' in title:
+            raise pc.Trouble("I can't show the whole destination. Please reply in the app.")
+        with agentlog.asking() as asked:
+            self.allow(text, title, conv["app"], his=False)
+        now = target()
+        # Normal delivery also queues closed chats, changes “that one” and
+        # follows replies by ID even if the chat later moves. This watch may
+        # submit only the approved message, and must never follow it elsewhere.
+        try:
+            hub[now["app"]].send(now, text, sender=ME, note=NOTE, wait=False)
+        except ConnectError:
+            raise pc.Trouble("I couldn't confirm the reply. Check the session before trying again.") from None
+        self.book(now, text, False, agentlog.wish(self.host), asked)
+        return f"Message submitted to {self.name(now)}. Check the session for delivery."
+
     def serve(self, step, window=None):
+        if getattr(step, "scope", None) is not None:
+            return self.project_sessions(step)
         act = step.get("act")
         # A planner can first check status. It cannot narrow the target,
         # clear unrelated waits with "drop", or substitute another action.

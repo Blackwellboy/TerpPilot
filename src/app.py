@@ -182,11 +182,20 @@ def rest_of(text):
     return wait + 1.2 * words.breaks_off(text) if wait >= 1.8 else 0.0
 
 
+def session_words(text):
+    return bool(text and (horizon.status_only(text, starting=True) or horizon.watching(text) == "sessions"))
+
+
+def project_words(text):
+    return bool(session_words(text) and horizon.project_scope(text))
+
+
 class Head:
     """A request that is being thought about before it is certain that he is done talking. Nothing is done for it until then."""
 
     def __init__(self, text):
         self.text, self.waits, self.lock, self.sure = text, True, threading.Condition(), None       # sure: when that was
+        self.had_project = project_words(text)   # a later transcription must not silently widen it to every session
         self.added = ""                         # what he said after that, while nothing was done yet
         self.until, self.known = 0.0, False     # with a voice service: how long to wait for its word, and whether the words came from it
         self.idle = self.early = False          # nobody is talking yet: the brain only uses the pause to read the window; he began to talk while it did
@@ -199,6 +208,7 @@ class Head:
         with self.lock:
             waited, self.waits = self.waits, False
             if waited:
+                self.had_project |= project_words(text)
                 self.text, self.sure = text, time.perf_counter()
                 self.lock.notify_all()
             return waited
@@ -207,6 +217,7 @@ class Head:
         """He went on. Thinking starts over with all of it at once."""
         with self.lock:
             if self.waits:
+                self.had_project |= project_words(text)
                 self.text = text
                 self.lock.notify_all()
             return self.waits
@@ -1964,9 +1975,14 @@ class Session:
         """A request for the hands. If the brain is reading it already, that is all it was waiting for."""
         head, self.head = self.head, None
         if head and head.waits:
-            same, said, all_ = words.same_request(head.text, text), words.clean(text), words.clean(head.text)
+            # A-B and AB may sound alike but can name two different projects.
+            # Keep the exact final words, including the app and requested action.
+            project = head.had_project or project_words(text)
+            same = not project and words.same_request(head.text, text)
+            said, all_ = words.clean(text), words.clean(head.text)
             head.ended = self.asked[0]
-            if len(all_) > len(said) and all_[:len(said)] == said and head.text == self.piece[0]:      # passed on after a pause, and this PC has heard already how it went on
+            if (len(all_) > len(said) and all_[:len(said)] == said and head.text == self.piece[0]
+                    and not (project and horizon.watching(text) == "sessions")):  # already heard the rest after a pause
                 same, self.handed, head.ended = True, all_, self.piece[1]
                 self.spend(words.tail(head.text, len(all_) - len(said)), head.ended)
             head.known = known                  # the voice service heard it that way too: there is nothing left to compare
@@ -2472,7 +2488,11 @@ class Session:
                 break
             time.sleep(.01)
         got = self.meant(got)
-        return got if n and enough and not short and words.heard_better(reflex.gist(goal), reflex.gist(got)) else None
+        if n and enough and not short:
+            if goal != got and session_words(got) and (project_words(goal) or project_words(got)):
+                return got
+            if words.heard_better(reflex.gist(goal), reflex.gist(got)):
+                return got
 
     def goodbye(self, text):
         """He asked to be left alone: the microphone closes, whatever else was going on. "Hang up" may mean his video call, though."""
@@ -3775,7 +3795,7 @@ class Session:
                             heard = head.text
                         if heard is None:
                             return None
-                        if horizon.status_only(heard, starting=True) or back_for_game(heard) or words.SHUT_IT.fullmatch(heard):
+                        if session_words(heard) or head.had_project or back_for_game(heard) or words.SHUT_IT.fullmatch(heard):
                             self.terppilot.halted = self.terppilot.gone()
                             while True:
                                 heard, sure = self.all_said(head, heard, slow)
@@ -3784,6 +3804,23 @@ class Session:
                                 if sure:
                                     break
                             goal, ahead = heard, None
+                    compare = more and not self.alone and (head or upto == "whole")
+                    if local_command and more and not ahead and session_words(goal):
+                        # The rest of "watch all my sessions" can supply the
+                        # entire project qualifier. Resolve it before reading
+                        # the screen, preparing a prompt or asking for approval.
+                        self.terppilot.halted = self.terppilot.gone()
+                        if compare:
+                            goal = self.right_words(more) or goal
+                            compare = False
+                        if self.going is more:
+                            goal = self.went_on(more) or goal
+                        if self.terppilot.halted or self.terppilot.gone():
+                            return dict(status="stopped", say="", steps=[], calls=0)
+                        if more.had_project and session_words(goal):
+                            target = horizon.project_scope(goal)
+                            if not target or not target.name:
+                                return dict(status="ask", say="Which project should I watch?", steps=[], calls=0)
                     if not ahead and back_for_game(goal):
                         with self.lane:
                             if epoch == self.epoch and self.chess_report and not self.terppilot.gone():
@@ -3817,7 +3854,7 @@ class Session:
                                            **(dict(voice_app=previous) if previous and not (errand or returning or ours or early) else {}),
                                            **(dict(returning=returning) if returning else {}),
                                            **(dict(head=lambda known: self.all_said(head, known, slow)) if ahead else {}), **(dict(late=lambda: self.went_on(more)) if more else {}),
-                                           **(dict(second=lambda: self.right_words(more)) if more and not self.alone and (head or upto == "whole") else {}))
+                                           **(dict(second=lambda: self.right_words(more)) if compare else {}))
                 if not ours:
                     deck.left.clear()           # what a watch, another agent or he himself has left behind is not this request's
                     deck.over[:] = None, []
@@ -3873,6 +3910,8 @@ class Session:
                 if mode and r["status"] in ("waiting", "done", "answer") and not horizon.chess(goal, self.terppilot.window, ()) and (returning or not getattr(self, "standing", None)):
                     try:
                         onward = horizon.Watch(epoch, goal, mode, self, returning)
+                    except horizon.ProjectChanged as e:
+                        r = dict(r, status="fail", say=str(e))
                     except Exception:
                         r = dict(r, status="fail", say="I could not keep watching that " + ("set of sessions." if mode == "sessions" else "window."))
                     else:

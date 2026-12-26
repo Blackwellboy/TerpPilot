@@ -189,7 +189,11 @@ More: [Drawing and teaching](DRAW.md).
 
 Try “Watch my sessions until I tell you to stop.” On Windows, this simple watch counts new requests for your attention and reports when a session you saw working finishes. It uses the status lists from your connected apps. It can keep reporting changes if the planner goes offline. It doesn’t ask the planner to read or answer a conversation.
 
+To watch just one project, say “Watch my Codex sessions for project Atlas until I say stop.” Use the exact folder name for Codex or Claude Code, or the project name for T3 Code. You can leave out the app when the name identifies one project. If two accessible projects share a name, specify the app. If that still leaves a choice, open just the one you mean and try again. A chat title alone never identifies its project.
+
 For active work, try “Handle my sessions while I’m gone.” This uses the planner when something changes. A request to watch for a specific event also uses the planner. Your normal approvals still apply.
+
+“Manage my sessions for project Atlas until I say stop” gives the planner access to sessions in that project. It checks status first and can read a session by its exact title. You approve each proposed message to a waiting session. If the project, session or question changes during approval, ask for a fresh check. A submitted message may still be waiting in the other app. Handle permission requests in that app.
 
 Between changes, TerpPilot checks locally. If an app stops answering, it waits up to a minute between checks until it comes back. You can give another command meanwhile. To watch a single window, try “Watch this window until I say stop.” If the page changes to another address, TerpPilot stops watching.
 
