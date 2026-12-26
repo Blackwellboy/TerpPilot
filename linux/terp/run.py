@@ -90,7 +90,7 @@ class Desk:
         if s["phase"] != "holding":
             return dict(ok=False, error="There is no question open.")
         if not peer.by_hand():                              # not even with `agents` on: only the user says yes
-            return dict(ok=False, error="Only you can answer that: by voice, with a click, or in a terminal of your own.")
+            return dict(ok=False, error="Only you can answer that. Use the buttons or your own terminal.")
         if cmd == "question":
             seen = self.seen == s["asked"]           # that there is a bar does not say that anybody saw this question in it
             self.seen = s["asked"]
@@ -117,7 +117,7 @@ class Desk:
             return dict(ok=True)
         v = words.verdict(text)                             # "undo that" is a no only where there is a question
         if v == "yes" or v and self.app.state()["phase"] == "holding":
-            return dict(ok=False, error="An answer does not go this way. Say it, click it, or use `terppilot yes` in a terminal.")
+            return dict(ok=False, error="An answer does not go this way. Use the buttons or run `terppilot yes` or `terppilot no` in your own terminal.")
         if not m.get("wait") and self.app.state()["phase"] == "holding":
             return dict(ok=False, error="TerpPilot waits for a yes or a no first.")
         source = "you" if hand else (str(m.get("source") or "")[:30] or "a script")

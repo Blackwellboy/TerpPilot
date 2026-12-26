@@ -9,6 +9,7 @@ import io
 import json
 import os
 import queue
+import re
 import select
 import shutil
 import signal
@@ -18,7 +19,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as Late
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable
 
 from .. import core
 
@@ -214,9 +215,16 @@ def kind_of(picture: bytes) -> str:
     return "image/jpeg" if picture[:3] == b"\xff\xd8\xff" else "image/webp" if picture[:4] == b"RIFF" and picture[8:12] == b"WEBP" else "image/png"
 
 
-def tidy(why: str, n: int = 140, without: Iterable[str] = ()) -> str:
-    """What a service said about a problem, short enough to show, and without a key that it may have repeated."""
-    for key in without:
-        if key:
-            why = why.replace(key, "…")
-    return core.cut(core.flat("".join(c if c.isprintable() else " " for c in why)), n)
+def launch_problem(why: str, name: str) -> core.Down | None:
+    """The error may contain a path, login URL or token. Only use it to identify the problem."""
+    if re.search(r"\bnode\b.{0,12}(?:no such file|not found|command not found|permission denied)", why, re.I):
+        return core.Down(f"{name} couldn't start Node.js. Check that node runs from the same installation, then run terppilot doctor.")
+    return None
+
+
+def limit(why: str, name: str) -> core.Down:
+    # Only a recognizable reset time may leave the provider's message.
+    clock = re.search(r"\bresets (1[0-2]|[1-9])(:[0-5][0-9])?(am|pm)\b", why, re.I)
+    if clock:
+        return core.Down(f"You've hit your limit · resets {clock[1]}{clock[2] or ''}{clock[3].lower()}.")
+    return core.Down(f"You've hit your usage limit for {name}. Try later or choose another brain in Settings.")

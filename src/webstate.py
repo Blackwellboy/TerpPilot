@@ -150,6 +150,8 @@ WAIT = re.compile(r"(?:(?:the )?page (?:is )?)?(?:loading|please wait|wird gelad
 OOPS = re.compile(r"^(?:(?:oops|ooops|whoops|uh[- ]?oh|oh no|ouch|sorry|we're sorry|ups|hoppla|entschuldigung|leider|oups|désolée?s?|vaya|lo sentimos|ops|spiacenti|siamo spiacenti|desculpe)\b[\s!.,:;…-]*(?:but |the |aber )?)+")
 WORD = r"(?:error|status|fehler|erreur|errore|erro)"
 NUMBER = re.compile(rf"(?P<word>(?:https? )?(?:{WORD}(?: code)?|http)[ :#-]*)?(?P<n>[45]\d\d)(?P<after>[ -]+{WORD}\b)?")
+LAST_NUMBER = re.compile(rf"\W(?P<word>(?:{WORD}|http)[ :#-]*)?(?P<n>[45]\d\d)(?P<after>)\W*$")
+SENTENCE_END = re.compile(r"[.!:] ")
 LIVES = re.compile(r"^(?:https?|file)://", re.I)
 OWN = re.compile(r"^(?:chrome-error:|about:(?:neterror|certerror|blocked|tabcrashed))", re.I)
 
@@ -184,7 +186,7 @@ def lines_of(rows):
 def core(text):
     """(what is left of a headline without "Oops" and the number, the number, does it say that the number is one of an error)"""
     text = OOPS.sub("", re.sub(r"!!1$", "", plain_line(text))).strip(" .!:;,-\u2013\u2014|\u00b7\u2026()[]\"\u201c\u201d")
-    m = NUMBER.match(text) or re.search(rf"\W(?P<word>(?:{WORD}|http)[ :#-]*)?(?P<n>[45]\d\d)(?P<after>)\W*$", text)
+    m = NUMBER.match(text) or LAST_NUMBER.search(text)
     if not m or int(m["n"]) not in CODES and not m["word"] or (text[m.end():m.end() + 1] or " ").isalnum():
         return text, None, False
     rest = (text[:m.start()] + " " + text[m.end():]).strip(" .!:;,-\u2013\u2014|\u00b7\u2026()[]\"\u201c\u201d")
@@ -270,7 +272,6 @@ def about_it(url, kinds):
 def says_itself(title, url, rows, lines, said, press, count):
     """The site's own error page, and what else it can be instead of the page he wanted."""
     little = count < 45 and len(press) < 26
-    prose = sum(len(x["words"].split()) for x in said if len(x["words"]) > 60 and not any(rule.search(x["words"]) for rule in SAYS.values()))
     short = [x for x in lines if len(x["words"]) <= 120 and x["role"] != "Hyperlink"][:150]
     sizes = sorted(x["size"] for x in short) or [0]
     usual, most = sizes[(len(sizes) - 1) // 2], sizes[-1]
@@ -288,7 +289,8 @@ def says_itself(title, url, rows, lines, said, press, count):
         add(kind, "title", sure, number)
     heads = [x for x in short if x["size"] >= .8 * most or x["size"] >= 1.4 * usual]
     for x in heads:
-        kind, number, sure = names(x["words"])
+        x["headline"] = names(x["words"])
+        kind, number, sure = x["headline"]
         if not sure and len(x["words"]) <= 90:
             kind, sure = next((k for k in SAYS if k not in ("gone", "server", "upkeep", "expired", "many", "queue") and SAYS[k].search(x["words"]) and x["words"] != "request access"), None), 2       # those say it in the small print of other pages too
             sure = 2 if kind else 0
@@ -300,9 +302,9 @@ def says_itself(title, url, rows, lines, said, press, count):
     for x in lines:
         if x["role"] == "Hyperlink" or len(x["words"]) > 220:
             continue
-        kind, number, sure = names(x["words"])
-        if not sure and len(x["words"]) > 25:   # "Your session has expired. Please sign in again."
-            kind, number, sure = names(re.split(r"[.!:] ", x["words"])[0])
+        kind, number, sure = x.get("headline") or names(x["words"])
+        if not sure and len(x["words"]) > 25 and (end := SENTENCE_END.search(x["words"])):
+            kind, number, sure = names(x["words"][:end.start()])   # "Your session has expired. Please sign in again."
         if sure in (1, 1.5) and score.get(kind, {}).get("head", 0) >= 2 and x["size"] >= .8 * most:
             add(kind, "small", 1, number)       # a large 404 beside the words
         if sure > 1 and x.get("spent") != kind and len(x["words"]) < 160:
@@ -317,6 +319,9 @@ def says_itself(title, url, rows, lines, said, press, count):
         return None                             # a list of errors and what they mean
     if (urlsplit(url).hostname or "").endswith("queue-it.net"):
         add("queue", "title", 3)
+    if not score:
+        return None
+    prose = sum(len(x["words"].split()) for x in said if len(x["words"]) > 60 and not any(rule.search(x["words"]) for rule in SAYS.values()))
     typed = " ".join([plain_line(r.get("value")) for r in rows if r["role"] == "Edit"] + [plain_line(unquote_plus(urlsplit(url).query))] * bool(ASK.search(url)))
     sells = any(ok and BUY.match(label) for label, ok in press)
     if any(TALK.match(label) for label, _ in press) or any(EXPLAINS.search(x["words"]) for x in said):
@@ -371,10 +376,12 @@ def shop(url, title, rows, lines, said, press):
     if looks and any(EMPTY.match(x) for x in words) and not any(FOUND.search(x) and not EMPTY.match(x) for x in words):
         return made("empty")
     off = [x for x in words + [label for label, _ in press] if SOLD.fullmatch(x) and not IS_ON.fullmatch(x)]
+    if not off:
+        return None
     # one thing, not a list where some are sold out, and nothing on it to buy after all
     tops = {r["at"][1] for r in rows if r["role"] == "Text" and SOLD.fullmatch(plain_line(r["label"]))}
     whose = next((lines[n - 1] for n, x in enumerate(lines) if n and x["role"] == "Text" and SOLD.fullmatch(x["words"])), None)         # "Bee Band", a link, and "Sold out" behind it: one of several
-    if off and not (whose and whose["role"] == "Hyperlink") and len(tops) < 2 and not looks and not any(ok and BUY.match(label) for label, ok in press) and sum(bool(PRICE.search(plain_line(r["label"]))) for r in rows if r["role"] in ("Text", "Hyperlink")) < 5:
+    if not (whose and whose["role"] == "Hyperlink") and len(tops) < 2 and not looks and not any(ok and BUY.match(label) for label, ok in press) and sum(bool(PRICE.search(plain_line(r["label"]))) for r in rows if r["role"] in ("Text", "Hyperlink")) < 5:
         return made("soldout")
     return None
 

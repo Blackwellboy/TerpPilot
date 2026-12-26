@@ -556,6 +556,21 @@ def test_places():
     assert gate.question(step("point", x=1, y=1, how="hover", on="Send"), Win(), "x") is None
 
 
+def test_reach_checks_a_repeated_label_once_and_still_reads_the_next_one(monkeypatch):
+    checked, label = [], gate.label
+
+    def read(name):
+        checked.append(name)
+        return label(name)
+
+    monkeypatch.setattr(gate, "label", read)
+    malformed = "(" * 3000
+    assert gate.reach([malformed], malformed) is None
+    assert checked == [malformed]
+    assert "Löschen" in gate.reach([malformed, malformed + "Löschen"], malformed)
+    assert checked == [malformed, malformed, malformed + "Löschen"]
+
+
 def test_in_a_game():
     for t in ("Buy hints", "the Buy button", "Place order", "Delete account", "Send gift", "Send", "Move to Trash", "Reply", "100 Gems ($9.99)", "4,99 €", "Kaufen", "購入", "Delete my account", "Reset your progress", "Start free trial", "Add funds"):
         assert gate.reach([t], playing=True) and gate.reach([], t, True), t

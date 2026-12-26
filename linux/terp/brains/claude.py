@@ -25,8 +25,8 @@ KEEP = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
 ADD = dict(MAX_THINKING_TOKENS="0", CLAUDE_CODE_MAX_RETRIES="2", CLAUDE_CODE_DISABLE_ATTACHMENTS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", CLAUDE_CODE_SAFE_MODE="1",
            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
 CLOSED = json.dumps(dict(permissions=dict(deny=["Read", "Edit", "Write", "Bash", "Glob", "Grep", "WebFetch"]), disableAllHooks=True))
-OUT = "Claude Code is signed out on this computer. Sign in under Settings, Brain, then ask me again."
-MISSING = "Claude Code is not installed on this computer."
+OUT = "Claude Code couldn't verify your sign-in. In Settings, Brain, choose Claude and press Sign in if you're signed out."
+MISSING = "I couldn't find Claude Code. If it's not installed, install it first. Then run terppilot doctor."
 
 
 def env(exe: str = "") -> dict[str, str]:
@@ -39,11 +39,12 @@ def down(why: str, model: str = "", status: int | None = None) -> core.Down:
     has = lambda p: re.search(p, why, re.I)
     if has(r"/legal/aup|safeguards flagged|can't help with this"):
         return Refused("Claude turned that one down.")
-    if status == 401 or has(r"/login|not logged in|oauth token|authentication_error|failed to authenticate|invalid api key"):
+    if issue := program.launch_problem(why, "Claude Code"):
+        return issue
+    if status == 401 or has(r"\b401\b|/login|not logged in|signed out|oauth token|authentication_error|failed to authenticate|invalid api key"):
         return core.Down(OUT)
-    if m := has(r"(?:you've (?:hit|reached)|you have hit|(?:you're|your org is) out of|usage limit|limit reached)[^\n|]{0,90}"):
-        said = m[0].strip().rstrip(".")
-        return core.Down(said[0].upper() + said[1:] + ".")
+    if has(r"you've (?:hit|reached)|you have hit|(?:you're|your org is) out of|usage limit|limit reached"):
+        return program.limit(why, "Claude")
     if status == 402 or has(r"credit balance"):
         return core.Down("The Claude account that is signed in has no credit left.")
     if status == 403:
@@ -60,7 +61,7 @@ def down(why: str, model: str = "", status: int | None = None) -> core.Down:
         return core.Down("Claude cannot be reached. Is this computer online?")
     if has(r"unknown option"):
         return core.Down("This Claude Code is too old for TerpPilot. Run claude update in a terminal, then ask me again.")
-    return core.Down("Claude stopped working on that. Ask me once more.")
+    return core.Down("Claude stopped working on that. Ask me once more. If it happens again, run terppilot doctor to check Claude Code.")
 
 
 class Talk(Program):
@@ -108,7 +109,7 @@ class ClaudeBrain:
         try:
             return Talk(self.args(exe), env(exe) | self.add)
         except OSError:
-            raise core.Down("Claude Code could not be started on this computer.") from None
+            raise core.Down("I couldn't start Claude Code. Check that claude --version works in a terminal, then run terppilot doctor.") from None
 
     def _ready(self) -> Talk:
         with self.lock:

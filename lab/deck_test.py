@@ -61,7 +61,7 @@ def new(): deck.last = None, None, False
 def adverts():
     """What is in front of the video, look after look: True: an advert that cannot be skipped yet, "skip": one with its button. When the button was pressed it is gone."""
     from types import SimpleNamespace as Fake
-    tabs, address = deck.page.tabs, deck.page.address
+    tabs, address, client = deck.page.tabs, deck.page.address, deck.page.client
     listener = type("Listener", (), dict(serve=lambda s, step, w: log.append(tuple(sorted(step.items())))))()
     v = Video("video", True); v.window.url, v.window.tabs, was = "https://www.youtube.com/watch?v=abcDEF12_-9", [dict(id=1, selected=True)], deck.time
     v.window.at = dict(window_id=123)
@@ -70,10 +70,31 @@ def adverts():
         def perf_counter(s): return s.now
         def sleep(s, t): s.now += t
         def __getattr__(s, n): return getattr(was, n)
-    def run(looks, do, then=(None,), change=None, during=None):
+    def numbered(state, *labels, player=7, hidden=False, kind="ytp-ad-simple-ad-badge", on_read=None):
+        """Real badge reader, with only the Skip's own player and text nodes provided."""
+        rows = [Fake(CachedName=name, CachedClassName=kind, CachedIsOffscreen=hidden) for name in labels]
+        def find(scope, want, cache):
+            assert scope == 4 and want == (deck.page.KIND, 50020)
+            if on_read: on_read()
+            return Fake(Length=len(rows), GetElement=rows.__getitem__)
+        return state, Fake(CurrentClassName="html5-video-player ad-showing", GetRuntimeId=lambda: (123, player), FindAllBuildCache=find)
+    def run(looks, do, then=(None,), change=None, during=None, after_second=(None,)):
         """looks: how often each is seen. then: what comes after a press"""
         log.clear(); scene(v); left = list(looks); deck.time = Clock()
-        button = Fake(CurrentClassName="ytp-skip-ad-button", CurrentName="Skip", CurrentIsEnabled=True)
+        def control(n):
+            e = Fake(CurrentClassName="ytp-skip-ad-button", CurrentName="Skip", CurrentIsEnabled=True, GetRuntimeId=lambda: (123, n))
+            def press():
+                log.append(("skip ad" if n == 1 else "skip second ad") if e.CurrentIsEnabled else "pressed while disabled")
+                left[:] = then if len(log) == 1 else after_second if len(log) == 2 else [None]
+            def pattern(_):
+                if not e.CurrentIsEnabled:
+                    raise ValueError("no Invoke while disabled")
+                return Fake(QueryInterface=lambda _: Fake(Invoke=press))
+            e.GetCurrentPattern = pattern
+            return e
+        button, second = control(1), control(2)
+        deck.page.client = lambda: Fake(RawViewWalker=Fake(GetParentElement=lambda e: getattr(e, "parent", None)),
+                                        CreateCacheRequest=lambda: Fake(AddProperty=lambda x: None), CreatePropertyCondition=lambda *args: args)
         deck.page.tabs = lambda _: v.window.tabs
         def current(_):
             if during: during(button)
@@ -86,10 +107,13 @@ def adverts():
             deck.deck = again
         def advert(d):
             seen = left.pop(0) if len(left) > 1 else left[0] if left else None
-            return button if seen == "skip" else seen
+            seen, player = seen if isinstance(seen, tuple) else (seen, None)
+            if seen in ("skip", "disabled", "replacement", "second disabled"):
+                e = second if seen in ("replacement", "second disabled") else button
+                e.parent, e.CurrentIsEnabled = player, seen in ("skip", "replacement")
+                return e
+            return seen
         deck.ad = advert
-        def press(): log.append("skip ad"); left[:] = [None] if len(log) > 1 else then
-        button.GetCurrentPattern = lambda _: Fake(QueryInterface=lambda _: Fake(Invoke=press))
         try: do(); return ""
         except pc.Trouble as e: return str(e)
         finally: deck.time = was
@@ -97,7 +121,44 @@ def adverts():
     try:
         check('"skip" with an advert that can be skipped: only that is pressed', not run(["skip"], lambda: skip(skips="any")) and log == ["skip ad"], log)
         check('"skip" three seconds too early: it waits, and the video stays', not run([True] * 20 + ["skip"], lambda: skip(skips="any")) and log == ["skip ad"], log)
-        check("a second advert after the first: its Skip is pressed as well", not run([True] * 20 + ["skip"], lambda: skip(skips="any"), [True] * 35 + ["skip"]) and log == ["skip ad"] * 2, log)
+        check("Skip is disabled during the countdown: wait for that button", not run(["disabled"] * 20 + ["skip"], lambda: skip(skips="any")) and log == ["skip ad"], log)
+        check("disabled Skip does not restart the eight-second wait", "does not let me skip" in run(["disabled"] * 55 + ["skip"], lambda: skip(skips="any")) and not log, log)
+        check("the same words on a replacement button do not count", "changed" in run(["disabled", "replacement"], lambda: skip(skips="ad")) and not log, log)
+        check("a replacement while obtaining Invoke leaves the old button untouched", "changed" in run(["skip", "replacement"], lambda: skip(skips="ad")) and not log, log)
+        check("Skip gets disabled again just before the press", not run(["skip", "disabled", "skip"], lambda: skip(skips="ad")) and log == ["skip ad"], log)
+        check("Stop during the countdown leaves the video alone", run(["disabled"] * 10 + ["skip"], lambda: skip(skips="any", halted=lambda: deck.time.now > .3)) == "stopped" and not log, log)
+        check("no Skip on a video that replaced the first during the countdown", "lost sight" in run(["disabled", "skip"], lambda: skip(skips="any"), change=lambda: setattr(v.window, "url", "https://www.youtube.com/watch?v=abcdefghijk")) and not log, log)
+        v.window.url = "https://www.youtube.com/watch?v=abcDEF12_-9"
+        first = numbered("disabled", "Ad 1 of 2 · 0:05")
+        next_ad = numbered("replacement", "Ad 2 of 2")
+        check("a second advert after the first: its Skip is pressed as well", not run([True] * 20 + [numbered("skip", "Ad 1 of 2")], lambda: skip(skips="any"), [True] * 35 + [next_ad]) and log == ["skip ad", "skip second ad"], log)
+        check("the first disabled Skip expired: press only the second advert's new button", not run([first, True, numbered("second disabled", "Ad 2 of 2"), next_ad], lambda: skip(skips="ad")) and log == ["skip second ad"], log)
+        ready, reused = numbered("skip", "Ad 1 of 2"), numbered("skip", "Ad 2 of 2")
+        check("the first disabled Skip is reused by the next advert", not run([first, True, reused], lambda: skip(skips="ad")) and log == ["skip ad"], log)
+        check("one button skips two numbered ads exactly once each", not run([ready], lambda: skip(skips="ad"),
+              [ready, True, ready, numbered("disabled", "Ad 2 of 2"), reused], after_second=[True, reused, None]) and log == ["skip ad"] * 2, log)
+        check("a gap and the same badge do not rearm Skip", not run([ready], lambda: skip(skips="ad"), [True, ready, None]) and log == ["skip ad"], log)
+        check("same button, different player", "changed" in run([first, numbered("skip", "Ad 2 of 2", player=8)], lambda: skip(skips="ad")) and not log, log)
+        check("a reused button cannot jump over an ad", "changed" in run([numbered("disabled", "Ad 1 of 3"), numbered("skip", "Ad 3 of 3")], lambda: skip(skips="ad")) and not log, log)
+        check("the reused button loses its new badge during the live video check", "changed" in run([first, reused], lambda: skip(skips="ad"), during=lambda b: setattr(b, "parent", first[1])) and not log, log)
+        switched = numbered("skip", "Ad 2 of 2", on_read=lambda: v.window.tabs[0].update(id=2))
+        check("the tab changes while reading the final badge", "lost sight" in run([first, reused, switched], lambda: skip(skips="ad")) and not log, log)
+        v.window.tabs[0].update(id=1)
+        check("same button, same tab but different video", "lost sight" in run([first, reused], lambda: skip(skips="ad"), change=lambda: setattr(v.window, "url", "https://www.youtube.com/watch?v=abcdefghijk")) and not log, log)
+        v.window.url = "https://www.youtube.com/watch?v=abcDEF12_-9"
+        check("a brief gap cannot rearm an already pressed Skip", not run(["skip"], lambda: skip(skips="ad"), [True, "skip", None]) and log == ["skip ad"], log)
+        check("the same ad after a gap still owns its disabled button", "changed" in run(["disabled", True, "replacement"], lambda: skip(skips="ad")) and not log, log)
+        for bad in [numbered("replacement", "Ad 1 of 2"), numbered("replacement", "Ad 2 of 3"), numbered("replacement", "Ad 2 of 2", player=8),
+                    numbered("replacement", "Ad 2 of 2", hidden=True), numbered("replacement", "Ad 2 of 2", kind="caption"),
+                    numbered("replacement", "Ad 1 of 2", "Ad 2 of 2")]:
+            check("a replacement needs one visible next number in the same player", "changed" in run([first, True, bad], lambda: skip(skips="ad")) and not log, log)
+        check("the ad number changes while getting Invoke", "changed" in run([first, next_ad, numbered("replacement", "Ad 1 of 2")], lambda: skip(skips="ad")) and not log, log)
+        check("a new disabled countdown does not extend the first wait", "does not let me skip" in run([first] * 45 + [numbered("second disabled", "Ad 2 of 2")] * 10 + [next_ad], lambda: skip(skips="ad")) and not log, log)
+        # Three six-second countdowns cannot keep extending a single request.
+        series = [[True] * 40 + [numbered(state, f"Ad {n} of 3")] for n, state in enumerate(("skip", "replacement", "skip"), 1)]
+        check("even a verified series has a total deadline", "does not let me skip" in run(series[0], lambda: skip(skips="ad"), series[1], after_second=series[2]) and log == ["skip ad", "skip second ad"], log)
+        check("even the right ad number cannot follow a tab switch", "lost sight" in run([first, True, next_ad], lambda: skip(skips="ad"), change=lambda: v.window.tabs[0].update(id=2)) and not log, log)
+        v.window.tabs[0].update(id=1)
         check("the button stays there for a moment after the press: not pressed again", not run(["skip"], lambda: skip(skips="any"), ["skip"] * 4 + [None]) and log == ["skip ad"], log)
         check("a short advert that ends by itself: nothing is pressed", not run([True] * 20 + [None], lambda: skip(skips="any")) and not log, log)
         check('"skip" without an advert is the next video', not run([None], lambda: skip(skips="any")) and log == [("video", "next")], log)
@@ -117,7 +178,7 @@ def adverts():
         v.window.url = "https://www.youtube.com/"; check("no video there: it says so", "do not see a video" in run([None], lambda: deck.seek(v.window, by=30, listener=listener)) and not log, log)
     finally:
         deck.ad, listen.invoke = real[6:]
-        deck.page.tabs, deck.page.address = tabs, address
+        deck.page.tabs, deck.page.address, deck.page.client = tabs, address, client
 
 
 def plain():

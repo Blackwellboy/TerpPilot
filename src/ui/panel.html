@@ -156,7 +156,7 @@ const empty=(b,t)=>el('div','empty',el('b','',b),ty(t));
 /* A formatter is dear to make, and a long history needs hundreds of times. One serves for all that is drawn in one go, and no longer: he may change his clock or his language. */
 let forms={};const form=(d,how)=>isNaN(d)?'Invalid Date':(forms[how]||(setTimeout(()=>forms={}),forms[how]=new Intl.DateTimeFormat([],HOW[how]))).format(d),HOW={time:{hour:'2-digit',minute:'2-digit',hour12:false},day:{weekday:'long',day:'numeric',month:'long'},weekday:{weekday:'long'}};
 const secs=ms=>ms==null?'':ms<100?'under 0.1 s':ms<9950?(ms/1000).toFixed(1)+' s':Math.round(ms/1000)+' s';
-function go(p){writing=null;if(p!=='settings')goal='';if(code&&p!=='settings'){send({t:'phone',do:'cancel'});uncode(true)}if(page==='agents')seen(...work.values());page=['history','last','agents','routines','lists','memory','usage','settings'].includes(p)?p:'history';document.querySelectorAll('nav button').forEach(b=>b.dataset.page===page?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));$('main').scrollTop=0;ask();draw()}
+function go(p){writing=null;if(p!=='settings'){goal='';forgetTrial()}if(code&&p!=='settings'){send({t:'phone',do:'cancel'});uncode(true)}if(page==='agents')seen(...work.values());page=['history','last','agents','routines','lists','memory','usage','settings'].includes(p)?p:'history';document.querySelectorAll('nav button').forEach(b=>b.dataset.page===page?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));$('main').scrollTop=0;ask();draw()}
 function ask(){if(page==='history')send({t:'history'});if(page==='last')look();if(page==='agents'){book();send({t:'agent',do:'list'});send({t:'work',do:'list'});if(!apps)setTimeout(()=>{if(!apps){apps=[];soon()}},10000)}if(page==='routines')send({t:'habit',do:'list'});if(page==='lists')send({t:'lists',do:'list'});if(page==='memory'){send({t:'memory',do:'list'});send({t:'pin',do:'list'})}if(page==='settings'){send({t:'choose',do:'look'});send({t:'agent',do:'hook'});send({t:'agenda',do:'look'});send({t:'styles',do:'list'});send({t:'obs',do:'look'});send({t:'skills',do:'list'})}}
 function head(title,...right){return el('header','',el('div','',el('h1','',title)),...right)}
 let notices=null,preview=null,previewTimer;
@@ -269,8 +269,18 @@ settings(){const out=el('div','page',head('Settings')),P=C?parts():{},group=(tit
   return el('div','set',el('div','',el('div','t',title),el('p','',ty(hint),o?' '+ty(more):'',b&&' ',b)),right||el('div'),...under)},sw=(name,key,on)=>flip(name,on,on=>{set[key]=on;send({t:'set',[key]:on})});
  const own=el('textarea','own');own.id='own';own.value=set.words||'';own.placeholder='Siobhan\ncloud code = Claude Code';own.spellcheck=false;own.setAttribute('aria-label','Your words');let before=own.value;
  const sentence=el('input'),spelling=el('output');sentence.id='sentence';sentence.readOnly=!!air;sentence.maxLength=300;sentence.spellcheck=false;sentence.autocomplete='off';sentence.placeholder='I use cloud code';sentence.setAttribute('aria-label','Try a sentence');spelling.id='spelling';spelling.setAttribute('for','sentence own');spelling.setAttribute('aria-label','Dictation preview');
- let timer;sentence.oninput=own.oninput=()=>{clearTimeout(timer);spelling.textContent='';const n=++trial,source=ws;
-  if(sentence.value.trim()&&!air&&source?.readyState===1)timer=setTimeout(()=>{if(sentence.isConnected&&trial===n&&!air&&source===ws)send({t:'try words',n,words:own.value,text:sentence.value})},250)};
+ // Keep the trial only while this Settings page and its connection stay open.
+ sentence.oninput=own.oninput=()=>{
+  forgetTrial();spelling.textContent='';
+  if(!sentence.value.trim()||air||ws?.readyState!==1)return;
+  const sample=wordTrial={n:trial,source:ws,text:sentence.value,words:own.value,result:''};
+  trialTimer=setTimeout(()=>{if(wordTrial===sample&&sample.source===ws&&!air&&page==='settings')
+   send({t:'try words',n:sample.n,words:sample.words,text:sample.text})},250)
+ };
+ if(wordTrial&&wordTrial.source===ws&&!air){
+  sentence.value=wordTrial.text;
+  if(wordTrial.words===own.value)spelling.textContent=wordTrial.result;else sentence.oninput()
+ }
  own.onblur=sentence.onblur=e=>{if(e.relatedTarget!==own&&e.relatedTarget!==sentence&&own.value!==before){before=own.value;send({t:'set',words:before})}};
  const line=set.connect||'claude mcp add terppilot -- ".venv\\Scripts\\python.exe" "src\\terppilot.py" mcp',copy=btn('Copy',()=>{navigator.clipboard.writeText(line).then(()=>{copy.textContent='Copied'},()=>{copy.textContent='Select it instead'});setTimeout(()=>{copy.textContent='Copy'},1600)});
  const some=(key,label,list,say)=>{const s=keyed(el('select'),'limit '+key),now=set[key]??list[0];for(const n of [...new Set([...list,now])].sort((a,b)=>(a||1e9)-(b||1e9))){const o=el('option','',say(n));o.value=n;o.selected=n===now;s.append(o)}s.setAttribute('aria-label',label);s.onchange=()=>{set[key]=+s.value;send({t:'set',[key]:+s.value})};return el('label','limit',label,s)},mins=n=>n+(n===1?' minute':' minutes');
@@ -615,7 +625,8 @@ function metered(m){
  const line=n||c.call?(m.live?'This call: ':'Today: ')+[c.call>=1&&lasts(c.call),n+(n===1?' question':' questions'),t&&num(t)+' tokens'].filter(Boolean).join(', '):'';if($('foot').textContent!==line)$('foot').textContent=line;
  const other=shown(U)!==shown(m);if(other&&!getSelection().toString()){U=m;if(page==='usage')draw()}}
 /* He is in one of the boxes of the settings that keep what is typed only once he leaves them: a new page now would take half a word for all of it, and the keyboard away */
-let trial=0;
+let trial=0,wordTrial=null,trialTimer;
+function forgetTrial(){++trial;clearTimeout(trialTimer);wordTrial=null}
 const inBox=()=>['own','sentence','skip','own-phrase'].includes(document.activeElement?.id);
 let later;const soon=()=>{clearTimeout(later);later=setTimeout(()=>{if(inBox())later=setTimeout(soon,1000);else if(!writing&&document.activeElement?.id!=='find')draw();else count()},60)};
 function showSettings(){if(page==='settings')inBox()?soon():draw()}
@@ -623,8 +634,9 @@ function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'
  if(m.t==='ready'&&page==='settings'&&(C&&C.health.checks||[]).some(c=>!c.ok&&/^Signed in to /.test(c.name)))send({t:'choose',do:'look'});
  if(m.t==='result'&&page!=='last'){sees=null;back=0}if(m.t==='result'){if(page==='history')ask();else{rows=null;asks=[]}}switch(m.t){
  case'sent':typeof m.agent==='string'?booked(m):came(m);break;
- case'try words':if(!air&&m.n===trial&&$('sentence')?.value)$('spelling').textContent=[m.text,m.note].filter(Boolean).join('\n');break;
- case'veil':air=m.why;open.delete('shown');if(SHY[page])draw();if($('sentence')){$('sentence').readOnly=!!air;if(air){$('sentence').value='';$('sentence').oninput()}}break;
+ case'try words':if(!air&&wordTrial&&wordTrial.source===ws&&m.n===wordTrial.n&&$('sentence')?.value===wordTrial.text)
+  $('spelling').textContent=wordTrial.result=[m.text,m.note].filter(Boolean).join('\n');break;
+ case'veil':air=m.why;if(air)forgetTrial();open.delete('shown');if(SHY[page])draw();if($('sentence')){$('sentence').readOnly=!!air;if(air){$('sentence').value='';$('spelling').textContent=''}}break;
  case'news':{const n=$('news'),ask=text=>()=>send({t:'type',text});n.hidden=!m.to;n.replaceChildren('Version '+m.to+' is out',el('div','do',btn('Update',ask('update yourself'),'b'),btn("What's new",ask("what's new in the new version"))));break}
  case'history':rows=m.rows;asks=m.asks||[];preview=m.preview;clearTimeout(previewTimer);if(preview)previewTimer=setTimeout(()=>{preview=null;if(page==='history')draw()},preview.until*1000-Date.now());if(page==='history')draw();break;
  case'settings':{set={...set,...m};const z=sized();if(z!==grown){grown=z;window.shell?.grow?.(z)}}if(set.news===false)$('news').hidden=true;showSettings();break;case'choices':if(!m.addons.some(x=>x.id==='skills'&&x.on))craft=null;else if(!craft&&page==='settings')send({t:'skills',do:'list'});if(!m.addons.some(x=>x.id==='agenda'&&x.on))cal=null;else if(!cal)send({t:'agenda',do:'look'});chosen(m);if(!obs&&page==='settings')send({t:'obs',do:'look'});break;case'sample':sample(m);break;case'signed in':if(page==='settings')ask();break;case'key':keyName=m.name||'Taken by another program';writeKey=m.write||'';showSettings();break;
@@ -653,7 +665,7 @@ addEventListener('keydown',e=>{const near=e.target.closest?.('.picks');if(near&&
 addEventListener('keydown',e=>{const by={'+':.1,'=':.1,'-':-.1,'0':0}[e.key];if(by==null||!e.ctrlKey||e.altKey||e.metaKey)return;e.preventDefault();own=by?Math.round(10*Math.min(2,Math.max(1,own+by)))/10:1;localStorage.size=own;sized()});sized();
 function connect(n=0){ws=new WebSocket(`ws://127.0.0.1:${location.port}/live?k=${encodeURIComponent(key)}&role=panel`);ws.onopen=()=>{n=0;ask();if(page!=='agents')send({t:'work',do:'list'});usedNow()};const source=ws;ws.onmessage=e=>{if(source===ws&&source.readyState===1)on(JSON.parse(e.data))};
  ws.onclose=()=>{if(source!==ws)return;
-  ++trial;if($('sentence')){$('sentence').value='';$('spelling').textContent=''}
+  forgetTrial();if($('sentence')){$('sentence').value='';$('spelling').textContent=''}
   busy_.clear();if(n>3)$('foot').textContent='Not connected';setTimeout(connect,Math.min(4000,250*2**n),n+1)}}
 if(K.has('preview')){window.on=on}else connect();visit(location.hash.slice(1)||'history');
 </script></body></html>

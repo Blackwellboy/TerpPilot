@@ -591,6 +591,50 @@ class LinuxDesktop:
         except Trouble:
             return False
 
+    @staticmethod
+    def _chrome(pid: int) -> bool:
+        """Only the system installation of stable Chrome. Window names and desktop IDs can be chosen by any app."""
+        if not pid:
+            return False
+        try:
+            chrome = os.stat("/opt/google/chrome/chrome")
+            return chrome.st_uid == 0 and not chrome.st_mode & 0o022 and os.path.samestat(chrome, os.stat(f"/proc/{pid}/exe"))
+        except OSError:
+            return False
+
+    def chrome_window(self) -> tuple[Screen, Callable[[], bool]]:
+        """Never start a profile or guess between windows of different profiles."""
+        self.check()
+        stack = self.stack()
+        choices = [w for w in stack if self._chrome(w.pid)]
+        w = next((w for w in choices if w.current), None)
+        if w is None:
+            if len(choices) != 1:
+                raise Trouble("Bring the Google Chrome window you want to the front and ask again")
+            w = choices[0]
+        if off_limits(w) or self.private(w):
+            raise Trouble("I stay out of that window")
+        s = self.screen(w)
+        # The compositor and the accessibility bus must identify the very same program.
+        if not s.is_browser or not getattr(s, "acc", None) or self._spi._pid(s.acc.bus) != w.pid:
+            raise Trouble("I could not verify Google Chrome's controls")
+        peer = s.acc
+        if sum(x.pid == w.pid for x in choices) > 1:
+            # Different profiles can share a process. Do not rely on fuzzy title matching across them.
+            matches = [a for a, pid, _, title, _ in self._spi.windows() if pid == w.pid and title and title == w.title]
+            if matches != [peer]:
+                raise Trouble("I could not tell the Chrome windows apart")
+
+        def here() -> bool:
+            now = self.same(w)
+            return bool(now and now.current and s.acc == peer and now.pid == w.pid and self._chrome(now.pid) and not off_limits(now) and not self.private(now)
+                        and self.screen(now) is s)
+
+        self.front(w)
+        if not here():
+            raise Trouble("I could not confirm the Chrome window in front")
+        return s, here
+
     def open(self, app: str) -> Screen:
         self.check()
         if not isinstance(app, str) or "/" in app or ":" in app or not fold(app):

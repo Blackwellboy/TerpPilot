@@ -126,6 +126,11 @@ def sentences():
             n[bool(want)] += 1
     tongue.use("en")
     for name, row, want in ROWS: got, _ = begins(row); ok(name, [x for x, _ in got] == want, got); n[bool(want)] += 1
+    for joint, first in ((" , ; . ", "open Notepad , ; "), (" , ; . then ", "open Notepad"), ("...", ""), (" ", "")):
+        start = "open Notepad" + joint
+        parts, at = begun.cut(start + "write more")
+        want = ([(first, len(start))], len(start)) if first else ([], 0)
+        ok(f"punctuation before a verb: {joint!r}", (parts, at) == want, (parts, at))
     print(f"{sum(n.values())} sentences, {n[False]} of them begin nothing early"); ok("at least 40 sentences, and half of them begin nothing", sum(n.values()) >= 40 and n[False] * 2 >= sum(n.values()), n)
 
 

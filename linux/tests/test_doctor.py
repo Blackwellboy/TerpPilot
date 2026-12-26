@@ -176,6 +176,29 @@ def test_the_question_goes_to_the_chosen_brain(monkeypatch, brain, use):
     assert asked[0]["brain"]["use"] == use and (brain != "server" or asked[0]["brain"]["address"] == "http://127.0.0.1:9/v1")
 
 
+@pytest.mark.parametrize("code, recovery", [("unavailable", "Best available"), ("empty", "Update Codex"), ("list", "sign-in"), ("other", ""), ("untyped", "")])
+def test_doctor_only_reports_known_chatgpt_model_issues(monkeypatch, code, recovery):
+    from terp import brains, core
+    secret = "private-input https://example.invalid/?key=private"
+    error = core.Down(secret) if code == "untyped" else brains.codex.ModelIssue("empty" if code == "other" else code)
+    error.args = (secret,)                         # even a recognized exception's text is private
+    error.code = "unavailable" if code == "untyped" else code
+
+    class One:
+        def ask(self, text):
+            raise error
+
+        def close(self): ...
+    monkeypatch.setattr(brains, "pick", lambda s: One())
+    check = d.answer(dict(brain="chatgpt"))
+    assert not check["ok"] and "private" not in str(check)
+    if recovery:
+        assert recovery in check["fix"] and check["detail"] != "The model test failed."
+    else:
+        assert check["detail"] == "The model test failed."
+    assert d.answer(dict(brain="claude"))["detail"] == "The model test failed."
+
+
 @pytest.mark.parametrize("cli, use, key", [("codex", "chatgpt", "OPENAI_API_KEY"), ("claude", "claude", "ANTHROPIC_API_KEY")])
 def test_doctor_checks_the_nvm_installation_with_its_own_node(monkeypatch, cli, use, key):
     from terp import brains
@@ -362,7 +385,85 @@ def test_the_list_of_packages():
     assert d.there("cmd:nothing-like-this,sh") and not d.there("cmd:nothing-like-this") and d.there("py:json,re") and not d.there("py:nothing_like_this") and not d.there("gi:Nothing-1.0")
 
 
-def test_wanted_models_are_ones_everybody_may_use(monkeypatch):
+@pytest.fixture
+def speech_pc(monkeypatch):
+    from terp.voice import ears, models
+    chosen, here, packages = {}, set(), {"sherpa_onnx"}
+    monkeypatch.setattr(d, "settings", lambda: chosen)
+    monkeypatch.setattr(models, "have", here.__contains__)
+    monkeypatch.setattr(ears, "np", object())
+    monkeypatch.setattr(d.importlib.util, "find_spec", packages.__contains__)
+    monkeypatch.setattr(d.shutil, "which", lambda _: None)
+    monkeypatch.setattr(d.os, "sysconf", lambda key: 4096 if key == "SC_PAGE_SIZE" else 4 * 2 ** 20, raising=False)
+    monkeypatch.setattr(d.os, "cpu_count", lambda: 8)
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    return chosen, here, packages
+
+
+@pytest.mark.parametrize("language", ["zh", "zh_CN", "ZH-Hant", "zh-TW"])
+def test_chinese_recognition_never_offers_english(speech_pc, language):
+    chosen, here, _ = speech_pc
+    chosen.update(language=language)
+    here.update(["vad", "parakeet", "parakeet-many", "alba"])
+    for model in ("", "parakeet-many", "whisper", "whisper:small.en"):
+        chosen["ears_model"] = model
+        rec, reply = d.speech()
+        assert not rec["ok"] and not rec["needed"] and "Chinese" in rec["detail"]
+        assert all(word in rec["fix"] for word in ("multilingual Whisper", "speech server", "type"))
+        assert not reply["ok"] and "Scottish" not in reply["detail"]
+        assert not d.wanted()
+
+
+def test_chinese_whisper_is_configured_without_loading(speech_pc):
+    chosen, _, packages = speech_pc
+    chosen.update(language="zh", ears="whisper:/private/model", speaks=False)
+    packages.clear()
+    rec, = d.speech()
+    assert not rec["ok"] and "faster-whisper" in rec["detail"]
+    packages.add("faster_whisper")
+    rec, = d.speech()
+    assert rec["ok"] and "not checked" in rec["detail"] and "private" not in str(rec)
+    assert not d.wanted()
+
+
+def test_speech_servers_are_independent(speech_pc):
+    chosen, here, _ = speech_pc
+    chosen.update(language="zh_CN", voice_address="https://private.example/voice")
+    here.update(["vad", "parakeet"])
+    rec, reply = d.speech()
+    assert not rec["ok"] and reply["ok"] and "private" not in str(reply)
+    chosen["ears_address"] = "https://private.example/hear"
+    rec, reply = d.speech()
+    assert rec["ok"] and "Chinese" in rec["detail"] and "not been tested" in rec["detail"]
+    assert "private" not in str(rec) and not d.wanted()
+    chosen.update(ears="off")
+    rec, reply = d.speech()
+    assert rec["ok"] and "type" in rec["detail"] and reply["ok"] and not d.wanted()
+    chosen.update(language="en", ears="", voice_address="")
+    assert d.wanted() == ["alba"]
+    chosen.update(ears_address="", voice_address="https://private.example/voice")
+    here.clear()
+    assert d.wanted() == ["vad", "stop", "parakeet"]
+
+
+def test_doctor_reports_the_actual_local_choice(speech_pc):
+    chosen, here, _ = speech_pc
+    chosen.update(language="de", speaks=False)
+    here.add("parakeet")
+    assert not d.speech()[0]["ok"]
+    assert d.wanted() == ["vad", "parakeet-many"]
+    here.add("parakeet-many")
+    rec, = d.speech()
+    assert rec["ok"] and rec["detail"] == "25 European languages"       # VAD is optional
+    chosen.update(language="en", ears_model="moonshine-base")
+    assert "fallback" in d.speech()[0]["detail"] and d.wanted() == ["vad", "stop", "moonshine-base"]
+    here.add("moonshine-base")
+    assert d.speech()[0]["detail"] == "English, half the size"
+    assert d.wanted() == ["vad", "stop"]
+
+
+def test_wanted_models_are_ones_everybody_may_use(monkeypatch, speech_pc):
     from terp.voice import models
     for lang in ("en_US.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8", "ja_JP.UTF-8"):
         monkeypatch.setenv("LANG", lang)

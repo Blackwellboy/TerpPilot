@@ -271,6 +271,7 @@ class CodexAdapter(Adapter):
         return tuple(k for k in kinds if k in flags) if isinstance(flags, list) else ()
 
     def _active_state(self, status, row, turn):
+        row.pop("_live_turn", None)
         waiting = self._questions(status)
         if not waiting:
             return WORKING
@@ -280,6 +281,7 @@ class CodexAdapter(Adapter):
         prior, key = self._pending.get(row["id"], (None, None))
         current = turn.get("id") if turn.get("status") == "inProgress" else None
         if isinstance(current, str) and current:
+            row["_live_turn"] = hash(current)    # never copy this proof from a previous poll
             if row["id"] not in self._pending or prior and current != prior:
                 key = uuid.uuid4().hex
             prior = current
@@ -565,8 +567,28 @@ class CodexAdapter(Adapter):
         if st != "completed":
             raise ConnectError(f"codex: turn ended {st}: the message was delivered but the reply may be missing")
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def _check_question(self, srv, conv):
+        # The index can flag a question before the turn summary arrives.
+        # That is enough for an alert but not for delivery, even if the next
+        # turn asks the same kind of question in the same conversation.
+        expected = conv.get("_live_turn")
+        if expected is None:
+            raise ConnectError("I couldn't verify which Codex question is waiting. Nothing was sent.")
+        tid = conv["id"]
+        live = self._live(srv, tid, self.STATUS_SECONDS)
+        turn = self._last_turn(srv, tid, timeout=self.STATUS_SECONDS) or {}
+        current = turn.get("id")
+        if (live.get("type") != "active" or self._questions(live) != tuple(k for k, _ in conv["_request"])
+                or turn.get("status") != "inProgress" or not isinstance(current, str) or not current
+                or hash(current) != expected):
+            raise ConnectError("The Codex question changed. Nothing was sent.")
+
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         srv, mid = self._server(), str(uuid.uuid4())
+        if conv.get("_request"):
+            self._check_question(srv, conv)
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         receipt = receipt_for(text, id=mid)
         srv.call("thread/queue/add", {"threadId": conv["id"], "clientUserMessageId": mid,
                                       "input": _input(frame_text(text, sender, note))}, timeout=30)
