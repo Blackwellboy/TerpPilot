@@ -271,6 +271,37 @@ private final class SkillMCPProbe: MCPHost, Sendable {
         #expect(Reflexes.parts("Read the ‘Books’ skill then open James’ notes") == ["Read the ‘Books’ skill", "open James’ notes"])
     }
 
+    @Test func laterPossessivesCannotStretchAQuotedSearch() async throws {
+        let dir = try guides()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for (left, right) in [("‘", "’"), ("'", "'")] {
+            let query = "Search YouTube for \(left)Books\(right) by Alice"
+            let last = "open James\(right) Notes"
+            let goal = "\(query) and read the calendar skill then \(last)"
+            #expect(Reflexes.parts(goal) == [query, "read the calendar skill", last])
+            let edition = "Search YouTube for \(left)Books\(right) hardcover"
+            #expect(Reflexes.parts("\(edition) and read Chris\(right) book then \(last)") == [edition, "read Chris\(right) book", last])
+            let title = "Search YouTube for \(left)James\(right) books and read the calendar skill and tell me more\(right)"
+            #expect(Reflexes.parts("\(title) then \(last)") == [title, last])
+            let attributed = "Search YouTube for \(left)James\(right) travels and read the calendar skill and take notes\(right) by Alice"
+            #expect(Reflexes.parts("\(attributed) then \(last)") == [attributed, last])
+            let quoted = "Search YouTube for \(left)travel and read the calendar skill and tell me more!\(right)"
+            #expect(Reflexes.parts("\(quoted), then \(last)") == [quoted, last])
+
+            let desk = Desk(Fake(form)), approvals = SkillApprovals()
+            let (p, b) = pilot(desk, [read, fail])
+            p.configureSkills(SkillIndex(directory: dir), destination: destination)
+            p.approve = { approvals.add($0); return false }
+            let result = await p.run(goal, direct: true)
+            let question = try #require(Gate.skillQuestion(names: ["calendar"], destination: destination, contents: true))
+            #expect(result?.status == .declined && approvals.all == [question])
+            try #require(desk.did.count == 1)
+            #expect(desk.did[0].hasPrefix("go https://www.youtube.com/results?search_query="))
+            #expect(!desk.did[0].lowercased().contains("calendar"))
+            #expect(!b.asked.contains { $0.contains("PRIVATE_") })
+        }
+    }
+
     @Test func queriesTitlesAndOtherGuidesCannotAuthorizeASkillStep() async throws {
         let dir = try guides()
         defer { try? FileManager.default.removeItem(at: dir) }

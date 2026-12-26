@@ -285,11 +285,34 @@ public enum Reflexes {
         return more.find(t).map { Words.clean(String(t[..<$0.range.lowerBound])).count > 1 } ?? false          // "No, just open the folder" is one thing
     }
     private static let afterSearch: Set<String> = ["tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"]
-    // Only protect command boundaries here. Don't end a title at an apostrophe
-    // in O'Neil's or James' travels. In 'Books' and 'Books' skill it closes.
-    private static let quotedParts = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#
-        + #"|(?<!\w)'(?:[^']|(?<=\w)'(?=\w)|(?<=s)'(?=\s+(?!(?:and|then|skills?)\b)\w))+'(?!\w)"#
-        + #"|‘(?:[^‘’]|(?<=\w)’(?=\w)|(?<=s)’(?=\s+(?!(?:and|then|skills?)\b)\w))+’(?!\w)"#, .caseInsensitive)
+    // Ignore apostrophes inside words. The first capture opens a single quote,
+    // the second could be a possessive, and the remaining matches close it.
+    private static let singleMarks = Rule(#"((?<!\w)['‘](?=\w)|(?<!\S)['‘](?=\S))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|['’](?!\w)"#, .caseInsensitive)
+    private static let otherTitles = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#)
+    private static func quotedParts(_ text: String) -> [Range<String.Index>] {
+        var ranges = otherTitles.all(text).map(\.range)
+        let marks = singleMarks.all(text)
+        for (left, right) in [("'", "'"), ("‘", "’")] {
+            var start: String.Index?, possible: String.Index?
+            func finish(_ end: String.Index?) {
+                if let start, let end { ranges.append(start..<end) }
+                start = nil; possible = nil
+            }
+            for mark in marks {
+                if mark[1] == left {
+                    finish(possible)
+                    start = mark.range.lowerBound
+                } else if start != nil, mark[0] == right {
+                    // In ‘James’ travels’ the final quote is clear. In ‘Books’ by
+                    // Alice ... James’ notes, the second possessive cannot extend it.
+                    if mark[2] != nil { possible = possible ?? mark.range.upperBound }
+                    else { finish(mark.range.upperBound) }
+                }
+            }
+            finish(possible)
+        }
+        return ranges.sorted { $0.lowerBound < $1.lowerBound }
+    }
 
     /// "Open Hacker News and tell me the top story" is two requests, "search for salt and pepper" is one.
     public static func parts(_ text: String) -> [String] {
@@ -299,8 +322,10 @@ public enum Reflexes {
         var out: [String] = [], at = text.startIndex, hunting = hunt.start(plain(text)) != nil
         // "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
         let ends = firm.has(plain(text)) ? sentence.all(text) : []
-        let word = quotedParts.all(text).map(\.range)                 // what stands in quotation marks is not taken apart
-        for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at && !word.contains(where: { $0.contains(m.range.lowerBound) }) {
+        var titles = quotedParts(text)[...]
+        for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at {
+            while let first = titles.first, first.upperBound <= m.range.lowerBound { titles = titles.dropFirst() }
+            if titles.first?.contains(m.range.lowerBound) == true { continue }
             if hunting, out.isEmpty, !afterSearch.contains((m[1] ?? "").lowercased()) { continue }
             out.append(String(text[at..<m.range.lowerBound]))
             at = m.range.upperBound
