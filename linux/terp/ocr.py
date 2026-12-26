@@ -75,9 +75,15 @@ def library():
 def tongue() -> str:
     """The language to read: the user's own if it is installed, and English."""
     three = dict(de="deu", fr="fra", es="spa", it="ita", pt="por", nl="nld", pl="pol", sv="swe", da="dan", nb="nor", nn="nor", fi="fin", cs="ces", ru="rus", uk="ukr", tr="tur", el="ell", hu="hun", ro="ron", ja="jpn", ko="kor", ar="ara", he="heb", hi="hin", vi="vie", bg="bul", hr="hrv", sk="slk", sl="slv", ca="cat")
-    said = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or (locale.getlocale()[0] or "")).replace("-", "_")
-    want = {"zh_TW": "chi_tra", "zh_HK": "chi_tra"}.get(said[:5]) or ("chi_sim" if said[:2] == "zh" else three.get(said[:2]))
+    said = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or locale.getlocale()[0] or ""
+    language, *tags = said.lower().split(".")[0].split("@")[0].replace("-", "_").split("_")
     have = installed()
+    if language == "zh":
+        traditional = "hant" in tags or "hans" not in tags and any(t in ("tw", "hk", "mo") for t in tags)
+        order = ("chi_tra", "chi_sim") if traditional else ("chi_sim", "chi_tra")
+        want = next((name for name in order if name in have), None)
+    else:
+        want = three.get(language)
     if want in have:
         return want + "+eng" if want in ("rus", "ukr", "bul", "ell", "ara", "heb", "hin", "jpn", "kor", "chi_sim", "chi_tra") and "eng" in have else want       # those with other letters
     return "eng" if "eng" in have or not have else sorted(have)[0]
@@ -197,7 +203,7 @@ def edges(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return lie, stand
 
 
-def lines_of(gray: np.ndarray, high: int = 46) -> list[tuple[int, int, int, int]]:
+def lines_of(gray: np.ndarray, high: int = 46, *, chinese: bool = False) -> list[tuple[int, int, int, int]]:
     """Boxes around what looks like a line of text, up to `high` pixels tall. Words far apart are lines of their own."""
     lie, stand = edges(gray)
     flat, stand_ = _long(lie, high, 1), stand & ~_long(stand, high, 0)
@@ -213,6 +219,10 @@ def lines_of(gray: np.ndarray, high: int = 46) -> list[tuple[int, int, int, int]
     w, h = b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]
     b = b[(h <= high * 1.3) & (h >= 2) & (w >= 2) & (b[:, 4] >= 5) & ~((h >= 15) & (h >= 6.5 * w))]           # the last one: a side of a box, thinner than any letter of that height
     def framed(x0, y0, x1, y1):             # a tick box or a tile, not a letter: a line on all four sides
+        # A pair like 關閉 can have an almost continuous outline too.
+        # Preserve dense strokes inside it, without keeping empty frames.
+        if chinese and mask[y0 + 3:y1 - 3, x0 + 3:x1 - 3].mean() > .4:
+            return False
         return (stand[y0:y1, x0:x0 + 3].any(1).mean() > .78 and stand[y0:y1, x1 - 3:x1].any(1).mean() > .78 and lie[y0:y0 + 3, x0:x1].any(0).mean() > .78 and lie[y1 - 3:y1, x0:x1].any(0).mean() > .78)
     b = b[[x1 - x0 < 11 or y1 - y0 < 11 or not framed(x0, y0, x1, y1) for x0, y0, x1, y1, _ in b.tolist()]] if len(b) else b
     big = b[:, 3] - b[:, 1] >= 6
@@ -366,11 +376,12 @@ class Reader:
             if self._last is not None and self._last[0] == key:
                 self._reading.partial = False
                 return [list(line) for line in self._last[1]]
-        boxes = lines_of(gray)
+        chinese = any(code in ("chi_tra", "chi_sim") for code in self.lang.split("+"))
+        boxes = lines_of(gray, chinese=chinese)
         if max(gray.shape) > 300:                               # large letters: in a third of the picture they are as others are
             h, w = (v // 3 * 3 for v in gray.shape)
             less = gray[:h, :w].reshape(h // 3, 3, w // 3, 3).mean((1, 3), dtype=np.float32).astype(np.uint8)
-            large = [tuple(3 * v for v in b) for b in lines_of(less, 60) if b[3] - b[1] >= 14]
+            large = [tuple(3 * v for v in b) for b in lines_of(less, 60, chinese=chinese) if b[3] - b[1] >= 14]
             for l in large:
                 within = [b for b in boxes if b[0] >= l[0] - 6 and b[1] >= l[1] - 6 and b[2] <= l[2] + 6 and b[3] <= l[3] + 6]
                 if sum(b[2] - b[0] for b in within if b[3] - b[1] < .62 * (l[3] - l[1])) < .45 * (l[2] - l[0]):          # otherwise it is some small lines that run into each other in the small picture
@@ -384,6 +395,23 @@ class Reader:
                 return []
             page, x, y, f, times = r
             got = self._one(page)
+            # Short Chinese labels can disappear or read as Latin letters
+            # at one scale. Retry only uncertain labels and keep the original
+            # unless the alternative confidently identifies Chinese text.
+            if (chinese and times == 1 and box[2] - box[0] <= 6 * (box[3] - box[1])
+                    and max((g[1] for g in got), default=0) < 70):
+                for height in (28, 36):
+                    if time.monotonic() >= end:
+                        break
+                    alt = ready(gray, box, tall=height)
+                    if alt is None:
+                        continue
+                    other = self._one(alt[0])
+                    if other and all(g[1] >= 80 for g in other) and any(
+                            "\u3400" <= c <= "\u9fff" for g in other for c in g[0]):
+                        _, x, y, f, _ = alt
+                        got = other
+                        break
             if times == 3:
                 t = third(" ".join(g[0] for g in got))
                 if not t:

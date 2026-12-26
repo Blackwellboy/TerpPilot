@@ -274,8 +274,9 @@ def run(thread, turn, text):
     item("started", type="userMessage"); item("started", type="agentMessage")
     if mode == "asks": say(id="q1", method="item/commandExecution/requestApproval", params=base)
     if mode == "tool": item("started", type="commandExecution")
-    if mode == "offline":
-        while True: note("error", error=dict(message="Reconnecting... waiting for network"), willRetry=True, **base); time.sleep(.1)
+    if mode in ("offline", "reauth"):
+        why = "token_revoked https://invalid.test/private" if mode == "reauth" else "Reconnecting... waiting for network"
+        while True: note("error", error=dict(message=why), willRetry=True, **base); time.sleep(.1)
     if mode.startswith("fail"): return over(status="failed", error=dict(message=mode[5:], codexErrorInfo="cyberPolicy" if "policy" in mode else None))
     said = ""
     for i in range(200 if "long" in text else 3):
@@ -331,12 +332,59 @@ def test_codex_always_says_no(cx, home):
 
 
 @pytest.mark.parametrize("mode, said", [("out", "signed out"), ("key", "would be billed"), ("tools", "still offers tools"), ("tool", "a tool of its own"), ("offline", "online"), ("cut", "once more"), ("fail 401 Unauthorized", "signed out"),
-                                        ("fail You've hit your usage limit. Try later", "^You've hit your usage limit"), ("fail policy", "turned that one down"), ("fail odd", "had a problem: odd")])
+                                        ("fail You've hit your usage limit. Try later", "^You've hit your usage limit"), ("fail policy", "turned that one down"), ("fail odd", "ChatGPT had a problem.*terppilot doctor"),
+                                        ("reauth", "Codex.*Settings, Brain.*Sign in")])
 def test_codex_trouble(cx, home, mode, said):
     (home / "mode").write_text(mode)
     cx.away = 1
-    with pytest.raises(core.Down, match=said):
+    with pytest.raises(core.Down, match=said) as got:
         cx.ask("one")
+    assert "odd" not in str(got.value) and "invalid.test" not in str(got.value)
+
+
+@pytest.mark.parametrize("cli, name", [(claude, "Claude Code"), (codex, "Codex")])
+def test_provider_recovery_does_not_repeat_command_output(cli, name, tmp_path):
+    workspace = tmp_path / "private-workspace"
+    private = f"https://invalid.test/private?key={SECRET} {workspace}"
+    for why in ("token " + private, "Usage limit " + private, "401 Unauthorized " + private,
+                "/usr/bin/env: 'node': No such file or directory " + private):
+        said = str(cli.down(why))
+        assert all(x not in said for x in ("https", SECRET, str(workspace), workspace.name, "invalid.test"))
+        if "401" in why:
+            assert name in said and "Settings, Brain" in said and "Sign in" in said and "is signed out" not in said
+        elif "node" in why:
+            assert name in said and "Node.js" in said and "terppilot doctor" in said
+        elif "limit" in why:
+            assert "usage limit" in said
+        else:
+            assert name in said and "terppilot doctor" in said
+
+
+@pytest.mark.parametrize("factory, exe", [(claude.ClaudeBrain, "claude"), (codex.CodexBrain, "codex")])
+def test_provider_cannot_start(monkeypatch, factory, exe):
+    def blocked(*args, **kwargs):
+        raise PermissionError(SECRET)
+
+    b = factory("m", "r")
+    monkeypatch.setattr(program, "find", lambda name: None)
+    with pytest.raises(core.Down, match="couldn't find.*terppilot doctor"):
+        b.warm()
+    monkeypatch.setattr(program, "find", lambda name: "/fake/bin/" + name)
+    monkeypatch.setattr(b, "args", lambda path: [path])
+    monkeypatch.setattr(program, "start", blocked)
+    with pytest.raises(core.Down, match=f"{exe} --version.*terppilot doctor") as got:
+        b.warm()
+    assert SECRET not in str(got.value) and "signed out" not in str(got.value)
+
+
+def test_codex_account_must_identify_a_key_before_claiming_billing(monkeypatch):
+    b = codex.CodexBrain("m", "rules")
+    for account, hint in (({}, codex.AUTH), ({"account": {}}, codex.AUTH), ({"account": {"type": "other"}}, codex.AUTH),
+                          ({"account": None}, codex.OUT), ({"account": {"type": "apiKey"}}, codex.BILLED)):
+        monkeypatch.setattr(b, "_rpc", lambda *args: account)
+        with pytest.raises(core.Down) as got:
+            b._check(None, lambda: False)
+        assert str(got.value) == hint
 
 
 def test_codex_of_another_age(cx, home):
@@ -661,6 +709,40 @@ def test_forgets_the_oldest(srv):
 def test_nothing_there():
     with pytest.raises(core.Down, match="Nothing answers at 127.0.0.1:9"):
         web.OpenBrain("http://127.0.0.1:9/v1", "m", "r", local=True).ask("x")
+
+
+@pytest.mark.parametrize("model", ["", "m1"])
+def test_offline_local_server_stops_at_the_first_refused_connection(monkeypatch, model):
+    b = web.OpenBrain("http://127.0.0.1:11434/v1", model, "r", local=True)
+    calls = []
+
+    def refused(*args):
+        calls.append(1)
+        raise ConnectionRefusedError(SECRET)
+
+    monkeypatch.setattr(b, "_dial", refused)
+    with pytest.raises(core.Down, match="Nothing answers.*Ollama.*Settings, Brain.*Find models") as got:
+        b.write(web.Job(), "one", None)
+    assert calls == [1] and SECRET not in str(got.value) and not b.talk
+
+
+def test_answering_server_without_models_has_a_different_fix(monkeypatch):
+    b = web.OpenBrain("http://127.0.0.1:1234/v1", "", "r", local=True)
+    monkeypatch.setattr(b, "_get", lambda *args: {})
+    monkeypatch.setattr(web, "models", lambda *args: (b.address, []))
+    with pytest.raises(core.Down, match="no usable models.*Load one.*Find models"):
+        b.write(web.Job(), "one", None)
+
+
+def test_server_error_text_and_redirects_stay_private():
+    b = web.OpenBrain("http://127.0.0.1:1234/v1", "m1", "r", local=True)
+    b.plain = True
+    why = json.dumps(dict(error=dict(message=f"https://invalid.test/secret {SECRET}")))
+    for code in (302, 400, 401, 403):
+        said = str(b.trouble(code, why))
+        assert "Settings, Brain" in said and "invalid.test" not in said and SECRET not in said
+        if code == 403:
+            assert "denied access" in said and "key" not in said
 
 
 @pytest.mark.parametrize("address, key, said", [("http://example.com/v1", "", "in your windows to example.com without https"), ("http://192.168.1.5/v1", SECRET, "your key to 192.168.1.5"), ("nonsense", "", "not a working address"), ("ftp://x/v1", "", "not a working address"), ("http://127.0.0.1:99999/v1", "", "not a working address")])

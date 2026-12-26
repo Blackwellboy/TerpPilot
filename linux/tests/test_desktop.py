@@ -108,6 +108,24 @@ def desk(tmp_path, monkeypatch):
     return D.LinuxDesktop(comp, apps=Store(comp), hands=Mice(), closed=Closed(False), spi=Spi)
 
 
+def test_chrome_is_the_installed_binary(monkeypatch):
+    from types import SimpleNamespace
+    # No real process or app is queried, even on a machine with Google Chrome installed.
+    installed = SimpleNamespace(st_uid=0, st_mode=0o100755, st_ino=77, st_dev=4)
+    fake = SimpleNamespace(st_ino=78, st_dev=4)
+    files = {"/opt/google/chrome/chrome": installed, "/proc/37/exe": installed, "/proc/38/exe": fake}
+    def stat(path):
+        if path not in files:
+            raise FileNotFoundError()
+        return files[path]
+    monkeypatch.setattr(D, "os", SimpleNamespace(stat=stat, path=D.os.path))
+    assert D.LinuxDesktop._chrome(37) and not D.LinuxDesktop._chrome(38) and not D.LinuxDesktop._chrome(39)
+    installed.st_uid = 1000
+    assert not D.LinuxDesktop._chrome(37)
+    installed.st_uid, installed.st_mode = 0, 0o100777
+    assert not D.LinuxDesktop._chrome(37)
+
+
 def test_windows_and_view(desk):
     a, b = desk.comp.add("Alpha", "one"), desk.comp.add("Beta", "two")
     assert [(w.number, w.title, w.current) for w in desk.windows()] == [(1, "two", True), (2, "one", False)]

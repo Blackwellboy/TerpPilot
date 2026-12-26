@@ -155,6 +155,7 @@ If your desktop uses that key already, as some do to lock the screen, Terp takes
 | "Volume 30" · "Pause" · "Dark mode on" | The PC itself |
 | "Remind me in ten minutes to call mom" | Timers and reminders |
 | "Tell me when it says Build Succeeded" | Watches the window, and tells you |
+| "Tell me every time this window says Build failed" | Alerts you once per appearance in this app window. Say "Stop" to end it |
 | "How much space is left on my disk?" | Tells you |
 | "Undo that" | Takes back what the last request wrote or moved. What was sent stays sent |
 
@@ -230,7 +231,7 @@ The rules are in the app's code. No model can change them, and no text on a page
 
 > [!WARNING]
 > The check goes by the words on a button. A button without a name, or with an unusual one, can slip through. Do not leave Terp alone with accounts or files that you cannot afford to lose.
-> A spoken yes is any yes the microphone hears: also one from a video that is playing, or from somebody next to you. While a question stands, pause what is playing, or click the answer.
+> By default, the microphone can pick up a “yes” from a video or someone nearby. Turn on **Settings → Voice → Require manual approval** to approve only with **Yes, do it** or `terppilot yes` in your own terminal. You can still say “no” or “stop”.
 
 ## Privacy
 

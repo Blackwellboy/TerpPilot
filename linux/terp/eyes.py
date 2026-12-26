@@ -13,7 +13,7 @@ from typing import Any, Callable, NamedTuple
 
 import numpy as np
 
-from .core import Desktop, Rect, Row, Screen, Trouble, cut, quote
+from .core import Desktop, Rect, Row, Screen, Trouble, cut, quote, word_space
 from .ocr import Missing, Reader, Word, edges
 
 SEEN = "seen"                           # the hint of a row that was only read in the picture
@@ -24,6 +24,15 @@ class Line(NamedTuple):
     text: str
     at: Rect                            # in real pixels of the desktop
     words: tuple[Word, ...] = ()        # these too
+
+
+def _line_text(words) -> str:
+    """Join adjacent glyphs, keeping the gap between distinct labels."""
+    out = [words[0].text]
+    for left, right in zip(words, words[1:]):
+        gap = right.x - left.x - left.w
+        out.extend((" " if gap > max(left.h, right.h) / 2 else word_space(left.text, right.text), right.text))
+    return "".join(out)
 
 
 class Sight:
@@ -71,7 +80,7 @@ class Sight:
         for line in found:
             ws = tuple(map(out, line))
             x, y = min(w.x for w in ws), min(w.y for w in ws)
-            r.append(Line(" ".join(w.text for w in ws), Rect(x, y, max(w.x + w.w for w in ws) - x, max(w.y + w.h for w in ws) - y), ws))
+            r.append(Line(_line_text(ws), Rect(x, y, max(w.x + w.w for w in ws) - x, max(w.y + w.h for w in ws) - y), ws))
         return r
 
     # -- places --
@@ -133,7 +142,7 @@ class Sight:
                 out.insert(0, l)
             elif want in lt:
                 hit = _part(l, want)
-                out.append(Line(" ".join(w.text for w in hit), _around(hit), tuple(hit)) if hit else l)
+                out.append(Line(_line_text(hit), _around(hit), tuple(hit)) if hit else l)
         return out
 
     def shows(self, words: str) -> bool:

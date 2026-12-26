@@ -41,6 +41,7 @@ class Face:
         self.loud = self.speaking = False
         ui.on_submit, ui.on_stop, ui.on_talk, ui.on_quit = app.said, app.stop, app.toggle, app.quit
         ui.on_setting = self.setting
+        ui.on_require_manual = app.require_manual
         app.watch(self.sync)
         app.on_event(self.event)
         app.on_show(self.show)
@@ -65,6 +66,8 @@ class Face:
 
     def show(self, page: str) -> None:
         if page == "type":
+            if self.app.state()["phase"] == "holding" and self.app.manual_approval.is_set():
+                return                                    # keep the approval buttons available
             self.ui.show("typing")
         else:
             self.ui.open_settings(page if page in ("home", "brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about") else "home")
@@ -79,6 +82,8 @@ class Face:
             if s["asked"] != self.asked:
                 self.asked, self.now = s["asked"], ("holding",)
                 ui.ask(s["question"], lambda yes, asked=s["asked"]: None if yes is None else self.app.answer(yes, asked))
+                if s["sub"]:
+                    ui.note(s["sub"])
             elif s["sub"] and s["sub"] != self.sub:         # "Please say yes or no"
                 ui.note(s["sub"])
             self.sub = s["sub"]
@@ -145,7 +150,10 @@ class Face:
                 login.set_on(bool(value))
             self.names.set(key, value)
         except Trouble as e:
-            self.ui.show("trouble", text=sentence(e))
+            if key == "manual_approval" and self.app.state()["phase"] == "holding":
+                self.ui.note(sentence(e))               # replacing the bar would discard the answer buttons
+            else:
+                self.ui.show("trouble", text=sentence(e))
             self.ui.refresh()                           # the switch goes back to what is true
             return
         if key == "login" and value and login.hint():
