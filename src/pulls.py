@@ -155,6 +155,13 @@ def figures(text):
     return FIGURE.findall(bare(text))
 
 
+def _cardinal(part):
+    """A single group from 1 to 999. words.numbers has already joined 'twenty three'."""
+    if m := re.fullmatch(r"([1-9]) hundred(?: (?:and )?([1-9][0-9]?))?", part):
+        return int(m[1]) * 100 + int(m[2] or 0)
+    return int(part) if re.fullmatch(r"[1-9][0-9]{0,2}", part) else None
+
+
 def number(said):
     """133 for "133", "one thirty three", "one three three", "one hundred and thirty three" and "13 42"."""
     if re.search(r"\d{10}", str(said).replace(",", "")):          # no pull request, and too much for int()
@@ -162,6 +169,18 @@ def number(said):
     if re.search(r"\d\s*,\s*\d", re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", said)):          # "1, 2"
         return None
     x = words.numbers(said)
+    if "thousand" in x:
+        # Each side must be a whole cardinal, never a list or spoken digits.
+        if x.count("thousand") != 1 or re.search(r"[^a-z0-9\s-]|(?<![a-z])-|-(?![a-z])", said, re.I):
+            return None
+        i = x.index("thousand")
+        high, low = _cardinal(" ".join(x[:i])), " ".join(x[i + 1:])
+        if not high or not low:
+            return high * 1000 if high else None
+        tail = _cardinal(low.removeprefix("and "))
+        if not tail or low.startswith("and ") and tail >= 100:
+            return None
+        return high * 1000 + tail
     if "and" in x and (x.count("and") > 1 or x[x.index("and") - 1] != "hundred" or not x.index("and")):         # "1 and 2" are two of them
         return None
     x = [t for t in x if t != "and"]
@@ -292,13 +311,20 @@ def called(title, n):
 # ---- what there is to say ----------------------------------------------------
 def gather(rows):
     """Each one once. The threads it belongs to are in "of", the one that was used last first."""
-    out = {}
+    out, seen = {}, set()
     for r in sorted(rows, key=lambda r: -when(r.get("updated"))):
         for p in r.get("pulls") or []:
-            had = out.setdefault((p["host"], p["repo"].casefold(), p["n"]), dict(p, of=[]))
-            if p["at"] > had["at"]:             # seen later in the other thread
-                had.update(p, **{"in": had["in"] + p["in"]})
-            had["of"].append(r)
+            key = p["host"], p["repo"].casefold(), p["n"]
+            had = out.setdefault(key, dict(p, of=[], **{"in": []}))
+            # A helper can link the same PR as its parent. Keep all privacy
+            # labels and the newest snapshot, but name their visible row once.
+            if p["at"] > had["at"]:
+                had.update(p, of=had["of"], **{"in": had["in"]})
+            had["in"].extend(p.get("in") or ())
+            link = key, r.get("id") or id(r)
+            if link not in seen:
+                seen.add(link)
+                had["of"].append(r)
     return sorted(out.values(), key=lambda p: -p["n"])
 
 
@@ -412,6 +438,20 @@ def every(ps, now, called, whose="Your threads have"):
     if new:
         out.append(f"{names(new, len(new) < 2, called)} {'was' if len(new) == 1 else 'were'} merged since yesterday.")
     return " ".join(out) + old(opened, now)
+
+
+def merge_status(ps, now, called):
+    """'Are they merged yet?' asks about every one, regardless of its merge date."""
+    out = []
+    for state, one, many in (("merged", "was merged", "were merged"), ("open", "is still open", "are still open"),
+                             ("closed", "was closed without merging", "were closed without merging")):
+        some = [p for p in ps if p["state"] == state]
+        if some:
+            out.append(f"{len(some)} {one if len(some) == 1 else many}: {names(some, True, called)}.")
+    unknown = [p for p in ps if p["state"] not in ("merged", "open", "closed")]
+    if unknown:
+        out.append(f"I cannot tell whether {names(unknown, True, called)} {'was' if len(unknown) == 1 else 'were'} merged.")
+    return " ".join(out) + old([p for p in ps if p["state"] == "open"], now)
 
 
 def merges(ps, now, called, today=False):

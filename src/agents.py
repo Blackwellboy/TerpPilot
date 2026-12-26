@@ -330,6 +330,12 @@ class Shut(pc.Trouble):
         self.app = app
 
 
+class ChangedThread(pc.Trouble):
+    """A stale destination must not put the old title or message in an error."""
+    def __init__(self):
+        super().__init__("I could not verify the same visible chat, so I did not send the message")
+
+
 PullTarget = collections.namedtuple("PullTarget", "name only turn identity")
 
 
@@ -390,6 +396,9 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         self.nudge, self.spoke, self.missing, self.hooks = waits.Nudge(), -1e9, set(), []      # when he was last told; whom he could not be told about without a call; Claude sessions with a question open here
         if not parts.stays():                   # with every part on this PC, those apps are only asked once he wants something from them
             self.pool.submit(self.warm)
+        elif self.can_resume and self.eyes and "t3" in self.hub.apps and not self.private("t3"):
+            # He already asked for these checks. Leave other apps and queued messages asleep.
+            self.keep_peeping()
 
     def warm(self):
         self.look()                             # opens every connection, but not to an app he wants left alone
@@ -719,6 +728,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if len(ps) > 1:
             if ask == "merged_today":
                 return pulls.merges(ps, now, called, today=True)
+            if ask == "merged":
+                return pulls.merge_status(ps, now, called)
             return pulls.every(ps, now, called, whose)
         return pulls.single(ps[0], ask, now, called)
 
@@ -1195,10 +1206,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         text = "\n\n".join(x for x in (text, quoted) if x)
         if not text:
             raise pc.Trouble("there is nothing to send yet; what should I tell them?")
-        found, shut, unclear = {}, {}, []       # all known before any is written to
+        found, shut, unclear, dispatch_turn = {}, {}, [], self.turn       # all known before any is written to
         for n in names:
             try:
-                c = self.find(n, reach=True, window=window)
+                c = dict(self.find(n, reach=True, window=window))   # an adapter can reuse its row during approval
                 key = c["app"], c["id"]
                 previous = found.get(key, {}).get("_pull_target")
                 if previous and "_pull_target" in c and previous.identity != c["_pull_target"].identity:
@@ -1223,14 +1234,18 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 his[k] = False if self.by_pull(names, c["title"], text) else None
         self.about_these(list(found.values()))  # also if he says no: "that one" is the one he was asked about
         for k, c in found.items():
+            if self.veiled(c) or self.turn != dispatch_turn:
+                raise ChangedThread()
             with agentlog.asking() as asks[k]:
                 self.allow(text, c["title"], c["app"], bool(quoted), his[k])
         asked = {n: self.allow(text, n, e.app, bool(quoted), False if e.app == "t3" or self.by_pull([n], text=text) else None) for n, e in shut.items()}
+        if self.turn != dispatch_turn or any(map(self.veiled, found.values())):
+            raise ChangedThread()
         had = self.partly[1] if self.partly and self.partly[0] == text and time.time() - self.partly[2] < 60 else set()
         self.partly = None
         names = {k: self.name(c) for k, c in found.items() if k not in had}
         team = dict(text=text, names=names, convs=found, got={}, lost={}) if act == "compare" and len(names) > 1 else None
-        jobs = [(k, c, self.pool.submit(self.deliver, c, text, act != "send", team=team, said=said, asked=asks[k])) for k, c in found.items() if k not in had]
+        jobs = [(k, c, self.pool.submit(self.deliver, c, text, act != "send", team=team, said=said, asked=asks[k], dispatch_turn=dispatch_turn)) for k, c in found.items() if k not in had]
         good, bad, failed, there = [f"{self.name(found[k])} has it already" for k in had if k in found], [], [], set(had)
         for n, e in shut.items():
             try:
@@ -1241,17 +1256,18 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 bad.append(f"{e}. {LATER}")
         for k, c, j in jobs:
             try:
-                good.append(f"{self.name(c)} {j.result()}")
+                receipt = j.result()
+                good.append(f"{self.name(c)} {receipt}")
                 there.add(k)
             except (pc.Trouble, ConnectError) as e:
-                bad.append(plain(e) if "_pull_target" in c else f"{self.name(c)}: {plain(e)}")
+                bad.append(plain(e) if isinstance(e, ChangedThread) or "_pull_target" in c else f"{self.name(c)}: {plain(e)}")
                 failed.append((k, plain(e)))
         for k, why in failed if there else []:
             self.settle(team, k, lost=why)
         if bad:
             self.partly = text, there, time.time()          # tried once more, nobody gets it twice
             raise pc.Trouble("; ".join(bad + ([f"but {g}" for g in good])))
-        return "; ".join(good) + (". The answers will be compared by themselves" if team else ". The answer will come by itself" if act != "send" else "")
+        return "; ".join(good) + ("" if any(map(self.veiled, found.values())) else ". The answers will be compared by themselves" if team else ". The answer will come by itself" if act != "send" else "")
 
     def quote(self, who):
         """What another agent last wrote, word for word and with its name, so nobody takes it for his words."""
@@ -1453,20 +1469,43 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return self.host.approve(f"Send this to {place}", many=rows)
         return self.host.approve(f'Send "{text}" to {place}', title)
 
-    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None):
+    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, dispatch_turn=None, waiting=None):
         """Hand it over, then look in the app whether it is there. If that chat is closed, the message is kept for it. said, asked: his words and answers that led to it, for agentlog.py."""
         ad, start = self.hub[conv["app"]], time.time()
         bound = "_pull_target" in conv
-        conv = self.verified_thread(conv)
+        dispatch_turn = self.turn if dispatch_turn is None else dispatch_turn
+        def stopped():
+            return self.off.is_set() or self.turn != dispatch_turn or waiting and not waiting()
+        if stopped() or self.veiled(conv):
+            raise ChangedThread()
         try:
+            if bound:
+                conv = self.verified_thread(conv)
+            elif not waiting:                 # hand_over just checked the open row after its own question
+                conv = self.still_open(conv, allow_closed=True)
+        except (pc.Trouble, ConnectError):
+            raise ChangedThread() from None
+        if not conv or self.veiled(conv) or stopped():
+            raise ChangedThread()
+        try:
+            if conv.get("status") == "closed":
+                raise NotOpen("that session is closed")
             receipt = ad.send(conv, text, sender=ME, note=ASKED if answer else NOTE, wait=False)
         except NotOpen as e:
-            if bound:
+            if stopped() or self.veiled(conv):
+                raise ChangedThread() from None
+            if bound or waiting:
                 raise                       # a PR can move before that app reopens
             self.keep(conv["app"], self.name(conv), conv, text, answer)
             raise NotOpen(f"{plain(e).split('. ')[0]}. {LATER}")
+        except ConnectError:
+            if self.veiled(conv):
+                raise ConnectError("I could not verify delivery") from None
+            raise
         with self.lock:                         # said again to another chat of that app: then nothing is left to hand over
             self.kept = [k for k in self.kept if (k["app"], k["text"]) != (conv["app"], text) or k["id"] and k["id"] != conv["id"]]
+        if self.veiled(conv):                   # already dispatched: no retry, private log entry or follow-up
+            return "took the message, but I cannot check that private chat"
         self.last[conv["app"]] = self.meant = conv, time.time()
         turn = self.book(conv, text, answer, said, asked, windows=windows)
         got = self.seen(conv, receipt, wait)
@@ -2128,9 +2167,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                         return None
             now = time.time()
             eyes = [x for x in was.get("eyes", []) if isinstance(x, dict)
-                    and all(isinstance(x.get(k), str) for k in ("host", "repo", "until"))
+                    and all(isinstance(x.get(k), str) and x[k].strip() for k in ("host", "repo", "until"))
                     and x["until"] in pulls.WAITS_FOR and type(x.get("n")) is int and x["n"] > 0
-                    and all(type(t) in (float, int) and 0 <= t <= now for t in (x.get("at"), x.get("seen", 0)))]
+                    and type(x.get("at")) in (float, int) and 0 < x["at"] <= now
+                    and type(x.get("seen", 0)) in (float, int) and 0 <= x.get("seen", 0) <= now]
             return dict({k: was.get(k, []) for k in ("kept", "open")}, eyes=eyes)
         except (pc.Trouble, OSError, ValueError, OverflowError, RecursionError):
             return None
@@ -2168,6 +2208,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         """A message for a chat that is not open now. ask: he is asked before it goes out, because it comes from the disk or he has not seen for which chat it is."""
         whole = {x: (conv or {}).get(x) or name * (x == "title") for x in ("title", "place")}         # its name is only the start of that, and the word that makes it private can stand behind it
         k = dict(dict(app=app, name=name, id=conv and conv["id"], text=text, answer=answer, at=time.time(), shut=agentlog.Turn(text).shut), **whole, **more)
+        if self.veiled(k):
+            raise ChangedThread()
         self._hold(k, restored=False)
 
     def _hold(self, k, *, restored):
@@ -2186,17 +2228,18 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 self.keeper = threading.Thread(target=self.hand_over, daemon=True)
                 self.keeper.start()
 
-    def still_open(self, conv):
-        """A yes for a waiting message belongs to the chat and project he saw. Use its current connection."""
+    def still_open(self, conv, allow_closed=False):
+        """His yes belongs to the chat and project he saw. Use its current connection.
+        An immediate send can still queue a known closed chat, never a missing one."""
         if self.veiled(conv):
             return None
         got = self.look(only=[conv["app"]])[0]
         rows = [r for r in got["rows"] if r["id"] == conv["id"]]
-        if not got["ok"] or len(rows) != 1 or rows[0]["status"] == "closed":
+        if not got["ok"] or len(rows) != 1 or not allow_closed and rows[0]["status"] == "closed":
             return None
-        row = rows[0]
-        if all(row.get(key) == conv.get(key) for key in ("app", "title", "place", "_project", "by")) and not self.veiled(row):
-            return row
+        row = dict(rows[0])
+        if all(row.get(key) == conv.get(key) for key in ("app", "title", "place", "_project", "by", "extra")) and not self.veiled(row):
+            return dict(row, _pull_target=conv["_pull_target"]) if "_pull_target" in conv else row
 
     def meant_for(self, k, private="one of your private chats"):
         """Which chat a message waits for."""
@@ -2209,22 +2252,33 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 waiting = lambda k=k: any(x is k for x in self.kept)
                 if not waiting() or k.get("asked"):
                     continue
-                say = ""
+                queued = {"title": k["name"], **k}
+                say, conv = "", None
                 try:
                     if time.time() - k["at"] > KEEP:
                         say = f"Your message to {self.meant_for(k)} waited for {KEEP // 3600} hours and did not go out. I let go of it."
                     else:
-                        got = self.look(only=[k["app"]])[0]
-                        conv = got["ok"] and (next((r for r in got["rows"] if r["id"] == k["id"]), None) if k["id"] else self.find(k["name"], reach=True))
-                        if not conv or conv["status"] == "closed" or not waiting() or self.veiled(conv):
+                        if self.veiled(queued):
                             continue
-                        ask = k.get("ask") or time.time() - k["at"] > FRESH or not k["id"] and conv["app"] != "t3" and bool(pulls.titled(conv["title"]) - {"it"}) and bool(pulls.figures(k["name"]))      # hours later he may not want it any more, and "the 133 one" can be the one for PR 133
+                        got = self.look(only=[k["app"]])[0]
+                        if not got["ok"]:
+                            continue
+                        if k["id"]:
+                            matches = [r for r in got["rows"] if r["id"] == k["id"]]
+                            conv = matches[0] if len(matches) == 1 else None
+                        else:
+                            conv = self.find(k["name"], reach=True, only=[k["app"]])
+                        if not conv or conv["app"] != k["app"] or conv["status"] == "closed" or not waiting() or self.veiled(conv) or self.veiled(queued):
+                            continue
+                        changed = k["id"] and any(k.get(key) and k[key] != conv.get(key) for key in ("title", "place"))
+                        ask = changed or k.get("ask") or time.time() - k["at"] > FRESH or not k["id"] and conv["app"] != "t3" and bool(pulls.titled(conv["title"]) - {"it"}) and bool(pulls.figures(k["name"]))      # hours later he may not want it any more, and "the 133 one" can be the one for PR 133
                         if ask and not getattr(self.host, "live", True) and not (silent.on and native.untouched() < 60):
                             continue            # nobody there to say yes: it waits for the next call, or where there are none until he is at the PC
                         if ask:
                             conv = dict(conv)       # the adapter may reuse a row while he answers
-                            pc.later(self.host, f"{self.name(conv)} is open again, and your message to it waits for your yes.", waiting)
-                            if not waiting() or self.veiled(conv):
+                            pc.later(self.host, f"{self.name(conv)} is open again, and your message to it waits for your yes.",
+                                     lambda conv=conv, queued=queued, waiting=waiting: waiting() and not self.veiled(conv) and not self.veiled(queued))
+                            if not waiting() or self.veiled(conv) or self.veiled(queued):
                                 continue
                         with agentlog.asking() as asked:
                             yes = not ask or self.approve(k["text"], conv["title"], conv["app"])
@@ -2232,7 +2286,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                             conv = self.still_open(conv)
                         if not waiting():
                             continue            # he let go of it while he was asked
-                        if not conv or self.veiled(conv):
+                        if not conv or self.veiled(conv) or self.veiled(queued):
                             if yes:
                                 continue        # ask again when the chat is visible and open
                             say = "I did not send your message."
@@ -2240,17 +2294,20 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                             self.host.know(f"The message to {self.name(conv)} that was not sent, in case he still wants it: {k['text'][:3000]}")
                             say = f"I did not send your message to {self.name(conv)}."
                         else:
-                            self.deliver(conv, k["text"], k["answer"], asked=asked, windows=agentlog.BEFORE[k["shut"]])
+                            self.deliver(conv, k["text"], k["answer"], asked=asked, windows=agentlog.BEFORE[k["shut"]],
+                                         waiting=lambda: waiting() and not self.veiled(queued))
                             say = f"{self.name(conv)} is open again and has your message."
-                except (Shut, NotOpen):
+                except (ChangedThread, Shut, NotOpen):
                     continue
                 except pc.Trouble as e:         # open, but not clear which chat: his to say, and the words are still here
+                    if self.veiled(queued) or conv and self.veiled(conv):
+                        continue
                     k["asked"] = True
                     self.host.know(f"The message he wanted to send to {self.meant_for(k)}: {k['text'][:3000]}")
                     pc.news(self.host, f"{APPS[k['app']]} is open again, and I still have your message. {e}")
                     continue
                 except Exception as e:
-                    say = f"Your message to {self.meant_for(k)} did not go out: {plain(e)}."
+                    say = "I could not verify delivery." if self.veiled(queued) or conv and self.veiled(conv) else f"Your message to {self.meant_for(k)} did not go out: {plain(e)}."
                 with self.lock:
                     self.kept = [x for x in self.kept if x is not k]
                 self.save()
@@ -2687,7 +2744,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 raise pc.Trouble(got["why"] or "that chat is gone")
             self.deliver(conv, text, True, said=text)
         except (pc.Trouble, ConnectError) as e:
-            self.host.push(t="agent", do="sent", app=d.get("app"), id=d.get("id"), name=conv["title"], ok=False, why=plain(e), waiting=False)
+            self.host.push(t="agent", do="sent", app=d.get("app"), id=d.get("id"), name="" if isinstance(e, ChangedThread) or self.veiled(conv) else conv["title"], ok=False, why=plain(e), waiting=False)
 
     # ---- the rest of the contract -----------------------------------------
     def name(self, conv):
