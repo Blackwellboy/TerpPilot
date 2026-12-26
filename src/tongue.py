@@ -245,9 +245,10 @@ class Words:
             # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
             self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
             self.break_word = re.compile(forms(self.marks))
-            before = r"(?:[,，、][ \t]*+|(?<![ \t])[ \t]++|(?<![^\s,，、。.!！?？;；]))"
+            ends = re.escape("".join(ZH_QUOTES.values()))
+            quote = rf"[{re.escape(''.join(ZH_QUOTES))}{ends}]"
+            before = rf"(?:[,，、][ \t]*+|(?<![ \t])[ \t]++|(?<![^\s,，、。.!！?？;；:：…{ends}]))"
             after = r"(?:[,，、.。!！]|(?=\s|$))[ \t]*+"
-            quote = r"""["“”‘「」『』＂《》«»]|(?<![A-Za-z])['’]|['’](?![A-Za-z])"""
             self.break_run = re.compile(rf"{quote}|{before}((?:{self.break_word.pattern})++){after}")
         self.many = re.compile(rf"\b(?:\d+|{either(w for w, n in self.numbers.items() if n != 1)})\b")             # without "un" and "ein": "für die Nudeln und ein Ei" is one timer
         self.does = re.compile(rf"(?:{either(d['orders'])})(?:me|mi|te|le|les|lo|la|los|las|li|nos|gli)?(?: |$)")          # "mándale" as well
@@ -829,20 +830,42 @@ def wrong(text):
 
 
 ZH_QUOTES = dict(('""', "''", "“”", "‘’", "「」", "『』", "＂＂", "《》", "«»"))
-ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許", "不必", "别", "別", "勿", "禁止", "无需", "無需", "自动", "自動")
+ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許", "不必", "勿", "禁止", "无需", "無需", "自动", "自動")
 
 
 def mandarin_breaks(text, w):
     closing = []
 
+    def letter(i):
+        return 0 <= i < len(text) and text[i].isascii() and text[i].isalpha()
+
+    def refused(i):
+        # 别 by itself or after a request is "don't". In 性别 and 区别 it is part of the word.
+        while i and text[i - 1] in " \t":
+            i -= 1
+        if text.endswith(("别", "別"), 0, i):
+            # Prefer the literal reading of a possible refusal after an adverb
+            # ("最好别", "暂时别"). Field names often end in the same character.
+            return i == 1 or text[i - 2] not in "性区區级級类類差国國组組派识識辨判分个個告鉴鑑"
+        return text.endswith(ZH_NO_BREAK, 0, i)
+
     def replace(m):
         if not m[1]:
-            if closing and m[0] == closing[-1]:
+            closes = closing and m[0] == closing[-1]
+            if m[0] in "'’" and letter(m.start() - 1):
+                # An apostrophe can't open a quotation. Inside one it can join words (Kids' Day) or letters (don't).
+                following = m.end()
+                if text[m.start() - 1] in "sS":
+                    while following < len(text) and text[following] in " \t":
+                        following += 1
+                if not closes or letter(following):
+                    return m[0]
+            if closes:
                 closing.pop()
             elif m[0] in ZH_QUOTES:
                 closing.append(ZH_QUOTES[m[0]])
             return m[0]
-        if closing or text.endswith(ZH_NO_BREAK, 0, m.start()):
+        if closing or refused(m.start()):
             return m[0]
         if m[0][0] not in ",，、" and (w.before_line.search(text, 0, m.start()) or w.after_line.match(text, m.end(1))):
             return m[0]
