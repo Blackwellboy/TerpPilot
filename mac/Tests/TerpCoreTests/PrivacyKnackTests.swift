@@ -134,6 +134,46 @@ private final class PrivacyDesk: Services {
         prefs.speechServer?.enabled = false
         #expect(!PrivacyKnack.leaves(prefs).contains("voice.example"))
     }
+
+    @Test func localTranscriptionAndPlanningCanStillSendReplyText() async throws {
+        let data = Data(#"{"brain":"apple","pictures":false,"serverAddress":"","speechServer":{"enabled":false,"address":"https://ears.example/v1","ttsEnabled":true,"ttsAddress":"https://reply.example:8443/private-token/v1","ttsModel":"private-model","ttsVoice":"private-voice"}}"#.utf8)
+        var prefs = try JSONDecoder().decode(PrivacyKnack.Setup.self, from: data)
+        let desk = PrivacyDesk()
+        #expect(desk.store.save("settings", prefs))
+        let (p, brain) = pilot(Desk(Fake(form)), [], desk)
+        let answer = await p.run("what leaves this Mac?")
+        let said = answer?.say ?? ""
+        #expect(brain.asked.isEmpty && said == PrivacyKnack.leaves(prefs))
+        #expect(said.contains("Apple turns your voice into text on this Mac") && said.contains("I plan actions on this Mac"))
+        #expect(said.contains("reply server at reply.example") && said.contains("text of replies"))
+        #expect(said.contains("text from your windows") && said.contains("Approval prompts stay on this Mac"))
+        for hidden in ["stay here", "ears.example", "https:", "8443", "private-", "/v1"] {
+            #expect(!said.contains(hidden))
+        }
+        prefs.speaks = false
+        let manual = PrivacyKnack.leaves(prefs)
+        #expect(manual.contains("helper's answer") && manual.contains("reply.example") && !manual.contains("reminders"))
+        prefs.speechServer?.ttsEnabled = false
+        prefs.speaks = true
+        let disabled = PrivacyKnack.leaves(prefs)
+        #expect(!disabled.contains("reply.example") && disabled.contains("stay here"))
+    }
+
+    @Test func aReplyServerCanBeLocalWhileTranscriptionIsRemote() {
+        let speech = SpeechServerConfig(enabled: true, address: "https://ears.example/private/v1",
+                                        ttsEnabled: true, ttsAddress: "http://localhost:8000/private/v1")
+        let said = PrivacyKnack.leaves(.init(brain: "chatgpt", speechServer: speech))
+        #expect(said.contains("speech server at ears.example") && said.contains("OpenAI"))
+        #expect(said.contains("reply server at localhost on this Mac") && !said.contains("private/v1"))
+    }
+
+    @Test(arguments: ["https://user:private@reply.example/v1", "https://reply.example/v1?key=private",
+                      "https://reply.example/v1#private", "http://localhost.example/private"])
+    func anInvalidReplyAddressIsNeverQuoted(_ address: String) {
+        let speech = SpeechServerConfig(ttsEnabled: true, ttsAddress: address)
+        let said = PrivacyKnack.leaves(.init(speechServer: speech))
+        #expect(said.contains("address isn't valid") && !said.contains("private") && !said.contains(".example"))
+    }
 }
 
 @Suite struct PrivacyHelpers {

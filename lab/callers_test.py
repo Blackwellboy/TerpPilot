@@ -59,13 +59,35 @@ def session(server=None):
     return s
 
 
-def answers(s, yes):
-    """He reads the card and answers it. Gives the card."""
-    s.cards.clear(); got = []
+def answers(s, yes, who=None):
+    """Answer only the first new card, after the app has finished showing it."""
+    with s.showing:
+        previous = s.pending
+        s.cards.clear()
+    got = []
+    def shown():
+        with s.showing:
+            p = s.pending
+            if p and p is not previous and not p["done"].is_set():
+                card = next((c for c in s.cards if c["t"] == "hold"), None)
+                if card and card.get("of") == p["card"]["of"]:
+                    return p, card
     def go():
-        if until(lambda: s.pending): got.extend(c for c in s.cards if c["t"] == "hold"); s.answer(yes, "click")
+        if pair := until(shown):
+            p, card = pair
+            s.answer(yes and card["who"] == who, "click", p)
+            got.append(card)
     t = threading.Thread(target=go, daemon=True); t.start()
     return lambda: (t.join(12), got[0] if got else None)[1]
+
+
+def request_status(s, card, status):
+    """No request body, key, job id or card contents in the diagnostic."""
+    known = ("in line", "running", "waiting for the user", "done", "declined", "fail", "error", "busy", "off", "stopped")
+    now = s.outside.now
+    return dict(status=status if status in known else "unknown", shown=bool(card), pending=bool(s.pending),
+                worker=s.worker.is_alive(), queued=len(s.outside.line), jobs=s.jobs.qsize(),
+                current=now.state if now and now.state in known else None)
 
 
 def program(name):
@@ -185,7 +207,7 @@ def programs():
     check("what it calls itself stands there as what it says", "It calls itself \u201cClaude Code\u201d" in c["by"], c["by"])
     s.cards.clear(); r = curl(fake); check("after a no it does not get to ask again at once", r["status"] == "declined" and not s.cards, (r, s.cards))
     server.set(agents=False); server.set(agents=True); key = outside.key(s.data)
-    card = answers(s, True); r = curl(fake); c = card(); check("switched off and on he is asked anew, and a yes lets it in", c and r == dict(r, status="done", say="seen"), (c, r))
+    card = answers(s, True, fake.name); r = curl(fake); c = card(); check("switched off and on he is asked anew, and a yes lets it in", c and r == dict(r, status="done", say="seen"), (c, r))
     s.cards.clear(); r = curl(fake, who="Codex"); check("from then on without a question, whatever it calls itself", r["status"] == "done" and not s.cards, (r, s.cards))
     kept = (s.data / "callers.json").read_text("utf-8"); (s.data / "callers.json").unlink(); card = answers(s, False); r = curl(fake); check("the list deleted, as by \"delete everything\": asked about again, at once", card() and r["status"] == "declined", r); (s.data / "callers.json").write_text(kept, "utf-8")
     s.outside.forget(); s.cards.clear(); r = curl(fake); check("also after a new start", r["status"] == "done" and not s.cards, r)
@@ -199,11 +221,11 @@ def programs():
     s.outside.forget(); (s.data / "callers.json").unlink(missing_ok=True); r = curl(two, wait=.5); check("while the question waits that is what it hears", r["status"] == "waiting for the user" or until(lambda: s.pending) and curl(two, verb="check", job=r["job"], wait=.1)["status"] == "waiting for the user", r)
     a = [curl(two, verb="answer", yes=True)["status"], curl(two, verb="yes", job=r["job"])["status"]]; check("it cannot let itself in", a == ["fail", "fail"] and s.pending and not (s.data / "callers.json").exists(), a)
     s.outside.make_way(); check("he wants something himself: the question goes, and that is no no", until(lambda: not s.pending) and until(lambda: not s.outside.nos) == True and until(lambda: curl(two, verb="check", job=r["job"])["status"] == "stopped"), s.outside.nos)
-    (s.data / "callers.json").write_text("[1, 2", "utf-8"); card = answers(s, True); r = curl(two); check("a damaged list lets nobody in, and a yes repairs it", card() and r["status"] == "done" and len(json.loads((s.data / "callers.json").read_text("utf-8"))) == 1, r)
+    (s.data / "callers.json").write_text("[1, 2", "utf-8"); card = answers(s, True, two.name); r = curl(two); check("a damaged list lets nobody in, and a yes repairs it", card() and r["status"] == "done" and len(json.loads((s.data / "callers.json").read_text("utf-8"))) == 1, r)
     # terppilot.py itself: whoever started it counts
     py = HOME / "nightly.py"; py.write_text("import subprocess, sys\nr = subprocess.run([sys.executable, *sys.argv[1:]], capture_output=True, text=True)\nprint(r.stdout, r.stderr)\n", "utf-8")
     run = lambda *a, **k: subprocess.run([sys.executable, *map(str, a)], capture_output=True, text=True, encoding="utf-8", creationflags=0x08000000, env=dict(os.environ, **k)).stdout
-    card = answers(s, True); r = run(py, APP / "terppilot.py", "look", "--as", "Codex"); c = card()
+    card = answers(s, True, py.name); r = run(py, APP / "terppilot.py", "look", "--as", "Codex"); c = card()
     check("through terppilot.py: the script behind it", c and c["who"] == "nightly.py" and str(py) in c["by"] and "It calls itself \u201cCodex\u201d" in c["by"] and r.startswith("done. seen"), (c, r))
     s.cards.clear(); r = run(py, APP / "terppilot.py", "look"); check("and the same script comes in without a question", "done. seen" in r and not s.cards, r)
     py.write_text(py.read_text("utf-8") + "# changed\n", "utf-8"); card = answers(s, False); r = run(py, APP / "terppilot.py", "look"); check("not when it has changed", card() and "declined" in r, r)
@@ -216,8 +238,20 @@ def programs():
     server.set(agents=False); server.set(agents=True); key = outside.key(s.data); held = open(s.data / "callers.json", "w"); held.write("{}"); held.flush(); s.cards.clear(); server.push = lambda **k: s.cards.append(k)
     server.set(agents=False); held.close(); check("the list is held open when he switches it off: he is told", not outside.key(s.data) and any("not forgotten" in str(c.get("text")) for c in s.cards) and s.cards[-1]["t"] == "settings", s.cards); server.set(agents=False); server.set(agents=True); key = outside.key(s.data)
     log = (s.data / "agents.jsonl").read_text("utf-8").splitlines(); check("the log has both, the name by Windows and what it called itself", any((x := json.loads(l))["who"] == "nightly.py" and x["says"] == "Codex" for l in log), log[-3:])
-    py3 = HOME / "raw.py"; py3.write_text(f"import subprocess; print(subprocess.run([r'{CURL}', '-s', 'http://127.0.0.1:{PORT}/agent', '-H', 'Authorization: Bearer {key}', '-d', '{{\"verb\": \"look\", \"who\": \"curl\"}}'], capture_output=True, text=True).stdout)", "utf-8")
-    card = answers(s, False); run(py3); c = card(); check("curl only passes on: the script that uses it is asked about", c and c["who"] == "raw.py", c)
+    py3 = HOME / "raw.py"
+    py3.write_text(f"""import subprocess
+r = subprocess.run([r'{CURL}', '-s', '-w', '\\n%{{http_code}}', 'http://127.0.0.1:{PORT}/agent', '-H', 'Authorization: Bearer {key}', '-d', '{{"verb": "look", "who": "curl"}}'], capture_output=True, text=True)
+print(r.returncode)
+print(r.stdout)
+""", "utf-8")
+    card = answers(s, False); code, _, reply = run(py3).partition("\n"); c = card()
+    body, _, http = reply.rstrip().rpartition("\n")
+    try:
+        status = json.loads(body).get("status")
+    except (ValueError, AttributeError):
+        status = None
+    check("curl only passes on: the script that uses it is asked about", c and c["who"] == "raw.py",
+          dict(request_status(s, c, status), curl=code if code.isdecimal() else None, http=http if http.isdecimal() else None))
     asyncio_mcp(s, answers)
 
 
@@ -234,8 +268,8 @@ def asyncio_mcp(s, answers):
         how = StdioServerParameters(command=sys.executable, args=[str(APP / "terppilot.py"), "mcp"], env=dict(os.environ))
         async with stdio_client(how) as (r, w), ClientSession(r, w, client_info=types.Implementation(name="claude-code", version="1")) as c:
             await c.initialize(); return (await c.call_tool("look", {})).content[0].text
-    card = answers(s, True); r = asyncio.run(go()); c = card()
-    check("an MCP client that says claude-code is shown as what it is", c and c["who"] == "callers test.py" and "It calls itself \u201cClaude Code\u201d" in c["by"] and "done. seen" in r, (c, r))
+    card = answers(s, True, "callers test.py"); r = asyncio.run(go()); c = card()
+    check("an MCP client that says claude-code is shown as what it is", c and c["who"] == "callers test.py" and "It calls itself \u201cClaude Code\u201d" in c["by"] and "done. seen" in r, request_status(s, c, r.partition(".")[0]))
 
 
 def windows():

@@ -290,6 +290,83 @@ public enum Reflexes {
         return more.find(t).map { Words.clean(String(t[..<$0.range.lowerBound])).count > 1 } ?? false          // "No, just open the folder" is one thing
     }
     private static let afterSearch: Set<String> = ["tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"]
+    // Ignore apostrophes inside words. Capture an opener, a possible possessive,
+    // or a straight quote with no word on either side. The last can face either way.
+    private static let singleMarks = Rule(#"(?<!\w)(‘|'(?=\w))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|(?<!\w)(')|['’](?!\w)"#, .caseInsensitive)
+    // Pair each opener with its own closer so an inner title cannot borrow
+    // the opening quote of the next command.
+    // A straight quote immediately after a number (27" monitor) can
+    // close a title, but must not start one across another quoted title.
+    private static let otherTitles = Rule(#"(?<!\d)"[^"]+"|“[^”]+”|„[^“]+“|«[^»]+»"#)
+    private static func quotedParts(_ text: String) -> [Range<String.Index>] {
+        var ranges = otherTitles.all(text).map(\.range)
+        // A year in “Invoices for '26” cannot open a single-quoted title
+        // that closes on an apostrophe in the next command.
+        var titles = ranges[...]
+        let marks = singleMarks.all(text).filter { mark in
+            while let first = titles.first, first.upperBound <= mark.range.lowerBound { titles = titles.dropFirst() }
+            return titles.first?.contains(mark.range.lowerBound) != true
+        }
+        // If the previous title might already have closed ('Books' hardcover),
+        // reserve complete padded pairs to its right before deciding. A possible
+        // possessive on its own is never evidence of a new pair.
+        var padded = Set<String.Index>(), closing = false
+        for mark in marks.reversed() where mark[0] == "'" && mark[2] == nil {
+            if mark[1] != nil { closing = false }
+            else if mark[3] != nil && closing {
+                padded.insert(mark.range.lowerBound)
+                closing = false
+            } else { closing = true }
+        }
+        for (left, right) in [("'", "'"), ("‘", "’")] {
+            var start: String.Index?, possible: String.Index?
+            func finish(_ end: String.Index?) {
+                if let start, let end { ranges.append(start..<end) }
+                start = nil; possible = nil
+            }
+            for mark in marks {
+                let opens = start == nil || (possible != nil && padded.contains(mark.range.lowerBound))
+                if mark[1] == left || (mark[3] == left && opens) {
+                    finish(possible)
+                    start = mark.range.lowerBound
+                } else if start != nil, mark[0] == right {
+                    // In ‘James’ travels’ the final quote is clear. In ‘Books’ by
+                    // Alice ... James’ notes, the second possessive cannot extend it.
+                    if mark[2] != nil { possible = possible ?? mark.range.upperBound }
+                    else { finish(mark.range.upperBound) }
+                }
+            }
+            finish(possible)
+        }
+        return ranges.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    static func outsideQuotes(_ text: String) -> String {
+        var answer = "", cursor = text.startIndex
+        for range in quotedParts(text) {
+            if range.lowerBound >= cursor {
+                answer += text[cursor..<range.lowerBound]
+                answer += "…"
+            }
+            cursor = max(cursor, range.upperBound)
+        }
+        answer += text[cursor...]
+        return answer
+    }
+
+    // "Count" can be part of a title, search or dictation. Only detach a
+    // whole local question following a separate navigation or fixed command.
+    private static let countJoin = Rule(#"(?:[\s,.;]*\b(?:and then|and|then)\b,?|[.!;]+)\s+(?=(?:(?:can|could|would|will) you |please |also |just |now )*(?:count|(?:tell me )?how many)\b)"#, .caseInsensitive)
+    private static let literalCount = Rule(#"["“”‘’'«»`]|\b(?:called|named|titled|saying|says)\b"#, .caseInsensitive)
+    private static func withCount(_ text: String) -> [String] {
+        guard let join = countJoin.find(text), !literalCount.has(text) else { return [text] }
+        let first = String(text[..<join.range.lowerBound]), last = String(text[join.range.upperBound...])
+        let command = plain(first)
+        let navigation = (firm.has(command) || command.hasPrefix("launch ")) && (aim.full(command) != nil || close.full(command) != nil)
+        guard !joinedUp.has(command), navigation || fixed.contains(where: { $0.0.full(command) != nil }),
+              FilesKnack.isCount(Knacks.asked(last)) else { return [text] }
+        return [first, last]
+    }
 
     /// "Open Hacker News and tell me the top story" is two requests, "search for salt and pepper" is one.
     public static func parts(_ text: String) -> [String] {
@@ -299,14 +376,18 @@ public enum Reflexes {
         var out: [String] = [], at = text.startIndex, hunting = hunt.start(plain(text)) != nil
         // "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
         let ends = firm.has(plain(text)) ? sentence.all(text) : []
-        let word = quoted.all(text).map(\.range)                      // what stands in quotation marks is not taken apart
-        for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at && !word.contains(where: { $0.contains(m.range.lowerBound) }) {
+        var titles = quotedParts(text)[...]
+        for m in (then.all(text) + ends).sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where m.range.lowerBound > at {
+            while let first = titles.first, first.upperBound <= m.range.lowerBound { titles = titles.dropFirst() }
+            if titles.first?.contains(m.range.lowerBound) == true { continue }
             if hunting, out.isEmpty, !afterSearch.contains((m[1] ?? "").lowercased()) { continue }
             out.append(String(text[at..<m.range.lowerBound]))
             at = m.range.upperBound
             hunting = hunt.start(plain(String(text[at...]))) != nil
         }
-        return (out + [String(text[at...])]).filter { !plain($0).isEmpty }
+        let all = (out + [String(text[at...])]).filter { !plain($0).isEmpty }.flatMap(withCount)
+        // "How many files are on my desktop and put them in a folder": the number has to be said, and "them" are the files that were counted.
+        return all.dropLast().contains { FilesKnack.isCount(Knacks.asked($0)) } ? [text] : all
     }
 
     private static let rollStart = Rule(#"^(?=(?:scroll|keep|continue|start|begin|auto ?scroll|slowly|automatically|continuously|go)\b)(?=.*\b(?:auto ?)?scroll(?:ing)?\b)(?=.*(?:\b(?:keep|continue|start|begin|auto|autoscroll|automatically|continuous|continuously|constantly|slowly|smoothly|non ?stop|forever)\b|\buntil (?:i|you hear)\b|\b(?:by itself|on (?:its|your) own)\b)).+$"#)
@@ -322,7 +403,7 @@ public enum Reflexes {
     public static func shaped(_ text: String) -> Bool {
         let said = plain(text), w = said.split(separator: " ").map(String.init)
         if said.isEmpty { return false }
-        if let k = Knacks.asked(text) { return !unfinished.contains(w.last!) && !Knacks.open(k, said) }
+        if let k = Knacks.asked(text) { return !FilesKnack.isCount(k) && !unfinished.contains(w.last!) && !Knacks.open(k, said) }
         if Film.complete(said) || spelled(text) != nil || rolls(said) || paces.full(said) != nil { return true }
         if fixed.contains(where: { $0.0.full(said) != nil }) || longer(said) { return true }
         if let a = arrange(said) { return a.count == 2 }               // after one window there may come another
@@ -392,12 +473,25 @@ public enum Reflexes {
     // commands carry this requirement, not text like "type ... in Chrome".
     private static let browserControl = Rule(#"^(?:close|reopen|restore|refresh|reload|zoom|scroll|go back|go forward|switch to|next tab|previous tab|click|press|tap|select|choose)\b"#)
     private static let tabName = Rule(#" (?:in|on) (?:the|my|that) (\w+) tab\b"#)
+
+    // Use the same whole phrases as find(). “Go to the last tab” and
+    // “switch to the previous tab” both require the previous-tab action.
+    private static func fixedNavigation(_ command: String) -> Reflex? {
+        guard let hit = fixed.first(where: { $0.0.full(command) != nil })?.1 else { return nil }
+        switch hit {
+        case .page, .scroll: return hit
+        case .step(let args) where args["do"] == "pc" && ["next tab", "previous tab", "new tab"].contains(args["act"] ?? ""):
+            return hit
+        default: return nil
+        }
+    }
+
     struct BrowserScope {
         let command: String, tail: String
 
         // A named app after a browser command is an explicit handoff,
         // never permission to open an arbitrary app or window.
-        var application: String? = nil
+        var application: (name: String, bundle: String)? = nil
 
         func here(_ screen: Screen?, _ desktop: Desktop) -> Bool {
             application == nil && Reflexes.here(tail, screen, desktop, planned: true)
@@ -423,9 +517,15 @@ public enum Reflexes {
             return matches.count == 1 ? matches.first : nil
         }
 
+        var requiredTab: String? {
+            guard application == nil, case .step(let args) = fixedNavigation(command) else { return nil }
+            return args["act"]
+        }
+
         // Only a successful effect belonging to this clause can release the
         // next destination. Looking, switching windows or a failed click cannot.
         func matches(_ step: Step, _ screen: Screen?) -> Bool {
+            guard application == nil else { return false }
             let verb = command.split(separator: " ").first
             let act = step.act == "pc" ? step.string("act") : nil
             let chord = step.act == "key" ? Chord(step.string("keys") ?? "") : nil
@@ -435,15 +535,32 @@ public enum Reflexes {
                 return step.act == "browse" && expected["act"] == step.string("act")
                     && (expected["text"] == nil || expected["text"] == step.string("text").map(Words.joined))
             }
+            switch fixedNavigation(command) {
+            case .step(let args):
+                return act == args["act"]
+            case .page(let page) where page != "reload": return act == page
+            case .scroll(let way): return step.act == "scroll" && (step.string("way") ?? "down") == way
+            default: break
+            }
             switch verb {
-            case "click", "press", "tap", "select", "choose":
+            case "click", "press", "tap", "select", "choose", "open":
                 guard let object = aim.full(command)?[2] else { return false }
                 // "below the invoice" locates Settings. Invoice itself can
                 // be clicked to expand it, but that cannot advance the plan.
                 let target = relativeTo.replace(object, "")
                 let row = step.act == "click" ? screen?.row(step.id) : nil
                 guard let name = menu ?? row.map({ Words.joined($0.name) }), !name.isEmpty else { return false }
-                return target == name || kindWord.replace(target, "") == name
+                let bare = kindWord.replace(target, "")
+                if target == name || bare == name { return true }
+                // “Top” can be part of “Top Stories”. Prefer a full label,
+                // and never shorten the target to the landmark used to find it.
+                let label = qualifier.replace(target, "")
+                guard label == name || kindWord.replace(label, "") == name else { return false }
+                if let landmark = relativeTo.find(object)?[0], (landmark + " ").contains(" \(name) ") { return false }
+                return screen?.rows.contains { row in
+                    let full = Words.joined(row.name)
+                    return full == target || full == bare
+                } == false
             case "reload", "refresh":
                 return act == "reload" || chord == Chord("cmd+r") || menu == "reload page" || menu == "reload"
             case "close":
@@ -454,22 +571,33 @@ public enum Reflexes {
                 let way = step.string("way") ?? "down"
                 if let edge = Reflexes.toEdge(command) { return way == edge }
                 return way == (command.split(separator: " ").contains("up") ? "up" : "down")
-            case "go": return (act == "back" && command == "go back") || (act == "forward" && command == "go forward")
             default: return false
             }
         }
     }
 
+    private static let qualifier = Rule(#"^(?:(?:red|green|blue|yellow|orange|purple|gray|grey|black|white|first|second|third|last|top|bottom|left|right) )+"#)
     private static let relativeTo = Rule(#" (?:above|below|under|beneath|beside|near|next to|to the (?:left|right) of|in front of|behind|inside|within) .+$"#)
     private static let openApp = Rule(#"(?:open|launch) (?:the )?([a-z0-9]+(?: [a-z0-9]+){0,5}?)(?: app)?"#)
 
-    static func browserSequence(_ requests: [String]) -> [BrowserScope] {
+    static func browserSequence(_ requests: [String], after done: Int, on desktop: Desktop) -> [BrowserScope] {
         var result: [BrowserScope] = []
-        for text in requests {
-            if let scope = browserScope(text) { result.append(scope) }
-            else if !result.isEmpty, let name = openApp.full(civil(text))?[1] {
-                result.append(BrowserScope(command: "", tail: "", application: name))
-            }
+        var previous: BrowserScope?
+        for (i, text) in requests.enumerated() {
+            let command = civil(text)
+            let next: BrowserScope
+            if let scope = browserScope(text) { next = scope }
+            else if let previous {
+                if let name = openApp.full(command)?[1], let app = desktop.named(name), !app.bundle.isEmpty {
+                    next = BrowserScope(command: "", tail: "", application: (name, app.bundle))
+                } else if previous.application == nil, browserControl.has(command) || command.hasPrefix("open ") || fixedNavigation(command) != nil {
+                    // “Click Confirm” or “open the invoice” still belongs
+                    // to the same browser, even after a local shortcut.
+                    next = BrowserScope(command: command, tail: previous.tail)
+                } else { continue }
+            } else { continue }
+            previous = next
+            if i >= done { result.append(next) }
         }
         return result
     }

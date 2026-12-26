@@ -130,6 +130,23 @@ struct PrivacyKnack: Knack {
     struct Setup: Codable {
         var brain = "apple", serverAddress = "", pictures = false
         var speechServer: SpeechServerConfig? = nil
+        var speaks: Bool? = nil  // Older settings default to speaking.
+    }
+    private static func spokenReplies(_ s: Setup) -> String {
+        guard let server = s.speechServer, server.ttsEnabled else { return "" }
+        let address = server.effectiveTTSAddress
+        guard let url = try? SpeechServer.validatedVoiceURL(address) else {
+            return " The reply server address isn't valid, so this Mac speaks my replies."
+        }
+        // This answer can itself be read aloud. Never quote the URL, the
+        // voice or the model name, which can contain private information.
+        let local = SpeechServer.loopback(url, raw: address)
+        let name = url.host.map { " at \($0)" } ?? ""
+        let destination = "the reply server\(name)" + (local ? " on this Mac" : "")
+        if s.speaks == false {
+            return " Automatic spoken replies are off. If you ask me to read a helper's answer aloud, I can still send its text to \(destination). That can include text from your windows."
+        }
+        return " To speak, I can send the text of replies, reminders and anything you ask me to read aloud to \(destination). This can include text from your windows. Approval prompts stay on this Mac."
     }
     static func leaves(_ s: Setup) -> String {
         let to = ["chatgpt": "OpenAI", "claude": "Anthropic", "anthropic": "Anthropic", "antigravity": "Google"][s.brain]
@@ -140,8 +157,10 @@ struct PrivacyKnack: Knack {
             speech = "You chose a speech server\(name). It can receive your voice during calls, even for short commands. Listening for Hey Terp and for your answers to approval prompts stays on this Mac. "
         } else { speech = "Apple turns your voice into text on this Mac. " }
         let brain: String
-        if s.brain == "apple" || s.brain == "server" && here { brain = "The model you chose runs on this Mac, so the text it reads and what is in your windows stay here." }
-        else { brain = "For longer requests I send what you ask, the text of the window in front, the titles of the others, and your notes and timers\(s.pictures && s.brain != "antigravity" ? ", and pictures of windows when they are needed" : "") to \(to ?? (host.isEmpty ? "the server you chose" : "your server, \(host)"))." }
-        return speech + brain + " Only when you ask for it, a town goes to Open-Meteo for the weather, programs are looked up with Homebrew and GitHub, and a helper you give to Claude, ChatGPT or Gemini sends its question there. My makers get nothing."
+        let replies = spokenReplies(s)
+        if s.brain == "apple" || s.brain == "server" && here {
+            brain = replies.isEmpty ? "For planning, your requests and the text in your windows stay here on this Mac." : "I plan actions on this Mac."
+        } else { brain = "For longer requests I send what you ask, the text of the window in front, the titles of the others, and your notes and timers\(s.pictures && s.brain != "antigravity" ? ", and pictures of windows when they are needed" : "") to \(to ?? (host.isEmpty ? "the server you chose" : "your server, \(host)"))." }
+        return speech + brain + replies + " Only when you ask for it, a town goes to Open-Meteo for the weather, programs are looked up with Homebrew and GitHub, and a helper you give to Claude, ChatGPT or Gemini sends its question there. My makers get nothing."
     }
 }
