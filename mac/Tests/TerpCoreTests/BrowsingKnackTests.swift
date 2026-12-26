@@ -57,6 +57,87 @@ private final class TabServices: Services {
 }
 
 @Suite struct BrowserDestination {
+    @Test(arguments: ["confirmed", "partial text only", "late strip", "lost receipt", "stop"])
+    func hiddenSafariRechecksTheWholePageBeforeActing(_ mode: String) async throws {
+        let s = browser([]), service = TabServices(), (p, brain) = pilot(Desk(s), [], service)
+        s.title = "Upload"; s.scrollAnchor = 100
+        var uploaded = false, queued = false, complete = 0, clock = ContinuousClock.now
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        s.onRead = { page in
+            if !service.did.isEmpty, mode != "lost receipt" {
+                page.partial = false
+                page.rows = [Row(id: 2, kind: .tab, label: "Upload", selected: false),
+                             Row(id: 3, kind: .tab, label: "New Tab", selected: true)]
+            } else {
+                page.partial = true; page.scrollAnchor = nil
+                page.rows = [Row(id: 1, kind: .text, label: uploaded ? "Uploaded" : "Uploading", web: true)]
+            }
+        }
+        // After dispatch starts, one watch read and two preflight scans
+        // agree. The last check before sending sees a new background tab.
+        let revealed = [Row(id: 2, kind: .tab, label: "Upload", selected: true),
+                        Row(id: 3, kind: .tab, label: "Upload", selected: false)]
+        s.onNativeTabs = { _ in mode == "late strip" && complete == 7 ? revealed : [] }
+        s.onReadAll = { page in
+            complete += 1
+            page.partial = false; page.scrollAnchor = 100
+            if mode == "late strip", complete == 8 { page.rows += revealed }
+            if mode == "partial text only" { page.rows = [] }
+            if queued && mode == "stop" { p.halt() }
+        }
+        let w = try Watch(s, .shows("Uploaded"), goal: "open a new tab")
+        try w.beforeArming()
+        #expect(complete == 2)
+        uploaded = true
+        #expect(w.look() == .nothing)
+        let news = w.look()
+        #expect(complete == 4 && service.did.isEmpty)
+        if mode == "partial text only" { #expect(news == .nothing); return }
+        guard case .happened = news else { Issue.record("The complete Safari page did not trigger"); return }
+        queued = true
+        let result = await p.follow(w)
+        #expect(brain.asked.isEmpty && s.did.isEmpty)
+        if mode == "late strip" { #expect(complete == 8 && result?.status == .fail && service.did.isEmpty) }
+        else if mode == "stop" { #expect(result?.status == .stopped && service.did.isEmpty) }
+        else {
+            #expect(service.did == ["new tab"])
+            #expect(result?.status == (mode == "confirmed" ? .done : .unproven))
+        }
+    }
+
+    @Test(arguments: ["partial", "missing", "error", "no identity", "new document", "new URL",
+                      "short conflict", "native conflict", "selection changed"])
+    func incompleteSafariReadsCannotProveTheHiddenTab(_ mode: String) async throws {
+        let s = browser([]), service = TabServices(), (p, brain) = pilot(Desk(s), [], service)
+        s.title = "Upload"; s.scrollAnchor = 100
+        let w = try Watch(s, .shows("Uploaded"), goal: "open a new tab")
+        let tabs = [Row(id: 2, kind: .tab, label: "Upload", selected: true),
+                    Row(id: 3, kind: .tab, label: "Upload", selected: false)]
+        s.onRead = { page in
+            page.partial = true
+            page.rows = [Row(id: 1, kind: .text, label: "Uploaded", web: true)]
+            if mode == "short conflict" { page.rows += tabs }
+        }
+        s.onNativeTabs = { _ in
+            if mode == "missing" { return nil }
+            if mode == "error" { throw Trouble("unreadable strip") }
+            return ["native conflict", "selection changed"].contains(mode) ? tabs : []
+        }
+        s.onReadAll = { page in
+            page.partial = mode == "partial"
+            if mode == "new URL" { page.url = "https://shop.example/elsewhere" }
+            if mode == "no identity" { page.scrollAnchor = nil }
+            if mode == "new document" { page.scrollAnchor = 101 }
+            if mode == "selection changed" {
+                page.rows += tabs; page.rows[1].selected = false; page.rows[2].selected = true
+            }
+        }
+        #expect(throws: Trouble.self) { try w.beforeArming() }
+        #expect(w.look() == .nothing && w.look() == .nothing)
+        let result = await p.follow(w)
+        #expect(result?.status == .fail && service.did.isEmpty && s.did.isEmpty && brain.asked.isEmpty)
+    }
+
     @Test func identicalWatchesOnlyReplaceTheSameTab() throws {
         let s = browser([])
         s.rows = [Row(id: 1, kind: .tab, label: "Upload", selected: true),
