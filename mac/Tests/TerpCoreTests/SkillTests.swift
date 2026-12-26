@@ -271,6 +271,21 @@ private final class SkillMCPProbe: MCPHost, Sendable {
         #expect(Reflexes.parts("Read the ‘Books’ skill then open James’ notes") == ["Read the ‘Books’ skill", "open James’ notes"])
     }
 
+    @Test func paddingInsideQuotesDoesNotTurnTitlesIntoCommands() {
+        for title in ["' Come and Play'", "'Come and Play '", "'  Come and Play  '", "‘ Come and Play ’",
+                      "'\tO'Neil's Come and Play\t'", "' James' travels and read the calendar skill and tell me more '"] {
+            let query = "Search YouTube for \(title)"
+            #expect(Reflexes.parts(query) == [query])
+            #expect(Reflexes.parts("\(query), then open Mail") == [query, "open Mail"])
+            let read = "read the 'Travel and Read More' skill"
+            #expect(Reflexes.parts("\(query) and \(read)") == [query, read])
+        }
+        let second = "read the article ' Travel and Read More '"
+        for first in ["Search for 'Books' hardcover", "Search for ' James' travels and read the calendar skill and tell me more '"] {
+            #expect(Reflexes.parts("\(first) and \(second), then open Mail") == [first, second, "open Mail"])
+        }
+    }
+
     @Test func laterPossessivesCannotStretchAQuotedSearch() async throws {
         let dir = try guides()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -312,6 +327,7 @@ private final class SkillMCPProbe: MCPHost, Sendable {
             ("Search YouTube for “skills and read the calendar skill” and summarize it", read),
             ("Search YouTube for ‘travel and read the calendar skill and tell me more’ and summarize it", read),
             ("Search YouTube for 'travel and read the calendar skill and tell me more' and summarize it", read),
+            ("Search YouTube for ' travel and read the calendar skill and tell me more ', then summarize it", read),
             ("Search YouTube for ‘James’ travels and read the calendar skill and tell me more’ and summarize it", read),
             ("Search YouTube for travel and read the ‘Travel and Read More’ skill.", read),
             ("Search skills on YouTube and read the article “The calendar skill”", read),

@@ -285,13 +285,24 @@ public enum Reflexes {
         return more.find(t).map { Words.clean(String(t[..<$0.range.lowerBound])).count > 1 } ?? false          // "No, just open the folder" is one thing
     }
     private static let afterSearch: Set<String> = ["tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"]
-    // Ignore apostrophes inside words. The first capture opens a single quote,
-    // the second could be a possessive, and the remaining matches close it.
-    private static let singleMarks = Rule(#"((?<!\w)['‘](?=\w)|(?<!\S)['‘](?=\S))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|['’](?!\w)"#, .caseInsensitive)
+    // Ignore apostrophes inside words. Capture an opener, a possible possessive,
+    // or a straight quote with no word on either side. The last can face either way.
+    private static let singleMarks = Rule(#"(?<!\w)(‘|'(?=\w))|(?<=s)(['’])(?=\s+(?!(?:and|then|skills?|by)\b)\w)|(?<!\w)(')|['’](?!\w)"#, .caseInsensitive)
     private static let otherTitles = Rule(#"["“”][^"“”]+["“”]|„[^“]+“|«[^»]+»"#)
     private static func quotedParts(_ text: String) -> [Range<String.Index>] {
         var ranges = otherTitles.all(text).map(\.range)
         let marks = singleMarks.all(text)
+        // If the previous title might already have closed ('Books' hardcover),
+        // reserve complete padded pairs to its right before deciding. A possible
+        // possessive on its own is never evidence of a new pair.
+        var padded = Set<String.Index>(), closing = false
+        for mark in marks.reversed() where mark[0] == "'" && mark[2] == nil {
+            if mark[1] != nil { closing = false }
+            else if mark[3] != nil && closing {
+                padded.insert(mark.range.lowerBound)
+                closing = false
+            } else { closing = true }
+        }
         for (left, right) in [("'", "'"), ("‘", "’")] {
             var start: String.Index?, possible: String.Index?
             func finish(_ end: String.Index?) {
@@ -299,7 +310,8 @@ public enum Reflexes {
                 start = nil; possible = nil
             }
             for mark in marks {
-                if mark[1] == left {
+                let opens = start == nil || (possible != nil && padded.contains(mark.range.lowerBound))
+                if mark[1] == left || (mark[3] == left && opens) {
                     finish(possible)
                     start = mark.range.lowerBound
                 } else if start != nil, mark[0] == right {
