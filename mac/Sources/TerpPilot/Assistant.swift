@@ -57,9 +57,27 @@ import TerpCore
     private(set) var awaits = false                              // it is on, but only for "Hey Terp"
     var mood: Mark.Mood { phase == .holding ? .ask : phase == .working ? .working : failed ? .broken : open && !muted ? .on : .off }
     func retryShortcut() {
-        // Keep the key-up event for a press already in progress.
-        guard !isDown else { return }
-        shortcut = key.use(prefs.shortcut)
+        // Reclaim the same key on Retry or after returning to this session.
+        // Keep the release for a genuine push-to-talk or approval press.
+        guard !locked, !isDown else { pendingRetry = true; return }
+        pendingRetry = false
+        shortcut = key.use(prefs.shortcut, refresh: true)
+    }
+
+    private func suspendKey(_ reason: TalkKeyState.Interruption) {
+        talkKey.suspend(reason)
+        key.discardEvents()
+        penKey.discardEvents()
+        waker.close()
+        awayFromKeyboard()
+        hangUp()
+    }
+
+    private func resumeKey(_ reason: TalkKeyState.Interruption) {
+        guard talkKey.resume(reason) else { return }
+        key.discardEvents()
+        penKey.discardEvents()
+        retryShortcut()
     }
 
     // MARK: parts
@@ -69,7 +87,7 @@ import TerpCore
     @ObservationIgnored private let ears = Ears()
     @ObservationIgnored private let voice = Voice()
     @ObservationIgnored private let waker = Waker()
-    @ObservationIgnored private var dozing = false               // the Mac sleeps
+    @ObservationIgnored private var talkKey = TalkKeyState()
     @ObservationIgnored private var woken = false                // this call began with the phrase
     @ObservationIgnored private let desktop: MacDesktop
     @ObservationIgnored private let pilot: Pilot
@@ -91,7 +109,7 @@ import TerpCore
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var ticker: Timer?
-    @ObservationIgnored private var pressed = Date()
+    @ObservationIgnored private var pendingRetry = false
     @ObservationIgnored private var pushing = false
     @ObservationIgnored private var answerPress: Ears.AnswerPress?
     var answerHint: String {
@@ -103,7 +121,7 @@ import TerpCore
         return tongue.choice
     }
     @ObservationIgnored private var escaped = Date.distantPast
-    @ObservationIgnored private var isDown = false               // the key, at this moment
+    private var isDown: Bool { talkKey.down }
     @ObservationIgnored private var opening = false
     @ObservationIgnored private var lastWord = Date()
     @ObservationIgnored private var shownAt = Date()
@@ -126,7 +144,7 @@ import TerpCore
     @ObservationIgnored private var writer: Task<Void, Never>?
     @ObservationIgnored private var looking = false              // at what is waited for
     @ObservationIgnored private var lookedAt = Date.distantPast
-    @ObservationIgnored private var locked = false
+    private var locked: Bool { !talkKey.available }
     private(set) var streamed = ""                               // of an answer that is still being written
 
     // Other programs, see OutsideServer.
@@ -171,10 +189,10 @@ import TerpCore
         voice.changed = { [weak self] on in self?.sounding(on) }
         waker.changed = { [weak self] on in self?.awaits = on }
         waker.news = { [weak self] e in self?.wake(e) }
-        key.down = { [weak self] in Task { @MainActor in self?.keyDown() } }
-        key.up = { [weak self] in Task { @MainActor in self?.keyUp() } }
-        penKey.down = { [weak self] in Task { @MainActor in self?.penDown() } }
-        penKey.up = { [weak self] in Task { @MainActor in self?.penUp() } }
+        key.down = { [weak self] time in self?.keyDown(at: time) }
+        key.up = { [weak self] time in self?.keyUp(at: time) }
+        penKey.down = { [weak self] _ in self?.penDown() }
+        penKey.up = { [weak self] _ in self?.penUp() }
         overlay.pointer = prefs.pointer; overlay.recorded = prefs.recorded; DiagramWindow.shared.recorded = prefs.recorded
         beat()
     }
@@ -195,15 +213,24 @@ import TerpCore
         Task.detached(priority: .utility) { Knacks.warm() }          // or the first request would wait for it
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"), object: nil, queue: .main) { _ in MainActor.assumeIsolated { Keys.learn() } }
         // Nobody is there to talk to: the microphone closes, and nothing waits for a yes.
-        let away: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.waker.close(); self.awayFromKeyboard(); self.hangUp() } }
+        func observe(_ center: NotificationCenter, _ event: Notification.Name, _ reason: TalkKeyState.Interruption, returning: Bool = false) {
+            center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if returning { self?.resumeKey(reason) } else { self?.suspendKey(reason) }
+                }
+            }
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        observe(workspace, NSWorkspace.willSleepNotification, .sleep)
+        observe(workspace, NSWorkspace.didWakeNotification, .sleep, returning: true)
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification, .session)
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification, .session, returning: true)
+        let distributed = DistributedNotificationCenter.default()
+        observe(distributed, .init("com.apple.screenIsLocked"), .lock)
+        observe(distributed, .init("com.apple.screenIsUnlocked"), .lock, returning: true)
         // The numbers belong to the window they were made for.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } } } }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.permits.look(); self?.listenForEscape() } }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] n in MainActor.assumeIsolated { self?.dozing = true }; away(n) }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.dozing = false } }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: away)
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] n in MainActor.assumeIsolated { self?.locked = true }; away(n) }
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.locked = false } }
         retryShortcut(); penName = penKey.usePen() ?? ""; pilot.sight = { [weak self] s in await Camera.of(s, keep: await MainActor.run { self?.prefs.pictures == true }, hidden: { self?.desktop.hidden() ?? [] }, closed: self?.services.closed) }
         openGate()
         if CGPreflightScreenCaptureAccess() { Task.detached(priority: .utility) { Eyes.warm() } }
@@ -269,8 +296,18 @@ import TerpCore
 
     // MARK: the call
 
-    private func keyDown() {
-        pressed = Date(); pushing = !open && !opening; isDown = true
+    // A failed or declined start has no call to hang up. Its eventual
+    // release must never finish a later call made from Home.
+    private func discardTalkPress() {
+        answerPress = nil
+        talkKey.discard()
+        pushing = false
+        if pendingRetry, !locked { retryShortcut() }
+    }
+
+    private func keyDown(at time: Double) {
+        guard talkKey.press(at: time) else { return }
+        pushing = !open && !opening
         if open, endAfter, ears.needsAnswerHold, phase == .holding {
             answerPress = ears.pressForAnswer(when: !settling && !speaking && Date() >= deaf)
             if answerPress == .listening { sub = ui("Listening for your answer…") }
@@ -299,19 +336,20 @@ import TerpCore
             hangUp()
         }
     }
-    private func keyUp() {
-        isDown = false
+    private func keyUp(at time: Double) {
+        guard let held = talkKey.release(at: time) else { return }
+        defer { if pendingRetry { retryShortcut() } }
         let answering = answerPress != nil
         if let press = answerPress {
             answerPress = nil
             guard open, phase == .holding else { return }
-            switch press.release(after: Date().timeIntervalSince(pressed)) {
+            switch press.release(after: held) {
             case .hangUp: return end()
             case .ignore: return
             case .submit: sub = answerHint
             }
         } else {
-            guard pushing, Date().timeIntervalSince(pressed) > 0.4 else { return }      // held down: push to talk
+            guard pushing, held > 0.4 else { return }      // held down: push to talk
         }
         ears.finishCapture()
         endAfter = true
@@ -342,8 +380,8 @@ import TerpCore
     func toggle() { open || opening ? end() : call() }
 
     func call() {
-        guard !open, !opening else { return }
-        guard prefs.ready else { return show("home") }          // first choose what Terp may do, and who thinks
+        guard !locked, !open, !opening else { return }
+        guard prefs.ready else { discardTalkPress(); return show("home") }
         opening = true; endAfter = false; woken = false; settling = false; failed = false; typing = false
         round += 1
         let mine = round, start = ears.open(after: waker.close())
@@ -360,6 +398,7 @@ import TerpCore
                 NSSound(named: "Tink")?.play()
                 names(); if !pen { Task { await brains.warm().value; if mine == round { readAhead() } } }
             } catch {
+                discardTalkPress()
                 pen = false; penDone = false; marked = nil; endAfter = false; settling = false
                 if phase == .opening { phase = .asleep }
                 tell((error as? Down)?.description ?? "The microphone could not be opened.", bad: true)
@@ -388,7 +427,7 @@ import TerpCore
         pilot.forgetOpenedApp(keepPlan: keep)
         if open || opening { waker.before = ears.close() }
         if !keep, job != nil { sheet += 1 }                 // what should be written after this job is not any more: nobody knows where the cursor is then
-        answerPress = nil
+        discardTalkPress()
         round += 1; pen = false; penDone = false; marked = nil; open = false; opening = false; dictating = false; muted = false; ears.muted = false; endAfter = false; settling = false; heard = ""; aiming = nil
         if phase == .holding { sub = answerHint }
         if !busy { phase = .asleep; put("") }
@@ -490,7 +529,7 @@ import TerpCore
     }
 
     private func tick() {
-        waker.look(want: prefs.wake && prefs.ready && permits.mic && !locked && !dozing && !open && !opening, hush: speaking || Date() < deaf)
+        waker.look(want: prefs.wake && prefs.ready && permits.mic && !locked && !open && !opening, hush: speaking || Date() < deaf)
         if waker.called { shownAt = Date() }
         for a in services.due() { ring(a) }
         askKnacks()
@@ -671,7 +710,7 @@ import TerpCore
     // MARK: the key for dictation. Hold it, speak, let go. No call, and no brain, unless something is selected and the words say how to change it.
 
     private func penDown() {
-        guard !open, !opening, !busy, job == nil, !pen else { return }
+        guard !locked, !open, !opening, !busy, job == nil, !pen else { return }
         guard prefs.ready else { return show("home") }
         voice.hush(); pen = true; penAt = Date()
         let desktop = desktop
@@ -1121,6 +1160,9 @@ import TerpCore
     /// Listens without a microphone: `demoHear` brings the words instead. From there on everything is real.
     func demo() { prefs.ready = true; prefs.speaks = false; open = true; phase = .listening; ticker = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } } }
     func demoHear(_ t: String) { ears.levels.pretend(); hear(t) }
+    func demoTalkDown(at time: Double) { keyDown(at: time) }
+    func demoTalkUp(at time: Double) { keyUp(at: time) }
+    var hasTalkPressForTest: Bool { isDown || pushing || settling || endAfter }
     func agePromptForTest() { askedAt = askedAt.advanced(by: .seconds(-181)) }
     func pretendAsk(_ q: String, caption: String? = nil) async -> Bool { await ask(q, caption: caption) }
     func pretend(_ p: Phase, open o: Bool = true, _ l: String, sub s: String = "", yours y: Bool = false, took t: String = "", question q: String = "", history h: [Record]? = nil, routines r: [Routine]? = nil, notes n: [String]? = nil, privates v: [Shut]? = nil, alarms a: [Alarm]? = nil, undo: Bool = false, watches w: [Watch] = [], plans p2: [Planned]? = nil) {

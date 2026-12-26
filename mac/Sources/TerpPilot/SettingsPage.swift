@@ -41,7 +41,7 @@ struct SettingsPage: View {
             Heading(text: "Talking")
             Block {
                 Line(title: "Shortcut", about: shortcutHelp) {
-                    if terp.shortcutTaken { Button("Retry") { terp.retryShortcut() }.accessibilityLabel("Retry selected shortcut") }
+                    Button("Retry") { terp.retryShortcut() }.accessibilityLabel("Retry selected shortcut")
                     Picker("Shortcut", selection: $terp.prefs.shortcut) { ForEach(Shortcut.choices.indices, id: \.self) { Text(Shortcut.choices[$0].name).tag($0) } }.labelsHidden().fixedSize()
                 }
                 Line(title: "Language", about: spoken) {
