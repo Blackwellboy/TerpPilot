@@ -15,9 +15,14 @@ public final class Watch: Identifiable, @unchecked Sendable {
     public let goal: String?
     let until: Until
     private let screen: Screen, bar: Int?, home: String, bundle: String, browser: Bool, allowed: Bool
-    // AX row IDs belong to one reader. Keep the selection from this watch's
-    // own fresh scan, never the caller's cached rows or another window scan.
-    private var tabSource: (page: String, selected: Int?)?
+    private enum Identity: Equatable {
+        case native(AXScreen.WatchIdentity)
+        case local(ObjectIdentifier, Int)
+    }
+    private struct TabSource: Equatable {
+        let page: String, hidden: Bool, identity: Identity
+    }
+    @Locked private var tabSource: TabSource? = nil
     private var missed = 0, sure = 0, last = "", unseen = 0
     var whole = Date()                                  // when all of it was read last
     private var mark: (id: Int, n: Double, text: String)?              // the number, or what stood beside the words, at the beginning
@@ -74,7 +79,9 @@ public final class Watch: Identifiable, @unchecked Sendable {
         }
         bar = id; what = name + (goal.map { ", then: \($0.cut(80))" } ?? "")
         if browser, needsWindow, let goal, Reflexes.parts(goal).contains(where: Reflexes.relativeTab) {
-            tabSource = (page, try selectionAfterRead())
+            let selected = try selectionAfterRead()
+            guard let pin = identity(selected) else { throw Trouble("I couldn't identify the watched tab") }
+            tabSource = TabSource(page: page, hidden: selected == nil, identity: pin)
         }
         if canAct { try requireTarget(screen) }
         if until == .changes(nil) { first = Watch.texts(screen); before = first; tops = Watch.places(screen) }
@@ -145,7 +152,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     nonisolated(unsafe) static var pause = 10.0
     public func same(as o: Watch) -> Bool {
         key == o.key && until == o.until && goal == o.goal && bar == o.bar &&
-            (!canAct || bundle == o.bundle && browser == o.browser && home == o.home && tabSource?.page == o.tabSource?.page)
+            (!canAct || bundle == o.bundle && browser == o.browser && home == o.home && tabSource == o.tabSource)
     }
     public var progress: String { last }
     #if DEBUG
@@ -177,7 +184,8 @@ public final class Watch: Identifiable, @unchecked Sendable {
     private func selectionAfterRead() throws -> Int? {
         let strip: [Row]
         if screen.partial {
-            guard let native = try screen.readNativeTabs(), !native.isEmpty else { throw Trouble("I couldn't verify the watched tab") }
+            guard let native = try screen.readNativeTabs(), !native.isEmpty, agrees(screen.tabs, with: native)
+            else { throw Trouble("I couldn't verify the watched tab") }
             strip = native
         } else { strip = screen.tabs }
         return try selectedTab(strip)
@@ -191,12 +199,89 @@ public final class Watch: Identifiable, @unchecked Sendable {
         return selected[0].id
     }
 
-    func requireTabSource() throws {
+    private func identity(_ selected: Int?, on reader: Screen? = nil) -> Identity? {
+        let reader = reader ?? screen
+        if let ax = reader as? AXScreen { return ax.watchIdentity(selected: selected).map(Identity.native) }
+        // Row numbers on other readers are local to that particular reader.
+        guard let id = selected ?? reader.scrollAnchor else { return nil }
+        return .local(ObjectIdentifier(reader), id)
+    }
+
+    private func sameSelection(_ selected: Int?) -> Bool {
+        guard let source = tabSource else { return true }
+        if !source.hidden { return selected != nil && identity(selected) == source.identity }
+        // A background tab may reveal Safari's strip. Pin the newly visible
+        // button only if this fresh read still shows the original web area.
+        guard identity(nil) == source.identity else { return false }
+        if let selected {
+            // A partial page scan followed by a separate strip scan must
+            // have seen this selection alongside the web area as well.
+            guard screen.tabs.contains(where: { $0.id == selected && $0.selected == true }),
+                  let button = identity(selected) else { return false }
+            tabSource = TabSource(page: source.page, hidden: false, identity: button)
+        }
+        return true
+    }
+
+    /// Only a watch already pinned to Safari's single document can use a
+    /// complete page scan as evidence that the strip is still hidden.
+    func readSourceTabs(_ s: Screen, retryAll: Bool = false) throws -> [Row] {
+        guard let source = tabSource, source.hidden else { return try s.readTabs(retryAll: retryAll) }
+        try requireTarget(s)
+        try s.read()
+        guard let strip = try safariTabs(s, source) else { throw Trouble("the watched page changed") }
+        return strip
+    }
+
+    private func agrees(_ seen: [Row], with native: [Row]) -> Bool {
+        let ids = Set(seen.map(\.id))
+        return native.filter { ids.contains($0.id) }.elementsEqual(seen, by: { $0.id == $1.id && $0.selected == $1.selected })
+    }
+
+    /// nil means another document is in front. Wait for the original during a
+    /// poll, but never arm or act on the other page. Missing evidence is an error.
+    private func safariTabs(_ s: Screen, _ source: TabSource) throws -> [Row]? {
+        try requireTarget(s)
+        if let document = identity(nil, on: s), document != source.identity { return nil }
+        if s.partial {
+            let seen = s.tabs
+            guard let native = try s.readNativeTabs(), agrees(seen, with: native)
+            else { throw Trouble("I couldn't verify the watched tab") }
+            let selected = try selectedTab(native)
+            try requireTarget(s)
+            try s.readAll()
+            try requireTarget(s)
+            if let document = identity(nil, on: s), document != source.identity { return nil }
+            if s.partial {
+                // An empty strip needs a complete page. A visible selection
+                // must occur in the same scan as the original web area.
+                let rows = s.tabs
+                guard let selected, identity(nil, on: s) == source.identity,
+                      rows.contains(where: { $0.id == selected && $0.selected == true }), agrees(rows, with: native)
+                else { throw Trouble("I couldn't verify the watched tab") }
+                return native
+            }
+            guard native.elementsEqual(s.tabs, by: { $0.id == $1.id && $0.selected == $1.selected })
+            else { throw Trouble("I couldn't verify the watched tab") }
+        }
+        guard identity(nil, on: s) == source.identity else { throw Trouble("I couldn't verify the watched page") }
+        return s.tabs
+    }
+
+    func requireTabSource(expectedHidden: Bool? = nil) throws {
         guard let tabSource else { return }
-        try requireTarget(screen)
-        let strip = try screen.readNativeTabs() ?? screen.readTabs()
-        try requireTarget(screen)
-        guard try selectedTab(strip) == tabSource.selected else { throw Trouble("the watched tab changed") }
+        // A native strip scan alone would leave the old web area cached.
+        let strip: [Row]
+        if tabSource.hidden { strip = try readSourceTabs(screen) }
+        else {
+            try requireTarget(screen)
+            strip = try screen.readNativeTabs() ?? screen.readTabs()
+            try requireTarget(screen)
+        }
+        // The final send must use the same visible/hidden receipt as its
+        // preflight. A late strip cannot be adopted as a new starting point.
+        if let expectedHidden, expectedHidden != strip.isEmpty { throw Trouble("the watched tab changed") }
+        guard try sameSelection(selectedTab(strip)) else { throw Trouble("the watched tab changed") }
     }
 
     func requireTarget(_ s: Screen?) throws {
@@ -245,12 +330,25 @@ public final class Watch: Identifiable, @unchecked Sendable {
             try screen.read()
             if away { sure = 0; return .nothing }
             // In a large window the ordinary look ends before all of it was read. Then a long one now and then, and at once to be sure of something.
-            if screen.partial, !sees {
-                guard sure > 0 || Date().timeIntervalSince(whole) >= (presses ? min(2, Watch.pause) : Watch.pause) else { return .nothing }
-                whole = Date(); try screen.readAll()          // also after one that failed, the next waits its turn
+            var verifiedStrip: [Row]?
+            let missing = screen.partial && !sees
+            if missing || (screen.partial && tabSource?.hidden == true) {
+                guard !missing || sure > 0 || Date().timeIntervalSince(whole) >= (presses ? min(2, Watch.pause) : Watch.pause) else { return .nothing }
+                whole = Date()          // also after one that failed, the next waits its turn
+                if let source = tabSource, source.hidden {
+                    guard let strip = try safariTabs(screen, source) else {
+                        missed = 0; sure = 0; return .nothing
+                    }
+                    verifiedStrip = strip
+                } else { try screen.readAll() }
                 if away { sure = 0; return .nothing }
             }
-            if let tabSource, try selectionAfterRead() != tabSource.selected { sure = 0; return .nothing }
+            if tabSource != nil {
+                let selected: Int?
+                if let verifiedStrip { selected = try selectedTab(verifiedStrip) }
+                else { selected = try selectionAfterRead() }
+                guard !away, sameSelection(selected) else { missed = 0; sure = 0; return .nothing }
+            }
             missed = 0
         } catch { missed += 1; sure = 0; return missed > (presses ? 25 : 4) ? .lost("I can't see \(app) any more, so I don't know whether it finished") : .nothing }
         if cancelled { return .nothing }

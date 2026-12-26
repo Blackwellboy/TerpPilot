@@ -914,6 +914,23 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// A page in a browser, or in an app made of one. `off`: what is in it, but not in sight.
     private struct Page { let element: AXUIElement; var area: CGRect, off: [(e: AXUIElement, at: CGRect)] }
     private var page: Page?
+
+    // A watch can compare the identities from two readers of one window,
+    // but cannot use them to read or act on the underlying control.
+    struct WatchIdentity: Equatable {
+        fileprivate let element: AXUIElement
+        static func == (a: Self, b: Self) -> Bool { CFEqual(a.element, b.element) }
+    }
+
+    func watchIdentity(selected: Int?) -> WatchIdentity? {
+        lock.withLock {
+            guard let selected else { return page.map { WatchIdentity(element: $0.element) } }
+            // A native strip read assigns numbers without replacing the page rows.
+            let tab = elements[selected] ?? numbers.first(where: { $0.value == selected })?.key
+            return tab.map { WatchIdentity(element: $0) }
+        }
+    }
+
     public var scrollAnchor: Int? {
         lock.withLock { (scroller ?? page?.element).map { number($0) } }
     }

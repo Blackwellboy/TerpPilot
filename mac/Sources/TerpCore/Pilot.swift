@@ -2209,17 +2209,20 @@ public final class Pilot: @unchecked Sendable {
     /// A delayed command must not adopt a replacement tab while reading the
     /// strip. Site alone cannot distinguish two tabs of the same service.
     private func sourceTabs(_ s: Screen, retryAll: Bool = false) throws -> [Row] {
-        guard Self.followTarget != nil else { return try s.readTabs(retryAll: retryAll) }
+        guard let watch = Self.followTarget?.watch else { return try s.readTabs(retryAll: retryAll) }
         try checkFollowTarget()
         let page = s.currentPage
-        let original = try s.readTabs(retryAll: retryAll)
+        let original = try watch.readSourceTabs(s, retryAll: retryAll)
         try check()
         try checkFollowTarget()
         guard !page.isEmpty, page == s.currentPage else {
             throw Trouble("the watched tab changed")
         }
-        // Prefer just the native controls for the final check on a long page.
-        let current = try s.readNativeTabs() ?? s.readTabs(retryAll: retryAll)
+        // An empty strip cannot identify a hidden Safari tab. In that case
+        // check the web area again. Visible tabs can use their native IDs.
+        let current: [Row]
+        if original.isEmpty { current = try watch.readSourceTabs(s, retryAll: retryAll) }
+        else { current = try s.readNativeTabs() ?? watch.readSourceTabs(s, retryAll: retryAll) }
         try check()
         guard page == s.currentPage, current.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
               current.isEmpty || current.filter({ $0.selected == true }).count == 1,
@@ -2276,7 +2279,7 @@ public final class Pilot: @unchecked Sendable {
               (ids.count > 1 || act == "new tab")) else {
             throw Trouble("I couldn't verify the selected tab")
         }
-        try Self.followTarget?.watch.requireTabSource()
+        try Self.followTarget?.watch.requireTabSource(expectedHidden: hidden)
         try checkFollowTarget()
         try check()
         do { try send(s) }
