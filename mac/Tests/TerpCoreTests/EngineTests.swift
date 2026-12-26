@@ -85,6 +85,8 @@ final class Desk: Desktop {
         case "chrome": return ("Google Chrome", "com.google.Chrome")
         case "settings": return ("System Settings", "com.apple.systempreferences")
         case "home": return ("Home", "com.apple.Home")
+        case "music now": return ("Music Now", "test.music.now")
+        case "apple music": return ("Apple Music", "test.web.music")
         default: return nil
         }
     }
@@ -328,6 +330,19 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
             #expect(answer?.status == .ask && answer?.usedModel == false)
         }
         #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func aLongerInstalledNameCannotBeDiscardedAsPoliteness() async {
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        d.apps.formUnion(["music now", "apple music"])
+        for goal in ["Open Music Now and shut it down", "Open Music Now please, then shut it down",
+                     "Open Apple Music and shut it down"] {
+            let result = await p.run(goal, direct: true)
+            #expect(result?.status == .ask && d.did.isEmpty && brain.asked.isEmpty)
+        }
+        let result = await p.run("Open Music please, then shut it down", direct: true)
+        #expect(result?.status == .done && d.did == ["open music", "quit music"])
     }
 
     @Test func joinedQuitNeedsAnExplicitInstalledAppForAControlName() async {

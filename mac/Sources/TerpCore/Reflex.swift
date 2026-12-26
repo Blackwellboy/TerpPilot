@@ -348,16 +348,27 @@ public enum Reflexes {
     /// Bind "it" to the whole named subject. Ordinary navigation can drop
     /// "in Chrome" or restart at a second "open". Neither is safe for a quit.
     static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, rows: () -> [Row]) -> String? {
-        let said = civil(command)     // "please", never a browser, location or false start
-        guard let want = aim.full(said)?[2], !joinedUp.has(want) else { return nil }
+        let said = civil(command)
+        guard let want = aim.full(said)?[2], !joinedUp.has(want),
+              let full = aim.full(Words.joined(command))?[2] else { return nil }
         let explicit = want.hasSuffix(" app")
         let subject = explicit ? String(want.dropLast(4)) : want
         guard !itself.contains(subject), !subject.hasSuffix(" folder"), !subject.hasSuffix(" app") else { return nil }
+        // Courtesy words can be part of a real name ("Music Now, please").
+        // Check each longer subject before using a shorter name or an alias.
+        let name = subject == "apple music" ? "music" : subject
+        let words = full.split(separator: " ")
+        let start = subject.split(separator: " ").count
+        guard start > 0, start <= words.count else { return nil }
+        for n in start...words.count {
+            let exact = words.prefix(n).joined(separator: " ")
+            if exact != name, let alternative = desktop.named(exact),
+               alternative.bundle != desktop.named(name)?.bundle { return nil }
+        }
         // "Home" can mean a control. "The Home app" explicitly names an app.
         if explicit, same.contains(where: { $0.contains(subject) }) {
             return desktop.has(subject) ? subject : nil
         }
-        let name = subject == "apple music" ? "music" : subject
         return find(command, screen: screen, desktop: desktop, rows: rows) == .app(name) ? name : nil
     }
 
