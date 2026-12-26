@@ -321,6 +321,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 let id = number(e)
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
+                if !web && !asking && !topDialog && n.sub == "AXOutlineRow" { out[out.count - 1].nativeOutline = true }
                 if kind.holdsText { out[out.count - 1].clipField() }
                 if let rowName { out[out.count - 1].nameParts = rowName }
                 if chosenFolder { out[out.count - 1].completion = completion?.joined(separator: ", ") ?? n.original }
