@@ -57,6 +57,71 @@ private final class TabServices: Services {
 }
 
 @Suite struct BrowserDestination {
+    @Test(arguments: ["Go one tab to the right", "Go one more tab to the left", "Switch to the next tab", "Go to the previous tab"])
+    func directionalShortcutsWaitForTheBrowserName(_ prefix: String) async {
+        let chrome = browser([]), safari = browser([]), service = TabServices()
+        chrome.bundle = "com.google.Chrome"; chrome.app = "Google Chrome"
+        safari.key = 2
+        for page in [chrome, safari] {
+            page.rows = [Row(id: 1, kind: .tab, label: "First", selected: true),
+                         Row(id: 2, kind: .tab, label: "Second", selected: false)]
+        }
+        let desk = Desk(chrome), (p, brain) = pilot(desk, [], service)
+        #expect(!Reflexes.shaped(prefix))
+        #expect(await p.run(prefix, quick: true) == nil)
+        #expect(await p.run("next tab", quick: true) == nil)
+        #expect(service.did.isEmpty && brain.asked.isEmpty && chrome.did.isEmpty)
+        desk.front = safari
+        service.onAction = { _ in safari.rows[0].selected = false; safari.rows[1].selected = true }
+        let result = await p.run(prefix + " in Safari")
+        let left = prefix.contains("left") || prefix.contains("previous")
+        #expect(result?.status == .done && service.did == [left ? "previous tab" : "next tab"])
+        #expect(brain.asked.isEmpty && chrome.did.isEmpty)
+    }
+
+    @Test(arguments: ["before", "after", "both", "missing", "truncated", "conflict", "web", "wrong window",
+                      "stopped", "lost after", "stale selection", "unsupported command"])
+    func partialPagesNeedAnIndependentCompleteStrip(_ mode: String) async {
+        let safari = browser([]), desk = Desk(safari), service = TabServices()
+        safari.rows = [Row(id: 1, kind: .tab, label: "First", selected: true),
+                       Row(id: 2, kind: .tab, label: "Second", selected: false),
+                       Row(id: 3, kind: .tab, label: "Third", selected: false),
+                       Row(id: 4, kind: .text, label: "Long document", web: true)]
+        safari.partial = mode != "after"
+        if mode == "unsupported command" { safari.commands["ctrl+tab"] = "Verlauf/Nächsten Tab anzeigen" }
+        let (p, brain) = pilot(desk, [], service)
+        var clock = ContinuousClock.now, reads = 0
+        p.chromeNow = { clock = clock.advanced(by: .seconds(2)); return clock }
+        safari.onNativeTabs = { page in
+            reads += 1
+            var strip = page.tabs
+            switch mode {
+            case "missing": return nil
+            case "truncated": strip.removeLast()
+            case "conflict": strip.swapAt(1, 2)
+            case "web": strip[1].web = true
+            case "wrong window": desk.front = Fake(form)
+            case "stopped": p.halt()
+            case "lost after" where !service.did.isEmpty: return nil
+            default: break
+            }
+            return strip
+        }
+        service.onAction = { _ in
+            safari.partial = mode != "before"
+            if mode != "stale selection" { safari.rows[0].selected = false; safari.rows[1].selected = true }
+        }
+        let result = await p.run("Go one tab to the right in Safari")
+        let success = ["before", "after", "both"].contains(mode)
+        let sent = success || mode == "lost after" || mode == "stale selection"
+        #expect(service.did == (sent ? ["next tab"] : []) && brain.asked.isEmpty)
+        if success {
+            #expect(result?.status == .done && reads == (mode == "both" ? 2 : 1))
+        } else if sent { #expect(result?.status == .unproven) }
+        else if mode == "stopped" { #expect(result?.status == .stopped) }
+        else { #expect(result?.status != .done) }
+    }
+
     @Test(arguments: [
         #"{"do":"pc","act":"close tab"}"#,
         #"{"do":"key","keys":"cmd+w"}"#,

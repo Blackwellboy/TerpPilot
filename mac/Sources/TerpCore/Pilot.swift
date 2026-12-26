@@ -646,7 +646,7 @@ public final class Pilot: @unchecked Sendable {
             if case .quit = hit { return nil }
             if case .step(let args) = hit, FilesKnack.isCount(args) { return nil }
             if case .step(let args) = hit, args["do"] == "pc",
-               ["close", "close tab", "new tab", "shut down"].contains(args["act"] ?? "") { return nil }
+               ["close", "close tab", "new tab", "next tab", "previous tab", "shut down"].contains(args["act"] ?? "") { return nil }
         }
         // Nobody else can do these better. What goes wrong with them is told, not handed to a brain, which would set the timer twice, or undo what it should not.
         if guest, !Guests.quick(hit) { return nil }
@@ -784,10 +784,8 @@ public final class Pilot: @unchecked Sendable {
         try check()
         guard s.bundle == bundle, s.isBrowser, !s.isClosed, front() else { throw Trouble("I could not confirm the Chrome window in front") }
         screen = s
-        try s.read()
-        if s.partial { try s.readAll() }
-        let before = Set(s.tabs.map(\.id))
-        guard !s.partial, !before.isEmpty, let path = AXScreen.chromeTabPath(s),
+        let original = try s.readTabs(), before = Set(original.map(\.id))
+        guard !before.isEmpty, before.count == original.count, let path = AXScreen.chromeTabPath(s),
               Gate.risk(Step(["do": "menu", "path": path]), s, typed: nil) == nil else {
             throw Trouble("I could not verify Chrome's tab bar and New Tab command")
         }
@@ -799,10 +797,10 @@ public final class Pilot: @unchecked Sendable {
             try check()
             guard front() else { break }
             do {
-                try s.read()
+                let tabs = try s.readTabs()
                 try check()
-                let tabs = s.tabs, ids = Set(tabs.map(\.id)), selected = tabs.filter { $0.selected == true }
-                if !s.partial, tabs.allSatisfy({ $0.selected != nil }), ids.count == tabs.count, ids.count == before.count + 1, before.isSubset(of: ids),
+                let ids = Set(tabs.map(\.id)), selected = tabs.filter { $0.selected == true }
+                if tabs.allSatisfy({ $0.selected != nil }), ids.count == tabs.count, ids.count == before.count + 1, before.isSubset(of: ids),
                    selected.count == 1, !before.contains(selected[0].id), front() { return }
             } catch is Halt { throw Halt() } catch { if s.isClosed { break } }
             try await Task.sleep(for: .milliseconds(80))
@@ -2028,15 +2026,14 @@ public final class Pilot: @unchecked Sendable {
            Reflexes.BrowserScope.tabCommand(path, in: bundle) != act {
             throw Trouble("That shortcut is assigned to a different command")
         }
-        try s.read()
-        let tabs = s.tabs, ids = tabs.map(\.id)
+        let tabs = try s.readTabs(), ids = tabs.map(\.id)
         // Safari can hide the bar when there's just one tab. Bind that page
         // by its window title until the new tab exposes both native rows.
         let title = s.title.flat
         let hidden = bundle == "com.apple.Safari" && act == "new tab" && ids.isEmpty
             && !title.isEmpty && title != Closed.title && title != "private tab" && s.dialog == nil
         let index = tabs.firstIndex(where: { $0.selected == true })
-        guard front(), !s.partial, hidden || (Set(ids).count == ids.count &&
+        guard front(), hidden || (Set(ids).count == ids.count &&
               tabs.allSatisfy({ $0.selected != nil }) && tabs.filter({ $0.selected == true }).count == 1 &&
               (ids.count > 1 || act == "new tab")) else {
             throw Trouble("I couldn't verify the selected tab")
@@ -2050,10 +2047,10 @@ public final class Pilot: @unchecked Sendable {
             try check()
             guard front() else { break }
             do {
-                try s.read()
+                let current = try s.readTabs()
                 try check()
-                let current = s.tabs, selected = current.filter { $0.selected == true }
-                if !s.partial, current.allSatisfy({ $0.selected != nil }), selected.count == 1, front() {
+                let selected = current.filter { $0.selected == true }
+                if current.allSatisfy({ $0.selected != nil }), selected.count == 1, front() {
                     let next = current.map(\.id)
                     if hidden {
                         if current.count == 2, Set(next).count == 2,

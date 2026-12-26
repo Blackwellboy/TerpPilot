@@ -15,6 +15,8 @@ final class Fake: Screen {
     var cover: Shut?
     var onRead: (Fake) -> Void = { _ in }
     func read() throws { if isClosed { throw Closed.no }; onRead(self) }
+    var onNativeTabs: (Fake) throws -> [Row]? = { _ in nil }
+    func readNativeTabs() throws -> [Row]? { try onNativeTabs(self) }
     var pressed: [Int] = [], failing: Error?
     func press(_ r: Row) throws { if let failing { throw failing }; did.append("press \(r.label)"); pressed.append(r.id); onPress(self, r) }
     // A row may still show the prefix from the scan while a live AX read already sees another value.

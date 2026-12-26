@@ -198,6 +198,44 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// Reads the window again. A control keeps its number for as long as it is the same control.
     public func read() throws { try read(isBrowser ? 1.6 : 1.1, 900) }
     public func readAll() throws { try read(5, 4000) }
+
+    /// Retry only the browser's own controls, without walking the page or
+    /// replacing its rows. Use the same AX element numbers on both reads.
+    public func readNativeTabs() throws -> [Row]? {
+        lock.lock(); defer { lock.unlock() }
+        guard isBrowser else { return nil }
+        try check()
+        let end = Date().addingTimeInterval(0.8)
+        var result: [Row] = [], visits = 0
+        func walk(_ e: AXUIElement, _ depth: Int) throws -> Bool {
+            if stopped() { throw Halt() }
+            visits += 1
+            guard depth < 60, visits <= 1500, Date() < end,
+                  let v = AX.many(e, [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute]),
+                  v.count == 3, let role = v[0] as? String else { return false }
+            if ["AXWebArea", "AXMenuBar", "AXMenu", "AXSecureTextField"].contains(role) { return true }
+            if v[1] as? String == "AXTabButton" {
+                guard let n = node(e), n.sub == "AXTabButton", let f = n.frame,
+                      f.width > 1, f.height > 1, frame.intersects(f) else { return false }
+                let name = !n.title.isEmpty ? n.title : !n.about.isEmpty ? n.about : n.help
+                let selected = (n.value as? NSNumber).map { $0.intValue != 0 } ?? n.selected
+                result.append(Row(id: number(e), kind: .tab, label: closed.names(name) ? "private tab" : name,
+                                  selected: selected, enabled: n.enabled, frame: f))
+                return true
+            }
+            // A missing container may hide more tabs. Only known leaves can lack children.
+            guard let children = v[2] as? [AXUIElement] else { return Self.kinds[role] != nil }
+            for child in children {
+                guard try walk(child, depth + 1) else { return false }
+            }
+            return true
+        }
+        guard try walk(window, 0), Date() < end else { return nil }
+        covered.at = .distantPast
+        try check()
+        return result
+    }
+
     private func read(_ seconds: Double, _ most: Int) throws {
         lock.lock(); defer { lock.unlock() }
         covered.at = .distantPast
