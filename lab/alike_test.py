@@ -147,6 +147,8 @@ def cards():
     for k, (name, price) in enumerate(goods):
         x, y = 20 + 260 * (k % 4), 90 + 200 * (k // 4)
         shop += [thing("Text", name, x, y, 120, 24), thing("Text", f"€{price:.2f}", x, y + 42, 50), thing("Button", "Add to cart", x, y + 80, 90, 24, n=100 + k), thing("Button", "Save for later", x, y + 108, 110, 24, n=200 + k)]
+    names = [("Pine soap", 0), ("Pine soap refill", 1), ("Pine cleaner", 2)]; plain = [thing("Text", "My list", 20, 0, 400), thing("Text", "Some entries", 20, 40, 400)] + [x for name, k in names for x in (thing("Text", name, 20, 90 + 40 * k), thing("Button", "Edit", 200, 90 + 40 * k, 50, 24, n=400 + k))]
+    r = go("edit pine soap", Web(plain), [click(400), dict(do="look")], [dict(do="done", say="Done.")]); check("the heading over a short list is no part of its first entry", alike.which(Web(plain).read())[400] == 'beside "Pine soap"' and len(r.pressed) == 1 and "do you mean" not in r.say, (r.r, r.pressed))
     names = alike.which(Web(shop).read())
     check("a card is called by its name", names[102] == 'beside "Beeswax candle, €12.00"' and "Wool blanket" in names[203] and "Sort by" not in names[100], names)
     for said, i in (("Put a white mug in the cart.", 101), ("save the wool blanket for later", 203), ("Put the tea towel in the cart", 105)):

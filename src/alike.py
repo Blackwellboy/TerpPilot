@@ -61,8 +61,9 @@ def owned(ids, rows, things):
             if i is not None:
                 above[i].append((spots[i][1] - b[3], b[0], label))
     # the first of them would get the heading and whatever else stands over the list: nothing counts that is further up than it is with the others
-    far = sorted(max(gap for gap, _, _ in some) for some in above.values())
-    if len(far) > 1:
+    # (0 for those with nothing above them: in a plain list only the first one has something there)
+    far = sorted(max((gap for gap, _, _ in above.get(i, ())), default=0) for i in ids)
+    if above and len(far) > 1:
         far = max(1.3 * far[(len(far) - 1) // 2], 4) + 4
         above = defaultdict(list, {i: [x for x in some if x[0] <= far] for i, some in above.items()})
     return line, above
