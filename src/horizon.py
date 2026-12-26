@@ -1619,7 +1619,7 @@ class Match:
         lines, ambiguous, displaced = self._panel(window)
         return set() if ambiguous or displaced else fresh_decisions(decisions(lines), self.earlier)
 
-    def terminal(self, window, acted):
+    def terminal(self, window, acted, *, reread=None):
         """For a recap, stop locally at a new full result line. None means
         still playing. An ambiguous result stops play without a claim."""
         if not window or self.where != target(window):
@@ -1630,7 +1630,19 @@ class Match:
             return ""
         visible = decisions(lines)
         fresh = fresh_decisions(visible, self.earlier)
-        if not self.played or any(current_turn(line) for line in lines):
+        turn = any(current_turn(line) for line in lines)
+        if self.played and turn and fresh and reread:
+            # The score can arrive one paint before the old turn disappears.
+            # Don't mark it stale, spend another turn or play through it.
+            if ambiguous or not self.bound or getattr(window, "partial", False):
+                return ""
+            reread()
+            if self.where != target(window) or getattr(window, "partial", False) or self.evidence(window) != fresh:
+                return ""
+            # A lingering turn, a conflict or a lost result is inconclusive.
+            # A clear result still needs the usual independent confirmation.
+            return self.terminal(window, False) or ""
+        if not self.played or turn:
             self.earlier.update(visible)
             return None
         if ambiguous:

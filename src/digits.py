@@ -19,6 +19,7 @@ import native
 import overlay
 import page
 import reflex
+import tongue
 import words
 from draw import frame, u
 from fresh import changes
@@ -87,6 +88,88 @@ def number(text):
     elif len(x) == 3 and x[1] in ("0", "oh", "o") and all(re.fullmatch("[1-9]", t) for t in x[::2]):
         x = [x[0] + "0" + x[2]]
     return int(x[0]) if len(x) == 1 and x[0].isdigit() else None
+
+
+def mandarin_number(text):
+    """A whole number label, never the start of a name like 十四号线."""
+    m = re.fullmatch(r"(?:编号|編號)?\s*(\d{1,4}|[一二三四五六七八九十百两兩俩](?:\s*[一二三四五六七八九十百]){0,2})\s*[号號]?", text)
+    if not m:
+        return None
+    if m[1].isdecimal():
+        return int(m[1])
+    names = tongue.known("zh").numbers
+    said = tongue.plain(m[1])
+    if pair := re.fullmatch(r"([二三四五六七八九]) 十 ([一二三四五六七八九])", said):
+        return 10 * names[pair[1]] + names[pair[2]]
+    return names.get(said)
+
+
+def wraps(outer, group, order):
+    """A web link around a same-name button (or a tab around a link) is one control. The inner one stays."""
+    if not outer.get("web") or not outer["label"] or outer["role"] not in ("Hyperlink", "Button", "TabItem", "MenuItem"):
+        return False
+    return any(outer["label"] == r["label"] and r["role"] in ("Hyperlink", "Button") and r["role"] != outer["role"]
+               and order.get(outer["id"], 0) < order.get(r["id"], 0)
+               and (page.inside(r["at"], outer["at"]) or page.inside(outer["at"], r["at"])) for r in group)
+
+
+class NumberPress(dict):
+    """Keep the elements that proved a wrapper with this call, out of the step's recorded fields."""
+
+
+def number_providers(s, n, sight):
+    """None if another control could be meant. Only a proven parent can share the button's name."""
+    target = s.marks.get(n)
+    identity = target.get("id") if target else None
+    order, providers = None, {}
+    for rows in (s.marks, getattr(sight, "rows", {})):
+        for row in rows.values():
+            if not row or row is target or identity is not None and row.get("id") == identity:
+                continue
+            if mandarin_number((row.get("label") or "").strip()) != n:
+                continue
+            if rows is not s.marks and target and row.get("at") and target.get("at"):
+                if order is None:
+                    order = {r["id"]: i for i, r in enumerate(getattr(sight, "body", ()))}
+                if row.get("id") in order and wraps(row, (target,), order):
+                    # The layout also hides overlapping siblings. Only the accessibility tree can tell.
+                    inner, outer = target.get("el"), row.get("el")
+                    current = sight.rows.get(identity, {}).get("el")
+                    if not inner or not outer or not current:
+                        return None
+                    try:
+                        a = page.client()
+                        if not a.CompareElements(inner, current) or a.CompareElements(inner, outer):
+                            return None
+                        if page.Page.part_of(a.RawViewWalker.GetParentElement(inner), row):
+                            providers[identity], providers[row["id"]] = inner, outer
+                            continue
+                    except (page.comtypes.COMError, OSError, AttributeError, ValueError):
+                        return None
+            return None
+    return providers
+
+
+def same_providers(before, after):
+    if before is None or after is None or before.keys() != after.keys():
+        return False
+    try:
+        return all(page.client().CompareElements(el, after[i]) for i, el in before.items())
+    except (page.comtypes.COMError, OSError, AttributeError, ValueError):
+        return False
+
+
+def plain_number(text):
+    # A name in quotes, a question, a signed value or 14½ can all have become "click 14".
+    clause = getattr(text, "original", text).rstrip(" \t\r\n.,;!，。；！…")
+    said, where = tongue.flat(clause)
+    core, start = tongue.known("zh").peel(said)
+    if not core:
+        return False
+    # Allow a pause after 请 or before 谢谢, never inside the command. Keep any quotes and signs at the edges.
+    end = start + len(core)
+    left, right = where[start] if start else 0, where[end - 1] + 1 if end < len(said) else len(clause)
+    return all(c.isalpha() or c.isdecimal() or c.isspace() or c in ",，" and not left <= i < right for i, c in enumerate(clause))
 
 
 class Seen(Sight):
@@ -288,10 +371,22 @@ class Digits:
         if re.fullmatch(r"(?:pick|choose) one", t):
             return None                             # "pick one for me" is no number
         far = lambda n: n is None or n > 999 and not (s and n in s.marks)       # "open 2024" is a folder, unless there is such a number
+        asked = getattr(getattr(self.host, "terppilot", None), "open", False) or (self.keep or getattr(s, "auto", False)) and words.offers(getattr(getattr(self.host, "s", None), "saying", "") or "")      # numbers that are always there: "how many people?" was not about them
+        if s and tongue.code == "zh":
+            # The translator keeps the name after 点击 intact. Only the overlay knows it can be a number.
+            right = t.startswith("right click ")
+            click = right or t.startswith("click ")
+            n = mandarin_number(t.removeprefix("right click " if right else "click "))
+            if not far(n) and (click or not asked and n in s.marks):
+                if not plain_number(text) or (providers := number_providers(s, n, getattr(s, "sight", None))) is None:
+                    return dict(do="numbers", act="unclear", more=True)   # no fall-through to a button named 十四号
+                step = NumberPress(do="numbers", act="press", n=n, overlay=getattr(s, "born", 0) if n in s.marks else None,
+                                   more=True, **(dict(how="right") if right else dict(verb="click")))
+                step.providers = providers
+                return step
         loose = NAMED.search(t)
         if (m := PRESS.fullmatch(NAMED.sub(lambda m: words.SOUNDS[m[1]], t))) and not far(n := number(m[2])):
             return dict(do="numbers", act="press", n=n, verb=m[1], **(dict(more=True) if loose else self.more(n)))
-        asked = getattr(getattr(self.host, "terppilot", None), "open", False) or (self.keep or getattr(s, "auto", False)) and words.offers(getattr(getattr(self.host, "s", None), "saying", "") or "")      # numbers that are always there: "how many people?" was not about them
         if s and not asked and (n := self.meant(t)) in s.marks:         # after a question of ours it is his answer
             return dict(do="numbers", act="press", n=n, more=True)
         if not MAYBE.fullmatch(t) and (m := MIS.fullmatch(t)) and (n := self.meant(m[1], True)):
@@ -358,6 +453,8 @@ class Digits:
             self.acting = False
 
     def order(self, step, window, act):
+        if act == "unclear":
+            raise Trouble("That number is unclear. Hide numbers and say the control's name.")
         if act == "hide":
             if not self.shown and not self.keep:
                 raise Trouble("no numbers are showing")
@@ -374,6 +471,8 @@ class Digits:
         if act == "keep":
             return self.stay(window)
         s = self.shown
+        if "overlay" in step and (not step["overlay"] or not s or s.grid or s.born != step["overlay"]):
+            raise Trouble(STALE)
         if not s or window.at["window_id"] != s.hwnd or frame(s.hwnd) != s.frame and s.grid:
             self.hide(True)
             raise Trouble(STALE)
@@ -509,10 +608,8 @@ class Digits:
         same, lines = {}, {}
         for r in rows:
             same.setdefault(r["label"], []).append(r)
-        # A link that holds a button, or a tab that holds a link, with one name for both is one thing. The inner one stays: pressing it presses both
         order = {r["id"]: i for i, r in enumerate(sight.body)}         # a page lists what holds something before what is in it
-        double = {o["id"] for group in same.values() if len(group) > 1 for o in group if o["label"] and o["web"] and o["role"] in ("Hyperlink", "Button", "TabItem", "MenuItem")
-                  and any(r["role"] in ("Hyperlink", "Button") and r["role"] != o["role"] and order.get(o["id"], 0) < order.get(r["id"], 0) and (page.inside(r["at"], o["at"]) or page.inside(o["at"], r["at"])) for r in group)}
+        double = {o["id"] for group in same.values() if len(group) > 1 for o in group if wraps(o, group, order)}
         rows, high = [r for r in rows if r["id"] not in double], 40 * k
         for r in sight.body:
             if "at" in r and re.search(r"[^\W\d_]{3}", r["label"]) and r["at"][3] - r["at"][1] < high:
@@ -545,6 +642,8 @@ class Digits:
             raise Trouble("that is the same number twice")
         with self.lock:
             sight, rows = self.sure(s, [n] if to is None else [n, int(to)])
+            if "overlay" in step and (s is not self.shown or not same_providers(getattr(step, "providers", None), number_providers(s, n, sight))):
+                raise Trouble(STALE)
             s.busy = True                       # nobody else reads the window meanwhile
         try:
             return self.do(s, rows[0], sight, step, window, n) if to is None else self.drag(s, rows, sight, window, (n, int(to)))
