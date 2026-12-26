@@ -104,8 +104,23 @@ def mandarin_number(text):
     return names.get(said)
 
 
-def other_number(s, n):
-    return any(i != n and mandarin_number((row["label"] or "").strip()) == n for i, row in s.marks.items() if row)
+def other_number(s, n, sight):
+    """Even with numbers only on buttons, a link can be named 十四号."""
+    target = s.marks.get(n)
+    identity = target.get("id") if target else None
+    for rows in (s.marks, getattr(sight, "rows", {})):
+        for row in rows.values():
+            if not row or row is target or identity is not None and row.get("id") == identity:
+                continue
+            if mandarin_number((row.get("label") or "").strip()) == n:
+                return True
+    return False
+
+
+def plain_number(text):
+    # A name in quotes, a question, a signed value or 14½ can all have become "click 14".
+    clause = getattr(text, "original", text).rstrip(" \t\r\n.,;!，。；！…")
+    return all(c.isalpha() or c.isdecimal() or c.isspace() for c in clause)
 
 
 class Seen(Sight):
@@ -310,13 +325,14 @@ class Digits:
         asked = getattr(getattr(self.host, "terppilot", None), "open", False) or (self.keep or getattr(s, "auto", False)) and words.offers(getattr(getattr(self.host, "s", None), "saying", "") or "")      # numbers that are always there: "how many people?" was not about them
         if s and tongue.code == "zh":
             # The translator keeps the name after 点击 intact. Only the overlay knows it can be a number.
-            click = t.startswith("click ")
-            n = mandarin_number(t.removeprefix("click "))
+            right = t.startswith("right click ")
+            click = right or t.startswith("click ")
+            n = mandarin_number(t.removeprefix("right click " if right else "click "))
             if not far(n) and (click or not asked and n in s.marks):
-                # A quoted name, question or signed value may have lost its punctuation in translation.
-                if other_number(s, n) or re.search(r'[?？"“”「」『』%％+＋−－-]', getattr(self.host, "said", "") or text):
+                if not plain_number(text) or other_number(s, n, getattr(s, "sight", None)):
                     return dict(do="numbers", act="unclear", more=True)   # no fall-through to a button named 十四号
-                return dict(do="numbers", act="press", n=n, verb="click", overlay=getattr(s, "born", 0) if n in s.marks else None, more=True)
+                return dict(do="numbers", act="press", n=n, overlay=getattr(s, "born", 0) if n in s.marks else None,
+                            more=True, **(dict(how="right") if right else dict(verb="click")))
         loose = NAMED.search(t)
         if (m := PRESS.fullmatch(NAMED.sub(lambda m: words.SOUNDS[m[1]], t))) and not far(n := number(m[2])):
             return dict(do="numbers", act="press", n=n, verb=m[1], **(dict(more=True) if loose else self.more(n)))
@@ -577,7 +593,7 @@ class Digits:
             raise Trouble("that is the same number twice")
         with self.lock:
             sight, rows = self.sure(s, [n] if to is None else [n, int(to)])
-            if "overlay" in step and (s is not self.shown or other_number(s, n)):
+            if "overlay" in step and (s is not self.shown or other_number(s, n, sight)):
                 raise Trouble(STALE)
             s.busy = True                       # nobody else reads the window meanwhile
         try:

@@ -22,15 +22,15 @@ def mandarin_numbers():
     from unittest.mock import patch
     d, pressed = digits.Digits(types.SimpleNamespace(said="")), []
     window = types.SimpleNamespace(at={"window_id": 7})
-    sight = types.SimpleNamespace(at_=1, recent=lambda: sight)
     marks = {i: dict(id=i + 100, role="Button", label="", changed=0) for i in (4, 14, 21)}
+    sight = types.SimpleNamespace(at_=1, recent=lambda: sight, rows={r["id"]: dict(r) for r in marks.values()})
     s = types.SimpleNamespace(grid=None, marks=marks, born=1, hwnd=7, frame=(), auto=False, sight=sight,
                               numbers={r["id"]: i for i, r in marks.items()}, at=[], spots=lambda: [], read=1)
     d.do = lambda shown, row, *args: pressed.append(row["id"])
 
-    def quick(text):
-        d.host.said = text
-        return d.quick(digits.reflex.smooth(tongue.parts(text)[0]), None) or {}
+    def quick(text, index=0):
+        d.host.said = "上个问题？ " + text
+        return d.quick(digits.reflex.smooth(tongue.parts(text)[index]), None) or {}
 
     def refused(step):
         if step.get("do") != "numbers":
@@ -54,21 +54,35 @@ def mandarin_numbers():
             step = quick(text)
             check(text, step.get("n") == n and step.get("more"), step)
         check("right click stays right click", quick("右键点击十四号").get("how") == "right")
-        for text in ("点击十四号线", "点击14号线", "点击订单十四号", "不要点击十四号", "输入十四号", "点击14.5号"):
+        check("only the next name is in quotes", quick("点击十四号，然后点击“保存”").get("n") == 14)
+        for text in ("点击十四号线", "点击14号线", "点击订单十四号", "不要点击十四号", "输入十四号", "点击14.5号", "点击14/5号"):
             check(text, not quick(text))
         d.host.terppilot = types.SimpleNamespace(open=True)
         check("an answer, unless he says click", not quick("十四") and quick("点击十四号").get("n") == 14)
         with patch.object(digits, "frame", return_value=()):
+            sight.rows[114]["label"] = "十四号"   # the very same control, copied into the marks
             step = quick("点击十四号")
             d.serve(step, window)
             check("the overlay points at the control, not its id", pressed == [114])
             s.read = 1
+            link = dict(id=14, role="Hyperlink", label="十四号")
+            sight.rows[14] = link                 # the buttons alone have numbers
+            filtered = quick("点击十四号")
+            del sight.rows[14]
+            check("an unnumbered link when he spoke", refused(filtered))
+            fresh = types.SimpleNamespace(rows={**sight.rows, 14: link})
+            with patch.object(sight, "recent", return_value=None), patch.object(d, "look", return_value=fresh):
+                check("an unnumbered link on the fresh reading", refused(step))
             marks[4]["label"] = "十四号"
             conflict = quick("点击十四号")
             check("another button has acquired that name", refused(step))
             marks[4]["label"] = ""
             check("ambiguous at the time he spoke", refused(conflict))
-            for text in ("点击九号", "点击“十四号”", "点击十四号？", "点击-14号", "点击14%"):
+            twice = "点击十四号，然后点击“十四号”"
+            check("identical translations keep separate punctuation", quick(twice).get("n") == 14 and refused(quick(twice, 1)))
+            for text in ("点击九号", "点击“十四号”", "点击«十四号»", "点击»十四号«", "点击＂十四号＂", "点击「十四号」",
+                         "点击『十四号』", "点击‹十四号›", "点击十四号？", "点击-14号", "点击﹣14号", "右键点击-14号",
+                         "点击14%", "点击14‰", "点击14﹪", "点击.14号", "点击14½"):
                 check(f"no button by name or number: {text}", refused(quick(text)))
             marks[14]["changed"] = time.time()
             check("the numbered control just changed", refused(step))
