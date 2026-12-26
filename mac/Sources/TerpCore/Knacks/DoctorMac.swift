@@ -6,20 +6,32 @@ public enum DoctorMac {
 
     /// Codex says how it is signed in, in words. It gives no key away. Nothing is asked of a model.
     public static func codex() async -> Doctor.Sign {
-        guard let exe = Program.find("codex"), let p = try? Program(exe, ["login", "status"], drop: CodexBrain.keys) else { return .unknown }
-        let late = Task { try await Task.sleep(for: .seconds(10)); p.kill() }
-        defer { late.cancel() }
-        var said = ""
-        while let l = await p.line() { said += l + "\n" }
-        for _ in 0..<50 where p.running { try? await Task.sleep(for: .milliseconds(20)) }
-        try? await Task.sleep(for: .milliseconds(60))           // what it wrote as an error comes by another way
-        return codexStatus(said + p.said)
+        guard let exe = Program.find("codex") else { return .unknown }
+        return await codex(exe)
     }
-    static func codexStatus(_ text: String) -> Doctor.Sign {
-        let all = text.lowercased()
-        if all.contains("not logged in") { return .no }
-        if all.contains("api key") { return .key }
-        return Rule(#"^\s*logged in (?:using|with|via) chatgpt\b"#, .anchorsMatchLines).has(all) ? .yes : .unknown
+    static func codex(_ exe: URL, seconds: Double = 10) async -> Doctor.Sign {
+        guard let result = await Program.once(exe, ["login", "status"], drop: CodexBrain.keys, seconds: seconds, statusOutput: true) else { return .unknown }
+        return codexStatus(result.said, ok: result.ok)
+    }
+    static func codexStatus(_ text: String, ok: Bool = true) -> Doctor.Sign {
+        let plan = Rule(#"logged in (?:using|with|via) chatgpt\.?"#)
+        let key = Rule(#"logged in (?:using|with|via) (?:an? )?api key(?: - .+)?\.?"#)
+        let out = Rule(#"(?:not logged in|logged out|signed out)\.?"#)
+        let account = Rule(#"\b(?:logged|signed|login|authentication|chatgpt|api key|expired|failed)\b"#)
+        var result: Doctor.Sign?
+        for line in text.lowercased().split(whereSeparator: \.isNewline) {
+            let s = line.trimmingCharacters(in: .whitespaces)
+            let sign: Doctor.Sign
+            if out.full(s) != nil { sign = .no }
+            else if plan.full(s) != nil { sign = .yes }
+            else if key.full(s) != nil { sign = .key }
+            else if s.isEmpty || s.hasPrefix("warning:") && !account.has(s) { continue }
+            else { return .unknown }
+            if let result, result != sign { return .unknown }
+            result = sign
+        }
+        // Codex exits nonzero when explicitly signed out. No failure can establish a sign-in.
+        return ok || result == .no ? result ?? .unknown : .unknown
     }
 
     /// The planner requires its own model even if the hard-question model is set.

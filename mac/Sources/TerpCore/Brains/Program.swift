@@ -5,6 +5,7 @@ final class Program: @unchecked Sendable {
     private let p = Process(), into = Pipe(), out = Pipe(), err = Pipe()
     private let lock = NSLock()
     private var buffer = Data(), waiting: [CheckedContinuation<String?, Never>] = [], ready: [String] = [], over = false, trouble = Data()
+    private var stdoutClosed = false, stderrClosed = false, oversized = false
 
     private let heard: (@Sendable (String) -> Void)?
 
@@ -48,7 +49,7 @@ final class Program: @unchecked Sendable {
     }
 
     /// `heard` gets every line as it comes, `gone` is told once when the program has ended.
-    init(_ exe: URL, _ args: [String], drop: [String] = [], add: [String: String] = [:], at folder: URL? = nil, heard: (@Sendable (String) -> Void)? = nil, gone: (@Sendable () -> Void)? = nil) throws {
+    init(_ exe: URL, _ args: [String], drop: [String] = [], add: [String: String] = [:], at folder: URL? = nil, statusOutput: Bool = false, heard: (@Sendable (String) -> Void)? = nil, gone: (@Sendable () -> Void)? = nil) throws {
         self.heard = heard
         p.executableURL = exe
         p.arguments = args
@@ -60,11 +61,15 @@ final class Program: @unchecked Sendable {
         p.standardInput = into; p.standardOutput = out; p.standardError = err
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil; self?.ended() } else { self?.got(d) }
+            if d.isEmpty { h.readabilityHandler = nil }
+            if statusOutput { self?.collectStatus(d, error: false) }
+            else if d.isEmpty { self?.ended() } else { self?.got(d) }
         }
         err.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil } else { self?.lock.withLock { if (self?.trouble.count ?? 0) < 20000 { self?.trouble.append(d) } } }
+            if d.isEmpty { h.readabilityHandler = nil }
+            if statusOutput { self?.collectStatus(d, error: true) }
+            else if !d.isEmpty { self?.lock.withLock { if (self?.trouble.count ?? 0) < 20000 { self?.trouble.append(d) } } }
         }
         _ = fcntl(into.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)          // writing to a program that is gone is an error, not the end of this app
         p.terminationHandler = { [weak self] _ in gone?(); DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self?.ended() } }         // after its last words
@@ -91,16 +96,40 @@ final class Program: @unchecked Sendable {
         let versions = inside(folder).filter { $0.lastPathComponent.first?.isNumber == true }.sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending }
         return versions.lazy.flatMap { [$0] + inside($0) }.map { $0.appendingPathComponent("claude.app/Contents/MacOS/claude") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
+    /// A short status reply can be on either pipe, without a newline. Never interpret a truncated reply.
+    private func collectStatus(_ data: Data, error: Bool) {
+        let done = lock.withLock {
+            if data.isEmpty {
+                if error { stderrClosed = true } else { stdoutClosed = true }
+            } else if data.count > 20_000 - buffer.count - trouble.count {
+                oversized = true
+            } else if !oversized {
+                if error { trouble.append(data) } else { buffer.append(data) }
+            }
+            return oversized || (stdoutClosed && stderrClosed)
+        }
+        if done { ended() }
+    }
+
     /// Runs it to its end: whether it was content, and what it wrote. Nothing if it could not start or took too long.
-    static func once(_ exe: URL, _ args: [String], drop: [String] = [], seconds: Double) async -> (ok: Bool, said: String)? {
-        guard let p = try? Program(exe, args, drop: drop) else { return nil }
+    static func once(_ exe: URL, _ args: [String], drop: [String] = [], seconds: Double, statusOutput: Bool = false) async -> (ok: Bool, said: String)? {
+        let began = ContinuousClock.now
+        guard let p = try? Program(exe, args, drop: drop, statusOutput: statusOutput) else { return nil }
         let late = Task { try await Task.sleep(for: .seconds(seconds)); p.kill() }
         defer { late.cancel() }
         var said: [String] = []
         while let l = await p.line() { said.append(l) }
+        if statusOutput, !p.lock.withLock({ p.stdoutClosed && p.stderrClosed && !p.oversized }) { p.kill(); return nil }
         for _ in 0..<150 where p.running { try? await Task.sleep(for: .milliseconds(20)) }         // it closed its mouth, now it goes
         guard !p.running else { p.kill(); return nil }
         guard p.p.terminationReason == .exit else { return nil }         // it was ended
+        if statusOutput {
+            guard !Task.isCancelled, ContinuousClock.now - began < .seconds(seconds) else { return nil }
+            return p.lock.withLock {
+                guard let stdout = String(data: p.buffer, encoding: .utf8), let stderr = String(data: p.trouble, encoding: .utf8) else { return nil }
+                return (p.p.terminationStatus == 0, stdout + "\n" + stderr)
+            }
+        }
         // A status command can write a JSON object without a final newline.
         let tail = p.lock.withLock { String(decoding: p.buffer, as: UTF8.self) }
         if !tail.isEmpty { said.append(tail) }
