@@ -18,7 +18,69 @@ def check(what, ok, more=""):
     bad.append(what) if not ok else None
 
 
+def mandarin_numbers():
+    from unittest.mock import patch
+    d, pressed = digits.Digits(types.SimpleNamespace(said="")), []
+    window = types.SimpleNamespace(at={"window_id": 7})
+    sight = types.SimpleNamespace(at_=1, recent=lambda: sight)
+    marks = {i: dict(id=i + 100, role="Button", label="", changed=0) for i in (4, 14, 21)}
+    s = types.SimpleNamespace(grid=None, marks=marks, born=1, hwnd=7, frame=(), auto=False, sight=sight,
+                              numbers={r["id"]: i for i, r in marks.items()}, at=[], spots=lambda: [], read=1)
+    d.do = lambda shown, row, *args: pressed.append(row["id"])
+
+    def quick(text):
+        d.host.said = text
+        return d.quick(digits.reflex.smooth(tongue.parts(text)[0]), None) or {}
+
+    def refused(step):
+        if step.get("do") != "numbers":
+            return False                       # leaving it to the name matcher could press another button
+        try:
+            d.serve(step, window)
+        except Trouble:
+            return True
+        return False
+
+    before = tongue.pick
+    try:
+        tongue.use("zh")
+        check("an ordinary name without the numbers", not quick("点击十四号") and not quick("十四"))
+        d.shown = s
+        s.grid = [()]
+        check("a grid is not a numbered list", not quick("点击十四号"))
+        s.grid = None
+        for text, n in (("点击十四号", 14), ("點擊十四號", 14), ("点一下十四", 14), ("点击 14 号", 14),
+                        ("点击编号十四", 14), ("十四", 14), ("点击二十一号", 21), ("点击 十 四 号", 14)):
+            step = quick(text)
+            check(text, step.get("n") == n and step.get("more"), step)
+        check("right click stays right click", quick("右键点击十四号").get("how") == "right")
+        for text in ("点击十四号线", "点击14号线", "点击订单十四号", "不要点击十四号", "输入十四号", "点击14.5号"):
+            check(text, not quick(text))
+        d.host.terppilot = types.SimpleNamespace(open=True)
+        check("an answer, unless he says click", not quick("十四") and quick("点击十四号").get("n") == 14)
+        with patch.object(digits, "frame", return_value=()):
+            step = quick("点击十四号")
+            d.serve(step, window)
+            check("the overlay points at the control, not its id", pressed == [114])
+            s.read = 1
+            marks[4]["label"] = "十四号"
+            conflict = quick("点击十四号")
+            check("another button has acquired that name", refused(step))
+            marks[4]["label"] = ""
+            check("ambiguous at the time he spoke", refused(conflict))
+            for text in ("点击九号", "点击“十四号”", "点击十四号？", "点击-14号", "点击14%"):
+                check(f"no button by name or number: {text}", refused(quick(text)))
+            marks[14]["changed"] = time.time()
+            check("the numbered control just changed", refused(step))
+            marks[14]["changed"] = 0
+            s.born += 1
+            check("a fresh overlay does not inherit an old click", refused(step) and pressed == [114])
+    finally:
+        tongue.use(before)
+
+
 def words_alone():
+    mandarin_numbers()
     d = digits.Digits(types.SimpleNamespace(said="")); q = lambda t: d.quick(t, None) or {}
     for t, n in {"14": 14, "fourteen": 14, "twenty three": 23, "one hundred and twelve": 112, "one twelve": 112, "a hundred": 100, "two hundred": 200, "one hundred twenty three": 123, "a": None, "hundred": None, "one two": None, "one four": None, "and": None, "for teen": 14, "four teen": 14, "eight teen": 18, "one oh four": 104, "one zero four": 104, "1 0 4": 104, "one oh": None}.items(): check(f"number {t}", digits.number(t) == n, digits.number(t))
     for t in ("Show numbers.", "show me numbers", "can you show the numbers please", "put numbers on everything", "numbers on"): check(t, q(t).get("act") == "show")

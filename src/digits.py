@@ -19,6 +19,7 @@ import native
 import overlay
 import page
 import reflex
+import tongue
 import words
 from draw import frame, u
 from fresh import changes
@@ -87,6 +88,24 @@ def number(text):
     elif len(x) == 3 and x[1] in ("0", "oh", "o") and all(re.fullmatch("[1-9]", t) for t in x[::2]):
         x = [x[0] + "0" + x[2]]
     return int(x[0]) if len(x) == 1 and x[0].isdigit() else None
+
+
+def mandarin_number(text):
+    """A whole number label, never the start of a name like 十四号线."""
+    m = re.fullmatch(r"(?:编号|編號)?\s*(\d{1,4}|[一二三四五六七八九十百两兩俩](?:\s*[一二三四五六七八九十百]){0,2})\s*[号號]?", text)
+    if not m:
+        return None
+    if m[1].isdecimal():
+        return int(m[1])
+    names = tongue.known("zh").numbers
+    said = tongue.plain(m[1])
+    if pair := re.fullmatch(r"([二三四五六七八九]) 十 ([一二三四五六七八九])", said):
+        return 10 * names[pair[1]] + names[pair[2]]
+    return names.get(said)
+
+
+def other_number(s, n):
+    return any(i != n and mandarin_number((row["label"] or "").strip()) == n for i, row in s.marks.items() if row)
 
 
 class Seen(Sight):
@@ -288,10 +307,19 @@ class Digits:
         if re.fullmatch(r"(?:pick|choose) one", t):
             return None                             # "pick one for me" is no number
         far = lambda n: n is None or n > 999 and not (s and n in s.marks)       # "open 2024" is a folder, unless there is such a number
+        asked = getattr(getattr(self.host, "terppilot", None), "open", False) or (self.keep or getattr(s, "auto", False)) and words.offers(getattr(getattr(self.host, "s", None), "saying", "") or "")      # numbers that are always there: "how many people?" was not about them
+        if s and tongue.code == "zh":
+            # The translator keeps the name after 点击 intact. Only the overlay knows it can be a number.
+            click = t.startswith("click ")
+            n = mandarin_number(t.removeprefix("click "))
+            if not far(n) and (click or not asked and n in s.marks):
+                # A quoted name, question or signed value may have lost its punctuation in translation.
+                if other_number(s, n) or re.search(r'[?？"“”「」『』%％+＋−－-]', getattr(self.host, "said", "") or text):
+                    return dict(do="numbers", act="unclear", more=True)   # no fall-through to a button named 十四号
+                return dict(do="numbers", act="press", n=n, verb="click", overlay=getattr(s, "born", 0) if n in s.marks else None, more=True)
         loose = NAMED.search(t)
         if (m := PRESS.fullmatch(NAMED.sub(lambda m: words.SOUNDS[m[1]], t))) and not far(n := number(m[2])):
             return dict(do="numbers", act="press", n=n, verb=m[1], **(dict(more=True) if loose else self.more(n)))
-        asked = getattr(getattr(self.host, "terppilot", None), "open", False) or (self.keep or getattr(s, "auto", False)) and words.offers(getattr(getattr(self.host, "s", None), "saying", "") or "")      # numbers that are always there: "how many people?" was not about them
         if s and not asked and (n := self.meant(t)) in s.marks:         # after a question of ours it is his answer
             return dict(do="numbers", act="press", n=n, more=True)
         if not MAYBE.fullmatch(t) and (m := MIS.fullmatch(t)) and (n := self.meant(m[1], True)):
@@ -358,6 +386,8 @@ class Digits:
             self.acting = False
 
     def order(self, step, window, act):
+        if act == "unclear":
+            raise Trouble("That number is unclear. Hide numbers and say the control's name.")
         if act == "hide":
             if not self.shown and not self.keep:
                 raise Trouble("no numbers are showing")
@@ -374,6 +404,8 @@ class Digits:
         if act == "keep":
             return self.stay(window)
         s = self.shown
+        if "overlay" in step and (not step["overlay"] or not s or s.grid or s.born != step["overlay"]):
+            raise Trouble(STALE)
         if not s or window.at["window_id"] != s.hwnd or frame(s.hwnd) != s.frame and s.grid:
             self.hide(True)
             raise Trouble(STALE)
@@ -545,6 +577,8 @@ class Digits:
             raise Trouble("that is the same number twice")
         with self.lock:
             sight, rows = self.sure(s, [n] if to is None else [n, int(to)])
+            if "overlay" in step and (s is not self.shown or other_number(s, n)):
+                raise Trouble(STALE)
             s.busy = True                       # nobody else reads the window meanwhile
         try:
             return self.do(s, rows[0], sight, step, window, n) if to is None else self.drag(s, rows, sight, window, (n, int(to)))
