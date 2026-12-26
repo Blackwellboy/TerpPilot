@@ -140,6 +140,39 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
         let busy = looked { $0.accessibility(limited); $0.shortcut = false }
         #expect(Doctor.code(busy) == 1 && Doctor.spoken(busy).contains("Shortcut"))
     }
+    @Test(arguments: [true, false], [true, false])
+    func dictationNotesStayVisibleTogether(limited: Bool, missingInput: Bool) {
+        let locale = Locale(identifier: "en_US")
+        for enabled in [true, false] {
+            let server = SpeechServerConfig(enabled: enabled, address: "https://private-device.invalid/v1")
+            let all = looked {
+                $0.accessibility(limited ? .some : .all)
+                $0.microphone = !missingInput
+                $0.recognition(.en, available: true, locale: locale, installed: [locale], server: server)
+            }
+            let heading = Doctor.verdict(all), spoken = Doctor.spoken(all)
+            #expect(Doctor.code(all) == 0)
+            #expect(heading.contains("selected apps") == limited)
+            #expect(spoken.contains("Choose Apps") == limited)
+            #expect(heading.contains("Speech server not tested") == enabled)
+            #expect(spoken.contains("didn't test the speech server") == enabled)
+            #expect(heading.contains("microphone") == missingInput)
+            #expect(spoken.contains("Connect a microphone") == missingInput)
+            #expect(!spoken.contains("private-device") && !heading.contains("private-device"))
+        }
+    }
+    @Test func requiredFixComesBeforeCombinedDictationNotes() {
+        let all = looked {
+            $0.accessibility(.some)
+            $0.serverSpeech = true
+            $0.microphone = false
+            $0.mic = .no
+        }
+        #expect(Doctor.code(all) == 1 && Doctor.verdict(all) == "Not right yet: 1")
+        let spoken = Doctor.spoken(all)
+        #expect(spoken.contains("Microphone allowed") && spoken.contains("Privacy & Security"))
+        #expect(!spoken.contains("Choose Apps") && !spoken.contains("speech server"))
+    }
     @Test func aPermissionChangeClearsTheSelectedAppsNote() {
         for reach in [Trust.reach(any: true, all: true), Trust.reach(any: true, all: nil)] {
             let full = looked { $0.accessibility(.some); $0.accessibility(reach) }

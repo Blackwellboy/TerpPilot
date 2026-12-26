@@ -202,26 +202,41 @@ public enum Doctor {
         let lines = all.map { c in "    \(c.mark)  \(c.name)\(c.seen.isEmpty ? "" : ": " + c.seen)" + (c.ok ? "" : "\n          \(c.fix)") }
         return (lines + ["", verdict(all)]).joined(separator: "\n")
     }
+    /// Keep the same voice and dictation notes in the heading and the spoken answer.
+    private static func voiceSummary(_ all: [Check]) -> (heading: String, spoken: String)? {
+        let notes = all.filter { !$0.ok && !$0.needed }
+        var parts: [(heading: String, brief: String, detail: String)] = []
+        if let mic = notes.first(where: { $0.name == "Microphone" }) {
+            parts.append(("Check the microphone for voice input", mic.fix, "For voice input, check the microphone. \(mic.fix)"))
+        }
+        if let access = notes.first(where: { $0.name == "Accessibility" && $0.seen == selected }) {
+            parts.append(("Accessibility is limited to selected apps",
+                          "If dictation is blocked, check your selected apps under “Choose Apps” in System Settings",
+                          "I can work in selected apps only. \(access.fix)"))
+        }
+        if let speech = notes.first(where: { $0.name == server }) {
+            parts.append(("Speech server not tested", "I didn't test the speech server", "I didn't test the speech server. \(speech.fix)"))
+        }
+        guard let first = parts.first else { return nil }
+        let spoken = parts.count == 1 ? first.detail : parts.map { $0.brief }.joined(separator: ". ")
+        return (parts.map { $0.heading }.joined(separator: ". "), spoken + ".")
+    }
     public static func verdict(_ all: [Check]) -> String {
         let n = all.filter(\.bad).count
-        if n == 0, all.contains(where: { $0.name == "Microphone" && !$0.ok }) { return "Check the microphone for voice input" }
-        if n == 0, all.contains(where: { $0.name == server }) { return "Speech server not tested" }
-        if n == 0, all.contains(where: { $0.name == "Accessibility" && $0.seen == selected }) { return "Accessibility is limited to selected apps" }
-        return n == 0 ? "All that it needs is here" : "Not right yet: \(n)"
+        if n > 0 { return "Not right yet: \(n)" }
+        return voiceSummary(all)?.heading ?? "All that it needs is here"
     }
     public static func json(_ all: [Check]) -> String {
         struct Out: Codable { var ok: Bool, checks: [Check] }
         let j = JSONEncoder(); j.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return (try? j.encode(Out(ok: fine(all), checks: all))).map { String(decoding: $0, as: UTF8.self) } ?? #"{"ok": false, "checks": []}"#
     }
-    /// One or two sentences to be spoken.
+    /// Give required fixes first, then a short summary when there are only notes.
     public static func spoken(_ all: [Check]) -> String {
         let bad = all.filter(\.bad), notes = all.filter { !$0.ok && !$0.needed }
         func one(_ c: Check) -> String { "\(c.name): \(c.fix.prefix(1).lowercased() + c.fix.dropFirst())." }
         if let first = bad.first { return bad.count == 1 ? "One thing is not right. " + one(first) : "\(bad.count) things are not right. The first is \(one(first)) Check everything in my Settings shows the rest." }
-        if let mic = notes.first(where: { $0.name == "Microphone" }) { return "For voice input, check the microphone. \(mic.fix)." }
-        if let speech = notes.first(where: { $0.name == server }) { return "I didn't test the speech server. \(speech.fix)." }
-        if let access = notes.first(where: { $0.name == "Accessibility" && $0.seen == selected }) { return "I can work in selected apps only. \(access.fix)." }
+        if let summary = voiceSummary(all) { return summary.spoken }
         if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) }
         return "I checked, and everything I need is here."
     }
