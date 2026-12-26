@@ -267,6 +267,35 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(s.at == 2 && s.did == (when == "already focused" ? ["type CRANE"] : ["press Guess", "type CRANE"]))
     }
 
+    @Test(arguments: ["stable", "before click", "on click"])
+    func gameNameFormNeedsAClickOnTheObservedPage(_ change: String) async {
+        let s = wordGame(), start = s.url, form = "https://game.example/name"
+        s.at = 2
+        s.onTouch = { game, _ in
+            game.url = form
+            game.rows[1].label = "Player name"       // same ID on a different page
+            if change == "before click" { game.at = nil }
+        }
+        s.onPress = { game, row in
+            game.at = row.id
+            if change == "on click" { game.url = start }
+        }
+        // Try typing into the inherited focus first. After a failed click
+        // another look must not grant permission to type on the old page.
+        let tail = change == "stable" ? [#"{"do":"done","say":"Finished."}"#] : [guess, #"{"do":"ask","say":"Which box?"}"#]
+        let (p, b) = pilot(Desk(s), [go, #"{"do":"key","keys":"left"}"#, guess, choose + "\n" + guess] + tail)
+        p.emit = {
+            if case .touch(_, false) = $0, change == "before click", s.url == form { s.url = start }
+        }
+        p.sight = { _ in see([(s.rows[1].label, 500, 500)], s.touched.isEmpty ? 0 : 100) }
+        let result = await p.run("play this game for me")
+        #expect(result?.status == (change == "stable" ? .done : .ask))
+        #expect(s.touched.count == 1 && b.asked.count == 4 + tail.count)
+        #expect(s.url == (change == "stable" ? form : start))
+        if change == "stable" { #expect(s.did == ["press Player name", "type CRANE"]) }
+        else { #expect(s.did == (change == "before click" ? [] : ["press Player name"])) }
+    }
+
     @Test(arguments: ["miss", "page on press", "page at dispatch", "focus at dispatch", "next focus", "next page", "stop"])
     func gameCannotRedirectTypingOrRetryElsewhere(_ change: String) async {
         let s = wordGame(), other = "https://game.example/two"

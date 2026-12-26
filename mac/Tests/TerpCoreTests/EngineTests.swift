@@ -62,8 +62,20 @@ final class Desk: Desktop {
     var all: Screen?
     func whole(_ n: Int) throws -> Screen { guard let all else { throw Trouble("no") }; return all }
     func current() -> Screen? { front ?? s }
-    func windows() -> [WindowInfo] { [] }
-    func view(_ n: Int) throws -> Screen { s! }
+    var possible: [Fake] = []
+    func windows() -> [WindowInfo] {
+        possible.map { WindowInfo(number: $0.key, app: $0.app, title: $0.title, current: $0.key == current()?.key) }
+    }
+    func peek(_ n: Int) throws -> Screen {
+        guard let target = possible.first(where: { $0.key == n }) else { throw Trouble("no such window") }
+        return target
+    }
+    func view(_ n: Int) throws -> Screen {
+        if possible.isEmpty { return s! }
+        guard let target = possible.first(where: { $0.key == n }) else { throw Trouble("no such window") }
+        did.append("window \(n)"); front = target
+        return target
+    }
     func open(_ a: String) throws -> Screen { did.append("open \(a)"); return s! }
     func openChrome() throws -> Screen {
         did.append("open Chrome")
