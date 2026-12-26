@@ -2944,6 +2944,94 @@ class ChessReminders(unittest.TestCase):
         self.assertFalse(s.timers.path.exists())
 
 
+class WatchDeadlines(unittest.TestCase):
+    """Other work gets priority, without starting the watch interval over."""
+    def setUp(self):
+        self.now, self.reads = 0., []
+        self.enterContext(patch.object(horizon, "time", Fake(time=lambda: 1000 + self.now, monotonic=lambda: self.now)))
+        self.part = Fake(known=[], fresh=0., look=self.look)
+        self.s = Fake(host=Fake(addons={"agents": self.part}), terppilot=Fake(steps=[], written=[]),
+                      epoch=1, pending=None, head=None, dictation=Fake(on=False), push=lambda **kw: None)
+
+    def look(self, wait):
+        self.reads.append(self.now)
+        row = dict(id="one", state="needs_you" if self.now >= 4 else "working", updated=4)
+        return [dict(app="codex", ok=True, rows=[row])]
+
+    def start(self, goal=SESSIONS):
+        self.s.standing = w = horizon.Watch(1, goal, "sessions", self.s)
+        return w
+
+    def test_short_jobs_cannot_keep_postponing_the_next_check(self):
+        for goal in (SESSIONS, "Watch my sessions until I say stop"):
+            with self.subTest(goal=goal):
+                self.now, self.reads = 0., []
+                w = self.start(goal)
+                arrivals = [5., 10., 15.]
+                def get(timeout):
+                    if arrivals and arrivals[0] <= self.now + timeout:
+                        self.now = arrivals.pop(0)
+                        return "another job"
+                    self.now += timeout
+                    raise queue.Empty
+                self.s.jobs = Fake(get=get, empty=lambda: True)
+                self.assertEqual(w.next_job(self.s), "another job")
+                self.assertEqual(w.next_job(self.s), "another job")  # wins the tie at 10
+                self.assertEqual(w.next_job(self.s), (1, goal, [], w))
+                self.assertEqual(self.reads, [0., 10.])
+                self.assertEqual(arrivals, [15.])
+
+    def test_job_during_a_read_leaves_the_check_due(self):
+        w = self.start()
+        def get(timeout):
+            if len(self.reads) == 2:
+                self.assertEqual(timeout, 0)
+                return "just arrived"
+            self.now += timeout
+            raise queue.Empty
+        self.s.jobs = Fake(get=get, empty=lambda: False)
+        self.assertEqual(w.next_job(self.s), "just arrived")
+        self.assertEqual(w.last["codex"], {("one", "working", None)})
+        self.s.jobs = Fake(get=self.idle, empty=lambda: True)
+        self.assertEqual(w.next_job(self.s), (1, SESSIONS, [], w))
+        self.assertEqual(self.reads, [0., 10., 10.])
+
+    def idle(self, timeout):
+        self.now += timeout
+        raise queue.Empty
+
+    def test_dictation_delays_an_overdue_check_without_spinning(self):
+        w = self.start()
+        self.now, self.s.dictation.on = 14., True
+        def get(timeout):
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 1)
+            self.s.dictation.on = False
+            self.idle(timeout)
+        self.s.jobs = Fake(get=get, empty=lambda: True)
+        self.assertEqual(w.next_job(self.s), (1, SESSIONS, [], w))
+        self.assertLessEqual(self.now, 15.)
+        self.assertEqual(self.reads, [0., self.now])
+
+    def test_reconnect_backoff_survives_a_short_job(self):
+        w = self.start()
+        def unavailable(wait):
+            self.part.look = self.look
+            raise TimeoutError()
+        self.part.look = unavailable
+        def get(timeout):
+            if self.now == 10:
+                self.now += 6
+                return "another job"
+            self.idle(timeout)
+        self.s.jobs = Fake(get=get, empty=lambda: True)
+        self.assertEqual(w.next_job(self.s), "another job")
+        self.assertEqual(w.delay, 20)
+        self.assertEqual(w.next_job(self.s), (1, SESSIONS, [], w))
+        self.assertEqual(self.reads, [0., 30.])
+        self.assertEqual(w.delay, 10)
+
+
 class SlowSessions(unittest.TestCase):
     """Real Hub and watch, with local adapters and controlled replies."""
     def setUp(self):

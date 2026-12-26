@@ -599,6 +599,7 @@ class Watch:
         self.review_pending = bool(self.agents and not previous and not first and MANAGE.search(order(goal))
                                    and not any(step.get("do") == "agent" for step in s.terppilot.steps)
                                    and any(state == "needs_you" for rows in self.last.values() for _, state, _ in rows))
+        self.poll_at = time.monotonic() + self.delay
 
     @property
     def line(self):
@@ -715,8 +716,14 @@ class Watch:
         """Wait on the real queue. A new order has priority, even if the
         watched state changed while we read it. No planner calls while idle."""
         while self.epoch == s.epoch and s.standing is self:
+            # Only a check starts another interval. A steady trickle of
+            # short jobs must not postpone it forever. Even when overdue,
+            # take any queued order first. Never spin while he is talking.
+            left = max(0., self.poll_at - time.monotonic())
+            if not left and (s.pending or s.dictation.on or getattr(s, "head", None)):
+                left = .25
             try:
-                return s.jobs.get(timeout=self.delay)
+                return s.jobs.get(timeout=left)
             except queue.Empty:
                 pass
             if self.epoch != s.epoch or s.standing is not self:
@@ -741,6 +748,7 @@ class Watch:
                 if self.agents and isinstance(e, (ConnectionError, TimeoutError)):
                     again = self.delay == 10
                     self.delay = min(60, self.delay * 2)
+                    self.poll_at = time.monotonic() + self.delay
                     if again:
                         s.push(t="working", text=self.line + ". Say Stop to finish.")
                     continue
@@ -753,6 +761,7 @@ class Watch:
             if not self.error:
                 if self.agents and self.delay > 10:
                     self.delay = 10
+                self.poll_at = time.monotonic() + self.delay
                 if self.managing:
                     self.alerts = self.pending_alerts(now)
                     self.retry.intersection_update({name for name, _ in self.alerts})
