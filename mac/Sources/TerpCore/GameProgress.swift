@@ -416,7 +416,7 @@ enum ChessMatch {
         /// AX sometimes exposes no frame. Then use the same AX text row only.
         private struct Slot {
             let x: Int?, y: Int?, row: Int?
-            let left: Int?, right: Int?
+            let left: Int?, right: Int?, top: Int?, bottom: Int?
             let bounds: CGRect
             init(_ frame: CGRect, _ sight: Sight, _ id: Int? = nil) {
                 bounds = frame
@@ -424,9 +424,10 @@ enum ChessMatch {
                 if !frame.isEmpty, !sight.frame.isEmpty {
                     let p = sight.spot(CGPoint(x: frame.midX, y: frame.midY))
                     x = p.0; y = p.1
-                    left = sight.spot(CGPoint(x: frame.minX, y: frame.midY)).0
-                    right = sight.spot(CGPoint(x: frame.maxX, y: frame.midY)).0
-                } else { x = nil; y = nil; left = nil; right = nil }
+                    let start = sight.spot(CGPoint(x: frame.minX, y: frame.minY))
+                    let end = sight.spot(CGPoint(x: frame.maxX, y: frame.maxY))
+                    left = start.0; top = start.1; right = end.0; bottom = end.1
+                } else { x = nil; y = nil; left = nil; right = nil; top = nil; bottom = nil }
             }
             func near(_ b: Slot) -> Bool {
                 if let x, let y, let bx = b.x, let by = b.y {
@@ -478,6 +479,7 @@ enum ChessMatch {
         private struct AdjacentTable {
             let a1: CGRect, h8: CGRect, index: CGRect
             let window: CGSize
+            let grid: Slot, score: Slot
             let moves: [Int: String]
 
             func continues(_ old: AdjacentTable) -> Bool {
@@ -513,10 +515,16 @@ enum ChessMatch {
         private var liveMove: LastMove?, otherMove: LastMove?
         private static let otherPanel = Rule(#"(?:(?:previous|last|other|past) (?:game|match)|(?:(?:game|move) )?history|analysis|game review|replay)(?: *[:.?!…：–—-]+)?"#, .caseInsensitive)
         private var otherHeadings: [Slot] = []
-        // A heading can be several rows above its moves. An unrelated
-        // sidebar is harmless only when we can locate it in another column.
-        private func markedAsHistory(_ slot: Slot) -> Bool {
-            otherHeadings.contains { $0.x == nil || slot.x == nil || $0.sameColumn(slot) }
+        // A heading can precede its moves by many rows. A collapsed section
+        // well below visible rows doesn't own them. Once the rows disappear,
+        // only a heading clearly outside the old columns can be ruled out.
+        private func markedAsHistory(_ slot: Slot, visible: Bool = true) -> Bool {
+            otherHeadings.contains { heading in
+                guard let left = heading.left, let right = heading.right, let top = heading.top,
+                      let start = slot.left, let end = slot.right, let bottom = slot.bottom else { return true }
+                return (heading.sameColumn(slot) || left <= end && right >= start) &&
+                    (!visible || top <= bottom + 75)
+            }
         }
         private var advancedAlone = false
         private(set) var confirmAtAnchor = false
@@ -786,7 +794,7 @@ enum ChessMatch {
             }
             let grid = a.union(h), index = rows[first.lowerBound].frame
             guard (grid.minX...grid.maxX).contains(turn.midX),
-                  !otherHeadings.contains(where: { (grid.minX...grid.maxX).contains($0.bounds.midX) }),
+                  !markedAsHistory(Slot(grid, sight)),
                   grid.insetBy(dx: 0, dy: -2 * unit).intersects(turn) else { return nil }
             var bounds = CGRect.null
             for group in groups {
@@ -808,7 +816,8 @@ enum ChessMatch {
                       line.slot.row == nil && !line.pairs.isEmpty && bounds.intersects(line.slot.bounds)
                   }) else { return nil }
             func relative(_ r: CGRect) -> CGRect { r.offsetBy(dx: -sight.frame.minX, dy: -sight.frame.minY) }
-            return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), window: sight.frame.size, moves: moves)
+            return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), window: sight.frame.size,
+                                 grid: Slot(grid, sight), score: Slot(bounds, sight), moves: moves)
         }
 
         init(_ sight: Sight, _ rows: [Row], tracking prior: Board? = nil, goal: String? = nil, side: String? = nil) {
@@ -849,7 +858,9 @@ enum ChessMatch {
                 // Never split one run of AX buttons across the two columns,
                 // or let a new score replace a previously bound side table.
                 let local = records.dropFirst(separate ? splitCount : 0)
-                let cleared = !hasTurn && groups.isEmpty && history.isEmpty && otherHeadings.isEmpty
+                let cleared = !hasTurn && groups.isEmpty && history.isEmpty && (prior?.adjacent.map {
+                    !markedAsHistory($0.grid, visible: false) && !markedAsHistory($0.score, visible: false)
+                } ?? true)
                 if prior?.adjacent == nil, anchors.allSatisfy({ $0.near(anchor) }),
                    local.contains(where: { $0.slot.sameColumn(anchor) }),
                    !separate || records.prefix(splitCount).allSatisfy({ !$0.slot.sameColumn(anchor) }) {

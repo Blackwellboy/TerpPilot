@@ -163,6 +163,45 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         #expect(!later.advanced(from: start) && later.recordedPly == 0)
     }
 
+    @Test func aCollapsedHistoryBelowTheLiveRowsDoesNotClaimThem() {
+        let turn = Sight.Line("Your turn", CGRect(x: 200, y: 110, width: 80, height: 20))
+        let score = Sight.Line("1. d4 d5", CGRect(x: 200, y: 220, width: 80, height: 20))
+        let view = Sight(image: nil, lines: [turn, score], frame: frame)
+        let live = ChessMatch.Board(view, [])
+        func showing(_ bounds: CGRect, tracking prior: ChessMatch.Board? = nil) -> ChessMatch.Board {
+            let button = Row(id: 100, kind: .button, label: "Previous game:", frame: bounds)
+            return ChessMatch.Board(view, [button], tracking: prior)
+        }
+        let below = CGRect(x: 200, y: 710, width: 80, height: 20)
+        let first = showing(below), again = showing(below, tracking: live)
+        #expect(first.canSuggest && first.notation == ["1.d4 d5"])
+        #expect(again.follows(live) && again.notation == live.notation && !again.advanced(from: live))
+        for bounds in [CGRect.zero, below.offsetBy(dx: 0, dy: -690), below.offsetBy(dx: 0, dy: -450),
+                       CGRect(x: 240, y: 210, width: 500, height: 520)] {
+            let ambiguous = showing(bounds, tracking: live)
+            #expect(ambiguous.lostTurn && ambiguous.notation.isEmpty)
+        }
+    }
+
+    @Test func aDistantHistoryButtonDoesNotHideTheFinishAfterTheBoardDisappears() {
+        let wide = CGRect(x: 0, y: 0, width: 1800, height: 900)
+        let view = Sight(image: nil, lines: [line("Your turn")], frame: wide)
+        let live = ChessMatch.Board(view, splitChessRows(wide))
+        #expect(live.hasAdjacentTable)
+        func finish(_ bounds: CGRect, at x: CGFloat = 200) -> ChessMatch.Board {
+            let winner = Sight(image: nil, lines: [line("White won", x)], frame: wide)
+            let button = Row(id: 100, kind: .button, label: "Previous game", frame: bounds)
+            return ChessMatch.Board(winner, [button], tracking: live)
+        }
+        let outside = CGRect(x: 1500, y: 100, width: 150, height: 25)
+        #expect(finish(outside).confirms("White won", replacing: live))
+        #expect(!finish(outside, at: 1480).confirms("White won", replacing: live))
+        for bounds in [CGRect.zero, line("").at, line("", 520).at, line("", 780).at,
+                       CGRect(x: 860, y: 100, width: 680, height: 25)] {
+            #expect(finish(bounds).localResults(replacing: live).isEmpty)
+        }
+    }
+
     @Test func aResultCanReplaceTheTurnInADraggedWindowWithTheScoreStillVisible() {
         let start = board([], rows: splitChessRows(frame))
         let moved = frame.offsetBy(dx: 1420, dy: -450)
