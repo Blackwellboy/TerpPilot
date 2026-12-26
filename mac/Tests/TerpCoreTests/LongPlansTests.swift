@@ -21,6 +21,98 @@ import Testing
         #expect(b.asked.last?.contains(goal) == true && b.asked.last?.contains("Row 16") == true)
     }
 
+    @Test(arguments: ["complete", "guest", "stop"])
+    func distinctPopupChoices(_ mode: String) async {
+        let s = Fake((1...16).map { Row(id: $0, kind: .popup, label: "Size \($0)", value: "Small") })
+        let requests = (1...16).map { #"{"do":"set","id":\#($0),"value":"Large"}"# + "\n" + #"{"do":"look"}"# }
+        let end = #"{"do":"done","say":"Changed the sizes.","expect":[{"id":16,"value":"Large"}]}"#
+        let (p, b) = pilot(Desk(s), requests + [end])
+        if mode == "stop" { s.onRead = { page in if page.did.count == 8 { p.halt() } } }
+        let result = await p.run("Set all sixteen size menus to Large, one row at a time.", guest: mode == "guest")
+        if mode == "guest" {
+            #expect(result?.status == .unproven && b.asked.count == 7 && s.did.count == 7)
+            #expect(s.rows[7].value == "Small")
+        } else if mode == "stop" {
+            #expect(result?.status == .stopped && s.did.count == 8 && s.rows[8].value == "Small")
+        } else {
+            #expect(result?.status == .done && b.asked.count == 17)
+            #expect(s.did.count == 16 && s.rows.allSatisfy { $0.value == "Large" })
+            #expect(b.asked.filter { $0.contains("edits were checked") }.count == 2)
+        }
+    }
+
+    @Test func aRequestedRestoreIsNotAReplayAndDoesNotBuyMoreTime() async throws {
+        let manual = #"{"do":"set","id":1,"value":"Manual"}"# + "\n" + #"{"do":"look"}"#
+        let restore = #"{"do":"set","id":1,"value":"Default"}"# + "\n" + #"{"do":"look"}"#
+        let s = form()
+        s.rows[0] = Row(id: 1, kind: .popup, label: "Mode", value: "Default")
+        let (p, _) = pilot(Desk(s), [manual] + Array(stalled.dropFirst(2)) + [restore, manual])
+        let first = await p.run("Choose Manual, then restore Default.", direct: true)
+        #expect(first?.say.contains("keep going") == true && s.rows[0].value == "Manual")
+        let next = await p.run("keep going", direct: true)
+        #expect(next?.status == .ask && s.rows[0].value == "Default")
+        #expect(s.did == ["set Mode=Manual", "set Mode=Default"])
+
+        let step = Step(["do": "set", "id": 1, "value": "Manual"])
+        let edit = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[0].value = "Manual"
+        var progress = PlanProgress()
+        progress.observe([edit], on: s, turn: 1, resumable: true)
+        let pause = try #require(progress.pause(goal, [step], on: s, prior: nil))
+        let back = try #require(PlanProgress.Edit(Step(["do": "set", "id": 1, "value": "Default"]), on: s))
+        var resumed = PlanProgress(resuming: pause)
+        s.rows[0].value = "Default"
+        resumed.observe([back], on: s, turn: 1)
+        #expect(resumed.verified == 0)
+    }
+
+    @Test func restoringThenEditingAnotherFieldCanPauseAgain() async {
+        let manual = #"{"do":"set","id":1,"value":"Manual"}"# + "\n" + #"{"do":"look"}"#
+        let restore = #"{"do":"set","id":1,"value":"Default"}"# + "\n" + #"{"do":"look"}"#
+        let idle = Array(stalled.dropFirst(2))
+        let s = form()
+        s.rows[0] = Row(id: 1, kind: .popup, label: "Mode", value: "Default")
+        let plan = [manual] + idle + [restore, edits[1]] + idle + [manual]
+        let (p, _) = pilot(Desk(s), plan)
+        let first = await p.run("Choose Manual, restore Default, then fill the other rows with Ada.", direct: true)
+        #expect(first?.say.contains("keep going") == true)
+        let second = await p.run("keep going", direct: true)
+        #expect(second?.say.contains("3 edits") == true && second?.say.contains("keep going") == true)
+        #expect(s.rows[0].value == "Default" && s.rows[1].value == "Ada")
+        let third = await p.run("keep going", direct: true)
+        #expect(third?.status == .ask && s.did.count == 3 && s.rows[0].value == "Default")
+    }
+
+    @Test func popupReadbackMustBeExactAndCyclingDoesNotEarnTime() throws {
+        let s = Fake([Row(id: 1, kind: .popup, label: "Size", value: "Small")])
+        var progress = PlanProgress()
+        func set(_ v: String) -> Step { Step(["do": "set", "id": 1, "value": v]) }
+        for value in ["", " ", "small", "Small"] {
+            #expect(PlanProgress.Edit(set(value), on: s) == nil)
+        }
+        let edit = try #require(PlanProgress.Edit(set("Large"), on: s))
+        for bad in ["Small", "Extra Large", "LARGE"] {
+            s.rows[0].value = bad
+            progress.observe([edit], on: s, turn: 1)
+        }
+        s.rows[0].value = "Large"
+        s.rows[0].web = true
+        #expect(PlanProgress.Edit(set("Small"), on: s) == nil)
+        progress.observe([edit], on: s, turn: 2)
+        s.rows[0].web = false
+        s.partial = true
+        progress.observe([edit], on: s, turn: 3)
+        s.partial = false
+        #expect(progress.verified == 0)
+        progress.observe([edit], on: s, turn: 4)
+        for value in ["Small", "Medium", "Large"] {
+            let next = try #require(PlanProgress.Edit(set(value), on: s))
+            s.rows[0].value = value
+            progress.observe([next], on: s, turn: 5)
+        }
+        #expect(progress.verified == 1 && progress.last == 4)
+    }
+
     @Test func earlierActionsAndResultsSurviveLongRuns() {
         var checked = PlanProgress()
         var steps = [Step(["do": "click", "id": 9, "on": "Submit order"])]

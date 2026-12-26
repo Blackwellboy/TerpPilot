@@ -5,6 +5,15 @@ import Foundation
 struct PlanProgress {
     fileprivate struct Mark: Hashable {
         let window: Int, page: Int, control: Int, label: Int, change: Int
+        var choice: Int?
+
+        // A distinct target option may be required later in the same request.
+        // Credit still belongs to the control, even across a pause.
+        var credit: Mark {
+            var key = self
+            if key.choice != nil { key.choice = 0 }
+            return key
+        }
     }
     struct Edit {
         private let key: Int, bundle: String, page: String, id: Int, kind: Kind, label: String
@@ -21,6 +30,13 @@ struct PlanProgress {
             if step.act == "click" {
                 guard r.kind == .checkbox, let old = r.selected else { return nil }
                 selected = !old; expected = ""; change = 0    // switching it back does not buy more turns
+            } else if r.kind == .popup {
+                // AX can choose a close match. Only the exact requested value
+                // counts, and changing the same menu back earns nothing.
+                guard step.act == "set", !step.bool("add"), Self.nativePopup(r, on: s),
+                      let v = step.string("value"), !v.flat.isEmpty,
+                      r.value.lowercased() != v.lowercased() else { return nil }
+                expected = v; selected = nil; change = 0
             } else {
                 guard r.kind.holdsText, let v = step.string(typing ? "text" : "value") else { return nil }
                 // A row can contain just the first 12,000 characters. Compare the
@@ -44,16 +60,23 @@ struct PlanProgress {
             }
         }
 
+        private static func nativePopup(_ row: Row, on screen: Screen) -> Bool {
+            !row.web && row.enabled && !row.value.flat.isEmpty && !screen.isBrowser && !screen.partial
+                && screen.dialog == nil && screen.rows.lazy.filter { $0.id == row.id }.prefix(2).count == 1
+        }
+
         fileprivate func matches(_ s: Screen) -> Bool {
             guard key == s.key, bundle == s.bundle, page == s.url, !s.isClosed,
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
+            if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
             if let selected { return row.selected == selected }
             return s.whole(row) == expected
         }
 
         fileprivate var mark: Mark {
-            Mark(window: key, page: page.hashValue, control: id, label: label.hashValue, change: change)
+            Mark(window: key, page: page.hashValue, control: id, label: label.hashValue, change: change,
+                 choice: kind == .popup ? expected.hashValue : nil)
         }
     }
 
@@ -190,7 +213,7 @@ struct PlanProgress {
     init(resuming pause: Pause? = nil) {
         // Do not pay for the same change twice, even across an explicit restart.
         order = pause?.marks ?? []
-        recent = Set(order)
+        recent = Set(order.map(\.credit))
     }
 
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
@@ -198,13 +221,15 @@ struct PlanProgress {
         // makes it unsafe to suggest an automatic continuation of this plan.
         guard verified > 0, let lastForm, let screen, Form(screen) == lastForm,
               ran.allSatisfy({ ["set", "type", "click", "focus", "scroll"].contains($0.act) }),
-              ran.filter({ ["set", "type", "click"].contains($0.act) }).count == verified else { return nil }
-        return Pause(goal: goal, checked: (prior?.checked ?? 0) + verified,
+              ran.filter({ ["set", "type", "click"].contains($0.act) }).count == checked else { return nil }
+        return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
                      expires: now.addingTimeInterval(300), form: lastForm, marks: order, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }))
     }
 
     private var recent: Set<Mark> = []
     private var order: [Mark] = []
+    // A verified restore is part of the edit history. It never buys time.
+    private var checked = 0
     private(set) var verified = 0
     private(set) var last = 0
     private var refreshed = 0
@@ -237,8 +262,9 @@ struct PlanProgress {
 
     mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false) {
         guard let screen else { return }
+        let before = checked
         for edit in edits where edit.matches(screen) { credit(edit, turn: turn) }
-        if resumable && last == turn { lastForm = Form(screen) }
+        if resumable && checked > before { lastForm = Form(screen) }
     }
 
     mutating func accepted(_ edit: Edit, by live: LiveForm, turn: Int) {
@@ -247,10 +273,18 @@ struct PlanProgress {
     }
 
     private mutating func credit(_ edit: Edit, turn: Int) {
-        guard recent.insert(edit.mark).inserted else { return }
-        order.append(edit.mark)
-        if order.count > 512 { recent.remove(order.removeFirst()) }
-        last = turn; verified += 1
+        let mark = edit.mark
+        if recent.insert(mark.credit).inserted {
+            last = turn; verified += 1
+        } else {
+            guard mark.choice != nil, !order.contains(mark) else { return }
+        }
+        checked += 1
+        order.append(mark)
+        if order.count > 512 {
+            let expired = order.removeFirst().credit
+            if !order.contains(where: { $0.credit == expired }) { recent.remove(expired) }
+        }
     }
 
     mutating func shouldRefresh(_ turn: Int) -> Bool {
