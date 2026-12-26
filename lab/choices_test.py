@@ -10,7 +10,7 @@ from pathlib import Path
 os.environ.setdefault("TERPPILOT_LAB", "choices")
 HOME = Path(tempfile.mkdtemp()); FILE = HOME / "data" / "setup.toml"; os.environ["TERPPILOT_SETUP"] = str(FILE)
 SECRET = "sk-" + "test-0123456789abcdef-not-a-key"
-for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY"): os.environ.pop(k, None)
+for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "ELEVENLABS_API_KEY"): os.environ.pop(k, None)
 os.environ["OPENROUTER_API_KEY"] = SECRET
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
 import accounts, app, choices, parts, speech
@@ -148,6 +148,53 @@ class Quiet:
     def __init__(self): self.out, self.session, self.stuck, self.learned, self.closed = [], None, None, 3, threading.Event()
     def push(self, **m): self.out.append(json.loads(json.dumps(m)))
     last = property(lambda self: next(m for m in reversed(self.out) if m["t"] == "choices"))
+
+
+def signed_in_while_looking():
+    """The panel asks for an ordinary look on 'signed in', even if an older one is still running."""
+    from unittest.mock import patch
+    write('[brain]\nuse = "chatgpt"\n[voice]\nuse = "none"\n')
+    w = Quiet()
+    page = choices.Choices(w)
+    page.known = {}
+    page.found = dict(claude="out", chatgpt="out", places={}, ears={"auto": True}, voices=["test"])
+    sampled, finish, done = threading.Event(), threading.Event(), threading.Semaphore(0)
+    status, seen = "out", []
+
+    def signed(who):
+        if who == "claude":
+            return "out"
+        answer = status
+        seen.append(answer)
+        if answer == "out":
+            sampled.set()
+            finish.wait(5)
+        return answer
+
+    def refresh():
+        page.asked(dict(do="look"))
+        done.release()
+
+    with patch.object(choices, "signed", signed), patch.object(choices, "SERVERS", {}), patch.object(choices, "SPEECH", []), \
+         patch.object(choices, "card", return_value=None), patch.object(choices, "strangers", return_value={}) as wide:
+        workers = [threading.Thread(target=refresh, daemon=True) for _ in range(7)]
+        workers[0].start()
+        try:
+            check("the old scan has sampled signed out", sampled.wait(2))
+            status = "in"
+            for t in workers[1:]:
+                t.start()
+            check("repeated requests leave at most one waiting and none probing in parallel",
+                  all(done.acquire(timeout=2) for _ in workers[2:]) and seen == ["out"], seen)
+        finally:
+            finish.set()
+        for t in workers:
+            t.join(3)
+        row = next(r for r in w.last["brains"] if r["id"] == "chatgpt")
+        check("signing in during a scan restores Try after a single ordinary refresh",
+              not any(t.is_alive() for t in workers) and seen == ["out", "in"] and not wide.called and not row["fix"] and not w.last["live"], (seen, row))
+        refresh()
+        check("the next ordinary look still runs once", seen == ["out", "in", "in"], seen)
 
 
 def stopped_speech():
@@ -462,10 +509,28 @@ def window():
         check("the warning clears when the key sticks", k("typekey").input_value() == "K" and not g.locator(".key-issue").count())
         everything = len(shown()); find.press_sequentially("notif"); check("a search leaves what fits", 0 < len(shown()) < 4 and everything > 15, (everything, shown())); p.show(); pump(); check("what he typed, the cursor and the search stay when the page is drawn again", find.input_value() == "notif" and g.evaluate("document.activeElement.dataset.k") == "find setting" and len(shown()) < 4, shown()); picture("find")
         find.fill("spotify"); check("nothing found says so", not shown() and "No setting with" in g.locator(".page").inner_text()); find.fill("ollama"); check("what is behind Change is found as well", shown() and shown()[0] == "Planning", shown()); find.press("Escape"); check("Escape brings all back", len(shown()) == everything, len(shown()))
-        k("open brain").click(); check("a missing program: Get it, and what is signed out: Sign in", "Codex is not on this PC" in g.locator(".picks").inner_text() and k("sign brain claude").count() == 1, g.locator(".picks").inner_text()); k("go chatgpt ChatGPT plan").click(); g.wait_for_timeout(50); check("  asks for that page", last(do="open", id="chatgpt"), sent[-3:]); accounts.getter = lambda who: "npm"; p.show(); pump(); k("go chatgpt ChatGPT plan").click(); g.wait_for_timeout(50); check("  where this PC can fetch it, the window of the sign-in, which asks", last(t="signin", who="chatgpt"), sent[-3:]); accounts.getter = lambda who: None; p.show(); pump(); k("go keys for an API key, brain").click(); g.wait_for_timeout(50); check("a key: the window for variables", last(do="open", id="keys") and "OPENAI_API_KEY" in g.locator(".picks").inner_text(), sent[-3:]); picture("brain"); k("open brain").click()
+        k("open brain").click(); check("a missing program: Get it, and what is signed out: Sign in", "Codex is not on this PC" in g.locator(".picks").inner_text() and k("sign brain claude").count() == 1, g.locator(".picks").inner_text()); k("go chatgpt ChatGPT plan").click(); g.wait_for_timeout(50); check("  asks for that page", last(do="open", id="chatgpt"), sent[-3:]); accounts.getter = lambda who: "npm"; p.show(); pump(); k("go chatgpt ChatGPT plan").click(); g.wait_for_timeout(50); check("  where this PC can fetch it, the window of the sign-in, which asks", last(t="signin", who="chatgpt"), sent[-3:]); accounts.getter = lambda who: None; p.show(); pump(); k("go keys for an API key, brain").click(); g.wait_for_timeout(50); check("a key: the window for variables", last(do="open", id="keys") and "OPENAI_API_KEY" in g.locator(".picks").inner_text(), sent[-3:]); picture("brain")
+        # A real sign-in notification asks for a regular scan and replaces
+        # the stale Sign in button right in the open list.
+        start = len(sent)
+        accounts.state = lambda who: "in" if who == "claude" else "missing"
+        g.evaluate("on({t:'signed in',who:'Claude'});0")
+        g.wait_for_timeout(150)
+        scans = [m for m in sent[start:] if m.get("t") == "choose" and m.get("do") == "look"]
+        check("signed in on the open settings page asks once, without wide discovery",
+              len(scans) == 1 and not scans[0].get("wide"), scans)
+        for request in scans:
+            p.asked(request)
+        pump()
+        check("Try replaces Sign in without closing the list", k("try brain claude").is_visible()
+              and not k("sign brain claude").count(), g.locator(".picks").inner_text())
+        k("open brain").click()
         g.evaluate("on({t:'skills',rows:[],more:0});0"); g.wait_for_timeout(150); find.fill("make a skill"); b_ = k("open skills"); there = b_.count(); b_.click(); g.wait_for_timeout(100); check("a part that was found by its first words stays when it opens, and keeps the keyboard", there == 1 and b_.is_visible() and g.evaluate("document.activeElement.dataset.k") == "open skills", (there, shown())); b_.click(); find.fill("")
         k("open voice").click(); check("no speech model: the voice on this PC can be fetched, with its size", k("get voice local").inner_text() == "Download, 145 MB", k("get voice local").count()); k("get voice local").scroll_into_view_if_needed(); k("get voice local").click(); g.wait_for_timeout(50); check("  and that is what it asks for", last(do="get", what="voice", id="local"), sent[-3:]); picture("voice")
-        p.doing = dict(what="voice", id="local", say="Downloading, 60 MB of 145 MB"); p.show(); pump(); check("while it comes: how far, and Stop", k("get voice local").inner_text() == "Stop" and "60 MB of 145 MB" in g.locator(".picks").inner_text(), g.locator(".picks").inner_text()); picture("voice-loading"); p.doing = None; p.show(); pump(); k("open voice").click(); k("open ears").click(); picture("ears"); check("ElevenLabs without a key has the window for it, and each model its size", k("go keys for ElevenLabs").count() == 1 and k("get ears large").inner_text() == "Download, 1.5 GB"); k("open ears").click()
+        p.doing = dict(what="voice", id="local", say="Downloading, 60 MB of 145 MB"); p.show(); pump(); check("while it comes: how far, and Stop", k("get voice local").inner_text() == "Stop" and "60 MB of 145 MB" in g.locator(".picks").inner_text(), g.locator(".picks").inner_text()); picture("voice-loading"); p.doing = None; p.show(); pump(); k("open voice").click(); k("open ears").click(); picture("ears")
+        check("ElevenLabs without a key has the window for it", k("go keys for ElevenLabs").count() == 1)
+        check("the large speech model shows its download size", k("get ears large").inner_text() == "Download, 1.5 GB", k("get ears large").inner_text())
+        k("open ears").click()
         k("open brain").click(); slip = "sk-proj-" + "Zq8" * 9; box = k("address brain"); box.fill(slip); box.press("Enter"); g.wait_for_timeout(50); p.asked(sent[-1]); pump(); check("a key in the box for an address: the box is empty, and it says where a key goes", box.input_value() == "" and "goes into a Windows variable" in g.locator(".picks").inner_text() and "API key" in g.locator("#told").inner_text() and "Zq8" not in g.content(), box.input_value()); k("open brain").click()
         k("check").scroll_into_view_if_needed(); k("check").click(); g.wait_for_timeout(50); check("the health check starts from the page", last(do="check"), sent[-3:]); picture("health-before"); p.health = dict(busy=True); p.show(); pump(); check("it can be stopped", k("check").inner_text() == "Stop")
         p.health = dict(ok=False, report=choices.report(False, CHECKS), checks=[dict(c, **({"do": d} if (d := choices.remedy(c)) else {})) for c in CHECKS]); p.show(); pump(); box = k("check").locator("xpath=.."); text = box.inner_text(); box.scroll_into_view_if_needed(); check("what is wrong first, advice after it, what is fine only when asked", "7 things need" in text and "1 more is only advice" in text and "build 26100" not in text and text.index("Python packages") < text.index("Window\n"), text); g.locator("#main").evaluate("e=>e.scrollTop=e.scrollHeight"); picture("health", box)
@@ -481,4 +546,4 @@ def window():
 if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
-    told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    signed_in_while_looking(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
