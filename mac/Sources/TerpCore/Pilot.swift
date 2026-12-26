@@ -1591,9 +1591,6 @@ public final class Pilot: @unchecked Sendable {
             if chess && window.isBrowser { return !page.isEmpty && page == window.currentPage }
             return window.host == home
         }
-        func stillPlaying() throws {
-            if chess && !sameGame(s) { throw Halt() }
-        }
         if chess && s.isBrowser && page.isEmpty { return finish(.unproven, "I couldn't identify the chess page. Please open the match first.") }
         // Bind the page before asking. Check both sides of every capture,
         // including a retry after an unchanged thumbnail.
@@ -1733,6 +1730,11 @@ public final class Pilot: @unchecked Sendable {
             emit(.thinking); trouble = ""; turn += 1
             var ending: Step?, made = 0, waited = false
             var handoff: (Sight, ChessMatch.Board)?
+            let plannedFrame = chess && board.hasAdjacentTable ? now.frame : nil
+            func stillPlaying() throws {
+                if chess && !sameGame(s) { throw Halt() }
+                if let plannedFrame, !Self.lies(s, plannedFrame) { throw Halt() }
+            }
             let (stream, over) = try listen(brain, q, sees ? now.image : nil)
             defer { over() }
             for await piece in stream {
@@ -1758,14 +1760,17 @@ public final class Pilot: @unchecked Sendable {
                     // A partial AX tree can hide a second board or preserve
                     // the old move buttons after a same-tab game change.
                     let read = (try? s.read()) != nil
-                    try stillPlaying()
+                    guard sameGame(s) else { throw Halt() }
                     try check()
                     if board.hasAdjacentTable && (!read || s.partial) {
                         brain.stop()
                         return finish(.unproven, "I couldn't verify the chessboard before moving.")
                     }
                     let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
-                    if current.waiting || current.lostTurn || current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
+                    // A verified resize preserves the game, not the places
+                    // chosen by the old plan. Start again on this capture.
+                    if now.frame != view.frame || current.waiting || current.lostTurn ||
+                        current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
                         handoff = (view, current)
                         brain.stop()
                         break

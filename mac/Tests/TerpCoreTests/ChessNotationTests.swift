@@ -112,6 +112,52 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         #expect(swapped.localResults(replacing: start).isEmpty)
     }
 
+    @Test func aLocalPrintedScoreTakesPriorityOverSeparateMoveButtons() {
+        let buttons = Array(splitChessRows(frame).dropFirst(64))
+        let start = board(["1. d4 d5"], side: ["Previous game"], rows: buttons)
+        #expect(start.hasBoundHistory && !start.hasAdjacentTable && start.canSuggest)
+        #expect(start.notation == ["1.d4 d5"] && start.recordedPly == 2)
+        let view = Sight(image: nil, lines: [line("Your turn"), line("1. d4 d5 2. c4 e6")], frame: frame)
+        let after = ChessMatch.Board(view, buttons, tracking: start)
+        #expect(after.advanced(from: start) && after.notation == ["1.d4 d5", "2.c4 e6"])
+        let prior = board([], rows: splitChessRows(frame))
+        let substituted = ChessMatch.Board(view, buttons, tracking: prior)
+        #expect(substituted.lostTurn && substituted.notation.isEmpty)
+        let wrong = board(["Previous game", "1. d4 d5"], rows: buttons)
+        #expect(!wrong.canSuggest && wrong.notation.isEmpty)
+        let gap = board(["2. c4 e6"], rows: buttons)
+        #expect(gap.lostTurn && !gap.canSuggest && gap.notation.isEmpty)
+    }
+
+    @Test func aResultCanReplaceTheTurnInADraggedWindowWithTheScoreStillVisible() {
+        let start = board([], rows: splitChessRows(frame))
+        let moved = frame.offsetBy(dx: 1420, dy: -450)
+        func result(_ x: CGFloat) -> ChessMatch.Board {
+            let label = Sight.Line("White won", line("", x).at.offsetBy(dx: 1420, dy: -450))
+            let view = Sight(image: nil, lines: [label], frame: moved)
+            return ChessMatch.Board(view, splitChessRows(moved), tracking: start)
+        }
+        #expect(result(200).confirms("White won", replacing: start))
+        #expect(!result(860).confirms("White won", replacing: start))
+    }
+
+    @Test func resizingTheBoardStillRequiresTheSameOrientationAndOpening() {
+        let start = board([], rows: splitChessRows(frame))
+        let smaller = CGRect(x: 0, y: 0, width: 750, height: 750)
+        let turn = Sight.Line("Your turn", CGRect(x: 150, y: 90, width: 60, height: 15))
+        let view = Sight(image: nil, lines: [turn], frame: smaller)
+        let rows = splitChessRows(smaller)
+        let same = ChessMatch.Board(view, rows, tracking: start)
+        #expect(same.canSuggest && same.notation == start.notation && !same.advanced(from: start))
+        var flipped = rows, changed = rows
+        for i in 0..<64 { flipped[i].frame = rows[63 - i].frame }
+        changed[65].label = "d4"
+        for invalid in [flipped, changed] {
+            let replacement = ChessMatch.Board(view, invalid, tracking: start)
+            #expect(replacement.lostTurn && !replacement.canSuggest)
+        }
+    }
+
     @Test func anAmbiguousOrDetachedTableCannotSupplyAdvice() {
         let rows = splitChessRows(frame)
         for heading in ["Previous game", "Game history", "Analysis", "Opponent's turn", "1. d4 d5"] {

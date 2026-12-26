@@ -1555,6 +1555,31 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         }
     }
 
+    @Test func aResizedChessboardNeedsFreshTargetsBeforeTheFirstClick() async {
+        let s = blank(), old = #"{"do":"point","x":350,"y":700,"on":"e2"}"#
+        let fresh = #"{"do":"point","x":500,"y":500,"on":"f4"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let (p, brain) = pilot(Desk(s), [go, old, fresh])
+        let larger = CGRect(x: room.minX, y: room.minY, width: 1000, height: 750)
+        var reads = 0
+        p.sight = { _ in
+            if brain.asked.count < 2 {
+                s.rows = splitChessRows(room)
+                return see([("Your turn", 300, 100)])
+            }
+            reads += 1
+            if reads > 5 { p.halt() }
+            s.place = larger
+            s.rows = splitChessRows(larger)
+            let text = s.touched.isEmpty ? "Your turn" : "Opponent resigned"
+            let turn = Sight.Line(text, CGRect(x: larger.minX + 270, y: larger.minY + 65, width: 60, height: 20))
+            return Sight(image: Data([1]), lines: [turn], frame: larger)
+        }
+        let result = await p.run("Play a game of chess")
+        #expect(result?.status == .done && brain.asked.count == 3)
+        #expect(s.touched == [.click(CGPoint(x: larger.midX, y: larger.midY), right: false, times: 1, seconds: 0.05)])
+    }
+
     @Test func sideAnswerResumesOnlyTheWaitingGame() async {
         for change in ["none", "draw", "page", "window", "position", "turn", "indirect"] {
             let s = blank()

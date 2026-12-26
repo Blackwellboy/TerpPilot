@@ -457,6 +457,13 @@ enum ChessMatch {
                 if let x, let other = b.x { return abs(x - other) <= 145 }
                 return near(b)
             }
+            // A result may replace the turn after the window was dragged.
+            // Only its window-relative position survives that change.
+            func projected(in frame: CGRect) -> CGRect {
+                guard let x, let y else { return .zero }
+                return bounds.offsetBy(dx: frame.minX + CGFloat(x) * frame.width / 1000 - bounds.midX,
+                                       dy: frame.minY + CGFloat(y) * frame.height / 1000 - bounds.midY)
+            }
             func containsPrintedLine(_ line: Slot) -> Bool {
                 row != nil && line.row == nil && !line.bounds.isEmpty &&
                 bounds.contains(line.bounds) && sameColumn(line)
@@ -470,11 +477,23 @@ enum ChessMatch {
         // original grid orientation and the whole score across rereads.
         private struct AdjacentTable {
             let a1: CGRect, h8: CGRect, index: CGRect
+            let window: CGSize
             let moves: [Int: String]
 
             func continues(_ old: AdjacentTable) -> Bool {
-                a1 == old.a1 && h8 == old.h8 && index == old.index &&
-                moves.count <= old.moves.count + 2 && old.moves.allSatisfy { moves[$0.key] == $0.value }
+                guard moves.count <= old.moves.count + 2,
+                      old.moves.allSatisfy({ moves[$0.key] == $0.value }) else { return false }
+                if a1 == old.a1 && h8 == old.h8 && index == old.index { return true }
+                // Allow a resized window only if both corners and the score
+                // stay within half a square of their projected positions.
+                // Merely dragging the window can round a fractional origin.
+                let tolerance: CGFloat = window == old.window ? 0.001 : abs(h8.midX - a1.midX) / 14
+                func aligned(_ new: CGRect, _ before: CGRect) -> Bool {
+                    (window != old.window || new.size == before.size) &&
+                    abs(new.midX - before.midX * window.width / old.window.width) <= tolerance &&
+                    abs(new.midY - before.midY * window.height / old.window.height) <= tolerance
+                }
+                return aligned(a1, old.a1) && aligned(h8, old.h8) && aligned(index, old.index)
             }
         }
         private var adjacent: AdjacentTable?
@@ -736,9 +755,9 @@ enum ChessMatch {
         // AX order alone cannot associate a sidebar with this board. Require
         // all 64 named buttons in a single, visible grid, in either orientation.
         private static let square = Rule(#"(?:square )?([a-h][1-8])"#, .caseInsensitive)
-        private func adjacentTable(_ sight: Sight, _ rows: [Row], _ groups: [ClosedRange<Int>], at turn: Slot) -> AdjacentTable? {
+        private func adjacentTable(_ sight: Sight, _ rows: [Row], _ groups: [ClosedRange<Int>], at turn: CGRect) -> AdjacentTable? {
             guard let first = groups.first, let last = groups.last, !hasOtherPanel,
-                  !turn.bounds.isEmpty, sight.frame.contains(turn.bounds),
+                  !turn.isEmpty, sight.frame.contains(turn),
                   let moves = movesByPly(), !moves.isEmpty, moves.count == recordedPly,
                   groups.reduce(0, { $0 + $1.count - 1 }) == moves.count,
                   records[groups.count - 1].ply == moves.count else { return nil }
@@ -762,8 +781,8 @@ enum ChessMatch {
                 }
             }
             let grid = a.union(h), index = rows[first.lowerBound].frame
-            guard (grid.minX...grid.maxX).contains(turn.bounds.midX),
-                  grid.insetBy(dx: 0, dy: -2 * unit).intersects(turn.bounds) else { return nil }
+            guard (grid.minX...grid.maxX).contains(turn.midX),
+                  grid.insetBy(dx: 0, dy: -2 * unit).intersects(turn) else { return nil }
             var bounds = CGRect.null
             for group in groups {
                 let marker = rows[group.lowerBound].frame
@@ -783,7 +802,7 @@ enum ChessMatch {
                       line.slot.row == nil && !line.pairs.isEmpty && bounds.intersects(line.slot.bounds)
                   }) else { return nil }
             func relative(_ r: CGRect) -> CGRect { r.offsetBy(dx: -sight.frame.minX, dy: -sight.frame.minY) }
-            return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), moves: moves)
+            return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), window: sight.frame.size, moves: moves)
         }
 
         init(_ sight: Sight, _ rows: [Row], tracking prior: Board? = nil, goal: String? = nil, side: String? = nil) {
@@ -800,30 +819,38 @@ enum ChessMatch {
             }
             let anchors = prior.flatMap { $0.hasTurn ? $0.active : nil } ?? active
             historyColumn = prior?.historyColumn
+            var competingButtons = false
             if prior?.adjacent != nil || !groups.isEmpty {
                 hasOtherPanel = hasOtherPanel || rows.contains { $0.kind == .button && Self.otherPanel.full($0.name.flat) != nil }
             }
-            // An end screen may remove the whole board. Any score still
-            // displayed must belong to the same game, even without a turn.
-            let cleared = !hasTurn && groups.isEmpty && history.isEmpty && !hasOtherPanel
-            if historyColumn == nil, let anchor = anchors.first, !cleared,
-               prior?.adjacent != nil || hasTurn && groups.contains(where: {
+            if historyColumn == nil, let anchor = anchors.first {
+                let separate = hasTurn && groups.contains(where: {
                    let marker = Slot(rows[$0.lowerBound].frame, sight)
                    return marker.x != nil && !marker.sameColumn(anchor)
-               }) {
-                guard splitCount == groups.count, !(us && other), active.allSatisfy({ $0.near(anchor) }),
-                      let panel = adjacentTable(sight, rows, groups, at: active.first ?? anchor),
-                      prior?.adjacent.map({ panel.continues($0) }) ?? true,
-                      let current = latest.flatMap(LastMove.init) else {
-                    self = Board(displacedFrom: prior ?? self)
-                    return
+                })
+                // An independent printed score under the turn takes priority.
+                // Never split one run of AX buttons across the two columns,
+                // or let a new score replace a previously bound side table.
+                let local = records.dropFirst(separate ? splitCount : 0)
+                let cleared = !hasTurn && groups.isEmpty && history.isEmpty && !hasOtherPanel
+                if prior?.adjacent == nil, anchors.allSatisfy({ $0.near(anchor) }),
+                   local.contains(where: { $0.slot.sameColumn(anchor) }),
+                   !separate || (records.prefix(splitCount).allSatisfy({ !$0.slot.sameColumn(anchor) }) &&
+                                  !previousHeadings.contains(where: { $0.sameColumn(anchor) })) {
+                    historyColumn = anchor
+                    competingButtons = separate
+                } else if !cleared, prior?.adjacent != nil || separate {
+                    let turn = turns.first?.slot.bounds ?? anchor.projected(in: sight.frame)
+                    guard splitCount == groups.count, !(us && other), active.allSatisfy({ $0.near(anchor) }),
+                          let panel = adjacentTable(sight, rows, groups, at: turn),
+                          prior?.adjacent.map({ panel.continues($0) }) ?? true,
+                          let current = latest.flatMap(LastMove.init) else {
+                        self = Board(displacedFrom: prior ?? self)
+                        return
+                    }
+                    adjacent = panel
+                    liveMove = current
                 }
-                adjacent = panel
-                liveMove = current
-            } else if historyColumn == nil, let anchor = anchors.first,
-               anchors.allSatisfy({ $0.near(anchor) }),
-               records.contains(where: { $0.slot.sameColumn(anchor) }) {
-                historyColumn = anchor
             }
             if let historyColumn {
                 let distant = records.filter { !$0.slot.sameColumn(historyColumn) }
@@ -831,6 +858,10 @@ enum ChessMatch {
                 records.removeAll { !$0.slot.sameColumn(historyColumn) }
                 history.removeAll { !$0.slot.sameColumn(historyColumn) }
                 let current = latest.flatMap(LastMove.init)
+                if competingButtons && (current == nil || notation.isEmpty) {
+                    self = Board(displacedFrom: prior ?? self)
+                    return
+                }
                 if let prior {
                     let previous = previousHeadings.contains { $0.near(historyColumn) }
                     // A new board can have a turn but no moves. After a
