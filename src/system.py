@@ -1114,6 +1114,7 @@ BACK = re.compile(r"(?:undo|reverse|revert) (?:the |that |my )?(?:clean ?(?:up|i
 CLEAR = {"copy": r"\b(?:cop(?:y|ies)|duplicate|back ?up|put|save|send|export|transfer|throw|stick)\b", "power": r"\b(?:lock|sleep|(?<!on )(?<!on my )(?<!on the )(?<!on this )(?<!on that )(?:screens?|monitors?|displays?)|standby|off|cancel|stop|don't|abort|undo)\b",
          "mic": r"\b(?:mic|microphone|mute|unmute|(?<!you )(?<!you still )(?<!you even )hear)\b", "record": r"\b(?:record\w*|film|capture|stop|pause|resume|go on|continue)\b",
          "text": r"\b(?:cop(?:y|ied)|clipboard|cut|grab|put|save|paste)\b", "move": r"\b(?:move|put|drag|send|throw|stick|transfer|organi[sz]e|sort|clean|tidy)\b", "rename": r"\b(?:rename|call|name)\b"}
+NOT = re.compile(r"\b(?:don'?t|do not|never|without|instead of|not)\b(?:\W+\w+){0,2}?\W+(?:mov|put|drag|send|throw|stick|transfer|organi|sort|clean|tidy|renam|call|nam)", re.I)     # "leave it, do not move it" has the word in it too
 
 
 class System:
@@ -1754,6 +1755,7 @@ class System:
         said, rule = self.host.said or "", re.compile(CLEAR[how], re.I)
         now = getattr(self.host, "order", "") or said
         clear = disguise.ordered(rule, now) or to and not words.strange(to, now)[0] and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
+        clear = clear and not (how in ("move", "rename") and NOT.search(now.replace("\u2019", "'")))
         if (not clear or words.strange(to, said)[0]) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 
