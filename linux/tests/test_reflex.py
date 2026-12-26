@@ -199,6 +199,153 @@ def test_writes_only_in_a_text_box(cursor):
     assert do("type hello world", form(cursor=cursor)) is None
 
 
+def test_paused_type_preserves_the_boundary_between_verb_and_words():
+    s = form(cursor=1)
+    assert reflex.paused_type("Please type in.", "hello world", s) == {"do": "type", "text": "hello world"}
+    assert reflex.paused_type("Type", "out of stock", s) == {"do": "type", "text": "out of stock"}
+    assert reflex.paused_type("Write", "Close the window", s) == {"do": "type", "text": "Close the window"}
+    for prefix, rest in [("Write a", "letter"), ("Write", "to my file"), ("Type in", "lamps in the search box"),
+                         ("Write", "Close the window. Press Enter"), ("Open", "Firefox")]:
+        assert reflex.paused_type(prefix, rest, s) is None
+
+
+@pytest.mark.parametrize("prefix,rest,written", [
+    ("Type", "Send it to team@example.com.", "Send it to team@example.com."),
+    ("Type", "Send it to ada+notes@example.org.", "Send it to ada+notes@example.org."),
+    ("Type", "Go to https://example.org/C++.", "Go to https://example.org/C++."),
+    ("Type", "I live in the U.S.", "I live in the U.S."),
+    ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
+    ("Type", "Shipping comes to $12.50.", "Shipping comes to $12.50."),
+    ("Type", "Shipping comes to £1,234.50.", "Shipping comes to £1,234.50."),
+    ("Type", "Send it to @ada.team.", "Send it to @ada.team."),
+    ("Type", "Thanks to @ada.team!", "Thanks to @ada.team!"),
+    ("Type", '"hello into @draft.txt"', "hello into @draft.txt"),
+    ("Type", "Fees rose to 3.25 percent.", "Fees rose to 3.25 percent."),
+    ("Type", "Move it to 5.30pm.", "Move it to 5.30pm."),
+    ("Type", "Move it to 5.30p.m.", "Move it to 5.30p.m."),
+    ("Type", "Thanks for checking. Click tracking is disabled.", "Thanks for checking. Click tracking is disabled."),
+    ("Type", "Thanks. Click tracking has been disabled. We are done.", "Thanks. Click tracking has been disabled. We are done."),
+    ("Type", '"Thanks. Please click I have read the terms."', "Thanks. Please click I have read the terms."),
+    ("Type", "I heard someone say please open the door.", "I heard someone say please open the door."),
+    ("Type", "We heard him asking could you close the door?", "We heard him asking could you close the door?"),
+    ("Type", "She said, please click here.", "She said, please click here."),
+    ("Type", "My friend said please open the door.", "My friend said please open the door."),
+    ("Type", "Thanks. She said please open the door.", "Thanks. She said please open the door."),
+    ("Type", "Hit Enter.", "Hit Enter"),
+    ("Type", '"Meeting canceled. Hit Enter."', "Meeting canceled. Hit Enter."),
+    ("Type", "Thanks. Hit records are rare.", "Thanks. Hit records are rare."),
+    ("Write", "Press Enter", "Press Enter"),
+    ("Write", "Press Enter!", "Press Enter!"),
+    ("Write", "down hello world", "hello world"),
+    ("Write", "down Meeting moved to Friday", "Meeting moved to Friday"),
+    ("Write", "down The shipment is delayed", "The shipment is delayed"),
+    ("Write", "down The steps are complete", "The steps are complete"),
+    ("Write", "down The meeting moved to Friday", "The meeting moved to Friday"),
+    ("Write", "down Meeting moved to Friday at noon.", "Meeting moved to Friday at noon."),
+    ("Write", "down Meeting moved to next Tuesday", "Meeting moved to next Tuesday"),
+    ("Write", "down Meeting moved to Tuesday, March 4", "Meeting moved to Tuesday, March 4"),
+    ("Write", "down Lunch moved to next Friday at noon", "Lunch moved to next Friday at noon"),
+    ("Write", "down Lunch moved to Monday, April 3 at 2pm", "Lunch moved to Monday, April 3 at 2pm"),
+    ("Write", "down Dr. Smith is running late", "Dr. Smith is running late"),
+    ("Write", "down Prof. Jones will call. Lunch was great.", "Prof. Jones will call. Lunch was great."),
+    ("Write", "down Meeting moved to Friday. Bring your book.", "Meeting moved to Friday. Bring your book."),
+    ("Write", "down Meeting canceled", "Meeting canceled"),
+    ("Write", 'down "the steps required to reset my password"', "the steps required to reset my password"),
+    ("Write", "down Lunch at 12:30", "Lunch at 12:30"),
+    ("Write", "down Team meeting starts at 9", "Team meeting starts at 9"),
+    ("Write", 'down "directions to the airport"', "directions to the airport"),
+    ("Type", "the words happy birthday", "happy birthday"),
+    ("Write", '"like a pirate"', "like a pirate"),
+    ("Write", '"down hello world"', "down hello world"),
+    ("Type", '"the words happy birthday"', "the words happy birthday"),
+    ("Write", 'down "hello world"', "hello world"),
+    ("Type", 'the words "happy birthday!"', "happy birthday!"),
+    ("Type", '"hello to notes.txt"', "hello to notes.txt"),
+    ("Type", '"hello to C++.txt."', "hello to C++.txt."),
+    ("Type", '"Thanks. Click Save changes."', "Thanks. Click Save changes."),
+    ("Type", '"Close the window and press Enter"', "Close the window and press Enter"),
+])
+def test_paused_type_only_removes_unquoted_instructions(prefix, rest, written):
+    assert reflex.paused_type(prefix, rest, form(cursor=1)) == {"do": "type", "text": written}
+
+
+@pytest.mark.parametrize("prefix,rest", [
+    ("Write", "like a pirate"),
+    ("Write", "down directions to the airport"),
+    ("Write", "down directions to the airport."),
+    ("Write", "down instructions for making coffee"),
+    ("Write", "down a poem about the meeting"),
+    ("Write", "down what time the meeting is"),
+    ("Write", "down directions to the airport at noon"),
+    ("Write", "down the steps to reset my password"),
+    ("Write", "down the steps required to reset my password"),
+    ("Write", "down the steps I have to follow"),
+    ("Write", "down instructions needed for making a cake"),
+    ("Write", "down the details needed for tomorrow"),
+    ("Write", "down the materials required to repair it"),
+    ("Write", "down the steps. Required to reset my password."),
+    ("Write", "down the steps. Tracking is disabled."),
+    ("Write", "down the steps involved"),
+    ("Write", "down the instructions which are missing"),
+    ("Write", "down Meeting moved to Friday and press Enter"),
+    ("Write", "down Meeting canceled. Hit Enter."),
+    ("Write", "down Meeting canceled. Press Enter."),
+    ("Write", "down Meeting canceled. Please tap the Tab key."),
+    ("Write", "down Meeting canceled; push Control plus S."),
+    ("Write", "down Meeting canceled and hit Tab"),
+    ("Write", "down Meeting moved to next Tuesday and click Save"),
+    ("Write", "down Meeting moved to Tuesday, March 4. Hit Enter."),
+    ("Write", "down Meeting moved to next Tuesday to reset my password"),
+    ("Write", "down Meeting moved to check my email"),
+    ("Write", "down Meeting moved to next 5"),
+    ("Write", "down Meeting moved to Tuesday Friday"),
+    ("Write", "down Dr. Smith. Lunch is at noon."),
+    ("Write", "down Dr. Smith is running late. Tap Enter."),
+    ("Type", "I heard someone say please open the door. Please click Save."),
+    ("Type", "I heard someone say. Please open the door."),
+    ("Type", "I heard someone say please open the door please click Save"),
+    ("Type", "Thanks for doing what I asked please click Save."),
+    ("Type", "Thanks for letting me know what she said please open my email."),
+    ("Type", "Thanks and tap Enter"),
+    ("Type", "Thanks for checking please hit Enter."),
+    ("Type", "Thanks! Open Firefox"),
+    ("Type", "Thanks! Click Save draft."),
+    ("Write", "Press Enter and click Save draft"),
+    ("Type", "hello to notes.txt"),
+    ("Type", "hello to C++.txt."),
+    ("Write", "hello to draft(2).md!"),
+    ("Type", "hello into copy#1.csv"),
+    ("Type", "hello to 2026.txt"),
+    ("Type", "hello to 12.50.csv."),
+    ("Type", "hello to 123.7z"),
+    ("Type", "hello to @team/notes.md"),
+    ("Type", "hello into @draft.txt"),
+    ("Type", "hello in @project.notes"),
+    ("Type", "hello to my @draft.txt."),
+    ("Type", "Thanks. Please click I have read the terms."),
+    ("Type", "Thanks. Please click Tracking is disabled."),
+    ("Type", "Thanks, could you click I have read the terms?"),
+    ("Type", "Thanks. Click I am over 18."),
+    ("Type", "Thanks! Your message arrived. Would you please click I have read the terms?"),
+    ("Type", "Thanks for checking please click I have read the terms"),
+    ("Type", "Thanks. Click Save changes."),
+    ("Type", "Thanks. Click Save. It is ready."),
+    ("Type", "Thanks! Click Save changes at noon."),
+    ("Type", "Thanks. Click tracking is disabled. Click Save draft."),
+    ("Write", "down hello to notes.txt"),
+    ("Type", "the words hello and press Enter"),
+    ("Type", '"hello" and send it'),
+])
+def test_paused_type_ambiguous_or_mixed_is_not_a_shortcut(prefix, rest):
+    assert reflex.paused_type(prefix, rest, form(cursor=1)) is None
+
+
+def test_paused_type_with_visible_button_does_not_paste_a_second_command():
+    s = Screen(rows(("field", "Message"), ("button", "Save changes"), ("button", "Tracking is disabled")), cursor=1)
+    assert reflex.paused_type("Type", "Thanks. Click Save changes.", s) is None
+    assert reflex.paused_type("Type", "Thanks. Click Tracking is disabled.", s) is None
+
+
 # ---- what has to be left to somebody who thinks ----
 
 NOTHING = """open the pod bay doors

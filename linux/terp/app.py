@@ -41,6 +41,7 @@ class Next:
     first: str = ""                                         # short words to try before the goal: a correction may be a request of its own
     direct: bool = False                                # a final phrase or the owner typing into this window
     began: float = 0.0                                  # a reply must have begun after the side question
+    typing: tuple[tuple, str, str] | None = None         # original window (() if unknown), prefix, literal
 
     def tell(self, what: str, **more: Any) -> None:
         if self.told:
@@ -108,7 +109,7 @@ class Assistant:
         self._report_job: Next | None = None             # Clear History can withdraw it before the game finishes
         self.talk_: list[str] = []                          # the conversation so far, for the brain
         self.partial, self.began, self.tried, self.held_final = "", 0.0, "", None
-        self.begun: tuple[str, float, bool] | None = None         # "Open", and then a pause
+        self.begun: tuple[str, float, bool, tuple | None] | None = None  # prefix, time, input, typing target
         self.voice_state, self.quiet_since = "off", 0.0
         self.pressed = self.released = 0.0
         self.key_source: object | None = None
@@ -673,11 +674,16 @@ class Assistant:
                 return re.sub(r"^\W*(?:(?:and|then|also)\b\W*)*", "", " ".join(now[n:]), flags=re.I)
         return text
 
-    def _begun(self, text: str, typed: bool = False) -> str:
+    def _begun(self, text: str, typed: bool = False, at: float = 0.0) -> str:
         """ "Open", a pause, "the browser": one request."""
         from . import words
-        if self.begun and typed == self.begun[2] and time.monotonic() - self.begun[1] < 12:
-            return words.whole(self.begun[0], text)
+        if self.begun and typed == self.begun[2]:
+            elapsed = time.monotonic() - self.begun[1]
+            # A long literal can cross the timeout between preview and final.
+            if not typed and (start := at or self.began) and words.typing_start(self.begun[0]):
+                elapsed -= max(0, time.time() - start)
+            if elapsed < 12:
+                return words.whole(self.begun[0], text)
         return text
 
     # ---- something was said or typed ----
@@ -732,13 +738,20 @@ class Assistant:
             self.dictating, self.written = True, []
             self.book += 1
             return self._put("Dictating", "Say “done” to end")
+        if self.begun and words.typing_start(self.begun[0]) and (joined := self._begun(t, typed, at)) != t:
+            prefix, _, _, target = self.begun
+            self.begun = None
+            return self._request(Next(joined, direct=True, began=at or time.time(), typing=(target or (), prefix, t)))
         n = Next(t, direct=True, began=at or time.time())
         # Join only the owner's words from the same input. A routine, the
         # private return phrase and other programs each stand on their own.
         if not (self.locked or self.closing or self._returning(n) or self.parts.routine(t)):
             n.goal = self._begun(t, typed)
             pending = words.continuable(n.goal)
-            self.begun = (n.goal, time.monotonic(), typed) if pending else None
+            target = None
+            if pending and words.typing_start(n.goal):
+                target = self.parts.pilot.typing_target() if self.parts.pilot else ()
+            self.begun = (n.goal, time.monotonic(), typed, target) if pending else None
             if pending and not typed and self.open and not self.end_after:
                 # Keep listening. No history entry, speech or speculative action.
                 if not self.job and not self.busy:
@@ -770,7 +783,7 @@ class Assistant:
             self._halt()
             self.waiting.appendleft(n)
             return
-        if self.job and mine and self.job.source == "you" and not self.trial and not self.amend and not self.halting and corrects(n.goal) and self.job.goal != "undo that":
+        if self.job and mine and n.typing is None and self.job.source == "you" and not self.trial and not self.amend and not self.halting and corrects(n.goal) and self.job.goal != "undo that":
             # It ends where it is and goes on from there with the correction.
             n.goal, n.shown, n.first = self._corrected(n.goal), n.goal, LEAD.sub("", n.goal)
             self.amend = n
@@ -780,7 +793,7 @@ class Assistant:
             return self._wait(n)
         if self._returning(n):
             return self._begin(n)
-        r = self.parts.routine(n.goal) if mine else None
+        r = self.parts.routine(n.goal) if mine and n.typing is None else None
         if r:
             return self._run(r)
         self._begin(n)
@@ -932,6 +945,8 @@ class Assistant:
             except Exception:
                 pass
             theirs = dict(guest=True) if n.source != "you" else {}
+            if n.typing is not None:
+                theirs["typing"] = n.typing
             if n.first and n.first != n.goal:
                 o = p.run(n.first, quick=True, armed=True, more=more, talk=talk)
             if o is None and n.enter:
@@ -1061,7 +1076,7 @@ class Assistant:
         if not self.waiting or self.job or self._talks() or self.busy:
             return
         n = self.waiting.popleft()
-        if not self._returning(n) and n.of is None and n.source == "you" and (r := self.parts.routine(n.goal)):
+        if n.typing is None and not self._returning(n) and n.of is None and n.source == "you" and (r := self.parts.routine(n.goal)):
             self.waiting.extendleft(reversed(self._steps(r)))
             n.over(Outcome("done", "Started"))
             return self._next()

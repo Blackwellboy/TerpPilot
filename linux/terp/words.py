@@ -158,7 +158,7 @@ _SCRATCH = re.compile(r"(?:(?:um|uh|no|wait|okay|oh|actually) )*(?:scratch|delet
 
 def mode(text: str) -> str | None:
     """The way of listening that is asked for: "dictate", "loud", "hush", or nothing."""
-    if len(text) > 200 or "?" in text and not re.match(r"(?i)\W*(?:can|could) you\b", text):
+    if len(text) > 200 or re.fullmatch(r'\s*["“][^"”]+["”]\W*', text) or "?" in text and not re.match(r"(?i)\W*(?:can|could) you\b", text):
         return None
     said = clean(text)
     for name, rule in (("dictate", _DICTATE), ("loud", _LOUD), ("hush", _HUSH)):
@@ -227,6 +227,12 @@ def continuable(text: str) -> bool:
     return starter(text) or bool(_BEGUN.fullmatch(clean(text)))
 
 
+def typing_start(text: str) -> str | None:
+    """The complete verb at a typing pause. 'In' belongs to 'type in'."""
+    m = _BEGUN.fullmatch(clean(text))
+    return m[1] if m and m[1] in ("type", "type in", "write") else None
+
+
 def stump(text: str) -> str | None:
     """Only the start of a request: "Open", "Click on". Gives what to ask back. A scrap of a word, such as "Sc", is one too."""
     w = words(text)
@@ -254,14 +260,13 @@ def whole(begun: str, rest: str) -> str:
         # Supply a missing "to" only before an action, never before a literal or an answer.
         link = " to " if re.search(r"\bi (?:want|need) you$", before) and _ANEW.match(after) else " "
         return first + link + rest.strip()
-    action = _BEGUN.fullmatch(before)
-    if action and action[1] in ("type", "type in", "write"):
-        if _STARTER.fullmatch(after):
-            return first + " " + rest.strip()
-    elif _RESTART.match(after):
+    if typing_start(begun):
+        # "Type" ... "Close the window" is text, even during a preview.
+        return rest if is_stop(rest) or is_goodbye(rest) else first + " " + rest.strip()
+    if _RESTART.match(after):
         return rest
     rest = " ".join(rest.split())
-    if not action or _ANEW.match(after) or stump(rest):
+    if not _BEGUN.fullmatch(before) or _ANEW.match(after) or stump(rest):
         return rest
     return first + " " + rest
 
