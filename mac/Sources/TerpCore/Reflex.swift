@@ -336,6 +336,42 @@ public enum Reflexes {
         return ranges.sorted { $0.lowerBound < $1.lowerBound }
     }
 
+    // Two speech segments can arrive in one receipt. Keep the entire tail for
+    // verification instead of splitting "shut" out of searches or dictation.
+    private static let openAndShut = Rule(
+        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;]? )((?:please )?shut it down\b.*)"#, .caseInsensitive)
+    static func openThenQuit(_ text: String) -> (command: String, tail: String)? {
+        guard let pair = openAndShut.full(text.flat), let command = pair[1], let tail = pair[2] else { return nil }
+        return (command, tail)
+    }
+
+    /// Bind "it" to the whole named subject. Ordinary navigation can drop
+    /// "in Chrome" or restart at a second "open". Neither is safe for a quit.
+    static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, rows: () -> [Row]) -> String? {
+        let said = civil(command)
+        guard let want = aim.full(said)?[2], !joinedUp.has(want),
+              let full = aim.full(Words.joined(command))?[2] else { return nil }
+        let explicit = want.hasSuffix(" app")
+        let subject = explicit ? String(want.dropLast(4)) : want
+        guard !itself.contains(subject), !subject.hasSuffix(" folder"), !subject.hasSuffix(" app") else { return nil }
+        // Courtesy words can be part of a real name ("Music Now, please").
+        // Check each longer subject before using a shorter name or an alias.
+        let name = subject == "apple music" ? "music" : subject
+        let words = full.split(separator: " ")
+        let start = subject.split(separator: " ").count
+        guard start > 0, start <= words.count else { return nil }
+        for n in start...words.count {
+            let exact = words.prefix(n).joined(separator: " ")
+            if exact != name, let alternative = desktop.named(exact),
+               alternative.bundle != desktop.named(name)?.bundle { return nil }
+        }
+        // "Home" can mean a control. "The Home app" explicitly names an app.
+        if explicit, same.contains(where: { $0.contains(subject) }) {
+            return desktop.has(subject) ? subject : nil
+        }
+        return find(command, screen: screen, desktop: desktop, rows: rows) == .app(name) ? name : nil
+    }
+
     static func outsideQuotes(_ text: String) -> String {
         var answer = "", cursor = text.startIndex
         for range in quotedParts(text) {
