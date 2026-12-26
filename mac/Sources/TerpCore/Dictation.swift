@@ -45,22 +45,62 @@ extension String {
 /// What was heard, as it should be written. Rules only, no model, so nothing is ever made up. The same rules as on Windows, in src/dictate.py.
 /// A sign that is said is only taken for one where nobody would say it as a word: "the Victorian period" stays.
 public enum Dictation {
+    /// Captured with the speech, independently of the later transcription.
+    /// Native controls have an AX identity. A test screen's rows are scoped
+    /// to that particular screen instance, even if another reuses its IDs.
+    public struct Focus: Sendable {
+        private let owner: ObjectIdentifier
+        fileprivate let row: Int
+        let native: AXScreen.Writable?
+        private let observed: Double?
+
+        public init?(_ screen: Screen, at time: Double? = nil) {
+            owner = ObjectIdentifier(screen)
+            if let ax = screen as? AXScreen {
+                guard let here = ax.writableFocus() else { return nil }
+                row = here.id; native = here.field; observed = time
+            } else {
+                guard let box = Gate.dictationField(screen) else { return nil }
+                row = box.id; native = nil; observed = nil
+            }
+        }
+
+        fileprivate func same(as other: Focus) -> Bool {
+            owner == other.owner && row == other.row && native == other.native
+        }
+        fileprivate var undisturbed: Bool { observed.map { AXScreen.undisturbed(since: $0) } ?? true }
+    }
+
     /// Where the user was dictating, captured before the microphone opens.
     /// No selected text or field contents are needed to recognize it again.
     public struct Target: Sendable {
         public let window: Int
+        public let focus: Focus?
         let field: Int
         private let page: String, bundle: String
         private let editor: Bool
+        private let codeArea: Bool
+        private var multilineAppend = false
         public let allowsRewrite: Bool
 
         public init?(_ screen: Screen) {
             guard let box = Gate.dictationField(screen) else { return nil }
             bundle = screen.bundle; editor = Gate.isEditor(screen)
+            codeArea = editor && Self.isCodeArea(box)
             allowsRewrite = !editor || (!Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen))
             // A held-only exception must not overwrite a selection or send it to a model.
             guard allowsRewrite || screen.textRange?.length == 0 else { return nil }
             window = screen.key; field = box.id; page = screen.currentPage
+            let here = Focus(screen)
+            focus = here?.row == box.id ? here : nil
+        }
+
+        /// The writer that owns the previous text, the field at speech onset
+        /// and the field about to receive Delete must all agree.
+        public func canRetract(from onset: Focus?, in screen: Screen) -> Bool {
+            guard allowsRewrite, let focus, let onset, focus.same(as: onset),
+                  matches(screen), let now = Focus(screen), focus.same(as: now) else { return false }
+            return onset.undisturbed
         }
 
         public func matches(_ screen: Screen) -> Bool {
@@ -68,12 +108,29 @@ public enum Dictation {
                   let box = Gate.dictationField(screen), box.id == field else { return false }
             if !editor { return true }
             if !allowsRewrite { return screen.textRange?.length == 0 }
-            return !Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen)
+            return acceptsEditor(box) && !Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen)
         }
+
+        private static func isCodeArea(_ box: Row) -> Bool {
+            box.kind == .area && ["code editor", "source editor", "source code editor", "editor content"].contains(box.label.flat.lowercased())
+        }
+
+        /// Pinning a continuous append does not turn it into held dictation.
+        /// Only this write gets the exception, never the saved target.
+        public func forWrite(held: Bool, retracting: Bool) -> Self {
+            var copy = self
+            copy.multilineAppend = !held && !retracting && codeArea && allowsRewrite && focus != nil
+            return copy
+        }
+
+        func acceptsEditor(_ box: Row) -> Bool { !multilineAppend || Self.isCodeArea(box) }
 
         /// Check the formatted insertion before retracting any previous words.
         public func validateInsertion(_ text: String) throws {
-            if editor { try Self.checkEditorText(text) }
+            guard editor else { return }
+            if (!multilineAppend && text.contains(where: \.isNewline)) || Lay.typed(text, tabs: false) != text {
+                throw Trouble("dictate one line at a time in an editor, without tabs")
+            }
         }
 
         /// A placeholder alone permits insertion at a caret. Never select and
@@ -82,12 +139,6 @@ public enum Dictation {
             guard !allowsRewrite else { return }
             if retracting { throw Trouble("I can only insert text here. Edit the earlier words by hand") }
             guard selection?.length == 0 else { throw Trouble("click where the words should go without selecting text") }
-        }
-
-        static func checkEditorText(_ text: String) throws {
-            if text.contains(where: \.isNewline) || Lay.typed(text, tabs: false) != text {
-                throw Trouble("dictate one line at a time in an editor, without tabs")
-            }
         }
     }
 

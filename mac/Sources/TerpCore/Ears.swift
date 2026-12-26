@@ -105,12 +105,12 @@ public final class Ears: @unchecked Sendable {
     /// Apple can revise a result without changing either end of its audio range.
     /// Each delivered revision has its own identity, even if the words change back.
     public final class Receipt: Sendable {
-        public let text: String, age: Int, place: CMTime
+        public let text: String, age: Int, place: CMTime, isFinal: Bool
         private final class Utterance: Sendable {}
         private let utterance: Utterance
         private let onset: CapturePoint?
-        fileprivate init(_ text: String, _ age: Int, _ place: CMTime, start: CMTime? = nil, previous: Receipt? = nil, standalone: CapturePoint? = nil) {
-            self.text = text; self.age = age; self.place = place
+        fileprivate init(_ text: String, _ age: Int, _ place: CMTime, final: Bool, start: CMTime? = nil, previous: Receipt? = nil, standalone: CapturePoint? = nil) {
+            self.text = text; self.age = age; self.place = place; self.isFinal = final
             onset = standalone
             // A withdrawal is itself a revision. Only later, non-overlapping
             // audio can start fresh without a cut, even if the empty callback
@@ -119,6 +119,16 @@ public final class Ears: @unchecked Sendable {
                 let fresh = previous.text.isEmpty && !text.isEmpty && start.map { $0 >= previous.place } == true
                 utterance = fresh ? Utterance() : previous.utterance
             } else { utterance = Utterance() }
+        }
+
+        /// Preview on a copy, outside the audio lock. English corrections can
+        /// reach back into a previous phrase even without saying "scratch that".
+        fileprivate func edits(_ tongue: Tongue, previous: Dictation.Sheet?, many: Bool, writing: Bool) -> Bool {
+            let words = Words.mend(text)
+            if tongue.isStop(words) || Words.endsDictation(tongue.command(words)) { return false }
+            guard !writing, let said = tongue.dictated(words), !Words.isScratch(said) else { return true }
+            guard var page = previous, page.language == tongue else { return false }
+            return (try? page.hear(said, before: nil, many: many).back.isEmpty) != true
         }
         /// Use identity (===) to claim a particular revision. This is only for
         /// keeping an interruption attached to the speech that caused it.
@@ -141,7 +151,7 @@ public final class Ears: @unchecked Sendable {
     public func pretend(_ text: String, range: CMTimeRange? = nil) -> Receipt {
         lock.withLock {
             if let range { told = max(told, range.end) }
-            let receipt = Receipt(text, cuts, range?.end ?? told, start: range?.start, previous: pending,
+            let receipt = Receipt(text, cuts, range?.end ?? told, final: true, start: range?.start, previous: pending,
                                   standalone: range.flatMap { point(for: $0) })
             pending = receipt
             return receipt
@@ -168,14 +178,26 @@ public final class Ears: @unchecked Sendable {
         _ = install(format, put, session: session, analyzer: nil, reader: nil)
         return stream
     }
-    var lastObservation: Task<Int?, Never>? { lock.withLock { observing } }
+    var lastObservation: Observation? { lock.withLock { observing } }
     #endif
+
+    public typealias Place = (window: Int, field: Dictation.Focus?)
+    public struct Observation: Sendable, Equatable {
+        public let place: Task<Place?, Never>
+        public var value: Int? { get async { await place.value?.window } }
+    }
+
     /// Deliver server utterances in capture order, on the same actor that consumes
     /// them. The final word, for example “stop”, can be a command on its own.
     public struct ServerPhrase: Sendable {
         public let text: String
         public let latest: String
         public let window: Task<Int?, Never>?
+        public let onset: Observation?
+
+        init(text: String, latest: String, window: Task<Int?, Never>?, onset: Observation? = nil) {
+            self.text = text; self.latest = latest; self.window = window; self.onset = onset
+        }
 
         /// A final dictation segment is about to be written, with no further
         /// settling pass. During ordinary speech “para” may still continue.
@@ -238,27 +260,27 @@ public final class Ears: @unchecked Sendable {
     private var line: Task<Void, Never>?, watch: NSObjectProtocol?, hints: [String] = []
     private var speechServer = SpeechServerConfig(), speechServerKey = ""
     private var batching = false, remoteAllowed = false, accepting = true
-    private var delivered: [(end: CMTime, text: String)] = []
-    private var dictationWindow: (@Sendable () -> Int?)?
+    private var delivered: [(end: CMTime, text: String, onset: Observation?)] = []
+    private var dictationWindow: (@Sendable (Double) -> Place?)?
     private var trackingID: UInt64 = 0
     private struct Sight {
         let id: UInt64
-        let window: Task<Int?, Never>?
+        let window: Observation?
     }
     private struct Span {
         let start: CMTime
         var end: CMTime
-        let window: Task<Int?, Never>?
+        let window: Observation?
     }
     private var spans: [Span] = []
-    private var observing: Task<Int?, Never>?
+    private var observing: Observation?
     private var previousLevel: Float = 0
     private var lookups: [ContinuousClock.Instant] = []
     private var inFlight = 0
     private var chosen = false
-    private var appleWindow: Task<Int?, Never>?
-    private var atStart: Task<Int?, Never>?
-    private struct Utterance: Sendable { let samples: [Float], window: Task<Int?, Never>? }
+    private var appleWindow: Observation?
+    private var atStart: Observation?
+    private struct Utterance: Sendable { let samples: [Float], window: Observation? }
     private var answering = false, answerKey = false
     private var serverQueue: [Utterance] = []
     private var serverTask: Task<Void, Never>?
@@ -449,7 +471,7 @@ public final class Ears: @unchecked Sendable {
                 appleWindow = windowLocked(for: range)
             }
             if final && chosen { spans.removeAll(); observing = nil }
-            pending = Receipt(words, cuts, told, start: range.start, previous: pending, standalone: onset)
+            pending = Receipt(words, cuts, told, final: final, start: range.start, previous: pending, standalone: onset)
             return (words, cuts)
         }
         if let (all, age) = new { heard(all, age) }
@@ -487,26 +509,55 @@ public final class Ears: @unchecked Sendable {
         consume(receipt, finishing: true)?.text
     }
 
-    /// Consume the words and the matching destination together. Only a
-    /// stopped non-approval stream can hand back a later revision at End.
-    public func consume(_ receipt: Receipt, finishing: Bool = false) -> (text: String, target: Task<Int?, Never>?)? {
-        guard let result = consumeReceipt(receipt, finishing: finishing) else { return nil }
-        return (result.receipt.text, result.target)
+    /// The recognizer can revise the last words during release. Keep their
+    /// identity, finality and destination together across the handoff.
+    public struct Phrase: Sendable {
+        public let receipt: Receipt
+        public let target: Observation?
+        public var text: String { receipt.text }
+        public var isFinal: Bool { receipt.isFinal }
     }
 
-    /// At release the reader may already have replaced the last callback's
-    /// receipt. Keep the identity of the words we actually claimed.
-    public func consumeReceipt(_ receipt: Receipt, finishing: Bool = false) -> (receipt: Receipt, target: Task<Int?, Never>?)? {
+    /// Consume the words and the matching destination together. Only a
+    /// stopped non-approval stream can hand back a later revision at End.
+    public func consume(_ receipt: Receipt, finishing: Bool = false) -> Phrase? {
         cut(receipt.place, question: false, tell: true, expecting: receipt, finishing: finishing)?.taken
     }
+
+    /// A pause can settle an append, never a retraction. Keep the audio and
+    /// original window until Apple delivers the revision, even for identical text.
+    public func consumeDictation(_ receipt: Receipt, tongue: Tongue, unchanged: TimeInterval,
+                                 previous: Dictation.Sheet? = nil, many: Bool = true, writing: Bool = false,
+                                 finishing: Bool = false) -> Phrase? {
+        // At End the reader has drained. A later revision may substitute for
+        // this receipt only if the replacement itself is final.
+        if finishing {
+            return cut(receipt.place, question: false, tell: true, expecting: receipt, finishing: true, finalOnly: true)?.taken
+        }
+        // consume checks identity under lock. A different revision must make
+        // its own decision even when it covers exactly the same audio.
+        guard !receipt.isFinal, receipt.edits(tongue, previous: previous, many: many, writing: writing) else {
+            return consume(receipt)
+        }
+        // The recognizer can lag soft speech. Forcing a boundary at the
+        // provisional end would turn a prefix into a deletion command.
+        if unchanged > 10 {
+            lock.withLock {
+                guard pending === receipt, !_muted, accepting, !failed else { return }
+                failLocked("I couldn't finish hearing that. Please try again.", during: sessionID)
+            }
+        }
+        return nil
+    }
+
     /// What was heard so far has been dealt with. From here on, only what comes next counts. With a `place`, only up to there: what was said after it stays, and is told again.
     /// `question`: nothing that began before now may count.
     /// Gives what is left. `tell`: also through `heard`.
     @discardableResult public func cut(_ place: CMTime? = nil, question: Bool = false, tell: Bool = true) -> String {
         cut(place, question: question, tell: tell, expecting: nil)?.rest ?? ""
     }
-    private func cut(_ boundary: CMTime?, question: Bool, tell: Bool, expecting receipt: Receipt?, finishing: Bool = false, answered: Bool = false) -> (rest: String, taken: (receipt: Receipt, target: Task<Int?, Never>?)?)? {
-        var taken: (receipt: Receipt, target: Task<Int?, Never>?)?
+    private func cut(_ boundary: CMTime?, question: Bool, tell: Bool, expecting receipt: Receipt?, finishing: Bool = false, finalOnly: Bool = false, answered: Bool = false) -> (rest: String, taken: Phrase?)? {
+        var taken: Phrase?
         guard let (a, at, more, age) = lock.withLock({ () -> (SpeechAnalyzer?, CMTime, String, Int)? in
             var place = boundary
             if let receipt {
@@ -514,15 +565,19 @@ public final class Ears: @unchecked Sendable {
                 // A correction never stands in for an approval. During a live
                 // call the replacement must also wait for its own quiet interval.
                 guard current === receipt || (finishing && !accepting && !answering) else { return nil }
+                guard !finalOnly || current.isFinal else { return nil }
                 place = current.place
-                taken = (current, appleWindow)
+                // A held key can combine several server utterances. There
+                // is no single proven field for an edit spanning them.
+                let target = batching ? (delivered.count == 1 ? delivered.first?.onset : nil) : appleWindow
+                taken = Phrase(receipt: current, target: target)
             }
             if batching, let place, !question {
                 // A quick job owns only what it heard when it began. Keep the next
                 // utterance whether it is buffered, queued, in flight or already back.
                 delivered.removeAll { $0.end <= place }
                 let rest = delivered.map(\.text).joined(separator: " ")
-                pending = rest.isEmpty ? nil : Receipt(rest, cuts, told)
+                pending = rest.isEmpty ? nil : Receipt(rest, cuts, told, final: true)
                 return (nil, .zero, rest, cuts)
             }
             // What was told may end a little after the sound that was counted.
@@ -531,7 +586,7 @@ public final class Ears: @unchecked Sendable {
             if let i = seen.lastIndex(where: { $0.end <= from }), i > 0 { seen.removeFirst(i) }
             if question || answered { hard = from; answering = question; answerKey = false }
             let rest = telling.cut(kept.map(\.text).joined().flat)
-            pending = rest.isEmpty ? nil : Receipt(rest, cuts, told)
+            pending = rest.isEmpty ? nil : Receipt(rest, cuts, told, final: true)   // kept only contains final pieces
             return (analyzer, min(from, clock), rest, cuts)
         }) else { return nil }
         if tell, !more.isEmpty { heard(more, age) }
@@ -625,7 +680,7 @@ public final class Ears: @unchecked Sendable {
 
     /// For observations only. Production consumers use consume to pair
     /// the target with the exact revision accepted under the lock.
-    public var speechWindow: Task<Int?, Never>? { lock.withLock { appleWindow } }
+    public var speechWindow: Observation? { lock.withLock { appleWindow } }
 
     private func forgetWindowLocked() {
         trackingID &+= 1
@@ -650,17 +705,18 @@ public final class Ears: @unchecked Sendable {
         lookups.removeAll { $0.duration(to: now) >= .seconds(1) }
         guard lookups.count < 6, inFlight < 2 else { observing = nil; return nil }
         lookups.append(now); inFlight += 1
-        observing = Task.detached(priority: .userInitiated) { [weak self] () -> Int? in
+        let start = ProcessInfo.processInfo.systemUptime
+        observing = Observation(place: Task.detached(priority: .userInitiated) { [weak self] () -> Place? in
             defer { if let self { self.lock.withLock { self.inFlight -= 1 } } }
             guard now.duration(to: .now) < .milliseconds(100) else { return nil }
-            return window()
-        }
+            return window(start)
+        })
         return Sight(id: id, window: observing)
     }
 
     // Match the analyzer's actual converted frames, not tap sample counts or
     // callback time. Skip only contiguous digital silence inside this result.
-    private func windowLocked(for range: CMTimeRange) -> Task<Int?, Never>? {
+    private func windowLocked(for range: CMTimeRange) -> Observation? {
         var onset = range.start
         for span in spans where span.end > onset {
             guard span.start <= onset, onset < range.end else { return nil }
@@ -672,6 +728,11 @@ public final class Ears: @unchecked Sendable {
 
     /// A server utterance carries its own lookup, independent of Apple's stream.
     public func trackDictation(_ window: (@Sendable () -> Int?)?) {
+        guard let window else { return trackField(nil) }
+        trackField { _ in window().map { ($0, nil) } }
+    }
+
+    public func trackField(_ window: (@Sendable (Double) -> Place?)?) {
         lock.withLock {
             forgetWindowLocked()
             dictationWindow = window
@@ -894,7 +955,8 @@ public final class Ears: @unchecked Sendable {
             let began = !serverBuffer.hasSpeech
             let utterance = serverBuffer.append(samples)
             if began, serverBuffer.hasSpeech || utterance != nil {
-                atStart = dictationWindow.map { window in Task.detached { window() } }
+                let start = ProcessInfo.processInfo.systemUptime
+                atStart = dictationWindow.map { window in Observation(place: Task.detached { window(start) }) }
             }
             if let utterance { enqueue(utterance) }
             if !serverBuffer.hasSpeech { atStart = nil }
@@ -968,15 +1030,15 @@ public final class Ears: @unchecked Sendable {
         }
     }
 
-    @MainActor private func publish(_ text: String, window: Task<Int?, Never>?, age: Int) {
+    @MainActor private func publish(_ text: String, window: Observation?, age: Int) {
         let phrase: ServerPhrase? = lock.withLock {
             guard age == cuts, !Task.isCancelled else { return nil }
             // Only the ordering matters for positional cuts in server mode.
             told = told + CMTime(value: 1, timescale: 1)
-            delivered.append((told, text))
+            delivered.append((told, text, window))
             let all = delivered.map(\.text).joined(separator: " ")
-            pending = Receipt(all, cuts, told)
-            return ServerPhrase(text: all, latest: text, window: window)
+            pending = Receipt(all, cuts, told, final: true)
+            return ServerPhrase(text: all, latest: text, window: window.map { lookup in Task { await lookup.value } }, onset: window)
         }
         guard let phrase else { return }
         if let serverHeard { serverHeard(phrase, age) }

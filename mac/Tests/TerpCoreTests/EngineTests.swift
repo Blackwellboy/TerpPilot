@@ -6,6 +6,7 @@ import Testing
 // A window of plain values, a desktop with that one window, and a brain that writes what the test gives it.
 
 final class Fake: Screen {
+    var ownerPID: pid_t? = 1
     var app = "Notes", bundle = "test.notes", title = "Draft", url = "", key = 1, rows: [Row], isBrowser = false, frame = CGRect(x: 0, y: 0, width: 800, height: 600)
     var did: [String] = [], at: Int?, menus: [[String]] = [], commands: [String: String] = [:], dialog: [String]?, partial = false
     func command(_ c: Chord) -> [String]? { commands.first { Chord($0.key) == c }?.value.components(separatedBy: "/") }
@@ -58,7 +59,7 @@ final class Fake: Screen {
     func focused() -> Row? { row(at) }
     func window(_ a: String) throws { did.append("window \(a)"); if stuck { throw Trouble("this window stays where it is") }; place = CGRect(x: a.hasPrefix("left") ? 0 : 500, y: 0, width: 500, height: 600) }
 }
-final class Desk: Desktop {
+final class Desk: WatchDesktop {
     let s: Fake?; var apps: Set<String> = ["calculator", "music"], did: [String] = []
     var others: [String: Fake] = [:], front: Fake?
     init(_ s: Fake?) { self.s = s }
@@ -80,11 +81,19 @@ final class Desk: Desktop {
         did.append("window \(n)"); front = target
         return target
     }
+    var onOpen: ((String) throws -> Screen)?
+    var invalidWindows = Set<Int>(), exactApps: [String: (bundle: String, pid: pid_t)] = [:]
+    func confirmedClosed(_ screen: Screen) -> Bool { invalidWindows.contains(screen.key) }
+    func owner(of screen: Screen) -> pid_t? { (screen as? Fake)?.ownerPID }
+    func openExact(_ name: String) throws -> ExactLaunch {
+        guard let exact = exactApps[name] else { throw Trouble("no unique match") }
+        return ExactLaunch(window: try open(name), bundle: exact.bundle, pid: exact.pid)
+    }
     var failsToOpen = false
     func open(_ a: String) throws -> Screen {
         did.append("open \(a)")
         if failsToOpen { throw Trouble("could not open \(a)") }
-        return s!
+        return try onOpen?(a) ?? s!
     }
     func openChrome() throws -> Screen {
         did.append("open Chrome")
