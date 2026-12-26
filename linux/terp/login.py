@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import stat
 from pathlib import Path
 
 from .core import Trouble
@@ -19,16 +20,49 @@ def _at(var: str, or_: str) -> Path:
 
 def menu() -> Path:
     own, all_ = _at("XDG_DATA_HOME", ".local/share") / "applications" / NAME, PACKAGED / NAME
-    return all_ if all_.is_file() and not own.exists() else own
+    return all_ if all_.is_file() and not own.exists() and not own.is_symlink() else own
 
 
 def file() -> Path:
     return _at("XDG_CONFIG_HOME", ".config") / "autostart" / NAME
 
 
+def _open_entry(path: str, flags: int) -> int:
+    """Pin the applications/autostart directory and never follow a link at the filename."""
+    if os.open not in os.supports_dir_fd:
+        return os.open(path, flags, 0o644)
+    folder, name = os.path.split(path)
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def _entry(at: Path) -> tuple[os.stat_result, str] | None:
+    """Only a regular, enabled desktop entry with the installer's exact mark."""
+    if at.parent.is_symlink():
+        return None
+    try:
+        info = at.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        with open(at, encoding="utf-8", opener=_open_entry) as entry:
+            if not os.path.samestat(info, os.fstat(entry.fileno())):
+                return None
+            text = entry.read()
+    except (FileNotFoundError, UnicodeError):
+        return None
+    lines = text.split("\n")
+    if ("X-TerpPilot=yes" not in lines or "Hidden=true" in lines or "X-GNOME-Autostart-enabled=false" in lines
+            or not re.search(r"(?m)^Exec=\S", text)):
+        return None
+    return info, text
+
+
 def is_on() -> bool:
     try:
-        return "X-TerpPilot=yes" in file().read_text("utf-8")
+        return _entry(file()) is not None
     except OSError:
         return False
 
@@ -37,18 +71,33 @@ def set_on(on: bool) -> None:
     """Raises Trouble if it did not take."""
     at = file()
     try:
+        old = _entry(at)
         if not on:
-            if is_on():                                 # never one that somebody else wrote
+            if old and os.path.samestat(old[0], at.lstat()):
                 at.unlink()
             return
-        if at.exists() and not is_on():
-            raise Trouble(f"{at} is there and is not TerpPilot's")
-        text = menu().read_text("utf-8")
+        source = _entry(menu())
+        if not source:
+            raise Trouble("TerpPilot is not in the menu yet. Run ./install.sh --keep in its folder linux/")
+        if at.parent.is_symlink() or at.is_symlink() or (not old and at.exists()):
+            raise Trouble(f"{at} is there and is not an enabled TerpPilot entry")
+        text = re.sub(r"(?m)^(Exec=.*?)(?: --quiet)?$", r"\1 --quiet", source[1])
         at.parent.mkdir(parents=True, exist_ok=True)
-        at.write_text(re.sub(r"(?m)^(Exec=.*?)(?: --quiet)?$", r"\1 --quiet", text), "utf-8")
-        at.chmod(0o644)
-    except FileNotFoundError:
-        raise Trouble("TerpPilot is not in the menu yet. Run ./install.sh --keep in its folder linux/") from None
+        # Create exclusively. On upgrade, never truncate before checking the
+        # opened file itself, including a replacement after the first read.
+        with open(at, "r+" if old else "x", encoding="utf-8", opener=_open_entry) as out:
+            if old:
+                opened = os.fstat(out.fileno())
+                if (opened.st_nlink != 1 or not os.path.samestat(opened, old[0])
+                        or not os.path.samestat(opened, at.lstat()) or out.read() != old[1]):
+                    raise Trouble(f"{at} changed and was left alone")
+                out.seek(0)
+            out.write(text)
+            out.truncate()
+            if not old and hasattr(os, "fchmod"):
+                os.fchmod(out.fileno(), 0o644)   # install.sh uses umask 077
+    except UnicodeError:
+        raise Trouble(f"{at} changed and was left alone") from None
     except OSError as e:
         raise Trouble(f"that could not be saved: {e.strerror or e}") from None
 
