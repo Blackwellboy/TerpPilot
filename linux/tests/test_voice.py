@@ -305,24 +305,12 @@ def test_chinese_whisper_segments(monkeypatch):
     assert options[0]["language"] == "zh"
 
 
-@pytest.mark.parametrize("mode", ["installed", "stop", "broken", "typing", "locked"])
-def test_talk_after_installer_adds_missing_model(monkeypatch, mode):
-    """A new local model can recover on Talk. No polling, implicit listening or retry of a broken model."""
+@pytest.fixture
+def after_install(monkeypatch):
     from terp import wiring
     from terp.app import Assistant
 
-    present, loaded, opened = set(), [], []
-    loading, release = threading.Event(), threading.Event()
-
-    class Local(Reader):
-        def __init__(self, name):
-            loaded.append(name)
-            if mode == "broken":
-                raise core.Down("Broken model")
-            if mode == "stop":
-                loading.set()
-                assert release.wait(3)
-            super().__init__(lambda _: "")
+    present, opened = set(), []
 
     class Mic:
         def __init__(self, *_):
@@ -336,7 +324,6 @@ def test_talk_after_installer_adds_missing_model(monkeypatch, mode):
             self.open = False
 
     monkeypatch.setattr(models, "have", present.__contains__)
-    monkeypatch.setattr(ears, "Local", Local)
     monkeypatch.setattr(mic, "Mic", Mic)
     monkeypatch.setattr(tongue.Tongue, "warm", lambda self: None)
     monkeypatch.setattr(wiring, "own_log", lambda: None)
@@ -347,11 +334,36 @@ def test_talk_after_installer_adds_missing_model(monkeypatch, mode):
     try:
         parts.voice = parts._voice()
         assert parts.voice.ears.ready.wait(2) and "no speech model" in parts.voice.ears.failed
+        assert until(lambda: _dispatch(app) and "no speech model" in app.voice_note, 1)
         app._key_down(None)
         app._key_up(None)
-        assert not app.open and not opened and not loaded
+        assert not app.open and not opened
 
         present.add("parakeet")  # --keep installs files without changing any settings
+        yield app, opened
+    finally:
+        parts.close()
+
+
+@pytest.mark.parametrize("mode", ["installed", "stop", "broken", "typing", "locked"])
+def test_talk_after_installer_adds_missing_model(monkeypatch, mode, after_install):
+    """A new local model can recover on Talk. No polling, implicit listening or retry of a broken model."""
+    app, opened = after_install
+    parts, settings, loaded = app.parts, app.settings, []
+    loading, release = threading.Event(), threading.Event()
+
+    class Local(Reader):
+        def __init__(self, name):
+            loaded.append(name)
+            if mode == "broken":
+                raise core.Down("Broken model")
+            if mode == "stop":
+                loading.set()
+                assert release.wait(3)
+            super().__init__(lambda _: "")
+
+    monkeypatch.setattr(ears, "Local", Local)
+    try:
         if mode == "typing":
             settings["ears"] = "off"
         app.locked = mode == "locked"
@@ -380,7 +392,103 @@ def test_talk_after_installer_adds_missing_model(monkeypatch, mode):
         assert settings == before
     finally:
         release.set()
-        parts.close()
+
+
+def _dispatch(app):
+    """Run only the queued voice callbacks, with the clock controlled by the test."""
+    while not app._line.empty():
+        do, args, kwargs = app._line.get_nowait()
+        do(*args, **kwargs)
+    return app.voice_state
+
+
+@pytest.mark.parametrize("mode", ["finish", "stop", "timeout", "silence"])
+def test_release_during_recognizer_load(monkeypatch, after_install, mode):
+    app, opened = after_install
+    load, read = threading.Event(), threading.Event()
+    said = []
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert load.wait(4)
+            super().__init__(lambda _: "Open Firefox" if read.wait(4) else "")
+
+        def read(self, frames, language=""):
+            return super().read(frames) if np.any(frames) else ""  # skip the warm-up silence
+
+        def settle(self):
+            pass
+
+    monkeypatch.setattr(ears, "Local", Local)
+    app._said = lambda text, *_: said.append(text)
+    try:
+        app._key_down(None)
+        voice = app.parts.voice
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        for frame in sound(.3, .0005) + sound(.6, .0005 if mode == "silence" else .1):
+            voice._frame(frame)
+        app.pressed -= 1
+        app._key_up(None)
+        assert until(lambda: voice.doing == ("" if mode == "silence" else "reading"), 1)
+        if mode == "stop":
+            app._stop()
+        else:
+            app.released -= 65 if mode == "timeout" else .7
+            app._tick()
+        if mode == "finish":
+            assert app.open and app.settling and not said
+            app.released -= 7
+            load.set()
+            assert until(lambda: _dispatch(app) == "reading", 1)
+            app._tick()
+            assert app.open and app.settling and not said
+        else:
+            assert not app.open and not opened[0].open
+            if mode == "timeout":
+                assert app.failed and "type" in app.line
+            if mode == "silence":
+                assert not app.failed, app.line
+        load.set()
+        read.set()
+        assert until(lambda: voice.ears.ready.is_set() and voice.ears.jobs.idle, 1)
+        if mode == "finish":
+            assert until(lambda: _dispatch(app) == "listening", 1)
+        _dispatch(app)
+        app._tick()
+        assert not app.open and not opened[0].open
+        assert said == (["Open Firefox"] if mode == "finish" else [])
+    finally:
+        load.set()
+        read.set()
+
+
+@pytest.mark.parametrize("stage", ["load", "warm"])
+def test_async_recognizer_failure_closes_the_mic(monkeypatch, after_install, stage):
+    app, opened = after_install
+    release = threading.Event()
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert release.wait(3)
+            if stage == "load":
+                raise core.Down("Broken model")
+
+        def read(self, sound, language=""):
+            raise RuntimeError("sensitive file path")
+
+    monkeypatch.setattr(ears, "Local", Local)
+    try:
+        app._open()
+        voice = app.parts.voice
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        release.set()
+        assert until(lambda: not opened[0].open, 1)  # even before the app processes events
+        assert until(lambda: _dispatch(app) and not app.open, 1)
+        assert voice.ears.failed and voice.ears.failed in app.line and "sensitive" not in app.line
+        app._open()
+        assert not app.open and app.parts.voice is voice and len(opened) == 1
+    finally:
+        release.set()
 
 
 def test_chinese_never_uses_an_english_recognizer(monkeypatch):

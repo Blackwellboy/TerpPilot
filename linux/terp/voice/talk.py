@@ -162,7 +162,7 @@ class Talk:
         self.settings = {**DEFAULTS, **(settings or {})}
         self.tell = dict(heard=heard, level=level, state=state, note=note, cut=cut, half=half)
         self.lock, self.turns = threading.RLock(), threading.Lock()
-        self.live = self.muted = self.held = self.paused = False
+        self.live = self.muted = self.held = self.paused = self.cold_hold = False
         self._release: threading.Timer | None = None
         self.trouble, self.shown, self.doing, self.levelled = "", "off", "", 0.0
         self.echo, self.cancel, self.before = Echo(), Cancel(), collections.deque(maxlen=20)
@@ -202,7 +202,19 @@ class Talk:
         self._send("note", text)
 
     def _new_ears(self) -> None:
-        self.ears = ears_.Ears(self._heard, self.settings, self._begins, self._nothing, self._note, lambda: self._do("reading"), self._spotted)
+        def note(text: str) -> None:
+            if self.ears is not ears or self.closed:
+                return
+            self._note(text)
+            if self._local_failure():
+                # A call may have started while the local model was loading.
+                self._shut_mic()
+                self.line.put(self._close)
+                self._show()
+        self.ears = ears = ears_.Ears(self._heard, self.settings, self._begins, self._nothing, note, lambda: self._do("reading"), self._spotted)
+
+    def _local_failure(self) -> bool:
+        return self.settings["ears"] == "local" and bool(self.ears.failed)
 
     def _new_tongue(self) -> None:
         self.tongue = tongue_.Tongue(self.settings, self._talks, self._silent, lambda x: self._level(x, True), self._note)
@@ -217,6 +229,8 @@ class Talk:
         on = self.live or self.held or self.answers
         s = ("speaking" if self.tongue.speaking and not self.paused else "off" if not on else "trouble" if self.trouble and self.trouble != "muted" else "muted" if self.muted or self.trouble else
              "loading" if not self.ears.ready.is_set() and self.ears.up else self.doing or "listening")
+        if on and self._local_failure():
+            s = "trouble"
         with self.lock:
             if s == self.shown:
                 return
@@ -263,7 +277,7 @@ class Talk:
     def stop(self) -> None:
         with self.lock:
             self._release = None
-            self.live = self.held = False
+            self.live = self.held = self.cold_hold = False
             self.answers = 0
         self.trouble = self.doing = ""
         self.tongue.hush()
@@ -310,7 +324,7 @@ class Talk:
             self._release = None
             if not self.live and not self.held:
                 self.answers += 1
-            self.held, self.doing = True, "hearing"
+            self.held, self.doing, self.cold_hold = True, "hearing", False
         self._cut_in()
         self.ears.warm()
         self.ears.reset()
@@ -331,6 +345,9 @@ class Talk:
         with self.lock:
             if not self.held or self._release is not None:
                 return
+            # Keep the longer wait through both warm-up and the first read.
+            # A silent hold needs neither and is released by _nothing.
+            self.cold_hold = self.settings["ears"] == "local" and not self.ears.ready.is_set()
             self._release = timer = threading.Timer(.18, later)
         timer.start()
 
@@ -356,7 +373,7 @@ class Talk:
     # ---- the microphone
 
     def _wanted(self) -> bool:
-        return (self.live or self.held or bool(self.answers)) and self.settings["ears"] != "off"
+        return (self.live or self.held or bool(self.answers)) and self.settings["ears"] != "off" and not self._local_failure()
 
     def _open(self) -> None:
         with self.turns:
@@ -458,6 +475,7 @@ class Talk:
             self.tongue.pause(False)
 
     def _nothing(self) -> None:
+        self.cold_hold = False
         self._go_on()
         self._over()
 

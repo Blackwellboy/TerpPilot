@@ -540,9 +540,11 @@ class Ears:
         except core.Down as e:
             self.missing_local = isinstance(e, NoLocalModel)
             self.failed = str(e)
-        self.ready.set()
+        except Exception:  # a local runtime can fail on its first, silent read
+            self.failed = "The speech model did not load. Fetch it again in the settings window"
         if self.failed:
-            self.note(self.failed + ".")
+            self._tell(self.note, self.failed + ".")
+        self.ready.set()
         while (job := jobs.get()) is not None:
             sound, done = job
             try:

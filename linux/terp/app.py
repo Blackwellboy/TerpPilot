@@ -19,6 +19,7 @@ from .core import Halt, Outcome, Step, Trouble, cut, flat
 
 log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
+COLD_PUSH = 30              # maximum wait for the first local model and its first result
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
 BY_HAND = "Click Yes or run terppilot yes in your terminal."
@@ -1075,6 +1076,8 @@ class Assistant:
             self._reply(False)
 
     def _stop(self, *, end_watches: bool = True) -> None:
+        if self.pushing or self.settling:
+            self._hang_up()  # discard the held recording, including a queued final read
         self.chess_report = ""
         self._report_job = None
         self._forget()
@@ -1239,7 +1242,13 @@ class Assistant:
                     self._said(text, began)
         if self.settling and self.open:
             still = not self.partial and self.voice_state not in ("hearing", "reading")
-            if now - self.released > (.38 if still else 6):
+            elapsed = now - self.released
+            if getattr(self.parts.voice, "cold_hold", False) and self.voice_state in ("loading", "hearing", "reading"):
+                if elapsed > COLD_PUSH:
+                    self._hang_up()
+                    if not self.busy:
+                        self._tell("I couldn't finish hearing that. Please try again or type it.", bad=True, aloud=False)
+            elif elapsed > (.38 if still else 6):
                 self.settling = False
                 if self.partial and not self.speaking:
                     self._commit(self.partial)
