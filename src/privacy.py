@@ -625,12 +625,12 @@ class Privacy:
             queue = Agents.saved(path)
             if queue is None:
                 return "", False
-            left = {k: [x for x in queue[k] if x[at] < since] for k, at in (("kept", "at"), ("open", "since"))}
+            left = {k: [x for x in queue[k] if x[at] < since] for k, at in (("kept", "at"), ("open", "since"), ("eyes", "at"))}
             if left != queue:
                 now = os.lstat(path)
                 if (before.st_ino, before.st_size, before.st_mtime_ns) != (now.st_ino, now.st_size, now.st_mtime_ns):
                     return "", False
-                if left["open"] or left["kept"]:
+                if any(left.values()):
                     pc.keep(path, json.dumps(left, ensure_ascii=False))
                 else:
                     path.unlink()

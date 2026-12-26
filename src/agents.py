@@ -3,10 +3,12 @@
 Messages go through each app's own agent mail (agent_connect/), signed TerpPilot, on his behalf.
 No windows, no clicks. What an agent writes back is information for him, never an instruction for us.
 """
+import collections
 import difflib
 import itertools
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -27,11 +29,13 @@ import outside
 import parts
 import pc
 import privacy
+import pulls
 import reflex
 import silent
 import undo
 import waits
 
+from desktop import BROWSERS                                                                     # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, ConnectError, NotOpen, frame_text, strip_frame, when      # noqa: E402
 from agent_connect.hub import Hub, plain                                                        # noqa: E402
 
@@ -90,6 +94,17 @@ TELL = re.compile(r"\b(?:tell|ask|let|message|remind|answer|(?:reply|respond|wri
                   r"(?=\s+(?:to|that|about|what|how|if|whether|why|when|where|which|who|whose|for|know|is|are|does|did|do|has|have|can|could|should|will|would|it|its|not|please|now)\b|\s*[,;:.!?]|\s+'|\s*$)")
 FIRST = re.compile(r"(?:.*\band(?: then)? )?(?:(?:also|now|just|please|(?:can|could|would|will) you|okay|ok|hey|so),?\s+)*")          # what may stand in front of it: "open that one and please"
 PUT = re.compile(r"(?:(?:okay|ok|hey|so|and|now|please|can you|could you|would you) )*(?:send|write|post|put|paste|type|pass|forward) (?P<what>.+) (?:to|in|into) (?P<to>.+?)(?:,? (?:please|now))*[.!]?")
+# "The PR 133 chat", "the chat for PR 133": where something goes is named by its pull request
+BY_PULL = re.compile(rf"\b(?:{pulls.PR}|merge request)(?: (?:numbers?|no|hash))?(?: {pulls.DIGIT})* (?:{pulls.CHAT}|agents?)\b(?! (?!and\b){pulls.DIGIT}\b)|\b(?:{pulls.CHAT}|agents?) (?:for|of|on|about|with|behind|from|that (?:has|made|opened|did|works on|is on)) (?:(?:the|that|my|this) )?(?:{pulls.PR}|merge request)\b")
+AN_APP = rf"(?:{'|'.join(CALLED.values())})"
+HASH = re.compile(r"(?<!\w)(?:(?!(?:invoice|issue|ticket|order|bug|item|task|job|case|step|phase|version|build|page|chapter|part|room|unit|table|figure|line|note|question|card|file|draft|episode|round|sprint|release|option|choice|slide|sheet|row|column|level|rule|point|problem|test|player|priority|track|song|section|paragraph|channel|gate|seat|flight|lot)s?\b)\w+[^\w#]+|^\W*)#\s?\d")        # "Claude #133", but not "invoice #42"
+# "Tell Claude to check PR 133", "send the summary of PR 133 to Claude": it goes to the app, and the pull request belongs to the message. Nothing else may be in it: see pulls.only_told()
+SOME_APPS = rf"{AN_APP}(?:(?:,| and|, and| or) {AN_APP})*"
+KINDLY = r"(?:(?:and|then|also|now|just|please|okay|ok|hey|so|(?:can|could|would|will) you),? )*"
+IN_APP = re.compile(rf"{KINDLY}in (?P<app>{AN_APP}),? (?=(?:tell|ask|let|message|remind) (?!{AN_APP}\b))")      # "in Claude, tell the video edit chat ..."
+TO_APP = re.compile(rf"{KINDLY}(?:tell|ask|let|message|remind|have|get|make) (?P<to>{SOME_APPS})(?![\w'])[,:]? ?(?P<what>.*)", re.S)
+SENT_TO_APP = re.compile(rf"{KINDLY}(?:send|write|post|pass|forward) (?P<what>.+) to (?P<to>{SOME_APPS})(?:,? (?:please|now))*", re.S)
+TO_CHAT = re.compile(rf"{KINDLY}(?:tell|ask|let|message|remind) (?P<to>[^,;:.!?]+?)(?P<what> to\b.*)", re.S)
 NOT_NOW = re.compile(r"\b(?:if|when|once|unless|until|after|before|whether|never|not|dont)\b|n't\b")
 LOOSE = set("new old other others next first second third previous earlier current open closed waiting blocked stuck done finished ready working running busy active same whole right wrong left main top bottom long short big small "
             "this that these those both all every each it them him her claude codex gpt opus sonnet haiku gemini antigravity grok not or but".split())      # no name by itself: "the new thread" is hardly the one called "New logo"
@@ -156,6 +171,9 @@ def promises(text, asked=""):
 
 def words(text):
     return re.findall(r"[a-z0-9]+", str(text).lower().replace("'s", ""))
+
+
+PLAIN = re.compile(r"^(?:(?:the|my|pr|p r|pull|request|number|no) )+")         # in front of the number of a pull request
 
 
 def spelled(text):
@@ -312,6 +330,15 @@ class Shut(pc.Trouble):
         self.app = app
 
 
+class ChangedThread(pc.Trouble):
+    """A stale destination must not put the old title or message in an error."""
+    def __init__(self):
+        super().__init__("I could not verify the same visible chat, so I did not send the message")
+
+
+PullTarget = collections.namedtuple("PullTarget", "name only turn identity")
+
+
 class Agents:
     DO = {"agent"}
     PAGE = ("agent",)
@@ -341,6 +368,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
     HIDDEN = {"sdk-cli"}                        # Claude sessions run by programs: our own brains and workers
     T3S = {"t3-code", "T3 Code"}                # Claude Code and Codex at work for T3 Code: its own list has them already, under the names he knows
     turn = 0                                    # goes up when he lets go of everything
+    eyes = []                                   # pull requests he wants to hear about
+    pull_turn, retry_eyes = 0, False            # a cancelled lookup cannot create another watch
     LOOKS, AWAY = 8, 20                         # seconds between two looks for a closed chat; how many misses until he is told
     WATCHES, READS, HOLDS = 30, 12, 30          # seconds between two looks who waits for him; how long he has a question to himself that is in front of him; how long one waits for him to finish
 
@@ -357,14 +386,20 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         self.was = self.left()                  # what the last run left open. Read now: later the file also holds what he asked since the start, and that would be waited for twice
         self.can_resume = self.was is not None  # a later Forget can read the file, but must never activate its messages
         self.lock, self.number, self.keeper = threading.RLock(), 0, None
+        self.destination_reads = collections.defaultdict(threading.Lock)
         self.known, self.fresh = [], 0.0        # the last list
         self.meant = None                       # (the conversation that was spoken of last, when): that is where "go there" leads
         self.card = None                        # (app, id) of the conversation he has open over the bar
+        self.wondered = 0.0                     # when he was asked which pull request he means
+        self.pull, self.peeper, self.start = None, None, os.startfile       # the pull request that was spoken of last, and when; who looks at those that he wants to hear about
         self.pool = ThreadPoolExecutor(8, thread_name_prefix="agent")
         self.off = threading.Event()
         self.nudge, self.spoke, self.missing, self.hooks = waits.Nudge(), -1e9, set(), []      # when he was last told; whom he could not be told about without a call; Claude sessions with a question open here
         if not parts.stays():                   # with every part on this PC, those apps are only asked once he wants something from them
             self.pool.submit(self.warm)
+        elif self.can_resume and self.eyes and "t3" in self.hub.apps and not self.private("t3"):
+            # He already asked for these checks. Leave other apps and queued messages asleep.
+            self.keep_peeping()
 
     def warm(self):
         self.look()                             # opens every connection, but not to an app he wants left alone
@@ -409,7 +444,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return ()
         return [dict(a, rows=[r for r in a["rows"] if not self.veiled(r)]) for a in self.known]
 
-    def look(self, wait=5.0, only=None, pending=None):
+    def look(self, wait=5.0, only=None, pending=None, pull=None):
         rules = self.session_rules()
         asked = list(only or self.hub.apps)
         free = [n for n in asked if not self.private(n)]        # an app he wants left alone is not even asked
@@ -418,7 +453,12 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if pending is not None:
             for n in set(pending) - set(free):
                 pending.pop(n)
-        got = self.hub.list(limit=80, wait=wait, only=free, **({"pending": pending} if pending is not None else {})) if free else []
+        rest = [n for n in free if n != "t3" or not pull]
+        got = self.hub.list(limit=80, wait=wait, only=rest, **({"pending": pending} if pending is not None else {})) if rest else []
+        if pull and "t3" in free:
+            # The normal panel omits old threads and newly linked requests
+            # without a snapshot. Read T3 last so no other app delays dispatch.
+            got += self.hub.list(limit=100_000, wait=wait, only=["t3"])
         if self.session_rules() != rules:
             if pending is not None:
                 pending.clear()
@@ -428,9 +468,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 a.update(ok=False, rows=[])
                 continue
             twice = self.T3S if self.private("t3") or any(x["app"] == "t3" and x["ok"] for x in (got if "t3" in free else self.known)) else ()
-            a["rows"] = [r for r in a["rows"] if r.get("kind") not in self.HIDDEN and r.get("kind") not in twice and not self.veiled(r)]
+            raw = a["rows"]
+            a["rows"] = self.with_open_pulls(r for r in raw if r.get("kind") not in self.HIDDEN and r.get("kind") not in twice and not self.veiled(r))
+            if pull and a["app"] == "t3":
+                linked = sum(r.get("linked", []).count(pull) for r in raw)
+                visible = sum(p["n"] == pull for r in a["rows"] for p in r.get("pulls", ()))
+                if len(raw) >= 100_000 or linked > visible or len({r["id"] for r in raw}) != len(raw):
+                    raise pc.Trouble("I cannot verify which thread has that pull request")
         got += [dict(app=n, ok=False, why=privacy.CLOSED.format(self.private(n) or APPS.get(n, n)), rows=[]) for n in asked if n not in free]
-        if not only and pending is None:
+        if not only and pending is None and not pull:
             self.known, self.fresh, self._listed_under = got, time.time(), rules
         return got
 
@@ -452,23 +498,34 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         newest: only to read there, so with nothing but the app's name the one used last will do. only: the apps to look in. window: the one in front of him, when that is known.
         first: of several that wait for him, or are done, the newest will do."""
         text = " ".join(re.findall(r"(?:[^\W_]|')+", str(name).lower()))
+        of_it, pull, several = "", None, set()
         if digest:
             text, source = self.digest_target(text)
             if not source and THIS.fullmatch(text) and self.t3s(window or getattr(getattr(self.host, "terppilot", None), "window", None)):
                 source = "t3"                 # an outage elsewhere cannot make the visible thread ambiguous
             named = [source] if source else []
         else:
+            of_it = self.without(pulls.bare(pulls.listed(name, True)))     # "42, 43" are two of them
+            pull = pulls.thread_of(of_it)
+            several = set() if pull else pulls.titled(name, True) - {"it"}
             named = [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", text)]
         apps = [a for a in named if a in self.hub.apps] or list(only or [])
         if named and not apps:                  # never look for it elsewhere: a chat in another app may have a title like it
             raise pc.Trouble(f"I cannot send messages to {APPS[named[0]]} in this version")
-        got = [dict(a, rows=[]) if a["app"] == "t3" and not a["ok"] else a for a in self.look(only=apps if digest and apps else only)]      # what T3 Code said before may be gone, or have another name by now
-        if digest:
-            got = [a if a["ok"] else dict(a, rows=[]) for a in got]
-            if not apps and any(self.missing_source(a) for a in got):
-                raise pc.Trouble("I could not check every app. Which app and session do you mean?")
+        turn = self.turn
+        route = pull if not apps or "t3" in apps else None
+        prior = self.pull if route == "it" else None
+        number = prior[0][2] if prior else route
+        got = self.look(only=apps if digest and apps else only, **({"pull": number} if number else {}))
+        if route == "it" and self.pull != prior:
+            raise pc.Trouble("Which pull request do you mean?")
+        got = [dict(a, rows=[]) if not a["ok"] and (digest or a["app"] == "t3") else a for a in got]
+        if digest and not apps and any(self.missing_source(a) for a in got):
+            raise pc.Trouble("I could not check every app. Which app and session do you mean?")
         if not digest or any(rule.fullmatch(text) for rule in (THIS, OTHER, THAT, STANDS)):
-            if there := self.placed(text, got, named, window, first or newest):      # not by its name: "the other thread"
+            if there := self.placed(text, pull, got, named, window, newest or first and not pull):      # not by its name: "the other thread"
+                if route and (there["app"] == "t3" or reach):
+                    return self.pull_target(there, route, name, only, turn)
                 return there
         # "Grok Bot" may also be part of a title, so the app's name is only taken out when something else is left or nothing fits.
         rest = text
@@ -496,8 +553,22 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 raise Shut(apps[0], f"{APPS[apps[0]]}: {shut[0]['why']}")
             raise pc.Trouble(f"{APPS[apps[0]]}: {shut[0]['why']}" if shut else f"there is no chat in {APPS[apps[0]]}")
         place = " in " + " or ".join(APPS[a] for a in apps) if apps else ""
-        if want:
-            fits = self.digest_fits(want, rows, original) if digest else self.fit(want, rows, original)
+        more = [w for w in spelled(pulls.besides(of_it, True)) if w not in FILLER]
+        exact = [r for r in rows if several and None not in several and pulls.titled(r["title"]) == several and (not more or self.fit(more, [dict(title=pulls.besides(r["title"]))]))]        # just those in its name, and all that he said besides
+        just = [r for r in exact if set(more) <= set(spelled(pulls.besides(r["title"])))]       # word for word
+        if apps and isinstance(pull, int):      # "the PR 42 thread in Claude", never one that is about PR 142
+            fits = self.with_pull(pull, rows) or [r for r in rows if pulls.called(r["title"], pull)] or [r for r in rows if pulls.titled(r["title"]) == {pull}]
+            if not fits:
+                raise pc.Trouble(f"I could not find pull request {pull}{place}" + "".join(f"; {APPS[a['app']]}: {a['why']}" for a in shut))
+        elif several and (same := [r for r in rows if pulls.bare(r["title"]) == re.sub(rf"^the | {CHAT}$", "", self.without(pulls.bare(name))) and (None in several or pulls.titled(r["title"]) in (several, {None}))]):
+            fits = same                         # the very same words
+        elif just or len(several) > 1 or None in several:
+            fits = self.fit(want, just or exact, original) or just or exact
+            if not fits:
+                raise pc.Trouble(f"I could not find one with just those pull requests{place}" + "".join(f"; {APPS[a['app']]}: {a['why']}" for a in shut))
+        elif want:
+            fits = [r for r in (self.digest_fits if digest else self.fit)(want, rows, original) if not several or not (its := pulls.titled(r["title"]) - {"it"}) or several <= its]
+            fits += [r for r in exact if r not in fits]
             if not fits:
                 raise pc.Trouble(f"I could not find {' '.join(want)!r}{place}" + "".join(f"; {APPS[a['app']]}: {a['why']}" for a in shut))
         elif not apps or digest:
@@ -511,8 +582,14 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if reach:                               # a closed Claude session cannot be written to, so an open one is what he means
             fits = [r for r in fits if r["status"] != "closed"] or fits
         fits.sort(key=lambda r: -when(r.get("updated")))
+        if route and any(r["app"] == "t3" for r in fits):
+            if len(fits) > 1:
+                raise self.unclear(fits, apps)
+            return self.pull_target(fits[0], route, name, only, turn)
         if digest and len(fits) > 1:
             raise self.unclear(fits, apps)
+        if reach and len(fits) == 1 and not pull and not self.surely(more if several else want, fits[0]["title"]):
+            raise pc.Trouble(f"Do you mean {clear(fits[0]['title'], 50)} in {APPS[fits[0]['app']]}? It only sounds like that, so nothing is sent yet")
         if len(fits) == 1 or newest and not want:
             return fits[0]
         # Recency settles it only when it is plain: in use today, and the next one not for days.
@@ -520,6 +597,12 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if re.search(r"\b(?:latest|newest|last|most recent)\b", text) or first < 86400 and second > 3 * 86400:
             return fits[0]
         raise self.unclear(fits, apps)
+
+    @staticmethod
+    def surely(want, title):
+        """Are his words in the title, as they are, as one or more of the same, or cut short like "auth"? "Logic" for "login" is a guess, and "plane" for "plan" too."""
+        title = spelled(title)
+        return all(w in title or len(w) > 3 and any(t.startswith(w) and len(t) > len(w) + 2 for t in title) or any(t in (w + "s", w + "es") or w in (t + "s", t + "es") for t in title) for w in want)
 
     @staticmethod
     def unclear(fits, apps=()):
@@ -548,6 +631,264 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         m = re.match(r"t3code[\w-]*://app/#/(?!draft/|settings\b)[\w-]+/([^/?#]+)", url)
         return unquote(m[1]) if m else ""
 
+    # ---- pull requests of threads in T3 Code -------------------------------
+    def with_open_pulls(self, rows):
+        """The rows without the pull requests that he wants left alone: one can come from a private helper of a thread that is not private. The names of checks are whatever somebody wrote there."""
+        def visible(p):
+            # Test names can contain project names too. Check the full name
+            # before shortening it and keep the failure even if all are hidden.
+            return dict(p, failed=[clear(x, 60) for x in p["failed"] if x and not self.private("t3", x)])
+        return [dict(r, pulls=[visible(p) for p in r["pulls"] if not self.shy(p)]) if r.get("pulls") else r for r in rows]
+
+    def shy(self, p):
+        return any(x and self.private("t3", x) for x in (p["title"], *p["in"])) or any(map(self.veiled, p.get("of") or ()))
+
+    def numbered(self, said, rows=None):
+        """Does he speak of a pull request, in whatever way: "the thread for PR 133", "PR133's agent", "#133", "the 133 one"? A number can be heard wrongly, and a thread that is only called that need not be the one that has it.
+        "Thirteen oh five" can be said in many ways, so a row of them is not worked out: once there is any pull request, it counts."""
+        linked = {n for r in (rows if rows is not None else [r for a in self.known for r in a["rows"]]) for n in r.get("linked") or ()}
+        return "#" in str(said) or bool(pulls.PAGE.search(str(said))) or bool(pulls.SPEAKS.search(pulls.bare(said))) or bool(linked) and any(" " in x or pulls.number(x) in (None, *linked) for x in pulls.figures(said))
+
+    def by_pull(self, names, title="", text=None):
+        """Is, or can, a chat of another app be named by its pull request? Then he sees first which one it is. The planner makes "the 133 chat" or only "Claude" of "PR 133 in Claude", and that can be the one about issue 133, so his own words count.
+        Once they speak of a pull request, it has to be plain that it belongs to the message, as in "tell Claude to check PR 133". "The invoice #42 chat" is not about one. title: what the chat is called that was found for it. text: what is sent. If the pull request is not in there, it was the address."""
+        speaks = lambda x: bool(pulls.titled(x, True) - {"it"} or pulls.SPEAKS.search(b := pulls.bare(x)) and pulls.figures(b) or HASH.search(x) or pulls.PAGE.search(x) or BY_PULL.search(self.without(b)))
+        said = [pulls.spaced(re.sub(r"\b(no|nr)\. ?(?=#?\d)", r"\1 ", re.sub(r"\bp\. ?r\b\.?", "pr", str(x).lower().replace("\u2019", "'")))) for x in (getattr(self.host, "order", None), self.host.said) if x]
+        spoken = set().union(*(pulls.titled(x, True) for x in said)) - {"it"}
+        for n in map(str, names):
+            its = {pulls.number(x) for x in pulls.figures(n)}
+            if speaks(n.lower()) or its and (its & spoken or spoken and None in its | spoken or pulls.titled(title) - {"it"}):
+                return True
+
+        his = lambda x: speaks(x) or bool(pulls.SPEAKS.search(pulls.bare(x)))          # "the chat for the failing PR" has no number
+        for x in said:
+            if text is not None and his(x) and not pulls.in_text(x, text):
+                return True
+            parts = [part for part in re.split(r"[.;!?]+(?:\s+|$)", x) if part]
+            if his(x) or any(map(his, parts)):
+                if any(not self.belongs(part, str(n), his) for part in parts if his(part) or re.match(r"\W*\d", part) for n in names):          # "PR. 133 in Claude" is one, whatever the dot does
+                    return True
+        return False
+
+    def belongs(self, part, name, speaks):
+        """Is it plain that the pull request in this sentence is only part of the message, and that the message goes to what the planner calls name?"""
+        part, at = " ".join(part.strip(" \"'").split()), ""
+        if m := IN_APP.match(part):
+            part, at = part[m.end():], m["app"]
+        apps = lambda x: {k for k, how in CALLED.items() if re.search(rf"\b(?:{how})\b", x)}
+        its = set(words(re.sub(rf"\b{AN_APP}(?:'s)?(?!\w)", " ", name.lower()))) - FILLER           # what it says besides the app: nothing for "Claude", "video edit" for "the video edit chat in Claude"
+        if m := not at and (TO_APP.match(part) or SENT_TO_APP.fullmatch(part)):
+            to, right = m["to"], not its
+        elif (m := TO_CHAT.match(part)) and not speaks(m["to"]):
+            to, right = f"{m['to']} {at}", bool(its) and its <= set(words(m["to"]))
+        else:
+            return False
+        return right and (apps(name.lower()) <= apps(to) or not apps(to)) and not apps(m["what"]) and pulls.only_told(m["what"], sent=m.re is SENT_TO_APP)
+
+    def called(self, p, start="", ps=()):
+        """133 (Login page). With the repository where there are several."""
+        tail = lambda x: x["repo"].casefold().split("/")[-1]
+        others = [x for x in ps or () if (x["host"], x["repo"].casefold()) != (p["host"], p["repo"].casefold())]
+        same = [x for x in others if tail(x) == tail(p)]
+        where = "" if not others else f" in {p['repo'].split('/')[-1]}" if not same else f" in {p['repo']}" + f" on {p['host']}" * any(x["repo"].casefold() == p["repo"].casefold() for x in same)
+        title = re.sub(r"(?i)(?: (?:at|of|in|on|and|or|to|for|the|a|with|from|by|as|is))+$", "", short(p["title"], 6))
+        return f"{start}{p['n']}{where}{f' ({title})' if title else ''}"
+
+    def pulled(self, step, window=None):
+        """How a pull request stands, or all of them. T3 Code looks at them by itself, so this is known at once."""
+        turn = self.pull_turn
+        got, now, ask = self.look(only=["t3"])[0] if "t3" in self.hub.apps else dict(ok=False, why="I do not know it here"), time.time(), step.get("ask") if step.get("ask") in pulls.KNOWN else "how"
+        if not got["ok"]:
+            raise pc.Trouble(f"{APPS['t3']}: {got['why']}")
+        every = pulls.gather(got["rows"])
+        if not every:
+            return "No thread in T3 Code has a pull request that I can see."
+        ps, whose = self.which_pulls(step.get("of") or "all", every, window)
+        with self.lock:
+            if turn != self.pull_turn or self.off.is_set():
+                raise pc.Trouble("I stopped looking at those pull requests")
+            self.pull = (self.pull_key(ps[0]), now) if len(ps) == 1 else None
+            self.about_these(ps[0]["of"] if len(ps) == 1 else [])
+        self.keep_peeping()                     # what the last run was waiting for
+        called = lambda p: self.called(p, ps=ps if len(ps) > 1 else [x for x in every if x["n"] == ps[0]["n"]])
+        if ask == "which":
+            return pulls.those(ps, step.get("which") if step.get("which") in pulls.KINDS.values() or step.get("which") in ("red", "clash", "ready", "draft") else "open", now, called)
+        if ask == "wait":
+            return self.wait_for_pull(ps, step.get("until") if step.get("until") in pulls.WAITS_FOR else "merged", now, called, turn)
+        if len(ps) > 1 and ask in ("open", "thread"):
+            raise pc.Trouble(f"Which pull request: {called(ps[0])}, or {called(ps[1])}?")
+        if ask == "thread":
+            return f"{called(ps[0])} belongs to {pulls.both([short(r['title'], 6) for r in ps[0]['of'][:3]])}."
+        if ask == "open":
+            if not pulls.leads_to(ps[0]):
+                raise pc.Trouble("T3 Code does not know the address of that one")
+            self.start(ps[0]["url"])
+            return f"Opened {called(ps[0])} in your browser."
+        if whose == "each" and len(ps) > 1:
+            return " ".join(pulls.single(p, ask, now, called) for p in ps)
+        if len(ps) > 1:
+            if ask == "merged_today":
+                return pulls.merges(ps, now, called, today=True)
+            if ask == "merged":
+                return pulls.merge_status(ps, now, called)
+            return pulls.every(ps, now, called, whose)
+        return pulls.single(ps[0], ask, now, called)
+
+    def which_pulls(self, of, every, window=None):
+        """(those he means, whose they are): by number, "it", "this" for the open thread, by the name of a thread, or all."""
+        now = time.time()
+        said = " ".join(str(of).lower().replace("#", " ").split())
+        several = of if isinstance(of, list) else [said] if pulls.number(PLAIN.sub("", said)) else re.split(r"\s*,(?!\d{3}\b)\s*(?:and )?|(?<!hundred) and ", said)
+        if len(several) > 1 and all(isinstance(x, int) or pulls.number(PLAIN.sub("", str(x).lower().replace("#", " ").strip())) for x in several):      # "133 and 134"
+            return list({(p["host"], p["repo"].casefold(), p["n"]): p for x in several[:9] for p in self.which_pulls(x, every, window)[0]}.values()), "each"
+        at = re.fullmatch(r"(?:(?:the|pr|pull|request|number) )*(?P<n>\d{1,9}) (?:in|of|from|on|at) (?:the )?(?P<where>.+?)(?: repo(?:sitory)?)?", said)
+        if n := of if isinstance(of, int) else int(at["n"]) if at else pulls.number(PLAIN.sub("", said)):
+            some = [p for p in every if p["n"] == n]
+            if at:                              # "in lamp-shop" is not the one in lamp-shop-docs, if there is one of that very name
+                where = spelled(at["where"])
+                some = [p for p in some if where in (spelled(p["repo"]), spelled(p["repo"].split("/")[-1]))] or [p for p in some if set(where) <= set(spelled(f"{p['host']} {p['repo']}"))]
+            if not some:
+                raise pc.Trouble(f"no thread in T3 Code has pull request {n}" + (f" in {at['where']}" if at else ""))
+            here = self.here(window or getattr(getattr(self.host, "terppilot", None), "window", None))
+            some = [p for p in some if any(r["id"] == here for r in p["of"])] or [p for p in some if p["state"] == "open" or now - max(p["merged"], p["closed"]) < 7 * 86400] or some        # one from long ago is not what he means
+            if len(some) > 1:                   # the same number in two repositories
+                self.wondered = now
+                raise pc.Trouble(f"Which one: {self.called(some[0], ps=some)}, or {self.called(some[1], ps=some)}?")
+            return some, None
+        if said in ("all", "my", "mine", "any", ""):
+            return every, "Your threads have"
+        opened = [p for p in every if p["state"] == "open"]
+        if said == "it":
+            if self.pull and time.time() - self.pull[1] < 600 and (p := next((p for p in every if (p["host"], p["repo"].casefold(), p["n"]) == self.pull[0]), None)):
+                return [p], None
+            front = window or getattr(getattr(self.host, "terppilot", None), "window", None)
+            if not self.here(front):
+                if len(opened) == 1 or not opened and len(every) == 1:
+                    return opened or every, None
+                raise pc.Trouble(f"Which pull request: {self.called(opened[0], ps=opened)}, or {self.called(opened[1], ps=opened)}?" if opened else "which pull request do you mean? None of them is open now")
+        r = self.find("this thread in T3 Code" if said in ("it", "this") else f"{said} in T3 Code", newest=True, only=["t3"], window=window)
+        mine = [p for p in every if any(x["id"] == r["id"] for x in p["of"])]
+        if not mine:
+            raise pc.Trouble(f"{self.name(r)} has no pull request that I can see")
+        some = [p for p in mine if p["state"] == "open"] or sorted(mine, key=lambda p: -(p["merged"] or p["closed"]))[:1]
+        return some, f"{short(r['title'], 6)} has"
+
+    def with_pull(self, n, rows):
+        """The threads that have this pull request, the one used last first. n: its number, or "it" for the one that was spoken of last."""
+        if n == "it":
+            return [r for r in rows if self.pull and time.time() - self.pull[1] < 600 and any((p["host"], p["repo"].casefold(), p["n"]) == self.pull[0] for p in r.get("pulls") or ())]
+        return sorted((r for r in rows if any(p["n"] == n for p in r.get("pulls") or ())), key=lambda r: -when(r.get("updated")))
+
+    @staticmethod
+    def pull_key(p):
+        return p["host"], p["repo"].casefold(), p["n"]
+
+    @staticmethod
+    def current_pull(p, now, seen):
+        # A second thread can still have yesterday's green checks on the same PR.
+        return (0 < p["at"] <= now and p["at"] >= seen
+                and (p["state"] != "open" or now - p["at"] < pulls.OLD))
+
+    def wait_for_pull(self, ps, until, now, called, turn):
+        """"Tell me when it is merged". What has happened already he hears at once."""
+        there, rest = [], []
+        with self.lock:
+            if turn != self.pull_turn or self.off.is_set():
+                raise pc.Trouble("I stopped waiting for those pull requests")
+            before, waiting = self.eyes, self.eyes[:]
+            for p in ps:
+                key = self.pull_key(p)
+                seen = max((x.get("seen", x["at"]) for x in before if self.pull_key(x) == key), default=0)
+                waiting = [x for x in waiting if self.pull_key(x) != key or x["until"] != until]
+                if self.current_pull(p, now, seen) and pulls.came(p, until):
+                    there.append(p)
+                else:
+                    rest.append(p)
+                    waiting.append(dict(host=p["host"], repo=p["repo"], n=p["n"], until=until, at=now,
+                                        seen=max(seen, p["at"] if p["at"] <= now else 0)))
+            if waiting != before:
+                self.eyes = waiting
+                if self.file and not self.save(prune=False):
+                    self.eyes = before
+                    raise pc.Trouble("I could not save the change to your pull request notifications. Please try again")
+        if not rest:
+            return " ".join(pulls.news(p, {until}, now, called(p)) for p in there[:3]) + f" So there is nothing to wait for. T3 Code looked {pulls.since(min(p['at'] for p in there), now)}."
+        self.keep_peeping()
+        already = " ".join(pulls.news(p, {until}, now, called(p)) for p in there[:3])
+        return (already + " " if already else "") + f"I will say when {pulls.both([called(p) for p in rest[:4]])} {pulls.WAITS_FOR[until] if len(rest) == 1 else pulls.WAITS_FOR[until].replace('is ', 'are ').replace('has ', 'have ').replace('its ', 'their ')}."
+
+    def keep_peeping(self):
+        with self.lock:
+            if (self.eyes or self.retry_eyes) and not (self.peeper and self.peeper.is_alive()) and not self.off.is_set():
+                self.peeper = threading.Thread(target=self.peep, daemon=True)
+                self.peeper.start()
+
+    def peep(self):
+        while not self.off.wait(self.WATCHES):
+            try:
+                self.peep_once()
+            except Exception as e:              # T3 Code is closed, or answers strangely now: that does not end the waiting
+                self.host.log("note", text=f"agents.peep: {e!r}"[:200])
+            with self.lock:
+                if not self.eyes and not self.retry_eyes:
+                    self.peeper = None
+                    return
+
+    def peep_once(self):
+        while self.tell_one():                  # each after a look of its own: he may have made the next one private while he heard of this one
+            pass
+
+    def tell_one(self):
+        """One look, and he hears of the first one that it has happened to. While he is in a call with others it goes on waiting, and afterwards he hears how it is then. It is kept until he was told, also when this PC is switched off before that."""
+        with self.lock:
+            if self.retry_eyes:
+                self.retry_eyes = not self.save(prune=False)
+            watching = self.eyes
+            if not watching or self.retry_eyes or self.off.is_set():
+                return False
+        got, now = self.look(only=["t3"])[0], time.time()
+        if not got["ok"]:
+            return False
+        there = {self.pull_key(p): p for p in pulls.gather(got["rows"])}
+        with self.lock:
+            if watching is not self.eyes or self.off.is_set():
+                return False
+            newer = False
+            for x in watching:
+                p = there.get(self.pull_key(x))
+                if p and x.get("seen", x["at"]) < p["at"] <= now:
+                    x["seen"], newer = p["at"], True
+            if newer and self.file and not self.save(prune=False):
+                self.retry_eyes = True
+                return False
+        for of in dict.fromkeys(map(self.pull_key, watching)):
+            p = there.get(of)
+            group = [x for x in watching if self.pull_key(x) == of]
+            current = p and self.current_pull(p, now, max(x.get("seen", x["at"]) for x in group))
+            done = [x for x in group if current and pulls.came(p, x["until"]) or now - x["at"] >= (7 if p else 14) * 86400]
+            if not done:
+                continue
+            if p:
+                if pc.others(self.host):
+                    return False
+                if self.shy(p):
+                    continue
+                came = {x["until"] for x in done if current and pulls.came(p, x["until"])}
+                last = "and it " + pulls.stands(p, now) if current else "and I have no recent update"
+                text = pulls.news(p, came, now, self.called(p, "Pull request ")) if came else f"I stop waiting for pull request {self.called(p)} now. A week has gone by, {last}."
+            with self.lock:
+                if watching is not self.eyes or self.off.is_set():
+                    return False
+                if p:
+                    self.host.say(text)
+                    if came:
+                        self.pull = of, now
+                        self.about_these(p["of"])
+                self.eyes = [x for x in self.eyes if not any(x is y for y in done)]
+                self.retry_eyes = bool(self.file and not self.save(prune=False))
+            return True
+        return False
+
     def been(self, got=None, window=None, fresh=False, here=...):
         """(the thread he is in, those he was in before, the last one first). T3 Code itself says when he looked at each, so what he clicked by hand counts as well.
         If its window is in front and cannot be read, nobody knows either. here: what here() has just said."""
@@ -559,9 +900,34 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         now = next((r for a in (self.known if got is None else got) if a["app"] == "t3" for r in a["rows"] if r["id"] == here), None) if here is not None else rows[0] if rows else None         # also one without a time
         return now, [r for r in rows if r is not now]
 
-    def placed(self, text, got, named=(), window=None, first=False):
-        """The thread that he names by where it is or how it stands, or nothing. named: the apps that he said with it. first: of several the newest will do."""
-        said = " ".join(re.sub(rf"(?: (?:in|on|of|from))?(?: the| my)? (?:{'|'.join(CALLED.values())})\b", "", " " + text.replace("'", "")).split())
+    def without(self, text):
+        """What he said, without the names of the apps."""
+        return " ".join(re.sub(rf"(?: (?:in|on|of|from))?(?: the| my)? (?:{'|'.join(CALLED.values())})\b", "", " " + text.replace("'", "")).split())
+
+    def placed(self, text, pull, got, named=(), window=None, first=False):
+        """The thread that he names by where it is or how it stands, or nothing. pull: the pull request that he names it by. named: the apps that he said with it. first: of several the newest will do."""
+        said = self.without(text)
+        if (n := pull) and not set(named) - {"t3"}:        # "the thread for PR 133"
+            late = next((a for a in got if a["app"] == "t3" and not a["ok"]), None)
+            rows = [r for a in got for r in a["rows"] if not named or r["app"] in named]
+            like = [r for r in rows if pulls.called(r["title"], n)]             # one can be called just that, too, also in Claude while T3 Code is closed
+            if late and (named or not like or "not open" not in late["why"]):
+                raise pc.Trouble(f"{APPS['t3']}: {late['why']}")
+            have = [] if late else self.with_pull(n, [r for a in got if a["app"] == "t3" for r in a["rows"]])
+            if len(have) > 1 and (not first or n != "it" and len({(p["host"], p["repo"].casefold()) for r in have for p in r["pulls"] if p["n"] == n}) > 1):
+                raise self.unclear(have, ["t3"])
+            if have:
+                return have[0]
+            if n == "it" and self.pull:
+                raise pc.Trouble("I cannot verify which thread has that pull request")
+            if not like and not late:           # or it stands in the name with more: "PR 133 again", never "PR 143 after 133"
+                like = [r for r in rows if pulls.titled(r["title"]) == {n}]
+                like = self.fit([w for w in spelled(said) if w not in FILLER] or ["?"], like) or like
+            if not like:
+                raise pc.Trouble(f"no thread in T3 Code has pull request {n}" if n != "it" else "which pull request do you mean?")
+            if len(like) > 1 and not first:
+                raise self.unclear(like, list(named))
+            return max(like, key=lambda r: when(r.get("updated")))
         this, other, that, stands = THIS.fullmatch(said), OTHER.fullmatch(said), THAT.fullmatch(said), STANDS.fullmatch(said)
         # “The other running thread” is relative to the open thread, even if an idle one is called Running.
         plain_title = stands and stands["how2"] and said[:stands.start("how2")].strip() in ("", "the", "my")
@@ -648,6 +1014,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             rows = self.hub["t3"].list(limit=100_000) + ([] if t3 else [r for a in self.known if a["app"] != "t3" for r in a["rows"]])
         except ConnectError:
             return False
+        if self.numbered(said, rows) or self.numbered(text, rows):           # also behind the name, "tell the menu thread for PR 133 to ...", and in the message, whoever put it there: he sees which thread it is
+            return False
         def fits(name):
             original = spelled(name)
             want = [w for w in original if w not in FILLER]
@@ -670,6 +1038,32 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         m = PUT.fullmatch(said)
         return bool(m) and spelled(m["what"]) == spelled(text) and his(m["to"])
 
+    def pull_target(self, row, n, name, only, turn):
+        """Bind the actual link and its source, or a title alone when no link exists."""
+        links = [p for p in row.get("pulls", ()) if p["n"] == n or
+                 n == "it" and self.pull and (p["host"], p["repo"].casefold(), p["n"]) == self.pull[0]]
+        keys = {(p["host"], p["repo"], p["n"]) for p in links}
+        if len(keys) > 1 or any(not host or not repo for host, repo, _ in keys):
+            raise pc.Trouble("Which repository and thread do you mean?")
+        if self.veiled(row) or self.off.is_set() or self.turn != turn:
+            raise pc.Trouble("I cannot verify which thread has that pull request")
+        identity = tuple(row.get(k) for k in ("app", "id", "_project", "place", "extra", "title", "by"))
+        sources = frozenset(p.get("_source") for p in links)
+        target = PullTarget(name, tuple(only or ()), turn, (identity, next(iter(keys), None), sources))
+        return dict(row, _pull_target=target)
+
+    def verified_thread(self, conv):
+        """Approval or raising the window can take time. Never substitute another target."""
+        if not (target := conv.get("_pull_target")):
+            return conv
+        if self.off.is_set() or self.turn != target.turn:
+            raise pc.Trouble("I stopped before opening or writing to that thread")
+        fresh = self.find(target.name, only=target.only or None, reach=True)
+        if fresh.get("_pull_target") != target or self.veiled(fresh) or self.off.is_set() or self.turn != target.turn:
+            raise pc.Trouble("I cannot verify the same thread for that pull request any more")
+        fresh.pop("_pull_target")
+        return fresh
+
     def go(self, step, window=None, conv=None):
         """Brings a thread up in the window of its app, as a click on it there does. conv: this one, whatever the step says."""
         if not conv:
@@ -680,7 +1074,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             if not to.strip():
                 raise pc.Trouble("which thread do you mean?")
             conv = self.find(to, only=["t3"] if "t3" in self.hub.apps else None, window=window, first=True)
-        step["to"], app, ad = self.name(conv), conv["app"], self.hub[conv["app"]]       # so that he hears which one it was
+        app, ad = conv["app"], self.hub[conv["app"]]
         if not hasattr(ad, "show"):
             raise pc.Trouble(f"I can open a chat by its name in T3 Code only, not in {APPS[app]}")
         where = window if self.t3s(window) else None
@@ -694,7 +1088,9 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             if where is None:
                 raise pc.Trouble(why)
         try:                                    # opened once more it would stand in the app's history twice, and "go back" would lead to itself
-            if where is not window or self.here(where, now=True) != conv["id"]:
+            show = where is not window or self.here(where, now=True) != conv["id"]
+            conv = self.verified_thread(conv)
+            if show:
                 ad.show(conv)
         except ConnectError as e:
             raise pc.Trouble(f"{APPS[app]}: {plain(e)}")
@@ -707,11 +1103,32 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return self.here(where) == conv["id"]
         if not undo.until(there, 6, .03):
             raise pc.Trouble(f"{self.name(conv)} did not come up")
+        step["to"] = self.name(conv)           # so that he hears which one it was
         self.last[app] = conv, time.time()
 
     @staticmethod
     def fit(want, rows, original=None):
-        """The rows whose title fits best: the very title, then all his words in it, then nearly his words. A number is that number: "invoice 42" is not "Invoice 142"."""
+        """The rows whose title fits best: the very title, then all his words in it, then nearly his words. "Install" is not nearly "uninstall", and a number is that number: "invoice 42" is not "Invoice 142"."""
+        digits = lambda w: re.sub(r"\D", "", w)
+        runs = lambda ws: [f" {' '.join(g)} " for yes, g in itertools.groupby(ws, str.isdigit) if yes]         # "2.10" is two words by now, and neither "2.2" nor "10.2"
+        count = lambda ws: collections.Counter(w for w in ws if w.isdigit())           # "12 on June 12" is not "12 on June 13"
+
+        def led(longer, word):
+            """Is it that word with something in front, which makes another one of it: "uninstall", also beside "installs"?"""
+            start = word[:4]
+            return len(word) > 2 and not longer.startswith(start) and any(longer[k:k + len(start)] == start for k in (1, 2, 3))
+
+        def after(ws):
+            """The numbers behind each word: "June 12" is not "June 13, sprint 12"."""
+            of, parts = collections.defaultdict(list), [(yes, list(g)) for yes, g in itertools.groupby(ws, str.isdigit)]
+            for (_, words_), (yes, ns) in zip(parts, parts[1:]):
+                if yes and words_[-1] not in ("and", "or", "plus"):
+                    of[words_[-1]].append(f" {' '.join(ns)} ")
+            return of
+
+        def others(core):
+            its = after(core)
+            return any(w in its and not any(n in there for there in its[w]) for w, ns in after(want).items() for n in ns)
         numbered = any(c.isdigit() for word in want for c in word)
         best, out = 0, []
         for r in rows:
@@ -719,8 +1136,9 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             core = [w for w in title if w not in FILLER]
             if numbered and not title_numbers(original or want, title):
                 continue
-            near = lambda w: bool(difflib.get_close_matches(w, title, 1, .8)) or len(w) > 3 and any(t.startswith(w) for t in title)
-            score = 4 if want in (title, core) else 3 if all(w in title for w in want) else 2 if all(near(w) for w in want) else 0
+            like = lambda w: [t for t in title if digits(t) == digits(w)] if digits(w) else title
+            near = lambda w: any(not led(t, w) and not led(w, t) for t in difflib.get_close_matches(w, like(w), 3, .8)) or len(w) > 3 and any(t.startswith(w) for t in like(w))
+            score = 0 if count(want) - count(core) or others(core) or any(not any(n in there for there in runs(core)) for n in runs(want)) else 4 if want in (title, core) else 3 if all(w in title for w in want) else 2 if all(near(w) for w in want) else 0
             if score > best:
                 best, out = score, []
             if score and score == best:
@@ -744,6 +1162,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return self.which(step)
         if act == "catchup":
             return self.catch_up(step, window)
+        if act == "pulls":
+            return self.pulled(step, window)
         if act == "more":
             return self.more(step)
         if act == "yet":
@@ -787,11 +1207,16 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         text = "\n\n".join(x for x in (text, quoted) if x)
         if not text:
             raise pc.Trouble("there is nothing to send yet; what should I tell them?")
-        found, shut, unclear = {}, {}, []       # all known before any is written to
+        found, shut, unclear, dispatch_turn = {}, {}, [], self.turn       # all known before any is written to
         for n in names:
             try:
-                c = self.find(n, reach=True, window=window)
-                found[c["app"], c["id"]] = c
+                c = dict(self.find(n, reach=True, window=window))   # an adapter can reuse its row during approval
+                key = c["app"], c["id"]
+                previous = found.get(key, {}).get("_pull_target")
+                if previous and "_pull_target" in c and previous.identity != c["_pull_target"].identity:
+                    raise pc.Trouble("Which pull request do you mean?")
+                if not previous:
+                    found[key] = c
             except Shut as e:
                 shut[str(n)] = e
             except pc.Trouble as e:
@@ -800,17 +1225,29 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             raise pc.Trouble(" And: ".join(unclear))
         if act == "compare" and len(found) + len(shut) < 2:
             raise pc.Trouble("comparing takes two agents; who is the other one?")
-        asks, said, his = {}, agentlog.wish(self.host), {k: self.addressed(c, text, window) if c["app"] == "t3" else None for k, c in found.items()}
+        asks, said, his = {}, agentlog.wish(self.host), {}
+        for k, c in found.items():
+            if "_pull_target" in c:
+                his[k] = False                 # the number can have been heard wrongly
+            elif c["app"] == "t3":
+                his[k] = not any(map(self.numbered, names)) and self.addressed(c, text, window)
+            else:
+                his[k] = False if self.by_pull(names, c["title"], text) else None
         self.about_these(list(found.values()))  # also if he says no: "that one" is the one he was asked about
         for k, c in found.items():
+            if self.veiled(c) or self.turn != dispatch_turn:
+                raise ChangedThread()
             with agentlog.asking() as asks[k]:
                 self.allow(text, c["title"], c["app"], bool(quoted), his[k])
-        asked = {n: self.allow(text, n, e.app, bool(quoted), None if e.app != "t3" else False) for n, e in shut.items()}
+        asked = {n: self.allow(text, n, e.app, bool(quoted), False if e.app == "t3" or self.by_pull([n], text=text) else None) for n, e in shut.items()}
+        if self.turn != dispatch_turn:
+            raise ChangedThread()
         had = self.partly[1] if self.partly and self.partly[0] == text and time.time() - self.partly[2] < 60 else set()
         self.partly = None
         names = {k: self.name(c) for k, c in found.items() if k not in had}
         team = dict(text=text, names=names, convs=found, got={}, lost={}) if act == "compare" and len(names) > 1 else None
-        jobs = [(k, c, self.pool.submit(self.deliver, c, text, act != "send", team=team, said=said, asked=asks[k])) for k, c in found.items() if k not in had]
+        jobs = [(k, c, self.pool.submit(self.deliver, c, text, act != "send", team=team, said=said, asked=asks[k],
+                                        dispatch_turn=dispatch_turn)) for k, c in found.items() if k not in had]
         good, bad, failed, there = [f"{self.name(found[k])} has it already" for k in had if k in found], [], [], set(had)
         for n, e in shut.items():
             try:
@@ -821,17 +1258,18 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 bad.append(f"{e}. {LATER}")
         for k, c, j in jobs:
             try:
-                good.append(f"{self.name(c)} {j.result()}")
+                receipt = j.result()
+                good.append(f"{self.name(c)} {receipt}")
                 there.add(k)
             except (pc.Trouble, ConnectError) as e:
-                bad.append(f"{self.name(c)}: {plain(e)}")
+                bad.append(plain(e) if isinstance(e, ChangedThread) or "_pull_target" in c else f"{self.name(c)}: {plain(e)}")
                 failed.append((k, plain(e)))
         for k, why in failed if there else []:
             self.settle(team, k, lost=why)
         if bad:
             self.partly = text, there, time.time()          # tried once more, nobody gets it twice
             raise pc.Trouble("; ".join(bad + ([f"but {g}" for g in good])))
-        return "; ".join(good) + (". The answers will be compared by themselves" if team else ". The answer will come by itself" if act != "send" else "")
+        return "; ".join(good) + ("" if any(map(self.veiled, found.values())) else ". The answers will be compared by themselves" if team else ". The answer will come by itself" if act != "send" else "")
 
     def quote(self, who):
         """What another agent last wrote, word for word and with its name, so nobody takes it for his words."""
@@ -1033,16 +1471,44 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return self.host.approve(f"Send this to {place}", many=rows)
         return self.host.approve(f'Send "{text}" to {place}', title)
 
-    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None):
+    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, dispatch_turn=None, waiting=None):
         """Hand it over, then look in the app whether it is there. If that chat is closed, the message is kept for it. said, asked: his words and answers that led to it, for agentlog.py."""
         ad, start = self.hub[conv["app"]], time.time()
+        bound = "_pull_target" in conv
+        dispatch_turn = self.turn if dispatch_turn is None else dispatch_turn
+        def stopped():
+            return self.off.is_set() or self.turn != dispatch_turn or waiting and not waiting()
         try:
+            if bound or not waiting:           # hand_over just checked an ordinary open row
+                # Hub only starts one read per app. Serialize those reads, not
+                # the sends. Each recipient needs its own current destination.
+                with self.destination_reads[conv["app"]]:
+                    if stopped() or self.veiled(conv):
+                        raise ChangedThread()
+                    conv = self.verified_thread(conv) if bound else self.still_open(conv, allow_closed=True)
+        except (pc.Trouble, ConnectError):
+            raise ChangedThread() from None
+        if not conv or self.veiled(conv) or stopped():
+            raise ChangedThread()
+        try:
+            if conv.get("status") == "closed":
+                raise NotOpen("that session is closed")
             receipt = ad.send(conv, text, sender=ME, note=ASKED if answer else NOTE, wait=False)
         except NotOpen as e:
+            if stopped() or self.veiled(conv):
+                raise ChangedThread() from None
+            if bound or waiting:
+                raise                       # a PR can move before that app reopens
             self.keep(conv["app"], self.name(conv), conv, text, answer)
             raise NotOpen(f"{plain(e).split('. ')[0]}. {LATER}")
+        except ConnectError:
+            if self.veiled(conv):
+                raise ConnectError("I could not verify delivery") from None
+            raise
         with self.lock:                         # said again to another chat of that app: then nothing is left to hand over
             self.kept = [k for k in self.kept if (k["app"], k["text"]) != (conv["app"], text) or k["id"] and k["id"] != conv["id"]]
+        if self.veiled(conv):                   # already dispatched: no retry, private log entry or follow-up
+            return "took the message, but I cannot check that private chat"
         self.last[conv["app"]] = self.meant = conv, time.time()
         turn = self.book(conv, text, answer, said, asked, windows=windows)
         got = self.seen(conv, receipt, wait)
@@ -1658,11 +2124,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             if self.was is None:
                 return False                    # a held or damaged queue is not an empty one
             old = {k: [x for x in self.was[k] if not prune or time.time() - x[at] < KEEP] for k, at in (("kept", "at"), ("open", "since"))}      # not taken up yet
-            now = dict(kept=old["kept"] + self.kept, open=old["open"] + [dict({k: x.get(k) for k in ("conv", "receipt", "since", "owed")}, shut=x["turn"].shut) for x in self.open.values() if x["what"] == "answer"])
+            now = dict(kept=old["kept"] + self.kept, open=old["open"] + [dict({k: x.get(k) for k in ("receipt", "since", "owed")}, conv={k: v for k, v in x["conv"].items() if k not in ("pulls", "linked")}, shut=x["turn"].shut) for x in self.open.values() if x["what"] == "answer"])
+            if self.eyes:                       # without any, a version from before can still read the file
+                now["eyes"] = self.eyes
             if adding is not None:
                 now["kept"].append(adding)
             try:
-                if now["kept"] or now["open"]:
+                if any(now.values()):
                     pc.keep(self.file, json.dumps(now, ensure_ascii=False, default=str))
                 else:
                     self.file.unlink(missing_ok=True)
@@ -1672,7 +2140,11 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 return False
 
     def left(self):
-        return self.saved(self.file)
+        was = self.saved(self.file)
+        if was is not None:                     # what he wants to hear about goes on. One that he asked for meanwhile stays as well
+            eyes = was.pop("eyes")
+            self.eyes = eyes + [x for x in self.eyes if x not in eyes]
+        return was
 
     @staticmethod
     def saved(path):
@@ -1680,7 +2152,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         try:
             raw = pc.bytes_of(path) if path else None
             was = json.loads(raw.decode("utf-8-sig")) if raw is not None else {}
-            if not isinstance(was, dict) or set(was) - {"open", "kept"}:
+            if not isinstance(was, dict) or set(was) - {"open", "kept", "eyes"} or not isinstance(was.get("eyes", []), list):
                 return None
             for key, at in (("kept", "at"), ("open", "since")):
                 if not isinstance(was.get(key, []), list):
@@ -1696,7 +2168,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                     elif not (isinstance(x.get("conv"), dict) and all(isinstance(x["conv"].get(k), str) for k in ("app", "id"))
                               and isinstance(x.get("receipt"), dict) and isinstance(x["receipt"].get("text"), str)):
                         return None
-            return {k: was.get(k, []) for k in ("kept", "open")}
+            now = time.time()
+            eyes = [x for x in was.get("eyes", []) if isinstance(x, dict)
+                    and all(isinstance(x.get(k), str) and x[k].strip() for k in ("host", "repo", "until"))
+                    and x["until"] in pulls.WAITS_FOR and type(x.get("n")) is int and x["n"] > 0
+                    and type(x.get("at")) in (float, int) and 0 < x["at"] <= now
+                    and type(x.get("seen", 0)) in (float, int) and 0 <= x.get("seen", 0) <= now]
+            return dict({k: was.get(k, []) for k in ("kept", "open")}, eyes=eyes)
         except (pc.Trouble, OSError, ValueError, OverflowError, RecursionError):
             return None
 
@@ -1712,6 +2190,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             self.take_up(was, rows)
             self.was = dict(kept=[k for k in was["kept"] if k["app"] not in self.hub.apps],
                             open=[x for x in was["open"] if x["conv"]["app"] not in self.hub.apps])
+        self.keep_peeping()
 
     def take_up(self, was, rows):
         young = lambda t: time.time() - t < KEEP
@@ -1732,6 +2211,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         """A message for a chat that is not open now. ask: he is asked before it goes out, because it comes from the disk or he has not seen for which chat it is."""
         whole = {x: (conv or {}).get(x) or name * (x == "title") for x in ("title", "place")}         # its name is only the start of that, and the word that makes it private can stand behind it
         k = dict(dict(app=app, name=name, id=conv and conv["id"], text=text, answer=answer, at=time.time(), shut=agentlog.Turn(text).shut), **whole, **more)
+        if self.veiled(k):
+            raise ChangedThread()
         self._hold(k, restored=False)
 
     def _hold(self, k, *, restored):
@@ -1750,17 +2231,20 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 self.keeper = threading.Thread(target=self.hand_over, daemon=True)
                 self.keeper.start()
 
-    def still_open(self, conv):
-        """A yes for a waiting message belongs to the chat and project he saw. Use its current connection."""
+    def still_open(self, conv, allow_closed=False):
+        """His yes belongs to the chat and project he saw. Use its current connection.
+        An immediate send can still queue a known closed chat, never a missing one."""
         if self.veiled(conv):
             return None
         got = self.look(only=[conv["app"]])[0]
-        rows = [r for r in got["rows"] if r["id"] == conv["id"]]
-        if not got["ok"] or len(rows) != 1 or rows[0]["status"] == "closed":
+        if not got["ok"]:
             return None
-        row = rows[0]
-        if all(row.get(key) == conv.get(key) for key in ("app", "title", "place", "_project", "by")) and not self.veiled(row):
-            return row
+        rows = [r for r in got["rows"] if r["id"] == conv["id"]]
+        if len(rows) != 1 or not allow_closed and rows[0]["status"] == "closed":
+            return None
+        row = dict(rows[0])
+        if all(row.get(key) == conv.get(key) for key in ("app", "title", "place", "_project", "by", "extra")) and not self.veiled(row):
+            return dict(row, _pull_target=conv["_pull_target"]) if "_pull_target" in conv else row
 
     def meant_for(self, k, private="one of your private chats"):
         """Which chat a message waits for."""
@@ -1773,22 +2257,33 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 waiting = lambda k=k: any(x is k for x in self.kept)
                 if not waiting() or k.get("asked"):
                     continue
-                say = ""
+                queued = {"title": k["name"], **k}
+                say, conv = "", None
                 try:
                     if time.time() - k["at"] > KEEP:
                         say = f"Your message to {self.meant_for(k)} waited for {KEEP // 3600} hours and did not go out. I let go of it."
                     else:
-                        got = self.look(only=[k["app"]])[0]
-                        conv = got["ok"] and (next((r for r in got["rows"] if r["id"] == k["id"]), None) if k["id"] else self.find(k["name"], reach=True))
-                        if not conv or conv["status"] == "closed" or not waiting() or self.veiled(conv):
+                        if self.veiled(queued):
                             continue
-                        ask = k.get("ask") or time.time() - k["at"] > FRESH      # hours later he may not want it any more
+                        got = self.look(only=[k["app"]])[0]
+                        if not got["ok"]:
+                            continue
+                        if k["id"]:
+                            matches = [r for r in got["rows"] if r["id"] == k["id"]]
+                            conv = matches[0] if len(matches) == 1 else None
+                        else:
+                            conv = self.find(k["name"], reach=True, only=[k["app"]])
+                        if not conv or conv["app"] != k["app"] or conv["status"] == "closed" or not waiting() or self.veiled(conv) or self.veiled(queued):
+                            continue
+                        changed = k["id"] and any(k.get(key) and k[key] != conv.get(key) for key in ("title", "place"))
+                        ask = changed or k.get("ask") or time.time() - k["at"] > FRESH or not k["id"] and conv["app"] != "t3" and bool(pulls.titled(conv["title"]) - {"it"}) and bool(pulls.figures(k["name"]))      # hours later he may not want it any more, and "the 133 one" can be the one for PR 133
                         if ask and not getattr(self.host, "live", True) and not (silent.on and native.untouched() < 60):
                             continue            # nobody there to say yes: it waits for the next call, or where there are none until he is at the PC
                         if ask:
                             conv = dict(conv)       # the adapter may reuse a row while he answers
-                            pc.later(self.host, f"{self.name(conv)} is open again, and your message to it waits for your yes.", waiting)
-                            if not waiting() or self.veiled(conv):
+                            pc.later(self.host, f"{self.name(conv)} is open again, and your message to it waits for your yes.",
+                                     lambda conv=conv, queued=queued, waiting=waiting: waiting() and not self.veiled(conv) and not self.veiled(queued))
+                            if not waiting() or self.veiled(conv) or self.veiled(queued):
                                 continue
                         with agentlog.asking() as asked:
                             yes = not ask or self.approve(k["text"], conv["title"], conv["app"])
@@ -1796,7 +2291,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                             conv = self.still_open(conv)
                         if not waiting():
                             continue            # he let go of it while he was asked
-                        if not conv or self.veiled(conv):
+                        if not conv or self.veiled(conv) or self.veiled(queued):
                             if yes:
                                 continue        # ask again when the chat is visible and open
                             say = "I did not send your message."
@@ -1804,17 +2299,20 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                             self.host.know(f"The message to {self.name(conv)} that was not sent, in case he still wants it: {k['text'][:3000]}")
                             say = f"I did not send your message to {self.name(conv)}."
                         else:
-                            self.deliver(conv, k["text"], k["answer"], asked=asked, windows=agentlog.BEFORE[k["shut"]])
+                            self.deliver(conv, k["text"], k["answer"], asked=asked, windows=agentlog.BEFORE[k["shut"]],
+                                         waiting=lambda: waiting() and not self.veiled(queued))
                             say = f"{self.name(conv)} is open again and has your message."
-                except (Shut, NotOpen):
+                except (ChangedThread, Shut, NotOpen):
                     continue
                 except pc.Trouble as e:         # open, but not clear which chat: his to say, and the words are still here
+                    if self.veiled(queued) or conv and self.veiled(conv):
+                        continue
                     k["asked"] = True
                     self.host.know(f"The message he wanted to send to {self.meant_for(k)}: {k['text'][:3000]}")
                     pc.news(self.host, f"{APPS[k['app']]} is open again, and I still have your message. {e}")
                     continue
                 except Exception as e:
-                    say = f"Your message to {self.meant_for(k)} did not go out: {plain(e)}."
+                    say = "I could not verify delivery." if self.veiled(queued) or conv and self.veiled(conv) else f"Your message to {self.meant_for(k)} did not go out: {plain(e)}."
                 with self.lock:
                     self.kept = [x for x in self.kept if x is not k]
                 self.save()
@@ -2251,7 +2749,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 raise pc.Trouble(got["why"] or "that chat is gone")
             self.deliver(conv, text, True, said=text)
         except (pc.Trouble, ConnectError) as e:
-            self.host.push(t="agent", do="sent", app=d.get("app"), id=d.get("id"), name=conv["title"], ok=False, why=plain(e), waiting=False)
+            self.host.push(t="agent", do="sent", app=d.get("app"), id=d.get("id"), name="" if isinstance(e, ChangedThread) or self.veiled(conv) else conv["title"], ok=False, why=plain(e), waiting=False)
 
     # ---- the rest of the contract -----------------------------------------
     def name(self, conv):
@@ -2293,7 +2791,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return None
         if re.search(r"\bback\b", text) and re.fullmatch(rf"(?:the |my )?last {CHAT}", name):
             to = "the other thread"
-        elif not (OTHER.fullmatch(name) or STANDS.fullmatch(name)):
+        elif not (OTHER.fullmatch(name) or STANDS.fullmatch(name) or (n := pulls.thread_of(name)) and self.with_pull(n, rows)):
             want = [w for w in spelled(name) if w not in FILLER]
             fits = self.fit(want, rows, spelled(name)) if want else []         # "open settings in T3 Code" is no thread, unless one is called just that
             if not fits or not re.search(rf"\b{CHAT}\b", name) and (not named and len(want) < 2 or all(want != [w for w in spelled(r["title"]) if w not in FILLER] for r in fits)):
@@ -2309,8 +2807,24 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         m = HOOK.fullmatch(text)
         if m:
             return dict(do="agent", act="hook", on=bool(m["on"]))
-        step = self.told_back(text, window)
+        step = self.of_pulls(text, window) or self.told_back(text, window)
         return dict(step, do="agent", aloud=True) if step else None         # aloud: he asked to hear it, however he put it ("give me the rest")
+
+    def of_pulls(self, text, window):
+        """"How are my PRs doing", "is 133 merged yet". Only when a thread in T3 Code has what he means; a page of GitHub in front has pull requests as well."""
+        if not (step := pulls.asked(text)) or re.search(r"\d\s*,\s*\d", re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", str(getattr(self.host, "asked", "") or ""))):        # "PR 1,2" gets here as 12
+            return None
+        rows, of = [r for r in self.with_open_pulls(r for a in self.known if a["app"] == "t3" for r in a["rows"]) if r.get("pulls")], step["of"]
+        front, spoke = self.t3s(window), bool(self.pull and time.time() - self.pull[1] < 600)
+        if not rows or step.pop("bare", False) and not (front and self.here(window)):
+            return None
+        if isinstance(of, int):
+            ok = bool(self.with_pull(of, rows))
+        elif of in ("it", "this"):
+            ok = front or of == "it" and (spoke or str(getattr(window, "app", "") or "").removesuffix(".exe").casefold() + ".exe" not in BROWSERS and len({(p["repo"], p["n"]) for r in rows for p in r["pulls"] if p["state"] == "open"}) == 1)
+        else:
+            ok = of == "all" or bool(self.fit([w for w in spelled(of) if w not in FILLER] or ["?"], rows))
+        return dict(step, act="pulls") if ok else None
 
     def told_back(self, text, window=None):
         app = lambda name: name and len(name.split()) < 7 and [a in self.hub.apps for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)] == [True] and not re.search(r"\b(?:and|or|me|says?|said)\b", name)      # two of them, or more than a name: the model takes it apart
@@ -2403,38 +2917,57 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         return "\n".join(x for x in ("His agents, latest first: " + "; ".join(names) if names else "",
                                      f"In T3 Code the thread {json.dumps(clear(now['title'], 40), ensure_ascii=False)} is open." if now else "", f"There he was before that, the last one first: {', '.join(was)}. The first of these is \"the other thread\"." if was else "",
                                      "T3 Code is in front. To open a thread, start one or write to one, use the agent step all the same and no click: it is quicker and sure. Its other buttons and settings are for clicks." if front else "",
-                                     "Still waiting for: " + "; ".join(waits) if waits else "",
+                                     self.about_pulls(), "Still waiting for: " + "; ".join(waits) if waits else "",
                                      "Answered, and he has not heard it: " + "; ".join(new) if new else "", self.held()) if x)
+
+    def about_pulls(self):
+        """Only when he speaks of one: which there are, and the step for them."""
+        rows = [r for r in self.with_open_pulls(r for a in self.known if a["app"] == "t3" for r in a["rows"] if not self.veiled(r)) if r.get("pulls")]
+        if not rows or time.time() - self.wondered > 120 and not re.search(rf"\b(?:{pulls.PR}s?)\b", " ".join(words(getattr(self.host, "asked", "") or self.host.said or ""))):
+            return ""
+        now, ps = time.time(), sorted(pulls.gather(rows), key=lambda p: p["state"] != "open")
+        some = "; ".join(f"{p['n']} {json.dumps(clear(p['title'], 50), ensure_ascii=False)} {pulls.stands(dict(p, failed=[]), now)}, of the thread {json.dumps(clear(p['of'][0]['title'], 40), ensure_ascii=False)}" for p in ps[:8])
+        return f"Pull requests of his threads in T3 Code: {some}.\n" + pulls.STEP
 
     def told(self, step):
         to = step.get("to") or step.get("app") or "them"
         to = " and ".join(to) if isinstance(to, list) else to
-        return dict(send=f"Told {to}", ask=f"Asked {to}", compare=f"Comparing {to}", new=f"Started a chat in {to}", brief=f"Writing a briefing for {to}", check=f"Checking {to}", changed=f"Looked at what {to} changed", read=f"Read {to}", go=f"Opened {to}", which="Looked who that is", more="Read the answer", told="Looked up what was sent", day="Looked up what the agents did", doing=f"Looked at {to}", yet="Not there yet", hook="Claude Code's settings", watch=f"Watching {to}", catchup="Reading your chats",
+        return dict(send=f"Told {to}", ask=f"Asked {to}", compare=f"Comparing {to}", new=f"Started a chat in {to}", brief=f"Writing a briefing for {to}", check=f"Checking {to}", changed=f"Looked at what {to} changed", read=f"Read {to}", go=f"Opened {to}", which="Looked who that is", more="Read the answer", told="Looked up what was sent", day="Looked up what the agents did", doing=f"Looked at {to}", yet="Not there yet", hook="Claude Code's settings", watch=f"Watching {to}", pulls="Looked at your pull requests", catchup="Reading your chats",
                     drop="Stopped waiting", show="Here are your agents").get(step.get("act"), "Checked your agents")
 
     def stop(self):
         """Waiting ends; what the agents are doing goes on."""
         self.letgo()
         with self.lock:
+            watched = bool(self.eyes or self.retry_eyes)
+            self.pull_turn += 1
+            self.eyes = []
             self.turn += 1
             names, self.kept = [k["name"] for k in (self.was["kept"] if self.was else []) + self.kept], []
             if self.was is not None:
                 self.was = dict(open=[], kept=[])
         for x in list(self.open.values()):
             x["gone"].set()
-        self.save()
+        with self.lock:
+            saved = self.save()
+            if watched and self.file and not saved and not self.off.is_set():
+                self.retry_eyes = True
+                self.keep_peeping()
+                return "I stopped waiting here, but could not save the cancellation. The notifications may return after a restart."
         return "Not waiting for any agent any more" + (f", and the message for {' and '.join(names[:2])} does not go out" if names else "")
 
     def forget(self, since):
         """What was written to them and what they answered from then on is gone from here. Gives what he should know, a message that waited does not go out any more, and whether it is off the disk too."""
         self.letgo()
         with self.lock:
+            self.pull_turn += 1
             if self.was is None:
                 self.was = self.left() if since else dict(open=[], kept=[])
             names, self.kept = [k["name"] for k in (self.was["kept"] if self.was else []) + self.kept if k["at"] >= since], [k for k in self.kept if k["at"] < since]
             if self.was is not None:
                 self.was = dict(open=[x for x in self.was["open"] if x["since"] < since], kept=[k for k in self.was["kept"] if k["at"] < since])
             self.answers = {k: a for k, a in self.answers.items() if a["at"] < since}
+            self.eyes, self.pull = [x for x in self.eyes if x["at"] < since], None
             self.latest, self.offered, self.partly = self.latest if self.latest in self.answers.values() else None, [], None
             waits = [self.open.pop(k) for k, x in list(self.open.items()) if x["since"] >= since and (x["what"] != "the end" or not since)]
         for x in waits:
@@ -2447,7 +2980,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         return (f" The message for {' and '.join(names[:2])} does not go out any more." if names else "") + (f" I do not wait for {' and '.join(sorted({self.name(x['conv']) for x in waits})[:2])} any more." if waits else ""), done
 
     def close(self):
-        self.off.set()
+        with self.lock:
+            if self.retry_eyes:
+                self.save(prune=False)
+            self.off.set()
         self.stop()
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.hub.close()

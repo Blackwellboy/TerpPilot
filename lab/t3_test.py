@@ -45,8 +45,8 @@ class World:
     def command(self, args, text):
         self.calls.append((args, text))
         if args[:3] == ["auth", "session", "issue"]:
-            self.tokens = {f"secret{len(self.calls)}"}
-            return dict(sessionId="sess1", token=f"secret{len(self.calls)}")
+            self.tokens.add(new := f"secret{len(self.calls)}")          # the others stay good, as in the real one: two that ask at the same time do not lock each other out
+            return dict(sessionId="sess1", token=new)
         if args[:2] == ["thread", "send"]:
             if args[2] not in {t["id"] for t in self.threads}:
                 return "Error: The thread was not found. (404)\n    at somewhere"
