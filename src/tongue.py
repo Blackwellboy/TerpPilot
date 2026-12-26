@@ -844,15 +844,24 @@ def mandarin_breaks(text, w):
     # Ctrl+. is a shortcut. In Ctrl+S. the period ends a sentence.
     modifier = r"(?:ctrl|control|alt|altgr|shift|win|windows|cmd|command|opt|option|fn|meta)[ \t]*[+＋-]"
     symbol = r"[⌘⌃⌥⇧](?:[ \t]*[+＋-])?"
-    punctuation_key = re.compile(rf"(?:(?:{modifier}|{symbol})[ \t]*)*[{endings}]\Z", re.I)
+    prefix = rf"(?:{modifier}|{symbol})[ \t]*"
+    punctuation_key = re.compile(rf"(?:{prefix})*[{endings}]\Z", re.I)
+    # A period on its own ends a sentence. Only a chord can name that
+    # key without quotes. Named keys also occur by themselves ("按 Enter").
+    named = r"enter|return|回车|回車|tab|space|空格|esc|escape|backspace|delete|f[1-9]\d?|[a-z0-9]"
+    unquoted = re.compile(rf"(?:(?:{prefix})+[{endings}]|(?:{prefix})*(?:{named}))(?:[ \t]*[键鍵])?\Z", re.I)
 
-    def key_label(start):
+    def key_label(start, *, paused=False):
         # The instruction or field names a key. The label itself can just as
         # well be a book title (书名：《Enter》), or a user-defined shortcut.
         lead = text[max(0, start - 32):start].rstrip(" \t:：,，、;；—-")
         if lead.endswith(("按", "按下", "按住", "按一下", "敲", "敲击", "敲擊")):
             return True
         field = lead.replace("鍵", "键").removesuffix("如下")
+        # After a pause, a shortcut field is complete. A press instruction
+        # or explicit key description can still need its verb.
+        if paused and not field.endswith(("说明", "說明", "提示", "操作")):
+            return False
         for suffix in ("说明", "說明", "提示", "操作", "设置", "設定"):
             if field.endswith(suffix):
                 field = field[:-len(suffix)].rstrip()
@@ -914,11 +923,13 @@ def mandarin_breaks(text, w):
         i = m.start()
         if m[0][0] in ",，、" or not i:
             return False
-        if text[i - 1] in endings:
-            # Without quotes require both a modifier and an explicit keyboard context.
-            key = punctuation_key.search(text, max(0, i - 64), i)
-            return bool(key and len(key[0]) > 1 and key_label(key.start()))
         if text[i - 1] not in ZH_QUOTES.values():
+            # In 按“Enter”键 the word for "key" is outside the quotation.
+            if key_end is not None and 0 < i - key_end <= 8 and text[key_end:i].strip(" \t") in ("键", "鍵"):
+                return key_label(key_start - 1, paused=m.start(1) > i)
+            key = unquoted.search(text, max(0, i - 64), i)
+            return bool(key and key_label(key.start(), paused=m.start(1) > i))
+        if i == key_end and m.start(1) > i and not key_label(key_start - 1, paused=True):
             return False
         while i and text[i - 1] in ZH_QUOTES.values():
             i -= 1

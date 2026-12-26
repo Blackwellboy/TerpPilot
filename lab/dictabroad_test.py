@@ -124,12 +124,33 @@ def mandarin():
         "你好. 换行, 明天见": "你好.\n明天见", "他说“你好，换行，明天见。”，换行，再见": "他说“你好，换行，明天见。”\n再见",
     }
     d = dictate.Dictation(Fake(desktop=Fake(front=None)))
+    for key in ("Enter", "Enter 鍵", "回车键", "Shift+回車", "Ctrl+S", "⌘S", "F9"):
+        for instruction in ("请按 ", "按鍵說明："):
+            d.old = dictate.written(instruction + key)
+            check("press instruction: " + d.old, d.all("换行。"), d.old + " 换行。")
+            cases[d.old + " 换行，继续。"] = None
+            cases[d.old + "，换行，继续。"] = d.old + "\n继续。"
+        cases["快捷键：" + key + " 换行，下一项。"] = "快捷键：" + key + "\n下一项。"
     for key in ("Ctrl+.", "Ctrl+Alt+Shift+?", "Control + .", "⌘.", "⌥⇧⌘.", "cmd-!"):
         cases["按" + key + "换行。"] = None
+        for label in (key, "“" + key + "”"):
+            for field, verb, after in (("快捷键：", "换行", "\n"), ("熱鍵：", "另起一段", "\n\n")):
+                d.old = dictate.written(field + label)
+                check("a new command after the shortcut field: " + d.old, d.all(verb + "，功能：保存。"),
+                      d.old + after + "功能：保存。")
+                cases[d.old + " " + verb + "，功能：保存。"] = d.old + after + "功能：保存。"
+            for instruction in ("请按", "按鍵說明："):
+                d.old = dictate.written(instruction + label)
+                check("a verb describing the key: " + d.old, d.all("换行。"), d.old + " 换行。")
         cases["快捷鍵：" + key + "，換行，下一項。"] = "快捷鍵：" + key + "\n下一項。"
     for left, right in ("“”", "‘’", "「」", "『』", '""', "''", "＂＂", "《》", "«»"):
         cases[f"请检查{left}换行{right}功能。"] = None
         cases[f"按{left}Return{right}换行，继续。"] = None
+        for label in (f"{left}Enter{right}键", f"{left}回車{right} 鍵"):
+            d.old = dictate.written("请按" + label)
+            check("named key after quotes: " + d.old, d.all("换行。"), d.old + " 换行。")
+            cases[d.old + "，换行，下一项。"] = d.old + "\n下一项。"
+            cases["快捷键：" + label + " 换行，下一项。"] = "快捷键：" + label + "\n下一项。"
         for key in (".", "？", "Ctrl+.", "Alt+Shift+!", "⌘."):
             label = "按" + left + key + right
             cases[label + "换行。"] = None
