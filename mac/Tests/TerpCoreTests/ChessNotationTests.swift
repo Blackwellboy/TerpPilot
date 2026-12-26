@@ -241,6 +241,49 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         }
         #expect(withHeading(50).lostTurn)
         #expect(withHeading(860).lostTurn)
+        #expect(withHeading(880).lostTurn) // Ten points beyond the last move.
+        #expect(withHeading(900).canSuggest)
+    }
+
+    @Test func aShortLastRowDoesNotOwnTheBlankSpaceBesideIt() {
+        let window = CGRect(x: 0, y: 0, width: 1000, height: 900)
+        let view = Sight(image: nil, lines: [line("Your turn")], frame: window)
+        func read(_ x: CGFloat, _ y: CGFloat, replied: Bool = false) -> ChessMatch.Board {
+            let moves = ["1.", "e4", "e5", "2.", "Nf3"] + (replied ? ["d6"] : [])
+            var rows = splitChessRows(window, moves: moves)
+            rows[68].frame.size.width = 27.5 // Nf3 ends at 800. The first pair ends at 870.
+            let header = CGRect(x: x, y: y, width: 1000 - x, height: 20)
+            rows.append(Row(id: 90, kind: .button, label: "Previous game", frame: header))
+            return ChessMatch.Board(view, rows)
+        }
+        let collapsed = read(865, 350)
+        #expect(collapsed.canSuggest && collapsed.notation == ["1.e4 e5", "2.Nf3"])
+        #expect(read(865, 350, replied: true).lostTurn)
+        #expect(read(780, 350).lostTurn)
+        #expect(read(865, 100).lostTurn)
+    }
+
+    @Test func onlyAClearlySeparateReplayHeaderCanCoexistWithALiveWinner() {
+        let turn = CGRect(x: 300, y: 120, width: 60, height: 20)
+        let view = Sight(image: nil, lines: [Sight.Line("Your turn", turn)], frame: frame)
+        let live = ChessMatch.Board(view, [])
+        func result(_ other: String, labelX: CGFloat = 460, left: CGFloat = 430, shift: CGFloat = 0) -> ChessMatch.Board {
+            let heading = CGRect(x: labelX, y: 75, width: 80, height: 20)
+            let companion = CGRect(x: left, y: 120, width: 480 - left, height: 20)
+            let lines = [Sight.Line("Previous game", heading), Sight.Line(other, companion),
+                         Sight.Line("White won", turn.offsetBy(dx: shift, dy: 0))]
+            return ChessMatch.Board(Sight(image: nil, lines: lines, frame: frame), [], tracking: live)
+        }
+        let finish = result("Game over")
+        #expect(finish.localResults(replacing: live) == ["White won"])
+        #expect(finish.confirms("White won", replacing: live))
+        let counter = ChessMatch.Board(Sight(image: nil, lines: [Sight.Line("Move 5", turn)], frame: frame), [])
+        #expect(counter.hasStatus && finish.localResults(replacing: counter).isEmpty)
+        #expect(result("Black won").localResults(replacing: live).isEmpty)
+        #expect(result("Checkmate").localResults(replacing: live).isEmpty)
+        #expect(result("Game over", labelX: 490).localResults(replacing: live).isEmpty)
+        #expect(result("Game over", left: 368).localResults(replacing: live).isEmpty)
+        #expect(result("Game over", shift: 40).localResults(replacing: live).isEmpty)
     }
 
     @Test func aResultCanReplaceTheTurnInADraggedWindowWithTheScoreStillVisible() {

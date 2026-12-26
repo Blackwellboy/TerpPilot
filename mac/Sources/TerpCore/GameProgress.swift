@@ -416,18 +416,18 @@ enum ChessMatch {
         /// AX sometimes exposes no frame. Then use the same AX text row only.
         private struct Slot {
             let x: Int?, y: Int?, row: Int?
-            let left: Int?, right: Int?, top: Int?, bottom: Int?
-            let bounds: CGRect
+            let left: Int?, right: Int?
+            let bounds: CGRect, window: CGRect
             init(_ frame: CGRect, _ sight: Sight, _ id: Int? = nil) {
                 bounds = frame
+                window = sight.frame
                 row = id
                 if !frame.isEmpty, !sight.frame.isEmpty {
                     let p = sight.spot(CGPoint(x: frame.midX, y: frame.midY))
                     x = p.0; y = p.1
-                    let start = sight.spot(CGPoint(x: frame.minX, y: frame.minY))
-                    let end = sight.spot(CGPoint(x: frame.maxX, y: frame.maxY))
-                    left = start.0; top = start.1; right = end.0; bottom = end.1
-                } else { x = nil; y = nil; left = nil; right = nil; top = nil; bottom = nil }
+                    left = sight.spot(CGPoint(x: frame.minX, y: frame.midY)).0
+                    right = sight.spot(CGPoint(x: frame.maxX, y: frame.midY)).0
+                } else { x = nil; y = nil; left = nil; right = nil }
             }
             func near(_ b: Slot) -> Bool {
                 if let x, let y, let bx = b.x, let by = b.y {
@@ -461,9 +461,12 @@ enum ChessMatch {
             // A result may replace the turn after the window was dragged.
             // Only its window-relative position survives that change.
             func projected(in frame: CGRect) -> CGRect {
-                guard let x, let y else { return .zero }
-                return bounds.offsetBy(dx: frame.minX + CGFloat(x) * frame.width / 1000 - bounds.midX,
-                                       dy: frame.minY + CGFloat(y) * frame.height / 1000 - bounds.midY)
+                guard !bounds.isEmpty, !window.isEmpty else { return .zero }
+                if frame == window { return bounds }
+                let sx = frame.width / window.width, sy = frame.height / window.height
+                return CGRect(x: frame.minX + (bounds.minX - window.minX) * sx,
+                              y: frame.minY + (bounds.minY - window.minY) * sy,
+                              width: bounds.width * sx, height: bounds.height * sy)
             }
             func containsPrintedLine(_ line: Slot) -> Bool {
                 row != nil && line.row == nil && !line.bounds.isEmpty &&
@@ -518,13 +521,16 @@ enum ChessMatch {
         // A heading can precede its moves by many rows. A collapsed section
         // well below visible rows doesn't own them. Once the rows disappear,
         // only a heading clearly outside the old columns can be ruled out.
+        private static let gutter: CGFloat = 12
         private func markedAsHistory(_ slot: Slot, visible: Bool = true) -> Bool {
             otherHeadings.contains { heading in
-                guard let left = heading.left, let right = heading.right, let top = heading.top,
-                      let start = slot.left, let end = slot.right, let bottom = slot.bottom else { return true }
-                // sameColumn's window-wide tolerance is for finding a move
-                // list, not for extending a heading over a separate panel.
-                return left <= end && right >= start && (!visible || top <= bottom + 75)
+                guard heading.x != nil, slot.x != nil else { return true }
+                let row = slot.projected(in: heading.window)
+                // A heading can be inset slightly from the moves beneath
+                // it. Never scale that allowance with the window width.
+                let gap: CGFloat = heading.bounds.minY <= row.maxY ? Self.gutter : 0
+                return heading.bounds.minX <= row.maxX + gap && heading.bounds.maxX >= row.minX - gap &&
+                    (!visible || heading.bounds.minY <= row.maxY + heading.window.height * 0.075)
             }
         }
         private var advancedAlone = false
@@ -805,22 +811,26 @@ enum ChessMatch {
                 guard abs(marker.midX - index.midX) <= unit / 4,
                       bounds.isNull || (marker.midY > bounds.maxY && marker.minY - bounds.maxY <= unit) else { return nil }
                 var right = marker.minX
+                var row = marker
                 for i in group {
                     let f = rows[i].frame
                     guard !f.isEmpty, sight.frame.contains(f), f.midX > right, f.minX - right <= unit,
                           abs(f.midY - marker.midY) <= marker.height / 2 else { return nil }
-                    bounds = bounds.union(f)
+                    row = row.union(f)
                     right = f.maxX
                 }
+                // The last row can lack Black's reply. The blank space to
+                // its right belongs to neither that row nor its heading.
+                guard !markedAsHistory(Slot(row, sight)) else { return nil }
+                bounds = bounds.union(row)
             }
-            let score = Slot(bounds, sight)
-            guard !markedAsHistory(score), !grid.intersects(bounds), grid.insetBy(dx: -2 * unit, dy: 0).intersects(bounds),
+            guard !grid.intersects(bounds), grid.insetBy(dx: -2 * unit, dy: 0).intersects(bounds),
                   history.dropFirst(groups.count).allSatisfy({ line in
                       line.slot.row == nil && !line.pairs.isEmpty && bounds.intersects(line.slot.bounds)
                   }) else { return nil }
             func relative(_ r: CGRect) -> CGRect { r.offsetBy(dx: -sight.frame.minX, dy: -sight.frame.minY) }
             return AdjacentTable(a1: relative(a), h8: relative(h), index: relative(index), window: sight.frame.size,
-                                 grid: Slot(grid, sight), score: score, moves: moves)
+                                 grid: Slot(grid, sight), score: Slot(bounds, sight), moves: moves)
         }
 
         init(_ sight: Sight, _ rows: [Row], tracking prior: Board? = nil, goal: String? = nil, side: String? = nil) {
@@ -997,13 +1007,26 @@ enum ChessMatch {
             }
         }
 
+        // A mere gutter match can make a result doubtful. To dismiss a
+        // companion as a replay, require a label directly above it and a
+        // distinct winner in the original turn's place.
+        private func separateReplay(_ header: Slot, from winners: [Slot], at turn: Slot) -> Bool {
+            let box = header.bounds
+            guard turn.x != nil, header.x != nil, otherHeadings.contains(where: {
+                $0.x != nil && $0.bounds.maxY <= box.minY &&
+                $0.bounds.minX < box.maxX && $0.bounds.maxX > box.minX
+            }) else { return false }
+            return winners.allSatisfy {
+                $0.replaces(turn) && ($0.bounds.maxX + Self.gutter < box.minX || box.maxX + Self.gutter < $0.bounds.minX)
+            }
+        }
+
         func candidate(_ line: String, replacing prior: Board, pending first: Board? = nil) -> Bool {
             // A result in a chat or on a second board cannot end this game.
             let key = resultKey(line)
             // A panel can move into the old turn area as the board clears.
             // Check the actual winner and any companion heading in this read.
-            guard let positions = endings[key],
-                  !endings.values.joined().contains(where: { markedAsHistory($0) }) else { return false }
+            guard let positions = endings[key] else { return false }
             if endings.count > 1 {
                 // Keep the specific outcome when a nearby header agrees.
                 guard key != "game over" else { return false }
@@ -1013,7 +1036,15 @@ enum ChessMatch {
                           endings["checkmate"] == nil || Self.winner.full(key) != nil else { return false }
                 }
             }
-            guard prior.active.contains(where: { here in endings.values.joined().allSatisfy { $0.near(here) } }) else { return false }
+            guard prior.active.contains(where: { here in
+                endings.allSatisfy { label, lines in
+                    lines.allSatisfy { slot in
+                        if !markedAsHistory(slot) { return slot.near(here) }
+                        return prior.hasTurn && label == "game over" && Self.winner.full(key) != nil &&
+                            separateReplay(slot, from: positions, at: here)
+                    }
+                }
+            }) else { return false }
             guard let first else { return true }
             // The two lines can straddle the old turn. Compare the winner
             // with the previous winner, not with a separate "Game over" line.
