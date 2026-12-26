@@ -2071,6 +2071,73 @@ def test_chess_never_accepts_an_unrelated_or_unconfirmed_result(bad):
     assert len(b.asked) <= 8
 
 
+@pytest.mark.parametrize("change", ["still there", "gone", "swapped", "stop", "located", "sidebar"])
+def test_chess_unlocated_result_waits_for_its_position(change):
+    # A second status can be visible to AT-SPI before it has a rectangle.
+    s = chessboard()
+    s.is_browser, s.url = False, ""
+    s.swap(4, frame=None)
+    def moved(s, r):
+        if len(s.pressed) == 1:
+            s.swap(2, label="Opponent is thinking")
+            s.swap(4, label="Black won by checkmate")
+        else:
+            s.swap(2, label="White won")
+    s.on_press = moved
+    p, b = make(s, [CLICK(1), CLICK(1)], CLICK(1))
+    p._settle = lambda: None
+    waits = []
+    def wait(seconds):
+        if seconds == .6:
+            waits.append((len(s.pressed), len(b.asked)))
+            assert len(waits) <= 2
+            if len(waits) == 1:
+                s.swap(2, label="Your turn")
+                if change == "gone":
+                    s.swap(4, label="05:00")
+                elif change == "swapped":
+                    s.swap(4, label="White won", frame=Rect(10, 90, 120, 20))
+                elif change == "stop":
+                    p.halt()
+                elif change == "located":
+                    s.swap(2, label="")
+                    s.swap(4, frame=Rect(10, 90, 120, 20))
+                elif change == "sidebar":
+                    s.swap(4, frame=Rect(800, 90, 120, 20))
+        p._check()
+    p._rest = wait
+    out = p.run("Play chess as White. Tell me who won.")
+    assert len(b.asked) == len(s.pressed) == (2 if change == "sidebar" else 1)
+    if change in ("located", "sidebar"):
+        assert out.status == "done" and ("White won" if change == "sidebar" else "Black won by checkmate") in out.say
+        assert len(waits) == 2
+    else:
+        assert waits == [(1, 1)] and out.status == ("stopped" if change == "stop" else "unproven")
+        assert "won" not in out.say and not out.on_return
+
+
+@pytest.mark.parametrize("change", ["new", "duplicate", "old", "caption", "sidebar"])
+def test_chess_frameless_result_before_dispatch(change):
+    s = chessboard()
+    s.is_browser, s.url = False, ""
+    s.swap(4, label="1-0" if change == "old" else "05:00", frame=None)
+    if change == "duplicate":
+        s.rows.append(row(5, "text", "1-0", frame=None))
+    def plan(prompt):
+        s.swap(4, label="Checkmate in two moves" if change == "caption" else "1-0",
+               frame=Rect(800, 90, 120, 20) if change == "sidebar" else None)
+        return CLICK(1)
+    s.on_press = lambda s, r: s.swap(2, label="Black won")
+    p, b = make(s, plan, CLICK(1))
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    out = p.run("Play chess as White. Tell me the result when I get back.")
+    assert len(b.asked) == 1
+    if change in ("new", "duplicate"):
+        assert out.status == "unproven" and not s.did and not out.on_return
+    else:
+        assert out.status == "done" and s.pressed == [1] and "Black won" in out.on_return
+
+
 def test_chess_no_inputs_or_model_calls_during_a_long_opponent_turn(monkeypatch):
     s, elapsed = chessboard(), [0]
     s.swap(2, label="Opponent is thinking")

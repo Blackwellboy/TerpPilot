@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -704,6 +705,8 @@ class Match:
         self.anchors: list[Spot] = []
         self.turns: list[Spot] = []
         self.initial: set[str] = set()
+        self._initial_unlocated: Counter[str] | None = None
+        self._locating: Counter[str] = Counter()
         self.moved = self.pending = self.opponent = False
         self.tries = self.number = self.ply = 0
         self.candidate = None
@@ -776,6 +779,26 @@ class Match:
     def local_result(self, spot: Spot) -> bool:
         return not self.anchors or any(spot.same_status(at) for at in self.anchors)
 
+    def _locate_results(self, board: Board) -> tuple[str, str] | None:
+        """A new status without a rectangle may be our result or a sidebar.
+        Wait one reading for its location, never use it as proof by itself."""
+        if not self.anchors:
+            return None
+        missing = Counter(line for line, spot in board.results if spot.at is None and not self.local_result(spot))
+        if self._initial_unlocated is None:
+            self._initial_unlocated = missing
+        fresh = missing - self._initial_unlocated
+        if self._locating:
+            # Count copies so an old identical score cannot cover a disappearing one.
+            if (fresh or self._locating - Counter(line for line, _ in board.results)
+                    or not self.moved and any(line in self._locating and self.local_result(at) for line, at in board.results)):
+                return "unproven", "I couldn't tell whether the result belongs to this game."
+            self._locating = Counter()
+        elif fresh:
+            self._locating = Counter(line for line, _ in board.results if line in fresh)
+            return "wait", ""
+        return None
+
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
         """A responsive layout can slide a completed game into the old turn's place."""
         if not self.anchors:
@@ -843,7 +866,9 @@ class Match:
         return "unknown" if ours == theirs else "ours" if ours else "theirs"
 
     def blocked(self, board: Board) -> bool:
-        """The browser can update its turn or result while the planner is working."""
+        """The board can update its turn or result while the planner is working."""
+        if self._locate_results(board):
+            return True
         if not board.turns and any(at.row is not None for at in self.turns):
             return True  # a previously readable turn disappeared before dispatch
         return self._turn(board) in ("theirs", "unknown") or any(
@@ -946,6 +971,8 @@ class Match:
             if not turn and any(not a.near(b) for a, b in zip(anchors, anchors[1:])):
                 return "unproven", "I couldn't identify one live chessboard."
             self.anchors = anchors
+        if pending := self._locate_results(board):
+            return pending
         if self.displaced(board, remember=True):
             if self._rechecking or self.candidate:
                 return "unproven", "I couldn't distinguish this game from a previous game."
