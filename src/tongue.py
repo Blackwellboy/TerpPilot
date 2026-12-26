@@ -245,9 +245,8 @@ class Words:
             # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
             self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
             self.break_word = re.compile(forms(self.marks))
-            # Punctuation can introduce an annotation (不换行（默认）). A letter or
-            # digit continues the next phrase (不换行会怎样), so keep the break.
-            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})(?!\w)")
+            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})")
+            self.option_list = re.compile(r"(?:选项|選項|可选|可選|选择|選擇|任选|任選)(?:如下|包括|有|是)?[：:][ \t]*$")
             self.list_item = re.compile(r"[^,，、。.!！?？;；:：\n]+、")
             ends = re.escape("".join(ZH_QUOTES.values()))
             quote = rf"[{re.escape(''.join(ZH_QUOTES))}{ends}]"
@@ -899,7 +898,7 @@ def mandarin_breaks(text, w):
         i = m.start()
         if m[0][0] not in ",，、" and i and text[i - 1] in ZH_QUOTES.values():
             more = w.break_run.match(text, m.end())
-            if more and more[1]:
+            if more and more[1] and not text[m.end(1):m.end()].strip(" \t,，、"):
                 return False
             while i and text[i - 1] in ZH_QUOTES.values():
                 i -= 1
@@ -908,8 +907,10 @@ def mandarin_breaks(text, w):
         # Both a contrast (换行，不换行) and an enumeration (：换行、缩进、…) name the command.
         if m.end(1) < m.end() and text[m.end(1)] in ",，、":
             other = w.break_option.match(text, m.end())
-            if other and other[1] == m[1] and option_ends(other.end()):
-                return True
+            if other and other[1] == m[1]:
+                # In an explicit list the two options may share a predicate
+                # (选项：换行，不换行都可以). Otherwise a sentence can follow.
+                return bool(w.option_list.search(text, max(0, i - 32), i) or option_ends(other.end()))
             if i and text[i - 1] in ":：" and text[m.end(1)] == "、" and w.list_item.match(text, m.end()):
                 return not w.break_word.match(text, m.end())       # repeated break commands still count
         return False
