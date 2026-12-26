@@ -22,6 +22,7 @@ public struct Row: Sendable, Equatable {
     public var frame: CGRect            // in points, origin at the top left of the main screen
     public var url: String
     public var web: Bool
+    var nativeOutline = false
     /// Keep each part of a synthesized row name separate, even past the display limit.
     struct NamePart: Sendable, Equatable {
         let field: Int?
