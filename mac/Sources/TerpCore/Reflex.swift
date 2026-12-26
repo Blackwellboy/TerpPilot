@@ -395,8 +395,12 @@ public enum Reflexes {
     struct BrowserScope {
         let command: String, tail: String
 
+        // A named app after a browser command is an explicit handoff,
+        // never permission to open an arbitrary app or window.
+        var application: String? = nil
+
         func here(_ screen: Screen?, _ desktop: Desktop) -> Bool {
-            Reflexes.here(tail, screen, desktop, planned: true)
+            application == nil && Reflexes.here(tail, screen, desktop, planned: true)
         }
 
         // A switch can only raise an existing window of the requested browser.
@@ -425,18 +429,49 @@ public enum Reflexes {
             let verb = command.split(separator: " ").first
             let act = step.act == "pc" ? step.string("act") : nil
             let chord = step.act == "key" ? Chord(step.string("keys") ?? "") : nil
-            if step.act == "click", let row = screen?.row(step.id) {
-                let name = Words.joined(row.name)
-                if !name.isEmpty, (" " + command + " ").contains(" " + name + " ") { return true }
+            let menu = step.act == "menu" ? step.strings("path").last.map(Words.joined) : nil
+            if let expected = Knacks.asked(command), expected["do"] == "browse" {
+                // In particular, closing a popup is not closing a window.
+                return step.act == "browse" && expected["act"] == step.string("act")
+                    && (expected["text"] == nil || expected["text"] == step.string("text").map(Words.joined))
             }
             switch verb {
-            case "reload", "refresh": return act == "reload" || chord == Chord("cmd+r")
-            case "close": return act == "close" || act == "close tab" || chord == Chord("cmd+w")
-            case "scroll": return step.act == "scroll" || step.act == "wheel"
+            case "click", "press", "tap", "select", "choose":
+                guard let object = aim.full(command)?[2] else { return false }
+                // "below the invoice" locates Settings. Invoice itself can
+                // be clicked to expand it, but that cannot advance the plan.
+                let target = relativeTo.replace(object, "")
+                let row = step.act == "click" ? screen?.row(step.id) : nil
+                guard let name = menu ?? row.map({ Words.joined($0.name) }), !name.isEmpty else { return false }
+                return target == name || kindWord.replace(target, "") == name
+            case "reload", "refresh":
+                return act == "reload" || chord == Chord("cmd+r") || menu == "reload page" || menu == "reload"
+            case "close":
+                let tab = command.split(separator: " ").contains("tab")
+                return act == (tab ? "close tab" : "close") || chord == Chord("cmd+w") || menu == (tab ? "close tab" : "close window")
+            case "scroll":
+                guard step.act == "scroll" else { return false }
+                let way = step.string("way") ?? "down"
+                if let edge = Reflexes.toEdge(command) { return way == edge }
+                return way == (command.split(separator: " ").contains("up") ? "up" : "down")
             case "go": return (act == "back" && command == "go back") || (act == "forward" && command == "go forward")
             default: return false
             }
         }
+    }
+
+    private static let relativeTo = Rule(#" (?:above|below|under|beneath|beside|near|next to|to the (?:left|right) of|in front of|behind|inside|within) .+$"#)
+    private static let openApp = Rule(#"(?:open|launch) (?:the )?([a-z0-9]+(?: [a-z0-9]+){0,5}?)(?: app)?"#)
+
+    static func browserSequence(_ requests: [String]) -> [BrowserScope] {
+        var result: [BrowserScope] = []
+        for text in requests {
+            if let scope = browserScope(text) { result.append(scope) }
+            else if !result.isEmpty, let name = openApp.full(civil(text))?[1] {
+                result.append(BrowserScope(command: "", tail: "", application: name))
+            }
+        }
+        return result
     }
 
     static func browserScope(_ text: String) -> BrowserScope? {
