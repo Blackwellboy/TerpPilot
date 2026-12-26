@@ -59,28 +59,34 @@ public enum Gate {
     // Match complete verbs and gerunds, never "sender", "installed" or "archiveable".
     private static let action = #"(?:(send|post|publish|reply|tweet|buy|order|forward|install)(?:ing)?|(submit|quit)(?:ting)?|(clos|remov|archiv|delet|shar|sav)(?:e|ing))\b"#
     // A quoted button name after "tap" is still a control. Quoted prose stays literal.
-    private static let namedButton = Rule(#"(\b\#(button))["“‘'«](\#(action))["”’'»]"#, .caseInsensitive)
-    private static let phrase = modifiers + indirect + modifiers + action
+    private static let namedButton = Rule(#"(\b\#(button))["“‘'«](send later|\#(action))(?:…|\.\.\.)?["”’'»]"#, .caseInsensitive)
+    // Only a named control can narrow a refusal. "Don't send later" and
+    // "don't tap Send later today" still withhold the entire send action.
+    private static let delayedButton = #"\#(button)(send later)(?=$|[.,;:!?…—]| (?:button|option|command|or|nor|and|but|please|instead)\b)"#
+    private static let phrase = modifiers + #"(?:\#(delayedButton)|\#(indirect)\#(modifiers)\#(action))"#
     private static let hold = Pat(no + phrase)
     private static let another = Pat(phrase)
     private static let alternative = Rule(#"\bjust "# + phrase, .caseInsensitive)
+    private static let afterObject = Rule(#"\b(?!please\b)[\w'’-]+ (?:please )?just "# + phrase, .caseInsensitive)
     // Allow an object between verbs. A comma alone starts a new command
     // unless the list ends with an explicit "or" or "nor".
     private static let connect = Pat(#"(?: (?!(?:and|or|nor|but|then|instead|however|until|unless|if|when|while|before|after|rather|without|never|don['’]?t|do not)\b)[\w'’-]+){0,12}(?:(?:, ?| )(or|nor) |, ?)"#)
     private static func held(_ goal: String) -> [String] {
         func stem(_ m: Pat.Hit) -> String {
-            let word = (m[1] ?? m[2] ?? m[3] ?? "").lowercased()
+            let word = m.groups.dropFirst().compactMap { $0 }.first?.lowercased() ?? ""
             return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
         }
-        let text = quoted.replace(namedButton.replace(goal, "$1$2"), "item").flat
+        // Preserve the end of the quoted label in "tap ‘Send’ later".
+        let text = quoted.replace(namedButton.replace(goal.flat, "$1$2 button"), "item")
         var result: [String] = []
         for start in hold.all(text) {
             result.append(stem(start))
             var pending: [String] = [], at = start.end
             while let link = connect.find(text, from: at, here: true),
                   let next = another.find(text, from: link.end, here: true) {
-                // "Just archive it" starts an alternative, "or just archive it" continues the refusal.
-                if alternative.has(link.all) || (link[1] == nil && alternative.has(next.all)) { break }
+                // Without a comma, "just" can start a new command only after
+                // an object ("forward it just archive" vs "forward just order confirmations").
+                if afterObject.has(link.all) || (link[1] == nil && alternative.has(next.all)) { break }
                 pending.append(stem(next))
                 if link[1] != nil { result += pending; pending.removeAll() }
                 at = next.end
@@ -114,7 +120,9 @@ public enum Gate {
         "send": ["absend", "abschick", "verschick", "schick", "enviar", "envoyer", "invia", "mandar"], "post": ["veroffentlich", "publi", "pubblica"], "publish": ["veroffentlich", "publi", "pubblica"], "share": ["teilen", "partager", "compart", "condividi"],
         "reply": ["antwort", "repond", "respond", "rispondi"], "delete": ["losch", "entfern", "supprim", "elimin", "borrar", "effacer", "apagar", "excluir"], "buy": ["kauf", "comprar", "acheter", "acquista"],
         "order": ["bestell", "commander", "pedir", "ordina"], "save": ["speicher", "sicher", "guardar", "enregistr", "salva"], "clos": ["schlie", "cerrar", "fermer", "fechar", "chiudi"], "quit": ["beenden", "salir", "quitter", "sair", "esci"]]
+    private static let sendLater = Rule(#"\bsend later\b"#)
     private static func says(_ name: String, _ verb: String, _ goal: String) -> Bool {
+        if verb == "send later" { return sendLater.has(Words.joined(plain(name))) }
         if verb == "save", GermanControls.requestedDiscard(name, goal: goal) { return false }
         return Words.clean(plain(name.folding(options: .diacriticInsensitive, locale: nil))).contains { w in (exact.contains(verb) ? w == verb || w == verb + "e" : w.hasPrefix(verb)) || kin[verb]?.contains { w.hasPrefix($0) } ?? false }
     }
@@ -144,6 +152,7 @@ public enum Gate {
             if v == "archiv", seen.isEmpty, mailbox(step, s, goal) { return false }
             return ([name] + seen).contains { says($0, v, goal) }
         }
+        if hit == "send later" { return "the user said not to press Send Later. Leave that out and end with done" }
         let enters = (step.act == "key" && Chord(step.string("keys") ?? "")?.key == "return" || step.act == "hold" && Fingers.keys(step.string("keys") ?? "")?.contains("return") == true) && verbs.contains { ["send", "post", "submit", "publish", "reply", "tweet"].contains($0) }
         return hit != nil || enters ? "the user said not to \(hit.map { ["clos", "remov", "archiv"].contains($0) ? $0 + "e" : $0 } ?? "send") it. Leave that out and end with done" : nil
     }

@@ -449,6 +449,37 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(refused("Forward", list) && refused("Archive", list) && refused("Send", list))
         #expect(refused("Archive", "Don't forward just the invoice or archive it"))
     }
+    @Test func aNounFollowingJustIsStillTheObjectOfTheFirstVerb() {
+        for goal in ["Don’t forward just order confirmations or archive them",
+                     "Don't forward just reply notifications or archive them"] {
+            #expect(refused("Forward", goal) && refused("Archive", goal))
+            #expect(!refused("Order", goal) && !refused("Reply", goal))
+        }
+        let command = "Don't forward the email just archive it or send it"
+        #expect(refused("Forward", command) && !refused("Archive", command) && !refused("Send", command))
+    }
+    @Test func aNamedSendLaterControlDoesNotVetoImmediateSendOrApproveIt() {
+        let s = Fake(form), enter = Step(["do": "key", "keys": "return"])
+        s.at = 1; s.rows[0].value = "Hello"
+        for goal in ["Don’t tap Send Later; send it now", "Do not click on the “Send Later” button. Send now.",
+                     "Don't archive it or press Send Later", "Please don’t tap “Send Later…”"] {
+            #expect(refused("Send Later…", goal) && Gate.forbids("Send Later", goal))
+            #expect(!refused("Send", goal) && !Gate.forbids("Send Now", goal))
+            #expect(Gate.ruledOut(enter, s, goal: goal) == nil)
+            #expect(Gate.ruledOut(Step(["do": "point", "on": "Send"]), s, goal: goal, seen: ["Send Later"]) != nil)
+            #expect(Gate.risk(Step(["do": "click", "id": 2]), s, typed: nil) != nil)
+            #expect(Gate.risk(enter, s, typed: nil) != nil)
+        }
+        let later = "Don't tap Send Later; send it now"
+        s.commands["return"] = "Message/Send Later"
+        #expect(Gate.ruledOut(enter, s, goal: later) != nil)
+        s.commands.removeAll()
+        for goal in ["Don't send", "Don't send later", "Don't tap ‘Send’ later", "Don't tap Send later today",
+                     "Don't tap Send Later or press Send", "Don't tap Send Later. Do not send it at all."] {
+            #expect(refused("Send", goal) && refused("Send Later", goal))
+            #expect(Gate.ruledOut(enter, s, goal: goal) != nil)
+        }
+    }
     @Test func skippingAnActionReversesTheSuggestion() {
         for verb in ["skip", "avoid", "stop"] {
             #expect(!refused("Archive", "Don’t \(verb) archiving this message"))
