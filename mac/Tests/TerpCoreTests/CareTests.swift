@@ -247,6 +247,23 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
             #expect(expired == word)
         }
     }
+    @Test func playCanBeAButtonOrTheStartOfASongRequest() {
+        for words in ["Play", "Play me", "Please play", "Could you play me", "put on"] {
+            #expect(Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.4, text: words))
+            #expect(Tongue.en.speechContinues(quietFor: 0.1, unchangedFor: 0.9, text: words))
+            #expect(!Tongue.en.speechContinues(quietFor: 0.45, unchangedFor: 0.9, text: words))
+            #expect(!Tongue.en.speechContinues(quietFor: 0.1, unchangedFor: 4, text: words))
+        }
+        var pending = Words.Beginning()
+        let play = pending.take("Play", listening: true)
+        #expect(play == "Play" && !pending.waiting() && Words.settles("Play") < 0.8)
+        let next = pending.take("Open Safari", listening: true)
+        #expect(next == "Open Safari")
+        for text in ["click Play", "type play", "stop", "scroll down"] {
+            #expect(!Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.4, text: text))
+        }
+    }
+
     @Test func voiceStillQualifyingACommand() {
         for (head, tail) in [("and shut it", "down"), ("play a", "song")] {
             var pending = Words.Beginning()

@@ -200,7 +200,12 @@ public enum Words {
         func needsPause(_ text: String) -> Bool {
             let start = waiting() && piece?.tongue == .en ? piece?.text : nil
             let all = start.map { Words.whole($0, text) } ?? text
-            return Pilot.quitsOpenedApp(all) || Reflexes.wantsSong(all) || Words.missing(Words.joined(all)) != nil
+            // “Play” can be a button or the start of “play me a song”.
+            // Wait for quiet while speech continues, but never keep a finished
+            // Play command as a fragment for the next request.
+            let command = Words.joined(all)
+            return Pilot.quitsOpenedApp(all) || Reflexes.wantsSong(all) || Words.missing(command) != nil
+                || Reflexes.wantsSong(command + " a song")
         }
 
         /// A nil result leaves the mic listening. Speaking a question here
