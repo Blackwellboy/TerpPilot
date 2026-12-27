@@ -280,6 +280,134 @@ def stopped_probe(model):
         choices.get, choices.trial = real
 
 
+def denied():
+    """Find uses the typed endpoint alone. No credentials, no connections."""
+    from unittest.mock import patch
+    from urllib.error import HTTPError
+    page = choices.Choices.__new__(choices.Choices)
+    page.lists, page.offers, page.tried, page.found = {}, {}, {}, {"places": {}}
+    page.one, page.looks, page.server = threading.Lock(), threading.Lock(), types.SimpleNamespace(session=None)
+    shown = []
+    page.show = lambda **m: shown.append(m)
+    at = "https://lab.invalid/one/v1"
+    def find(address):
+        page.asked(dict(do="address", what="brain", id=address))
+        return shown[-1].get("last", {}).get("wrong", "")
+
+    with patch.object(choices.line, "reaches", return_value=True), patch.object(choices, "get") as request:
+        for code, advice in [(401, "-Brain api"), (403, "permission"), (404, "base address"), (429, "Wait"), (500, "server's status")]:
+            request.side_effect = HTTPError(at, code, SECRET, {}, None)
+            text = find(at)
+            check(f"Find explains HTTP {code} without leaking the response or adding a server",
+                  f"HTTP {code}" in text and advice in text and at not in text and SECRET not in str(shown)
+                  and page.found == {"places": {}} and choices.models(at) is None, text)
+        request.side_effect = None
+        request.return_value = dict(data=[dict(id="ok")])
+        check("the same server can be found again", not find(at) and page.found[at] == ["ok"]
+              and all(c.args == (at + "/models",) and not c.kwargs.get("key") for c in request.call_args_list), request.call_args_list)
+        request.reset_mock()
+        for pasted in (at + "?token=private-value", "https://me:private-pass@lab.invalid/v1"):
+            check("a pasted credential is cleared before Find", find(pasted) and shown[-1].get("slip") == dict(what="brain", id="")
+                  and "private-" not in str(shown) + str(page.tried) and not request.called)
+
+
+def key_routes():
+    """No file, account, environment lookup or transport. Record the destinations of List, Try and Use."""
+    from unittest.mock import patch
+    page = choices.Choices.__new__(choices.Choices)
+    page.good, page.found, page.lists, page.tried = {}, None, {}, {}
+    page.halt, page.show, page.say = threading.Event(), lambda: None, lambda text: None
+    key = "OPENAI_API_KEY"
+    old = dict(use="api", key=key, maker="openai", model="old", address="https://old.example/v1")
+    a = dict(old, model="first", address="https://gateway.example/one/v1")
+    b = dict(old, model="second", address="https://gateway.example/two/v1")
+    said, calls, saved = dict(brain=a, thinker=b), [], []
+    page.known = {"key " + key: old, choices.source(a): old, "key PRIVATE_THING": dict(old, key="PRIVATE_THING")}
+    page.put = saved.append
+
+    def listing(at, name, wait):
+        calls.append(("list", at, name))
+        return [at.split("/")[-2]]
+
+    def trial(role, m, halt):
+        calls.append((role, m["address"], m["key"]))
+        return dict(said="ok")
+
+    with patch.object(choices, "raw", lambda: {r: dict(m) for r, m in said.items()}), patch.object(parts, "has", lambda k: k == key), \
+            patch.object(choices, "models", listing), patch.object(choices, "trial", trial):
+        rows = lambda: {r["id"]: r for r in page.rows(parts.read(said=said))}
+        first, second = choices.source(a), choices.source(b)
+        seen = rows()
+        check("one key, two paths: each role sees its own row and no private path", first != second and seen[first]["roles"] == ["brain"] and seen[second]["roles"] == ["thinker"] and "/one/" not in json.dumps(seen))
+        for role, id, current in (("brain", first, a), ("thinker", second, b)):
+            page.asked(dict(do="models", what=role, id=id))
+            page.to_mind(dict(what=role, id=id, model="other"), role == "brain")
+        check("List, Try and Use ignore remembered hosts and keep the selected role's endpoint",
+              calls == [("list", a["address"], key), ("brain", a["address"], key), ("list", b["address"], key), ("thinker", b["address"], key)]
+              and saved[0]["thinker"]["address"] == b["address"] and rows()[first]["models"] == ["one"] and rows()[second]["models"] == ["two"], calls)
+        calls.clear()
+        page.lists.clear()
+        def refused(role, id):
+            for request in (lambda: page.list(role, id), lambda: page.to_mind(dict(what=role, id=id, model="other"), False)):
+                try:
+                    request()
+                except choices.No:
+                    continue
+                raise AssertionError("accepted a different destination")
+
+        for role, id in (("brain", second), ("thinker", first), ("brain", "key " + key), ("brain", "key PRIVATE_THING"), (None, first), ("brain", "key " + key + " https://elsewhere.example")):
+            refused(role, id)
+        said["brain"] = dict(a, address="https://changed.example/v1")
+        refused("brain", first)
+        with patch.object(choices, "raw", lambda: None):
+            refused("brain", first)
+        check("a changed or broken setup, another role and a forged row send nothing", not calls and len(saved) == 1, calls)
+        with patch.object(choices, "trial", lambda *args: said.update(thinker=a) or dict(said="ok")):
+            try:
+                page.to_mind(dict(what="thinker", id=second, model="other"), False)
+            except choices.No as e:
+                check("Use leaves an endpoint changed during the trial alone", "setup changed" in str(e) and len(saved) == 1)
+            else:
+                raise AssertionError("overwrote a changed setup")
+        said["brain"] = dict(a, address="http://gateway.example/v1")
+        page.list("brain", choices.source(said["brain"]))
+        check("focus alone never sends a key over public HTTP", not calls)
+        said["brain"] = dict(a, key="MY_GATEWAY_KEY")
+        own = choices.source(said["brain"])
+        with patch.object(parts, "has", lambda k: k == "MY_GATEWAY_KEY"):
+            page.list("brain", own)
+            page.to_mind(dict(what="brain", id=own, model="other"), True)
+        check("an explicitly configured custom variable works at its own address", calls == [("list", a["address"], "MY_GATEWAY_KEY"), ("brain", a["address"], "MY_GATEWAY_KEY")], calls)
+        calls.clear()
+        said.clear()
+        refused("brain", own)
+        router = "OPENROUTER_API_KEY"
+        with patch.object(parts, "has", lambda k: k == router):
+            page.list("brain", "key " + router)
+            page.to_mind(dict(what="brain", id="key " + router, model="other"), True)
+        at = choices.KEYS[router][1]["address"]
+        check("a built-in service still works after the custom key is removed", calls == [("list", at, router), ("brain", at, router)], calls)
+
+        custom, standard = "TEAM_CLAUDE_KEY", "ANTHROPIC_API_KEY"
+        api = dict(use="api", maker="anthropic", key=custom)
+        said.update(brain=dict(api, model="small"), thinker=dict(api, model="large"))
+        own, direct = choices.source(api), choices.source(dict(api, key=standard))
+        calls.clear()
+        with patch.object(parts, "has", lambda k: k in (custom, standard)), \
+                patch.object(choices, "trial", lambda role, m, halt: calls.append((role, m["key"], m["model"])) or dict(said="ok")):
+            seen = rows()
+            check("a custom Anthropic key without a list allows typing either model",
+                  seen[own]["types"] and seen[own]["models"] == [] and seen[own]["model"] == dict(brain="small", thinker="large"))
+            check("the built-in Anthropic key still offers the usual models",
+                  not seen[direct]["types"] and seen[direct]["usual"] == {r: parts.called(m) for r, m in zip(("brain", "thinker"), parts.MODELS["anthropic"])})
+            page.list("brain", own)
+            page.to_mind(dict(what="brain", id=own, model="test-model"), True)
+            page.to_mind(dict(what="thinker", id=own, model="chosen-model"), False)
+            check("focus sends nothing and Try and Use keep the custom key and typed models",
+                  calls == [("brain", custom, "test-model"), ("thinker", custom, "chosen-model")] and saved[-1]["brain"] == said["brain"]
+                  and saved[-1]["thinker"] == dict(api, model="chosen-model"), calls)
+
+
 def rules():
     A, a = serve("Anna", "small-one", "big-one", "text-embed"); B, b = serve("Bert", "only-one"); C, c = serve("Cloud", "maker/model-x")
     choices.SERVERS = {a: "Ollama", b: "LM Studio", "http://127.0.0.1:9/v1": "vLLM"}; choices.SPEECH = []; choices.KEYS["OPENROUTER_API_KEY"] = ("OpenRouter", dict(maker="openai", address=c))
@@ -330,13 +458,17 @@ def rules():
         try: said = choices.models(f"http://127.0.0.1:{other.getsockname()[1]}/v1")
         except Exception as e: said = repr(e)
     check("a program that is no web server at that port: nobody there, and no crash", said is None, said)
-    page.asked(dict(do="models", id="key OPENROUTER_API_KEY")); check("it can list the models behind a key", next(r for r in w.last["brains"] if r["id"].startswith("key"))["models"] == ["maker/model-x"], w.last["brains"])
+    page.asked(dict(do="models", what="brain", id="key OPENROUTER_API_KEY")); check("it can list the models behind a key", next(r for r in w.last["brains"] if r["id"].startswith("key"))["models"] == ["maker/model-x"], w.last["brains"])
     page.asked(dict(do="use", what="brain", id="key OPENROUTER_API_KEY", model="maker/model-x")); asked = [g for g in C.got if g[2]]
     check("with a key: one question, not two", len(asked) == 1 and asked[0][1]["Authorization"] == "Bearer " + SECRET and parts.read()["brain"]["key"] == "OPENROUTER_API_KEY", (len(asked), w.last["tried"]))
     G, g_ = serve("Gate", "gate/only"); there_, n = page.known, len(C.got)
     page.known = {**there_, "key OPENROUTER_API_KEY": dict(use="api", maker="openai", key="OPENROUTER_API_KEY", address=g_.replace("127.0.0.1", "localhost") + "/", model="gate/only")}
-    page.asked(dict(do="models", id="key OPENROUTER_API_KEY")); row_ = next(r for r in w.last["brains"] if r["id"].startswith("key"))
-    check("a key with an address of its own is asked there and not at the usual service, and the page says so", len(C.got) == n and len(G.got) == 1 and row_["models"] == ["gate/only"] and "Goes to localhost" in row_["about"], (C.got[n:], G.got, row_)); page.known = there_
+    page.lists.clear(); page.asked(dict(do="models", what="brain", id="key OPENROUTER_API_KEY"))
+    check("an old gateway in choices.json never receives the current key", len(C.got) == n + 1 and not G.got)
+    gate_, before_ = page.known["key OPENROUTER_API_KEY"], FILE.read_text("utf-8")
+    write(choices.edited("", dict(brain=gate_))); n = len(C.got)
+    page.asked(dict(do="models", what="brain", id=choices.source(gate_))); row_ = next(r for r in w.last["brains"] if r["id"].startswith("key"))
+    check("a key with an address of its own is asked there and not at the usual service, and the page says so", len(C.got) == n and len(G.got) == 1 and row_["models"] == ["gate/only"] and "Goes to localhost" in row_["about"], (C.got[n:], G.got, row_)); page.known = there_; write(before_)
     kept_, there_, page.known = parts.FILE.read_text("utf-8"), page.known, {}; os.environ["OPENAI_API_KEY"] = SECRET; write('[brain]\nuse = "claude"\n[voice]\nuse = "local"\n'); w.out.clear(); page.show()
     check("a key that is not in use, with a voice on this PC: the page still opens", any(r["id"] == "key OPENAI_API_KEY" for r in w.last["brains"]), w.out); del os.environ["OPENAI_API_KEY"]; parts.FILE.write_text(kept_, "utf-8"); page.known = there_
     C.plan.update(status=401, why=f"Incorrect API key provided: {SECRET}"); page.asked(dict(do="try", what="brain", id="key OPENROUTER_API_KEY", model="maker/model-x")); check("a key that is refused: said plainly", "did not accept the key" in w.last["tried"]["brain key OPENROUTER_API_KEY"]["wrong"], w.last["tried"]); C.plan.pop("status")
@@ -371,6 +503,7 @@ def rules():
     page.asked(dict(do="use", what="addons", id="media", on=True)); check("and on again", "media" in parts.addons(choices.ADDONS, parts.read()) and not parts.read()["addons"].get("leave_out"), FILE.read_text("utf-8"))
     write('[addons]\nuse = ["draw"]\n'); page.asked(dict(do="use", what="addons", id="draw", on=False)); check("the last one off is none, not all", parts.addons(choices.ADDONS, parts.read()) == ["privacy"], parts.read()["addons"])
     page.asked(dict(do="use", what="addons", id="nobody", on=True)); check("an add-on that is not there", "no add-on called" in w.last["last"]["wrong"], w.last["last"])
+    check("the missing add-on points to its manifest instead of the model connection", "addon.toml" in w.last["last"]["wrong"] and "connection" not in w.last["last"]["wrong"], w.last["last"])
     write('[ears]\nuse = "off"\n'); page.asked(dict(do="use", what="voice", id="local", name="Zira")); check("the voice on this PC switches its ears on", (parts.read()["voice"], parts.read()["ears"]["use"]) == (dict(use="local", name="Zira"), "auto"), FILE.read_text("utf-8"))
     page.asked(dict(do="use", what="ears", id="off")); check("and they cannot be taken from it", "needs this PC's ears" in w.last["last"]["wrong"] and parts.read()["ears"]["use"] == "auto", w.last["last"])
     # a call goes on, a mistake in the file is said
@@ -457,6 +590,11 @@ def mend():
     tied_ = []; choices.tied = lambda p: tied_.append(p) or p; popen.says = "print('{}')"; page.asked(dict(do="get", what="ears", id="large")); page.asked(dict(do="check")); choices.tied = real_tied; page.health = {}
     check("a download and a health check end with the program, however that ends", put_ == [("job", 7)] and len(tied_) == 2, (put_, len(tied_))); started.clear()
     # the health check
+    start = "Open LM Studio, load your model, and switch the server on in its Developer tab"
+    button = choices.remedy(dict(name="Model server at http://127.0.0.1:1234/v1", fix=start, ok=False, seen="nothing answers"))
+    check("the server's own startup instructions survive the settings button", button.get("go") == "brain" and button.get("say", start) == start and "another" not in button["text"], button)
+    hidden = choices.why(RuntimeError("Bearer synthetic-secret-value"))
+    check("an unknown failure gives a check to run without repeating server text", "Settings" in hidden and "synthetic-secret-value" not in hidden, hidden)
     popen.says = f"import json; print(json.dumps(dict(ok=False, checks={CHECKS!r}))); raise SystemExit(1)"; page.asked(dict(do="check")); h = w.last["health"]; do = {c["name"]: c.get("do") for c in h.get("checks", [])}
     check("the health check is the one of the terminal, and only looks", started[-1][0][1:] == [str(parts.HERE / "doctor.py"), "--json"], started[-1][0]); check("while it looks the page says so", any(x.get("health") == dict(busy=True) for x in w.out))
     check("what he can put right has the button for it", (do["Signed in to Claude"]["who"], do["Codex"]["open"], do["Key in OPENAI_API_KEY"]["open"], do["Programs may use the microphone"]["open"], do["It has big-one"]["go"], do["Python packages"]["open"]) == ("claude", "chatgpt", "keys", "microphone", "brain", "folder"), do)
@@ -546,4 +684,4 @@ def window():
 if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
-    signed_in_while_looking(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

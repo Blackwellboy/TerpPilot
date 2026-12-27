@@ -28,6 +28,15 @@ def home(m):
     return choices.SERVERS.get(f"http://127.0.0.1:{port}/v1") or f"The model server on port {port}"
 
 
+def start_server(name):
+    """The server is unreachable. We have no evidence against the selected model."""
+    if name == "Ollama":
+        return "Start Ollama from the Windows Start menu"
+    if name == "LM Studio":
+        return "Start the server in LM Studio's Developer tab"
+    return f"Start {'the server' if name.startswith('The ') else name} or check the port in Settings under Brain"
+
+
 def place(role, s=None):
     """Where this part is asked, as parts.reaches() lists it."""
     s = s or parts.now()
@@ -105,14 +114,23 @@ class Limited:
         if self.why:
             return f"{self.why} Until then only short commands work."
         if name := home(m):
-            return f"{name} does not answer, so only short commands work now. Start it, and I do the rest again."
+            return f"{name} does not answer, so only short commands work now. {start_server(name)}. I reconnect automatically."
+        if m["use"] == "local":
+            return f"I cannot reach {parts.where(m)[0]}, so only short commands work now. Start the server on that PC and check its address in Settings under Brain."
         return f"I cannot reach {parts.where(m)[0]}, so only short commands work now. The rest works again by itself once it is back."
 
     def card(self):
         """What the bar shows meanwhile."""
         m = parts.now()["brain"]
         own = home(m)
-        sub = "Only short commands work until then" if self.why else f"Short commands work. Start {'it' if own.startswith('The ') else own}, or pick another model" if own else "Short commands work. Hotel Wi-Fi? Sign in to it" if self.offered else "Short commands work, the rest when it is back"
+        if self.why:
+            sub = "Only short commands work until then"
+        elif own:
+            sub = "Short commands work. " + start_server(own)
+        elif m["use"] == "local":
+            sub = "Short commands work. Check the server on the other PC"
+        else:
+            sub = "Short commands work. Hotel Wi-Fi? Sign in to it" if self.offered else "Short commands work, the rest when it is back"
         return dict(t="limited", on=True, text=self.why.rstrip(".") or (f"{own} does not answer" if own else f"No connection to {parts.where(m)[0]}"), sub=sub, fix=self.fix or ("anyway" if self.offered else ""))
 
     def offer(self):

@@ -232,7 +232,8 @@ let reading=0,part=false,tipped=-1,passed={text:'',at:-1e9};function read(){cons
 /* Beside a screen reader, see access.py. Some read all that stands there and some only what is new, so only the newest text stands there, and each for long enough to be noticed. */
 let A={mode:'',talks:false,shut:false,answer:'usual',pace:2,press:''};
 const WAITING={'aloud':[],'ask-aloud':[]};
-for(const k of document.querySelectorAll('#pick kbd'))k.ariaHidden='true';      // the button says its keys itself (aria-keyshortcuts)
+for(const k of document.querySelectorAll('#pick kbd')){k.dir='ltr';k.ariaHidden='true'}      // the button says its keys itself (aria-keyshortcuts)
+const answerKeys=['yes','no'].map(id=>$(id).querySelector('kbd').textContent).join(' / ');
 function tellReader(t,ask){if(ask!=='card'&&t===passed.text&&now()-passed.at<1500)return;passed={text:t,at:now()};const where=ask?'ask-aloud':'aloud',all=WAITING[where];if(all.push(t)>1)return;
  const next=()=>{if(!all.length)return;const p=document.createElement('p');p.textContent=all[0];$(where).replaceChildren(p);setTimeout(()=>{all.shift();next()},A.mode?400:0)};next()}
 /* How big he wants all of it, and how clear; see barsize.py. On a small screen it gets as big as still leaves room for a question with its two answers. Everything below counts in
@@ -242,7 +243,7 @@ function sized(){const z=Math.max(1,Math.min((A.size||100)/100,(screen.availHeig
  if((root.dataset.contrast||'')!==clear)clear?root.dataset.contrast=clear:delete root.dataset.contrast;
  const room=Math.min(screen.availHeight,innerHeight||9999)/z+'px';if(B.style.getPropertyValue('--room')!==room)B.style.setProperty('--room',room);const tight=z>1&&(screen.availHeight-16)/z<620;if(root.classList.contains('tight')!==tight)root.classList.toggle('tight',tight);
  if(z===zoom)return;zoom=z;B.style.setProperty('--zoom',z);if(rise)rise.cancel();rise=null;tall=0;host.grow(z);width=0;stir();paint()}
-function beside(m){const rests=m.shut!==A.shut,other=m.answer!==A.answer||m.pace!==A.pace;A=m;for(const b of['ask','rang'])$(b).setAttribute('role',m.mode?'dialog':'alertdialog');hear();if(other){mark();rested()}sized();if(rests)paint()}      // a dialog reads itself out only when the keyboard is in it
+function beside(m){const rests=m.shut!==A.shut,other=m.answer!==A.answer||m.pace!==A.pace;A=m;for(const b of['ask','rang'])$(b).setAttribute('role',m.mode?'dialog':'alertdialog');hear();if(other){mark();rested();if(holding){if(A.answer!=='usual')manual=true;aim(keys)}}sized();if(rests)paint()}      // a dialog reads itself out only when the keyboard is in it
 function hear(){if(mic)mic.getAudioTracks()[0].enabled=!muted&&!A.shut;if(pc&&pc.sound)pc.sound.muted=!!way||A.mode==='text'}
 /* Something is wrong with the microphone. That stays until it is put right or he does something else, but not over a film. The button beside it opens the page of Windows where he can change it, and once Windows lets the bar hear, it says so by itself. */
 const BARRED='Windows blocked the microphone. Allow it in Settings, then try again.',AILS=[[/^Windows blocked the microphone/,'microphone'],[/^(Your microphone is silent|The microphone is gone)/,'sound'],[/^Another program holds the microphone/,'held']];
@@ -473,8 +474,9 @@ function on(m){counted(m);switch(m.t){
   /* the headline is TerpPilot's own (effects.py). What the window or he himself wrote stands in the box, and in front of it in grey what it is */
   if(made)boxed([['Not in your request: ',m.new],['It says: ',m.about||m.says],...lines.filter(first).map(cells),['',m.body],...lines.filter(x=>!first(x)).map(cells),m.picked?['Files: ',h.includes(m.picked)?'':m.picked]:[m.line?'It is this one: ':m.among?'':'Selected: ',m.item]]);
   else $('item').textContent=[m.new&&'Not in your request: '+m.new,m.says,q,m.item&&m.item!==q&&!h.includes(m.item)?m.item:'',...lines].filter(Boolean).join('\n');
-  of_=m.of;$('yes').firstChild.nodeValue=m.yes||'Yes, do it';$('no').firstChild.nodeValue=m.no||'No, leave it';big=h.length<=90;
+  of_=m.of;dwell=m.dwell||'';manual=!!m.manual||A.answer!=='usual';$('yes').firstChild.nodeValue=m.yes||'Yes, do it';$('no').firstChild.nodeValue=m.no||'No, leave it';big=h.length<=90;
   say(h,'');holding=true;aim(here||!!m.again);mark();lay=mouse;rested();if(A.mode&&!keys&&!(live()&&!way&&A.mode==='voice'))tellReader(spokenCard(),'card');$('line').scrollTop=$('sub').scrollTop=$('item').scrollTop=0;more();asksHim(m)}break;
+ case'dwell':if(holding&&m.of===of_){dwell=m.dwell;rested()}break;
  case'press':if(holding){hand=m.how||true;aim(keys)}break;
  case'held':if(!holding)break;holding=false;mark();if(ringer)asking=now(),comes();{const k=keys;keys=false;if(way==='hold')on({t:'mode',to:way,here:apart});else if(next)say(...next);else if(m.yes)say(text[0].replace(/\?$/,''),'',busy?'':'quiet',busy&&time),A.mode&&clearTimeout(reading);else say(m.gone?'Answered over there':'Left it','','quiet');if(k)typing?$('box').focus():back()}break;
  case'result':trail.over=true;busy='';from=turn;answer={ask:wanted,text:m.text.replace(/^Done: /,''),at:now()};{const s=(m.ms/1000).toFixed(1)+' s';flash=m.status==='stopped'?'stopped':'';if(flash)setTimeout(()=>{flash='';paint()},1800);
@@ -604,8 +606,10 @@ function grab(el){clearTimeout(leaving);leaving=0;gone=false;Promise.resolve(hos
 function back(){clearTimeout(leaving);leaving=0;gone=true;if(over==='tab')over=false;if(down.size)leaving=setTimeout(()=>{down.clear();back()},1200);else host.typing(false)}
 function byKey(){const here=has();if(holding){const on=!(here&&keys);aim(on);if(!on)back()}else write(!(typing&&here&&!cur))}
 /* The question gets the keyboard, or only says how it can. hand: a video or a call is on, and a spoken yes may be theirs. Beside a screen reader it may be that one's, and it is told the keys either way */
-const HOW={key:()=>'Press '+A.press+' when your answer is marked',rest:()=>'Rest the mouse on your answer'};
-function aim(on,why){keys=on;text[1]=[facts,why?why:A.answer!=='usual'?HOW[A.answer]():hand&&!A.mode?(hand==='live'?'You are live':'Somebody else can be heard')+', so press "'+$('yes').firstChild.nodeValue+'"'+(on||!writeKey?'':' or '+writeKey+', then Alt + Y'):on||live()&&!hand&&facts?'':live()&&!hand?'Say yes or no':writeKey?writeKey+', then Alt + Y or Alt + N':''].filter(Boolean).join('\n');paint();if(on){$('ask').focus();grab($('ask'))}}
+let manual=false;
+const HOW={key:()=>'Press '+A.press+' when your answer is marked',rest:()=>'Rest the mouse on your answer',buttons:()=>'\u2066'+(keys||!writeKey?'':writeKey+' → ')+answerKeys+'\u2069'};
+function answerHint(){return HOW[A.answer]?.()||(manual?HOW.buttons():'')}
+function aim(on,why){keys=on;text[1]=[facts,why||answerHint()||(hand&&!A.mode?(hand==='live'?'You are live':'Somebody else can be heard')+', so press "'+$('yes').firstChild.nodeValue+'"'+(on||!writeKey?'':' or '+writeKey+', then Alt + Y'):on||live()&&!hand&&facts?'':live()&&!hand?'Say yes or no':writeKey?writeKey+', then Alt + Y or Alt + N':'')].filter(Boolean).join('\n');paint();if(on){$('ask').focus();grab($('ask'))}}
 function earlier(e,by){const b=$('box'),same=b.value===past[at];if(b.clientHeight>40&&!same&&b.selectionEnd)return;if(by<0?!at:at===past.length)return;
  e.preventDefault();at+=by;b.value=at===past.length?draft:past[at];b.setSelectionRange(b.value.length,b.value.length)}
 $('box').oninput=()=>{draft=$('box').value;at=past.length;ill()?paint():grow()};
@@ -629,19 +633,22 @@ addEventListener('pointerdown',e=>{if(cur&&!e.target.closest('#card'))close()});
 /* ---- a yes without aiming --------------------------------------------------------------------------------------------
    One key: No is marked first, then Yes, then No again, each for as long as he chose, and the key gives the marked one. Yes counts only once it has been
    marked for a third of a second: a press that was meant for No comes a little late. Nobody answers for him: without a press it goes on and on. */
-let of_='',lit=null,litAt=0,turnOver=0;
+let of_='',dwell='',lit=null,litAt=0,turnOver=0;
 function mark(to='no',more=700){clearTimeout(turnOver);lit=holding&&A.answer==='key'?to:null;litAt=now();for(const b of['yes','no'])$(b).classList.toggle('marked',lit===b);if(lit)turnOver=setTimeout(()=>mark(lit==='no'?'yes':'no',0),1000*A.pace+more)}
 function pick(){if(!holding||!lit||tooSoon()||lit==='yes'&&now()-litAt<330)return;const yes=lit==='yes';clearTimeout(turnOver);lit=null;send({t:'answer',yes,of:of_})}
 /* The mouse that rests on a button presses it. Not where it lay already when the question came up, not where the bar has moved under it, and not twice without leaving:
    it has to come there on purpose. And only what the button said all the time: Stop turns into Talk when the work is done. */
 let bed=null,bedAt=0,bedOver=0,came=false,mouse=null,lay=null,first=null,spot=null,lies=false;const BEDS='#yes,#no,#main,#end,#okay,#later';
-function rested(el=null){clearInterval(bedOver);if(bed){bed.classList.remove('resting');bed.style.removeProperty('--rest')}bed=el;if(!el||!came||el.disabled)return;bedAt=now();el.classList.add('resting');const says=el.textContent+asking;
- bedOver=setInterval(()=>{const k=(now()-bedAt)/(1000*A.pace),there=el.offsetParent&&A.answer==='rest'&&says===el.textContent+asking;if(k<1&&there)return el.style.setProperty('--rest',Math.round(100*k)+'%');came=false;rested();bed=el;if(there)el.click()},50)}
+function rested(el=null){clearInterval(bedOver);if(bed){bed.classList.remove('resting');bed.style.removeProperty('--rest')}bed=el;if(!el||!came||el.disabled)return;bedAt=now();el.classList.add('resting');const says=el.textContent+asking,token=dwell;
+ bedOver=setInterval(()=>{const k=(now()-bedAt)/(1000*A.pace),there=el.offsetParent&&A.answer==='rest'&&says===el.textContent+asking;if(k<1&&there)return el.style.setProperty('--rest',Math.round(100*k)+'%');came=false;rested();bed=el;
+  if(!there)return;
+  if(el===$('yes')){if(holding&&token&&token===dwell&&!tooSoon()&&!el.disabled)send({t:'answer',yes:true,of:token})}
+  else el.click()},50)}
 function restOn(x,went){if(A.answer!=='rest')return;const el=x&&x.closest?x.closest(BEDS):null;if(!el)lay=null;if(el===bed){if(lies&&went){lies=false;came=true;rested(el)}return}const r=el&&el.getBoundingClientRect(),in_=r&&lay&&lay.x>=r.left&&lay.x<=r.right&&lay.y>=r.top&&lay.y<=r.bottom;if(!in_&&el!==bed)lay=null;const may=!!el&&!in_&&!tooSoon();came=may&&went;lies=may&&!went;rested(el)}
 /* first: where it was found lying. A page or a bar that moves under it is told as a move of the mouse as well, so what counts is that it has gone a few points on the screen */
 addEventListener('mousemove',e=>{const p={x:e.screenX,y:e.screenY};if(!spot||p.x===spot.x&&p.y===spot.y)first=p;spot=p;mouse={x:e.clientX,y:e.clientY};restOn(e.target,Math.hypot(p.x-first.x,p.y-first.y)>=4)});document.documentElement.addEventListener('mouseleave',()=>{mouse=spot=null;restOn(null)});
 /* The card in one go for a screen reader: what, to whom, with what, and how to answer */
-function spokenCard(){const box=$('item').innerText.trim(),long=box.length>1200;return [text[0],facts,long?box.slice(0,1200)+' ... and '+(box.length-1200)+' more letters, all of them on the card':box,A.answer!=='usual'?HOW[A.answer]():(live()&&!hand?'Say yes or no, or press ':'Press ')+(writeKey||'the keyboard button on the bar')+', then Alt + Y or Alt + N'].filter(Boolean).join('\n')}
+function spokenCard(){const box=$('item').innerText.trim(),long=box.length>1200;return [text[0],facts,long?box.slice(0,1200)+' ... and '+(box.length-1200)+' more letters, all of them on the card':box,answerHint()||(live()&&!hand?'Say yes or no, or press ':'Press ')+(writeKey||'the keyboard button on the bar')+', then Alt + Y or Alt + N'].filter(Boolean).join('\n')}
 /* it opens up while the mouse is on it */
 let leave;const near_=on=>{clearTimeout(leave);if(on&&!over){over=true;paint();crews()}else if(!on&&over)leave=setTimeout(()=>{over=false;last=Math.max(last,now()-1500);paint();crews()},350)};
 addEventListener('mousemove',e=>e.target===wipe||e.target===undo?clearTimeout(leave):near_(!!e.target.closest('#cap,.chip')));document.documentElement.addEventListener('mouseleave',()=>near_(false));

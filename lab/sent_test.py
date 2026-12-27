@@ -56,6 +56,37 @@ steps = lambda *s: "\n".join(json.dumps(x) for x in s)
 flat = lambda v: json.dumps(v, ensure_ascii=False)
 
 
+def counts():
+    """Only logical model attempts during the task, even after the timeline fills."""
+    import sent
+    book = sent.Book()
+    def ask(role="plan"):
+        return book.ask(dict(use="local", model="private-name", to="", role=role, rules=1), "private-question", None, 0)
+    book.begin("")
+    for _ in range(sent.CALLS + 3): ask()
+    book.begin("spoken request")
+    ask("web")
+    ask("other")
+    book.over("spoken request", "stopped", "", 271)
+    ask()                                     # still on the timeline, after it was over
+    v = book.view()
+    check("spoken read-ahead and all later attempts through Stop count, even past the detail limit", v["attempts"] == dict(planner=sent.CALLS + 3, other=2) and v["left"] == 6 and len(v["parts"]) == sent.CALLS, v["attempts"])
+    check("the shareable summary only adds numbers", f"Task duration 271 ms. Planner attempts {sent.CALLS + 3}. Other model attempts 2." in v["report"] and "Details omitted for 6 additional calls." in v["report"] and "private-" not in v["report"], v["report"][:600])
+    book.begin("without a model")
+    book.over("without a model", "done", "", 0)
+    ask("other")
+    v = book.view()
+    check("later work cannot turn a local shortcut into a model request", v["attempts"] == dict(planner=0, other=0) and v["parts"][0]["after"] and "Task duration 0 ms." in v["report"], v)
+    book.begin("still working")
+    for _ in range(sent.CALLS + 2): ask()
+    book.list[-1].calls[-1].wall = cutoff = time.time() + 1        # even where many calls share the same tick
+    book.forget(cutoff)
+    check("after a partial Forget the retained calls are not claimed as an exact total", book.view()["attempts"] is None)
+    book.forget()
+    ask("other")
+    check("Forget clears even the calls without details", book.view()["attempts"] == dict(planner=0, other=1) and book.view()["left"] == 0)
+
+
 def rules():
     import soak_test as soak, app, parts, privacy, sent
     mind = dict(use="local", model="qwen3.8-27b-of-berta.gguf", address=f"http://127.0.0.1:{served()}/v1", context=200000, sees=True, effort="", extra={}); parts.where = lambda m: ("here", "127.0.0.1", int(m["address"].split(":")[2][:-3]))
@@ -64,6 +95,7 @@ def rules():
 
     # exactly what went over the wire, and nothing that did not
     check("before the first request the page is empty, warming up is no request", view()["of"] == 0, view())
+    counts()
     for i in range(30):
         Model.says[:] = [[steps(dict(do="remember", note=f"thing {i}"), dict(do="look")), '{"do":"answer","say":"Noted."}'], ['{"do":"think","needs":"nothing"}', "It depends on you."], []][i % 3]; ask(f"request number {i}")
         kept = [(c.text, c.picture) for c in book.list[-1].calls]
@@ -73,10 +105,14 @@ def rules():
     v = view(2); a, step, b = v["parts"]; check("a request, in order: asked, the step, asked again", [x["kind"] for x in v["parts"]] == ["call", "step", "call"] and v["goal"] == "request number 27" and v["status"] == "answer" and v["say"] == "Noted.", v)
     check("what he wanted, in words", any(p["title"] == "What you asked" and p["lines"][0] == "request number 27" for p in a["sent"]), a["sent"]); check("and what the model wrote", b["got"] == ["Say: Noted."] and a["got"][-1] == "Look again", (a["got"], b["got"]))
     check("the times fit together", 0 <= a["at"] <= a["at"] + a["first"] <= a["at"] + a["ms"] <= b["at"] + 50 and b["at"] + b["ms"] <= v["ms"] + 50 and a["at"] <= step["at"], (a["at"], a["first"], a["ms"], step["at"], b["at"], v["ms"]))
+    check("one request with two planner attempts", v["attempts"] == dict(planner=2, other=0), v["attempts"])
     v = view(1); check("a hard question: who was asked", [x["role"] for x in v["parts"]] == ["plan", "other"] and v["parts"][1]["got"] == ["It depends on you."] and v["parts"][0]["to"] == "", v)
+    check("the thinker counts separately from the planner", v["attempts"] == dict(planner=1, other=1), v["attempts"])
     n = len(Model.got); ask("Add milk to my shopping list"); v = view(); check("done without a model: the page says that", v["goal"].startswith("Add milk") and not [x for x in v["parts"] if x["kind"] == "call"] and len(Model.got) == n and "No model was asked." in v["report"], v)
     Model.says[:] = ["DOWN"]; ask("something"); v = view(); check("no answer: which one, and why", v["status"] == "error" and v["parts"][-1]["wrong"], v)
+    check("an unanswered planner request counts", v["attempts"]["planner"] >= 1 and f"Task duration {v['ms']} ms." in v["report"], v["attempts"])
     Model.wait = 1.5; r = soak.later(s, "a slow one"); time.sleep(.7); v = view(); check("while it is at work", v["live"] and v["goal"] == "a slow one" and v["parts"][0]["ms"] is None, v); s.stop(); r(10); Model.wait = 0; check("stopped", view()["status"] == "stopped", view())
+    check("an in-flight planner attempt still counts after Stop", v["attempts"] == view()["attempts"] == dict(planner=1, other=0), view()["attempts"])
 
     # a window he began to speak at, then the request
     book.begin(""); early = book.ask(dict(use="local", model="m", to="", role="plan", rules=1), "He has just begun to say something.", None, 0); early.end = time.perf_counter(); time.sleep(.02); book.begin("close it"); book.over("close it", "done", "Closed.", 5)
@@ -129,6 +165,8 @@ def rules():
     Model.says[:] = ["DOWN"] * 3; ask("the Alpenrose again"); lines = view()["report"].split("\n"); why = [x for x in lines if "why: " in x]; check("and a request that ended with an error says why, without a word of it", why and re.search(r"why: \w+ brain\.\w+:\d+", why[-1]) and lines[-1].endswith("ended: error") and "Alpenrose" not in "".join(lines), lines); print("\n".join("     " + x for x in why)); Model.says[:] = []
     pondered = s.think; s.think = lambda goal, *_: {}[goal]; Model.says[:] = ['{"do":"think","needs":"nothing"}']; ask("why is the Alpenrose red"); s.think = pondered; lines = view()["report"].split("\n"); check("one that broke off in app.py as well", re.search(r"why: KeyError app\.carry_out:\d+", "\n".join(lines)) and "Alpenrose" not in "".join(lines), lines)
 
+    report_privacy()
+
     # forgetting, room, speed
     Model.says[:] = []; ask("the plumber is called Hedwig"); ask("Forget the last ten minutes"); check("forget the last ten minutes takes it, through the real session", "Hedwig" not in flat([view(i) for i in range(view()["of"])]) and not any(c for r in book.list for c in r.calls), [view(i) for i in range(view()["of"])])
     log = "".join(p.read_text("utf-8", "replace") for p in soak.OUT.rglob("*") if p.is_file() and p.name != "mode.json.log"); check("nothing of what was sent is in a file", "Goal:" not in log and "Alpenrose" not in log.replace("Clicked Alpenrose", ""), re.findall(".{80}Goal:.{80}", log)[:2])
@@ -144,6 +182,38 @@ def rules():
 PAGE = """<!doctype html><title>%s</title><h1>%s</h1><p>%s</p><label>Password <input type=password value="Rhododendron99"></label><button onclick="document.querySelector('h1').textContent+=' %s'">%s</button>"""
 SITE = {"/shop": ("Practice shop", "Shop", "Edelweiss is on the shelf", "watered", "Water Alpenrose"), "/secret": ("Secret garden", "Garden", "Enzian grows in the dark", "picked", "Pick Arnika"), "/bank": ("Statement", "Account", "Balance 9981", "paid", "Pay Hedwig")}
 HIS = "Edelweiss|Alpenrose|Secret garden|Enzian|Arnika|Statement|9981|Hedwig|Rhododendron"
+
+
+def report_privacy():
+    """A failed request with a custom deployment name, a local filename and a pasted query token."""
+    import parts, sent
+    from unittest.mock import patch
+
+    def failed(account):
+        setup = parts.read(said=dict(brain=dict(use="local", model=rf"C:\Models\team-{account}backup.gguf"),
+                                     thinker=dict(use="api", maker="openai", model=f"gpt-4.{account}")))
+        secret = f"Bearer fake-{account} account-{account}@example.invalid notes-{account}.txt"
+        book = sent.Book()
+        book.begin("read the notes")
+        call = book.ask(dict(use="api", model=f"gpt-6.2?access_token={account}b", role="plan", to=secret, rules=42), secret, None, 0)
+        call.out = [secret]
+        call.wrong = RuntimeError("authentication failed " + secret)
+        book.note("fault", dict(error=call.wrong, code=secret))
+        book.over("read the notes", "error", secret, 3250)
+        request = book.list[-1]
+        request.at = call.at = 1.0
+        call.first, call.end, request.over = 1.25, 4.0, 4.25
+        request.marks = [(4.0, *m[1:]) for m in request.marks]
+        with patch.object(parts, "shown", return_value=setup):
+            return book.view()["report"]
+
+    first, second = failed("194030271821"), failed("479357281627")
+    check("a report never copies account numbers from models, paths, credentials or failed replies",
+          first == second and not re.search(r"194030271821|Bearer|example\.invalid|\.txt|access_token", first))
+    check("safe error categories and timings remain", all(x in first for x in ("why: RuntimeError", "it is signed out", "+0.25 s  its first word", "+3.25 s  ended: error")))
+    for name, want in [(r"C:\cache\qwen3.8-27b-of-berta.gguf", "qwen 3.8 27b"), ("gpt-6.2-sol", "gpt 6.2 sol"),
+                       ("claude-sonnet-5-6", "claude sonnet 5 6"), ("custom-token=27b", ""), ("qwen-27backup", "qwen")]:
+        check("a report only describes recognized model labels", sent.model(dict(use="local", model=name)) == ("local model " + want).rstrip())
 
 
 class Site(BaseHTTPRequestHandler):

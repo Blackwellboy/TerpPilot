@@ -69,6 +69,77 @@ def logic():
         check(f"a page that Windows takes for tilted by {angle} degrees: the word is where it stands", max(abs(got[1] - 40), abs(got[2] - 30)) < .01 and got[3:] == (30, 12), got)
 
 
+def language():
+    """Installed language packs and a switch while the previous page is still being read."""
+    import asyncio
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    import tongue
+
+    class Engines:
+        profile = "en-US"
+        available_recognizer_languages = [Fake(language_tag=t) for t in ("en-US", "zh-Hans-CN", "zh-Hant-TW")]
+        broken = set()
+
+        @classmethod
+        def try_create_from_user_profile_languages(cls):
+            return Fake(recognizer_language=Fake(language_tag=cls.profile)) if cls.profile else None
+
+        @classmethod
+        def try_create_from_language(cls, language):
+            if language.language_tag in cls.broken:
+                raise OSError("missing pack")
+            return Fake(recognizer_language=language)
+
+    async def recognize(picture, engine):
+        if picture == b"first":
+            tongue.code = "zh"
+            other = await asyncio.to_thread(reader.words, b"second")
+            check("the second page already uses Chinese", other == "zh-Hans-CN", other)
+        return engine.recognizer_language.language_tag
+
+    with patch.dict(sys.modules, {"winrt.windows.media.ocr": Fake(OcrEngine=Engines)}), patch.object(tongue, "code", "en"):
+        reader = eyes.Reader()
+        reader._words = recognize
+        check("the old English engine cannot take over when it comes back", reader.words(b"first") == "en-US" and reader.words(b"third") == "zh-Hans-CN")
+        tongue.code = "en"
+        check("switching back needs no restart", reader.words(b"fourth") == "en-US")
+        Engines.profile = "zh-Hant-TW"
+        tongue.code = "zh"
+        check("keep the user's Chinese script when it fits", reader.words(b"fifth") == "zh-Hant-TW")
+        Engines.profile = "en-US"
+        Engines.broken.add("zh-Hans-CN")
+        check("another installed Chinese pack can still read", eyes.Reader.engine("zh").recognizer_language.language_tag == "zh-Hant-TW")
+        check("no matching pack keeps Windows' own reader", eyes.Reader.engine("ko").recognizer_language.language_tag == "en-US")
+        Engines.profile = None
+        check("an installed Chinese pack works without a profile reader", eyes.Reader.engine("zh").recognizer_language.language_tag == "zh-Hant-TW")
+        try:
+            eyes.Reader.engine("ko")
+            check("no reader at all is reported", False)
+        except RuntimeError as e:
+            check("no reader at all is reported", "not installed" in str(e))
+
+
+def language_cache():
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    import tongue
+    window = Fake(at={"window_id": 0})
+    view = sight.Sight()
+    view.corner, view.k, view.size = (0, 0), 1, 1
+    view.shot = lambda w: np.zeros((50, 80, 3), np.uint8)
+    def lines(*args):
+        return [[(t, 10 * i, 0, 10, 14) for i, t in enumerate(("保", "存") if tongue.code == "zh" else ("Save",))]]
+    with patch.object(sight.native, "kind", lambda h: ""), patch.object(sight.tk, "boxes", lambda h: []), patch.object(sight, "things", lambda *a: []), patch.object(sight, "lines_in", lines), patch.object(tongue, "code", "en"):
+        view.look(window, None)
+        view.look(window, None)
+        check("same picture and language reuse the reading", view.reads == 1 and view.words == "Save")
+        tongue.code = "zh"
+        view.look(window, None)
+        view.look(window, None)
+        check("changing language rereads unchanged pixels once", view.reads == 2 and view.words == "保存")
+
+
 def real():
     from PIL import Image, ImageDraw, ImageFont
     try: r = eyes.Reader()
@@ -88,4 +159,4 @@ def real():
     check("four windows at the same time", len(out) == 4 and len(set(out)) == 1, out)
 
 
-logic(); real(); print(f"{sum(good)} of {len(good)}"); sys.exit(not all(good))
+logic(); language(); language_cache(); real(); print(f"{sum(good)} of {len(good)}"); sys.exit(not all(good))

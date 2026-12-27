@@ -30,6 +30,7 @@ def speakable(name, said, codes=True):
 # ---- on a plan: what Claude Code and Codex say. asked: who was asked ------------------------
 def codex(info, message): return str(dict(message=message + " " + MARK, codexErrorInfo=info, additionalDetails=None))
 PLANS = [
+    ("ChatGPT", "You've reached your rate limit. Try again shortly.", "Wait a minute"),
     ("Claude", "Not logged in \u00b7 Please run /login", "Claude is signed out on this PC. Sign in to Claude Code, then ask me again."),
     ("Claude", "Login expired \u00b7 Please run /login", "Claude is signed out"), ("Claude", "OAuth token revoked \u00b7 Please run /login", "Claude is signed out"),
     ("Claude", "Failed to authenticate. API Error: 401 " + MARK, "Claude is signed out"), ("Claude", "API Error: 401 " + MARK, "Claude is signed out"),        # it said ChatGPT here
@@ -104,7 +105,8 @@ OPEN = [(401, says("Incorrect API key provided:", code="invalid_api_key"), "Exam
         (429, says("x", code="project_spend_limit_exceeded"), "no credit left"), (500, says("x"), "problem of its own"), (502, says("x", code=502), "problem of its own"), (503, says("x", code="server_is_overloaded"), "overloaded"), (400, says("x"), "does not take what I send"),
         (429, says("Rate limit reached for requests"), "Wait a minute"), (429, says("Request too large for m on tokens per min (TPM): Limit 3, Requested 4.", code="rate_limit_exceeded"), "smaller part"), (413, says("Request too large for model m", code="rate_limit_exceeded"), "smaller part"),
         (429, says("You exceeded your current quota. Please retry in 28.1s."), "Wait a minute"), (404, says("No endpoints found that support image input", code=404), "does not take what I send")]
-LOCAL = [(404, says('model "m" not found, try pulling it first'), "has no model called m. Choose another one"), (500, says("model requires more system memory (9 GiB) than is available (4 GiB)"), "not enough memory for m"),
+LOCAL = [(404, says('model "m" not found, try pulling it first'), "has no model called m. Check its name"), (500, says("model requires more system memory (9 GiB) than is available (4 GiB)"), "not enough memory for m"),
+         (401, says("Unauthorized. No model loaded."), "did not accept the key"), (429, says("No model loaded."), "Wait a minute"),
          (500, says("llama-server process has terminated: CUDA error: out of memory"), "not enough memory"), (503, says("server busy, please try again.  maximum pending requests exceeded"), "busy with something else"),
          (503, says("Loading model", type="unavailable_error", code=503), "still loading m"), (400, says("request (9 tokens) exceeds the available context size (8 tokens)", type="exceed_context_size_error", code=400), "longer context"),
          (400, says("This model's maximum context length is 8 tokens."), "longer context"), (400, says("Cannot truncate prompt with n_keep >= n_ctx"), "longer context"), (400, says("Error rendering prompt with jinja template:"), "cannot use the chat template"),
@@ -132,6 +134,14 @@ for who, make, table in (("Anthropic", maker, CLAUDE), ("a service", paid, OPEN)
     Service.plan = dict(status=200, after=None); said = wrong(make())[0]; check(f"{who}: the line breaks in the middle", "broke off in the middle" in said, said)
 
 # nobody there, a certificate nobody trusts, a proxy that wants a name
+for status, reason, want in ((400, "Model m is not loaded", "is not loaded"), (429, "Rate limit reached", "Wait a minute"),
+                             (429, "You exceeded your current quota", "no credit left"), (400, "out of memory", "not enough memory")):
+    e = RuntimeError("request failed")
+    e.status_code, e.body = status, says(reason)
+    problem = brain.broke(e, "LM Studio", "m", "", True)
+    check(f"reason only in the response body: {reason}", want in str(problem) and SECRET not in problem.why and MARK not in problem.why, problem)
+    speakable(reason, str(problem))
+
 request = httpx2.Request("POST", AT)
 def under(e):
     try: raise openai.APIConnectionError(request=request) from e

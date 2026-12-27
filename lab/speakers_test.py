@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
-import speakers, words
+import access, speakers, words
 from app import Session
 from speakers import HOP, RATE, Speakers
 
@@ -130,6 +130,19 @@ def rules():
     press = lambda s: [m for m in s.pushed if m["t"] == "press"]
     for alone in (False, True):
         who = "this PC's voice" if alone else "ChatGPT's voice"
+        old = access.wants["answer"]
+        try:
+            access.wants["answer"] = "buttons"
+            s = session(alone, Speakers()); t, out = asked(s); put(s); p = s.pending
+            if not alone: s.pause("Yes.", P(), len(s.turn), s.speech_cut)
+            say(s, "Yes, do it."); say(s, "Go ahead.")
+            check(f"{who}: even in a quiet room a spoken yes cannot approve in Buttons or keys", not p["done"].is_set() and p["card"].get("manual"))
+            say(s, "No, leave it."); t.join(2); check("     a spoken no still closes the question", out == [False])
+            s = session(alone, Speakers()); t, out = asked(s); put(s); s.active = "Delete order"
+            s.stop = lambda quiet=False, everybody=False: s.answer(False, "stop")
+            p = s.pending; say(s, "Stop."); t.join(2); check("     Stop reaches the stop handler", out == [False] and p["how"] == "stop")
+        finally:
+            access.wants["answer"] = old
         g = Speakers(); s = session(alone, g); t, out = asked(s); put(s); g.talking = P() - 2; [say(s, x) for x in ("Yes, do it.", "Yes.", "Go ahead.")]; t.join(.2)
         check(f"{who}: somebody talks on this PC, so a spoken yes is not taken", not out and s.pending and not s.pending["done"].is_set())
         check("     the bar says that it takes a click, the voice says so once", len(press(s)) == 3 and sum("needs a click" in x for x in s.told) == 1, s.told); s.answer(True, "click"); t.join(2); check("     and the click counts", out == [True])
