@@ -294,6 +294,8 @@ def codex_cleared():
     turns[:] = [his, ours]
     for ask, id, want in (("Check the build", "A", "The build passed."), ("Review my private draft", "B", "Draft details.")):
         check(f"{ask}: its own answer", ad.answer(fresh, receipt_for(ask, id=id)) == dict(seen=True, done=True, text=want), ad.answer(fresh, receipt_for(ask, id=id)))
+    his["items"][0]["content"] = [dict(type="localImage", path="draft.png")]
+    check("a picture without a word is a message of his too", ad.answer(fresh, receipt_for("Check the build", id="A"))["text"] == "The build passed.")
     turns[:] = [his, turn("A", "Check the build")]
     check("no answer to ours is no answer, and not his", ad.answer(fresh, receipt_for("Check the build", id="A"))["text"] == "")
     more = turn("A", "Check the build", "The build passed.")

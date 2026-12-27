@@ -494,7 +494,7 @@ class CodexAdapter(Adapter):
                 at = it.get("completedAtMs") or it.get("startedAtMs")
                 if t == "userMessage":
                     text = "".join(x.get("text", "") for x in it.get("content", [])
-                                   if x.get("type") == "text").strip()
+                                   if x.get("type") == "text").strip() or "(no words, perhaps a picture)"     # it is a message all the same: what comes behind it answers that
                     if text:
                         who = parse_frame(text)
                         out.append({"role": "inbox" if who else "user", "text": strip_frame(text), "at": at, "sender": who,
