@@ -267,6 +267,59 @@ import Testing
         #expect(remaining == pending)
     }
 
+    @Test(arguments: ["Create new instance", "Create a new instance"])
+    func aRenamedCreateCannotBypassAnEarlierWarning(_ label: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (form, first) = launch(store, window: 1)
+        form.rows[2].label = "Create instance"
+        _ = await first.run(goal, direct: true)
+        #expect(form.pressed == [3])
+        let journal = CreationJournal(store: store), site = "https://console.example.test:443"
+        let pending = try #require(try journal.pending(on: site, resource: .compute))
+
+        let (page, retry) = launch(store, window: 2, receipt: true)
+        page.rows[2].label = label
+        var approved = false
+        retry.approve = { _ in approved = true; return true }
+        let result = await retry.run(goal, direct: true)
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(!approved && page.did.isEmpty)
+        #expect(try journal.pending(on: site, resource: .compute) == pending)
+    }
+
+    @Test(arguments: [false, true])
+    func repeatingSuccessCannotSettleContradictoryReceipts(_ conflict: Bool) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let s = wizard(button: "Create instance")
+        s.rows.append(Row(id: 5, kind: .text, label: "Database creation failed", web: true))
+        s.onPress = { page, _ in
+            page.rows[3].label = "Instance created"
+            if conflict { page.rows.append(Row(id: 6, kind: .text, label: "Instance creation failed", web: true)) }
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed, confirmed, confirmed])
+        let journal = CreationJournal(store: store), site = "https://console.example.test:443"
+        p.creationJournal = journal
+        var approvals = 0
+        p.approve = { _ in approvals += 1; return true }
+        let result = await p.run(goal, direct: true)
+        #expect(approvals == 1 && s.pressed == [3])
+        if !conflict {
+            #expect(result?.status == .done)
+            #expect(try journal.pending(on: site, resource: .compute) == nil)
+            return
+        }
+        #expect(result?.status == .unproven || result?.status == .ask)
+        let pending = try #require(try journal.pending(on: site, resource: .compute))
+        let (page, retry) = launch(store, window: 2, receipt: true)
+        retry.approve = { _ in approvals += 1; return true }
+        let restarted = await retry.run(goal, direct: true)
+        #expect(restarted?.status == .unproven || restarted?.status == .ask)
+        #expect(approvals == 1 && page.did.isEmpty)
+        #expect(try journal.pending(on: site, resource: .compute) == pending)
+    }
+
     @Test(arguments: ["", "/instances/create"], [false, true])
     func aCreateLinkReviewsTheFormBeforeSubmission(_ href: String, _ allow: Bool) async {
         let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + changed])
