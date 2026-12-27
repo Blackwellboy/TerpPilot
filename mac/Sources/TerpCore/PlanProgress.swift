@@ -157,8 +157,10 @@ struct PlanProgress {
         let goal: String
         let checked: Int
         let expires: Date
+        var batch: BatchProgress.Checkpoint? = nil
         fileprivate let form: Form
         fileprivate let marks: [Mark]
+        fileprivate let credits: Set<Mark>
         fileprivate let insertions: [Mark: Int]
         fileprivate let known: [Int: Form.Field]
         fileprivate let readbacks: FillReadbacks
@@ -666,7 +668,7 @@ struct PlanProgress {
         readbacks = pause?.readbacks ?? FillReadbacks()
         radios = pause?.radios ?? RadioHistory()
         lastForm = pause?.form
-        recent = Set(order.map(\.credit))
+        credits = pause?.credits ?? []
     }
 
     // No unchecked edit, tool call, send, navigation or ambiguous click.
@@ -680,12 +682,14 @@ struct PlanProgress {
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
         guard verified > 0, let lastForm, let screen, Form(screen) == lastForm, onlyCheckedEdits(ran) else { return nil }
         return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
-                     expires: now.addingTimeInterval(300), form: lastForm, marks: order,
+                     expires: now.addingTimeInterval(300), form: lastForm, marks: order, credits: credits,
                      insertions: insertions, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }),
                      readbacks: readbacks, radios: radios)
     }
 
-    private var recent: Set<Mark> = []
+    // A bounded list is enough to describe recent edits. Forgetting it
+    // must never make the same edit earn another turn in this request.
+    private var credits: Set<Mark> = []
     private var order: [Mark] = []
     // A verified restore is part of the edit history. It never buys time.
     private var checked = 0
@@ -782,7 +786,7 @@ struct PlanProgress {
             radios.last = (before, mark.control, nil)
             return
         }
-        if !mark.restored && recent.insert(mark.credit).inserted {
+        if !mark.restored && credits.insert(mark.credit).inserted {
             last = turn; verified += 1
         } else {
             guard mark.choice != nil || mark.restored, !order.contains(mark) else { return }
@@ -792,10 +796,7 @@ struct PlanProgress {
         }
         checked += 1
         order.append(mark)
-        if order.count > 512 {
-            let expired = order.removeFirst().credit
-            if !order.contains(where: { $0.credit == expired }) { recent.remove(expired) }
-        }
+        if order.count > 512 { order.removeFirst() }
     }
 
     mutating func shouldRefresh(_ turn: Int) -> Bool {
