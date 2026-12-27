@@ -80,7 +80,9 @@ enum AppleDiagram {
         return rows.allSatisfy { row in
             if row.kind != .text || row.passageGroup == group { return true }
             // The passage reader ignores decorative rules with no words.
-            return !row.isHeading && row.value.isEmpty && Words.clean(row.label).isEmpty
+            return !row.isHeading && row.value.isEmpty && row.label.allSatisfy {
+                $0.isWhitespace || "-–—―─═•·|".contains($0)
+            }
         }
     }
 

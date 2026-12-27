@@ -167,8 +167,10 @@ private final class FlowServices: Services {
         #expect(drawn != nil)
         divided[3].isHeading = true
         #expect(!AppleDiagram.headingsMatch(divided))
-        divided[3] = Row(id: 4, kind: .text, label: "Related", web: true)
-        #expect(!AppleDiagram.headingsMatch(divided))
+        for label in ["Related", "🚀", "— 👋 —", "✓", "…"] {
+            divided[3] = Row(id: 4, kind: .text, label: label, web: true)
+            #expect(!AppleDiagram.headingsMatch(divided))
+        }
 
         // Neither other goals nor other models get new row kinds.
         let normal = Pilot.describe(page, goal: explainPost, room: apple.room)
