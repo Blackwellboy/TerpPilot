@@ -32,6 +32,7 @@ class ThreadList(list):
 
     def __init__(self, rows, limit, *, partial=False):
         super().__init__(rows[:limit])
+        self.limit = limit
         self.partial = bool(partial or len(rows) > limit)
 
 

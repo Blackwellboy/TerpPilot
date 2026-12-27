@@ -13,6 +13,7 @@ from types import SimpleNamespace
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, ROOT)
 import agents                                                                   # noqa: E402
+import horizon                                                                  # noqa: E402
 import pc                                                                       # noqa: E402
 from agents import APPS, ME, NOTE, Agents, brief, promises, spoken, upto                      # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, receipt_for      # noqa: E402
@@ -688,6 +689,7 @@ def partial_targets():
     """A missing list must not turn one of two active chats into the only possible recipient."""
     from unittest.mock import patch
 
+    partial_status()
     with patch.object(agents.parts, "stays", return_value=True):
         a, h, apps = made(agy=NotOpen("agy: Antigravity is not open"))
     try:
@@ -728,6 +730,46 @@ def partial_targets():
             assert "could not reach T3 Code" in a.serve(a.quick(text)) and not a.lately()
         apps["t3"].down = None
         assert "Fix login bug" in a.serve(a.quick("who is waiting")) and a.lately()["id"] == "c1"
+    finally:
+        a.close()
+
+
+def partial_status():
+    """A short panel, a truly partial index and then a complete read of the same app."""
+    from unittest.mock import patch
+    old = [(str(i), "Old notes", IDLE, i, "idle") for i in range(500)]
+    active = ("active", "Compiler", WORKING, 2, "active")
+    app = App("codex", old[:80] + [active])
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, h, _ = desk(apps={"codex": app})
+    a.private, a.session_rules = lambda *args: False, lambda: ()
+    a.task = a.asks = lambda *_: ""
+    try:
+        working = ("which agents in codex are working", "what is codex doing")
+        for text in working:
+            assert "Compiler" in a.serve(a.quick(text)) and a.lately()["id"] == "active"
+        app.rows = old + [active]
+        for text in (*working, "which agents are done", "who is waiting", "what are my agents doing"):
+            a.about_these([app.list()[-1]])
+            said = a.serve(a.quick(text))
+            assert "only check some sessions in Codex" in said and not a.lately(), (text, said)
+            assert not any(w in said.lower() for w in ("none", "nothing", "last one", "old notes", "compiler")), said
+        app.rows = [active] + old[:-1] + [("other", *active[1:])]
+        for text in working:
+            said = a.serve(a.quick(text))
+            assert "Compiler" in said and "only check some sessions" in said and not a.lately(), said
+        fails(lambda: a.serve(dict(act="doing", app="codex", name="Compiler in Codex")), "some sessions")
+        with patch.object(a, "allow", side_effect=AssertionError("an incomplete list chose a recipient")):
+            for name in ("that one", "the one that is working", "Compiler", "Compiler in Codex", "Codex"):
+                fails(lambda: a.serve(dict(act="send", to=name, text="Run tests")), "which")
+        with patch.object(a, "look", side_effect=AssertionError("unknown app widened the list")):
+            fails(lambda: a.waiting("claude"), "that app")
+        assert not h.asked and not app.sent and not a.kept
+        app.rows = [active]
+        assert a.serve(a.quick(working[0])) == "One is working in Codex: Compiler."
+        assert a.find("that one", reach=True)["id"] == "active"
+        app.rows = []
+        assert a.serve(a.quick(working[1])) == "Nothing is working in Codex now."
     finally:
         a.close()
 
@@ -954,6 +996,214 @@ def codex_waiting():
         assert "Private reply" in a.read(row) and reads == [True]
     finally:
         a.close()
+
+
+def project_codex_dispatch():
+    """Drive the real Codex question recheck, but never start its helper."""
+    from unittest.mock import patch
+    from agent_connect.adapters import codex
+    goal = "Manage all my sessions for project Atlas until I say stop"
+    title, text = "Fix the checkout flow", "Please run the tests."
+    row = dict(app="codex", id="x1", extra=r"C:\work\Atlas", title=title, state=NEEDS_YOU,
+               status="active", _request=(("waitingOnUserInput", "marker"),), _live_turn=hash("question"))
+
+    for case in ("stop", "halt", "gone", "pilot", "scope", "hub", "disabled", "privacy", "folder", "question", "same"):
+        scope = horizon.project_scope(goal)
+        app, calls = codex.CodexAdapter(), []
+        app.list = lambda limit: [dict(row)]
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(goal, yes=True, apps={"codex": app})
+        hub, expired = a.hub, threading.Event()
+        h.addons = {"agents": a}
+        h.terppilot = pilot = SimpleNamespace(halted=False, gone=expired.is_set, session_scope=scope)
+        a.private, a.session_rules = lambda *args: False, lambda: (1, 1)
+
+        def rpc(method, params, timeout):
+            calls.append(method)
+            assert params["threadId"] == row["id"] and len(h.asked) == 1
+            if method == "thread/read":
+                return dict(thread=dict(id="x1", status=dict(type="active", activeFlags=["waitingOnUserInput"])))
+            if method == "thread/turns/list":
+                if case == "stop":
+                    a.stop()
+                elif case == "halt":
+                    pilot.halted = True
+                elif case == "gone":
+                    expired.set()
+                    pilot.gone = lambda: False  # a later run cannot restore this one's permission
+                elif case == "pilot":
+                    h.terppilot = None
+                elif case == "scope":
+                    pilot.session_scope = horizon.project_scope(goal)
+                elif case == "hub":
+                    a.hub = None
+                elif case == "disabled":
+                    h.addons.clear()
+                elif case == "privacy":
+                    a.session_rules = lambda: (1, 2)
+                elif case == "folder":
+                    a.private = lambda app, title="": title == row["extra"]
+                return dict(data=[dict(id="replacement" if case == "question" else "question", status="inProgress")])
+            assert method == "thread/queue/add" and text in str(params["input"])
+            return {}
+
+        app._server = lambda: SimpleNamespace(call=rpc)
+        try:
+            with patch.object(codex, "_later") as later, patch.object(a, "book") as book:
+                report = a.serve(horizon.SessionRead(act="status", scope=scope))
+                assert "Fix checkout flow in Codex" not in report and "marker" not in report, report
+                refs = json.loads(report[report.index("["):])
+                assert refs == [title + " in Codex"]
+                send = lambda: a.serve(horizon.SessionRead(act="send", to=refs[0], text=text, scope=scope))
+                if case == "same":
+                    assert "submitted" in send()
+                    fails(send)  # consumes this list even on success
+                else:
+                    fails(send)
+                assert calls == ["thread/read", "thread/turns/list"] + ["thread/queue/add"] * (case == "same"), case
+                assert book.call_count == later.call_count == int(case == "same") and not a.kept, case
+                assert len(h.asked) == 1 and "Atlas / " + refs[0] in h.asked[0] and text in h.asked[0]
+        finally:
+            a.hub = hub
+            a.close()
+
+
+def project_sessions():
+    """A watch can reply only to the waiting session it saw in this project."""
+    from unittest.mock import patch
+    from agent_connect.core import ThreadList
+    goal = "Manage all my sessions for project Atlas until I say stop"
+    title, text = "Review parser", "Please report the first failing test."
+    atlas, billing = r"C:\work\Atlas", r"C:\work\Billing"
+    send = dict(act="send", to=title, text=text)
+
+    def attempt(step=send, *, listed=True, change=None, duplicate=False, working=False, decline=False, success=False,
+                service="codex", before=None, partial=None, withheld=False):
+        scope = horizon.project_scope(goal)
+        assert scope is not None
+        target = dict(app="codex", id="x1", title=title, extra=atlas, state=NEEDS_YOU, status="active",
+                      steps=0, updated=time.time(), _request=(("waitingOnUserInput", "turn-1"),), _live_turn=1)
+        if service == "t3":
+            target.update(app=service, _project="project-key", place="Atlas", _request=(7,))
+        if service == "claude":
+            target.update(app=service, _binding=[True, "host", 1, None], _stop_source=("host", False),
+                          _pid=12, _request=(), status="waiting")
+        if before:
+            target.update(before)
+        other = dict(target, id="x2", title="Audit invoices", extra=billing, place="Billing", _project="other",
+                     _request=(("waitingOnUserInput", "turn-2"),))
+        if working:
+            target.update(state=WORKING, _request=())
+        rows = [target, other]
+        if duplicate:
+            rows.append(dict(target, id="x3", title=title + " in Codex", state=WORKING) if duplicate == "qualified"
+                        else dict(target, id="x3"))
+        app = Desk(service, [(r["id"], r["title"], r["state"], 0, r["status"]) for r in rows])
+        def listing(limit):
+            if partial == "after approval" and h.asked:
+                return ThreadList([dict(target)], limit, partial=True)
+            return ThreadList([dict(r) for r in rows], limit)
+        app.list = listing
+        app.words("x2", "Private billing transcript.")
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(goal, apps={service: app})
+        a.private = lambda *args: False
+        a.session_rules = lambda: (1, 1)
+
+        def approve(what, item="", **options):
+            h.asked.append(what)
+            if change:
+                target.update(change)  # same Codex id, different destination or question
+            return not decline
+
+        def call(request):
+            return a.serve(horizon.SessionRead(dict(do="agent", **request), scope=scope))
+
+        h.approve = approve
+        try:
+            with patch.object(app, "read", wraps=app.read) as read, patch.object(a, "book"), patch.object(a, "follow"), \
+                    patch.object(a, "keep", side_effect=AssertionError("queued a scoped reply")) as keep, \
+                    patch.object(a, "check", side_effect=AssertionError("started a project check")) as check:
+                if listed:
+                    status = call(dict(act="status"))
+                    assert other["title"] not in status and "turn-1" not in status and "turn-2" not in status, status
+                    if withheld or duplicate:
+                        assert target["title"] not in status, status
+                    elif not working:
+                        assert target["title"] in status, status
+                    assert not read.called and not h.asked and not app.sent
+                    if partial == "read":
+                        app.list = lambda limit: ThreadList([target], limit, partial=True)
+                        fails(lambda: call(dict(act="read", to=title)), "verify")
+                        assert not scope.listed and not read.called
+                        app.list = listing
+                    if partial in ("empty", "visible"):
+                        visible = [] if partial == "empty" else [target]
+                        app.list = lambda limit: ThreadList(visible + [other], limit, partial=True)
+                        for act in ("status", "waiting"):
+                            report = horizon.SessionRead(do="agent", act=act, scope=scope)
+                            said = a.serve(report)
+                            assert "couldn't check every session" in said and "0 waiting" not in said and "0 working" not in said, said
+                            assert (title in said) == bool(visible) and other["title"] not in said, said
+                            assert report.incomplete == {service} and not scope.listed
+                        app.list = listing     # a recovered app still needs an explicit fresh status
+                        fails(lambda: call(dict(act="read", to=title)))
+                        assert not read.called
+                if step["act"] == "more":
+                    cached = dict(conv=other, text="Private billing answer.", heard=False, pos=0)
+                    a.latest = a.answers["codex", "x2"] = cached
+                if success:
+                    answer = call(step)
+                    assert "submitted" in answer and "has it" not in answer, answer
+                    assert app.sent == [("x1", text, ME, NOTE)], app.sent
+                    fails(lambda: call(step))
+                    assert len(app.sent) == 1 and not a.follow.called
+                else:
+                    fails(lambda: call(step))
+                    assert not app.sent, (step, change, app.sent)
+                assert len(h.asked) == int(success or decline or bool(change) or partial == "after approval"), (step, change, h.asked)
+                if h.asked:
+                    assert title in h.asked[0] and text in h.asked[0] and other["title"] not in h.asked[0], h.asked
+                assert all(c.args[0]["id"] == "x1" for c in read.call_args_list), read.call_args_list
+                if step["act"] == "more":
+                    assert not cached["heard"] and not cached["pos"]
+                assert not keep.called and not check.called and not a.kept and not a.open
+        finally:
+            a.close()
+
+    project_codex_dispatch()
+    attempt(success=True)
+    for partial in ("empty", "visible", "read", "after approval"):
+        attempt(partial=partial)
+    for source in ("t3", "claude"):
+        attempt(service=source, success=True)
+    attempt(service="t3", change=dict(_project="another"))
+    attempt(service="t3", change=dict(_request=(8,)))
+    attempt(service="claude", change=dict(_pid=15))
+    attempt(service="claude", change=dict(_stop_source=None))
+    attempt(service="claude", change=dict(_binding=[True, "host", 2, None]))
+    for facts in (dict(_live_turn=None), dict(_request=(("waitingOnUserInput", None),)),
+                  dict(_request=(("waitingOnApproval", "turn-1"),))):
+        attempt(before=facts)
+    attempt(decline=True)
+    attempt(listed=False)
+    attempt(working=True)
+    attempt(duplicate=True)
+    attempt(duplicate="qualified")
+    attempt(dict(send, to="Fix checkout flow in Codex"), before=dict(title="Fix the checkout flow"))
+    for hidden in ("Review " + "x" * 60, 'Review "private"', "Review\nnotes"):
+        attempt(dict(send, to=hidden), before=dict(title=hidden), withheld=True)
+    with patch.object(agents.privacy, "scrub", side_effect=lambda text: text.replace("restricted", "[hidden]")):
+        attempt(dict(send, to="Review restricted"), before=dict(title="Review restricted"), withheld=True)
+    for change in (dict(title="Review lexer"), dict(place="Billing"), dict(_project="replacement"), dict(extra=billing),
+                   dict(extra=r"D:\folder\other\Atlas"), dict(_request=(("waitingOnUserInput", "turn-3"),)), dict(status="closed"),
+                   dict(_live_turn=2), dict(_live_turn=None), dict(updated=1), dict(_binding=["a"]), dict(_path="other"),
+                   dict(state=WORKING)):
+        attempt(change=change)
+    for step in (dict(send, act="ask"), dict(send, to="Audit invoices"), dict(send, to="parser"), dict(send, to=[title, "Audit invoices"]),
+                 dict(send, **{"from": "Audit invoices"}), dict(send, pack="Private billing answer."), dict(send, folder=billing),
+                 dict(act="more", of=["codex", "x2"]), dict(act="check", to="Audit invoices"), dict(act="read", to="Audit invoices")):
+        attempt(step)
 
 
 def chief():
@@ -1417,8 +1667,10 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["identity"]:
         claude_identity()
         stop_by_task()
+    elif sys.argv[1:2] == ["project"]:
+        project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, project_sessions, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

@@ -172,15 +172,23 @@ class ClaudeAdapter(Adapter):
 
     def _conv(self, reg: dict, rec: Optional[dict] = None) -> dict:
         cwd, status, rec = reg.get("cwd") or "", reg.get("status") or "?", rec or {}
+        # A host can start another CLI session before the desktop record
+        # refreshes. Its title and last question belong to the same session.
+        sid, folder = reg.get("sessionId"), rec.get("cwd")
+        identified = isinstance(sid, str) and sid.strip()
+        conflict = (rec.get("cliSessionId") and rec["cliSessionId"] != sid
+                    or rec.get("sessionId") and rec["sessionId"] != reg.get("hostSessionId")
+                    or folder and (not isinstance(folder, str) or not isinstance(cwd, str) or not cwd
+                                   or os.path.normcase(os.path.normpath(folder)) != os.path.normcase(os.path.normpath(cwd))))
+        if conflict or not identified or rec.get("cliSessionId") != sid:
+            rec = {}
         changed = reg.get("statusUpdatedAt") or reg.get("updatedAt") or ""
         state = WORKING if status not in ("idle", "?", "blocked", "waiting") else \
             NEEDS_YOU if status in ("blocked", "waiting") else self._rest(rec, changed)
         # Process and folder labels remain useful for browsing. They cannot
         # identify the particular chat and task someone asked us to stop.
         title = rec.get("title") or reg.get("name")
-        sid = reg.get("sessionId")
-        explicit = (isinstance(sid, str) and sid.strip() and isinstance(title, str) and title.strip()
-                    and (not rec.get("cliSessionId") or rec["cliSessionId"] == sid))
+        explicit = identified and not conflict and isinstance(title, str) and title.strip()
         return {"app": "claude", "id": sid or str(reg["_pid"]), "_binding": self._binding(reg),
                 "title": title or os.path.basename(cwd.rstrip("\\/")) or "(unnamed)",
                 "_stop_source": (reg.get("hostSessionId"), bool(rec.get("title"))) if explicit else None,
@@ -253,6 +261,13 @@ class ClaudeAdapter(Adapter):
             if (reg.get("sessionId") or str(conv["_pid"])) != conv["id"]:
                 raise ConnectError("claude: that session changed")
             reg["_pid"] = conv["_pid"]
+            if conv.get("_in_project"):
+                source = conv.get("_stop_source")
+                if (not source or not reg.get("sessionId") or self._binding(reg) != conv.get("_binding")
+                        or (reg.get("cwd") or "") != conv.get("extra") or reg.get("status") != conv.get("status")
+                        or (reg.get("updatedAt") or "") != conv.get("updated")
+                        or not source[1] and reg.get("name") != conv.get("title")):
+                    raise ConnectError("claude: the project session changed")
             return reg
         except (OSError, ValueError) as e:
             raise NotOpen(f"claude: that session is closed now ({e.__class__.__name__})")
