@@ -1709,7 +1709,7 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, before_typing=None):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, before_typing=None, before_setting=None):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1943,7 +1943,8 @@ class TerpPilot:
             check()
             if time.perf_counter() - t > .2:    # he said something that was no part of it, and the window had time to change
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
-                return self.act(given, window, meant, bound=bound, before_typing=before_typing)
+                return self.act(given, window, meant, bound=bound, before_typing=before_typing,
+                                before_setting=before_setting)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
         done = undo.about(self, step, window, row, bool(what))
@@ -1958,7 +1959,16 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
-        if before_typing:
+        if before_setting:
+            try:
+                check(final=True)
+                if not row or row.get("is_password") or window.rows.get(step.get("id")) is not row:
+                    raise small.Which("I couldn't verify which field to edit. Which one should I use?")
+                before_setting(step)
+            except Exception:
+                done(None)
+                raise
+        elif before_typing:
             try:
                 check(final=True)
                 current = cursor(window)     # a browser can refresh its rows while resolving focus
@@ -3610,9 +3620,9 @@ class TerpPilot:
                         if guard:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
-                        counted_type = (progress and not game and step["do"] == "type"
+                        counted_edit = (progress and not game and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
                                         and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I))
-                        prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_type else None
+                        prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_edit else None
                         if prior and progress.already_inserted(goal, step, prior, actions):
                             self.drop()
                             return finish("ask", "I stopped before repeating that edit. Should I add the text again?")
@@ -3623,7 +3633,16 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
-                        if counted_type:
+                        if counted_edit and step["do"] == "set":
+                            # The planner's row number may now name another record.
+                            # Only the resolved step can reserve this insertion.
+                            def reserve_set(resolved):
+                                nonlocal prior
+                                prior = progress.before(self.window, resolved, goal, mode)
+                                if not prior or progress.already_inserted(goal, resolved, prior, actions):
+                                    raise small.Which("I stopped before repeating that edit. Should I add the text again?")
+                            pin["before_setting"] = reserve_set
+                        elif counted_edit:
                             # Tab and clicks can change focus after the planner's view.
                             # Use the same field for the attempt and its eventual readback.
                             def reserve(i, focused):
