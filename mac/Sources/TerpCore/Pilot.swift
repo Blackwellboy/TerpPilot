@@ -340,6 +340,7 @@ public final class Pilot: @unchecked Sendable {
     private var guest = false                               // this goal is another program's
     private var fix: Slips.Fix?, granted: [String] = []     // this job corrects another one, and what was said yes to in both
     private var held = false                                // this job has asked for a yes
+    private var approvalCount = 0
     private var last: Press?                                // what was pressed last, and the window before it
     private var told: [String] = [], hushed: [String] = [], served = 0, usedModel = false
     private var after: (goal: String?, used: Watch?, handoff: ChessMatch.Handoff?)?       // what the user wants once that has happened, for a brain that says how to see it
@@ -1406,6 +1407,7 @@ public final class Pilot: @unchecked Sendable {
         try check()
         let t = Date(), question = Slips.again(what, fix?.granted ?? [])
         if let frame { emit(.touch(frame, amber: true)) }
+        approvalCount += 1
         emit(.hold(question)); held = true
         let yes = await GermanText.ask(what, source: source, original: question, language: tongue, approve: approve)
         emit(.released)
@@ -2798,6 +2800,7 @@ public final class Pilot: @unchecked Sendable {
             if turn > 0 { emit(.thinking) }
             var trouble: String?, asked: String?, ending: Step?
             let start = ran.count, verified = progress.verified
+            let approvals = approvalCount
             var control = ""
             var edits: [PlanProgress.Edit] = []
             var scroll: PlanProgress.Scroll?
@@ -3094,14 +3097,29 @@ public final class Pilot: @unchecked Sendable {
             try check()
 
             var kind = ending?.act ?? ""
-            if batch != nil, trouble == nil, Self.going.contains(kind) || ["done", "answer", "think"].contains(kind) {
+            let approved = approvalCount != approvals
+            var opening: String?
+            if let job = batch, trouble == nil, Self.going.contains(kind) {
+                guard previous == nil, ran.isEmpty, kind == "open", let app = ending?.string("app"),
+                      let s = screen, desktop.current()?.key == s.key, (try? s.read()) != nil,
+                      job.canOpen(app, from: s), desktop.current()?.key == s.key else {
+                    return finish(.unproven, job.gap ?? "I couldn't move this job to another window.")
+                }
+                try check()
+                opening = app
+            }
+            if batch != nil, trouble == nil, ["done", "answer", "think"].contains(kind) {
                 guard let s = screen, batch?.same(s) == true, desktop.current()?.key == s.key,
                       (try? s.read()) != nil else { return finish(.unproven, "I couldn't check the count in the original window.") }
                 try check()
-                let single = ran.count == start + 1 && !held && granted.isEmpty
+                let single = ran.count == start + 1 && !approved
+                // The ordinary proof wait can see a delayed final redraw
+                // without issuing a second press or granting another turn.
+                let settling = kind == "done" && ending?.raw["expect"] != nil && ran.count == start + 1
+                    && ran.last?.act == "click" && batch?.oneLeft == true
                 batch?.observe(s, control: single ? control : "", turn: turn + 1)
-                if let gap = batch?.gap {
-                    guard kind == "done", !held, granted.isEmpty, ran.allSatisfy({ $0.act == "click" }),
+                if let gap = batch?.gap, !(settling && batch?.oneLeft == true) {
+                    guard kind == "done", !approved, ran.allSatisfy({ $0.act == "click" }),
                           batch?.canContinue(after: turn + 1, acted: ran.count != start) == true else {
                         return finish(.unproven, gap)
                     }
@@ -3185,17 +3203,26 @@ public final class Pilot: @unchecked Sendable {
                             switchedBrowser = true
                         } else {
                             try await move(e, words)
-                            if destinations.isEmpty, !e.say.isEmpty, !(halves && one), guest || !ChessMatch.requested(goal, in: screen) { return finish(.done, e.say) }
+                            if opening == nil, destinations.isEmpty, !e.say.isEmpty, !(halves && one), guest || !ChessMatch.requested(goal, in: screen) { return finish(.done, e.say) }
                         }
                         halves = false                      // it sees now where it is, and goes on from there
                         await settle()
+                        if let app = opening {
+                            try check()
+                            guard let s = screen, !s.isClosed, s.app.flat.lowercased() == app.flat.lowercased(),
+                                  desktop.current()?.key == s.key, (try? s.read()) != nil,
+                                  !s.partial, s.dialog == nil, let job = BatchProgress(goal, on: s, afterLaunch: true), job.same(s),
+                                  desktop.current()?.key == s.key else { return finish(.unproven, wrongWindow) }
+                            try check()
+                            batch = job
+                        }
                     } catch is Declined { return finish(.declined, "Okay, I left that page alone.\(soFar())") }
                     catch let h as Halt { throw h } catch { trouble = "\(error)" }
                 case "done":
                     if already.isEmpty, !ran.isEmpty, ran.allSatisfy({ $0.act == "watch" }) { return finish(.done, after?.used?.vow ?? Self.promise) }
                     if ran.isEmpty, already.isEmpty, !e.say.isEmpty, tongue.wantsWords(goal) { return finish(.answer, e.say) }        // a question, and nothing was touched
                     let expect = (e.raw["expect"] as? [Any] ?? [e.raw["expect"]].compactMap { $0 }).compactMap { $0 as? [String: Any] ?? ($0 as? String).map { ["shows": $0] } }.map(Step.init)
-                    if expect.isEmpty && served == ran.count && served > 0 {
+                    if expect.isEmpty && batch?.gap == nil && served == ran.count && served > 0 {
                         let back = told.joined(separator: " ")
                         if back.isEmpty || !tongue.wantsWords(goal) && !ran.contains(where: { $0.act == "run" || $0.act == "mcp" || $0.act == "skill" }) || !e.say.isEmpty && told.isEmpty { return finish(.done, e.say.isEmpty ? steps.last ?? "" : e.say) }
                         kind = "look"                       // something came back that the brain has not seen yet
@@ -3259,7 +3286,7 @@ public final class Pilot: @unchecked Sendable {
             try check()
             if let fill, let s = screen { progress.observeFill(fill, on: s) }
             if batch != nil, let s = screen, desktop.current()?.key == s.key {
-                let single = ran.count == start + 1 && !held && granted.isEmpty && trouble == nil && asked == nil
+                let single = ran.count == start + 1 && approvalCount == approvals && trouble == nil && asked == nil
                 batch?.observe(s, control: single ? control : "", turn: turn + 1)
             }
             if Self.going.contains(kind), trouble == nil, !lostCursor { typing = TypingPlace(screen) }

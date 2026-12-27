@@ -56,6 +56,32 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func aLayerIdentifierIsNotACompletedCount(_ countAppears: Bool) async throws {
+        let goal = "Render all 12 layers"
+        let s = renderer { _ in "Rendered layer #11" }
+        var batch = try #require(BatchProgress(goal, on: s))
+        let identifier = "Rendered layer #12", count = "Rendered 12 of 12 layers"
+        s.rows[1].label = identifier
+        batch.observe(s, control: "adjust", turn: 1)
+        #expect(batch.last == 0)
+
+        // Start the actual planner on #12. A later read of the same row may
+        // supply a real total without another action on the renderer.
+        let replies = countAppears ? [#"{"do":"look"}"#, done(count)] : [done(identifier)]
+        let (p, brain) = pilot(Desk(s), replies)
+        s.onRead = { page in
+            if countAppears && !brain.asked.isEmpty { page.rows[1].label = count }
+        }
+        let result = await p.run(goal)
+        #expect(brain.asked.first?.contains(identifier) == true && s.did.isEmpty)
+        if countAppears {
+            #expect(brain.asked.last?.contains(count) == true && result?.status == .done)
+        } else {
+            #expect(result?.status == .unproven || result?.status == .ask)
+        }
+    }
+
+    @Test(arguments: [false, true])
     func aChatMessageCannotReplaceTheRenderCounter(_ inChat: Bool) async {
         let s = renderer { _ in "Rendered layer 11 of 12" }
         s.rows[1].frame = CGRect(x: 20, y: 50, width: 220, height: 24)
@@ -82,6 +108,79 @@ import Testing
         } else {
             #expect(result?.status == .done)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func aLateFirstCountMustComeFromTheRendererNotChat(_ inChat: Bool) async {
+        let s = renderer { _ in "Ready" }
+        s.rows[0].frame = CGRect(x: 20, y: 20, width: 100, height: 24)
+        s.rows[1].frame = CGRect(x: 20, y: 50, width: 220, height: 24)
+        s.rows[0].passageGroup = 10
+        s.rows[1].passageGroup = 10
+        s.rows[3] = Row(id: 4, kind: .text, label: "Chat", frame: CGRect(x: 540, y: 300, width: 200, height: 24))
+        s.rows[3].isHeading = true
+        s.rows[3].passageGroup = 20
+        s.rows.append(Row(id: 5, kind: .text, label: "Waiting", frame: CGRect(x: 540, y: 340, width: 220, height: 24)))
+        s.rows[4].passageGroup = 20
+        let finished = "Rendered layer 12"
+        let (p, brain) = pilot(Desk(s), [advance, #"{"do":"look"}"#, done(finished)])
+        s.onPress = { page, _ in page.rows[1].label = "Saving preview" }
+        s.onRead = { page in
+            if brain.asked.count >= 2 { page.rows[inChat ? 4 : 1].label = finished }
+        }
+        let result = await p.run("Render all 12 layers")
+        #expect(s.pressed == [1] && brain.asked.first?.contains("Ready") == true)
+        #expect(brain.asked.dropFirst().first?.contains("Saving preview") == true)
+        #expect(brain.asked.count == 3 && brain.asked.last?.contains(finished) == true)
+        if inChat {
+            #expect(s.row(2)?.label == "Saving preview" && s.row(5)?.label == finished)
+            #expect(result?.status == .unproven || result?.status == .ask)
+        } else {
+            #expect(s.row(2)?.label == finished && result?.status == .done)
+        }
+    }
+
+    @Test func aRollbackAfterThreeNewLayersCannotAuthorizeAFourthPress() async {
+        let s = renderer { "Rendered layer \(2 + $0) of 12" }
+        let look = #"{"do":"look"}"#
+        let (p, brain) = pilot(Desk(s), [advance, advance, advance, look, look, advance])
+        s.onRead = { page in
+            if brain.asked.count == 4 { page.rows[1].label = "Saving preview" }
+            if brain.asked.count == 5 { page.rows[1].label = "Rendered layer 4 of 12" }
+        }
+        let result = await p.run("Render another 3 layers")
+        let observations = ["Rendered layer 2 of 12", "Rendered layer 3 of 12", "Rendered layer 4 of 12",
+                            "Rendered layer 5 of 12", "Saving preview", "Rendered layer 4 of 12"]
+        #expect(brain.asked.count == observations.count)
+        for (prompt, status) in zip(brain.asked, observations) {
+            #expect(prompt.contains(status))
+        }
+        #expect(s.pressed == [1, 1, 1] && s.row(2)?.label == "Rendered layer 4 of 12")
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: [false, true])
+    func aCheckpointDistinguishesAReachedTargetFromAnUnfinishedRedraw(_ reached: Bool) throws {
+        let goal = reached ? "Render another 3 layers" : "Render 98 layers"
+        let s = renderer { _ in reached ? "Rendered layer 2 of 12" : "Rendered layer 96 of 98" }
+        var batch = try #require(BatchProgress(goal, on: s))
+        for n in (reached ? [3, 4, 5] : [97]) {
+            s.rows[1].label = "Rendered layer \(n) of \(reached ? 12 : 98)"
+            batch.observe(s, control: "adjust", turn: n)
+        }
+        #expect((batch.gap == nil) == reached)
+        s.rows[1].label = "Saving preview"
+        batch.observe(s, control: "", turn: 98)
+        s.rows[1].label = reached ? "Rendered layer 4 of 12" : "Rendered layer 95 of 98"
+        var resumed = try #require(BatchProgress(goal, on: s, resuming: batch.checkpoint))
+        #expect(resumed.gap != nil && resumed.unchanged(s) == !reached)
+        if reached { return }
+        for n in 96...98 {
+            s.rows[1].label = "Rendered layer \(n) of 98"
+            resumed.observe(s, control: "adjust", turn: n - 95)
+            #expect(resumed.last == (n == 98 ? 3 : 0))
+        }
+        #expect(resumed.gap == nil && !resumed.unchanged(s))
     }
 
     @Test(arguments: ["Render another 3 layers", "Render the next 3 layers", "Render 3 more layers"])
@@ -114,6 +213,51 @@ import Testing
         let result = await p.run("Render another 3 layers")
         #expect(result?.status == .done)
         #expect(s.pressed == [1, 1, 1] && s.rows[1].label == "Rendered layer 5")
+    }
+
+    @Test(arguments: ["Render another 3 layers in Practice", #"Render 3 more layers in "Practice""#])
+    func aNamedRelativeJobNeedsThreeNewLayersInTheRequestedWindow(_ goal: String) async {
+        let s = renderer { "Rendered layer \(2 + $0) of 12" }
+        s.title = "Practice"
+        let desk = Desk(s)
+        desk.possible = [s]
+        // The first proposed finish proves the absolute count of three, only one new layer.
+        let replies = [advance, done("Rendered layer 3 of 12"), advance, advance, done("Rendered layer 5 of 12")]
+        let (p, b) = pilot(desk, replies)
+        let result = await p.run(goal)
+        #expect(result?.status == .done && b.asked.count == replies.count)
+        #expect(s.pressed == [1, 1, 1] && s.rows[1].label == "Rendered layer 5 of 12")
+        #expect(desk.did.isEmpty)
+    }
+
+    @Test(arguments: ["wrong title", "same title, new window"])
+    func aDifferentWindowCannotProveANamedRelativeJob(_ mode: String) async {
+        let s = renderer { "Rendered layer \(2 + $0) of 12" }
+        s.title = mode == "wrong title" ? "Rehearsal" : "Practice"
+        let desk = Desk(s)
+        desk.possible = [s]
+        let finished = "Rendered layer 5 of 12"
+        if mode == "same title, new window" {
+            let replacement = renderer { _ in finished }
+            replacement.title = s.title
+            replacement.key = 2
+            let update = s.onPress
+            s.onPress = { [weak desk] page, row in
+                update(page, row)
+                if page.pressed.count == 3 {
+                    // The old read and the new window agree on title, controls and count.
+                    desk?.possible = [replacement]
+                    desk?.front = replacement
+                }
+            }
+        }
+        let (p, _) = pilot(desk, [advance, advance, click + "\n" + done(finished)])
+        let result = await p.run("Render another 3 layers in Practice")
+        #expect(result?.status == .unproven || result?.status == .ask)
+        if mode == "same title, new window" {
+            #expect(s.pressed == [1, 1, 1] && desk.current()?.key == 2)
+            #expect(desk.current()?.row(2)?.label == finished)
+        }
     }
 
     @Test(arguments: ["Render another 3 layers", "Render 12 layers"])
@@ -258,6 +402,66 @@ import Testing
         #expect(result?.status == .unproven && s.pressed.isEmpty)
     }
 
+    @Test func aScrollWithEmptyChecksCannotFinishTheLastLayer() async {
+        let s = renderer { _ in "Rendered layer 11 of 12" }
+        let scroll = #"{"do":"scroll","way":"down"}"#
+        let finish = #"{"do":"done","say":"Finished","expect":[]}"#
+        let (p, b) = pilot(Desk(s), [scroll + "\n" + finish])
+        let result = await p.run("Render 12 layers")
+        #expect(b.asked.count == 1 && s.did == ["scroll down"] && s.row(2)?.label == "Rendered layer 11 of 12")
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(result?.say.contains("Finished") == false)
+    }
+
+    @Test(arguments: ["delayed", "stop", "never"])
+    func theLastClickAndDoneCanWaitForTheCounterWithoutAnotherPress(_ mode: String) async {
+        let s = renderer { _ in "Rendered layer 11 of 12" }
+        let finished = "Rendered layer 12 of 12"
+        let (p, b) = pilot(Desk(s), [click + "\n" + done(finished)])
+        var reads = 0
+        s.onRead = { [weak p] page in
+            guard !page.pressed.isEmpty else { return }
+            reads += 1
+            // The first read after dispatch still has the old value.
+            if reads == 2 {
+                if mode == "stop" { p?.halt() }
+                if mode == "delayed" { page.rows[1].label = finished }
+            }
+            // A runaway wait fails the timeout control instead of hanging the suite.
+            if reads > 64 { p?.halt() }
+        }
+        let result = await p.run("Render all 12 layers")
+        #expect(s.pressed == [1] && b.asked.count == 1 && reads >= 2 && reads <= 64)
+        switch mode {
+        case "delayed": #expect(result?.status == .done && s.row(2)?.label == finished)
+        case "stop": #expect(result?.status == .stopped)
+        default: #expect(result?.status == .unproven || result?.status == .ask)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func oneApprovalDoesNotEraseProgressFromLaterIndependentPresses(_ allow: Bool) async {
+        let s = renderer { _ in "Rendered layer 0 of 8" }
+        s.rows.append(Row(id: 5, kind: .button, label: "Allow rendering"))
+        s.onPress = { page, row in
+            if row.id == 5 { page.rows[4].enabled = false; return }
+            page.rows[1].label = "Rendered layer \(page.pressed.count - 1) of 8"
+        }
+        let setup = #"{"do":"click","id":5,"on":"Allow rendering"}"# + "\n" + #"{"do":"look"}"#
+        let replies = [setup] + Array(repeating: advance, count: 8) + [done("Rendered layer 8 of 8")]
+        let (p, b) = pilot(Desk(s), replies)
+        var questions: [String] = []
+        p.approve = { question in questions.append(question); return allow }
+        let result = await p.run("Render all 8 layers")
+        #expect(questions.count == 1 && questions.first?.contains("Allow rendering") == true)
+        if allow {
+            #expect(result?.status == .done && b.asked.count == replies.count)
+            #expect(s.pressed == [5] + Array(repeating: 1, count: 8) && s.row(2)?.label == "Rendered layer 8 of 8")
+        } else {
+            #expect(result?.status == .declined && b.asked.count == 1 && s.did.isEmpty)
+        }
+    }
+
     @Test func aCompletedCounterDuringTheFinalReadBlocksThePress() async {
         let s = renderer { "Rendered layer \($0) of 12" }
         let (p, b) = pilot(Desk(s), [advance, done("Rendered layer 12 of 12")])
@@ -320,6 +524,77 @@ import Testing
             #expect(s.pressed == [1] && s.touched.isEmpty)
         } else {
             #expect(s.pressed.isEmpty && s.touched.count == 1 && result?.status == .done)
+        }
+    }
+
+    @Test func aPlannerChosenAppCannotProveAnUnnamedRenderJob() async {
+        let launcher = Fake(["Calculator", "Notes", "Practice", "Preview"].enumerated().map {
+            Row(id: $0.offset + 1, kind: .row, label: $0.element)
+        })
+        launcher.app = "Finder"
+        launcher.bundle = "com.apple.finder"
+        launcher.title = "Applications"
+        let calculator = Fake((1...4).map { Row(id: $0, kind: .button, label: String($0)) })
+        calculator.key = 2
+        calculator.app = "Calculator"
+        calculator.bundle = "com.apple.calculator"
+        calculator.title = "Calculator"
+        let desk = Desk(launcher)
+        desk.possible = [launcher]
+        desk.onOpen = { [weak desk] _ in
+            desk?.front = calculator
+            desk?.possible = [launcher, calculator]
+            return calculator
+        }
+        // Separate replies exercise a later done without any evidence beyond the launch.
+        let open = #"{"do":"open","app":"Calculator"}"#
+        let (p, b) = pilot(desk, [open, #"{"do":"done","say":"Finished"}"#])
+        let result = await p.run("Render 12 layers")
+        #expect(!b.asked.isEmpty && launcher.did.isEmpty && calculator.did.isEmpty)
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(result?.say.contains("Finished") == false)
+    }
+
+    @Test(arguments: ["requested app", "other app", "wrong window", "after press"])
+    func openingTheRequestedRendererIsOnlyTheStartOfTheJob(_ mode: String) async {
+        let started = mode == "after press"
+        let launcher = started ? renderer { _ in "Ready" } : Fake([
+            Row(id: 10, kind: .row, label: "Calendar"),
+            Row(id: 11, kind: .row, label: "Notes"),
+            Row(id: 12, kind: .row, label: "Practice"),
+            Row(id: 13, kind: .row, label: "Preview")
+        ])
+        launcher.app = started ? "Practice" : "Finder"
+        launcher.title = started ? "Practice" : "Applications"
+        launcher.bundle = started ? "test.practice" : "com.apple.finder"
+        let target = renderer { "Rendered layer \(2 + $0) of 12" }
+        target.key = 2
+        target.ownerPID = 2
+        target.app = "Practice"
+        target.bundle = "test.practice"
+        target.title = mode == "wrong window" ? "Rehearsal" : "Practice"
+        let desk = Desk(launcher)
+        desk.apps.insert("practice")
+        desk.possible = [launcher]
+        desk.onOpen = { [weak desk] _ in
+            desk?.front = target
+            desk?.possible = [launcher, target]
+            return target
+        }
+        let app = mode == "other app" ? "Calculator" : "Practice"
+        let open = #"{"do":"open","app":"\#(app)","say":"Finished"}"#
+        let replies = (started ? [advance] : []) + [open, advance, advance, advance, done("Rendered layer 5 of 12")]
+        let (p, b) = pilot(desk, replies)
+        let result = await p.run(started ? "Render 12 layers" : "Render another 3 layers in Practice")
+        #expect(!b.asked.isEmpty && launcher.pressed == (started ? [1] : []))
+        if mode == "requested app" {
+            #expect(desk.did == ["open Practice"] && b.asked.count == replies.count)
+            #expect(b.asked.dropFirst().first?.contains("Rendered layer 2 of 12") == true)
+            #expect(result?.status == .done && target.pressed == [1, 1, 1] && target.row(2)?.label == "Rendered layer 5 of 12")
+        } else {
+            #expect(result?.status == .unproven || result?.status == .ask)
+            #expect(result?.say.contains("Finished") == false && target.did.isEmpty)
+            if mode != "wrong window" { #expect(desk.did.isEmpty) }
         }
     }
 
