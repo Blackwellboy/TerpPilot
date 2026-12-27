@@ -383,7 +383,8 @@ class Pilot:
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
         self._turn_ids = ()
-        self._turn_squares = {}
+        self._turn_targets = {}
+        self._turn_position = None
         self._form: fields.Form | None = None
         # One request, one allowance per literal and native text box. Keep
         # nothing across requests or in the conversation log.
@@ -2485,15 +2486,26 @@ class Pilot:
         return check.read(board) == final and check.result_verified and check.on_return == game.on_return
 
     @staticmethod
-    def _square(s: Screen, r: Row | None) -> tuple | None:
-        if not r or r.secret or not r.enabled or not chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value)):
+    def _position(game: chess_game.Match, board: chess_game.Board) -> tuple:
+        """Compare the native move evidence near this turn. Clocks and past games can change independently."""
+        numbers = frozenset(n for n, at in board.counters if at.row is not None and game.local(at))
+        moves = frozenset(move for line, at in board.lines + board.cells
+                          if at.row is not None and game.local(at) for move in line.pair)
+        return numbers, moves
+
+    @staticmethod
+    def _turn_target(s: Screen, r: Row | None) -> tuple | None:
+        if not r or r.secret or not r.enabled:
             return None
         # AT-SPI's independent reader has its own numbering. Bind the target
         # to the accessible and its content, not the transient row number.
         identity = getattr(s, "row_identity", lambda i: i)(r.id)
         if identity is None:
             return None
-        return identity, r.kind, r.label, r.value, r.selected
+        # Row.wording deliberately ignores numbers. Here a digit can be a
+        # rank, even when a site puts the piece after the square name.
+        content = r.kind, r.label, r.value, r.hint, r.selected
+        return identity, hashlib.sha256(repr(content).encode()).digest()
 
     def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None,
                    clicked: Row | None = None) -> None:
@@ -2505,9 +2517,9 @@ class Pilot:
             f = self.desktop.current()
             if f is None or f.key != s.key or f.url and f.url != s.url:
                 raise Halt()
-            square = clicked is not None and (clicked.id in self._turn_squares
+            target = clicked is not None and (self._turn_position is not None or clicked.id in self._turn_targets
                                               or chess_game.SQUARE_LABEL.fullmatch(flat(clicked.label or clicked.value)))
-            if dispatch and (final or square or s.is_browser or any(at.row is not None for at in game.turns)):
+            if dispatch and (final or target or s.is_browser or any(at.row is not None for at in game.turns)):
                 # The front window can be cached. Re-read the document or
                 # native status without replacing the controls we plan to use.
                 self._check()
@@ -2571,13 +2583,19 @@ class Pilot:
                                 raise Halt()
                             if not spot.at:  # Match compares frameless rows by number
                                 board.turns[i] = spot
+                                # "Move 3: Your turn" puts the count on that same accessible.
+                                board.counters = [(n, spot if where == at else where) for n, where in board.counters]
                     if game.blocked(board):
                         raise News("the turn or result changed before the move. Check the board again")
-                    if square:
-                        expected = self._turn_squares.get(clicked.id)
-                        if (not expected or self._square(live, clicked) != expected
-                                or self._square(live, live.row(clicked.id)) != expected
-                                or sum(self._square(probe, r) == expected for r in probe.rows if r.label == clicked.label) != 1):
+                    if target:
+                        if probe.dialog is not None or probe.partial and not live.partial:
+                            raise Unsure("I couldn't verify the whole chessboard")
+                        if self._turn_position is not None and self._position(game, board) != self._turn_position:
+                            raise Unsure("The position changed before I could play that move")
+                        expected = self._turn_targets.get(clicked.id)
+                        if (not expected or self._turn_target(live, clicked) != expected
+                                or self._turn_target(live, live.row(clicked.id)) != expected
+                                or sum(self._turn_target(probe, r) == expected for r in probe.rows if r.label == clicked.label) != 1):
                             raise Halt()
         self._check()
 
@@ -2672,8 +2690,9 @@ class Pilot:
                     continue
                 self._turn_ids = tuple((at, s.row_identity(at.row)) for at in board.turns
                                        if at.row is not None and hasattr(s, "row_identity"))
-                self._turn_squares = {r.id: self._square(s, r) for r in s.rows
-                                      if not r.secret and chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value))}
+                self._turn_position = self._position(game, board) if game.anchors else None
+                self._turn_targets = {r.id: self._turn_target(s, r) for r in s.rows if not r.secret
+                                      and (game.anchors or chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value)))}
                 return view
             if action != "wait":
                 # A verified result can still leave a timed follow-up outstanding.
