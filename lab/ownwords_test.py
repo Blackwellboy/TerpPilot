@@ -184,7 +184,10 @@ def late_answers():
                 return ""
             s.whose = Fake(doubt=correct)
             if replacement == "longer": partial(", but don't do it yet")
-            elif replacement not in ("during check", "same during check"): transcript(replacement)
+            elif replacement in ("during check", "same during check"):
+                transcript()  # A final from the service can start verification when the PC reply arrives.
+            else:
+                transcript(replacement)
             s.here("Yes.", 201., 201.5)
             approved = replacement in ("Yes.", "same during check")
             check("replace a provisional yes: " + replacement,
