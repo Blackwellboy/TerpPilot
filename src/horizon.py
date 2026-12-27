@@ -333,7 +333,7 @@ def watching(goal):
     said = order(goal)
     if not (UNTIL.search(said) and INTENT.search(said)) or LITERAL.search(said):
         return ""
-    return "sessions" if SESSIONS.search(said) or re.match(SESSION_HEAD, said, re.I) else "window"
+    return "sessions" if SESSIONS.search(said) or session_lead(said) else "window"
 
 
 class ProjectChanged(LookupError):
@@ -342,9 +342,27 @@ class ProjectChanged(LookupError):
 
 # Allow speech fillers only in the command, never strip words from the project name.
 SESSION_GAP = r"(?:,? (?:uh|um|uhm|erm),?)? "
-SESSION_HEAD = (r"(?:(?:hey )?terp ?pilot,? )?(?:(?:can|could|would) you )?(?:please,? )?"
-                r"(watch|monitor|manage|handle|take care of|keep (?:watching|monitoring|an eye on))" + SESSION_GAP +
-                rf"(?:all{SESSION_GAP})?(?:(?:the|my){SESSION_GAP})?(?:(codex|claude|t3(?: code)?){SESSION_GAP})?(?:sessions|threads|chats)\b")
+SESSION_VERB = (r"(?:(?:hey )?terp ?pilot,? )?(?:(?:(?:can|could|would) you|i (?:want|need) you to) )?(?:please,? )?"
+                r"(watch|monitor|manage|handle|run|take care of|keep (?:watching|monitoring|an eye on))" + SESSION_GAP)
+SESSION_APP = r"codex|claude(?: code)?|t3(?: code)?"
+SESSION_PREFIX = (SESSION_VERB + rf"(?:all{SESSION_GAP}(?:of{SESSION_GAP})?)?(?:(?:the|my){SESSION_GAP})?"
+                  rf"(?:({SESSION_APP}){SESSION_GAP})?")
+SESSION_NOUN = r"(?:sessions|threads|chats)\b"
+SESSION_HEAD = SESSION_PREFIX + SESSION_NOUN
+PROJECT_NAME = r"""("[^"]{1,80}"|'[^']{1,80}'|«[^»]{1,80}»|[\w][\w.-]*(?: [\w][\w.-]*){0,6})"""
+NAMED_SESSIONS = SESSION_PREFIX + PROJECT_NAME + " " + SESSION_NOUN
+SESSION_DESCRIPTION = re.compile(rf"(?:(?:active|open|running|working|waiting|idle|other|ai|agent)\b ?)*(?:{SESSION_APP}|antigravity|chatgpt)?", re.I)
+
+
+def session_lead(text):
+    # "Handle all in project X" doesn't say what to handle. Ask before
+    # treating the foreground window as the target of a standing order.
+    if re.match(SESSION_HEAD, text, re.I) or re.match(SESSION_VERB + r"all in (?:the |my )?project\b", text, re.I):
+        return True
+    # "Watch Slack chats" can be about a window. Require an agent app
+    # or the word sessions before claiming this shorthand.
+    named = re.match(NAMED_SESSIONS, text, re.I)
+    return bool(named and (named[2] or named[0].lower().endswith(" sessions")))
 
 
 def project_scope(goal):
@@ -352,15 +370,29 @@ def project_scope(goal):
     text = re.sub(r"""(?i)\bi say (?:"stop"|'stop'|«stop»)""", "I say stop", " ".join(goal.translate(PUNCTUATION).split()))
     # order() intentionally removes quoted text. Check the original here:
     # ‘for "Project Atlas"’ must not silently lose the whole qualifier.
-    if not re.search(r"\b(?:projects?|workspaces?)\b", text, re.I) and not re.match(
-            SESSION_HEAD + r""" (?:in|for|on) (?:the |my )?["'«]""", text, re.I):
-        return None
+    end = r",? (" + UNTIL.pattern + r")(?:,? please)?[.!?]?"
     prefix = SESSION_HEAD + r" (?:in|for|on) (?:the |my )?"
-    name = r"""("[^"]{1,80}"|'[^']{1,80}'|«[^»]{1,80}»|[\w][\w.-]*(?: [\w][\w.-]*){0,6})"""
-    match = re.fullmatch(prefix + r"(?:project (?:named |called )?" + name + "|" + name + r" project),? (" + UNTIL.pattern + r")(?:,? please)?[.!?]?", text, re.I)
+    if re.search(r"\b(?:projects?|workspaces?)\b", text, re.I) or re.match(prefix + r"""["'«]""", text, re.I):
+        match = re.fullmatch(prefix + r"(?:project (?:named |called )?" + PROJECT_NAME + "|" + PROJECT_NAME + r" project)" + end, text, re.I)
+    elif head := re.match(SESSION_HEAD, text, re.I):
+        # "Watch for a reply" names an event. "Manage sessions for Atlas"
+        # must never give the watch permission to handle every project.
+        qualifier = r" (?:in|for|on) " if MANAGE.fullmatch(head[1]) else " in "
+        if not re.match(SESSION_HEAD + qualifier, text, re.I):
+            return None
+        match = re.fullmatch(SESSION_HEAD + qualifier + PROJECT_NAME + end, text, re.I)
+        if match and (SESSION_DESCRIPTION.fullmatch(match[3]) or match[3].lower() in ("progress", "the background")):
+            return None
+    else:
+        # An unrecognized modifier must not disappear when a request is
+        # ambiguous, malformed or followed by a second instruction.
+        modified = re.match(SESSION_PREFIX + r"(.+?) " + SESSION_NOUN, text, re.I)
+        if not modified or SESSION_DESCRIPTION.fullmatch(modified[3]):
+            return None
+        match = re.fullmatch(NAMED_SESSIONS + end, text, re.I)
     if match:
-        verb, app, before, after, duration = match.groups()
-        raw = before or after
+        verb, app, *names, duration = match.groups()
+        raw = next(n for n in names if n)
         quoted = raw[0] in ('"', "'", "«")
         # Do not interpret a second command or a list as part of the name.
         if (UNTIL.fullmatch(duration.rstrip(".!?")) and (quoted or not re.search(
@@ -462,9 +494,9 @@ class ProjectWatch:
 def status_only(goal, *, starting=False):
     """The literal, all-apps request. Do not strip a quoted filter or extra work."""
     text = " ".join(goal.translate(PUNCTUATION).split())
-    begin = r"(?:(?:can|could|would) you )?(?:please )?(?:watch|monitor|keep (?:watching|monitoring|an eye on)) (?:all )?my sessions"
+    begin = r"(?:(?:can|could|would) you )?(?:please )?(?:watch|monitor|keep (?:watching|monitoring|an eye on)) (?:all (?:of )?)?my sessions"
     if starting:     # wait for a possible correction before reading a window or starting the planner
-        return bool(re.match(SESSION_HEAD, text, re.I))
+        return session_lead(text)
     return bool(re.fullmatch(begin +
         r",? (?:(?:until|till) i (?:say|tell you to|ask you to) stop|"
         r"while i(?:'m| am) (?:away|gone|asleep|out)|forever|indefinitely|continuously)[.!?]?", text, re.I))

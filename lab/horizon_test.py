@@ -4624,6 +4624,44 @@ class Calls(unittest.TestCase):
         self.assertIsNone(horizon.project_scope(SESSIONS))
         self.assertFalse(horizon.watching("Type ‘Manage my sessions for project A until I say stop’"))
 
+    def test_project_session_modifiers_do_not_broaden_the_watch(self):
+        for phrase, app_id, manage in (
+                ("Handle all of my Atlas sessions", None, True),
+                ("Manage all of my sessions in project Atlas", None, True),
+                ("Watch my Codex sessions in Atlas", "codex", False),
+                ("I want you to handle all of my Atlas sessions", None, True),
+                ("Run all of my Codex sessions for Atlas", "codex", True),
+                ("Manage my sessions on Atlas", None, True),
+                ("Watch all of my Claude Code Atlas sessions", "claude", False),
+                ("Please manage my T3 Code Atlas threads", "t3", True)):
+            with self.subTest(phrase=phrase):
+                goal = phrase + " while I am gone"
+                self.assertTrue(horizon.status_only(phrase, starting=True))
+                self.assertEqual(horizon.watching(goal), "sessions")
+                scope = horizon.project_scope(goal)
+                self.assertEqual((scope.name, scope.app, scope.manage), ("Atlas", app_id, manage))
+
+        for phrase in ("Handle all in project Atlas", "Manage my Atlas and Billing sessions",
+                       "Handle my Atlas sessions and manage Billing", "Handle my Atlas sessions in project Billing"):
+            with self.subTest(phrase=phrase):
+                goal = phrase + " while I am gone"
+                self.assertEqual(horizon.watching(goal), "sessions")
+                self.assertFalse(horizon.project_scope(goal).name)
+                self.assertTrue(horizon.remit("sessions", goal, dict(do="agent", act="send")))
+
+        for phrase in ("Handle all sessions", "Handle all of my sessions", "Watch my Codex sessions",
+                       "Watch my T3 Code threads", "Handle my active sessions", "Watch my sessions for a reply",
+                       "Monitor my sessions in the background"):
+            with self.subTest(phrase=phrase):
+                goal = phrase + " while I am gone"
+                self.assertEqual(horizon.watching(goal), "sessions")
+                self.assertIsNone(horizon.project_scope(goal))
+        self.assertTrue(horizon.status_only("Watch all of my sessions while I am gone"))
+        for phrase in ("Handle all tickets in project Atlas", "Watch this window in project Atlas", "Watch Slack chats"):
+            self.assertEqual(horizon.watching(phrase + " while I am gone"), "window")
+        self.assertFalse(horizon.watching("Handle all in project Atlas"))
+        self.assertFalse(horizon.watching("Type 'Handle all of my Atlas sessions while I am gone'"))
+
     def test_project_watch_polite_speech_keeps_the_verb_and_exact_name(self):
         send = dict(do="agent", act="send", to="Build", text="Continue.")
         for phrase, name, app_id, manage in (
@@ -4680,20 +4718,26 @@ class Calls(unittest.TestCase):
     def test_project_watch_wakes_only_for_the_verified_directory(self):
         clock = Fake(now=0.)
         self.enterContext(patch.object(horizon, "time", Fake(monotonic=lambda: clock.now, time=lambda: 1000 + clock.now)))
-        for verb in ("Watch", "Manage"):
-            with self.subTest(verb=verb):
-                goal = verb + " all my sessions for project Atlas until I say stop"
+        for goal in ("Watch all my sessions for project Atlas until I say stop",
+                     "Manage all my sessions for project Atlas until I say stop",
+                     "Handle all of my Atlas sessions while I am gone"):
+            with self.subTest(goal=goal):
                 x = self.project_agents(goal)
                 s = Fake(host=x.part.host, epoch=1, terppilot=Fake(steps=[], written=[]),
                          pending=False, dictation=Fake(on=False), push=Mock())
                 s.standing = w = horizon.Watch(1, goal, "sessions", s)
-                self.assertEqual(w.local_alerts, verb == "Watch")
+                self.assertEqual(w.local_alerts, goal.startswith("Watch"))
                 self.assertEqual(w.last, {"codex": {("build", "working", None)}})
 
                 def poll():
                     clock.now += 10
                     s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
                     return w.next_job(s)
+
+                if goal.startswith("Handle"):
+                    with patch.object(x.adapter, "list", side_effect=TimeoutError):
+                        self.assertIsNone(poll())
+                    self.assertIn("reconnect", w.line.lower())
 
                 x.other.update(state="needs_you", updated=2)
                 self.assertIsNone(poll())
@@ -4702,7 +4746,7 @@ class Calls(unittest.TestCase):
                 x.target.update(state="needs_you", updated=3)
                 self.assertEqual(poll(), (1, goal, [], w))
                 self.assertEqual(w.last, {"codex": {("build", "needs_you", 3)}})
-                if verb == "Watch":
+                if goal.startswith("Watch"):
                     self.assertIn("needs you", w.announcement)
                 else:
                     self.assertEqual(w.due, {"codex"})
