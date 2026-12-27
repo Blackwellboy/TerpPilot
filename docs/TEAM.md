@@ -134,7 +134,7 @@ It works with your threads there, whichever agent is in them, and it knows which
 
 | Say | |
 |---|---|
-| "Go to the login thread." "Switch to the price list one." | Opens it. If two fit, it asks which |
+| "Go to the login thread." "Switch to the price list one." | Opens it. If two fit, it asks which. When two projects have a thread with that name, say the project as well, or just the project when it asks |
 | "Back to the other thread." "Switch back." "Go to the one before that." | Where you were before, and where you were before that |
 | "Open the thread that is waiting for me." | Or one that is done, or still working |
 | "Which threads are done?" "Which threads are working?" "Is the login thread done yet?" | By name |

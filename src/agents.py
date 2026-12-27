@@ -452,6 +452,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
     pull_turn, retry_eyes = 0, False            # a cancelled lookup cannot create another watch
     wording, draft = {}, None                   # nothing is being worked out for him, see write_out()
     AGAIN = .5                                  # seconds after his no in which he may already have said what should be different
+    choices = None                              # the threads behind the last "Which one?"
     LOOKS, AWAY = 8, 20                         # seconds between two looks for a closed chat; how many misses until he is told
     WATCHES, READS, HOLDS = 30, 12, 30          # seconds between two looks who waits for him; how long he has a question to himself that is in front of him; how long one waits for him to finish
 
@@ -480,7 +481,6 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         self.shown_t3 = {}                      # identity and pending request for the 24 displayed threads
         self.shown_terminal = {}              # opaque view identity for each OMP chat and Tern pane
         self.meant = None                       # (the conversation that was spoken of last, when): that is where "go there" leads
-        self.choices = None                     # the threads behind the last "Which one?"
         self.card = None                        # (app, id) of the conversation he has open over the bar
         self.shown_hermes = {}
         self.wondered = 0.0                     # when he was asked which pull request he means
