@@ -8,6 +8,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### New
 
+- **Your version and updates, under the logo.** The panel shows which version you have, tells you when a newer one is out, and updates with one click and your yes. From 0.4.22 or older, close TerpPilot and run `update.cmd` once to get there. Try this: "Update yourself."
 - **Point while you talk.** "This", "these three" and "there" mean what your mouse was on at that word. It outlines what it understood first, and asks when two things are equally near. Try this: "Put this there."
 - **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
 - **Captions on anything that plays.** Small white lines at the bottom of the screen, made on your PC, also translated into English. They stay until you stop them or it goes quiet. "Hear what the PC plays" has to be on in Settings. Try this: "Put captions on this video."
@@ -25,8 +26,9 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Skills.** It uses those of your Claude Code plugins and of the project you have open, and writes a new one from what you just did together. You see it before it is saved. Try this: "Make a skill out of what we just did, and call it weekly report."
 - **A history for every agent.** What you asked, exactly what was sent to it, what came back, and what it asked you. In the panel, under Agents. Try this: "What did you tell Codex?"
 - **Your threads in T3 Code.** Ask what they do, write to them, start new ones, and open one in a third of a second. It knows which one you had open before. Try this: "Back to the other thread."
-- **Your OMP sessions.** [Connect OMP](docs/TEAM.md#omp) on Windows and reopen your sessions. Ask one by name, start a new one with your OK, or hear when one needs you. Try "Ask OMP what is left to do."
-- **Your agents in Tern.** [Connect Tern](docs/TEAM.md#tern) on Windows to message an agent, bring it to the front or start a new tab. Check the pane for replies when Tern accepts or queues a message. Try "Go to the Claude one in Tern."
+- **Hermes Agent.** Ask it, start a new chat or stop its work by voice. You see the message and the folder before anything starts. It can also run in your T3 Code projects, and it can use your PC through TerpPilot once you allow it. [Set it up](docs/TEAM.md#hermes-agent). Try this: "Ask Hermes to draft a test plan."
+- **Your OMP sessions.** [Connect OMP](docs/TEAM.md#omp) on Windows and reopen your sessions. Ask one by name, start a new one with your OK, or hear when one needs you. Try this: "Ask OMP what is left to do."
+- **Your agents in Tern.** [Connect Tern](docs/TEAM.md#tern) on Windows to message an agent, bring it to the front or start a new tab. Check the pane for replies when Tern accepts or queues a message. Try this: "Go to the Claude one in Tern."
 - **What your agents did while you were away.** It reads what was said in their chats in that time and tells you in two or three sentences, what waits for you first. Try this: "Read the last hour of my agents' chats and give me a summary."
 - **The pull requests of your threads in T3 Code.** Which ones have a failed check, a conflict or a review, and it tells you when one is merged. Try this: "How are my PRs doing?"
 - **The Minecraft teammate gets through a night and builds.** It makes iron tools and food, guards you, smelts, fills your chest, and builds where you look. For more than 100 blocks it shows the corners and asks first. It is an add-on, off until you [set it up](docs/MINECRAFT.md). Try this: "Build a wall from here to there, three high."
