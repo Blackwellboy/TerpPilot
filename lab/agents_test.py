@@ -13,6 +13,7 @@ from types import SimpleNamespace
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, ROOT)
 import agents                                                                   # noqa: E402
+import horizon                                                                  # noqa: E402
 import pc                                                                       # noqa: E402
 from agents import APPS, ME, NOTE, Agents, brief, promises, spoken, upto                      # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, receipt_for      # noqa: E402
@@ -45,14 +46,18 @@ class App(Adapter):
             raise self.down
         return [dict(app=self.name, id=i, title=t, state=s, updated=time.time() - age, status=st, extra="", steps=0) for i, t, s, age, st in self.rows]
 
-    def send(self, conv, text, sender=None, note="", wait=True):
+    def send(self, conv, text, sender=None, note="", wait=True, *, cancelled=None):
         if conv["status"] == "closed":
             raise NotOpen(self.name + ": that session is closed")
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         self.sent.append((conv["id"], text, sender, note))
         self.talk[conv["id"]] = [dict(role="inbox", text=text, at=time.time())], time.time()
         return receipt_for(text)
 
-    def new(self, text, title=None, model=None, sender=None, note="", cwd=None, wait=True):
+    def new(self, text, title=None, model=None, sender=None, note="", cwd=None, wait=True, *, cancelled=None):
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         conv = dict(app=self.name, id="n1", title=title, state=WORKING, updated=time.time(), status="", extra="", steps=0, receipt=receipt_for(text))
         if not self.lose:
             self.talk["n1"] = [dict(role="inbox", text=text, at=time.time())], time.time()
@@ -161,6 +166,252 @@ def older_panel_thread():
         a.close()
 
 
+def stop_before_dispatch(at, restart=False, ordinary=False):
+    """The local Stop leaves background work alone. Even a quick restart cannot revive this send."""
+    from unittest.mock import patch
+    from agent_connect.adapters import codex
+
+    h = Host("Share the report" if ordinary else "Tell the one fixing the login bug to stop.", yes=True)
+    h.terppilot = SimpleNamespace(halted=False, window=None)
+    h.s = SimpleNamespace(epoch=1, terppilot=h.terppilot)
+    rows = App("codex", [("x1", "Fix login bug", WORKING, 10, "active")])
+    ad = codex.CodexAdapter()
+    ad.list = rows.list
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(h, Hub({"codex": ad}))
+    a.private, a.session_rules = lambda *args: False, lambda: ()
+    checked, approve, queued = a.still_open, h.approve, []
+
+    def stop():
+        # Session.stop() cancels this job but Host.KEEPS exempts agent waits.
+        h.s.epoch += 1
+        h.terppilot.halted = True
+        a.letgo()
+        if restart:
+            h.terppilot.halted = False
+
+    def approved(*args):
+        yes = approve(*args)
+        if at == "approval":
+            stop()
+        return yes
+
+    def relist(*args, **kwargs):
+        row = checked(*args, **kwargs)
+        if at == "relist":
+            stop()
+        return row
+
+    def server():
+        if at in ("queue", "background"):
+            stop()
+        return SimpleNamespace(call=lambda method, params, **kw: queued.append((method, params["threadId"])))
+
+    try:
+        with patch.object(h, "approve", approved), patch.object(a, "still_open", relist), \
+                patch.object(ad, "_server", server), patch.object(codex, "_later"), \
+                patch.object(a, "book"), patch.object(a, "follow"), patch.object(a, "seen", return_value="queued"):
+            if at == "background":
+                # A separately approved hand_over still owns its pending message.
+                saved = dict(app="codex", id="x1", text="Report the test results.")
+                a.kept.append(saved)
+                a.deliver(rows.list()[0], saved["text"], False, waiting=lambda: saved in a.kept)
+            else:
+                try:
+                    if ordinary:
+                        with patch.object(a, "find", return_value=rows.list()[0]), patch.object(a, "allow", side_effect=lambda *args: h.approve("Fix login bug in Codex")):
+                            result = a.serve(dict(act="send", to="Fix login bug", text="Share the report"))
+                    else:
+                        result = a.serve(a.quick(h.said))
+                except pc.Trouble:
+                    assert at != "uninterrupted"
+                else:
+                    assert at == "uninterrupted", (at, restart, queued, result)
+                    assert ("gets it next" if ordinary else "cannot confirm") in result
+                assert len(h.asked) == 1 and "Fix login bug in Codex" in h.asked[0]
+            assert h.s.epoch == (1 if at == "uninterrupted" else 2)
+            expected = [("thread/queue/add", "x1")] if at in ("uninterrupted", "background") else []
+            assert queued == expected and not a.kept, (at, restart, queued, a.kept)
+    finally:
+        a.close()
+
+
+def stop_before_new_chat(at):
+    """A new chat can spend time picking a project, getting a yes, and connecting."""
+    from unittest.mock import patch
+
+    a, h, apps = made("Start a new Codex chat", yes=True)
+    h.terppilot = SimpleNamespace(halted=False, window=None)
+    h.s = SimpleNamespace(epoch=1, terppilot=h.terppilot)
+    ad = apps["codex"]
+    a.private = lambda *args: False
+    sent = []
+    create = ad.new
+
+    def allow(*args, **kwargs):
+        h.asked.append(args[0])
+        if at == "approval":
+            h.s.epoch += 1
+        return True
+
+    def launch(text, *args, cancelled=None, **kwargs):
+        if at == "connecting":
+            a.stop()
+        if cancelled and cancelled():
+            raise ConnectError("Stopped")
+        sent.append(text)
+        return create(text, *args, **kwargs)
+
+    try:
+        step = dict(act="new", app="Codex", text="Report on the tests.", pack=True, folder=str(LAB))
+        with patch.object(h, "approve", allow), patch.object(ad, "new", launch), \
+                patch.object(a, "book"), patch.object(a, "seen", return_value=True), patch.object(a, "follow"):
+            if at == "approved":
+                a.serve(step)
+            else:
+                fails(lambda: a.serve(step))
+        assert len(h.asked) == 1
+        assert sent == ([step["text"]] if at == "approved" else []), (at, sent)
+    finally:
+        a.close()
+
+
+def background_briefing(at):
+    """Local Stop spares a briefing in progress, but it still needs its own yes."""
+    from unittest.mock import patch
+
+    h = Host("Brief Receipts in Codex on what Claude did.")
+    h.terppilot = SimpleNamespace(halted=False, window=None)
+    h.s = SimpleNamespace(epoch=1, terppilot=h.terppilot)
+    ad = App("codex", [("x1", "Receipts", IDLE, 10, "idle")])
+    source = App("claude", [("c1", "Cart", IDLE, 12, "idle")])
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(h, Hub({"claude": source, "codex": ad}))
+    a.private, a.session_rules = lambda *args: False, lambda: ()
+    started, release, workers = threading.Event(), threading.Event(), []
+    report = "Briefing on Cart\nGoal: a discount.\nChanged: cart.py.\nTests: not run."
+    text = "" if at == "brief" else "Check the discount."
+    message = "\n\n".join(filter(None, (text, report)))
+    briefing = {"act": "brief", "from": "Cart", "to": "Receipts", "text": text}
+
+    def pack(conv, folder):
+        workers.append(threading.current_thread())
+        started.set()
+        assert release.wait(4) and conv["id"] == "c1"
+        return report, None
+
+    def approve(what, item="", many=(), **kwargs):
+        h.asked.append((what, many, list(ad.sent)))
+        if at == "approval":
+            a.stop()
+        elif at == "foreground":
+            h.s.epoch += 1   # a new job already cleared halted
+            a.letgo()
+        return at != "decline"
+
+    try:
+        with patch.object(a, "pack", pack), patch.object(h, "approve", approve), \
+                patch.object(a, "book"), patch.object(a, "follow"), patch.object(a, "seen", return_value="landed"):
+            if at in ("Cart", "Receipts", "registered", "lookup"):
+                # Stop while a real lookup is returning a valid row, or after
+                # registration but before the worker gets a chance to run.
+                find, looked = a.find, []
+
+                def lookup(name, **kwargs):
+                    row = find(name, **kwargs)
+                    looked.append(name)
+                    if name == at:
+                        a.stop()
+                    return row
+
+                # Other Agents instances can still be warming up on their
+                # own threads. Suspend only work dispatched by this call.
+                caller, scheduled = threading.current_thread(), []
+
+                def schedule(*args, **kwargs):
+                    if threading.current_thread() is not caller:
+                        return threading.Thread(*args, **kwargs)
+                    scheduled.append(kwargs["target"])
+                    return SimpleNamespace(start=lambda: None)
+
+                with patch.object(a, "find", lookup), patch.object(agents, "threading", wraps=threading, Thread=schedule):
+                    if at in ("Cart", "Receipts"):
+                        fails(lambda: a.serve(briefing))
+                        assert looked == (["Cart"] if at == "Cart" else ["Cart", "Receipts"])
+                        assert not scheduled and not a.writing, (at, scheduled, a.writing)
+                    else:
+                        a.serve(briefing)
+                        assert looked == ["Cart", "Receipts"] and a.writing and a.cancellable()
+                        target, = scheduled
+                        if at == "registered":
+                            a.stop()
+                            assert not a.cancellable()
+                            a.serve(briefing)   # the same words can start a new briefing
+                            assert len(scheduled) == 2
+                        release.set()
+                        worker = threading.Thread(target=target, daemon=True)
+                        worker.start()
+                        worker.join(4)
+                        if at == "registered":
+                            assert a.cancellable()   # the old worker did not retire the new one
+                            a.stop()
+                        assert not worker.is_alive() and not a.writing
+                if at != "lookup":
+                    assert not started.is_set() and not h.known and not h.asked and not ad.sent and not a.kept
+                    return
+            elif at == "foreground":
+                # A step containing the same pack is still an ordinary foreground request.
+                request = dict(act="ask", to=["Receipts"], text=text, pack=report)
+                h.terppilot.halted = True
+                fails(lambda: a.serve(request))
+                assert not h.asked and not ad.sent
+                h.terppilot.halted = False
+                fails(lambda: a.serve(request))  # local Stop during approval
+            else:
+                a.serve(briefing)
+                assert started.wait(4)
+                if at == "writing":
+                    a.stop()
+                else:
+                    h.s.epoch += 1
+                    h.terppilot.halted = True
+                    a.letgo()
+                release.set()
+                workers[0].join(4)
+                assert not workers[0].is_alive() and not a.writing
+            card = ("Send this to Receipts in Codex", [line for line in message.splitlines() if line], [])
+            assert h.asked == ([] if at == "writing" else [card]), (at, h.asked, h.spoken, h.logged)
+            expected = [("x1", message, ME, agents.ASKED if text else NOTE)] if at in ("accept", "brief", "lookup") else []
+            assert ad.sent == expected and not source.sent and not a.kept, (at, ad.sent, h.spoken)
+    finally:
+        release.set()
+        a.close()
+
+
+def cancellable_work():
+    """Only independent work still waiting here counts for Stop everything."""
+    from unittest.mock import patch
+
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, _, _ = made()
+    try:
+        gone = threading.Event()
+        held = [dict(name="Receipts")]
+        with patch.object(a, "retry_eyes", True):
+            assert not a.cancellable()   # persisting a previous cancellation, no live watch
+        for work in (dict(reads=a.sums), dict(eyes=[{}]), dict(kept=held),
+                     dict(was=dict(open=[{}], kept=[])), dict(was=dict(open=[], kept=held)),
+                     dict(open={"one": dict(gone=gone)})):
+            assert not a.cancellable()
+            with patch.multiple(a, **work):
+                assert a.cancellable() and not gone.is_set()
+                a.stop()
+                assert not a.cancellable()
+        assert gone.is_set()
+    finally:
+        a.close()
+
+
 def stop_by_task():
     from unittest.mock import patch
     from agent_connect.adapters import claude as adapter
@@ -169,6 +420,17 @@ def stop_by_task():
     import words
 
     raw = "Tell the one fixing the login bug to stop."
+    for ordinary in (False, True):
+        for at in ("approval", "relist", "queue"):
+            for restart in (False, True):
+                stop_before_dispatch(at, restart, ordinary)
+        stop_before_dispatch("uninterrupted", ordinary=ordinary)
+    stop_before_dispatch("background")
+    for stage in ("approved", "approval", "connecting"):
+        stop_before_new_chat(stage)
+    cancellable_work()
+    for at in ("Cart", "Receipts", "registered", "lookup", "accept", "brief", "decline", "writing", "approval", "foreground"):
+        background_briefing(at)
     assert not words.is_stop(raw) and not any(begun.stops(raw))
     assert words.is_stop("Stop") and begun.stops("Stop")[1]
     with patch.object(agents.parts, "stays", return_value=True):
@@ -333,6 +595,30 @@ def stop_identity(a, h, claude, codex, send, text):
     with patch.object(ad, "_reg", return_value=desktop):
         assert ad._send_reg(dict(ad._conv(desktop, record), _targeted_stop=True)) is desktop
         assert not ad._conv(desktop, dict(record, cliSessionId="c2"))["_stop_source"]
+    # A local Stop while the adapter is looking up the destination must
+    # prevent a write, including after the connection is established.
+    for interrupt in (1, 2, 3):
+        checks = iter([False] * (interrupt - 1) + [True])
+        with patch.object(ad, "_reg", return_value=reg), patch.object(ad, "_size", return_value=0), \
+                patch.object(adapter, "_sessions_dir", return_value="mock"), \
+                patch.object(adapter, "open", mock_open(read_data='{"peerToken":"fixture"}'), create=True), \
+                patch.object(adapter, "ctypes") as api:
+            pipe = api.windll.kernel32
+            pipe.CreateFileW.return_value = 45
+            def write(handle, data, count, wrote, other):
+                wrote._obj.value = count
+                return True
+            import ctypes
+            api.c_void_p, api.wintypes, api.byref = ctypes.c_void_p, ctypes.wintypes, ctypes.byref
+            pipe.WriteFile.side_effect = write
+            try:
+                ad.send(target, text, cancelled=lambda: next(checks))
+            except ConnectError as e:
+                assert "Stopped" in str(e)
+            else:
+                raise AssertionError("a cancelled request reached the message frame")
+            assert pipe.WriteFile.call_count == (1 if interrupt == 3 else 0)
+            assert pipe.CloseHandle.call_count == (1 if interrupt > 1 else 0)
     # The PID fallback is still valid for ordinary messages, not targeted stops.
     bare = dict(reg, sessionId=None)
     with patch.object(ad, "_reg", return_value=bare):
@@ -586,6 +872,7 @@ def partial_targets():
     """A missing list must not turn one of two active chats into the only possible recipient."""
     from unittest.mock import patch
 
+    partial_status()
     with patch.object(agents.parts, "stays", return_value=True):
         a, h, apps = made(agy=NotOpen("agy: Antigravity is not open"))
     try:
@@ -630,6 +917,46 @@ def partial_targets():
         a.close()
 
 
+def partial_status():
+    """A short panel, a truly partial index and then a complete read of the same app."""
+    from unittest.mock import patch
+    old = [(str(i), "Old notes", IDLE, i, "idle") for i in range(500)]
+    active = ("active", "Compiler", WORKING, 2, "active")
+    app = App("codex", old[:80] + [active])
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, h, _ = desk(apps={"codex": app})
+    a.private, a.session_rules = lambda *args: False, lambda: ()
+    a.task = a.asks = lambda *_: ""
+    try:
+        working = ("which agents in codex are working", "what is codex doing")
+        for text in working:
+            assert "Compiler" in a.serve(a.quick(text)) and a.lately()["id"] == "active"
+        app.rows = old + [active]
+        for text in (*working, "which agents are done", "who is waiting", "what are my agents doing"):
+            a.about_these([app.list()[-1]])
+            said = a.serve(a.quick(text))
+            assert "only check some sessions in Codex" in said and not a.lately(), (text, said)
+            assert not any(w in said.lower() for w in ("none", "nothing", "last one", "old notes", "compiler")), said
+        app.rows = [active] + old[:-1] + [("other", *active[1:])]
+        for text in working:
+            said = a.serve(a.quick(text))
+            assert "Compiler" in said and "only check some sessions" in said and not a.lately(), said
+        fails(lambda: a.serve(dict(act="doing", app="codex", name="Compiler in Codex")), "some sessions")
+        with patch.object(a, "allow", side_effect=AssertionError("an incomplete list chose a recipient")):
+            for name in ("that one", "the one that is working", "Compiler", "Compiler in Codex", "Codex"):
+                fails(lambda: a.serve(dict(act="send", to=name, text="Run tests")), "which")
+        with patch.object(a, "look", side_effect=AssertionError("unknown app widened the list")):
+            fails(lambda: a.waiting("claude"), "that app")
+        assert not h.asked and not app.sent and not a.kept
+        app.rows = [active]
+        assert a.serve(a.quick(working[0])) == "One is working in Codex: Compiler."
+        assert a.find("that one", reach=True)["id"] == "active"
+        app.rows = []
+        assert a.serve(a.quick(working[1])) == "Nothing is working in Codex now."
+    finally:
+        a.close()
+
+
 class Desk(App):
     """An app whose chats answer when the test says so: words(id, text). One turn at a time, like the real ones."""
 
@@ -637,7 +964,9 @@ class Desk(App):
         super().__init__(name, rows, down)
         self.log, self.at_work = {}, set()
 
-    def send(self, conv, text, sender=None, note="", wait=True):
+    def send(self, conv, text, sender=None, note="", wait=True, *, cancelled=None):
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         row = next(r for r in self.rows if r[0] == conv["id"])
         if self.down or row[4] == "closed":
             raise NotOpen(self.name + ": that session is closed. Open it once, then it can be reached")
@@ -850,6 +1179,230 @@ def codex_waiting():
         assert "Private reply" in a.read(row) and reads == [True]
     finally:
         a.close()
+
+
+def project_codex_dispatch():
+    """Drive the real Codex question recheck, but never start its helper."""
+    from unittest.mock import patch
+    from agent_connect.adapters import codex
+    goal = "Manage all my sessions for project Atlas until I say stop"
+    title, text = "Fix the checkout flow", "Please run the tests."
+    row = dict(app="codex", id="x1", extra=r"C:\work\Atlas", title=title, state=NEEDS_YOU,
+               status="active", _request=(("waitingOnUserInput", "marker"),), _live_turn=hash("question"))
+
+    for case in ("stop", "halt", "gone", "pilot", "scope", "hub", "disabled", "privacy", "folder", "question", "same"):
+        scope = horizon.project_scope(goal)
+        app, calls = codex.CodexAdapter(), []
+        app.list = lambda limit: [dict(row)]
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(goal, yes=True, apps={"codex": app})
+        hub, expired = a.hub, threading.Event()
+        h.addons = {"agents": a}
+        h.terppilot = pilot = SimpleNamespace(halted=False, gone=expired.is_set, session_scope=scope)
+        a.private, a.session_rules = lambda *args: False, lambda: (1, 1)
+
+        def rpc(method, params, timeout, *, cancelled=None):
+            calls.append(method)
+            assert params["threadId"] == row["id"] and len(h.asked) == 1
+            if method == "thread/read":
+                return dict(thread=dict(id="x1", status=dict(type="active", activeFlags=["waitingOnUserInput"])))
+            if method == "thread/turns/list":
+                if case == "stop":
+                    a.stop()
+                elif case == "halt":
+                    pilot.halted = True
+                elif case == "gone":
+                    expired.set()
+                    pilot.gone = lambda: False  # a later run cannot restore this one's permission
+                elif case == "pilot":
+                    h.terppilot = None
+                elif case == "scope":
+                    pilot.session_scope = horizon.project_scope(goal)
+                elif case == "hub":
+                    a.hub = None
+                elif case == "disabled":
+                    h.addons.clear()
+                elif case == "privacy":
+                    a.session_rules = lambda: (1, 2)
+                elif case == "folder":
+                    a.private = lambda app, title="": title == row["extra"]
+                return dict(data=[dict(id="replacement" if case == "question" else "question", status="inProgress")])
+            assert method == "thread/queue/add" and text in str(params["input"])
+            assert cancelled is not None and not cancelled()
+            return {}
+
+        app._server = lambda: SimpleNamespace(call=rpc)
+        try:
+            with patch.object(codex, "_later") as later, patch.object(a, "book") as book:
+                report = a.serve(horizon.SessionRead(act="status", scope=scope))
+                assert "Fix checkout flow in Codex" not in report and "marker" not in report, report
+                refs = json.loads(report[report.index("["):])
+                assert refs == [title + " in Codex"]
+                send = lambda: a.serve(horizon.SessionRead(act="send", to=refs[0], text=text, scope=scope))
+                if case == "same":
+                    assert "submitted" in send()
+                    fails(send)  # consumes this list even on success
+                else:
+                    fails(send)
+                assert calls == ["thread/read", "thread/turns/list"] + ["thread/queue/add"] * (case == "same"), case
+                assert book.call_count == later.call_count == int(case == "same") and not a.kept, case
+                assert len(h.asked) == 1 and "Atlas / " + refs[0] in h.asked[0] and text in h.asked[0]
+        finally:
+            a.hub = hub
+            a.close()
+
+
+def project_sessions():
+    """A watch can reply only to the waiting session it saw in this project."""
+    from unittest.mock import patch
+    from agent_connect.core import ThreadList
+    goal = "Manage all my sessions for project Atlas until I say stop"
+    title, text = "Review parser", "Please report the first failing test."
+    atlas, billing = r"C:\work\Atlas", r"C:\work\Billing"
+    send = dict(act="send", to=title, text=text)
+
+    def attempt(step=send, *, listed=True, change=None, duplicate=False, working=False, decline=False, success=False,
+                service="codex", before=None, partial=None, withheld=False, restart=None):
+        scope = horizon.project_scope(goal)
+        assert scope is not None
+        target = dict(app="codex", id="x1", title=title, extra=atlas, state=NEEDS_YOU, status="active",
+                      steps=0, updated=time.time(), _request=(("waitingOnUserInput", "turn-1"),), _live_turn=1)
+        if service == "t3":
+            target.update(app=service, _project="project-key", place="Atlas", _request=(7,))
+        if service == "claude":
+            target.update(app=service, _binding=[True, "host", 1, None], _stop_source=("host", False),
+                          _pid=12, _request=(), status="waiting")
+        if before:
+            target.update(before)
+        other = dict(target, id="x2", title="Audit invoices", extra=billing, place="Billing", _project="other",
+                     _request=(("waitingOnUserInput", "turn-2"),))
+        if working:
+            target.update(state=WORKING, _request=())
+        rows = [target, other]
+        if duplicate:
+            rows.append(dict(target, id="x3", title=title + " in Codex", state=WORKING) if duplicate == "qualified"
+                        else dict(target, id="x3"))
+        app = Desk(service, [(r["id"], r["title"], r["state"], 0, r["status"]) for r in rows])
+        def listing(limit):
+            if partial == "after approval" and h.asked:
+                return ThreadList([dict(target)], limit, partial=True)
+            return ThreadList([dict(r) for r in rows], limit)
+        app.list = listing
+        app.words("x2", "Private billing transcript.")
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(goal, apps={service: app})
+        a.private = lambda *args: False
+        a.session_rules = lambda: (1, 1)
+
+        if restart:
+            h.s = SimpleNamespace(epoch=1)
+            original = app.send
+
+            def dispatch(*args, **options):
+                if restart == "dispatch":
+                    h.s.epoch += 1  # Stop and a fresh call cleared the short-lived halted flag
+                return original(*args, **options)
+            app.send = dispatch
+
+        def approve(what, item="", **options):
+            h.asked.append(what)
+            if restart == "approval":
+                h.s.epoch += 1
+            if change:
+                target.update(change)  # same Codex id, different destination or question
+            return not decline
+
+        def call(request):
+            return a.serve(horizon.SessionRead(dict(do="agent", **request), scope=scope))
+
+        h.approve = approve
+        try:
+            with patch.object(app, "read", wraps=app.read) as read, patch.object(a, "book"), patch.object(a, "follow"), \
+                    patch.object(a, "keep", side_effect=AssertionError("queued a scoped reply")) as keep, \
+                    patch.object(a, "check", side_effect=AssertionError("started a project check")) as check:
+                if listed:
+                    status = call(dict(act="status"))
+                    assert other["title"] not in status and "turn-1" not in status and "turn-2" not in status, status
+                    if withheld or duplicate:
+                        assert target["title"] not in status, status
+                    elif not working:
+                        assert target["title"] in status, status
+                    assert not read.called and not h.asked and not app.sent
+                    if partial == "read":
+                        app.list = lambda limit: ThreadList([target], limit, partial=True)
+                        fails(lambda: call(dict(act="read", to=title)), "verify")
+                        assert not scope.listed and not read.called
+                        app.list = listing
+                    if partial in ("empty", "visible"):
+                        visible = [] if partial == "empty" else [target]
+                        app.list = lambda limit: ThreadList(visible + [other], limit, partial=True)
+                        for act in ("status", "waiting"):
+                            report = horizon.SessionRead(do="agent", act=act, scope=scope)
+                            said = a.serve(report)
+                            assert "couldn't check every session" in said and "0 waiting" not in said and "0 working" not in said, said
+                            assert (title in said) == bool(visible) and other["title"] not in said, said
+                            assert report.incomplete == {service} and not scope.listed
+                        app.list = listing     # a recovered app still needs an explicit fresh status
+                        fails(lambda: call(dict(act="read", to=title)))
+                        assert not read.called
+                if step["act"] == "more":
+                    cached = dict(conv=other, text="Private billing answer.", heard=False, pos=0)
+                    a.latest = a.answers["codex", "x2"] = cached
+                if success:
+                    answer = call(step)
+                    assert "submitted" in answer and "has it" not in answer, answer
+                    assert app.sent == [("x1", text, ME, NOTE)], app.sent
+                    fails(lambda: call(step))
+                    assert len(app.sent) == 1 and not a.follow.called
+                else:
+                    fails(lambda: call(step))
+                    assert not app.sent, (step, change, app.sent)
+                assert len(h.asked) == int(success or decline or bool(change) or bool(restart) or partial == "after approval"), (step, change, h.asked)
+                if h.asked:
+                    assert title in h.asked[0] and text in h.asked[0] and other["title"] not in h.asked[0], h.asked
+                assert all(c.args[0]["id"] == "x1" for c in read.call_args_list), read.call_args_list
+                if step["act"] == "more":
+                    assert not cached["heard"] and not cached["pos"]
+                assert not keep.called and not check.called and not a.kept and not a.open
+        finally:
+            a.close()
+
+    project_codex_dispatch()
+    attempt(success=True)
+    for partial in ("empty", "visible", "read", "after approval"):
+        attempt(partial=partial)
+    for source in ("codex", "t3", "claude"):
+        attempt(service=source, restart="approval")
+        attempt(service=source, restart="dispatch")
+        if source != "codex":
+            attempt(service=source, success=True)
+    attempt(service="t3", change=dict(_project="another"))
+    attempt(service="t3", change=dict(_request=(8,)))
+    attempt(service="claude", change=dict(_pid=15))
+    attempt(service="claude", change=dict(_stop_source=None))
+    attempt(service="claude", change=dict(_binding=[True, "host", 2, None]))
+    for facts in (dict(_live_turn=None), dict(_request=(("waitingOnUserInput", None),)),
+                  dict(_request=(("waitingOnApproval", "turn-1"),))):
+        attempt(before=facts)
+    attempt(decline=True)
+    attempt(listed=False)
+    attempt(working=True)
+    attempt(duplicate=True)
+    attempt(duplicate="qualified")
+    attempt(dict(send, to="Fix checkout flow in Codex"), before=dict(title="Fix the checkout flow"))
+    for hidden in ("Review " + "x" * 60, 'Review "private"', "Review\nnotes"):
+        attempt(dict(send, to=hidden), before=dict(title=hidden), withheld=True)
+    with patch.object(agents.privacy, "scrub", side_effect=lambda text: text.replace("restricted", "[hidden]")):
+        attempt(dict(send, to="Review restricted"), before=dict(title="Review restricted"), withheld=True)
+    for change in (dict(title="Review lexer"), dict(place="Billing"), dict(_project="replacement"), dict(extra=billing),
+                   dict(extra=r"D:\folder\other\Atlas"), dict(_request=(("waitingOnUserInput", "turn-3"),)), dict(status="closed"),
+                   dict(_live_turn=2), dict(_live_turn=None), dict(updated=1), dict(_binding=["a"]), dict(_path="other"),
+                   dict(state=WORKING)):
+        attempt(change=change)
+    for step in (dict(send, act="ask"), dict(send, to="Audit invoices"), dict(send, to="parser"), dict(send, to=[title, "Audit invoices"]),
+                 dict(send, **{"from": "Audit invoices"}), dict(send, pack="Private billing answer."), dict(send, folder=billing),
+                 dict(act="more", of=["codex", "x2"]), dict(act="check", to="Audit invoices"), dict(act="read", to="Audit invoices")):
+        attempt(step)
 
 
 def chief():
@@ -1249,6 +1802,7 @@ def first_words():
 
 def long_work():
     """After its message an agent works for an hour. By then the message stands before the part that was read, so the answer never counted as one and he waited for ever."""
+    from unittest.mock import patch
     from agent_connect.adapters.agy import AgyAdapter
     from agent_connect.adapters.agy_client import Agy
     step = lambda kind, **more: dict(type="CORTEX_STEP_TYPE_" + kind, **more)
@@ -1262,9 +1816,27 @@ def long_work():
         assert got["seen"] and got["done"] and got["text"] == "All 41 passed.", got
     assert reads and set(reads) == {"a1"}
 
+    selected = ad.resolve("Build")
+    stopped = threading.Event()
+    # The summary lookup can block after approval. A later Stop, inside
+    # SendAgentMessage itself, must not discard a receipt or trigger a retry.
+    with patch.object(client, "rpc", side_effect=lambda *args, **kw: stopped.set()) as rpc:
+        with patch.object(client, "conversations", side_effect=lambda: stopped.set() or [dict(selected, steps=9)]):
+            try:
+                ad.send(selected, "Run tests.", cancelled=stopped.is_set)
+            except ConnectError as e:
+                assert "Stopped" in str(e) and stopped.is_set() and not rpc.called
+            else:
+                raise AssertionError("Stop during the summary lookup did not prevent a send")
+        with patch.object(client, "conversations", return_value=[dict(selected, steps=9)]):
+            stopped.clear()
+            sent = ad.send(selected, "Run tests.", cancelled=stopped.is_set)
+            assert sent["base"] == 9 and stopped.is_set() and rpc.call_count == 1
+            assert rpc.call_args.args[0] == "SendAgentMessage" and rpc.call_args.args[1]["recipient"] == "a1"
+            assert ad.send(selected, "Background check.")["base"] == 9 and rpc.call_count == 2
+
     # The selected conversation vanishes between listing it and reading it.
     # Its ID can still be a useful search term, never permission to read a sibling.
-    selected = ad.resolve("Build")
     for sibling in (dict(id="a10", title="Other"), dict(id="b2", title="Report about a1")):
         client.conversations = lambda: [sibling]
         assert ad.resolve("a1")["id"] == sibling["id"]
@@ -1313,8 +1885,10 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["identity"]:
         claude_identity()
         stop_by_task()
+    elif sys.argv[1:2] == ["project"]:
+        project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, project_sessions, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

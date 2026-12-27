@@ -35,6 +35,43 @@ def says():
         accounts.subprocess.run = lambda *a, code=code, said=text, **k: Fake(returncode=code, stdout=said, stderr="")
         check(f"{who} says {text[:28]!r}: {want}", accounts.state(who) == want, accounts.state(who))
 
+    for text, want in [('{"loggedIn": true}', "in"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "extra": 7}', "in"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "pro", "orgName": "Console"}', "in"),
+                       ('{"loggedIn": true, "authMethod": "api_key"}', "key"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "apiKeySource": "ANTHROPIC_API_KEY"}', "key"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "Console"}', "key"),
+                       ('{"loggedIn": true, "authMethod": "oauth", "subscriptionType": "metered"}', "key"),
+                       ('{"loggedIn": true, "subscriptionType": "pay_as_you_go"}', "key"),
+                       ('{"loggedIn": true, "subscriptionType": ["max"]}', "unknown"),
+                       ('{"loggedIn": true, "apiProvider": "bedrock"}', "unknown"),
+                       ('{"loggedIn": false, "apiKeySource": "ANTHROPIC_API_KEY"}', "out")]:
+        accounts.subprocess.run = lambda *a, said=text, **k: Fake(returncode=0, stdout=said, stderr="")
+        check("the picker verifies plan access separately from CLI login", accounts.state("claude", plan=True) == want)
+        check("an intentional CLI setup still works", accounts.state("claude") == ("out" if want == "out" else "in"))
+    check("the Claude warning names the API key instead of the plan",
+          accounts.words("claude", "key") == ("Sign in with Claude", accounts.BILLED, True))
+
+    import disguise
+    previous, asked = accounts.MAIL[:], accounts.ASKED[0]
+    def protected(mail):
+        return disguise.address("send to " + mail, "look up the weather", accounts.address())
+    try:
+        accounts.MAIL.clear()
+        for text, want in [('{"email":"first.user@example.invalid"}', "unknown"),
+                           ('{"loggedIn":true,"subscriptionType":"max","email":"first.user@example.invalid"}', "in"),
+                           ('unreadable', "unknown"), ('[]', "unknown"), ('{}', "unknown"),
+                           ('{"loggedIn":"true","email":"other@example.invalid"}', "unknown"),
+                           ('{"loggedIn":true,"email":{}}', "in"), ('{"loggedIn":true}', "in")]:
+            accounts.subprocess.run = lambda *a, said=text, **k: Fake(returncode=0, stdout=said, stderr="")
+            check("only the current response decides plan access", accounts.state("claude", plan=True) == want)
+            check("a missing or unverified address never removes outbound protection", protected("first.user@example.invalid"))
+        accounts.subprocess.run = lambda *a, **k: Fake(returncode=0, stdout='{"loggedIn":true,"authMethod":"api_key","email":"another.person@example.invalid"}', stderr="")
+        check("a confirmed account switch updates privacy even when the new account is metered",
+              accounts.state("claude", plan=True) == "key" and accounts.address() == "another.person@example.invalid" and protected("another.person@example.invalid"))
+    finally:
+        accounts.MAIL[:], accounts.ASKED[0] = previous, asked
+
     def slow(*a, **k):
         raise accounts.subprocess.TimeoutExpired("x", 20)
     accounts.subprocess.run = slow
@@ -69,6 +106,88 @@ def says():
     local = dict(brain=dict(use="local"), thinker=dict(use="local"), voice=dict(use="local"))
     check("all local: no sign-in is asked for", accounts.used(local) == [], accounts.used(local))
     check("a local brain with the live voice: only ChatGPT", accounts.used(dict(local, voice=dict(use="chatgpt"))) == ["chatgpt"])
+
+
+def deferred_plan():
+    """After quick setup installs Claude Code, only a subscription may start these models."""
+    from unittest.mock import patch
+    import brain
+    setup = parts.read(said=dict(brain=dict(use="claude", plan_only=True), voice=dict(use="none")))
+    paid = '{"loggedIn":true,"subscriptionType":"console","orgName":"private-name"}'
+    plan = '{"loggedIn":true,"subscriptionType":"max"}'
+    status = Fake(returncode=0, stdout=paid, stderr="")
+    with patch.dict(os.environ, {"TERPPILOT_LAB": "deferred"}, clear=True), patch.object(parts, "NOW", setup), \
+            patch.object(parts, "way_out", return_value={}), patch.object(accounts, "program") as program, \
+            patch.object(accounts.subprocess, "run", return_value=status) as auth, \
+            patch.object(brain.subprocess, "Popen", return_value=Fake(stderr=[])) as start:
+        program.return_value = None
+        check("installation was deferred", accounts.wanting() == [("claude", "missing")] and not auth.called)
+        program.return_value = "fake-claude.exe"
+        check("a signed-in Console seat cannot complete subscription setup", accounts.wanting() == [("claude", "metered")])
+        check("metered sign-in offers a subscription",
+              "subscription" in accounts.words("claude", "metered")[1] and accounts.words("claude", "metered")[2])
+        status.stdout = "{}"
+        check("unconfirmed access waits for a fresh check", accounts.wanting() == [("claude", "unverified")])
+        status.stdout = plan
+        with patch.dict(os.environ, ANTHROPIC_BASE_URL="https://gateway.invalid"):
+            auth.reset_mock()
+            check("changed routing holds startup before even asking the CLI",
+                  accounts.wanting() == [("claude", "override")] and not auth.called)
+        check("a clean plan completes installation", not accounts.wanting())
+        status.stdout = paid
+        for role in ("brain", "thinker"):
+            try:
+                brain.made(setup[role], "instructions", False)
+            except brain.Down as e:
+                check("no metered launch after startup for " + role, not start.called and "subscription" in str(e) and "private-name" not in str(e))
+            else:
+                check("blocked " + role, False)
+        status.stdout = plan
+        model = brain.made(setup["brain"], "instructions", False)
+        check("a subscription can start Claude Code", start.call_count == 1)
+        status.stdout = paid
+        try:
+            model.up()
+        except brain.Down:
+            check("a fresh-process retry rechecks billing", start.call_count == 1)
+        else:
+            check("blocked a metered retry", False)
+        with patch.object(parts, "NOW", parts.read(said=dict(brain=dict(use="chatgpt"), thinker=setup["thinker"], voice=dict(use="none")))):
+            check("an independent Claude thinker still needs the subscription", accounts.required("claude") == "metered")
+        with patch.object(parts, "NOW", parts.read(said=dict(voice=dict(use="none")))):
+            check("explicit CLI setup can keep a metered seat", not accounts.wanting())
+            brain.made(parts.now()["brain"], "instructions", False)
+            check("unmarked CLI setup still launches", start.call_count == 2)
+        try:
+            parts.read(said=dict(brain=dict(use="api", plan_only=True)))
+        except parts.Wrong as e:
+            check("a contradictory API setup cannot silently bill", "plan_only" in str(e))
+        else:
+            check("refuse plan_only on an API", False)
+
+
+def linked_api():
+    """Change only the planner in Settings. Which model would be warmed for a hard question?"""
+    from unittest.mock import patch
+    import choices
+    api = dict(use="api", maker="openai", address="https://old.example/v1", key="OLD_API_KEY", model="paid")
+    at = "at http://127.0.0.1:1234/v1"
+    page = choices.Choices.__new__(choices.Choices)
+    page.known, page.tried, page.halt = {at: dict(model="on-pc")}, {}, threading.Event()
+    page.say = lambda *_: None
+    saved = []
+    page.put = lambda said, **kw: saved.append(parts.read(said=said))
+    with patch.object(choices, "fitted", side_effect=lambda m, *_: m), patch.object(choices, "trial", return_value="OK"), \
+            patch.object(app.brains, "make", side_effect=lambda role, text, setup: Fake(warm=lambda: setup[role])):
+        for separate in (False, True):
+            page.said = lambda: dict(brain=dict(api), thinker=dict(api) if separate else dict(same_api_model=True), voice=dict(use="none"))
+            page.to_mind(dict(what="brain", id=at, model="on-pc"), False)
+            setup = saved[-1]
+            warmed = app.Session.new_thinker(None, setup)
+            check("a deliberate independent thinker survives" if separate else "a linked thinker warms only the local model",
+                  setup["brain"]["use"] == "local" and
+                  (warmed == parts.mind(dict(api), 1, parts.FILE) if separate else
+                   warmed == setup["brain"] and warmed["model"] == "on-pc" and "key" not in warmed))
 
 
 def billed():
@@ -362,6 +481,8 @@ def failures():
 
 
 says()
+deferred_plan()
+linked_api()
 billed()
 names()
 language()

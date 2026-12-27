@@ -1128,6 +1128,7 @@ class TerpPilot:
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
         self.halted, self.busy, self.window = False, threading.Lock(), None
         self.sent = 0                       # a job can fail before the first planner request
+        self.project_context = None
         self.posed = None                   # the lines of the last question that went to the brain
         self.posing = threading.Lock()
         self.services = {}                  # what the HOST steps call, by name
@@ -2454,9 +2455,12 @@ class TerpPilot:
             if getattr(self, "tracking_sessions", False) and (step["do"] != "agent" or step.get("act") not in ("status", "waiting", "read", "more")):
                 # A timeout can lose the receipt even though the other end acted.
                 self.session_action = True
-            if (getattr(self, "tracking_sessions", False) and step["do"] == "agent" and step.get("act") in ("status", "waiting")
+            scope = getattr(self, "session_scope", None)
+            if scope and step["do"] == "agent" and (extra is None or extra is not self.host.addons.get("agents")):
+                raise Stop("the project session connection changed")
+            if (getattr(self, "tracking_sessions", False) and step["do"] == "agent" and (scope or step.get("act") in ("status", "waiting"))
                     and extra is not None and extra is self.host.addons.get("agents")):
-                read = horizon.SessionRead(step)
+                read = horizon.SessionRead(step, scope=scope)
                 back = call(read, window)
                 if read.seen is not None:
                     self.session_incomplete, self.session_partial = read.incomplete, read.partial
@@ -2688,6 +2692,24 @@ class TerpPilot:
             self.drop()
         return None, 1
 
+    def separate_project(self):
+        """Planners retain their own history. Suppressing the recent-talk
+        line cannot keep a previous window or another project out of it."""
+        context = self.session_scope.context if self.session_scope else None
+        if self.project_context is context:
+            return True
+        if self.sent:
+            old = self.brain
+            try:
+                if not self.renew or not self.renew() or self.brain is old:
+                    return False
+            except Exception:
+                return False
+        self.shown = self.telling = self.pictured = None
+        self.read_up = None, 0, set()
+        self.project_context = context
+        return True
+
     def run(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, voice_app=None):
         """Carry out one goal. With a desktop, the brain may also change windows, open apps and answer questions.
         With quick, only what needs no model is done; otherwise nothing happens and nothing is returned. With quick="part" only what begun.KINDS names: this is the first part of
@@ -2901,6 +2923,12 @@ class TerpPilot:
             # request into a standing order before its first status read.
             kind = horizon.watching(text) if local else ""
             self.tracking_sessions = kind == "sessions"
+            self.session_scope = horizon.project_scope(text) if self.tracking_sessions else None
+            if returning and getattr(returning, "scope", None):
+                self.session_scope = returning.scope if returning.goal == text else horizon.ProjectWatch("", None, False)
+            if self.session_scope:
+                self.session_scope.listed.clear()
+                self.sheet = None
             return kind
 
         mode = watch_mode(goal)
@@ -2994,6 +3022,12 @@ class TerpPilot:
                 return done
         if not head:
             self.roll.stop()
+
+        if self.session_scope and not self.session_scope.name and not head:
+            return clarify("Which one project should I watch? Say its exact name.", 0)
+        if not (mode == "sessions" and (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage)):
+            if not self.separate_project():
+                return clarify("I couldn't start a separate conversation. Please try again.", 0)
 
         def look():
             """Read the current window. How it was at first sight is what proof is measured against."""
@@ -3095,7 +3129,7 @@ class TerpPilot:
 
         peek, skills = False, getattr(self.host, "skills", None)        # does the brain want to see it
         places = lambda: "\n" + desktop.describe(self.window) if mode != "sessions" and not horizon.observing(mode, goal) and desktop and not getattr(self.brain, "given", False) else ""
-        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk else ""
+        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk and not self.session_scope else ""
         try:
             view = look()
         except Stop as e:
@@ -3339,13 +3373,38 @@ class TerpPilot:
                     return finish("stopped", "")
                 if self.halted or self.gone() or left_target():
                     return finish("stopped", "")
-            if (mode == "sessions" and not (head or went or begun or calls or self.steps)
-                    and (horizon.status_only(goal) or getattr(returning, "partial_notice", False)) and not said_more()):
+            if mode == "sessions" and not (head or went or begun or calls or self.steps) and not said_more():
                 # Still use the normal session handoff for cancellation,
                 # feedback and spoken alerts. No prompt or screenshot.
                 if self.halted or self.gone():
                     return finish("stopped", "")
-                return finish("waiting", returning.announcement if returning else "")
+                if (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage
+                        or getattr(returning, "partial_notice", False)):
+                    return finish("waiting", returning.announcement if returning else "")
+                if not returning and self.session_scope and self.session_scope.manage:
+                    # A quiet project needs no decision yet. Carry this exact
+                    # read into Watch so a question arriving now wakes it.
+                    part = getattr(self.host, "addons", {}).get("agents")
+                    if part:
+                        hub, incomplete = part.hub, set()
+                        try:
+                            seen = horizon.sessions(part, scope=self.session_scope, incomplete=incomplete)
+                        except (LookupError, ConnectionError) as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            return finish("fail", str(e) if isinstance(e, horizon.ProjectChanged)
+                                          else "I couldn't verify the sessions in that project.")
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        if self.host.addons.get("agents") is not part or part.hub is not hub:
+                            return finish("fail", "The project session connection changed.")
+                        if (not incomplete and any(seen.values()) and not said_more()
+                                and all(state in ("idle", "working") for rows in seen.values() for _, state, _ in rows)):
+                            self.first_sessions, self.session_live = (part, seen), set(seen)
+                            return finish("waiting", "")
+            # Also check after a voice correction, before any planner call.
+            if not self.separate_project():
+                return finish("fail", "I couldn't start a separate conversation. Please try again.")
             calls, known_report, self.unfolded, before, manual = calls + 1, self.report, "", len(self.steps), ""
             if self.steps and self.steps[-1]["do"] == "tweak":
                 self.left = ""              # the brain has read that by now, also what went wrong after it, so its own words count again
@@ -3674,6 +3733,8 @@ class TerpPilot:
                     self.emit("repair", why=f"heard {goal!r}, it was {misheard!r}"[:300])
                 new, goal, spoken = not goal, misheard, misheard + " " + spoken
                 mode = watch_mode(goal)
+                if self.session_scope:
+                    said = ""
                 self.spoken, self.goal, self.order = "" if self.guest else spoken, goal, "" if self.guest else words.order(goal, talk)
                 if not kept:                    # nor are the instructions that came with it
                     self.read_up = None, 0, set()
@@ -3719,6 +3780,8 @@ class TerpPilot:
             if more:
                 goal, spoken, calls = more, more + " " + spoken, calls - 1
                 mode = watch_mode(goal)
+                if self.session_scope:
+                    said = ""
                 if mode == "sessions":
                     self.window = None
                 game = horizon.match(goal, self.window, talk, launch=not self.steps) if progress else None
