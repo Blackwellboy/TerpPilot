@@ -14,9 +14,9 @@ from .when import SMALL, TENS, number
 MIN_FIELDS, MAX_FIELDS = 8, 60
 UNITS = "|".join(word for word, n in SMALL.items() if 0 < n < 10)
 COUNT = rf"[0-9]{{1,3}}|{'|'.join(SMALL)}|(?:{'|'.join(TENS)})(?:[ -](?:{UNITS}))?"
-REQUEST = re.compile(r"(?:(?:please|can you|could you|would you)\s+)*fill(?: in| out)? "
-                     r"(?:(?P<which>all(?: the| these)?|every|the following|these) )?"
-                     rf"(?:(?P<count>{COUNT}) )?(?:empty |blank )?(?:text )?fields?\b"
+REQUEST = re.compile(r"(?:(?:please|can you|could you|would you)\s+)*(?:fill(?: in| out)?|(?P<update>update|set|edit)) "
+                     r"(?:(?P<which>all(?: the| these)?|every|the following|these|the) )?"
+                     rf"(?:(?P<count>{COUNT}) )?(?P<empty>empty |blank )?(?:text |form )?fields?\b"
                      r"(?: (?:on|in) (?:this|the) (?:window|form))?", re.I)
 SOURCE = re.compile(r"(?:(?:with|using|from) (?:the )?(?:supplied|provided|given) (?:values|data|information))?[.?!]?", re.I)
 LIMIT = re.compile(r"\b(?:except|only|unless|until|skip|leave|avoid|before|after|don['’]t|do not|then|submit|save|click|send|stop|wait|if|"
@@ -24,26 +24,32 @@ LIMIT = re.compile(r"\b(?:except|only|unless|until|skip|leave|avoid|before|after
 CHANGED = "the fields or their contents changed, so I left the rest alone"
 
 
+def _request(line: str) -> re.Match | None:
+    """Only a direct multi-assignment makes a general update a form goal."""
+    m = REQUEST.match(line)
+    return m if m and (not m["update"] or line.count("=") >= 2) else None
+
+
 def explicit(goal: str, s: Screen) -> bool:
     """A large count or an assignment list must not fall back to unguarded edits."""
-    m = REQUEST.match(goal.strip())
+    m = _request(goal.strip())
     if not m:
         return False
     if m["count"] and (number(m["count"].lower().replace("-", " ")) or 0) >= MIN_FIELDS:
         return True
     if not (m["count"] or m["which"] or "=" in goal):
         return False
-    return goal.count("=") >= MIN_FIELDS or sum(r.kind == "field" for r in getattr(s, "rows", ())) >= MIN_FIELDS
+    return goal.count("=") >= 2 or sum(r.kind == "field" for r in getattr(s, "rows", ())) >= MIN_FIELDS
 
 
-def assignments(tail: str, fields: dict[int, tuple]) -> dict[int, str] | None:
+def assignments(tail: str, fields: dict[int, tuple], *, subset=False) -> dict[int, str] | None:
     """Match the whole list before the first write. Never case-fold a value."""
-    prefix = re.match(r"(?:(?:with|using|from)\b\s*:?|:)\s*", tail, re.I)
+    prefix = re.match(r"(?:(?:with|using|from|to)\b\s*:?|:)\s*", tail, re.I)
     if not prefix:
         return None
     pairs = re.split(r"[,;]\s*|\r?\n", tail[prefix.end():])
     labels = {flat(label or hint).casefold(): key for key, (_, label, hint) in fields.items()}
-    if len(labels) != len(fields) or len(pairs) != len(fields):
+    if len(labels) != len(fields) or (not subset and len(pairs) != len(fields)):
         return None
     values = {}
     for pair in pairs:
@@ -79,6 +85,44 @@ def identities(s: Screen, shell) -> dict[int, tuple] | None:
     return found
 
 
+class AssignmentProof:
+    """Read-only proof for a named update outside the blank-form workflow.
+    This never grants additional turns or writes to a control."""
+    def __init__(self, s, controls, values, shell):
+        self.window, self.controls = target(s), controls
+        self.values, self.shell = values, shell
+
+    @classmethod
+    def start(cls, goal, s, shell):
+        line = goal.strip()
+        m = _request(line)
+        if not m or not m["update"] or not hasattr(s, "field_ref") or not hasattr(s, "field_text"):
+            return None
+        controls = identities(s, shell)
+        if not controls or len(controls) > MAX_FIELDS or len({f[0] for f in controls.values()}) != len(controls):
+            return None
+        subset = not (m["which"] or "").lower().startswith(("all", "every"))
+        values = assignments(line[m.end():].strip(), controls, subset=subset)
+        if not values or (m["count"] and number(m["count"].lower().replace("-", " ")) != len(values)):
+            return None
+        if m["empty"] and any(r.value for r in s.rows if r.id in values):
+            return None
+        return cls(s, controls, values, shell)
+
+    def check(self, s: Screen) -> None:
+        if target(s) != self.window or identities(s, self.shell) != self.controls:
+            raise Unsure(CHANGED)
+        if any(r.value != self.values[r.id] for r in s.rows if r.id in self.values):
+            raise Unsure("I couldn't verify every requested field")
+
+    def verify(self, s: Screen, check) -> None:
+        self.check(s)
+        for r in s.rows:
+            check()
+            if r.id in self.values and s.field_text(r) != self.values[r.id]:
+                raise Unsure("I couldn't verify every requested field")
+
+
 class Form:
     def __init__(self, s: Screen, fields: dict[int, tuple], shell, values: dict[int, str]):
         self.window = target(s)
@@ -90,16 +134,17 @@ class Form:
     @classmethod
     def start(cls, goal, s, shell):
         line = goal.strip()
-        request = REQUEST.match(line)
+        request = _request(line)
         if not request or not all(hasattr(s, name) for name in ("field_ref", "field_text", "set_field")):
             return None
         tail = line[request.end():].strip()
         count, which = request["count"], (request["which"] or "").lower()
         named = "=" in tail
-        if not named and (not SOURCE.fullmatch(tail) or which in ("these", "the following") or not (which or count)):
+        if not named and (not SOURCE.fullmatch(tail) or which in ("these", "the following", "the") or not (which or count)):
             return None
         fields = identities(s, shell)
-        if not fields or not MIN_FIELDS <= len(fields) <= MAX_FIELDS:
+        minimum = 2 if named else MIN_FIELDS
+        if not fields or not minimum <= len(fields) <= MAX_FIELDS:
             return None
         if count and number(count.lower().replace("-", " ")) != len(fields):
             return None

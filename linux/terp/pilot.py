@@ -382,6 +382,10 @@ class Pilot:
         self._side_board: bytes | None = None
         self._turn_ids = ()
         self._form: fields.Form | None = None
+        # One request, one allowance per literal and native text box. Keep
+        # nothing across requests or in the conversation log.
+        self._insertions: set[tuple] | None = (set() if re.search(
+            r"(?is)\b(?:append|add|insert|type|write|paste)\b.*\bonce\s*[.!?]*\s*$", goal) else None)
         self._checklist: fields.Checklist | None = None
         self.spoken = goal                                          # this goal, and with it what the user said before
         # What another program wants is its goal, and never something that the user said: the gate judges it like words from a window.
@@ -1422,7 +1426,8 @@ class Pilot:
             self._notice(step, row, s)
         if act == "type" and (at := s.focused()) is not None and at.secret:
             raise Trouble("the cursor is in a password box, and only the user types there")
-        pour = self._form is None and flow is not None and act == "set" and self._pours(step, flow, row, s)
+        pour = (self._form is None and flow is not None and act == "set"
+                and not (self._insertions is not None and boolean(step.get("add"))) and self._pours(step, flow, row, s))
         if flow is not None and not pour:
             step[need] = self._whole(flow)
         if act in ("set", "type", "replace") and not pour and isinstance(step[need], str) and (text := visible(step[need])) != step[need]:
@@ -1459,6 +1464,18 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
+        if self._insertions is not None and (act == "type" or act == "set" and boolean(step.get("add"))):
+            box = row if act == "set" else s.focused()
+            if box is not None and box.holds_text and not box.secret:
+                # set(add=True) can add a leading separator automatically.
+                # A later type of that same text must count as the same edit.
+                value = str(step[need])
+                ref = s.field_ref(box) if hasattr(s, "field_ref") and not box.web else None
+                key = (s.key, s.pid, s.bundle, ref if ref is not None else box.id, value.lstrip(" ") or value)
+                if key in self._insertions:
+                    raise Unsure("you asked for this text once, so I stopped before inserting it again")
+                self._insertions.add(key)
+                self._check()
         try:
             self._do(step, row, s, approved, pour, flow)
         except BaseException as e:
@@ -2385,7 +2402,7 @@ class Pilot:
                         raise News("the turn or result changed before the move. Check the board again")
         self._check()
 
-    def _form_front(self, form: fields.Form | fields.Checklist | None = None) -> None:
+    def _form_front(self, form: fields.Form | fields.Checklist | fields.AssignmentProof | None = None) -> None:
         form = form or self._form
         self._check()
         f = self.desktop.current()
@@ -2520,11 +2537,14 @@ class Pilot:
         if isinstance(view, Told):
             return view
         window, shot = view
+        proof = None
         if not (game or self.guest or self._continuation or already or self.ran or isinstance(self.screen, (Whole, Veil))):
             self._form = fields.Form.start(goal, self.screen, self.gate.is_shell)
             if not self._form and fields.explicit(goal, self.screen):
-                return self._finish("ask", "I couldn't match the whole request to one empty form. "
-                                   "Please give the exact field count or one Label = value for every empty field.")
+                proof = fields.AssignmentProof.start(goal, self.screen, self.gate.is_shell)
+                if proof is None:
+                    return self._finish("ask", "I couldn't match the whole request to one form. "
+                                        "Please give the exact number of empty fields or one Label = value for each field to update.")
         count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
         if count is not None:
             if self.screen is not None and not isinstance(self.screen, (Whole, Veil)) and not hasattr(self.screen, "bare"):
@@ -2711,6 +2731,18 @@ class Pilot:
                     case "done":
                         end = self._done(ending, goal, already, failed, unproven)
                         if isinstance(end, Told):
+                            if proof and end.status == "done":
+                                # Named updates to existing or selected fields still use
+                                # ordinary actions and approvals. Verify the whole list.
+                                self._form_front(proof)
+                                if self.screen is None or fields.target(self.screen) != proof.window:
+                                    raise Unsure(fields.CHANGED)
+                                self._read(self.screen)
+                                proof.verify(self.screen, self._check)
+                                self._read(self.screen)
+                                proof.check(self.screen)
+                                self._form_front(proof)
+                                return self._finish("done", f"I verified {len(proof.values)} requested fields.")
                             return end
                         kind, asked, trouble, failed, unproven = end
             if asked:

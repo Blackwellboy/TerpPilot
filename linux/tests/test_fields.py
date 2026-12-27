@@ -1,0 +1,113 @@
+"""One matching value cannot prove an explicit list of field assignments."""
+import pytest
+
+from fake import FakeBrain, FakeDesktop, FakeScreen, row
+from terp import fields
+from terp.pilot import Pilot
+
+
+def goal(n, lead="Update the following fields"):
+    return lead + ": " + ", ".join(f"Address {i} = v{i}" for i in range(n, 0, -1))
+
+
+def screen(n, initial=""):
+    return FakeScreen([row(i, "field", f"Address {i}", initial) for i in range(1, n + 1)])
+
+
+def write(i):
+    return {"do": "set", "id": i, "value": f"v{i}"}
+
+
+def done(i):
+    return {"do": "done", "expect": [{"id": i, "value": f"v{i}"}], "say": "All fields updated and sent."}
+
+
+def pilot(s, *answers):
+    b = FakeBrain(*answers)
+    p = Pilot(FakeDesktop(s), None, lambda: b, lambda web: b)
+    p._settle = lambda: None
+    return p, b
+
+
+@pytest.mark.parametrize("indices", [(1, 2, 3), (10, 11, 12), (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12)])
+def test_update_needs_every_requested_value(indices):
+    s = screen(12)
+    p, _ = pilot(s, [*map(write, indices), done(indices[-1])], {"do": "fail", "say": "Can't finish."})
+    out = p.run(goal(12))
+    assert out.status != "done" and "sent" not in out.say
+    assert [r.id for r in s.rows if r.value] == list(indices)
+
+
+@pytest.mark.parametrize("lead, count", [
+    ("Update the following fields", 12), ("Please set these fields", 4),
+    ("Edit the fields", 3), ("Fill the following fields", 6),
+])
+def test_assignment_list_can_continue_after_early_done(lead, count):
+    s = screen(count)
+    p, _ = pilot(s, [write(1), done(1)], *([write(i), {"do": "look"}] for i in range(2, count + 1)), done(count))
+    out = p.run(goal(count, lead))
+    assert out.status == "done" and "sent" not in out.say
+    assert [r.value for r in s.rows] == [f"v{i}" for i in range(1, count + 1)]
+    assert p.undo().status == "done" and not any(r.value for r in s.rows)
+
+
+@pytest.mark.parametrize("change", [None, "missing", "wrong", "replaced", "unreadable", "late edit"])
+def test_update_only_the_listed_populated_controls(change):
+    s = screen(5, "existing")
+    s.swap(1, value="v1")  # a match before the job requires no action
+    s.set_field = lambda *args: pytest.fail("an update must keep the ordinary write path")
+
+    def finish(_):
+        if change == "wrong":
+            s.swap(2, value="V2")
+        if change == "replaced":
+            s.field_ref = lambda r: 99 if r.id == 2 else r.id
+        if change == "unreadable":
+            s.field_text = lambda r: None if r.id == 2 else r.value
+        if change == "late edit":
+            def read(r):
+                if r.id == 3:
+                    s.swap(1, value="Changed while verifying")
+                return r.value
+            s.field_text = read
+        return done(3)
+
+    steps = [write(3)] if change == "missing" else [write(2), write(3)]
+    p, _ = pilot(s, [*steps, {"do": "look"}], finish)
+    out = p.run(goal(3))
+    assert (out.status == "done") == (change is None)
+    assert "sent" not in out.say and len(s.did) == len(steps)
+    assert all(r.value == "existing" for r in s.rows[3:])
+    if not change:
+        assert p.undo().status == "done"
+        assert [r.value for r in s.rows] == ["v1"] + ["existing"] * 4
+
+
+def test_named_update_keeps_the_existing_replacement_approval():
+    s = screen(3, "x" * 1510)
+    p, _ = pilot(s, write(1))
+    asked = []
+    p.approve = lambda question: asked.append(question) or False
+    assert p.run(goal(3)).status == "declined"
+    assert len(asked) == 1 and not s.did
+
+
+@pytest.mark.parametrize("request_text", [
+    goal(3).replace("Address 1", "Address 2"), goal(3).replace("Address 1", "Unknown"),
+    goal(3, "Update all fields"), goal(3, "Set 4 fields"), goal(3) + " then submit",
+])
+def test_ambiguous_assignment_list_asks_before_editing(request_text):
+    s = screen(4)
+    p, b = pilot(s, write(1))
+    assert p.run(request_text).status == "ask" and not s.did and not b.asked
+
+
+@pytest.mark.parametrize("request_text", [
+    "Type " + goal(12), "Explain how to " + goal(12), goal(12, "Update this document"),
+    "Update the fields in the database", "Set the volume to 12",
+])
+def test_assignment_mentions_and_other_tasks_never_become_a_form(request_text):
+    s = screen(12)
+    s.rows.append(row(13, "text", goal(12)))
+    assert not fields.explicit(request_text, s)
+    assert fields.Form.start(request_text, s, lambda *_: False) is None
