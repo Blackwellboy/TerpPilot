@@ -369,27 +369,83 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(!next.lostTurn && !next.waiting && next.advanced(from: black))
     }
 
-    @Test(arguments: ["complete", "partial first", "history late", "changed before input"])
+    @Test(arguments: ["white", "black", "black in two reads"])
+    func onlyAnUnbrokenScoreCanCatchUpAtHandoff(_ mode: String) {
+        let black = mode != "white"
+        let counter = ("Move 3", 300.0, 150.0), turn = ("Opponent’s turn", 300.0, 100.0)
+        let old = black ? "2. Nf3 Nc6" : "2. Nf3"
+        var anchor = ChessMatch.Board(see([turn, counter, (old, 300, 220)] + previousGame), [], side: black ? "black" : "white")
+        func read(_ line: String, labelled: Bool = false) -> ChessMatch.Board {
+            var lines = [counter, (line, 300.0, 220.0)]
+            if labelled { lines.append(turn) }
+            return ChessMatch.Board(see(lines + previousGame), [], tracking: anchor)
+        }
+        let lead = black ? "2. Nf3 Nc6 3. Bb5 a6" : "2. Nf3 Nc6 3. Bb5"
+        let reply = black ? "3. Bb5 a6 4. Ba4" : "3. Bb5 a6"
+        let gap = read(black ? "3... a6" : "3. Bb5", labelled: black)
+        #expect(gap.lostTurn)
+        let changed = read(lead.replacingOccurrences(of: "Nf3", with: "Bc4"), labelled: black)
+        #expect(changed.lostTurn)
+        if black {
+            var unlabelled = anchor
+            let silent = read(lead)
+            unlabelled.rememberHistory(silent)
+            let after = ChessMatch.Board(see([counter, (reply, 300, 220)] + previousGame), [], tracking: unlabelled)
+            #expect(silent.waiting && after.waiting)
+        }
+        if mode == "black in two reads" {
+            let intervening = read("3. Bb5", labelled: true)
+            #expect(intervening.waiting && !intervening.lostTurn)
+            anchor.rememberHistory(intervening)
+            #expect(read("3. Bc4 a6", labelled: true).lostTurn)
+        }
+        let fresh = read(mode == "black in two reads" ? "3... a6" : lead, labelled: black)
+        #expect(fresh.waiting && !fresh.lostTurn)
+        anchor.rememberHistory(fresh)
+        if black { #expect(read("2. Nf3 Nc6 3. Bb5").lostTurn) }
+        let full = read(reply)
+        #expect(!full.lostTurn && !full.waiting && full.advanced(from: fresh))
+        anchor.rememberHistory(full)
+        let check = read(reply)
+        #expect(!check.waiting && !check.lostTurn && !check.advanced(from: full))
+    }
+
+    @Test func matchingOpeningsNeedBothColumnsToStayVisible() {
+        let counter = ("Move 1", 300.0, 150.0), lead = ("1. e4", 300.0, 220.0)
+        let sidebar = [("Previous game", 950.0, 60.0), ("1. e4", 950.0, 220.0)]
+        var anchor = ChessMatch.Board(see([("Opponent’s turn", 300, 100), counter] + sidebar), [], side: "white")
+        let slid = ChessMatch.Board(see([counter, lead]), [], tracking: anchor)
+        let moved = ChessMatch.Board(see([counter, lead, ("1. e4", 600, 220)]), [], tracking: anchor)
+        #expect(slid.lostTurn && moved.lostTurn)
+        let both = ChessMatch.Board(see([counter, lead] + sidebar), [], tracking: anchor)
+        #expect(both.waiting && !both.lostTurn)
+        anchor.rememberHistory(both)
+        let reply = ChessMatch.Board(see([counter, ("1. e4 e5", 300, 220)] + sidebar), [], tracking: anchor)
+        #expect(!reply.waiting && !reply.lostTurn && reply.advanced(from: both))
+    }
+
+    @Test(arguments: ["complete", "partial first", "history late", "score catches up", "changed before input"])
     func aCounterFirstSeenAtHandoffSurvivesThePreInputCheck(_ mode: String) async {
         let s = blank(), key = #"{"do":"key","keys":"left"}"#
         s.isBrowser = true; s.url = "https://lichess.org/first"
         let (p, brain) = pilot(Desk(s), [go, key, key])
         let sidebar = previousGame, counter = ("Move 3", 300.0, 150.0)
-        let fullRead = mode == "partial first" || mode == "history late" ? 3 : 2
+        let fullRead = ["partial first", "history late", "score catches up"].contains(mode) ? 3 : 2
+        let opening = mode == "score catches up" ? "2. Nf3" : "2. Nf3 Nc6"
         var reads = 0, captures = 0
         p.sight = { _ in
             captures += 1
             if captures > 10 { p.halt() }
-            if s.touched.isEmpty { return see([("Your turn", 300, 100), ("2. Nf3 Nc6", 300, 220)] + sidebar, 10) }
+            if s.touched.isEmpty { return see([("Your turn", 300, 100), (opening, 300, 220)] + sidebar, 10) }
             if s.touched.count == 2 { return see([("White won", 300, 100), ("4. Ba4", 300, 220)] + sidebar, 180) }
             reads += 1
             if reads > fullRead + 1 { p.halt() }
             if reads == 1 {
-                let line = mode == "history late" ? "2. Nf3 Nc6" : "3. Bb5"
+                let line = mode == "history late" || mode == "score catches up" ? opening : "3. Bb5"
                 return see([("Opponent’s turn", 300, 100), counter, (line, 300, 220)] + sidebar, 60)
             }
             if reads < fullRead {
-                let line = mode == "history late" ? "3. Bb5" : "3... a6"
+                let line = mode == "score catches up" ? "2. Nf3 Nc6 3. Bb5" : mode == "history late" ? "3. Bb5" : "3... a6"
                 return see([counter, (line, 300, 220)] + sidebar, 90)
             }
             if reads == fullRead { #expect(brain.asked.count == 2) }
