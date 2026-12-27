@@ -366,9 +366,20 @@ public final class Pilot: @unchecked Sendable {
     public func run(_ goal: String, talk: [String] = [], quick: Bool = false, armed: Bool = false, more: Bool = false, guest: Bool = false, fix: Slips.Fix? = nil, marked: String? = nil, markedTarget: Dictation.Target? = nil, direct: Bool = false) async -> Outcome? {
         if !armed { arm() }
         let these = Requests()
-        lock.withLock { requests = these }
+        let before = lock.withLock { requests = these; return pauseVersion }
         let result = await execute(goal, talk: talk, quick: quick, more: more, guest: guest, fix: fix, marked: marked, markedTarget: markedTarget, direct: direct)
-        if quick && result != nil && !guest { lock.withLock { sideQuestion = nil } }
+        if quick, let result, !guest {
+            lock.withLock {
+                sideQuestion = nil
+                // A partial transcript may be a probe. Only a completed new
+                // request retires an earlier offer, never a newer pause.
+                if direct && !more && fix == nil && marked == nil && before == pauseVersion
+                    && (result.status == .done || result.status == .answer) {
+                    paused = nil
+                    lostOffer = false
+                }
+            }
+        }
         return these.finish(result)
     }
     private func execute(_ goal: String, talk: [String], quick: Bool, more: Bool, guest: Bool, fix: Slips.Fix?, marked: String?, markedTarget: Dictation.Target?, direct: Bool) async -> Outcome? {
@@ -2678,6 +2689,7 @@ public final class Pilot: @unchecked Sendable {
         let fill = guest || waits ? nil : PlanProgress.NumberedFill(goal)
         if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
+        var pressedRadios: [Int: Set<Int>] = [:]
         func matchesForm(read: Bool = false) -> Bool {
             guard let live else { return true }
             guard let s = screen, !read || (try? s.read()) != nil else { return false }
@@ -2756,10 +2768,11 @@ public final class Pilot: @unchecked Sendable {
                             try check()
                         }
                         var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
-                        // An already selected option produces no edit, so the usual
-                        // replay check below cannot protect it on Continue.
-                        if live != nil, step.act == "click", edit == nil,
-                           screen?.rows.contains(where: { $0.id == step.id && $0.kind == .radio }) == true {
+                        // A selected or replaced radio may no longer produce an Edit.
+                        // Never let a fresh look turn an uncertain press into a retry.
+                        if step.act == "click", let s = screen, let id = step.id,
+                           (live != nil && edit == nil || pressedRadios[s.key]?.contains(id) == true),
+                           s.rows.contains(where: { $0.id == id && $0.kind == .radio }) {
                             brain.stop()
                             return finish(.ask, "I can't verify a new choice here. Which option should I select?")
                         }
@@ -2799,7 +2812,12 @@ public final class Pilot: @unchecked Sendable {
                             }
                         }
                         do {
-                            try await act(step, typing: typing, checkingTab: requiredTab, stillValid: { matchesForm() }, stillHere: stillThere)
+                            try await act(step, typing: typing, checkingTab: requiredTab, stillValid: {
+                                guard matchesForm() else { return false }
+                                guard let edit, edit.isRadio else { return true }
+                                guard let s = self.screen else { return false }
+                                return edit.awaitingRadio(s) && s.currentPage == s.url
+                            }, stillHere: stillThere)
                         } catch {
                             if step.act == "type" { lostCursor = true }
                             throw error
@@ -2821,8 +2839,11 @@ public final class Pilot: @unchecked Sendable {
                             continue
                         }
                         if let edit {
+                            if edit.isRadio, let s = screen, let id = step.id {
+                                pressedRadios[s.key, default: []].insert(id)
+                            }
                             if live != nil {
-                                guard let s = screen, (try? s.read()) != nil,
+                                guard let s = screen, try await readEdit(edit, on: s),
                                       live?.accept(edit, on: s) == true, let live else { return changedForm() }
                                 // An immediately following scroll can hide the checked field.
                                 progress.accepted(edit, by: live, turn: turn + 1)
@@ -2830,7 +2851,7 @@ public final class Pilot: @unchecked Sendable {
                                 // The same reply may change the snapshot again.
                                 // Verify this particular choice or insertion first.
                                 try check()
-                                guard let s = screen, (try? s.read()) != nil,
+                                guard let s = screen, try await readEdit(edit, on: s),
                                       desktop.current()?.key == s.key else { return changedForm() }
                                 if edit.matches(s) {
                                     progress.observe([edit], on: s, turn: turn + 1, resumable: resumable || counted)
@@ -3114,6 +3135,26 @@ public final class Pilot: @unchecked Sendable {
         let line = e.told(screen?.title)
         steps.append(line); ran.append(e); served += 1          // the host itself saw it come up
         emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(t))))
+    }
+
+    /// Mouse-up can return before the browser exposes the selection. Retry
+    /// only reads, and never look past a changed form to find a later match.
+    private func readEdit(_ edit: PlanProgress.Edit, on s: Screen) async throws -> Bool {
+        guard edit.isRadio else { return (try? s.read()) != nil }
+        for attempt in 0...3 {
+            try check()
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(80)) }
+            if Task.isCancelled { throw Halt() }
+            try check()
+            guard (try? s.read()) != nil else { return false }
+            try check()
+            guard let front = desktop.current(),
+                  front.key == s.key, front.bundle == s.bundle, !front.isClosed,
+                  s.currentPage == s.url else { return false }
+            try check()
+            if !edit.awaitingRadio(s) { return true }
+        }
+        throw Unsure("I couldn't verify the selection, so I didn't press it again")
     }
 
     /// Wait until the window stops changing, but never long.
