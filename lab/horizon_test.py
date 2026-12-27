@@ -1911,13 +1911,15 @@ class Turns(unittest.TestCase):
                                  (expected, [dict(shows=first if len(squares) == 1 else "White won")]))
 
     def test_a_new_hint_cannot_hide_a_delayed_result_or_changed_destination(self):
-        for change in ("result", "target", "stop"):
+        for change in ("result", "target", "already replaced", "stop"):
             with self.subTest(change=change):
                 w = Stage(True)
                 w.mark("Your turn")
                 def click(row):
                     w.did.append(row["label"])
                     w.mark("Checkmate in 3")
+                    if change == "already replaced":
+                        w.rows[2]["label"] = "Square h8"
                     reads = []
                     def read():
                         reads.append(True)
@@ -1926,7 +1928,7 @@ class Turns(unittest.TestCase):
                                 w.rows[2]["label"] = "Square h8"
                             elif change == "stop":
                                 p.halted = True
-                            else:
+                            elif change == "result":
                                 w.mark("White won")
                         return w
                     w.read = read
@@ -1935,7 +1937,7 @@ class Turns(unittest.TestCase):
                     dict(do="click", id=1), dict(do="click", id=2)])
                 r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
                 self.assertEqual(w.did, ["Square b1"])
-                if change != "target":
+                if change in ("stop", "result"):
                     self.assertEqual(r["status"], "done" if change == "result" else "stopped")
 
     def test_stop_on_result_confirmation_cancels_the_queued_square(self):
