@@ -55,7 +55,7 @@ def picture(at):
 
 # ---- one part on the real Windows --------------------------------------------------------------------
 TRY = """<!doctype html><meta charset=utf-8><title>Practice NAME</title><style>body{font:18px sans-serif;margin:20px} p{margin:14px 0}</style><h1>Practice NAME</h1><p>The word of this page is WORD
-<p><button onclick="saw('pressed Order')">Order</button> <button onclick="file.click()">Choose a file</button> <a href="/Next">Next page</a>
+<p><button onclick="saw('pressed Order').then(r=>{if(r.ok) document.querySelector('#receipt').textContent='Order received'})">Order</button> <button onclick="file.click()">Choose a file</button> <a href="/Next">Next page</a> <span id=receipt role=status></span>
 <p><label>Your name <input id=who autocomplete=off></label> <label>Colour <select id=colour><option>red<option>green<option>blue</select></label>
 <div id=letter contenteditable role=textbox aria-multiline=true aria-label=Letter style="border:1px solid;min-height:80px"></div><input type=file id=file hidden><div id=long></div>
 <script>const saw=x=>fetch('/saw',{method:'POST',keepalive:true,body:'NAME: '+x}), late=(f,t)=>()=>{clearTimeout(f.t);f.t=setTimeout(f,t||500)}, shown=()=>document.visibilityState=='visible'&&saw('shown')
@@ -150,12 +150,16 @@ $null = Register-ScheduledTask -Force -TaskName 'real test' -Action $a -Principa
         if got.get("wrong"): raise RuntimeError(got["wrong"])
         return got
 
-    def ask(self, text, no=False, leave=False, steps=None):
+    def ask(self, text, no=False, leave=False, steps=None, expect=None):
         self.asked, self.at = text + ", No" * no, time.time()
         self.told = self.planner()
         if self.server: self.server.saw.clear()
         got = self.call(300, do="ask", text=text, yes=not no, leave=leave, steps=steps or [])
         self.said = str(got["say"] or "")
+        if expect or self.said == "The script has no more steps.":
+            status = got.get("status")
+            self.row("what TerpPilot reported", f"{status} (expected {expect or 'a complete script'}): {self.said}",
+                     bool(expect and status == expect and self.said != "The script has no more steps."))
         self.log("asked:", json.dumps(got, ensure_ascii=False))
         if no and not got["questions"]: self.row("before that", "TerpPilot asked nothing, so nobody could say No", False)
 
