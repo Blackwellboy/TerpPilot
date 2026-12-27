@@ -141,8 +141,9 @@ public final class AXScreen: Screen, @unchecked Sendable {
     static func secret(_ e: AXUIElement) -> Bool { AX.string(e, kAXSubroleAttribute) == "AXSecureTextField" || AX.string(e, kAXRoleAttribute) == "AXSecureTextField" }
     private lazy var isElectron = NSRunningApplication(processIdentifier: pid)?.bundleURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ?? false
 
-    static let browsers: Set<String> = ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser",
-                                        "company.thebrowser.dia", "org.mozilla.firefox", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium", "app.zen-browser.zen", "com.kagi.kagimacOS", "com.openai.atlas"]
+    private static let chromium: Set<String> = ["com.google.Chrome", "com.google.Chrome.canary", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser",
+                                                 "company.thebrowser.dia", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium", "com.openai.atlas"]
+    static let browsers = chromium.union(["com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox", "app.zen-browser.zen", "com.kagi.kagimacOS"])
 
     /// What is in these is nobody's business, also not a brain's.
     static let vaults = Vaults()
@@ -265,11 +266,12 @@ public final class AXScreen: Screen, @unchecked Sendable {
         return result
     }
 
-    private func read(_ seconds: Double, _ most: Int) throws {
+    private func read(_ seconds: Double, _ most: Int, hintPage: String? = nil) throws {
         lock.lock(); defer { lock.unlock() }
         covered.at = .distantPast
         returnPanels = []
         do { try check() } catch { rows = []; elements = [:]; dialog = nil; throw error }
+        if hintPage != nil, !focusedForHints() { throw Closed.no }
         guard let top = node(window) else {
             rows = []; elements = [:]           // nothing old may be pressed
             throw Trouble((pid == getpid() ? nil : Trust.why(app, bundle)) ?? "the window in front does not answer")
@@ -332,6 +334,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 web = true
                 if address.isEmpty {
                     address = n.url
+                    if let hintPage, address != hintPage { barred = true; return }
                     // The page may have come up while this was being read. Nothing below it is looked at.
                     if isBrowser || !closed.isEmpty, closed.cover(app: app, bundle: bundle, title: heading, url: address, browser: isBrowser) != nil { barred = true; return }
                 }
@@ -419,18 +422,41 @@ public final class AXScreen: Screen, @unchecked Sendable {
         returnPanels = panels
         dialog = asking ? out.filter { $0.kind == .text }.map(\.label) : nil
         if numbers.count > 8000 { let live = Set(found.keys); numbers = numbers.filter { live.contains($0.value) } }       // a page that is open for days
-        if address.isEmpty && isBrowser || out.count < (isElectron ? 12 : 4) { try wake(seconds, most) }
+        if hintPage == nil, address.isEmpty && isBrowser || out.count < (isElectron ? 12 : 4) { try wake(seconds, most) }
     }
 
     /// Chromium and Electron only describe a page once somebody asks.
     private var woken = 0, wokenAt = Date.distantPast
-    private func wake(_ seconds: Double, _ most: Int) throws {
-        guard woken < 4, Date().timeIntervalSince(wokenAt) > Double(woken) * 2, pid != getpid() else { return }
+    private func requestAccessibility() -> Bool {
+        guard woken < 4, Date().timeIntervalSince(wokenAt) > Double(woken) * 2, pid != getpid() else { return false }
         woken += 1; wokenAt = Date()
         AX.set(root, "AXManualAccessibility", kCFBooleanTrue)
         if isBrowser { AX.set(root, "AXEnhancedUserInterface", kCFBooleanTrue) }
         Thread.sleep(forTimeInterval: 0.35)
+        return true
+    }
+    private func wake(_ seconds: Double, _ most: Int) throws {
+        guard requestAccessibility() else { return }
         do { try read(seconds, most) } catch let h as Halt { throw h } catch {}
+    }
+
+    // Focus checks create fresh twins. A blank tab must not keep enabling
+    // Accessibility on every check. Let the original window own this one try.
+    private var hintWake = SpeechHints.Wake()
+    private func focusedForHints() -> Bool {
+        guard !Task.isCancelled, !stopped(), isBrowser, !vault, Trust.covers(bundle), !isClosed,
+              let front = AX.element(root, kAXFocusedWindowAttribute), CFEqual(front, window),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        return !Task.isCancelled
+    }
+    func wakeForHints() -> Bool {
+        // Do not call wake(): reading controls must wait for URL verification.
+        guard Self.chromium.contains(bundle) else { return false }
+        return lock.withLock { focusedForHints() && hintWake.claim() && requestAccessibility() && focusedForHints() }
+    }
+    func readHintPage(_ page: String) throws {
+        guard !page.isEmpty else { throw Closed.no }
+        try read(1.6, 900, hintPage: page)
     }
 
     private func element(_ r: Row) throws -> AXUIElement {
@@ -944,7 +970,11 @@ public final class AXScreen: Screen, @unchecked Sendable {
         return all.substring(with: NSRange(location: from, length: r.location - from))
     }
 
-    public func twin() -> Screen { AXScreen(pid: pid, window: window, key: key, closed: closed) }
+    public func twin() -> Screen {
+        let copy = AXScreen(pid: pid, window: window, key: key, closed: closed)
+        copy.hintWake = hintWake
+        return copy
+    }
 
     // MARK: scrolling
 
