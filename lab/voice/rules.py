@@ -1499,6 +1499,67 @@ def live_feedback_without_a_local_preview():
         part(s, text); hand(s, text); hear(s, text)
     return all(s.terppilot.live_task.hints) and s.jobs.empty() and not s.going.added
 
+def pace_and_a_constraint_in_one_breath():
+    for text, fast in (("Without cheating. Faster, bro.", True),
+                       ("Quick question, play faster without cheating.", True),
+                       ("One second, play faster without cheating.", True),
+                       ("Actually, can you play faster without cheating?", True),
+                       ("Without cheating. Keep playing, but do it faster.", True),
+                       ("Keep playing, but do it faster and without cheating.", True),
+                       ("Can you play faster without cheating?", True),
+                       ("Faster, but don't cheat.", True),
+                       ("No engine help and go a little bit faster.", True),
+                       ("Please slow down and play fair.", False)):
+        for route in ("local", "service", "offline"):
+            s = steer_game()
+            task = s.terppilot.live_task
+            if route == "offline":
+                s.alone, s.onset = True, time.perf_counter()
+                s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                if route == "local":
+                    now = time.perf_counter()
+                    s.here(text, now - .5, now)
+                    if not all(task.hints): return False
+                part(s, text); hand(s, text); hear(s, text)
+            if not all(task.hints) or task.fast != fast or task.switched or s.terppilot.halted: return False
+            if not s.jobs.empty() or not s.going or s.going.added: return False
+    for text in ("Play Faster by someone", "Faster and open Notes", "Faster and slower",
+                 "Don't play faster", "Without cheating then go faster", "Faster but",
+                 "Play Fair and Square by someone", "Keep playing but don't go faster"):
+        s = steer_game()
+        task = s.terppilot.live_task
+        if s.steer(text, time.perf_counter()) or task.fast or any(task.hints): return False
+    # The pause is meaningful even though words.clean removes its punctuation.
+    for punctuation in ("…", "..."):
+        for offline in (False, True):
+            s = steer_game()
+            task = s.terppilot.live_task
+            unfinished = "Play faster without cheating" + punctuation
+            if s.steer(unfinished, time.perf_counter()): return False
+            if offline:
+                s.alone, s.onset = True, time.perf_counter()
+                s.deliver_turn(unfinished, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                part(s, unfinished); hand(s, unfinished); hear(s, unfinished)
+            if task.switched or task.fast or any(task.hints) or not s.jobs.empty(): return False
+            complete = "Play faster without cheating."
+            if offline:
+                s.onset = time.perf_counter()
+                s.deliver_turn(complete, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                hear(s, complete); hand(s, complete)
+            if not task.fast or not all(task.hints) or task.switched: return False
+            if not s.jobs.empty(): return False
+    for text, fair in (("Play fair and square.", True), ("Play fairly.", True),
+                       ("Keep playing, but do it faster.", False), ("You can go faster.", False)):
+        s = steer_game()
+        part(s, text); hand(s, text); hear(s, text)
+        task = s.terppilot.live_task
+        if task.switched or not s.jobs.empty() or not task.hints[0 if fair else 1]: return False
+    return True
+
+
 def offline_steering_does_not_widen_consent():
     s = steer_game()
     s.alone = True
@@ -1569,8 +1630,32 @@ def a_final_hint_belongs_only_to_the_task_that_heard_it():
     return ok
 
 
+def punctuation_only_final_finishes_its_own_direction():
+    from app import LiveTask
+    text = "Play faster without cheating"
+    for mark in ("…", "..."):
+        for variant in ("complete", "unfinished", "extended", "another job", "stop"):
+            s = steer_game()
+            task = s.terppilot.live_task
+            part(s, text + mark); hand(s, text + mark)
+            if any(task.hints) or task.switched or not s.jobs.empty(): return False
+            if variant == "another job":
+                s.terppilot.live_task, s.active = LiveTask(s.epoch), "A different game."
+            if variant == "stop":
+                s.speech_cut += 1
+            end = {"unfinished": mark, "extended": " at the next game."}.get(variant, ".")
+            s.on_voice("heard", dict(text=text + end, final=True))
+            if variant == "complete":
+                if not task.fast or not all(task.hints): return False
+                hand(s, text + end)
+            elif any(task.hints) or any(s.terppilot.live_task.hints): return False
+            if task.switched or s.terppilot.halted or not s.jobs.empty(): return False
+    return True
+
+
 def live_switches_and_side_commands():
     for command in ("Hey, I need you to pull up Calculator.", "Switch gears, summarize the quarterly report.",
+                    "One second, open Calculator.", "Quick question, what time is it?",
                     "Could you set an alarm for seven?", "Remind me to walk the dog in ten minutes."):
         s = steer_game()
         part(s, command); hand(s, command); hear(s, command)
@@ -2446,6 +2531,8 @@ TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
+TESTS += (pace_and_a_constraint_in_one_breath,)
+TESTS += (punctuation_only_final_finishes_its_own_direction,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

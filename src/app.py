@@ -215,24 +215,53 @@ class LiveTask:
         self.epoch, self.switched = epoch, False
         self.hints = ("", "")
         self.fast = False
+        self.unfinished = None
+
+    # A recognizer can join two directions or drop the punctuation between
+    # them. Consume only whole, compatible directions, never a command prefix.
+    # The same lead-in must not turn a direction into a new "play" command.
+    LEAD = (r"actually|now|please|hey|just|ok|okay|can you|could you|would you|will you|"
+            r"i (?:need|want) you to|i'd like you to|go ahead and|real quick|one second|quick question")
+    _direction = re.compile(
+        rf"(?:(?:{LEAD}|you can|a little(?: bit)?|a bit|much|way|bro|keep (?:playing|going|working)(?: but| and)?) )*"
+        r"(?:(?P<fair>without cheating|no cheating|don'?t cheat|(?:play )?fair and square|play fair(?:ly)?|no engine(?: help)?|no hints|don'?t use an engine)"
+        r"|(?P<fast>(?:(?:do (?:that|it)|go|move|work|play|be) )?(?:(?:a bit|a little(?: bit)?|much|way) )?(?:faster|quicker|more quickly)|speed (?:it |things )?up|hurry(?: up)?|pick up the pace)"
+        r"|(?P<slow>slower|go slower|slow down|slow it down|take your time|play slower))"
+        r"(?: (?:please|bro|man|dude|buddy|thanks|now))*(?= |$)")
+
+    def directions(self, text):
+        first = self._direction.match(text)
+        if not first:
+            return set()
+        directions = {first.lastgroup}
+        if first.end() < len(text):
+            rest = re.sub(r"^(?:and|but) ", "", text[first.end() + 1:])
+            second = self._direction.fullmatch(rest)
+            if not second:
+                return set()
+            directions.add(second.lastgroup)
+            if len(directions) != 2 or "fair" not in directions:
+                return set()
+        return directions
 
     def adjust(self, text):
+        directions = self.directions(text)
+        if not directions:
+            return ""
         rule, pace = self.hints
-        if text in ("without cheating", "no cheating", "don't cheat", "dont cheat", "play fair", "fair and square", "no engine", "no engine help", "no hints", "don't use an engine"):
+        if "fair" in directions:
             rule = "Play fairly. No engines, hints, move suggestions or outside assistance. Use only the visible board."
             note = "Playing fair · no outside help"
-        elif re.fullmatch(r"(?:(?:do (?:that|it)|go|move|work|play|be) )?(?:(?:a bit|a little|much|way) )?(?:faster|quicker|more quickly)|speed (?:it |things )?up|hurry(?: up)?|pick up the pace", text):
+        if "fast" in directions:
             pace = "Act promptly. Give the next safe action directly. Skip commentary and redundant looks. Keep every approval and verification."
             self.fast = True
             note = "Picking up the pace"
-        elif text in ("slower", "go slower", "slow down", "slow it down", "take your time", "play slower"):
+        elif "slow" in directions:
             pace = "Take your time. Work one step at a time."
             self.fast = False
             note = "Taking it slower"
-        else:
-            return ""
         self.hints = rule, pace
-        return note
+        return note + (" · no outside help" if len(directions) == 2 else "")
 
 
 class Head:
@@ -2116,22 +2145,28 @@ class Session:
             # Some services repeat the entire task before the follow-up.
             # Strip it only to recognize a direction, never to authorize an action.
             tail = line.removeprefix(active + " ") if active else line
-            simple = re.sub(r"^(?:(?:hey|please|can you|could you|would you|a little|a bit|much|way|just|bro) )+", "", tail)
-            simple = re.sub(r"(?: (?:please|bro|man|dude|buddy|thanks|now))+$", "", simple)
+            if words.trails(text):
+                # A backend can hand off an unfinished direction. Don't make
+                # it a new job or claim the listener's still-changing preview.
+                if not confirmed or not task.directions(tail):
+                    return False
+                if not self.alone and self.turn and words.clean(text) == self.turn:
+                    task.unfinished = self.turns, self.speech_cut, tuple(self.turn), began
+                return True
             before = task.hints
-            if note := task.adjust(simple):
+            if note := task.adjust(tail):
                 if task.hints != before:
                     self.log("steer", text=text)
                     self.push(t="saying", text=note, quiet=True)
                 return True
             if (not confirmed or not line or words.is_stop(text) or words.only_answer(text)
-                    or words.lead_only(text) or words.trails(text) or words.quotes(self.active)
+                    or words.lead_only(text) or words.quotes(self.active)
                     or re.match(r"^(?:then|next|after|when|once|queue|also|and|later|add to|as soon as)\b", line)
                     or re.search(r"\b(?:after (?:this|that|you|the)|when you|once you|in the queue|later)\b", line)):
                 return False
             # A fresh command takes the hands. Never turn a correction like
             # "no, use the blue one" into an unrelated job with new authority.
-            new = re.sub(r"^(?:(?:actually|instead|now|please|hey|just|ok|okay|can you|could you|would you|will you|i (?:need|want) you to|i'd like you to|go ahead and|switch gears|new task|real quick) )+", "", line)
+            new = re.sub(rf"^(?:(?:{LiveTask.LEAD}|instead|switch gears|new task) )+", "", line)
             change = re.match(r"^(?:open|launch|switch (?:over )?to|go to|bring up|pull up|show me|look up|search for|google|find me|start|play|pause|resume|set (?:a|an) (?:timer|alarm|reminder)|remind me|scroll|turn (?:up|down)|mute|unmute|take a screenshot|what time is it)\b", new)
             # Quoted or incomplete reminders can mention cancelling the
             # current job. Only a complete timer is independently actionable.
@@ -2927,6 +2962,16 @@ class Session:
             self.turn = turn
         with self.lane:
             self.settle_claim()
+            # A handoff advances phrase past all its words. A final changing
+            # only "…" to "." therefore has no new words for settled(). Recheck
+            # only that task's exact turn, without authorizing another command.
+            task = getattr(self.terppilot, "live_task", None)
+            if final and getattr(task, "unfinished", None) and self.current_transcript(revision):
+                number, cut, expected, began = task.unfinished
+                task.unfinished = None
+                if (number == self.turns and cut == self.speech_cut and self.phrase == len(turn)
+                        and tuple(turn) == expected and words.clean(self.raw) == turn):
+                    self.steer(self.raw, began)
         phrase = " ".join(turn[self.phrase:])
         if phrase:
             self.began = self.began or time.perf_counter()
