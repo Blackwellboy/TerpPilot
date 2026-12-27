@@ -274,7 +274,8 @@ class Renew:
         return tongue.say(dict(look=self.look, news=self.news, update=self.update)[step["act"]]())
 
     def told(self, step):
-        return dict(news="Read what is new", update="Updated TerpPilot").get(step.get("act"), "Looked for a new version")
+        # History records this step even if he declines or the new version has yet to start.
+        return dict(news="Read what is new", update="Requested a TerpPilot update").get(step.get("act"), "Looked for a new version")
 
     def around(self):
         return ""
@@ -309,18 +310,21 @@ class Renew:
             return False           # he may have switched it off. Look again when the settings can be read
         return on is not False and not parts.stays()
 
-    def ask(self):
+    def ask(self, *, requested=False):
         """The newest version and its checksum. The time is written down first, so a look that fails is the one of that day as well."""
         self.keep(looked=time.time())
         to, sha = newest()
         self.keep(to=to)
-        self.line(to)
+        self.line(to, requested=requested)
         return to, sha
 
-    def line(self, to):
+    def line(self, to, *, requested=False):
         """The one line in the panel, or none when there is nothing newer."""
         here = parts.version()
-        self.host.push(t="news", now=here, to=to if number(to) > number(here) else "")
+        notice = dict(t="news", now=here, to=to if number(to) > number(here) else "")
+        if requested:
+            notice["requested"] = True       # a spoken or typed request, even if daily checks are off
+        self.host.push(**notice)
 
     def watch(self):
         if (to := self.kept().get("to")) and self.wanted():
@@ -339,7 +343,7 @@ class Renew:
     def look(self):
         here = parts.version()
         try:
-            to, _ = self.ask()
+            to, _ = self.ask(requested=True)
         except Trouble as e:                    # which one he has is known without the internet, and that may be all he asked
             raise Trouble(f"{e}. You are on {here}") from e
         if number(to) > number(here):
@@ -351,7 +355,7 @@ class Renew:
         here, text = parts.version(), None
         to = here
         try:
-            to, _ = self.ask()
+            to, _ = self.ask(requested=True)
             if number(to) > number(here):
                 text = get(f"{NOTES}/v{to}/CHANGELOG.md")
         except Trouble:
@@ -399,7 +403,7 @@ class Renew:
             if previous and previous["state"] not in ("done", "back") or not previous and (self.home / "old").exists():
                 raise Trouble("an earlier update has not finished. Start TerpPilot again to recover it first")
             clone = self.clone()
-            to, sha = self.ask()
+            to, sha = self.ask(requested=True)
             if number(to) <= number(here):
                 return f"You are on {here}, and that is the newest."
             agents = any(getattr(a, "state", "") in ("working", "needs_you") for a in getattr(self.host.addons.get("workers"), "all", None) or [])

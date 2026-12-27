@@ -5011,13 +5011,41 @@ class Server:
         with contextlib.suppress(ConnectionError, RuntimeError):        # closed again already
             await ws.send_json(dict(t="settings", ears=hears))
 
+    async def check_updates(self, ws):
+        """A click in the panel only reads the release list. It is never an order, even during a call."""
+        host = getattr(self.session, "host", None)
+        part = host and host.addons.get("renew")
+        reply = dict(t="checked version")
+        try:
+            # A panel check belongs only to this socket. A timed-out worker
+            # can still finish, so never let it cache or broadcast a result.
+            enabled = parts.addons(["renew"]) if host is None else isinstance(part, renew.Renew)
+            here = parts.version()
+            if not enabled or not renew.number(here):
+                reply["unavailable"] = True
+            else:
+                to, _ = await asyncio.wait_for(asyncio.to_thread(renew.newest), 50)
+                reply.update(now=here, to=to if renew.number(to) > renew.number(here) else "")
+                if reply["to"] and self.session is None:
+                    reply["setup"] = True
+        except (pc.Trouble, parts.Wrong, OSError, ValueError, asyncio.TimeoutError):
+            reply["failed"] = True
+        try:
+            await ws.send_json(reply)
+        except (ConnectionError, RuntimeError):
+            pass        # the panel closed while GitHub was answering
+
     async def other(self, ws, role):
         """The drawing windows, the panel and the Electron program itself."""
         self.others[ws] = role
         beats = asyncio.create_task(self.beat(ws)) if role == "shell" else None         # kept in a name, or it might be cleared away while it runs
-        hears = None
+        hears = checking = None
         if role == "panel":
-            await ws.send_json(dict(t="settings", **self.current_settings(), tongues=tongue.choices(), wrong=tongue.WRONG, connect=terppilot.connect()))
+            try:
+                version = parts.version()
+            except (OSError, ValueError):
+                version = "unknown"        # a damaged version file must not keep anyone out of Settings
+            await ws.send_json(dict(t="settings", **self.current_settings(), version=version, tongues=tongue.choices(), wrong=tongue.WRONG, connect=terppilot.connect()))
             hears = asyncio.create_task(self.tell_ears(ws))
             for m in [*self.latest.values(), self.phone_state()]:
                 await ws.send_json(m)
@@ -5031,6 +5059,10 @@ class Server:
                 continue
             if not isinstance(d, dict) or not isinstance(d.get("t"), str):
                 del m, d
+                continue
+            if d["t"] == "check updates":
+                if role == "panel" and (checking is None or checking.done()):
+                    checking = asyncio.create_task(self.check_updates(ws))
                 continue
             if d["t"] == "try words":            # only the panel that asked, and keep no copy
                 if role == "panel" and type(d.get("n")) is int and 0 <= d["n"] < 2 ** 53:
@@ -5068,6 +5100,7 @@ class Server:
         self.others.pop(ws, None)
         beats and beats.cancel()
         hears and hears.cancel()
+        checking and checking.cancel()
         if role == "shell":
             if isinstance(ws.exception(), asyncio.TimeoutError):       # it did not answer: the PC was waking up, or had no memory left. It comes back by itself, and if it is gone for good, main() sees that. Counted, as above
                 for _ in range(240):
