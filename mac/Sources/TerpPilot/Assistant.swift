@@ -1354,7 +1354,7 @@ struct MCPSession {
 
     private func blockedPen() {
         permits.look()
-        cancelCheck(permits.recovery.install ?? "Allow TerpPilot to use this app in " + HandsPane.place())
+        cancelCheck(permits.recovery.install ?? HandsPane.blockedDictation(permits.reach))
     }
 
     private func startPen(_ token: UUID, _ source: PenSource?) {
