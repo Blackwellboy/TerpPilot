@@ -1600,6 +1600,34 @@ def voice_new_documents_need_a_new_yes():
         if not asked or did: return False
     return True
 
+def a_close_follows_only_his_verified_opening():
+    import pilot
+    from unittest.mock import patch
+    s = fresh()
+    app = Fake(app="Code.exe", at=dict(window_id=77, pid=1234))
+    desk = Fake(has=lambda n: n.casefold() == "vs code", seen={}, elsewhere=lambda *a: None, open=lambda n: app)
+    brain = Fake(long=10**9, name="b", slow=False, dropped=False, gone=lambda: False)
+    l = pilot.TerpPilot(None, brain, lambda *a: False)
+    first = l.run("Open VS Code", None, desktop=desk)
+    with (patch.object(pilot.native.u, "GetForegroundWindow", return_value=77),
+          patch.object(pilot.native, "popups", return_value=[]) as dialogs,
+          patch.object(pilot, "owner", return_value=1234), patch.object(pilot.pc, "frame") as frame):
+        previous = pilot.opened_app(first, l.window, lambda: s.state == "live" and s.epoch == 1)
+        def follow(**kw):
+            return l.run("And shut it down", app, desktop=desk, voice_app=previous, **kw)
+        dialogs.return_value = [78]
+        if follow()["status"] != "ask" or frame.called:
+            return False
+        dialogs.return_value = []
+        if follow(quick=True) is not None or frame.called:
+            return False
+        s.epoch += 1
+        if follow()["status"] != "ask" or frame.called:
+            return False
+        second = l.run("Open VS Code", None, desktop=desk)
+        previous = pilot.opened_app(second, l.window, lambda: s.state == "live" and s.epoch == 2)
+        result = follow()
+        return result["status"] == "done" and result["calls"] == 0 and frame.call_count == 1 and frame.call_args.args == ("close", 77)
 def closing_many_windows_asks_once_with_all_of_them():      # and a no closes none
     import windowing as W, undo
     rows = [dict(window_id=n, pid=n, app_name="notes.exe", title=t) for n, t in ((1, "Plan"), (2, "Bills"))]; cards, closed, out = [], [], []
@@ -1719,7 +1747,7 @@ HALF = sys.argv[1] if __name__ == "__main__" and sys.argv[1:] else ""         # 
 TESTS = (a_plain_yes_asks_under_a_question_in_every_language, half_a_sentence_is_no_yes, a_stop_is_heard_while_the_ears_write, talk_right_after_silent_waits_for_the_voice, a_voice_that_gave_up_ends_only_its_own, a_video_of_another_job_is_left_alone, a_text_that_arrives_as_keys_asks_like_a_key, the_account_address_hides_no_other_rule, a_note_goes_only_when_he_wants_it_gone, an_agents_command_is_asked_every_time, last_buttons_ask_in_every_language, a_next_that_places_the_order_asks, the_last_buttons_of_the_web_ask, only_the_timer_he_named_goes, a_routine_asks_before_it_replaces_a_long_text, only_he_goes_on_with_a_routine, renames_only_the_files_he_heard_of, a_no_tells_what_was_done_already, opening_is_not_all_of_it, one_step_of_two_is_not_all, no_guessing_in_a_menu, closed_is_proof, a_folder_without_being_told_so, no_and_then_something_else, a_no_ends_the_request, opens_folders_and_asks_for_programs, the_folder_with_that_very_name, proof_in_ordinary_windows, that_file_is_not_the_file_menu, report_after_a_stop, *CALLS, half_a_word_is_waited_for, what_this_pc_has_not_heard_yet_is_waited_for, cancel_is_told_from_content, stop_said_more_than_once, cancel_in_a_message_with_the_local_voice, cancel_in_a_message_after_a_pause, cancel_in_other_languages, cancel_at_a_question_is_a_no, a_question_of_his_is_no_yes, asked_back_he_hears_the_question_again, yes_with_a_no_in_it, no_and_what_else_he_says, stop_in_his_own_words, cancel_typed_in_the_bar, every_stop_counts, stop_counts_while_the_window_is_found, cancel_with_the_local_voice, taken_back_is_told_unless_something_new_began, two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, advice_while_the_first_half_is_not_taken_up, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, yes_said_before_but_written_after, yes_and_is_not_over, yes_and_stop_ends_the_job, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, a_half_heard_stop_holds_up_nothing_later, frozen_then_stopped, terminal_needs_a_yes, asked_to_hear_it_so_it_is_said, long_message_is_asked_about_shortly, a_call_starts_with_what_came_in_before, open_the_picture_is_not_the_pdf, drawings_meant_for_paint, a_tree_is_a_tree, shapes_on_paper, undo_goes_where_the_drawing_is, the_page_ends_where_paint_ends_it, nothing_on_the_page_is_drawn_over, it_lands_where_it_was_meant_to, undo_in_paint_spares_what_he_did_since, his_clipboard_waits_until_paint_has_taken_it, only_into_paint_itself, stopping_a_drawing_lets_the_model_go, an_old_drawing_never_reaches_a_new_one, sliders_over_the_page_hide_no_corner, ink_beside_the_page_is_taken_back, a_full_page_with_a_thin_margin_is_full, quiet_and_more_is_no_yes, quiet_and_a_request_beside_a_question_that_waits, programs_that_let_others_in_are_asked_about, not_quite_a_yes, a_question_about_the_same_thing_is_not_ours, stop_said_in_panic)
 TESTS += (a_question_about_another_button_is_not_ours, no_server_presses_in_his_game, many_tabs_close_only_after_a_yes_to_the_list)
 TESTS += (replace_only_the_file_he_agreed_to,)
-TESTS += (closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
+TESTS += (a_close_follows_only_his_verified_opening, closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
 TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_in_no_language, keys_ask_under_any_name, a_click_counts_for_its_own_card,)
 TESTS += (voice_new_documents_need_a_new_yes,)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF

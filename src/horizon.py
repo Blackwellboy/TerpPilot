@@ -888,6 +888,10 @@ WIN_OR_DRAW = re.compile(r"^(?:(?:please|now|can you|could you|would you|will yo
                          r"(?:and |to |(?:until|till) (?:we |you |i )?|(?:chess|game|match)[.;] ))?(?:either )?" + DRAW_CHOICE +
                          r"(?: (?:this |the |a |our |my )?(?:(?:chess |lichess )?(?:game|match)|chess|lichess))?"
                          r"(?: (?:playing )?as (?:white|black))?[.!?]?", re.I)
+# An opponent can qualify the requested outcome. Keep this separate from
+# WIN_OR_DRAW so it cannot grant permission to play a whole game.
+DRAW_OPPONENT = re.compile(r" (?:against|versus|vs\.?) (?:me|us|(?:the |a )?(?:computer|bot)|(?:the |an )?ai)"
+                           r"(?=(?: (?:playing )?as (?:white|black))?[.!?]?$)", re.I)
 
 
 def playing_side(goal, talk):
@@ -978,17 +982,30 @@ def outcome(text):
 # can satisfy an ordinary substring check. Require a complete result line.
 FINISH = re.compile(r"(?:(?:game over|checkmate)[.!:,\s-]+)?(?:" + WIN.pattern + "|" + OVER.pattern + r"|(?:final )?score: ?" + POINTS.pattern + r")"
                     r"(?: (?:by|on) (?:checkmate|time|timeout|resignation|forfeit|abandonment))?[.!]?", re.I)
+SCORE_LABEL = re.compile(r"(?:game over[.!:,\s-]+)?(?:(?:final )?score: ?)?" + POINTS.pattern, re.I)
 
 
 def decisions(lines):
     return {line.casefold().rstrip(".!") for line in lines if FINISH.fullmatch(line) and outcome(line)}
 
 
+def point_value(line):
+    # "Score: ½-½" and "1/2-1/2" are the same result, even across reads.
+    score = outcome(line)
+    return "1/2-1/2" if score in DRAW_POINTS else score if POINTS.fullmatch(score) else None
+
+
+def draw_reason(line):
+    # Only a complete result can explain the score, not a prediction or hint.
+    if FINISH.fullmatch(line):
+        score = outcome(line).casefold()
+        if score == "stalemate" or score.startswith(("draw by ", "drawn by ")):
+            return score.split(" by ")[-1]
+
+
 def fresh_decisions(visible, earlier):
-    # "Score: ½-½" becoming "1/2-1/2" is not a new result.
     def key(line):
-        score = outcome(line)
-        return "1/2-1/2" if score in DRAW_POINTS else score if POINTS.fullmatch(score) else line
+        return point_value(line) or draw_reason(line) or line
     stale = {key(line) for line in earlier}
     return {line for line in visible if key(line) not in stale}
 
@@ -996,6 +1013,8 @@ def fresh_decisions(visible, earlier):
 def conflicting(lines, side=None):
     # A header, an explanation and a score can agree. Two different winners
     # or a decisive result alongside a draw cannot confirm each other.
+    if len({reason for line in lines if (reason := draw_reason(line))}) > 1:
+        return True
     winners, personal, drawn, decided = set(), set(), False, False
     mate, other = False, False
     for line in lines:
@@ -1099,6 +1118,9 @@ CHESS = re.compile(r"\b(?:li)?chess\b", re.I)
 PERMISSION = r"(?:permission|approval|confirmation|consent|go[- ]ahead|okay|ok)"
 APPROVAL = re.compile(
     r"\b(?:ask(?:ing)? (?:me|first|before|(?:on )?(?:each|every) (?:turn|move))|(?:check|confirm|clear it) with me|wait for me"
+    r"|(?:let me|have me|allow me to|i (?:want|need) to) (?:approve|confirm) (?:or reject )?"
+    r"(?:(?:each|every|any)(?: single)?|(?:each|all) of (?:the|your)|(?:all )?(?:the|your)|all|this|that) "
+    r"(?:(?:next|proposed|suggested|chess) )?(?:moves?|turns?)"
     rf"|(?:ask(?:ing)? for|wait for|without|my) {PERMISSION}|without asking|(?:once|until|when|after|if|unless) i "
     r"(?:approve|confirm|agree|give (?:you )?(?:permission|the go[- ]ahead)|say (?:so|yes|go|ok|okay)))\b", re.I)
 SUGGEST_NOW = re.compile(r"(?:^|" + FOLLOW_UP + r"| but )(?:(?:can|could|would) you )?(?:please )?(?:(?:show|tell|give) me|"
@@ -1227,6 +1249,40 @@ def game_reports(goal):
     return now, later
 
 
+class AfterReport:
+    """A separate instruction awaiting verified completion of this game."""
+    def __init__(self, game, request):
+        self.game, self.request = game, request
+        self.board = None
+
+
+def after_report(goal, window, talk):
+    """Only an explicit new command after a report, in the owner's own words."""
+    if not goal or len(goal) > 1200 or not CHESS.search(goal):
+        return None
+    last = next(reversed(list(REPORT.finditer(goal))), None)
+    if not last or last["later"] or QUOTED.search(goal[:last.end()]):
+        return None
+    from words import THEN
+    tail = goal[last.end():].lstrip()
+    if tail.startswith((".", ";", "!", "?")):
+        tail = tail[1:].lstrip()
+    if not (action := THEN.match(tail)):
+        return None
+    match, rest = goal[:last.end()], tail[action.start(1):].strip()
+    if (requires_approval(goal, window, talk) or not chess(match, window, talk)
+            or game_reports(match)[1] or FollowUp(match).timed
+            or re.match(r"(?i)(?:tell|show|give|report|play|move|click|press|start|resume)\b", rest)
+            or re.search(r"(?i)\b(?:chess|game|move|rematch|alarm|remind|timer|schedule)\b", rest)):
+        return None
+    # Don't turn "if I win, then open ..." into unconditional permission.
+    if (re.search(r"(?i)\b(?:if|unless|only|when|once|before|whether|except|otherwise|depending|provided|"
+                  r"never|not|don['’]t|wait|should|instead)\b", goal)
+            or re.search(r"(?i)\b(?:until|after|back|return|later|tomorrow|tonight|at \d|in \d)\b", rest)):
+        return AfterReport(match, "")
+    return AfterReport(match, rest)
+
+
 def game_request(goal):
     line = PAIRED_END.sub(r"\1 or \3", game_line(goal))
     # "The next one" could be a move unless this is explicitly a full game.
@@ -1254,15 +1310,19 @@ def ply(line):
     return 0
 
 
+def numbered_moves(line):
+    for pair in PAIR.finditer(line):
+        first = 2 * int(pair[1]) - (0 if pair[2] else 1)
+        for offset, move in enumerate(pair[0].rsplit(".", 1)[1].split()):
+            yield first + offset, move.rstrip("+#!?")
+
+
 def move_marks(lines):
     """Compare the same moves across a whole list, a pair or a single half move."""
     marks = set()
     for line in lines:
         if line[:1].isdigit() and len(line) < 8192 and HISTORY.fullmatch(line):
-            for pair in PAIR.finditer(line):
-                first = 2 * int(pair[1]) - (0 if pair[2] else 1)
-                for offset, move in enumerate(pair[0].rsplit(".", 1)[1].split()):
-                    marks.add((first + offset, move.rstrip("+#!?")))
+            marks.update(numbered_moves(line))
         elif MOVE_NUMBER.match(line) or MOVE_LIST.fullmatch(line):
             marks.add((0, line.lower()))
     return marks
@@ -1330,8 +1390,7 @@ def square_button(row):
     return ""
 
 
-def side_moves(window, positions):
-    """One split move list just beside a complete board. Never a result or a turn."""
+def grid_bounds(window, positions):
     if not positions or getattr(window, "partial", False):
         return None
     rows = getattr(window, "body", None) or ()
@@ -1348,9 +1407,18 @@ def side_moves(window, positions):
     gap = (right - left) / 4
     if not all(pos[0] < right and pos[2] > left and top - gap <= pos[1] <= bottom + gap for pos in positions):
         return None
+    return left, top, right, bottom, gap
+
+
+def side_moves(window, positions):
+    """One split move list just beside a complete board. Never a result or a turn."""
+    if not (bounds := grid_bounds(window, positions)):
+        return None
+    left, top, right, bottom, gap = bounds
     if any(PREVIOUS_GAME.fullmatch(s) or OTHER_BOARD.fullmatch(s) or ply(s) for s in board_text(window)):
         return None
     # Require a single list from move one, with no omitted or unrelated rows.
+    rows = window.body
     values = [str(r.get("label") or r.get("value") or "").strip()
               if r.get("role") in ("Text", "Button") and not r.get("is_password") else "" for r in rows]
     numbers = [i for i, v in enumerate(values) if MOVE_INDEX.fullmatch(v) and i + 1 < len(rows) and MOVE_CELL.fullmatch(values[i + 1])]
@@ -1477,6 +1545,44 @@ def board_evidence(window, positions, outside=None, *, previous=None):
     return local, ambiguous
 
 
+def anchored_turn(window, positions):
+    if getattr(window, "partial", False):
+        return ""
+    turns = [(line.casefold(), at) for line, at in positioned_lines(window) if current_turn(line)]
+    if len(positions) == len(turns) == 1 and turns[0][1] in positions:
+        return turns[0][0]
+    return ""
+
+
+def compact_moves(lines):
+    """One uninterrupted printed record, starting at move one."""
+    lists = [line for line in lines if ply(line)]
+    if len(lists) != 1:
+        return ()
+    moves = []
+    for number, move in numbered_moves(lists[0]):
+        if number != len(moves) + 1:
+            return ()
+        moves.append(move)
+    return tuple(moves) if len(moves) == ply(lists[0]) else ()
+
+
+def sole_record(window, lines, turn):
+    # Changing layouts needs stronger evidence than a normal progress read.
+    # Reject a second (even unpositioned) record, split list or other game.
+    if getattr(window, "partial", False):
+        return False
+    texts = board_text(window)
+    texts.extend(str(r.get(field) or "").strip() for r in window.body
+                 if r.get("role") == "Button" and not r.get("is_password") for field in ("label", "value"))
+    if any(PREVIOUS_GAME.fullmatch(s) or OTHER_BOARD.fullmatch(s) or MOVE_INDEX.fullmatch(s)
+           or MOVE_CELL.fullmatch(s) or MOVE_NUMBER.match(s) or MOVE_LIST.fullmatch(s) for s in texts):
+        return False
+    return ([s for s in texts if ply(s)] == [s for s in lines if ply(s)]
+            and [s.casefold() for s in texts if current_turn(s)] == ([turn] if turn else [])
+            and decisions(texts) == decisions(lines))
+
+
 class Match:
     """Only evidence from this board can renew chess beyond normal patience."""
     def __init__(self, window, recap=False, side=None, *, goal="", allow_start=True):
@@ -1489,9 +1595,12 @@ class Match:
         # owner's report request or the time it was made.
         self.where, self.played = target(window), False
         self.mate = ""
+        self.draw_read = self.confirmed_draw = None
         self.positions = board_positions(window)
         self.history = set()
         self.live_pair = {}
+        self.printed, self.joined = (), 0
+        self.turn = ""
         self.unclear = self.side_bound = False
         lines, _, _ = self._panel(window)
         self.earlier = decisions(lines)
@@ -1559,6 +1668,25 @@ class Match:
     def away(self, window):
         return self.lost or self.bound and self.where != target(window)
 
+    def _continuous(self, window, lines, printed, turn, joining):
+        """Keep checking the entire record before subsequent inputs too."""
+        known = self.beside if joining else self.printed
+        if not known or printed[:len(known)] != known:
+            return False
+        if self.side_bound and not grid_bounds(window, self.positions):
+            return False
+        # A layout change cannot supply a new move. Only the presses
+        # corroborated by adjacent() can establish the initial record.
+        if joining and (printed != known or len(known) != self.ply):
+            return False
+        if not sole_record(window, lines, turn):
+            return False
+        if decisions(lines):
+            # The very line shared with a closed history panel is still
+            # ambiguous as a source of its score. Wait for another move.
+            return self.joined > 0 and not turn and (self.side_bound or len(printed) > self.joined)
+        return bool(turn and (turn == self.turn or self.joined and len(printed) > len(known)))
+
     def _panel(self, window):
         """A history panel can slide into the live column while a board redraws.
         Remember only the other panel's move rows, never its result strings."""
@@ -1579,18 +1707,30 @@ class Match:
         # checks, so conflicting mating notation cannot invent a final move.
         conflict = len(dict(latest)) != len(latest) and (any(map(current_turn, lines)) or not decisions(lines))
         shifted = moves & (self.history - elsewhere)
+        printed = compact_moves(lines) if number else ()
+        turn = anchored_turn(window, self.positions) if printed else ""
+        # A whole new pair can coincide with a disappearing history panel.
+        # Require our actual press and reply on the very same live line.
+        pair = bool(shifted and prior and prior[0] == len(self.printed) and prior[0] % 2 == 0
+                    and number == len(printed) == prior[0] + 2 and all(n > prior[0] for n, _ in shifted)
+                    and self.side != "black" and (OUR_TURN.search(turn) or turn.startswith("white"))
+                    and len(self.taps) == 2 and confirms_press(printed[-2], *self.taps))
+        joining = self.side_bound and number > 0 and not self.joined
+        changed = bool(self.joined or pair or joining) and not self._continuous(window, lines, printed, turn, joining)
+        if pair and not changed:
+            shifted.clear()
         if shifted and prior and len(shifted) == 1 and number == prior[0] + 1 and next(iter(shifted))[0] == number:
             # A common opening can repeat the last move in the old game.
             # It must actually extend our own move on the same printed line.
             if any(prior in (row := move_marks([line])) and shifted <= row for line in lines):
                 shifted.clear()
-        displaced = (replaced or conflict or bool(shifted)
+        displaced = (changed or replaced or conflict or bool(shifted)
                      or self.tracking and any(PREVIOUS_GAME.fullmatch(s) for s in lines)
                      or bool(self.history and not outside and not moves and decisions(lines)
                              and not table_ply(window, self.positions)))
         # Once an adjacent list has corroborated our own move, never
         # keep clicking on a replacement position in the same tab.
-        if self.side_bound:
+        if self.side_bound and not (joining or self.joined):
             latest_side = side_moves(window, self.positions)
             if latest_side or not decisions(lines):
                 displaced |= latest_side is None or latest_side[:len(self.beside)] != self.beside
@@ -1600,6 +1740,11 @@ class Match:
         self.unclear = displaced
         if not displaced:
             if latest and not decisions(lines):
+                if pair or joining:
+                    self.joined = number
+                if not prior or number > prior[0]:
+                    self.taps = ()
+                self.printed, self.turn = printed, turn
                 self.live_pair.update(latest)
                 self.live_pair = {n: san for n, san in self.live_pair.items() if (n + 1) // 2 == (number + 1) // 2}
                 self.history.difference_update(moves)
@@ -1619,9 +1764,15 @@ class Match:
             return ""
         return result(ending, window, self.earlier, self.side, self.positions)
 
-    def evidence(self, window):
+    def _fresh_results(self, window):
         lines, ambiguous, displaced = self._panel(window)
         return set() if ambiguous or displaced else fresh_decisions(decisions(lines), self.earlier)
+
+    def evidence(self, window):
+        fresh = self._fresh_results(window)
+        if any(point_value(line) in DRAW_POINTS for line in fresh):
+            return {line for line in fresh if not (reason := draw_reason(line)) or reason == self.confirmed_draw}
+        return fresh
 
     @property
     def local_finish(self):
@@ -1632,6 +1783,7 @@ class Match:
     def terminal(self, window, acted, *, reread=None):
         """Stop locally at a new full result line. None means
         still playing. An ambiguous result stops play without a claim."""
+        previous, self.draw_read, self.confirmed_draw = self.draw_read, None, None
         if not window or self.where != target(window):
             return None
         self.played |= acted
@@ -1647,7 +1799,7 @@ class Match:
             if ambiguous or not self.bound or getattr(window, "partial", False):
                 return ""
             reread()
-            if self.where != target(window) or getattr(window, "partial", False) or self.evidence(window) != fresh:
+            if self.where != target(window) or getattr(window, "partial", False) or self._fresh_results(window) != fresh:
                 return ""
             # A lingering turn, a conflict or a lost result is inconclusive.
             # A clear result still needs the usual independent confirmation.
@@ -1669,9 +1821,25 @@ class Match:
             return ""
         # A matching numeric score is more specific than "White won".
         # It must independently pass the same freshness and position checks.
-        points = {line for line in fresh if POINTS.fullmatch(outcome(line))}
+        points = {line: value for line in fresh if (value := point_value(line))}
         if points:
-            fresh = points
+            # Group only plain score labels, never competing explanations
+            # of how it ended. Keep a real, stable witness across row reordering.
+            if len(points) > 1 and (len(set(points.values())) != 1 or not all(map(SCORE_LABEL.fullmatch, points))):
+                return ""
+            witness = min(points, key=lambda line: (len(line), line))
+            if points[witness] in DRAW_POINTS:
+                # Pilot confirms the numeric line separately. Its explanation
+                # must survive that same reread, even when the number stays put.
+                reason = next(filter(None, map(draw_reason, fresh)), None)
+                if reason and getattr(window, "partial", False):
+                    return ""
+                self.draw_read = witness, reason
+                if previous is not None:
+                    if previous != self.draw_read:
+                        return ""
+                    self.confirmed_draw = reason
+            fresh = {witness}
         if len(fresh) != 1:
             return ""
         return next(line for line in lines if line.casefold().rstrip(".!") in fresh)
@@ -1726,6 +1894,7 @@ class Match:
         self.beside = now
         if len(taps) == 2 and len(now) <= len(before) + 2 and confirms_press(now[len(before)], *taps):
             self.side_bound = True
+            self.turn = anchored_turn(window, self.positions)
             return len(now)
         return 0
 
@@ -1950,7 +2119,7 @@ def score_result(outcome, goal, talk, *, evidence=()):
     if problem := ending_mismatch(goal, evidence or [outcome]):
         return problem[0], saw + " " + problem[1]
     request = _play_terms(game_request(goal))
-    either = WIN_OR_DRAW.fullmatch(request)
+    either = WIN_OR_DRAW.fullmatch(DRAW_OPPONENT.sub("", request))
     if not either and not re.search(r"(?<!lose or )\bwin\b(?! or lose\b)", request, re.I):
         return "done", saw
     winner = outcome.lower().split()[0]
@@ -1961,8 +2130,9 @@ def score_result(outcome, goal, talk, *, evidence=()):
             return "unverified", saw + " I can't tell who won."
         drawn = "draw" in outcome.lower() or outcome.lower() == "stalemate" or outcome in DRAW_POINTS
         if drawn and either and either["reason"]:
-            reason = re.sub(r"^drawn? by ", "", outcome.lower())
-            drawn = reason == either["reason"].lower()
+            reasons = {reason for line in (evidence if outcome in DRAW_POINTS else [outcome])
+                       if (reason := draw_reason(line))}
+            drawn = reasons == {either["reason"].casefold()}
         return ("done" if drawn and either else "fail"), saw
     if winner in ("you", "i", "victory", "opponent", "your"):
         return "done", saw
@@ -2277,14 +2447,21 @@ def milliseconds(text):
 def timed_position(window, button, field):
     """Only one visible pair, checked again after the click."""
     # Native reads clear old. Browser pages refresh their rows separately.
-    if getattr(window, "partial", False) or (not getattr(window, "url", "") and getattr(window, "old", False)):
+    if getattr(window, "partial", False) or not getattr(window, "read_out", True):
+        return None
+    if not getattr(window, "url", "") and getattr(window, "old", False):
         return None
     controls = {}
     for i, row in window.rows.items():
         name = batch_name(str(row.get("label") or ""))
         if name not in (button, field):
             continue
-        if name in controls or row.get("id", i) != i or not row.get("enabled") or row.get("is_password"):
+        if row.get("id", i) != i or row.get("is_password"):
+            return None
+        # UIA can expose both the static caption and the Edit it names.
+        if name == field and row.get("role") == "Text" and row.get("value") in (None, ""):
+            continue
+        if name in controls or not row.get("enabled"):
             return None
         if row.get("role") != ("Button" if name == button else "Edit"):
             return None

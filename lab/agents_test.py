@@ -98,6 +98,69 @@ def until(what, wait=8):
     return False
 
 
+def older_panel_thread():
+    """Overview can surface a question older than the 80 newest threads."""
+    from unittest.mock import Mock, patch
+    from agent_connect.core import ThreadList
+    ad, h = App("t3", []), Host()
+    old = dict(app="t3", id="old", title="Pricing", status="waiting", state=NEEDS_YOU, updated=1,
+               _project="store", place="Shop", extra="fixture", _request=("r1",))
+    rows = [dict(old, id=str(i), title="Recent", state=WORKING, status="busy", updated=1000-i, _request=None) for i in range(80)] + [old]
+    calls, shown = [], []
+    def listing(limit):
+        calls.append(limit)
+        return ThreadList([dict(r) for r in rows], limit)
+    ad.list, ad.show = listing, lambda conv: shown.append(conv["id"])
+    window = SimpleNamespace(read=lambda: window, url="")
+    h.desktop = SimpleNamespace(open=Mock(return_value=window))
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(h, Hub({"t3": ad}))
+    a.session_rules, a.private = lambda: (), lambda *args: False
+    a.here = lambda *args, **kwargs: shown[-1] if shown else ""
+    a.book, a.follow, a.seen = Mock(), Mock(), Mock(return_value="landed")
+    def click(action):
+        a.clicked(dict(do=action, app="T3 Code", id="old", text="Please check."))
+    try:
+        a.overview(None, None)
+        assert h.pushed[-1]["apps"][0]["agents"][0]["id"] == "old"
+        assert len(a.known[0]["rows"]) == 80 and a.known[0]["partial"]
+        click("open")
+        click("send")
+        assert shown == ["old"] and [m[0] for m in ad.sent] == ["old"], (shown, ad.sent, calls)
+        assert calls == [500] * 5  # overview, lookup and final verification for each click
+        shown.clear()
+        ad.sent.clear()
+        h.desktop.open.reset_mock()
+        for change in ("title", "_project", "_request", "duplicate", "partial", "private", "gone"):
+            current = [dict(old)]
+            if change == "duplicate":
+                current *= 2
+            elif change == "gone":
+                current = []
+            elif change not in ("partial", "private"):
+                current[0][change] = "replacement"
+            with patch.object(ad, "list", return_value=ThreadList(current, 500, partial=change == "partial")), \
+                    patch.object(a, "private", side_effect=lambda app, title="": change == "private" and title == "Shop"):
+                click("open")
+                click("send")
+                assert not shown and not ad.sent and not h.desktop.open.called and not a.kept, change
+        # Neither Stop during lookup nor a replacement before dispatch can
+        # turn a typed answer into permission for the next question.
+        with patch.object(ad, "list", side_effect=lambda limit: a.stop() and listing(limit)):
+            click("open")
+            click("send")
+            assert not h.desktop.open.called and not ad.sent and not a.kept
+        with patch.object(ad, "list", side_effect=[[dict(old)], [dict(old, _request=("r2",))]]):
+            click("send")
+            assert not ad.sent and not a.kept
+        # Raising the app can take time. Recheck before selecting a thread in it.
+        h.desktop.open.side_effect = lambda _: old.update(_request=("r2",)) or window
+        click("open")
+        assert h.desktop.open.called and not shown
+    finally:
+        a.close()
+
+
 def stop_by_task():
     from unittest.mock import patch
     from agent_connect.adapters import claude as adapter
@@ -129,6 +192,14 @@ def stop_by_task():
             assert "cannot confirm" in send()
             assert len(h.asked) == 1 and "Fix login bug in Claude" in h.asked[0]
             assert claude.sent == [("c1", step["text"], ME, NOTE)] and not codex.sent
+            claude.sent.clear()
+            # Only the adapter's definite absence is equivalent to a closed app.
+            from agent_connect.adapters import codex as cli
+            with patch.dict(a.hub.apps, codex=cli.CodexAdapter()), patch.object(cli, "_default_exe", return_value=None), \
+                    patch.object(cli.AppServer, "start", side_effect=AssertionError("no real helper")) as launch:
+                assert "cannot confirm" in send()
+                assert len(h.asked) == 2 and "Fix login bug in Claude" in h.asked[-1]
+                assert claude.sent == [("c1", step["text"], ME, NOTE)] and not launch.called
             claude.sent.clear()
             claude.rows, codex.rows = [("c1", "Build report", WORKING, 30, "busy")], [("x1", "Fix log-in bug", WORKING, 10, "active")]
             seen.return_value = "queued"
@@ -190,6 +261,8 @@ def stop_by_task():
             with patch.object(codex, "down", TimeoutError()):
                 fails(send, "could not check Codex")
             with patch.object(codex, "down", ConnectError("codex: could not open its index")):
+                fails(send, "could not check Codex")
+            with patch.object(codex, "down", ConnectError("codex: CLI not found in the status response")):
                 fails(send, "could not check Codex")
             assert not h.asked
             h.yes = False
@@ -328,9 +401,64 @@ def claude_identity():
     attempt(row, row, dict(row, messagingSocketPath="replacement"))
 
 
+def claude_reopened():
+    """An approved desktop chat reopens before delivery. No files, tokens or pipe."""
+    from unittest.mock import patch
+    from agent_connect.adapters.claude import ClaudeAdapter
+    from agent_connect.core import ThreadList
+
+    ad = ClaudeAdapter()
+    a = object.__new__(Agents)
+    a.hub, a.private = {"claude": ad}, lambda *args: False
+    rec = dict(sessionId="desktop", cliSessionId="c1", cwd=r"C:\folder\Shop", title="Pricing",
+               lastActivityAt=int(time.time() * 1000))
+    reg = dict(_pid=77, _regfile="fixture", sessionId="c1", hostSessionId="desktop",
+               procStart=10, status="idle", name="Pricing", cwd=rec["cwd"])
+    with patch.object(ad, "_records", return_value={"desktop": rec}) as records, \
+            patch.object(ad, "_entries", return_value=ThreadList([], 1)) as entries:
+        closed, = ad.list()
+        entries.return_value = ThreadList([reg], 1)
+        live, = ad.list()
+        def check(before, *rows):
+            a.look = lambda only, exhaustive: [dict(ok=True, rows=rows)]
+            return a.still_open(before, allow_closed=True)
+
+        fresh = check(closed, live)
+        assert fresh and fresh["_pid"] == 77 and fresh["_binding"] == live["_binding"]
+        assert "_reopened" not in live and not check(live, closed)
+        assert not check(closed, live, live)
+        assert not check(live, ad._conv(dict(reg, procStart=11), rec))
+        for change in (dict(hostSessionId="other"), dict(sessionId="c2"), dict(procStart=None),
+                       dict(cwd=r"D:\folder\Shop"), dict(cwd="")):
+            assert not check(closed, ad._conv(dict(reg, **change), rec)), change
+        for field in ("title", "extra", "id"):
+            assert not check(dict(closed, **{field: ""}), dict(live, **{field: ""}))
+        for change in (dict(cliSessionId="c2"), dict(cwd=r"D:\folder\Shop"), dict(title="Renamed")):
+            records.return_value = {"desktop": dict(rec, **change)}
+            assert not check(closed, live), change
+        records.return_value = {}
+        assert not check(closed, live)
+        records.side_effect = PermissionError("unavailable")
+        assert not check(closed, live)
+
+    with patch.object(ad, "_reg", return_value=reg):
+        assert ad._send_reg(fresh) is reg
+    for change in (dict(procStart=11), dict(hostSessionId="new"), dict(cwd=r"D:\folder\Shop"), dict(status="closed"), None):
+        with patch.object(ad, "_reg", side_effect=[reg, dict(reg, **change) if change else NotOpen("closed")]):
+            assert ad._send_reg(fresh) is reg
+            try:
+                ad._send_reg(fresh)
+            except ConnectError as e:
+                assert not isinstance(e, NotOpen) and "session changed" in str(e)
+            else:
+                raise AssertionError("the reopened chat changed before dispatch")
+
+
 def offline():
     claude_identity()
+    claude_reopened()
     stop_by_task()
+    older_panel_thread()
     a, h, apps = made("message the research bot and tell it to check the top posts")
     who = lambda name: a.find(name)["id"]
     assert who("the research bot") == who("Research in Grokbot") == "g1"                # the very name wins over a longer title

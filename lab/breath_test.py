@@ -145,6 +145,28 @@ def typed_stop():
 typed_stop()
 
 
+for first, lead, last in (("Message Sam that", "I want you", "to shut it down"), ("Message Sam that", "I want you.", "To shut it down."),
+                          ("Go to Apple Music", "I want you", "to shut it down"), ("Message Sam that", "I want you", "Stop")):
+    s, now, stopped = listener(), time.perf_counter(), []
+    s.stop = lambda **kw: stopped.append(True)
+    s.active = None if lead.endswith(".") else first   # also before work on the message begins
+    s.going = Fake(begun=bool(s.active), text=first, added="", ended=now - 4.4)
+    s.turn_here(lead, now - 2.1, now - 1)
+    s.turn_here(last, now - .8, now)      # only the first phrase began near enough to the message
+    s.ears.talking = False
+    s.turn_over(lead, now - 1, s.epoch)
+    if s.piece[0]:
+        s.turn_over(*s.piece, s.epoch)
+    if last == "Stop":
+        check("Stop interrupts a paused message", stopped == [True] and not s.piece[0] and not s.going.added and s.jobs.empty())
+    elif first == "Message Sam that":
+        check(lead + " stays in the message", s.going.added == lead + " " + last and not stopped and s.jobs.empty(), s.going)
+    else:
+        job = s.jobs.get_nowait() if not s.jobs.empty() else None
+        check("outside a message the same words still close promptly", job and job[1] == "shut it down" and job[3] is None
+              and s.waits[-1] <= .5 + words.extra() and not s.going.added and not stopped and s.jobs.empty(), (job, s.waits))
+
+
 def timed(name, once):
     """A busy PC runs everything late, so what is measured in tenths of a second gets three tries."""
     for _ in range(3):
