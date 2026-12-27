@@ -74,6 +74,7 @@ class Talk(Program):
 class ClaudeBrain:
     room, sees, near, short = 48_000, True, False, True         # short: it writes its steps in short lines, see prompts.PLANNER_BRIEF
     patience, first = 60, 90                                    # seconds without a word, in the middle of an answer and before it
+    ended = False
 
     def __init__(self, model: str, rules: str, effort: str = "low", web: bool = False, add: dict[str, str] | None = None):
         self.name, self.rules, self.effort, self.web, self.add = model, rules, effort or "low", web, add or {}
@@ -159,7 +160,7 @@ class ClaudeBrain:
         with self.busy:
             if off():
                 raise core.Halt()
-            self.at = 1
+            self.at, self.ended = 1, False
             try:
                 for again in (False, True):
                     p = self._ready()
@@ -252,6 +253,7 @@ class ClaudeBrain:
                     why = delta.get("stop_reason") or why
                     self._tokens(ev.get("usage"))
                 elif what == "message_stop" and why == "end_turn" and out[said:]:
+                    self.ended = True
                     return "".join(out[said:])                  # it tidies up for a moment before it reports the same
             elif kind == "result":
                 text = e.get("result") or ""
@@ -259,6 +261,9 @@ class ClaudeBrain:
                     raise down(text or " ".join(map(str, e.get("errors") or [])), self.name, e.get("api_error_status"))
                 if not (text or out[said:]):
                     raise core.Down("Claude gave no answer. Ask me once more.")
+                self.ended = why == "end_turn"
+                if self.ended and text:
+                    return text  # let the planner compare the completed result with the streamed instructions
                 return "".join(out[said:]) or text
 
     def _tokens(self, u: dict | None) -> None:

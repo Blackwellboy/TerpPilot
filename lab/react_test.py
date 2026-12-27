@@ -204,7 +204,7 @@ def light_in_button():
         pilot = Pilot(check=checked, risk=lambda *a: "Confirm" if change.startswith("ask") else None, approve=approve,
                       keeps=nothing, behind=nothing, beside=lambda *a: {}, emit=nothing, touch=nothing, landed=nothing,
                       learn=nothing, follow=nothing, host=None, guest=None, pressed=None, meant=None, steps=[], filled={},
-                      unfolded="", goes_on=None, agreed=set(), waited=0, typed=None, past=Fake(count=0), served=0)
+                      unfolded="", goes_on=None, agreed=set(), waited=0, typed=None, past=Fake(count=0), served=0, approval_count=0)
         r = react.React(Fake(terppilot=pilot))
         def shot(p):
             nonlocal stopped

@@ -37,7 +37,7 @@ Yes, also when both are signed in at the same time. Give each their own copy, in
 **Does it run on Windows 10? On a Mac or Linux?**
 Windows 11 is the tested version. Setup accepts 64-bit Windows 10 from version 2004 (build 19041). Windows 10 differences were tested with stand-ins only. Run `winver` to check your build. On ARM you need Windows 11.
 
-The [Mac app](../mac/README.md#install) requires Apple silicon and macOS 26 or later. The [Linux preview](../linux/README.md#install) is in the [`linux/` folder](../linux/) on `next`. From that folder, use `./install.sh --dry-run` to preview the installation.
+The [Mac app](../mac/README.md#install) requires Apple silicon and macOS 26 or later. The [Linux preview](../linux/README.md#install) is in the [`linux/` folder](../linux/). From that folder, use `./install.sh --dry-run` to preview the installation.
 
 **Does it run on Windows in S mode, LTSC or Server?**
 Not in S mode: that only runs apps from the Microsoft Store. You can [leave S mode](https://support.microsoft.com/help/4023898) without charge, but there is no way back into it. LTSC and Server come without the Store and mostly without winget, so "install VLC" does not work there until you add winget as [Microsoft describes](https://learn.microsoft.com/windows/iot/iot-enterprise/deployment/install-winget-windows-iot). Our automatic tests at GitHub run on Windows Server, but we know of nobody who works with TerpPilot on it, or on LTSC.
@@ -70,6 +70,12 @@ Check that Claude Code or Codex is signed in to the intended account. If you rea
 
 - **Stay on the same plan.** Quit TerpPilot. In `data/setup.toml`, set `model` to the exact model ID your plan offers, in double quotes. Use `[brain]` for planning or `[thinker]` for hard questions. Edit the existing entry if present. [See the file format](../setup.example.toml). Save and restart TerpPilot.
 - **Switch to another provider.** In **Settings → What it runs on**, open **Planning** or **Hard questions**. Press **Try** beside an available alternative. This sends a test request that may count toward usage. If it works, press **Use it** to switch.
+
+### Calculator opens but longer tasks fail
+
+1. Press **Ctrl+Alt+K** and type “Open Calculator”. This checks the command path without using the microphone. It can still work when the planner is unavailable.
+2. Open a short, non-private test document with a made-up detail. Ask “Summarize this document in one sentence.” If the longer request fails, run the check at the top of this page. For a plan, check sign-in. For a [local server](LOCAL.md#3-check-it), check the selected model is loaded and the context is large enough.
+3. If typing works but speaking fails, check [the microphone and shortcut](#talking-to-it). If it works but seems slow, open **History → Last request** to compare model time with the rest of the job. For a full comparison, time the same task from your last word to the visible result, including any waits for the app.
 
 **It says "Sign in".**
 Click it. That opens Claude Code's or Codex's own sign-in in your browser. If Claude Code or Codex is missing, it offers to install it first. You closed the window, or none came? Click again. TerpPilot never sees your password, and goes on by itself afterwards. If only the live voice is missing its ChatGPT sign-in, everything else runs already: type meanwhile, or choose another voice in Settings.
@@ -196,8 +202,20 @@ Open Settings from the icon next to the clock. Under "What it runs on", open the
 **It says that a limit is reached, or that the voice is used up.**
 That is the limit of your own plan. The page **Usage** shows how much is used and when it starts again, if the service says so. Until then, choose something else in Settings under "What it runs on". For the voice, the one on this PC needs no plan.
 
-**A message to Claude, Codex, Antigravity or T3 Code did not arrive.**
-The app has to be open. Most of these apps have no official door for this, so an update of theirs can break it. Please report it with the app's version.
+**Hermes Agent is missing or a chat will not resume.**
+Install Hermes with ACP support. TerpPilot checks the Windows installation for `hermes-acp.exe` or `hermes.exe acp`. For a custom installation, put the folder with `hermes-acp.exe` on your PATH. Open Hermes once and select its model. TerpPilot uses `HERMES_HOME` if you set it, otherwise the active profile under `%LOCALAPPDATA%\hermes`. To resume an older chat, select its original profile. Check the last message in Hermes before repeating a request.
+
+**T3 Code asks for a model or the thread did not start.**
+Open the project in T3 Code and select its default provider and model. If that model is disabled or hidden, choose one you can use. When both model options and an automatic fallback are configured, start the thread in T3 Code and use **Message** on its row in TerpPilot. This keeps your options private and avoids sending a new request to a different provider. If delivery is unclear, check the thread before trying again.
+
+**Hermes or T3 Code cannot find the desktop tools.**
+Open **Agents → Manage tools** in TerpPilot and check the profile or project. Choose **Test tools** and open a fresh agent session. For T3 Code use 0.1.18 or later with a provider that accepts MCP. Check that `T3CODE_HOME` points to your running installation if you use a custom folder. [Setup and permissions](AGENTS.md#hermes-agent-and-t3-code-on-windows) are separate. If a server or skill was edited, review it in the host. TerpPilot leaves your edits in place.
+
+**A message to Claude, Codex, Antigravity, OMP, T3 Code or Tern did not arrive.**
+Check the chat before trying again. The app has to be open, and a message may have reached it even if TerpPilot could not tell. If an update broke the connection, please report the app's version.
+
+- **OMP.** [Connect OMP](TEAM.md#omp) and reopen the session. If TerpPilot says the extension is different, it leaves it alone. Check for changes of your own before removing it. For an older TerpPilot extension, use `disconnect omp` with the version that installed it, then `connect omp` with the new one and reopen the session.
+- **Tern.** If the plugin needs updating, run the [Tern connection command](TEAM.md#tern) again. Reload any open Tern windows after you connect, update or disconnect. An older copy can keep running in an open window. If TerpPilot cannot verify the plugin, check for a local edit or another plugin with the same name. TerpPilot leaves those files alone. If a pane is waiting for your OK, answer there first. If Tern accepted or queued your message, check that pane for the reply.
 
 **Cutting a clip does not work.**
 That needs [ffmpeg](https://ffmpeg.org) on this PC. Say "install ffmpeg", or install it yourself, then quit TerpPilot and start it again so that it finds it.

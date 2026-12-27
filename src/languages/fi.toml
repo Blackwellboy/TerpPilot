@@ -245,6 +245,10 @@ snooze = ["torkku", "torkuta", "torkutus", "torkutustoiminto", "(herätä|muistu
 "leave the call" = ["poistu (puhelusta|kokouksesta)"]
 
 [fi.says]
+"I asked Hermes to stop. Work already done may remain." = "Pyysin Hermes-agenttia pysähtymään. Jo tehty työ saattaa säilyä."
+"Hermes is still working." = "Hermes työskentelee edelleen."
+"Hermes had already finished." = "Hermes oli jo valmis."
+"There is no active Hermes turn here to stop." = "Täällä ei ole käynnissä Hermes-tehtävää, jonka voisin pysäyttää."
 "You have a reminder." = "Sinulla on muistutus."
 "While others saw your screen: {}" = "Kun muut näkivät näyttösi: {}"
 "This comes from your phone." = "Tämä tulee puhelimestasi."
@@ -646,6 +650,11 @@ never = ["älä", "älkää", "ei", "en", "et", "eikä", "ilman", "miten", "kuin
 spares = ["poista esto", "(poista|irrota) kiinnitys", "poista mykistys", "poista (valinta|valinnat)", "poista kaikki valinnat", "(poista|tyhjennä) suodattimet", "tyhjennä (haku|hakukenttä|hakuehdot)", "estä mainokset", "estä mainos", "estä (ponnahdusikkunat|seuranta)", "poistu sivulta", "poistu koko näytöstä", "poistu koko näytön tilasta", "jätä kommentti", "lähetetyt viestit", "poistetut kohteet"]
 
 [fi.cards]
+"Send to Hermes in T3 Code" = "Lähettäisin viestin Hermes-agentille T3 Code -sovelluksessa"
+"Send to Hermes Agent" = "Lähettäisin viestin Hermes Agent -sovellukseen"
+"Start a Hermes thread in T3 Code" = "Aloittaisin keskusteluketjun Hermes-agentin kanssa T3 Code -sovelluksessa"
+"Start a chat in Hermes Agent" = "Aloittaisin keskustelun Hermes Agent -sovelluksessa"
+"Stop Hermes in {}" = "Pysäyttäisin Hermes-agentin sovelluksessa {}"
 "Send excerpts from {} to your model for a summary" = "Lähettäisin mallillesi otteita tiivistettäväksi, lähteenä {}"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Lähettäisin mallillesi otteita tiivistettäväksi, lähteenä {}. Kustakin keskustelusta tulisi mukaan vain viimeisen viestisi jälkeisiä otteita"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Lähettäisin mallillesi tiivistettäväksi otteita kaikista agenttiesi keskusteluista {}"
@@ -873,6 +882,8 @@ spares = ["poista esto", "(poista|irrota) kiinnitys", "poista mykistys", "poista
 "Copy a table with the formula \"{}\" in it" = "Kopioi taulukko, jossa on kaava \"{}\""
 
 [fi.about]
+"Hermes can use its own tools in this folder." = "Hermes voi käyttää omia työkalujaan tässä kansiossa."
+"Work already done will remain" = "Jo tehty työ säilyy"
 "Corrections: {}" = "Korjauksia: {}"
 "Quick ways: {}" = "Nopeita tapoja: {}"
 "What you told me to remember stays" = "Se, minkä pyysit muistamaan, säilyy"

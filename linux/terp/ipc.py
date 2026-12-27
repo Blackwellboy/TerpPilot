@@ -48,7 +48,8 @@ class Peer:
         return by_hand(self.pid)
 
 
-AGENTS = re.compile(r"claude|codex|gemini|agy|aider|goose|opencode|cursor-agent|copilot|qwen|crush|amp", re.I)
+AGENTS = re.compile(r"claude|codex|gemini|agy|aider|goose|opencode|cursor-agent|copilot|qwen|crush|amp|"
+                    r"hermes(?:[ _-]agent|_cli(?:\.main)?)?|t3[ _-]?code(?:[-_](?:alpha|nightly)| \((?:alpha|nightly)\))?", re.I)
 
 
 def _stat(pid: int) -> list[str]:
@@ -66,8 +67,19 @@ def _args(pid: int) -> list[str]:
         return []
 
 
+# linux/terppilot replaces its shell with this Python invocation. Keep the caller above it.
+_LAUNCH = ["-I", "-c", 'import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("terp", run_name="__main__", alter_sys=True)',
+           str(Path(__file__).resolve().parents[1])]
+
+
+def launcher(args: list[str]) -> bool:
+    return args[1:5] == _LAUNCH
+
+
 def agent(args: list[str]) -> bool:
     """Is that the command line of a coding agent, or of an MCP server?"""
+    if launcher(args):
+        return args[5:6] == ["mcp"]
     return any(AGENTS.fullmatch(re.sub(r"\.(js|mjs|py|exe)$", "", os.path.basename(a))) for a in args[:3]) or "mcp" in args[1:5]
 
 

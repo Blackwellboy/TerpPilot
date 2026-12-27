@@ -23,7 +23,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "--stand-in":
             event(type="message_stop"); time.sleep(.3); say(type="rate_limit_event", rate_limit_info=dict(status="allowed", unifiedWindows=dict(seven_day=dict(utilization=.1 + n / 100, resetsAt=time.time() + 86400))))
             say(type="result", is_error=False, result="fine")
         elif kind == "codex" and "id" in m:
-            say(id=m["id"], result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{m['id']}")), "account/rateLimits/read": dict(rateLimits=dict(primary=dict(usedPercent=41, windowDurationMins=300, resetsAt=time.time() + 60)))}.get(m["method"], {}))
+            say(id=m["id"], result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{m['id']}")), "account/rateLimits/read": dict(rateLimits=dict(primary=dict(usedPercent=41, windowDurationMins=300, resetsAt=time.time() + 60)))}.get(m["method"], {}))
             if m["method"] == "turn/start":
                 at = m["params"]["threadId"]; n = of[at] = of.get(at, 0) + 1; say(method="item/completed", params=dict(threadId=at, item=dict(type="agentMessage", id="a", text="fine", phase="final_answer"))); time.sleep(.3)
                 say(method="thread/tokenUsage/updated", params=dict(threadId=at, tokenUsage=dict(total=dict(inputTokens=500 * n, cachedInputTokens=300 * n, outputTokens=9 * n))))
@@ -55,6 +55,7 @@ def popen(cmd, *a, **k):
 
 subprocess.Popen = popen; accounts.program = lambda who: "fake-" + dict(claude="claude", chatgpt="codex")[who]
 chatgpt.shutil = Fake(which=lambda n: "fake-codex"); chatgpt.servers = lambda: []
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 
 
 def check(name, ok, seen=""): print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"   | {seen!r}"[:700]), flush=True); ok or failed.append(name)

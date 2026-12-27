@@ -5,6 +5,7 @@ import os, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as Fake
+from unittest.mock import patch
 HOME = Path(tempfile.mkdtemp()); os.environ["TERPPILOT_SETUP"] = str(HOME / "setup.toml"); (HOME / "setup.toml").write_text("")
 heard = []
 
@@ -74,16 +75,25 @@ check("only that one app: still one answer, and it is not asked", [x["ok"] for x
 check("how are my agents: no trouble is made up", "could not reach" not in a.status(), a.status()); a.close()
 
 # opening the settings with everything on this PC starts no program that goes out by itself
-ran = []; real, accounts.program = (accounts.program, accounts.subprocess), lambda who: "/" + who
-accounts.subprocess = Fake(run=lambda cmd, **k: ran.append((cmd, k.get("env") or {})) or Fake(returncode=1, stdout="", stderr="Not logged in"), DEVNULL=-3, TimeoutExpired=TimeoutError)
+ran = []
+def signed_out(cmd, **k):
+    ran.append((cmd, k["env"].get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")))
+    return Fake(returncode=1, stdout="", stderr="Not logged in")
+
+
 choices.SERVERS, choices.SPEECH, choices.models, choices.heard_by, choices.card = {}, [], lambda *a, **k: None, lambda use: True, lambda: None
-page = choices.Choices(Fake(push=lambda **m: None, session=None, data=HOME, closed=threading.Event())); page.look()
-check("everything local: the settings start neither Claude Code nor Codex", parts.stays() and not ran and page.found["claude"] == page.found["chatgpt"] == "unknown", (ran, page.found))
-page.to_mind = lambda d, only_try: None; page.change("try", dict(what="brain", id="claude"))
-check("  he tries one: then it is asked whether he is signed in", [c[0][0] for c in ran] == ["/claude"] and page.found["claude"] == "out", (ran, page.found))
-check("  and told to send nothing it does not need", ran and ran[0][1].get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") == "1")
-parts.NOW = setup(""); ran.clear(); page.look(); check("with Claude as the brain both are asked as before", sorted(c[0][0] for c in ran) == ["/chatgpt", "/claude"], ran)
-accounts.program, accounts.subprocess = real; parts.NOW = was
+with patch.object(os, "environ", {"TERPPILOT_LAB": "staysin"}), patch.object(choices.speech, "names", return_value=[]), \
+        patch.object(accounts, "program", lambda who: "/" + who), \
+        patch.object(accounts, "subprocess", Fake(run=signed_out, DEVNULL=-3, TimeoutExpired=TimeoutError)), \
+        patch.object(choices, "trial") as trial:
+    page = choices.Choices(Fake(push=lambda **m: None, session=None, data=HOME, closed=threading.Event())); page.look()
+    check("everything local: the settings start neither Claude Code nor Codex", parts.stays() and not ran and page.found["claude"] == page.found["chatgpt"] == "unknown", (ran, page.found))
+    page.change("try", dict(what="brain", id="claude"))
+    check("  he tries one: then it is asked whether he is signed in", [cmd for cmd, _ in ran] == [["/claude", "auth", "status"]] and page.found["claude"] == "out" and page.found["chatgpt"] == "unknown", (ran, page.found))
+    check("  and told to send nothing it does not need", ran and ran[0][1] == "1")
+    check("  no model request while signed out", not trial.called and bool(page.tried["brain claude"]["wrong"]))
+    parts.NOW = setup(""); ran.clear(); page.look(); check("with Claude as the brain both are asked as before", sorted(c[0][0] for c in ran) == ["/chatgpt", "/claude"], ran)
+parts.NOW = was
 
 # "What leaves this PC?"
 t = privacy.leaves(setup(LOCAL)); check("everything local: nothing, and what only goes when he asks", t.startswith("Nothing.") and all(x in t for x in ("Open-Meteo.com", "GitHub", "calendar")), t)

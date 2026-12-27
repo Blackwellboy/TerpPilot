@@ -77,14 +77,14 @@ def target(s: Screen) -> tuple:
     return s.key, s.pid, s.bundle, s.title
 
 
-def identities(s: Screen, shell) -> dict[int, tuple] | None:
+def identities(s: Screen, shell, *, areas=False) -> dict[int, tuple] | None:
     if s.partial or s.is_browser or s.url or s.dialog or not s.pid or not s.bundle:
         return None
     found = {}
     for row in s.rows:
-        if row.web or row.secret or row.kind in ("tab", "area"):
+        if row.web or row.secret or row.kind == "tab" or (row.kind == "area" and not areas):
             return None
-        if row.kind != "field":
+        if row.kind not in ("field", "area"):
             continue
         if not row.enabled or not (row.label or row.hint).strip() or shell(s, row):
             return None
@@ -95,21 +95,33 @@ def identities(s: Screen, shell) -> dict[int, tuple] | None:
     return found
 
 
+QUOTED = re.compile(r"""["“][^"”]*["”]|(?<!\w)['‘][^'’]*['’](?!\w)""")
+
+
 def _edit_request(goal: str) -> str:
     return re.sub(r",? please$", "", flat(goal).rstrip(" .!?"), flags=re.I).rstrip()
 
 
 def insert_once(goal: str) -> bool:
     """Count the instruction, never a word inside quoted content."""
-    line = re.sub(r"""["“][^"”]*["”]|(?<!\w)['‘][^'’]*['’](?!\w)""", "text", _edit_request(goal))
+    line = QUOTED.sub("text", _edit_request(goal))
     verb = re.search(r"\b(?:append|add|insert|type|write|paste)\b", line, re.I)
     # Before a destination the count must follow some text. In "append
     # once to Caption 1 twice", the first word is the value instead.
     return bool(verb and re.search(r"\bonce$|(?<=\S )once (?:to|into|in|on|at)\b", line[verb.end():], re.I))
 
 
+def insertion_text(text: str, *, single: bool, typing=False, keys=False) -> str:
+    """Match native dispatch without folding intentional spaces or paragraphs."""
+    if single:
+        text = re.sub(r"[ \t]*[\r\n]\s*", " ", text)
+    if keys:
+        text = text.replace("\t", " ")
+    return text if typing and not keys else text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class AppendCounts:
-    """A mixed once/twice request names both controls. A second write needs
+    """Bind an explicit count to its named control. A second write needs
     the first one's exact readback, including the original text."""
     def __init__(self, value, counts):
         self.value, self.left = value, counts
@@ -118,31 +130,40 @@ class AppendCounts:
 
     @classmethod
     def start(cls, goal):
-        parts = re.split(r",? and ", _edit_request(goal), maxsplit=2, flags=re.I)
-        if len(parts) != 2:
+        # Keep quoted spaces, counts and conjunctions out of the grammar.
+        literals = iter(QUOTED.findall(goal))
+        line = _edit_request(QUOTED.sub('""', goal))
+        parts = re.split(r",? and ", line, maxsplit=2, flags=re.I)
+        if len(parts) > 2:
             return None
         # Only the second clause may omit the verb and literal. Each count
-        # belongs to its own destination, before or after the label.
+        # belongs to its own destination, before or after the label. "Each"
+        # and other group requests keep the per-control insertion guard.
         clause = re.compile(
-            r"""(?:(?:please )?(?:append|add) (?P<text>[\w-]+|"[\w-]+"|'[\w-]+'|“[\w-]+”|‘[\w-]+’) )?"""
-            r"(?:(?P<before>once|twice) )?to (?P<label>[\w-]+ \d+)(?: (?P<after>once|twice))?", re.I)
+            r'(?:(?:please )?(?:append|add) (?P<text>[\w-]+|"") )?'
+            r"(?:(?P<before>once|twice) )?(?:in)?to (?P<label>(?!(?:each|all|every)\b)[\w-]+(?: \d+)?)"
+            r"(?: (?P<after>once|twice))?", re.I)
         value, counts = None, {}
         for part in parts:
             m = clause.fullmatch(part)
             if not m or bool(m["before"]) == bool(m["after"]):
                 return None
-            literal = m["text"].strip("\"'“”‘’") if m["text"] else value
-            if not literal or value is not None and literal != value:
+            literal = next(literals, "")[1:-1] if m["text"] == '""' else m["text"] or value
+            if not literal or re.search(r"[\r\n\t]", literal) or value is not None and literal != value:
                 return None
             value = literal
             counts[m["label"].casefold()] = 2 if (m["before"] or m["after"]).lower() == "twice" else 1
-        if set(counts.values()) == {1, 2}:  # two distinct labels with different counts
+        if len(parts) == 1 or set(counts.values()) == {1, 2}:
             return cls(value, counts)
 
-    def reserve(self, s, row, value, shell):
-        controls = identities(s, shell)
+    def reserve(self, s, row, value, shell, *, typing=False):
+        controls = identities(s, shell, areas=len(self.left) == 1)
         label = flat(row.label or row.hint).casefold()
-        if (self.pending or not controls or value != self.value or not self.left.get(label)
+        gap = " " if row.value and not row.value.endswith((" ", "\n")) else ""
+        # A direct type includes its own optional separator. Mixed requests
+        # still require an explicit set(add=True) on each named row.
+        if (self.pending or not controls or not self.left.get(label)
+                or (value != self.value and not (typing and value == gap + self.value))
                 or len({c[0] for c in controls.values()}) != len(controls)):
             raise Unsure("I couldn't confirm another requested append")
         names = [flat(name or hint).casefold() for _, name, hint in controls.values()]
@@ -154,8 +175,7 @@ class AppendCounts:
             raise Unsure(CHANGED)
         if self.again and label == self.again[0] and row.value != self.again[1]:
             raise Unsure(CHANGED)
-        gap = " " if row.value and not row.value.endswith((" ", "\n")) else ""
-        expected = row.value + gap + value
+        expected = row.value + ("" if typing else gap) + value
         if len(expected) > 512:  # same bound on a new value as an assignment
             raise Unsure("the append would exceed the 512 characters I can verify, so I left it out")
         # A failure after dispatch must not make the allowance available again.
@@ -164,7 +184,8 @@ class AppendCounts:
 
     def confirm(self, s, row, receipt, shell):
         label, expected = receipt
-        if self.bound != (target(s), identities(s, shell)) or s.field_text(row) != expected:
+        controls = identities(s, shell, areas=len(self.left) == 1)
+        if self.bound != (target(s), controls) or s.field_text(row) != expected:
             raise Unsure("the field did not confirm the requested append")
         self.pending = False
         self.left[label] -= 1

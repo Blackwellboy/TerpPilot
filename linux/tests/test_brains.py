@@ -93,13 +93,16 @@ def answer(text, talk):
     if mode == "garbage": print("Warning: something\n{broken\n[1,2]\n\"x\"", flush=True)
     if mode == "error": return say(type="result", subtype="success", is_error=True, result=open(home + "/why").read(), api_error_status=json.load(open(home + "/status")))
     ev(type="message_start", message=dict(usage=dict(input_tokens=3, cache_read_input_tokens=100, output_tokens=1)))
+    if mode in ("at once", "at once, no room"):
+        ev(type="message_delta", delta=dict(stop_reason="end_turn" if mode == "at once" else "max_tokens")); ev(type="message_stop")
+        return say(type="result", subtype="success", is_error=False, result="whole")
     for i in range(200 if "long" in text else 3):
         if stop.is_set(): return say(type="result", subtype="error_during_execution", is_error=True, errors=["stopped"])
         if mode == "cut" and i == 2: os._exit(1)
         if mode == "tool": ev(type="content_block_start", content_block=dict(type="tool_use", name="Bash"))
         ev(type="content_block_delta", delta=dict(type="text_delta", text=f"w{i} ")); time.sleep(.02)
     ev(type="content_block_delta", delta=dict(type="text_delta", text=f"[{len(talk)}]"))
-    ev(type="message_delta", delta=dict(stop_reason="end_turn"), usage=dict(output_tokens=7)); ev(type="message_stop")
+    ev(type="message_delta", delta=dict(stop_reason="max_tokens" if mode == "no room" else "end_turn"), usage=dict(output_tokens=7)); ev(type="message_stop")
     if mode == "tidies": time.sleep(.5)
     say(type="result", subtype="success", is_error=False, result="whole")
 jobs = []; more = threading.Condition(); talk = []
@@ -136,7 +139,7 @@ def test_claude_answers_and_remembers(cl, home, monkeypatch):
     got = []
     assert cl.ask("one", PNG, got.append) == "w0 w1 w2 [1]" == "".join(got)
     assert cl.ask("two").endswith("[2]")
-    assert cl.used == dict(read=103, cached=100, wrote=7)
+    assert cl.used == dict(read=103, cached=100, wrote=7) and cl.ended
     s = starts(home)[0]
     assert "THE RULES" not in " ".join(s["args"]) and s["rules"] == "THE RULES"
     assert not {"ANTHROPIC_API_KEY", "CLAUDECODE"} & set(s["env"]) and "CLAUDE_CODE_DISABLE_ATTACHMENTS" in s["env"]
@@ -186,6 +189,13 @@ def test_claude_trouble(cl, home, mode, said):
     (home / "mode").write_text(mode)
     with pytest.raises(core.Down, match=said):
         cl.ask("one")
+
+
+@pytest.mark.parametrize("mode, said, ended", [("no room", "w0 w1 w2 [1]", False), ("at once", "whole", True), ("at once, no room", "whole", False)])
+def test_claude_says_whether_it_came_to_its_end(cl, home, mode, said, ended):
+    """Also when none of it was streamed."""
+    (home / "mode").write_text(mode)
+    assert cl.ask("one") == said and cl.ended is ended
 
 
 def test_claude_dies_once_at_the_start(cl, home):
@@ -284,6 +294,7 @@ def run(thread, turn, text):
         if mode == "cut" and i == 2: os._exit(1)
         said += f"w{i} "; note("item/agentMessage/delta", delta=f"w{i} ", **base); time.sleep(.02)
     said += thread; note("item/agentMessage/delta", delta=thread, **base)
+    if mode in ("no room", "no phase"): return over(status="completed" if mode == "no phase" else "interrupted")
     item("completed", type="agentMessage", text=said, phase="final_answer"); time.sleep(.3); over(status="completed")
 for line in sys.stdin:
     o = json.loads(line); open(home + "/heard", "a").write(line); m, p, i = o.get("method"), o.get("params") or {}, o.get("id")
@@ -311,12 +322,18 @@ def test_codex_answers(cx, home, monkeypatch):
     (home / ".codex/config.toml").write_text('[mcp_servers.files]\ncommand="x"\n[mcp_servers."odd one".env]\n')
     got = []
     assert cx.ask("one", PNG, got.append) == "w0 w1 w2 t1" == "".join(got)
-    assert cx.ask("two").endswith("t1")
+    assert cx.ask("two").endswith("t1") and cx.ended
     cx.fresh()
     assert cx.ask("three").endswith("t2")
     s = starts(home)
     assert len(s) == 1 and "OPENAI_API_KEY" not in s[0]["env"] and "mcp_servers.files.enabled=false" in s[0]["args"] and 'mcp_servers."odd one".enabled=false' in s[0]["args"]
     assert "features.shell_tool=false" in s[0]["args"]
+
+
+@pytest.mark.parametrize("mode, ended", [("no room", False), ("no phase", True)])
+def test_codex_says_whether_it_came_to_its_end(cx, home, mode, ended):
+    (home / "mode").write_text(mode)
+    assert cx.ask("one") == "w0 w1 w2 t1" and cx.ended is ended
 
 
 def test_codex_stop_and_go_on(cx):
@@ -340,6 +357,18 @@ def test_codex_trouble(cx, home, mode, said):
     with pytest.raises(core.Down, match=said) as got:
         cx.ask("one")
     assert "odd" not in str(got.value) and "invalid.test" not in str(got.value)
+
+
+@pytest.mark.parametrize("folder", ("tc-adnsbcde", "dns", "fresh-dns-project", "project.dns"))
+def test_codex_does_not_diagnose_a_workspace_name_as_a_network_outage(folder):
+    path = f"/tmp/{folder}/private-workspace"
+    message = str(codex.down(f"token {path}"))
+    assert "terppilot doctor" in message and path not in message
+
+
+@pytest.mark.parametrize("failure", ("DNS error", "dns lookup failed", "could not resolve DNS.", "DNS: timed out"))
+def test_codex_still_explains_real_dns_errors(failure):
+    assert str(codex.down(failure)) == codex.AWAY
 
 
 @pytest.mark.parametrize("cli, name", [(claude, "Claude Code"), (codex, "Codex")])
@@ -576,7 +605,7 @@ class Server:
                         raise OSError
                     d(delta=dict(content=w))
                     mode == "circles" or time.sleep(.01)
-                d(delta={}, finish_reason="stop")
+                d(delta={}, finish_reason="length" if mode == "no room" else "stop")
                 raw(b'data: {"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":5}}}\n\ndata: [DONE]\n\n' % (7 if mode == "forgets" else 4000))
 
             def anthropic(self, raw, body, mode, text):
@@ -604,7 +633,7 @@ class Server:
                         e("content_block_delta", index=1, delta=dict(type="text_delta", text=f"a{i} "))
                         time.sleep(.01)
                     e("content_block_stop", index=1)
-                e("message_delta", delta=dict(stop_reason="pause_turn" if paused else "refusal" if mode == "refusal" else "end_turn"), usage=dict(output_tokens=9))
+                e("message_delta", delta=dict(stop_reason="pause_turn" if paused else "refusal" if mode == "refusal" else "max_tokens" if mode == "no room" else "end_turn"), usage=dict(output_tokens=9))
                 e("message_stop")
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.srv.daemon_threads = True
@@ -631,7 +660,7 @@ def anth(srv, **more):
 def test_local_answers_and_remembers(srv):
     b, got = local(srv), []
     assert b.near and not b.sees
-    assert b.ask("one", None, got.append) == "w0 w1 w2 " == "".join(got)
+    assert not b.ended and b.ask("one", None, got.append) == "w0 w1 w2 " == "".join(got) and b.ended
     got.clear()
     b.ask("two", None, got.append)
     assert len(got) == 3                                # it is known now that it writes no thoughts into its answer, so it is heard at once
@@ -642,6 +671,14 @@ def test_local_answers_and_remembers(srv):
     b.fresh()
     b.ask("three")
     assert len(srv.got[2][1]["messages"]) == 2
+
+
+@pytest.mark.parametrize("make", [lambda srv: local(srv), lambda srv: anth(srv)])
+def test_an_answer_that_ran_out_of_room_is_not_whole(srv, make):
+    b = make(srv)
+    assert b.ask("one") and b.ended
+    srv.mode = "no room"
+    assert b.ask("two") and not b.ended
 
 
 def test_local_stop(srv):
@@ -692,7 +729,7 @@ def test_ollama_in_its_own_words(srv):
     b, got = local(srv, model=""), []
     b.warm()
     assert b.name == "m1" and b.sees
-    assert b.ask("one", PNG, got.append) == "o0 o1 o2 " == "".join(got)
+    assert b.ask("one", PNG, got.append) == "o0 o1 o2 " == "".join(got) and b.ended
     path, body = srv.got[-1]
     assert path == "/api/chat" and body["options"]["num_ctx"] == 32768 and body["think"] is False and body["messages"][-1]["images"]
     assert "one" not in str(srv.got[0]) and len(body["messages"]) == 2      # getting ready left nothing in the conversation
@@ -766,7 +803,7 @@ def test_home():
 
 def test_anthropic(srv):
     b, got = anth(srv), []
-    assert b.ask("one", PNG, got.append) == "a0 a1 a2 " == "".join(got)
+    assert b.ask("one", PNG, got.append) == "a0 a1 a2 " == "".join(got) and b.ended
     b.ask("two")
     path, body = srv.got[1]
     assert path == "/v1/messages" and body["system"][0]["cache_control"]["ttl"] == "1h" and body["cache_control"] and body["output_config"] == dict(effort="low")
@@ -834,7 +871,7 @@ def test_pick():
 def test_every_brain_is_one():
     for use in ("claude", "chatgpt", "local", "api"):
         b = brains.pick(dict(brain=dict(use=use)), rules="r")
-        assert all(hasattr(b, n) for n in ("name", "room", "sees", "near", "ask", "stop", "fresh", "warm", "close"))
+        assert all(hasattr(b, n) for n in ("name", "room", "sees", "near", "ended", "ask", "stop", "fresh", "warm", "close"))
         b.stop()
         b.close()
 

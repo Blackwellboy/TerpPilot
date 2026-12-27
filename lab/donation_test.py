@@ -51,7 +51,7 @@ def scene(loud, mic, lines, marks, model, guard=True, cold=False):
     import ears, wake
     g = Speakers(); s = session(True, g); got, begin, now = [], 1e18, lambda: P() - begin
     s.push = lambda **m: got.append((now(), {"job": "job", "press": "press", "woke": "woke"}[m["t"]], m.get("text", ""))) if m["t"] in ("job", "press", "woke") else None
-    s.answer = lambda yes, how, p=None: got.append((now(), "yes" if yes else "no", how)); s.stop = lambda quiet=False, everybody=False: got.append((now(), "stop", "")); s.written = lambda text: got.append((now(), "job", text))
+    s.answer = lambda yes, how, p=None: got.append((now(), "yes" if yes else "no", how)); s.stop = lambda quiet=False, everybody=False, *, revision=None: got.append((now(), "stop", "")); s.written = lambda text: got.append((now(), "job", text))
     s.names, s.brief, s.survive, s.wake = Fake(look=lambda: None, mend=lambda t, *a: t), lambda: None, lambda *a: got.append((now(), "broke", str(a))), None
     s.ears = ears.Ears(s.turn_here, model, whole=True, begins=s.begins, nothing=s.nothing, partly=s.partly); s.ears.up.wait(60); s.near = .06; idle = lines[0] in CALLS
     if idle: s.voice.kind, s.state = "none", "idle"; s.wake = wake.Wake(s); s.wake.use(True, "Hey Terp"); s.wake.affords = lambda: True
@@ -116,7 +116,7 @@ def rules():
     def heard(s, text): s.on_voice("heard", dict(text=text, final=True))
     def here(s, text): (s.turn_here if s.alone else s.here)(text, P() - .6, P())
     def running(alone, sure, theirs=True):
-        g = Speakers(); g.theirs, g.surely = lambda a, b: theirs, lambda a, b: sure; s = session(alone, g); s.active, s.stopped = "Open the shop", []; s.stop = lambda quiet=False, everybody=False: s.stopped.append(1); return s
+        g = Speakers(); g.theirs, g.surely = lambda a, b: theirs, lambda a, b: sure; s = session(alone, g); s.active, s.stopped = "Open the shop", []; s.stop = lambda quiet=False, everybody=False, *, revision=None: s.stopped.append(1); return s
     for alone in (True, False):
         who = "this PC's voice" if alone else "ChatGPT's voice"
         for text in ("Stop.", "Cancel that.", "Stop everything.", "Cancel that and open the calculator."):
@@ -148,7 +148,13 @@ def rules():
 
     def ask(s, what="Send the invoice to Karen", chosen=""):
         out = []; t = threading.Thread(target=lambda: out.append(s.approve(what, chosen)), daemon=True); t.start(); until(lambda: s.pending and s.told); s.pending["put"] = s.pending["put"] or P() - .1; time.sleep(.01); return t, out
-    def say(s, text): (s.turn_here(text, P() - .005, P()) if s.alone else heard(s, text)); time.sleep(.05)
+    def say(s, text):
+        if s.alone:
+            s.turn_here(text, P() - .005, P())
+        else:
+            s.captured_answer(text, P())
+            heard(s, text)
+        time.sleep(.05)
     for alone in (True, False):
         def on_air(live=True): s = session(alone, Speakers()); s.host.addons["gaming"] = Fake(on_air=live); return s
         s = on_air(); t, out = ask(s); card = next(m for m in s.pushed if m["t"] == "hold"); check(("this PC's voice" if alone else "ChatGPT's voice") + ", OBS is live: the card says from the start that it takes his hand", card.get("press") == "live", card)

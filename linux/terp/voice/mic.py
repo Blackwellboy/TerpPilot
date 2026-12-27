@@ -128,10 +128,12 @@ def loudness(frame: bytes) -> float:
 
 
 class Mic:
-    """on_frame(bytes) gets 20 ms at a time, on its own thread. on_trouble(kind, text): "" when it is well again, "muted" or "silent" while it goes on, and "gone", "taken" or "none" when it has given up."""
+    """on_frame(bytes) gets 20 ms at a time, on its own thread. on_trouble(kind, text): "" when it is well again, "muted", "silent" or "retrying" while it goes on, and "gone", "taken" or "none" when it has given up."""
 
-    def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = ""):
+    def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = "", *, pinned: bool = False):
         self.on_frame, self.on_trouble, self.device = on_frame, on_trouble, device
+        self.pinned = pinned
+        self.frame_end = 0.0             # monotonic time of the last sample, before any queues
         self.lock, self.job, self.trouble, self.used = threading.Lock(), None, "", ""
 
     @property
@@ -172,6 +174,13 @@ class Mic:
     def _loop(self, end: threading.Event) -> None:
         try:
             tries, device = 0, self.device
+            # A sound check measures a specific Pulse source and its echo
+            # reference. Retrying with a different device invalidates both.
+            if self.pinned:
+                why = self._program(end, "parec", device) if device else ("none", NONE)
+                if not end.is_set():
+                    self._tell(*why)
+                return
             while not end.is_set():
                 how = tool()
                 if device and how and tries:            # the one that was chosen is not there any more: any other is better than none
@@ -183,6 +192,8 @@ class Mic:
                 tries = 0 if time.monotonic() - began > 10 else tries
                 if tries >= len(AGAIN) or why[0] == "taken" and tries > 3:
                     return self._tell(*why)
+                if self.frame_end:                # a replacement stream cannot finish an old answer
+                    self._tell("retrying")
                 end.wait(AGAIN[tries])
                 tries += 1
         finally:
@@ -214,6 +225,7 @@ class Mic:
                 rest += got
                 while len(rest) >= BYTES and not end.is_set():
                     frame, rest = rest[:BYTES], rest[BYTES:]
+                    self.frame_end = last - len(rest) / (2 * RATE)   # a single read may contain many frames
                     watch.see(frame)
                     self.on_frame(frame)
         finally:
@@ -232,6 +244,8 @@ class Mic:
 
         def take(data, frames, when, status):
             last[0] = time.monotonic()
+            lag = when.currentTime - when.inputBufferAdcTime - frames / RATE if when.inputBufferAdcTime else 0.0
+            self.frame_end = last[0] - max(0.0, lag)
             frame = bytes(data)
             watch.see(frame)
             self.on_frame(frame)
@@ -256,7 +270,7 @@ class Zeros:
     def see(self, frame: bytes) -> None:
         if frame != self.HARD:
             self.since = 0
-            if self.mic.trouble in ("muted", "silent"):
+            if self.mic.trouble in ("muted", "silent", "retrying"):
                 self.mic._tell("")
             return
         self.since += 1

@@ -253,6 +253,9 @@ class Window:
         page = dict(settings="brain", permissions="health", hotkey="screen").get(page, page)
         if page != "welcome" and page not in self.places:
             page = "home"
+        if page == self.page == "welcome":
+            self.win.present()                          # keep the step and any edits in progress
+            return
         again = page == self.page
         self.page = page
         self.draw(again)
@@ -529,26 +532,70 @@ class Window:
             model = self._typed("server_model", "Name of the model", "Model")
             find = button("Find models")
 
-            def found(got):
+            revision = 0
+
+            def changed(*_):
+                nonlocal revision
+                revision += 1
+
+            def lookup(*_):
+                at.keep()
+                find.set_label("Looking")
+                changed()     # also retire any earlier menu for the same address
+                current = revision
+                self._do("find_models", lambda got: found(got, current), find, address=at.get_text().strip())
+
+            def found(got, current):
+                if find.get_parent() is None:
+                    return
                 find.set_label("Find models")
-                if isinstance(got, (list, tuple)) and got:
-                    names = [str(n) for n in got]
-                    if model.get_text() not in names:
+                if current != revision:
+                    return
+                if not isinstance(got, dict) or not got.get("names"):
+                    tell(got if isinstance(got, str) and got else "The server answers but has no model yet.")
+                    return
+                names = list(dict.fromkeys(n for n in got["names"] if isinstance(n, str) and n.isprintable()
+                                           and n == n.strip() and 0 < len(n) <= 300))
+                if not names:
+                    tell("The server gave no usable model names.")
+                    return
+                if at.get_text().strip() != got["address"]:
+                    at.set_text(got["address"])
+                    at.keep()
+                chosen = model.get_text().strip()
+                if len(names) == 1 and (not chosen or chosen == names[0]):
+                    if not chosen:
                         model.set_text(names[0])
                         model.keep()
-                    tell("", "Found it." if len(names) == 1 else f"Found {len(names)} models.")
-                    if len(names) > 1:
-                        menu = look.Gtk.Menu()
-                        for n in names[:40]:
-                            i = look.Gtk.MenuItem(label=n)
-                            i.connect("activate", lambda _w, n=n: (model.set_text(n), model.keep()))
-                            menu.append(i)
-                        menu.show_all()
-                        menu.attach_to_widget(find)
-                        menu.popup_at_widget(find, look.Gdk.Gravity.SOUTH_EAST, look.Gdk.Gravity.NORTH_EAST, None)
-                else:
-                    tell(got if isinstance(got, str) and got else "The server answers but has no model yet.")
-            find.connect("clicked", lambda *_: (at.keep(), find.set_label("Looking"), self._do("find_models", found, find, address=at.get_text().strip())))
+                    tell("", "Found it.")
+                    return
+                # Keep the user's choice until they pick another one. Include
+                # the server's full ID even below the first forty results.
+                full = "models/" + chosen
+                if chosen and chosen not in names and full in names:
+                    names.remove(full)
+                    names.insert(0, full)
+                tell("", "Choose a model." if len(names) == 1 else f"Found {len(names)} models.")
+                menu = look.Gtk.Menu()
+                offered = revision
+
+                def choose(_, name):
+                    if offered == revision and find.get_parent() is not None:
+                        model.set_text(name)
+                        model.keep()
+
+                for n in names[:40]:
+                    i = look.Gtk.MenuItem(label=n)
+                    i.connect("activate", choose, n)
+                    menu.append(i)
+                menu.show_all()
+                menu.attach_to_widget(find)
+                menu.connect("selection-done", lambda popup: popup.destroy())
+                menu.popup_at_widget(find, look.Gdk.Gravity.SOUTH_EAST, look.Gdk.Gravity.NORTH_EAST, None)
+
+            at.connect("changed", changed)
+            model.connect("changed", changed)
+            find.connect("clicked", lookup)
             add(self._field("Address", at), self._field("Model", model, find))
             if not short:
                 add(self._secret("Key, if it needs one", "server", tell), self._check("server_sees", "It can look at pictures"), self._check("server_thinks", "Let it think before each step (slower, and better for some small models)"))
@@ -605,7 +652,7 @@ class Window:
         b = self._page("Voice")
         loud, rows = self.host.get("speaks", True), []
         rows.append(line("Answer out loud", "The speaker button on the bar does the same.", switch(loud, lambda v: (self.host.setting("speaks", v), self.host._bar.refresh()), "Answer out loud")))
-        for what, key, title, about in (("voices", "voice", "Voice", "How Terp sounds."), ("ears", "ears", "Speech recognition", "Your speech goes to the speech server you entered." if self.host.get("ears_address", "") else "Your speech becomes text on this PC. A larger model hears better and takes longer."), ("mics", "mic", "Microphone", "Open only while you talk to Terp.")):
+        for what, key, title, about in (("voices", "voice", "Voice", "How Terp sounds."), ("ears", "ears", "Speech recognition", "Your speech goes to the speech server you entered." if self.host.get("ears_address", "") else "Your speech becomes text on this PC. A larger model hears better and takes longer."), ("mics", "mic", "Microphone", "Open only while you talk to Terp, and for a sound check.")):
             hold = look.Gtk.Box(valign=look.Gtk.Align.CENTER)
 
             def make(got, key=key, title=title):
@@ -619,13 +666,55 @@ class Window:
             self._later(what, hold, make)
             rows.append(line(title, about, hold))
         rows.append(line("The language you speak", "Terp hears better when it need not guess.", choose(LANGUAGES, self.host.get("language", "") or "", self._set("language"), "The language you speak")))
-        rows.append(line("Talking over it stops it", "Turn this off if it hears its own voice from your speakers.", switch(self.host.get("barge", True), self._set("barge"), "Talking over it stops it")))
+        def set_level(v):
+            if v and not getattr(much, "reflecting", False):
+                self.host.setting("voice_level", int(v))
+        much = choose([(n, f"{n}%") for n in (100, 80, 60, 40)], int(self.host.get("voice_level", 100) or 100), set_level, "How loud Terp speaks")
+        rows.append(line("How loud Terp speaks", "Only Terp. Your speakers stay as they are. The desktop's own voice does not follow this.", much))
+        rows.append(self._sound_check(much))
+        rows.append(line("Talking over it stops it", "Turn this off if it still hears its own voice from your speakers.", switch(self.host.get("barge", True), self._set("barge"), "Talking over it stops it")))
         rows.append(line("Require manual approval", "Use the Yes button or terppilot yes in your own terminal. Spoken and typed replies can still decline.",
                          switch(self.host.get("manual_approval", False), self._set("manual_approval"), "Require manual approval")))
         rows.append(line("Small sounds", "When it begins to listen, and when a timer is up.", switch(self.host.get("sounds", True), self._set("sounds"), "Small sounds")))
         b.pack_start(block(*rows), False, False, 0)
         b.pack_start(edge(label("Say “stop” to end anything.", "about", wrap=True), 14, 0, 2), False, False, 0)
         return b
+
+    def _sound_check(self, loudness=None):
+        """loudness: the box on the same page that says how loud it speaks."""
+        said = label("", "about", wrap=True)
+        named(said, "Result of the sound check")
+        back = button("Put it back", name="Put the microphone level back")
+        go = button("Check", name="Start the sound check")
+        for w in (said, back):
+            w.set_no_show_all(True)
+
+        def tell(got, else_=""):
+            got = got if isinstance(got, dict) else dict(say=got)
+            said.set_text(got.get("say") or else_)
+            said.set_visible(True)
+            if "back" in got:
+                back.set_visible(got["back"])
+            if loudness and "voice" in got:
+                # A result is a receipt, never a new user change. The user
+                # could have adjusted this control while the reply travelled.
+                loudness.reflecting = True
+                try:
+                    loudness.set_active_id(str(self.host.get("voice_level", got["voice"])))
+                finally:
+                    loudness.reflecting = False
+
+        def start():
+            tell("Listening to my own voice. Please be quiet for a moment.")
+            self._do("sound_check", lambda got: tell(got, "That did not work."), go)
+
+        def undo():
+            self._do("sound_back", lambda got: tell(dict(got, back=False) if isinstance(got, dict) else got, "All is as it was."), back)
+        go.connect("clicked", lambda *_: start())
+        back.connect("clicked", lambda *_: undo())
+        turn = self.turn
+        self.host.look("sound_before", lambda some: back.set_visible(bool(some)) if turn == self.turn else None)       # also when this page was left meanwhile
+        return vbox(line("Sound check", "Terp says a few sentences, and turns the microphone down if it hears itself too loudly. That level counts in every app. If it must, it speaks softer too.", back, go), said)
 
     # shortcut and screen
 
@@ -996,10 +1085,14 @@ class Window:
             parts += [title("What it needs", "Fix what is amber now or later. The rest works without it."), hold]
         elif s == 2:
             parts += [title("Who does the thinking?", "Short commands never need it. For longer ones, choose where the text of your window may go."), self._brains(True)]
+        elif self.host.get("ears") in ("none", "off"):
+            parts.append(title("Type your first request", "Click Done, then type “open the calculator” on the Home page."))
         else:
             k = classes(label(keys(self.host.get("hotkey", "ctrl+alt+l")), x=.5), "key", "big")
             k.set_halign(G.Align.CENTER)
-            parts += [title("Tap this and talk", "It works in every app. Say “open the calculator”, or “set a timer for ten minutes”. Say “stop” to end anything."), edge(k, 8, 8)]
+            parts += [title("Click Done, then tap this shortcut", "Say “open the calculator” or “set a timer for ten minutes”. Say “stop” to end anything."), edge(k, 8, 8)]
+            if self.host.get("speaks", True) and self.host.get("ears", "") not in ("none", "off"):
+                parts.append(block(self._sound_check()))
 
         def move(by):
             if s + by > 3:

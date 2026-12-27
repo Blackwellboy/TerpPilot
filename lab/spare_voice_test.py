@@ -147,9 +147,20 @@ def without():
 def same():
     """As strict, and as much heard, as with [voice] use = "local"."""
     s = session(); got = []; real, app.Ears = app.Ears, lambda heard, **k: got.append(dict(k, heard=heard)) or Fake()
-    s.new_ears(parts.read(said=dict(voice=dict(use="local")))); app.Ears = real; mine = spare_voice.whole(s)
+    local = s.new_ears(parts.read(said=dict(voice=dict(use="local")))); app.Ears = real; mine = spare_voice.whole(s)
     usual = {k: got[0].get(k, inspect.signature(ears.Ears.__init__).parameters[k].default if k in inspect.signature(ears.Ears.__init__).parameters else None) for k in HEARS}
-    check("the ears do what those of the local voice do", all(mine[k] == usual[k] for k in ("heard", "whole", "begins", "nothing", "partly")) and set(mine) == set(HEARS), (mine, usual))
+    check("the ears do what those of the local voice do", all(mine[k] == usual[k] for k in ("whole", "begins", "nothing", "partly")) and set(mine) == set(HEARS), (mine, usual))
+    heard, old, turn = [], s.ears, s.turn_here
+    s.turn_here = lambda *args, capture: heard.append((args, capture))
+    try:
+        s.ears = Fake()
+        for listener in (usual, mine):
+            listener["heard"]("yes", 1., 2.)
+        check("both callbacks keep the listener that heard the words, even after replacement",
+              len(heard) == 2 and all(args == ("yes", 1., 2.) and capture[0] is source and not s.same_capture(capture)
+                                      for (args, capture), source in zip(heard, (local, old))))
+    finally:
+        s.ears, s.turn_here = old, turn
     ears.Ears.listen = lambda self: None; one = ears.Ears(print, whole=True, want=dict(use="off")); check("for as long a sentence", mine["longest"] == one.longest and one.waited() is mine["waited"]() is None)
     check("and look at the first words at the same moments", inspect.getsource(spare_voice.whole).count("s.speaking and not s.far()") == 1 and inspect.getsource(app.Session.new_ears).count("self.speaking and not self.far()") == 1)
     NET[0] = False;
@@ -159,7 +170,13 @@ def same():
     check("who has every step said has to hear all of the question first", p["full"] is True); s.host.addons.clear()
     s.on_voice("said", dict(text="Post: Hello.", final=False)); s.settled("yes", time.perf_counter()); check("nor is one in the middle of it", not p["done"].is_set())
     s.on_voice("said", dict(text="Post: Hello. Should I?", final=True)); s.speakers = Alone(); s.speakers.others = lambda: True; s.settled("yes", time.perf_counter() + .1); check("nor one while a video talks", not p["done"].is_set() and p.get("press"))
-    s.speakers = Alone(); s.settled("yes", time.perf_counter() + .2); check("after it, and only his, it counts", p["done"].is_set() and p["yes"]); s.pending = None; s.end()
+    s.speakers = Alone(); s.settled("yes", time.perf_counter() + .2)
+    check("silence cannot make this click-only question accept speech", not p["done"].is_set() and p["card"].get("press"))
+    s.answer(False, "click")
+    check("a click can still decline it", p["done"].is_set() and not p["yes"])
+    s.pending = p = dict(p, done=threading.Event(), card={}, press=False, at=time.perf_counter(), put=None, heard=None, begun=None)
+    s.on_voice("said", dict(text=p["question"], final=True)); s.settled("yes", time.perf_counter() + .2)
+    check("his yes to a fresh question after the video counts", p["done"].is_set() and p["yes"]); s.pending = None; s.end()
 
 
 def settings():

@@ -18,6 +18,7 @@ import envelope
 import psutil
 
 import gaming
+import gecko
 import handover
 import java
 import native
@@ -282,7 +283,9 @@ class Desktop:
         return found
 
     def at(self, x):
-        made = (page.Page if page.modern(x["window_id"]) else Window)(self.hands, x["pid"], x["window_id"], self.memory, self.eyes)
+        hwnd = x["window_id"]
+        web = gecko.ours(hwnd, selecting=True) if x["app_name"].casefold() in reflex.FOXES and native.kind(hwnd) == gecko.KIND else page.modern(hwnd)
+        made = (page.Page if web else Window)(self.hands, x["pid"], hwnd, self.memory, self.eyes)
         made.app = x["app_name"]
         return made
 

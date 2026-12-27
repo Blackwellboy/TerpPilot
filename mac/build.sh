@@ -6,6 +6,17 @@ cd "${0:A:h}"
 dmg=0; install=0
 for a in "$@"; do case $a in --dmg) dmg=1;; --install) install=1;; *) echo "Unknown option: $a"; exit 2;; esac; done
 
+# Two previews may share the same release number. Never identify a
+# source archive by a different repository it happens to be inside.
+revision=""
+if [[ "$(git rev-parse --show-prefix 2>/dev/null || true)" == mac/ ]] &&
+   git ls-files --error-unmatch -- Support/Info.plist Package.swift build.sh >/dev/null 2>&1 &&
+   commit="$(git rev-parse --verify HEAD 2>/dev/null)" &&
+   changes="$(git status --porcelain --untracked-files=normal -- Sources Support Package.swift Package.resolved build.sh 2>/dev/null)"; then
+  revision="${commit[1,12]}"
+  if [[ -n "$changes" ]]; then revision+="-modified"; fi
+fi
+
 swift build -c release --product TerpPilot
 bin="$(swift build -c release --show-bin-path)/TerpPilot"
 app=build/TerpPilot.app
@@ -18,8 +29,13 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/TerpPilot"
 cp Support/Info.plist "$app/Contents/Info.plist"
+if [[ -n "$revision" ]]; then
+  plutil -insert TerpPilotRevision -string "$revision" "$app/Contents/Info.plist"
+  [[ "$(plutil -extract TerpPilotRevision raw "$app/Contents/Info.plist")" == "$revision" ]] || exit 1
+fi
 cp build/TerpPilot.icns "$app/Contents/Resources/TerpPilot.icns"
 cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
+cp -R Support/fr.lproj "$app/Contents/Resources/"
 strip -x "$app/Contents/MacOS/TerpPilot"
 
 if [[ -n "${SIGN_ID:-}" ]]; then

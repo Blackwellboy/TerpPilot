@@ -69,7 +69,7 @@ class Quiet(app.Session):
 
 
 def made():
-    s, got = Quiet(), []
+    s, got = Quiet(), []; s.piece = ("", 0.0)
     s.desk = phonedesk.Desk(s, Fake(phones=Fake(saw=got.append))); s.got = got; return s
 
 
