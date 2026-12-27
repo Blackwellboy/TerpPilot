@@ -519,28 +519,60 @@ SAN = r"(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|(?:[a-h]x)?[a-h](?:[2-7]|[18]=[QRBN])
 PAIR = re.compile(r"([1-9][0-9]{0,3})\.(\.\.)? ?(" + SAN + r")(?: (" + SAN + r"))?(?= |$)")
 
 
-def history_ply(text: str) -> int:
-    """Last half-move in a complete, consecutive line of numbered SAN, or zero."""
+Move = tuple[int, str]
+
+
+@dataclass(frozen=True)
+class History:
+    """The tail of one continuous reading, never stitched from nearby labels."""
+    pair: tuple[Move, ...]
+    preceding: tuple[Move, ...] = ()
+
+    @property
+    def ply(self) -> int:
+        return self.pair[-1][0]
+
+    def retains(self, previous: dict[int, str]) -> bool:
+        if not previous:
+            return False
+        last = max(previous)
+        # A reply alone can still be the newest move. To link the next
+        # numbered pair, require every known move in the preceding pair.
+        return (last, previous[last]) in self.pair or previous.items() <= set(self.preceding)
+
+
+def history(text: str) -> History | None:
+    """Validate the entire numbered SAN line. Keep only the last two pairs."""
     if not text or not text[0].isdigit() or len(text) > 8192 or "#" in text[:-1]:
-        return 0
+        return None
     start = ply = 0
+    current = preceding = ()
     while start < len(text):
         pair = PAIR.match(text, start)
         if not pair or (pair[2] and pair[4]):
-            return 0
+            return None
         first = 2 * int(pair[1]) - int(not pair[2])
         if ply and first != ply + 1:
-            return 0
+            return None
+        if first % 2:
+            preceding, current = current, ()
+        current += ((first, pair[3]),)
+        if pair[4]:
+            current += ((first + 1, pair[4]),)
         ply = first + int(bool(pair[4]))
         start = pair.end() + 1
-    return ply
+    return History(current, preceding)
+
+
+def history_ply(text: str) -> int:
+    return line.ply if (line := history(text)) else 0
 
 
 MOVE_INDEX = re.compile(r"([1-9]\d{0,3})(\.|\.\.\.)?")
 MOVE_CELL = re.compile(SAN)
 
 
-def table_history(rows: list[Row]) -> list[tuple[int, Row]]:
+def table_history(rows: list[Row]) -> list[tuple[History, Row]]:
     """A move can occupy three adjacent controls. A second table is ambiguous."""
     cells = [flat(r.label or r.value) if r.kind in ("text", "button") and not r.secret else "" for r in rows]
     found, previous, last = [], -1, 0
@@ -560,12 +592,12 @@ def table_history(rows: list[Row]) -> list[tuple[int, Row]]:
             compact = [j for j in range(i) if rows[j].kind == "text" and history_ply(cells[j])]
             if compact and compact[-1] != i - 1:
                 return []
-        same = black and n == last and found and found[-1][0] == 2 * n - 1
-        if previous >= 0 and (previous != i or n != last + 1 and not same):
+        line = history(str(n) + ("..." if black else ".") + " ".join(cells[i + 1:i + 1 + moves]))
+        if not line or (previous >= 0 and (previous != i or line.pair[0][0] != last + 1 or cells[i - 1].endswith("#"))):
             return []
         if index[2] or previous >= 0:
-            found.append((2 * n - int(not black and moves == 1), rows[i]))
-        previous, last = i + 1 + moves, n
+            found.append((line, rows[i]))
+        previous, last = i + 1 + moves, line.ply
     return found
 
 
@@ -604,7 +636,7 @@ class Board:
         self.ours, self.theirs, self.results, self.counters, self.history = [], [], [], [], []
         self.colors: list[tuple[str, Spot]] = []
         self.previous: list[Spot] = []
-        self.moves: list[tuple[tuple[int, str], Spot]] = []
+        self.lines: list[tuple[History, Spot]] = []
         self.partial = screen.partial
         self.mates: list[tuple[int, str, Spot]] = []
         def spot(row, rect):
@@ -615,7 +647,8 @@ class Board:
         # Button labels may contribute progress, never a result or the
         # position used to authenticate a win.
         table = table_history(screen.rows)
-        self.table = [(n, spot(r.id, r.frame)) for n, r in table]
+        self.cells = [(line, spot(r.id, r.frame)) for line, r in table]
+        self.table = [(line.ply, at) for line, at in self.cells]
         self.trailing = []
         if table:
             last = screen.rows.index(table[-1][1])
@@ -637,15 +670,12 @@ class Board:
 
     def line(self, text: str, spot: Spot) -> None:
         text = flat(text)
-        if ply := history_ply(text):
-            self.history.append((ply, spot))
-            # Keep the last numbered pair, including White's move when
-            # Black replies on the same line. Row numbers can be reassigned.
-            for offset, move in enumerate(reversed(text.rsplit(".", 1)[1].split())):
-                self.moves.append(((ply - offset, move), spot))
+        if line := history(text):
+            self.history.append((line.ply, spot))
+            self.lines.append((line, spot))
             # Keep the whole line for agreement between readings, not just the last move.
             if text.endswith("#"):
-                self.mates.append((ply, text.replace(". ", "."), spot))
+                self.mates.append((line.ply, text.replace(". ", "."), spot))
             return
         t = text.replace("’", "'").replace("–", "-").replace("−", "-").rstrip(".!…").casefold()
         if m := NUMBER.fullmatch(t):
@@ -799,14 +829,32 @@ class Match:
             return "wait", ""
         return None
 
+    def retry_displacement(self) -> bool:
+        """Allow one fresh read, never a retry of a queued move or final proof."""
+        if self._rechecking or self.candidate:
+            return False
+        self._rechecking = True
+        return True
+
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
         """A responsive layout can slide a completed game into the old turn's place."""
         if not self.anchors:
             return False
         if any(self.local(at) for at in board.previous):
             return True
-        here = {move for move, at in board.moves if self.local(at)}
-        away = {move for move, at in board.moves if not self.local(at)}
+        lines = [line for line, at in board.lines if self.local(at)]
+        here = {move for line in lines for move in line.pair}
+        away = {move for line, at in board.lines + board.cells if not self.local(at) for move in line.pair}
+        last = max(self._live_pair, default=0)
+        # A newer table can continue the text above it. Keep the complete
+        # native text when both show the same move number. Stale OCR cannot
+        # conceal a restart in the native cells.
+        if board.cells and not any(self.local(at) for at in board.trailing):
+            printed = max((line.ply for line, at in board.lines if at.row is not None and self.local(at)), default=0)
+            cells = [line for line, at in board.cells if self.local(at) and line.ply > printed]
+            if cells and cells[-1].ply < last:
+                return True
+            here.update(move for line in cells for move in line.pair)
         # A full pair and its abbreviated reply agree on the same ply.
         # Don't let lexical ordering pick a winner between conflicting moves.
         has_result = any(self.local_result(at) for _, at in board.results)
@@ -816,16 +864,14 @@ class Match:
         current = {move for move in here if (move[0] + 1) // 2 == number}
         if (board.turns or not has_result) and len(dict(current)) != len(current):
             return True
-        last = max(self._live_pair, default=0)
-        live = (last, self._live_pair[last]) if last else None
-        if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in here)):
+        overlap = here | {move for line in lines for move in line.preceding}
+        if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in overlap)):
             return True  # a restart or a replay can keep the same tab and turn label
         if shifted := (here & self._away_moves) - away:
             # The opponent can play the same reply as in the sidebar. It
             # must extend our last move on one line, not just appear nearby.
-            retained = {at for move, at in board.moves if move == live and self.local(at)}
             if (len(shifted) != 1 or max(shifted)[0] != last + 1
-                    or not any(move in shifted and at in retained for move, at in board.moves)):
+                    or not any(line.retains(self._live_pair) and shifted.intersection(line.pair) for line in lines)):
                 return True
         # If both panels collapsed to a lone score, two readings of it
         # cannot establish whose score it was. The same score is fine when
@@ -835,8 +881,13 @@ class Match:
         if away:
             separate |= any(not self.local_result(at) for _, at in board.results)
             separate |= bool(here and max(away)[0] > max(here)[0])
-        if has_result and (self._saw_previous or self._rechecking) and not separate and live not in here:
-            return True
+        if has_result and (self._saw_previous or self._rechecking) and not separate:
+            # The board may have appended the mating move to a longer score.
+            # A stale row elsewhere in the panel cannot supply the missing link.
+            latest = max((n for n, _ in here), default=0)
+            if (board.partial or len(dict(current)) != len(current)
+                    or not any(line.ply == latest and line.retains(self._live_pair) for line in lines)):
+                return True
         if remember and board.turns:
             if here:
                 # Keep only the most recent numbered pair, including the
@@ -974,9 +1025,8 @@ class Match:
         if pending := self._locate_results(board):
             return pending
         if self.displaced(board, remember=True):
-            if self._rechecking or self.candidate:
+            if not self.retry_displacement():
                 return "unproven", "I couldn't distinguish this game from a previous game."
-            self._rechecking = True
             return "wait", ""
         self._rechecking = False
         results = [(line, at) for line, at in board.results if self.local_result(at)]

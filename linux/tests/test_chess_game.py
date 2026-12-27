@@ -532,6 +532,82 @@ def test_same_tab_reset_does_not_inherit_another_move(restart):
     assert match.ply == 4 and match.pending and not match.result_verified and not match.on_return
 
 
+def split_moves(cells, kind="text"):
+    rows = [row(1, "text", "White to move", frame=Rect(190, 100, 160, 20))]
+    rows.extend(row(i + 2, "text" if cell.endswith(".") else kind, cell, frame=Rect(190 + i * 50, 130, 44, 20))
+                for i, cell in enumerate(cells))
+    return game.Board(FakeScreen(rows, app="Chess"), None)
+
+
+@pytest.mark.parametrize("kind", ["text", "button"])
+@pytest.mark.parametrize("restart", [("1.", "d4", "d5"), ("2.", "Bc4", "Nc6"), ("2.", "Nf3", "d6")])
+def test_split_move_cells_cannot_restart_the_match(kind, restart):
+    match = game.Match("Play chess as White")
+    assert match.read(split_moves(("2.", "Nf3", "Nc6"), kind))[0] == "play"
+    match.moved = match.pending = True
+    changed = split_moves(restart, kind)
+    assert match.displaced(changed)
+    changed.line("2.Nf3 Nc6", game.Spot(None, Rect(190, 130, 160, 20)))  # stale OCR
+    assert match.displaced(changed)
+    assert [match.read(changed)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert match.ply == 4 and match.pending and not match.result_verified
+
+
+def test_split_moves_and_a_single_row_describe_the_same_game():
+    match = game.Match("Play chess as White")
+    assert match.read(split_moves(("2.", "Nf3", "Nc6")))[0] == "play"
+    match.moved = match.pending = True
+    assert match.read(two_games("White to move", "2.Nf3 Nc6 3.Bb5 a6"))[0] == "play"
+    assert match.ply == 6 and not match.pending
+    assert not match.displaced(split_moves(("3.", "Bb5", "a6")))
+    assert match.displaced(split_moves(("3.", "Bb5", "d6")))
+
+
+@pytest.mark.parametrize("after,ok", [
+    ("1.e4 e5 2.Bc4 Nc6 3.Qh5 Nf6 4.Qxf7#", True),
+    ("3. Qh5 Nf6 4. Qxf7#", True),
+    ("3.Qh5 d6 4.Qxf7#", False), ("3.Bb5 Nf6 4.Qxf7#", False),
+    ("3.Qh5 Nf6 5.Qxf7#", False), ("4.Qxf7#", False), ("3...Nf6 4.Qxf7#", False),
+    ("23.Rxd8+ Kxd8", False),
+])
+def test_mate_after_sidebar_closes_needs_the_live_history(after, ok):
+    match = game.Match("Play chess as White until checkmate. Tell me the final score.")
+    assert match.read(two_games("White to move", "1.e4 e5 2.Bc4 Nc6 3.Qh5 Nf6", "1-0"))[0] == "play"
+    match.moved = match.pending = True
+    screen = FakeScreen([row(40, "text", "1-0", frame=Rect(190, 100, 160, 20)),
+                         row(41, "text", after, frame=Rect(190, 130, 160, 20))], app="Chess")
+    end = game.Board(screen, None)
+    assert match.displaced(end) == (not ok)
+    assert match.read(end)[0] == "wait"
+    status, report = match.read(end)
+    assert status == ("done" if ok else "unproven")
+    assert match.result_verified == ok and ("1-0" in report) == ok
+
+
+@pytest.mark.parametrize("mode", ["fragment", "different reply", "different mate", "buttons", "partial"])
+def test_vanished_sidebar_needs_one_consistent_local_score(mode):
+    match = game.Match("Play chess as White. Report the score on my return.")
+    assert match.read(two_games("White to move", "3.Qh5 Nf6", "1-0"))[0] == "play"
+    match.moved = True
+    frame = Rect(190, 130, 160, 20)
+    rows = [row(1, "text", "1-0", frame=Rect(190, 100, 160, 20))]
+    picture = None
+    if mode == "fragment":
+        rows.extend([row(2, "text", "3.Qh5 Nf6", frame=frame), row(3, "text", "4.Qxf7#", frame=frame)])
+    elif mode == "buttons":
+        rows.extend(row(i, "button", text, frame=frame) for i, text in enumerate(("3.", "Qh5", "Nf6"), 2))
+    else:
+        rows.append(row(2, "text", "3.Qh5 Nf6 4.Qxf7#", frame=frame))
+        if mode != "partial":
+            other = "3.Qh5 d6 4.Qxf7#" if mode == "different reply" else "3.Qh5 Nf6 4.Qxe5#"
+            picture = SimpleNamespace(lines=[(other, frame)])
+    s = FakeScreen(rows, app="Chess")
+    s.partial = mode == "partial"
+    board = game.Board(s, picture)
+    assert [match.read(board)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert not match.result_verified and not match.on_return
+
+
 def test_live_board_can_return_after_a_layout_change_and_share_a_previous_score():
     match = game.Match("Play chess as White. Tell me the final score.")
     assert match.read(two_games("White to move", "2. Nf3 Nc6", "1-0"))[0] == "play"

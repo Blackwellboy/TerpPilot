@@ -2024,6 +2024,46 @@ def test_chess_opponent_thinks_without_a_planner_or_a_second_input(stop):
     assert o.status == ("stopped" if stop else "done")
 
 
+@pytest.mark.parametrize("mode", ["recover", "stay", "stop", "changed tab", "restart"])
+def test_chess_panel_slides_over_the_board_before_dispatch(mode):
+    s = chessboard()
+    s.swap(2, label="White to move", frame=Rect(200, 100, 160, 20))
+    s.swap(3, label="2. Nf3 Nc6", frame=Rect(200, 130, 160, 20))
+    s.rows.append(row(5, "button", "Square f3", frame=Rect(225, 325, 42, 42)))
+    s.rows.append(row(6, "tab", "This game", selected=True))
+    p, b = make(s, [CLICK(1), CLICK(1)], CLICK(5))
+    p._settle = lambda: None
+    waits = []
+    def twin():
+        if not waits:
+            s.swap(2, label="Previous game")
+        return s
+    def wait(seconds):
+        if seconds == .6 and not s.pressed:
+            waits.append(len(b.asked))
+            assert len(waits) == 1
+            if mode == "stop":
+                p.halt()
+            if mode != "stay":
+                s.swap(2, label="White to move")
+            if mode == "restart":
+                s.swap(3, label="1. d4 d5")
+            if mode == "changed tab":
+                s.url += "/another"
+        p._check()
+    def moved(screen, _):
+        screen.swap(2, label="White won")
+        screen.swap(3, label="2. Nf3 Nc6 3. Bb5")
+    s.twin, p._rest, s.on_press = twin, wait, moved
+    result = p.run("Play a game of chess as White.")
+    assert waits == [1]
+    if mode == "recover":
+        assert s.pressed == [5] and len(b.asked) == 2 and result.status == "done"
+    else:
+        assert not s.pressed and len(b.asked) == 1
+        assert result.status == ("stopped" if mode in ("stop", "changed tab") else "unproven")
+
+
 @pytest.mark.parametrize("how", ["stop", "page", "focus"])
 @pytest.mark.parametrize("painted", [False, True])
 def test_chess_last_check_before_dispatch(how, painted):
