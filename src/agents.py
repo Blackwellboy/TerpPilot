@@ -33,7 +33,7 @@ import pc
 import privacy
 import pulls
 import reflex
-from words import HERMES_STOP, native_address
+from words import HERMES_STOP, T3_STOP, native_address
 import silent
 import tongue
 import undo
@@ -1685,6 +1685,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         # clear unrelated waits with "drop", or substitute another action.
         if act not in ("status", "waiting", "doing"):
             original = getattr(self.host, "order", None) or getattr(self.host, "said", "") or ""
+            if T3_STOP.fullmatch(original.strip()):
+                raise pc.Trouble("Use Stop in that T3 Code thread. I haven't interrupted it.")
+            standalone_stop = HERMES_STOP.fullmatch(original.strip())
+            if act == "cancel" or standalone_stop:
+                targets = [step[k] for k in ("to", "app") if k in step]
+                if (act != "cancel" or not standalone_stop or not targets or step.get("pack") or step.get("from")
+                        or not all(isinstance(t, str) and HERMES_ONLY.fullmatch(t) for t in targets)):
+                    raise pc.Trouble("I couldn't match the request to a standalone Hermes turn. Nothing was stopped.")
+                return self.cancel_hermes()
             if act in ("new", "send", "ask", "compare", "brief"):
                 # A planner may have split the order after we declined the shortcut.
                 if (address := native_address(original)) and redirected(address["msg"]):
@@ -1734,10 +1743,6 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             for x in list(self.open.values()):
                 self.push("dropped", x["conv"])
             return self.stop()
-        if act == "cancel":
-            if not HERMES_STOP.fullmatch(original.strip()) or not HERMES_ONLY.fullmatch(str(step.get("to") or "Hermes")):
-                raise pc.Trouble("Say stop Hermes to interrupt its current turn.")
-            return self.cancel_hermes()
         if act == "new":
             return self.new(step, window)
         to = step.get("to") or step.get("app") or ""
@@ -4003,6 +4008,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
     def quick(self, text, window=None):
         if HERMES_STOP.fullmatch(text):
             return dict(do="agent", act="cancel", to="Hermes")
+        if T3_STOP.fullmatch(text):
+            return dict(do="agent", act="cancel", to="T3 Code")
         if step := self.native_request(text):
             return step
         text = text.replace("'", "")

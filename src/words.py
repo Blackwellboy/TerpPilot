@@ -72,13 +72,15 @@ NAMES = [(re.compile(p, re.I), n) for p, n in (
 DOTTED = r"\.(?:NET|Net|PDF|DOCX?|XLSX?|PPTX?|TXT|CSV|JSON|XML|HTML|CSS|EXE|ZIP|PNG|JPE?G|GIF|SVG|MP[34]|WAV|ENV)\b"
 
 
+_T3_NAME = r"(?:t ?3|(?:t|tea|tee) three)(?![ .-]?chat\b)(?: ?code)?"
+_HERMES_NAME = r"hermes(?: agent)?"
+
+
 def _address(heard):
     """The same address before and after repairing the names of the wake word and host."""
     pilot = rf"(?:{_PILOT_HEARD})" if heard else r"terp ?pilot"
-    t3 = r"(?:t ?3|(?:t|tea|tee) three)(?![ .-]?chat\b)(?: ?code)?"
-    if heard:
-        t3 = rf"(?:{t3}|{_T3_HEARD})"
-    hermes = r"hermes(?: agent)?"
+    t3 = rf"(?:{_T3_NAME}|{_T3_HEARD})" if heard else _T3_NAME
+    hermes = _HERMES_NAME
     wake = rf"(?:(?:(?:hey|ok|okay),? )?{pilot},? )?"
     kindly = r"(?:(?:and|then|also|now|just|please|okay|ok|hey|so|(?:can|could|would|will) you),? )*"
     pause = r"(?:,? (?:uh|um|uhm|erm),?)?"
@@ -1584,7 +1586,15 @@ def breathless(text):
     return text
 
 
-HERMES_STOP = re.compile(r"(?i)(?:please )?(?:stop|cancel|interrupt),? (?:the )?hermes(?: agent)?(?: (?:task|turn|chat|session))?(?: please)?[.!?]*")
+_STOP_TURN = r"(?:please )?(?:stop|cancel|interrupt),? "
+_TURN = r"(?:turn|task|thread|chat|session)"
+HERMES_STOP = re.compile(rf"(?i){_STOP_TURN}(?:the )?{_HERMES_NAME}(?: (?:task|turn|chat|session))?(?: please)?[.!?]*")
+# A hosted turn has its own Stop in T3. Never redirect it to a standalone ACP session.
+T3_STOP = re.compile(
+    rf"(?i){_STOP_TURN}(?:(?:the|my|this) )?"
+    rf"(?:(?:{_HERMES_NAME}(?: {_TURN})?|{_TURN}) (?:in|on) {_T3_NAME}"
+    rf"|{_T3_NAME}(?: {_HERMES_NAME})? {_TURN})(?: please)?[.!?]*"
+)
 
 
 def called_off(text, doing="", asked=False, amiss=False):
@@ -1595,8 +1605,8 @@ def called_off(text, doing="", asked=False, amiss=False):
         return "" if is_stop(tongue.outside_quotes(text)) else None
     if is_stop(text) or is_stop(besides(text)):
         return ""
-    if not asked and HERMES_STOP.fullmatch(text.strip()):
-        return None  # A pause in "stop, Hermes" still names a single external turn.
+    if not asked and (HERMES_STOP.fullmatch(text.strip()) or T3_STOP.fullmatch(text.strip())):
+        return None  # A pause in "Stop, Hermes in T3 Code" does not release a second command.
     text = breathless(steady(text)) if len(text) < 500 else text
     whole = " ".join(clean(tongue.en(text))) if len(text) < 200 else ""
     if HOLDS.match(whole) or WRONG_STOP.match(whole) or not asked and (MOMENT.match(whole) and (tongue.code == "en" or WAITS.match(tongue.plain(text))) or PANIC.match(whole) and not tongue.fine(text) or "?" not in text and SPARES.match(whole) or "?" not in text[:-1] and same_work(whole, doing)):

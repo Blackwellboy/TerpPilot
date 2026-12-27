@@ -665,6 +665,43 @@ class NativeAgents(unittest.TestCase):
                 self.assertEqual(self.wires[-1].calls, [method])
                 self.assertTrue(self.wires[-1].closed.is_set())
 
+    def test_stop_hermes_in_t3_explains_the_limit_without_a_planner_or_click(self):
+        import pilot
+        p, window, desktop = self.practice(lambda _: self.fail("a hosted Stop needs no model"))
+        result = p.run("Stop Hermes in T3 Code.", window, pilot.LOCAL_TURNS, desktop, quick=True)
+        self.assertEqual((result["status"], result["calls"]), ("fail", 0), result)
+        self.assertIn("Use Stop in that T3 Code thread", result["say"])
+        self.assertFalse(self.wires or self.host.asked or self.t3.sent or window.did)
+
+    def test_hosted_stop_neither_cancels_standalone_nor_queues_a_message(self):
+        self.mode = "slow"
+        active = self.seed()
+        self.assertTrue(self.wires[0].started.wait(2))
+        for goal in ("Stop Hermes in T3 Code.", "Stop, Hermes in T3 Code.", "Cancel the T3 Code thread.",
+                     "Interrupt the Hermes Agent session in tee three code."):
+            with self.subTest(goal=goal):
+                self.assertIsNone(words.called_off(goal, "review the patch"))
+                step = self.voiced(goal)
+                self.assertEqual(step, dict(do="agent", act="cancel", to="T3 Code"))
+                for candidate in (step, dict(act="drop"), dict(self.ask, text="Stop")):
+                    with self.assertRaisesRegex(pc.Trouble, "Use Stop in that T3 Code thread"):
+                        self.service.serve(candidate)
+        self.assertFalse(self.voiced("Stop the T3 Chat thread."))
+        self.assertFalse(self.host.asked or self.t3.sent or self.wires[0].notifications)
+        self.assertTrue(self.hermes.busy(active))
+
+    def test_conflicting_stop_targets_never_reach_a_live_turn(self):
+        self.mode = "slow"
+        active = self.seed()
+        self.assertTrue(self.wires[0].started.wait(2))
+        step = self.voiced("Stop Hermes.")
+        for candidate in (dict(act="cancel", app="T3 Code"), dict(step, app="T3 Code"),
+                          dict(step, to="T3 Code"), dict(step, pack=True), dict(act="drop"), self.ask):
+            with self.subTest(step=candidate), self.assertRaises(pc.Trouble):
+                self.service.serve(candidate)
+        self.assertFalse(self.host.asked or self.t3.sent or self.wires[0].notifications)
+        self.assertTrue(self.hermes.busy(active))
+
     def test_stop_hermes_cancels_only_its_exact_turn(self):
         self.mode = "slow"
         row = self.seed()
