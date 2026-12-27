@@ -2658,7 +2658,7 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
     @Test(arguments: ["Stalemate", "Black won"])
     func aVerifiedDrawOrDeferredLossEndsOneMatch(_ result: String) async {
         let s = blank(), key = #"{"do":"key","keys":"left"}"#
-        let (p, brain) = pilot(Desk(s), [go, key, key])
+        let (p, brain) = pilot(Desk(s), [#"{"do":"play"}"#, key, key])
         let lost = result == "Black won"
         let goal = lost ? "Play chess and win as White. Tell me who won when I get back." :
             "Play chess and win or draw against the computer."
