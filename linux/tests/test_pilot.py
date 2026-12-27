@@ -696,7 +696,8 @@ def test_checklist_disabled_items_and_undo(change):
 
 
 @needs_reflex
-@pytest.mark.parametrize("case", ["click", "check", "uncheck", "counted", "planner", "duplicate",
+@pytest.mark.parametrize("case", ["click", "preview", "direct preview", "polite", "polite check", "not direct",
+                                  "check", "uncheck", "counted", "planner", "duplicate",
                                   "disabled", "changed", "late disable", "guest"])
 def test_explicit_click_of_a_mixed_checkbox(monkeypatch, case):
     from test_atspi import Bus, ON, S, Thing, window
@@ -726,9 +727,14 @@ def test_explicit_click_of_a_mixed_checkbox(monkeypatch, case):
     p, brain = make(s, [CLICK(1), DONE({"id": 1, "selected": False})], words=True)
     p._settle = lambda: None
     goal = {"check": "Check Select all", "uncheck": "Uncheck Select all", "counted": "Check all 2 checkboxes",
+            "polite": "Please click Select all", "polite check": "Please check Select all",
             "planner": "Finish marking these items"}.get(case, "Click Select all")
-    out = p.run(goal, guest=case == "guest")
-    if case == "click":
+    if case in ("preview", "direct preview"):
+        # A nonempty preview result consumes the matching final transcript.
+        assert p.run(goal, quick=True, direct=case == "direct preview") is None
+        assert not box.pressed and not p.asked and not brain.asked
+    out = p.run(goal, guest=case == "guest", direct=case != "not direct")
+    if case in ("click", "preview", "direct preview", "polite"):
         assert out.status == "done" and not brain.asked and box.pressed == 1
         assert not out.undo and p.undo().status == "fail" and box.pressed == 1
     else:

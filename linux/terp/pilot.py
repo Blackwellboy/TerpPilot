@@ -598,6 +598,10 @@ class Pilot:
             if found is not None and quick and any(s.act in ("remember", "routine", "private", "forget", "chrome tab") or
                                                    s.act == "pc" and s.get("act") == "new tab" for s in found):
                 return None                                         # half a sentence is not kept
+            if quick and found and self.screen and any(
+                    step.act == "click" and (box := row_of(self.screen, step.id)) is not None
+                    and box.kind == "checkbox" and box.selected is None for step in found):
+                return None  # only the final transcript can explicitly activate a mixed checkbox
             if not (found and found[0].act == "erase"):
                 self._draft = draft if quick else None
             if found is not None:
@@ -1417,7 +1421,7 @@ class Pilot:
                 label = flat(row.label).casefold()
                 if (not direct_click or act != "click" or self._checklist or not label or s.partial or row.secret
                         or not callable(getattr(s, "press_mixed", None))
-                        or not re.fullmatch(r"(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
+                        or not re.fullmatch(r"(?:please,? )?(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
                                             flat(self.spoken).casefold())):
                     raise Unsure("that box has a mixed check mark, so I left it alone")
                 mixed = fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)
