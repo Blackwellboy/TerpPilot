@@ -62,6 +62,7 @@ final class Fake: Screen {
 }
 final class Desk: WatchDesktop {
     let s: Fake?; var apps: Set<String> = ["calculator", "music"], did: [String] = []
+    var musicBundle = "com.apple.Music"
     var others: [String: Fake] = [:], front: Fake?
     init(_ s: Fake?) { self.s = s }
     func window(of a: String) throws -> Screen { guard let w = others[a] else { throw Trouble("\(a) shows no window") }; return w }
@@ -107,7 +108,7 @@ final class Desk: WatchDesktop {
     func named(_ name: String) -> (name: String, bundle: String)? {
         guard apps.contains(name) else { return nil }
         switch name {
-        case "music": return ("Music", "com.apple.Music")
+        case "music": return ("Music", musicBundle)
         case "chrome": return ("Google Chrome", "com.google.Chrome")
         case "settings": return ("System Settings", "com.apple.systempreferences")
         case "home": return ("Home", "com.apple.Home")
@@ -421,6 +422,72 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(b.asked.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func aDifferentMusicBundleCannotBecomeTheQuitTarget(_ knownBeforeOpen: Bool) async {
+        let s = Fake([]); s.app = "Music"; s.bundle = "test.other.music"
+        let d = Desk(Fake([])), services = Requests(), (p, brain) = pilot(d, [], services)
+        if knownBeforeOpen { d.musicBundle = s.bundle }
+        d.onOpen = { [weak d] _ in d?.front = s; return s }
+        var questions: [String] = []
+        p.approve = { questions.append($0); return false }
+        let opened = await p.run("Go to Apple Music.", direct: true)
+        #expect(opened?.status == .ask || opened?.status == .fail)
+        let follow = await p.run("And shut it down.", direct: true)
+        #expect(follow?.status == .ask)
+        #expect(d.did == (knownBeforeOpen ? [] : ["open music"]))
+        #expect(s.did.isEmpty && questions.isEmpty && services.steps.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func aBrowserDestinationNeverOpensOrQuitsTheNativePlayer() {
+        let s = Fake([]); s.app = "Safari"; s.bundle = "com.apple.Safari"; s.isBrowser = true
+        let d = Desk(s)
+        for goal in ["Open Apple Music in Safari", "Open Music in Safari", "Quit Apple Music in Safari",
+                     "Open the Apple Music website", "Open the Music tab"] {
+            let hit = Reflexes.find(goal, screen: s, desktop: d, rows: { [] })
+            #expect(hit != .app("music") && hit != .quit("music"))
+        }
+        for goal in ["How about playing a song by Alice?", "What about putting on a song on YouTube?",
+                     "How about not playing a song?", "Playing a song?", "How about playing a song at five?"] {
+            #expect(!Reflexes.wantsSong(goal))
+        }
+    }
+
+    @Test func aPausedSongSuggestionUsesMusicOnceAfterTheFinalWords() async throws {
+        let d = Desk(Fake([])), services = Requests(), (p, brain) = pilot(d, [], services)
+        var pending = Words.Beginning()
+        let start = pending.take("How about…", listening: true)
+        #expect(start == nil)
+        let rest = pending.take("Playing a song?", listening: true)
+        let goal = try #require(rest)
+        #expect(Words.joined(goal) == "how about playing a song" && !pending.waiting())
+        let preview = await p.run(goal, quick: true, direct: true)
+        #expect(preview == nil && services.steps.isEmpty)
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .done && brain.asked.isEmpty && d.did.isEmpty)
+        #expect(services.steps.count == 1 && services.steps.first?.act == "pc")
+        #expect(services.steps.first?.string("act") == "play song")
+    }
+
+    @Test func aPausedQuitRequestOnlyQuitsTheMusicWindowJustOpened() async throws {
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), services = Requests(), (p, brain) = pilot(d, [], services)
+        var questions: [String] = []
+        p.approve = { questions.append($0); return false }
+        let opened = await p.run("Go to Apple Music.", direct: true)
+        #expect(opened?.status == .done && d.did == ["open music"])
+        var pending = Words.Beginning()
+        let start = pending.take("I want you.", listening: true)
+        #expect(start == nil)
+        let rest = pending.take("To shut it down.", listening: true)
+        let goal = try #require(rest)
+        #expect(Words.joined(goal) == "i want you to shut it down" && !pending.waiting())
+        let preview = await p.run(goal, quick: true, direct: true)
+        #expect(preview == nil && d.did == ["open music"])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .done && d.did == ["open music", "quit music"])
+        #expect(s.did.isEmpty && questions.isEmpty && services.steps.isEmpty && brain.asked.isEmpty)
+    }
+
     @Test func aSplitQuitKeepsTheOriginalAppAndDoesNotCallTheModel() async throws {
         let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
         let d = Desk(s), (p, b) = pilot(d, [])
@@ -437,6 +504,7 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
 
     @Test func oneReceiptCanOpenAndQuitOnlyTheNamedApp() async {
         for goal in ["Go to Apple Music and shut it down", "Go to Apple Music. And shut it down.",
+                     "Go to Apple Music… and shut it down.", "Go to Apple Music — and shut it down.",
                      "Go to Apple Music Shut it down", "Open the Apple Music app and shut it down",
                      "Please open Music, then shut it down!", "Launch Apple Music. Shut it down.",
                      "Open Music and shut it down", "Open the Music app and shut it down",
@@ -544,6 +612,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
         let d = Desk(s), (p, brain) = pilot(d, [])
         for request in [goal + " when the song ends", goal + " and restart the Mac", goal + "?",
+                        "Go to Apple Music… and shut it down when the song ends.",
+                        "Go to Apple Music — and shut it down?",
                         "Open Missing and shut it down", "Open it and shut it down"] {
             let result = await p.run(request, direct: true)
             #expect(result?.status == .ask)

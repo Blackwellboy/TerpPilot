@@ -365,7 +365,7 @@ public enum Reflexes {
     // Two speech segments can arrive in one receipt. Keep the entire tail for
     // verification instead of splitting "shut" out of searches or dictation.
     private static let openAndShut = Rule(
-        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;]? )((?:please )?shut it down\b.*)"#, .caseInsensitive)
+        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? | *(?:…|\.{3}|[—–]) *)(?:(?:and then|and|then),? )?((?:please )?shut it down\b.*)"#, .caseInsensitive)
     static func openThenQuit(_ text: String) -> (command: String, tail: String)? {
         guard let pair = openAndShut.full(text.flat), let command = pair[1], let tail = pair[2] else { return nil }
         return (command, tail)
@@ -519,7 +519,7 @@ public enum Reflexes {
 
     /// What to do for these words in this window, or nothing. `rows` is only asked for when the words are about something in it.
     static func isErase(_ text: String) -> Bool { fixed.contains { $0.1 == .erase && $0.0.full(plain(text)) != nil } }
-    private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to|how about) )*(?:play|put on)(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
+    private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to) )*(?:(?:how about )?(?:play|put on)|(?:how|what) about (?:playing|putting on))(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
     static func wantsSong(_ text: String) -> Bool { anySong.full(Words.joined(text)) != nil }
 
     // plain() drops "in Chrome" and leading "no". Match the complete request before either is lost.
@@ -782,6 +782,7 @@ public enum Reflexes {
         }
         if let m = close.full(said), let name = m[1], !itself.contains(name) {
             let app = name == "apple music" ? "music" : name
+            if app == "music", destination.has(tail) { return nil }
             if let d = desktop, d.isRunning(app) {
                 if !said.hasSuffix(" window") { return .quit(app) }
                 return screen.map { Words.joined($0.app) == app || Words.joined($0.app) == MacDesktop.plain(app) } == true ? pc("close") : nil          // one window, not the whole app
@@ -803,7 +804,10 @@ public enum Reflexes {
             let name = Rule(#" (?:app|website|site|tab)$"#).replace(want, "")
             if let s = screen, homes[name] != nil || want.hasSuffix(" tab"), s.isBrowser, case _ = look(), let t = tab(name, s.tabs) { return .click(t) }
             let local = same.contains { $0.contains(name) }
-            if let d = desktop, name == "apple music", d.has("music") { return .app("music") }
+            if desktop != nil, name == "apple music" || name == "music" {
+                guard !destination.has(tail), !want.hasSuffix(" tab"), !want.hasSuffix(" site"), !want.hasSuffix(" website") else { return nil }
+                return .app("music")
+            }
             if let d = desktop, !local, d.has(name) { return .app(name) }
             if !local, let url = homes[name] { return .go(url, name) }
         }
