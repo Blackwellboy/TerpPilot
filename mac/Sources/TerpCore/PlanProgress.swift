@@ -19,7 +19,8 @@ struct PlanProgress {
         private let key: Int, bundle: String, page: String, id: Int, kind: Kind, label: String
         private let expected: String, selected: Bool?, focus: Bool
         private let change: Int
-        private var radioBefore: Form?
+        fileprivate var radioBefore: Form?
+        var isRadio: Bool { radioBefore != nil }
         fileprivate let scrollOrigin: (title: Int, area: Int?)?
 
         init?(_ step: Step, on screen: Screen?) {
@@ -130,6 +131,7 @@ struct PlanProgress {
         struct Field: Equatable {
             let identity: Int, value: Int, label: Int
             let nameParts: [Row.NamePart]
+            let radioGroup: Int?, selected: Bool?
 
             func sameName(as next: Field, except id: Int) -> Bool {
                 if nameParts == next.nameParts { return label == next.label }
@@ -159,12 +161,18 @@ struct PlanProgress {
                 var shape = Hasher(), value = Hasher()
                 shape.combine(r.kind.rawValue); shape.combine(r.hint)
                 shape.combine(r.web)
+                if r.kind == .radio {
+                    shape.combine(r.radioGroup)
+                    shape.combine(r.value) // only the selection may change
+                }
                 // Filling an earlier field may enable a later one. The readback
                 // will check its availability and value again in that case.
                 if !readingFill { shape.combine(r.enabled) }
                 value.combine(r.selected)
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
-                visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue, nameParts: r.nameParts)
+                let group = r.kind == .radio && r.web && !r.label.flat.isEmpty ? r.radioGroup : nil
+                visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
+                                      nameParts: r.nameParts, radioGroup: group, selected: r.selected)
             }
             fields = visible
         }
@@ -180,14 +188,29 @@ struct PlanProgress {
         }
 
         func agrees(with next: Form, except id: Int) -> Bool {
-            sameWindow(next) && fields.count == next.fields.count && fields[id] != nil &&
-            fields.allSatisfy { key, field in
-                guard let after = next.fields[key], field.identity == after.identity else { return false }
-                // AX can name a table row after the very cell we just edited.
-                // It may relabel that row, never change the selection or any other value.
-                return (key == id || field.value == after.value) &&
-                    field.sameName(as: after, except: id)
+            guard sameWindow(next), fields.count == next.fields.count,
+                  let target = fields[id], let chosen = next.fields[id] else { return false }
+            // Selecting a radio can clear one other selection. Only AX may
+            // establish a group. Adjacency and similar labels aren't enough.
+            let group = target.selected == false && chosen.selected == true ? target.radioGroup : nil
+            var cleared = false
+            for (key, field) in fields {
+                guard let after = next.fields[key], field.identity == after.identity,
+                      field.sameName(as: after, except: id) else { return false }
+                if key == id { continue }
+                if let group, field.radioGroup == group {
+                    guard after.selected == false, field.selected != nil else { return false }
+                    if field.selected == true {
+                        guard !cleared else { return false }
+                        cleared = true
+                        continue
+                    }
+                }
+                // AX can relabel a table row after a cell edit. It must
+                // still preserve every other field's selection and value.
+                guard field.value == after.value else { return false }
             }
+            return true
         }
     }
 
@@ -478,6 +501,11 @@ struct PlanProgress {
     private mutating func remember(_ edit: Edit, in form: Form) {
         let id = edit.mark.control
         earlier[id] = form.fields[id]
+        if let before = edit.radioBefore, let group = before.fields[id]?.radioGroup {
+            for (key, field) in before.fields where field.radioGroup == group && field.selected == true {
+                earlier[key] = form.fields[key] // the verified automatic deselection
+            }
+        }
         // A checked cell may also name its row. Preserve every other part of the
         // record, including its selection and names clipped from the display.
         for (key, row) in form.fields where !row.nameParts.isEmpty {

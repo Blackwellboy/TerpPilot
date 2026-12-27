@@ -218,6 +218,27 @@ public final class AXScreen: Screen, @unchecked Sendable {
         }
     }
 
+    /// A wrapper starts a new scope. Never infer radio siblings from a common
+    /// web area, name, position or more distant ancestor.
+    static func radioParent(_ role: String, number: @autoclosure () -> Int) -> Int? {
+        role == "AXRadioGroup" ? number() : nil
+    }
+
+    static func rowControl(_ role: String, subrole: String, web: Bool) -> Bool {
+        if role == "AXRadioButton" { return web && subrole != "AXTabButton" }
+        return ["AXButton", "AXCheckBox", "AXPopUpButton", "AXLink", "AXRow", "AXTextArea"].contains(role)
+    }
+
+    static func webRadio(_ value: NSNumber?, selected: Bool?, group: Int?, parent: Int?) -> (selected: Bool?, group: Int?) {
+        var choice = selected
+        if let value {
+            guard value.doubleValue == 0 || value.doubleValue == 1,
+                  selected == nil || selected == value.boolValue else { return (nil, nil) }
+            choice = value.boolValue
+        }
+        return (choice, group == parent ? group : nil)
+    }
+
     private func number(_ e: AXUIElement) -> Int {
         if let n = numbers[e] { return n }
         numbers[e] = next; next += 1
@@ -316,7 +337,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
             return n.kids.prefix(40).flatMap { words($0, depth + 1) }
         }
 
-        func walk(_ e: AXUIElement, _ n: Node, web: Bool, depth: Int, clip: CGRect, parent: Int? = nil) {
+        func walk(_ e: AXUIElement, _ n: Node, web: Bool, depth: Int, clip: CGRect, parent: Int? = nil, radioParent: Int? = nil) {
             visits += 1
             guard depth < 60, more() else { return }
             let group = Self.passageGroup(n.role, n.sub, parent: parent, visit: visits)
@@ -354,11 +375,18 @@ public final class AXScreen: Screen, @unchecked Sendable {
             let secret = n.sub == "AXSecureTextField" || n.role == "AXSecureTextField"
             let caption = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(n.sub)
             guard kind != .other, !secret, !caption else {
-                if !secret && !caption && n.role != "AXScrollBar" && n.role != "AXMenuBar" { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group) } } }
+                if !secret && !caption && n.role != "AXScrollBar" && n.role != "AXMenuBar" {
+                    let direct = web ? Self.radioParent(n.role, number: number(e)) : nil
+                    for k in n.kids where more() {
+                        if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group, radioParent: direct) }
+                    }
+                }
                 return
             }
             var label = !n.title.isEmpty ? n.title : n.about, value = "", chosen = n.selected
+            let visible = n.frame.map { $0.width > 1 && $0.height > 1 && $0.intersects(clip) } ?? false
             var multiline = false
+            var radioGroup: Int?
             switch kind {
             case .text:
                 (label, multiline) = Self.passageText(n.value as? String, fallback: n.original)
@@ -367,6 +395,11 @@ public final class AXScreen: Screen, @unchecked Sendable {
             case .field, .area:
                 value = n.value as? String ?? ""; chosen = nil
                 if label.isEmpty, let t = AX.element(e, kAXTitleUIElementAttribute) { label = ((AX.get(t, kAXValueAttribute) as? String) ?? AX.string(t, kAXTitleAttribute) ?? "").flat }
+            case .radio where web && visible:
+                // Require the group and button to identify one another. AX can
+                // replace a subtree while we are reading its children.
+                let actual = radioParent == nil ? nil : AX.element(e, kAXParentAttribute).flatMap { numbers[$0] }
+                (chosen, radioGroup) = Self.webRadio(n.value as? NSNumber, selected: n.selected, group: radioParent, parent: actual)
             case .checkbox, .radio, .tab:
                 chosen = (n.value as? NSNumber).map { $0.intValue != 0 } ?? chosen
             case .popup:
@@ -387,11 +420,11 @@ public final class AXScreen: Screen, @unchecked Sendable {
             if label.isEmpty && (kind == .link || kind == .button || kind == .row || kind == .menu) { label = words(e).joined(separator: ", ").cut(300) }
             if label.isEmpty { label = n.help }
             if kind == .tab, !web, closed.names(label) { label = "private tab" }
-            let visible = n.frame.map { $0.width > 1 && $0.height > 1 && $0.intersects(clip) } ?? false
             if visible, !(kind == .button && label.isEmpty), !(kind == .link && label.isEmpty) {
                 let id = number(e)
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
+                if let radioGroup { out[out.count - 1].radioGroup = radioGroup }
                 if !web && !asking && !topDialog && n.sub == "AXOutlineRow" { out[out.count - 1].nativeOutline = true }
                 if kind == .text {
                     out[out.count - 1].passageGroup = group
@@ -404,11 +437,15 @@ public final class AXScreen: Screen, @unchecked Sendable {
             // What stands in a row can be worked too, but its plain words were already read.
             if kind == .row { for k in n.kids { inside(k, web: web, depth: depth + 1, clip: clip) } }
         }
-        func inside(_ e: AXUIElement, web: Bool, depth: Int, clip: CGRect) {
+        func inside(_ e: AXUIElement, web: Bool, depth: Int, clip: CGRect, radioParent: Int? = nil) {
             guard depth < 40, more(), let n = node(e) else { return }
             visits += 1
-            if ["AXButton", "AXCheckBox", "AXPopUpButton", "AXLink", "AXRow", "AXTextArea"].contains(n.role) || n.role == "AXTextField" && AX.settable(e, kAXValueAttribute) { walk(e, n, web: web, depth: depth, clip: clip) }
-            else { for k in n.kids { inside(k, web: web, depth: depth + 1, clip: clip) } }
+            if Self.rowControl(n.role, subrole: n.sub, web: web) || n.role == "AXTextField" && AX.settable(e, kAXValueAttribute) {
+                walk(e, n, web: web, depth: depth, clip: clip, radioParent: radioParent)
+            } else {
+                let direct = web ? Self.radioParent(n.role, number: number(e)) : nil
+                for k in n.kids { inside(k, web: web, depth: depth + 1, clip: clip, radioParent: direct) }
+            }
         }
         for k in top.kids where more() { if let n = node(k) { walk(k, n, web: false, depth: 1, clip: view) } }
         if topDialog { asking = true; rememberPanel(window, from: 0) }
@@ -418,7 +455,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
         rows = out; elements = found; site = address; partial = short; page = leaf
         returnPanels = panels
         dialog = asking ? out.filter { $0.kind == .text }.map(\.label) : nil
-        if numbers.count > 8000 { let live = Set(found.keys); numbers = numbers.filter { live.contains($0.value) } }       // a page that is open for days
+        if numbers.count > 8000 {       // a page that is open for days
+            let live = Set(found.keys).union(out.compactMap(\.radioGroup))
+            numbers = numbers.filter { live.contains($0.value) }
+        }
         if address.isEmpty && isBrowser || out.count < (isElectron ? 12 : 4) { try wake(seconds, most) }
     }
 

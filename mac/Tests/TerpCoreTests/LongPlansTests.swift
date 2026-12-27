@@ -540,18 +540,26 @@ import Testing
         return s
     }
 
-    @Test(arguments: [false, true])
-    func aVerifiedImageChoiceKeepsTheFormGoingAndIsNotReplayed(_ replay: Bool) async {
+    @Test(arguments: ["continue", "replay", "one answer"])
+    func aVerifiedImageChoiceKeepsTheFormGoingAndIsNotReplayed(_ mode: String) async {
         let s = instanceForm()
+        let replay = mode == "replay"
         let request = "Prepare a draft instance with name demo, Ubuntu, disk size 32 and project test. Do not submit."
         let look = #"{"do":"look"}"#
         let name = #"{"do":"set","id":1,"value":"demo"}"# + "\n" + look
-        let image = #"{"do":"click","id":2,"on":"Ubuntu"}"# + "\n" + look
+        let choose = #"{"do":"click","id":2,"on":"Ubuntu"}"#
+        let image = choose + "\n" + look
         let disk = #"{"do":"set","id":4,"value":"32"}"# + "\n" + look
         let project = #"{"do":"set","id":5,"value":"test"}"# + "\n" + look
         let finish = #"{"do":"done","say":"Draft prepared.","expect":[{"id":5,"value":"test"}]}"#
-        // Without the image readback the allowance expires just before the disk edit.
-        let work = [name] + Array(repeating: look, count: 5) + [image, look, disk]
+        let work: [String]
+        if mode == "one answer" {
+            // The next edit in the same reply must not invalidate the image readback.
+            work = [name, choose + "\n" + disk]
+        } else {
+            // Without the image readback the allowance expires just before the disk edit.
+            work = [name] + Array(repeating: look, count: 5) + [image, look, disk]
+        }
         let pause = work + Array(repeating: look, count: 7)
         let (p, b) = pilot(Desk(s), pause + (replay ? [image] : [project, finish]))
         let first = await p.run(request, direct: true)
@@ -567,6 +575,53 @@ import Testing
             #expect(next?.status == .done && s.did == checked + ["set Project=test"])
         }
         #expect(!p.continuesPlan("Continue"))
+    }
+
+    @Test(arguments: ["sibling", "unknown group", "different group", "two peers",
+                      "other field", "replaced peer", "replaced group", "still selected", "peer value", "unnamed"])
+    func onlyOneKnownSiblingMayClearWhenAnImageIsChosen(_ mode: String) throws {
+        let s = instanceForm()
+        s.rows[2].selected = true
+        if mode != "unknown group" {
+            s.rows[1].radioGroup = 20
+            s.rows[2].radioGroup = mode == "different group" ? 21 : 20
+        }
+        if mode == "unnamed" { s.rows[2].label = "" }
+        if mode == "two peers" {
+            var extra = Row(id: 6, kind: .radio, label: "Fedora", selected: true, web: true)
+            extra.radioGroup = 20
+            s.rows.append(extra)
+        }
+
+        // Exercise the same transition both before and after an explicit Continue.
+        let name = Step(["do": "set", "id": 1, "value": "demo"])
+        let edit = try #require(PlanProgress.Edit(name, on: s))
+        var progress = PlanProgress()
+        s.rows[0].value = "demo"
+        progress.observe([edit], on: s, turn: 1, resumable: true)
+        let request = "Name the instance demo and choose Ubuntu."
+        let pause = try #require(progress.pause(request, [name], on: s, prior: nil))
+        var live = PlanProgress.LiveForm(pause)
+        let click = Step(["do": "click", "id": 2, "on": "Ubuntu"])
+        let choice = PlanProgress.Edit(click, on: s)
+        s.rows[1].selected = true
+        s.rows[2].selected = false
+        switch mode {
+        case "two peers": s.rows[5].selected = false
+        case "still selected": s.rows[2].selected = true
+        case "peer value": s.rows[2].value = "a different record"
+        case "other field": s.rows[3].value = "64"
+        case "replaced peer": s.rows[2].id = 7
+        case "replaced group": s.rows[1].radioGroup = 22; s.rows[2].radioGroup = 22
+        default: break
+        }
+        let valid = mode == "sibling"
+        let accepted = choice.map { live.accept($0, on: s) } ?? false
+        #expect(accepted == valid)
+        if let choice { progress.observe([choice], on: s, turn: 2, resumable: true) }
+        #expect(progress.verified == (valid ? 2 : 1))
+        let saved = progress.pause(request, [name, click], on: s, prior: nil)
+        #expect((saved != nil) == valid)
     }
 
     @Test func aRadioNeedsAnUnambiguousChangeOnTheSameForm() throws {

@@ -2800,6 +2800,19 @@ public final class Pilot: @unchecked Sendable {
                                       live?.accept(edit, on: s) == true, let live else { return changedForm() }
                                 // An immediately following scroll can hide the checked field.
                                 progress.accepted(edit, by: live, turn: turn + 1)
+                            } else if edit.isRadio {
+                                // The same reply may edit the next field. Verify the
+                                // radio before that edit changes the snapshot.
+                                try check()
+                                guard let s = screen, (try? s.read()) != nil,
+                                      desktop.current()?.key == s.key else { return changedForm() }
+                                if edit.matches(s) {
+                                    progress.observe([edit], on: s, turn: turn + 1, resumable: resumable)
+                                } else {
+                                    // A choice can reveal a different form. Get a fresh
+                                    // plan before any further action on that page.
+                                    ending = Step(["do": "look"])
+                                }
                             } else { edits.append(edit) }
                         }
                     } else if step.act == "each" { try await each(step) }
