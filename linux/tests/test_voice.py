@@ -970,6 +970,85 @@ def _dispatch(app):
     return app.voice_state
 
 
+@pytest.mark.parametrize("mode", ["question", "stop", "quick", "hold", "releasing"])
+def test_shortcut_through_capture_and_dispatch(monkeypatch, after_install, mode):
+    """Feed the actual shortcut, voice queues and app clock. Only the device, words and action sink are simulated."""
+    from fake import FakeDesktop, FakeScreen
+    from terp import app as application
+    from terp.pilot import Pilot
+
+    app, opened = after_install
+    sent = []
+    app.parts.pilot = Pilot(FakeDesktop(FakeScreen([])), None, lambda: None, lambda web: None)
+    app._begin = lambda n, quick=False: sent.append((n.goal, quick))
+    phrase = ""
+
+    class Local(Reader):
+        def __init__(self, name):
+            super().__init__(lambda _: phrase)
+
+        def settle(self):
+            pass
+
+    monkeypatch.setattr(ears, "Local", Local)
+    now = time.monotonic() + 1
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: now))
+
+    def play(seconds, loud):
+        nonlocal now
+        for frame in sound(seconds, loud):
+            now += .02
+            opened[0].frame_end = now
+            opened[0].feed(frame)
+            time.sleep(.001)
+            if mode != "releasing":
+                _dispatch(app)
+
+    app._key_down(None)
+    voice = app.parts.voice
+    assert until(lambda: opened and voice.ears.ready.is_set())
+    if mode not in ("hold", "releasing"):
+        app._key_up(None)
+        assert until(lambda: not voice.held)
+    play(.5, .0005)
+    if mode in ("question", "stop"):
+        fragments = ["Are you able to find", "A specific", "12 gig GPU instead of just doing a basic", "web search?"]
+        if mode == "stop":
+            fragments = [fragments[0], "Stop."]
+        for phrase, gap in zip(fragments, (7, 5, 5, 2)):
+            start = now
+            play(.8, .1)
+            play(gap, .0005)
+            app._tick()
+            if phrase != fragments[-1]:
+                assert app.begun and not sent
+        assert not app.begun and app.open
+        assert sent == ([] if mode == "stop" else [(" ".join(fragments), False)])
+        if mode == "stop":
+            assert app.discarded >= start
+    else:
+        phrase = "Scroll down"
+        play(1.6, .1)
+        if mode == "releasing":
+            assert until(lambda: voice.ears.model.asked > 1)
+            app._key_up(None)  # preview is still queued on the app thread
+        assert until(lambda: _dispatch(app) and app.partial == phrase)
+        if mode == "quick":
+            assert sent == [(phrase, True)]
+            play(1.5, .0005)
+            assert not app.partial and sent == [(phrase, True)]
+        else:
+            assert not sent
+            if mode == "hold":
+                play(3, .0005)
+                phrase = "Scroll down in the second window"
+                play(.8, .1)
+                app._key_up(None)
+            assert until(lambda: _dispatch(app) and sent)
+            assert sent == [(phrase, False)]
+    assert not getattr(voice.ears, "failed_to_tell", "") and not getattr(voice, "failed", "")
+
+
 @pytest.mark.parametrize("when", ["before", "during", "buffered", "after", "manual"])
 def test_short_answer_dates_from_the_first_window(monkeypatch, after_install, when):
     """Five voiced windows are enough for 'yes', but too few for a hearing notification."""
