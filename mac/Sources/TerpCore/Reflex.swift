@@ -523,8 +523,18 @@ public enum Reflexes {
     // Preserve titles before normalization turns “A Song” into a request for anything.
     // An apostrophe within a word is not a quotation mark.
     static let songQuotes = Rule(#"["“”„‟‘‚‛«»‹›「」『』｢｣《》〈〉〝〞〟`＂]|(?<!\p{L})['’]|['’](?!\p{L})"#)
+    // Only the player can lose its quotes. A title may itself be called “Music”.
+    private static let player = Rule(#"(?i)\b((?:on|in|from|with|using|resume|unpause|continue)\s+(?:the\s+)?)(\S)(apple music|spotify|music app|music)(\S)(?=\s|[.,!?]|$)"#)
+    private static let playerQuotes: Set<String> = ["\"\"", "''", "“”", "‘’", "„“", "‚‘", "«»", "‹›", "「」", "『』", "｢｣", "《》", "〈〉", "〝〞", "〝〟", "＂＂", "``"]
+    static func unquotePlayer(_ text: String) -> String {
+        guard songQuotes.has(text), let m = player.find(text),
+              let lead = m[1], let open = m[2], let name = m[3], let close = m[4],
+              playerQuotes.contains(open + close) else { return text }
+        return text.replacingCharacters(in: m.range, with: lead + name)
+    }
     static func wantsSong(_ text: String) -> Bool {
-        anySong.full(Words.joined(text)) != nil && !songQuotes.has(text)
+        let command = unquotePlayer(text)
+        return anySong.full(Words.joined(command)) != nil && !songQuotes.has(command)
     }
 
     // plain() drops "in Chrome" and leading "no". Match the complete request before either is lost.

@@ -46,12 +46,19 @@ private func trouble(_ f: () throws -> Void) -> String { do { try f(); return ""
 
     @Test func aQuotedTitleCannotTurnIntoGenericPlayback() {
         for title in [#""A Song""#, "“Some Music”", "«A Track»", "„A Song“", "`Some Music`"] {
-            for goal in ["Play \(title)", "Play \(title) on Spotify"] {
+            for goal in ["Play \(title)", "Play \(title) on Spotify", "Play \(title) on “Spotify”"] {
                 if let step = heard(goal) {
                     #expect(step["act"] == "play" && step["what"]?.isEmpty == false)
                 }
             }
         }
+        for goal in ["Resume “Spotify”", "Resume 'Spotify'", "Unpause «Spotify»", "Continue 「Spotify」"] {
+            #expect(heard(goal) == ["do": "music", "act": "resume", "on": "spotify"])
+        }
+        #expect(heard("Play a song on “Spotify”") == heard("Play a song on Spotify"))
+        #expect(heard("Play a song on “Spotify”")?["on"] == "spotify")
+        #expect(heard("Play “Spotify”")?["act"] != "resume")
+        #expect(heard("Resume «Spotify”") == nil)
         #expect(heard("Play some music")?["act"] == "play")
         #expect(heard("Play “Silver River” on Spotify")?["what"] == "Silver River")
     }

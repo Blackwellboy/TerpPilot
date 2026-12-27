@@ -86,10 +86,11 @@ struct MusicKnack: Knack {
     private static let hour = Rule(#"^(?:at|in) (?:\d+|an?|half an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)\b(?: (?:o'?clock|am|pm|a m|p m|hours?|minutes?|seconds?|thirty|tonight|tomorrow))*$"#)
     func asked(_ said: String, _ text: String) -> [String: String]? {
         guard let lead = said.split(separator: " ").first, Self.first.contains(String(lead)), said.count < 120 else { return nil }
-        let heard = Words.joined(text)
-        if Self.here.all(heard).count > Self.here.all(said).count { return nil }
-        guard let s = Self.simple(said) ?? Self.wish(said), !Self.hour.has(s["what"] ?? "") else { return nil }
-        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", Reflexes.songQuotes.has(text) { return nil }
+        let command = Reflexes.unquotePlayer(text)
+        let request = command == text ? said : Reflexes.plain(command)
+        if Self.here.all(Words.joined(command)).count > Self.here.all(request).count { return nil }
+        guard let s = Self.simple(request) ?? Self.wish(request), !Self.hour.has(s["what"] ?? "") else { return nil }
+        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", Reflexes.songQuotes.has(command) { return nil }
         var out = s
         for k in ["what", "by"] { if let w = s[k], !w.isEmpty { out[k] = Self.rnb.replace(Words.original(w, in: text), "R&B") } }       // with its accents
         out["do"] = "music"

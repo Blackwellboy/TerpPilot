@@ -460,7 +460,7 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
             let paired = pending.take("Playing \(title)?", listening: true)
             let joined = try #require(paired)
             #expect(joined.contains(title))
-            for goal in [joined, "Play \(title)", "Play \(title) on Apple Music"] {
+            for goal in [joined, "Play \(title)", "Play \(title) on Apple Music", "Play \(title) on “Apple Music”"] {
                 #expect(!Reflexes.wantsSong(goal))
                 let hit = Reflexes.find(goal, screen: nil, desktop: nil, rows: { [] })
                 if case .step(let step) = hit {
@@ -683,10 +683,12 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
     }
 
     @Test func requestsForAnySongAreLocalAndSpecific() async throws {
-        for goal in ["Play a song", "could you play me a song please", "play a song in Apple Music"] {
+        for goal in ["Play a song", "could you play me a song please", "play a song in Apple Music",
+                     "Play a song on “Apple Music”", "Play some music in 'Apple Music' please", "Play a track from «Music»"] {
             #expect(reflex(goal) == .step(["do": "pc", "act": "play song"]))
         }
-        for goal in ["don't play a song", "play a song by Alice", "play a song at seven", "play a song on Spotify", "play a game"] {
+        for goal in ["don't play a song", "play a song by Alice", "play a song at seven", "play a song on Spotify", "play a game",
+                     "Play a song on “Apple Music", "Play a song on «Apple Music”", "Play “A Song on Apple Music”"] {
             #expect(!Reflexes.wantsSong(goal))
         }
         let d = Desk(Fake([])), (p, b) = pilot(d, [], MacServices(store: temporary(), practice: true))
