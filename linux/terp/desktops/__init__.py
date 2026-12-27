@@ -649,12 +649,35 @@ class LinuxDesktop:
             return screen, None
         return screen, target.name if self.apps.unique_owner(screen.bundle) is target else None
 
-    def _open(self, app: str) -> tuple[Screen, App | None]:
+    def open_focused(self, app: str) -> Screen:
+        """Open once and verify the chosen app is in front. This does not identify a window to close."""
+        screen, target = self._open(app, focused=True)
+        self.check()
+        if (target and screen.app == target.name and self.apps.unique_owner(screen.bundle) is target
+                and not getattr(screen, "lost", False) and getattr(screen, "dialog", None) is None):
+            # current() and windows() can use the last active window. Only the
+            # compositor's actual foreground, with the original handle, counts.
+            stack = self.stack()
+            front = [w for w in stack if w.current]
+            self.check()
+            if len(front) == 1:
+                w = front[0]
+                if (w.handle and not w.minimized and not getattr(w, "behind_terppilot", False)
+                        and sum(x.handle == w.handle for x in stack) == 1
+                        and self._keys.get(self._id(w)) == screen.key
+                        and (w.app, w.bundle) == (screen.app, screen.bundle) and (not w.pid or w.pid == screen.pid)
+                        and not off_limits(w) and not self.private(w, screen.url)):
+                    return screen
+        raise Trouble("I could not confirm that the requested app is in front")
+
+    def _open(self, app: str, *, focused: bool = False) -> tuple[Screen, App | None]:
         self.check()
         if not isinstance(app, str) or "/" in app or ":" in app or not fold(app):
             raise Trouble("that is not the name of an app")
         folder = self.apps.folder(app)
         if folder:
+            if focused:
+                raise Trouble("that names a folder. Please say the name of the app")
             files = self.apps.role("files")
             before = self._ids()
             return self._wait(self.apps.show(folder, self._token(files)), before, fold(folder.name)), None
@@ -662,6 +685,8 @@ class LinuxDesktop:
         up = [w for w in mine if not w.minimized] or mine
         if up:
             w = next((w for w in up if w.current), up[0])
+            if focused and (not found or self.apps.unique_owner(w.bundle) is not found):
+                raise Trouble("I could not verify which app owns that window")
             try:
                 self.front(w)
                 return self.screen(self.same(w) or w), found

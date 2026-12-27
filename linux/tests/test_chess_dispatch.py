@@ -215,6 +215,23 @@ def test_direct_side_pins_the_framed_turn_before_planning(change):
         assert cached.pressed == [90] and result.status == "done"
 
 
+def test_side_reply_preserves_only_the_requested_post_game_app():
+    s = reader(90)
+    s.on_press = lambda s, r: s.swap(91, label="White won")
+    p, brain = pilot(s, {"do": "click", "id": 90})
+    notes = FakeScreen(app="Notes", pid=192, key=9, bundle="notes")
+    p.desktop.apps.add("Notes")
+    p.desktop.others["notes"] = notes
+    goal = "Play chess and tell me who won. Then open Notes."
+    assert p.run(goal, quick=True) is None
+    assert p.run(goal).status == "ask" and not p.desktop.did and not brain.asked
+    out = p.run("White")
+    assert out.status == "done" and "White won" in out.say and "Notes" in out.say
+    assert len(brain.asked) == 1 and "Then open Notes" not in brain.asked[0]
+    assert s.pressed == [90] and p.desktop.did == ["open Notes"]
+    assert p.run("White").status == "ask" and p.desktop.did == ["open Notes"]
+
+
 @pytest.mark.parametrize("ending", ["Black won", "Black to move", "", "White won", "conflict", "partial"])
 def test_last_independent_read_must_confirm_the_report(ending):
     cached, fresh = reader(90), reader(42)
