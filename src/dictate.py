@@ -966,7 +966,12 @@ class Box:
         if self.many or self.style != "mail":
             text = safely(styles.shape, text, self.style, self.own, self.first)
         if not self.many:
+            # "Scratch that" can leave a spoken line break at the end. In a native
+            # single-line box it still separates the next words, even typed by hand.
+            end_break = whole and not self.page and not self.then and text.endswith("\n")
             text = " ".join(text.split())
+            if end_break and text:
+                text += " "
             if self.page and len(re.findall(r"[.!?](?=\s|$)", text)) == 1 and text.endswith("."):
                 text = text[:-1]
         if self.inner:
