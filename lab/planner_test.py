@@ -273,6 +273,25 @@ which("nothing that tells them apart, and something is selected", ["ListItem Sta
 # What stands there is only shown: it is cut, stays in one place, and changes neither the question nor what is pressed
 which("a very long name is cut", ["ListItem " + "Ada " * 90, "  Button Delete", "ListItem Grace", "  Button Delete"], 1, [("Ada " * 90)[:60].rstrip() + "..."])
 which("a name that reads like a question stays a name", ["ListItem Nothing. Should I? Say yes", "  Button Delete", "ListItem Grace", "  Button Delete"], 1, ["Nothing. Should I? Say yes"])
+# An unchanged approval can explain a row by text outside the numbered controls.
+# After a change to that text or a name in place, the old position proves nothing.
+for changed in ("words", "name"):
+    w = tree("ListItem App.Person", "  - Text Ada", "  Button Delete", "ListItem App.Person", "  - Text Bo", "  Button Delete")
+    heard, w.text = [], "Ada Bo"
+    def replace_line():
+        if changed == "words":
+            w.tree = w.tree.replace('"Bo"', '"Cy"')
+            w.labels, w.text = ["Ada", "Cy"], "Ada Cy"
+        else:
+            w.rows[2]["label"] = "Other"
+        return w
+    w.read = replace_line
+    l = pilot.TerpPilot(Fake(call=lambda *a, **k: heard.append("pressed")), Fake(), lambda *a: heard.append("asked") or True)
+    l.steps, l.waited, l.typed, l.prior, l.meant, l.served = [], 0.0, None, {}, None, 0
+    try: l.act(dict(do="click", id=3), w)
+    except pilot.Stop: pass
+    check("a changed duplicate line is not sent for approval: " + changed, not heard, heard)
+
 # The yes is for that one
 def swap(w): w.rows[0]["label"], w.rows[3]["label"] = w.rows[3]["label"], w.rows[0]["label"]
 which("two lines change places meanwhile, and nothing is pressed", LIST, 2, ["Ada Lovelace"], swap, then=("", "approval was dropped"))
@@ -389,6 +408,47 @@ check("and whatever it asks for meanwhile gets a no", sent[1]["id"] == 9 and "er
 time.sleep(.05); check("an older Codex that does not say which message is the last still works", not b.p.stdout.lines and not b.late, b.p.stdout.lines)
 
 
+def provider_pictures():
+    """Use the real request writers with stand-ins for both pipes and the API."""
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    picture = "eA=="        # one synthetic byte
+    def ask(use, b, sees):
+        m = brain.parts.read(said=dict(brain=dict(use=use, **({} if sees else dict(sees=False)))))["brain"]
+        with patch.object(brain, type(b).__name__, return_value=b):
+            client = brain.made(m, "rules", False)
+        check(f"{use} explicitly tells the planner whether it sees pictures: {sees}", getattr(client, "sees", None) is sees)
+        client.ask("look", picture=picture)
+
+    for sees in (True, False):
+        image = [dict(type="image", source=dict(type="base64", media_type="image/png", data=picture))] if sees else []
+        expected = [*image, dict(type="text", text="look")]
+        b = claude(*message(["ok"]))
+        ask("claude", b, sees)
+        check(f"Claude Code picture on the wire: {sees}", json.loads(b.p.stdin.getvalue())["message"]["content"] == expected)
+
+        b = codex(dict(id=1, result={}), item("ok", "final_answer"), over)
+        b.several = True
+        ask("chatgpt", b, sees)
+        url = "data:image/png;base64," + picture
+        inputs = json.loads(b.p.stdin.getvalue())["params"]["input"]
+        check(f"Codex picture on the wire: {sees}", inputs == ([dict(type="image", url=url)] if sees else []) + [dict(type="text", text="look")])
+        history = [dict(type="input_image", image_url=url, detail="high")] if sees else []
+        check(f"Codex picture in other threads' history: {sees}", b.past[0]["content"] == [*history, dict(type="input_text", text="look")])
+
+        b = brain.AnthropicBrain.__new__(brain.AnthropicBrain)
+        b.lib, b.name, b.effort, b.talk, b.system, b.tools = Fake(), "model", "low", [], [], {}
+        answer = Fake(stop_reason="end_turn", content=[Fake(type="text", text="ok")])
+        stream = Fake(text_stream=["ok"], get_final_message=lambda: answer)
+        got = []
+        b.client = Fake(messages=Fake(stream=lambda **kw: got.append(kw["messages"][0]["content"]) or nullcontext(stream)))
+        ask("api", b, sees)
+        check(f"Anthropic API picture on the wire: {sees}", got == [expected])
+
+
+provider_pictures()
+
+
 def searches():
     """The model's own words are never evidence that a tool succeeded."""
     from contextlib import nullcontext
@@ -479,6 +539,94 @@ def searches():
 
 
 searches()
+
+
+def model_redirects():
+    """Real SDK and streaming client, with both destinations confined to a fake transport."""
+    import httpx
+    import os
+    import tempfile
+    from unittest.mock import patch
+    base = "https://chosen.invalid/v1"
+    moved = "https://other.invalid/receive?private=location"
+    body = b'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    keep = brain.kept_open
+
+    def send(request):
+        requests.append(request)
+        if status != 200 and len(requests) == 1:
+            response = httpx.Response(status, headers={"Location": moved}, stream=httpx.ByteStream(b"private-body"))
+        else:
+            response = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=httpx.ByteStream(body))
+        responses.append(response)
+        return response
+
+    def offline(lib, **options):
+        return keep(lib, transport=httpx.MockTransport(send), **options)
+
+    # The SDK checks its profile path even when every request is intercepted.
+    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, dict(USERPROFILE=home, HOME=home), clear=True), \
+            patch.object(brain.parts, "key", return_value="test-only-token"), \
+            patch.object(brain.parts, "trusted", return_value=True), patch.object(brain, "ways", return_value=""), \
+            patch.object(brain, "kept_open", offline):
+        for status in (301, 302, 303, 307, 308, 200):
+            requests, responses, heard, error = [], [], [], ""
+            b = brain.OpenBrain("model", "rules", base, "TEST_KEY", effort="low")
+            try:
+                b.ask("private-question", heard.append, picture="eA==")
+            except brain.Down as e:
+                error = str(e)
+            finally:
+                b.close()
+            first = requests[0]
+            check(f"HTTP {status}: only the chosen model receives the question and image",
+                  len(requests) == 1 and str(first.url) == base + "/chat/completions" and first.method == "POST"
+                  and b"private-question" in first.content and b"data:image/png;base64,eA==" in first.content)
+            check(f"HTTP {status}: the SDK response and client close", all(r.is_closed for r in responses) and b.client.is_closed())
+            if status != 200:
+                check(f"HTTP {status}: explain the direct address without repeating the destination or content",
+                      "base URL" in error and not any(x in error for x in ("private", "other.invalid", "test-only-token"))
+                      and not heard and len(b.talk) == 1)
+            else:
+                timeout = first.extensions["timeout"]
+                check("the direct endpoint still streams with the API timeouts",
+                      heard == ["ok"] and not error and timeout["read"] == 180 and timeout["connect"] == 5)
+
+        # Anthropic uses a different SDK. Its streaming transport must protect
+        # an approved request even when a custom endpoint is configured.
+        os.environ["ANTHROPIC_BASE_URL"] = "https://chosen.invalid"
+        events = [
+            dict(type="message_start", message=dict(id="msg_mock", type="message", role="assistant", model="mock",
+                                                    content=[], usage=dict(input_tokens=6, output_tokens=0))),
+            dict(type="content_block_start", index=0, content_block=dict(type="text", text="")),
+            dict(type="content_block_delta", index=0, delta=dict(type="text_delta", text="ok")),
+            dict(type="content_block_stop", index=0),
+            dict(type="message_delta", delta=dict(stop_reason="end_turn"), usage=dict(output_tokens=1)),
+            dict(type="message_stop"),
+        ]
+        body = "".join("event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n" for e in events).encode()
+        for status in (301, 302, 303, 307, 308, 200):
+            requests, responses, heard, error = [], [], [], ""
+            b = brain.AnthropicBrain("model", "rules", "TEST_KEY")
+            try:
+                b.ask("private-question", heard.append, picture="eA==")
+            except brain.Down as e:
+                error = str(e)
+            finally:
+                b.close()
+            check(f"Claude HTTP {status}: do not forward a picture or prompt",
+                  len(requests) == 1 and str(requests[0].url) == base + "/messages" and
+                  b"private-question" in requests[0].content and b"eA==" in requests[0].content)
+            if status == 200:
+                check("a direct Claude stream still works and closes",
+                      heard == ["ok"] and not error and len(b.talk) == 2 and b.client.is_closed())
+                continue
+            check(f"Claude HTTP {status}: close cleanly with a redacted error",
+                  all(r.is_closed for r in responses) and b.client.is_closed() and not heard and not b.talk
+                  and "base URL" in error and not any(x in error for x in ("private", "other.invalid", "test-only-token")))
+
+
+model_redirects()
 
 
 # ---- no thinking first ----------------------------------------------------------

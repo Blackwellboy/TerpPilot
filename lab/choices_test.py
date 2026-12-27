@@ -4,7 +4,7 @@ Pretend model servers on this PC, so it costs nothing, and no real sign-in, key 
     python lab/choices_test.py
     python lab/choices_test.py window     the page itself, clicked through in a Chrome without a window
 """
-import json, os, psutil, socket, subprocess, sys, tempfile, threading, time, types
+import json, os, psutil, socket, subprocess, sys, tempfile, threading, time, tomllib, types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 os.environ.setdefault("TERPPILOT_LAB", "choices")
@@ -14,7 +14,7 @@ SECRET = "sk-" + "test-0123456789abcdef-not-a-key"
 # claude_plan injects conflicting routes separately.
 for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
           "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-          "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "ELEVENLABS_API_KEY"):
+          "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "TRUSTEDROUTER_API_KEY", "ELEVENLABS_API_KEY"):
     os.environ.pop(k, None)
 os.environ["OPENROUTER_API_KEY"] = SECRET
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
@@ -128,7 +128,6 @@ def write(text):
 def told():
     """Everything the file can say comes back as it was, and his own notes stay."""
     text = '# mine\n[brain]   # plans\nuse = "claude"\n# a note\n\n[voice]\nuse = "local"   # he likes this one\n\n[addons]\nleave_out = ["media"]\n'
-    import tomllib
     said = dict(tomllib.loads(text), brain=dict(use="local", model='odd "name" \\ ö', context=9, sees=False, extra=dict(temperature=.3, stop=["a", "b"])))
     out = choices.edited(text, said)
     check("another brain: the file says so", tomllib.loads(out) == said, out)
@@ -149,6 +148,11 @@ def told():
     name, more = choices.KEYS["AIMLAPI_API_KEY"]
     check("an AI/ML API key: by its name, to its own host, and said so", name == "AI/ML API" and more == dict(maker="openai", address="https://api.aimlapi.com/v1") and parts.goes(dict(use="api", **more)).startswith("AI/ML API (aimlapi.com)")
           and [parts.goes(dict(use="api", maker="openai", address=a)) for a in ("https://api.aimlapi.com.example.test/v1", "https://aimlapi.com/v1")] == ["api.aimlapi.com.example.test", "aimlapi.com"], (name, more))
+    name, more = choices.KEYS["TRUSTEDROUTER_API_KEY"]
+    check("a TrustedRouter key: by its name, to its own host, and said so", name == "TrustedRouter" and more == dict(maker="openai", address="https://api.trustedrouter.com/v1") and parts.goes(dict(use="api", **more)).startswith("TrustedRouter (trustedrouter.com)")
+          and parts.goes(dict(use="api", maker="openai", address="https://api.trustedrouter.com.example.test/v1")) == "api.trustedrouter.com.example.test", (name, more))
+    check("  its list, as it comes: the chat models, not the others", choices.chats(dict(object="list", data=[dict(id=i, name=i, architecture=dict(modality=m)) for i, m in (("anthropic/claude-sonnet-5.6", "text+image->text"), ("z-ai/glm-5.3", "text+image->text"), ("openai/text-embedding-3-small", "text->embedding"), ("openai/whisper-1", "audio->transcription"))]))
+          == ["anthropic/claude-sonnet-5.6", "z-ai/glm-5.3"], 0)
 
 
 class Quiet:
@@ -559,6 +563,103 @@ def key_routes():
             check("focus sends nothing and Try and Use keep the custom key and typed models",
                   calls == [("brain", custom, "test-model"), ("thinker", custom, "chosen-model")] and saved[-1]["brain"] == said["brain"]
                   and saved[-1]["thinker"] == dict(api, model="chosen-model"), calls)
+
+        said.clear()
+        said["brain"] = dict(a, sees=False, extra=dict(temperature=0.4))
+        trials = []
+        with patch.object(choices, "trial", lambda role, m, halt: trials.append(m) or dict(said="ok")):
+            for role, row in (("brain", first), ("brain", "key " + router), ("thinker", "key " + router)):
+                request = dict(what=role, id=row, model="custom/selected")
+                page.to_mind(request, True)
+                page.to_mind(request, False)
+                kept = parts.read(said=tomllib.loads(choices.edited("", saved[-1])))[role]
+                check(f"{role} stays text-only through Try, Use and reload with {row.split()[1]}",
+                      all(m["sees"] is False and m["model"] == "custom/selected" and choices.source(m) == row
+                          and "extra" not in m for m in [*trials[-2:], kept]))
+            # Exercise a verified plan without asking the real CLI. The API-only
+            # save spy above must still reject an unexpected subscription switch.
+            with patch.object(accounts, "state", return_value="in") as login, \
+                    patch.object(parts, "looked_up", return_value=""), patch.object(page, "put") as commit:
+                page.to_mind(dict(what="brain", id="claude"), False)
+                login.assert_called_once_with("claude", plan=True)
+                commit.assert_called_once_with(dict(brain=dict(use="claude", sees=False, plan_only=True)), claude_plan=True)
+                check("a verified plan inherits the opt-out without the API key or address",
+                      trials[-1]["sees"] is False and trials[-1]["plan_only"] is True)
+            said["thinker"] = dict(b, key="OTHER_KEY", sees=True)
+            page.to_mind(dict(what="thinker", id=first, model="chosen"), False)
+            check("choosing a text-only destination still respects its restriction",
+                  trials[-1]["sees"] is False and saved[-1]["thinker"]["sees"] is False)
+            page.to_mind(dict(what="thinker", id="key " + router, model="chosen"), False)
+            check("an independent role keeps normal image support", trials[-1]["sees"] is True and saved[-1]["brain"] == said["brain"])
+            said.update(brain=a, thinker=dict(b, sees=False))
+            page.to_mind(dict(what="thinker", id="same"), False)
+            same = parts.read(said=saved[-1])
+            check("Same as planning changes the source without dropping the thinker's opt-out",
+                  same["brain"]["sees"] and not same["thinker"]["sees"] and same["thinker"]["model"] == a["model"])
+            check("the thinker's explicit override survives leaving Same as planning",
+                  page.table("thinker", "key " + router, "chosen", saved[-1])["sees"] is False)
+
+            address = "http://192.0.2.12:11434/v1"
+            at = dict(what="brain", id="at " + address, model="camera")
+            routed = dict(what="brain", id="key " + router, model="custom/chosen")
+
+            def discovery(url, body, wait):
+                if url.endswith("/api/show"):
+                    return dict(capabilities=[] if body["model"] == "text" else ["vision"])
+                return {"/api/version": dict(version="1"), "/api/create": {}}[url.removeprefix(address.removesuffix("/v1"))]
+
+            with patch.object(choices, "get", discovery):
+                said.clear()
+                said["brain"] = dict(a, sees=False)
+                page.known[at["id"]] = dict(use="local", address=address, model="camera", sees=True)
+                page.to_mind(at, True)
+                page.to_mind(at, False)
+                said.update(tomllib.loads(choices.edited("", saved[-1])))
+                check("a remembered network model and its vision probe cannot override an API opt-out",
+                      all(m["sees"] is False and m["address"] == address and "key" not in m
+                          for m in [*trials[-2:], said["brain"], parts.read(said=said)["brain"]]))
+                page.to_mind(routed, False)
+                check("the opt-out survives a return from a network PC to a routed service",
+                      not trials[-1]["sees"] and saved[-1]["brain"]["sees"] is False and trials[-1]["model"] == routed["model"])
+                said["brain"] = a
+                page.to_mind(at, False)
+                check("without an opt-out a vision-capable server still works", trials[-1]["sees"] and saved[-1]["brain"]["sees"])
+                page.to_mind(dict(at, model="text"), False)
+                said.update(tomllib.loads(choices.edited("", saved[-1])))
+                check("a text model gets no pictures without turning a detected limitation into a lasting opt-out",
+                      "sees" not in said["brain"] and not trials[-1]["sees"] and not parts.read(said=said)["brain"]["sees"])
+                page.to_mind(routed, False)
+                check("a local model's capabilities do not change a new API model's defaults", trials[-1]["sees"] is True)
+
+                # Older installers wrote false for text-only models. It is indistinguishable
+                # from a refusal. Show the detected capability without granting permission.
+                legacy = dict(use="local", address=address, model="text", context=choices.ROOM, sees=False)
+                said["brain"] = legacy
+                notices = []
+                page.one, page.offers = threading.Lock(), {}
+                page.show = lambda **kw: notices.append(kw)
+                page.change("use", at)
+                reloaded = tomllib.loads(choices.edited("", saved[-1]))
+                check("an upgraded local model reports vision but stays text only until he opts in",
+                      notices[-1].get("at") == "brain" and "sees = true under [brain]" in notices[-1]["note"]
+                      and trials[-1]["model"] == choices.copy_of("camera") and not trials[-1]["sees"]
+                      and reloaded["brain"]["sees"] is False and not parts.read(said=reloaded)["brain"]["sees"], notices)
+                page.known[at["id"]] = legacy
+                said["brain"] = dict(reloaded["brain"], sees=True)
+                page.change("use", at)
+                check("an explicit opt-in for this model takes precedence over the remembered text model",
+                      "note" not in notices[-1] and trials[-1]["sees"] and saved[-1]["brain"]["sees"]
+                      and parts.read(said=saved[-1])["brain"]["sees"], notices)
+                def no_metadata(url, body, wait):
+                    if url.endswith("/api/show"):
+                        raise OSError("no model metadata")
+                    return discovery(url, body, wait)
+                said["brain"] = legacy
+                with patch.object(choices, "get", no_metadata):
+                    page.change("use", at)
+                check("missing metadata does not prevent text-only setup or promise pictures",
+                      "note" not in notices[-1] and not trials[-1]["sees"] and saved[-1]["brain"]["sees"] is False
+                      and trials[-1]["model"] == choices.copy_of("camera"), notices)
 
 
 def rules():

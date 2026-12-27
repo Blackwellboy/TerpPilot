@@ -56,6 +56,14 @@ class Refused(RuntimeError):
         self.why, self.who = why, who
 
 
+class Unchecked(Refused):
+    """TrustedRouter's verified route did not say yes to a picture, or to the question. No other model is asked instead. went: what went out before that was clear. Nothing, as a rule."""
+
+    def __init__(self, why, went="", picture=True):
+        RuntimeError.__init__(self, f"{why} {went or 'I sent no picture, and not your question either.'} Ask again later" + ", or without the picture" * picture + ".")
+        self.why, self.who, self.kept = why, "TrustedRouter", not went
+
+
 def plainly(e):
     """Why there is no answer, for him. The full text is in the log."""
     text = str(e)
@@ -250,6 +258,7 @@ NOT_THAT = "\nThe user's email address, which stands in front of this conversati
 class ClaudeBrain(Numbered):
     """One long-lived `claude -p` process per conversation, optionally with WebSearch."""
     web = False
+    sees = True
     knows = property(lambda self: accounts.address())
     paper = None                                # the file with its instructions, until it has read them
     long, hurry, patience, cut = LONG, HURRY, 10, 0         # patience: seconds for it to say that it heard a stop; cut: how often the program put a summary in place of the talk so far
@@ -333,7 +342,7 @@ class ClaudeBrain(Numbered):
         t, fresh, self.asked = Timed(on_text), not self.asked, True
         search = Lookup() if self.web else None
         content = [dict(type="text", text=text)]
-        if picture:                 # base64 png
+        if picture and self.sees:                 # base64 png
             content.insert(0, dict(type="image", source=dict(type="base64", media_type="image/png", data=picture)))
         message = dict(type="user", message=dict(role="user", content=content))
         line, why, said, whole = json.dumps(message).encode() + b"\n", None, 0, 0
@@ -465,6 +474,7 @@ class CodexBrain(Numbered):
     """`codex app-server` over stdio, read-only sandbox, no tools, one thread per conversation.
     To cut an answer off would skip the hooks he has set up in Codex, and they belong to its end. So with hooks there are up to three threads that are told the same: while one writes
     to its end unseen, or his hooks run behind its answer, another one takes the next question. Telling costs no question, only that each of them reads what is new for itself."""
+    sees = True
     long, hooks, several, turn, over, sides = LONG, True, False, (0, None, ""), False, ()     # hooks: are there any of his own; several: may there be more than one thread; turn: which question is asked, where, and what Codex calls it; over: Codex has ended
     patience = property(lambda self: None if self.hooks else 10)       # with hooks a dropped answer is let go at once, or runs to its end so that they do too, and that may take long
     FINE, MOST = {"userMessage", "agentMessage", "reasoning"}, 3
@@ -642,7 +652,7 @@ class CodexBrain(Numbered):
     def answer(self, text, on_text, picture):
         t, last, begun, given_up = Timed(on_text), "", None, lambda: self.several and self.dropped        # begun: the piece of its answer that is still being written
         search = Lookup() if "webSearch" in self.fine else None
-        picture = picture and "data:image/png;base64," + picture
+        picture = "data:image/png;base64," + picture if picture and self.sees else None
         asked = [*([dict(type="input_image", image_url=picture, detail="high")] if picture else []), dict(type="input_text", text=text)]
         while not (side := next((s for s in self.sides if s.ready), None)):
             self.tidy()
@@ -866,13 +876,20 @@ def ways(address):
     return "" if parts.beside(u.hostname) else urllib.request.getproxies() or parts.scripted(u.hostname, u.port or (443 if u.scheme == "https" else 80))
 
 
+REDIRECTS = (301, 302, 303, 307, 308)
+DIRECT_URL = "The model server redirected the request. I stopped there. Check the provider's API base URL and use the direct address."
+
+
 def outward(lib, address, way):
     """The way out for a service with a key. The libraries know the proxy in Windows' settings, but not the one that a script names there."""
-    return kept_open(lib, verify=parts.trusted(), proxy=way if way and isinstance(way, str) else None, trust_env=not parts.beside(urlsplit(address).hostname))
+    # A 307 or 308 could resend the whole prompt and screenshot elsewhere.
+    return kept_open(lib, verify=parts.trusted(), proxy=way if way and isinstance(way, str) else None,
+                     trust_env=not parts.beside(urlsplit(address).hostname), follow_redirects=False)
 
 
 class AnthropicBrain(Web):
     """Claude with an API key, through Anthropic's own library."""
+    sees = True
     long, hurry, keeps = LONG, HURRY, False # half an answer cannot stay in its conversation, so the question goes as well
 
     def __init__(self, model, system, key="ANTHROPIC_API_KEY", effort="low", web=False, client=None):
@@ -887,7 +904,7 @@ class AnthropicBrain(Web):
         t = Timed(on_text)
         search = Lookup() if self.tools else None
         content = [dict(type="text", text=text)]
-        if picture:
+        if picture and self.sees:
             content.insert(0, dict(type="image", source=dict(type="base64", media_type="image/png", data=picture)))
         before, tries, a = len(self.talk), busy.Tries(self, "Anthropic"), self.lib
         self.asking, self.dropped = True, False
@@ -929,6 +946,8 @@ class AnthropicBrain(Web):
             final = "".join(b.text for b in m.content[at + 1:] if b.type == "text")
             return t.done(final, search=search.receipt(m.stop_reason == "end_turn" and not self.dropped) if search else None)
         except Exception as e:
+            if busy.status(e) in REDIRECTS:
+                raise Down(DIRECT_URL) from None
             known = self.trouble(e)
             raise known from (e if known is not e else None)
         finally:
@@ -974,6 +993,7 @@ class OpenBrain(Web):
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
+        self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(getattr(self.client, "base_url", None) or address or ""), model=model, extra=extra)), 0, True       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
         self.room = 3 * context if context else 4 * LONG        # characters, see weigh(); a little under what fits, so an answer still does
         self.warmed = address if address and not key and parts.at_home(dict(address=address)) else None
@@ -1032,13 +1052,13 @@ class OpenBrain(Web):
 
     def ask(self, text, on_text=None, picture=None):
         if picture and not self.sees:
-            text, picture = text + "\n(There is a picture with this, but you cannot see pictures. If the answer needs it, say so.)", None
+            text, picture = text + sent.NO_PICTURE, None
         self.talk.append(dict(role="user", content=[dict(type="image_url", image_url=dict(url="data:image/png;base64," + picture)), dict(type="text", text=text)] if picture else text))
         while len(self.talk) > 2 and sum(map(self.size, self.talk)) > self.room:
             del self.talk[1:3]                  # the oldest question and its answer
             self.cut += 1
         t = Timed(on_text)
-        self.asking, self.dropped, self.tries = True, False, busy.Tries(self, self.called)
+        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), not self.routed
         try:
             try:
                 while self.read(t):             # once more
@@ -1055,6 +1075,8 @@ class OpenBrain(Web):
             raise
         finally:
             self.asking = False
+        if self.routed and self.dropped and not t.out:
+            self.unseen(self.talk[-1:])         # he took it back before anything came: that picture goes there with no later question either
         self.talk.append(dict(role="assistant", content="".join(t.out) or "..."))        # cut short, the question stays: what was read once is not read again
         self.warmed and busy.awake(self.warmed, self.name)
         return t.done()
@@ -1079,10 +1101,51 @@ class OpenBrain(Web):
             self.cut += 1
         return True
 
+    @staticmethod
+    def unseen(talk):
+        """Takes the pictures out of these questions. True if there were any."""
+        had = [m for m in talk if not isinstance(m["content"], str)]
+        for m in had:
+            m["content"] = "\n".join(p["text"] for p in m["content"] if "text" in p) + "\n(There was a picture with this. It is gone now.)"
+        return bool(had)
+
+    def cleared(self):
+        """Before a picture goes to TrustedRouter's verified route, also one from earlier that is still in the conversation: its list has to say that the route is kept to verified companies and takes pictures.
+        If not, a question with a picture stays here, and the older pictures come out, so that he can go on without them. False if he dropped the question meanwhile."""
+        shown, why = not isinstance(self.talk[-1]["content"], str), ""
+        if all(isinstance(m["content"], str) for m in self.talk):
+            return True
+        if not self.dropped and time.monotonic() >= self.fit:
+            try:
+                row = next((m.to_dict() for m in self.client.models.list(timeout=10).data if m.id == parts.ROUTE), None)
+                takes = row and row["architecture"]["input_modalities"]
+                if not row:
+                    why = f"TrustedRouter does not list {parts.ROUTE} right now."
+                elif not row["trustedrouter"]["default_min_privacy_tier"] >= 3:
+                    why = f"TrustedRouter no longer says that {parts.ROUTE} is kept to companies it has verified."
+                elif not isinstance(takes, list) or "image" not in takes:
+                    why = "No company that TrustedRouter has verified takes pictures right now."
+                else:
+                    self.fit = time.monotonic() + 60
+            except Exception:                   # not reached, or not in the form that is known: then nobody has said yes
+                why = f"I could not find out from TrustedRouter whether {parts.ROUTE} takes pictures right now."
+        if self.dead:
+            raise RuntimeError("stopped")
+        if why:
+            self.unseen(self.talk)
+        if self.dropped or not why:
+            return not self.dropped
+        if shown:
+            raise Unchecked(why, "The first try broke off, and I did not send your picture again." if self.went else "")
+        return True
+
     def read(self, t):
         """One answer. True if there was none, and it is worth asking once more."""
+        if self.routed and not self.cleared():
+            return
         o, sent, used, why, hidden = self.lib, sum(self.size(m, 0) for m in self.talk), None, None, Hidden(t.add)       # sent: only the text. What a picture takes is anything from 85 tokens to thousands
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
+        before, self.went = self.went, True
         try:
             self.stream = self.client.chat.completions.create(model=self.name, messages=self.talk, stream=True, **(dict(stream_options=dict(include_usage=True)) if self.counts else {}), **self.more, **(dict(response_format=self.form) if self.form else {}))
             for chunk in self.stream:
@@ -1113,6 +1176,9 @@ class OpenBrain(Web):
                     self.stream.close()
                     raise Down(whynot.of_service("late", self.called, self.name, home=self.near))
         except Exception as e:
+            self.fit = 0                        # whatever is tried next, its list is read anew first
+            if type(e.__cause__).__name__ in ("ConnectError", "ConnectTimeout"):
+                self.went = before              # nobody was reached, so nothing went
             if not (isinstance(e, o.APIError) or busy.cut(e) or busy.late(e)):          # the last two: the line broke in the middle of an answer, and the library lets that through as it is
                 raise
             if not t.out and (isinstance(e, o.APIConnectionError) and self.moved(e) or self.tries.again(e)):
@@ -1156,6 +1222,13 @@ class OpenBrain(Web):
     def trouble(self, e, t, wrote):
         """It did not work, and the same again would not help. Raises why, for him, or says like read() that it can be asked in another way."""
         o, n, begun = self.lib, busy.status(e), self.stream is not None
+        if n in REDIRECTS:
+            raise Down(DIRECT_URL) from None
+        if self.routed and n == 400 and "No route candidates" in busy.said(e):          # its list knows who may take it, not who is there
+            shown = not isinstance(self.talk[-1]["content"], str)
+            if not shown and self.unseen(self.talk):        # maybe only the picture from before was too much
+                return True
+            raise Unchecked("No company that TrustedRouter has verified can take that right now.", "TrustedRouter got it and passed it on to nobody.", shown) from e
         if not t.out and n in (400, 422) and self.counts and re.search(r"stream_options|include_usage", busy.said(e)):
             self.counts = False
             return True
@@ -1216,13 +1289,16 @@ def lost(brain, e):
 
 def make(role, system, web=False, setup=None):
     """A brain for this role, "brain" (plans), "thinker" or "helper", as the setup says. web: it may search the web, if this kind can."""
-    m = (setup or parts.now())[role]
+    setup = setup or parts.now()
+    m = setup[role]
     where = parts.where(m)
     try:
         one = made(m, system, web)
     except Exception as e:
         e.asked = where[0]                      # so that he is told the right name
         raise
+    # Plans and the Anthropic API accept pictures by default. The caller needs to know before taking one.
+    one.sees = m.get("sees", True) and role not in setup.get("_text_only", ()) and getattr(one, "sees", True)
     b = sent.watch(line.guard(meter.watch(one, m), where), m, system, web)
     b.runs = m                                  # spare.py looks there whether it was the spare that broke off
     return b
@@ -1237,13 +1313,18 @@ def holds(m):
 
 def made(m, system, web):
     use = m["use"]
+    def configured(b):
+        if not m.get("sees", True):
+            b.sees = False
+        return b
+
     if use == "claude":
-        return ClaudeBrain(m["model"], system, m["effort"], "WebSearch" if web else "", plan_only=m.get("plan_only", False))
+        return configured(ClaudeBrain(m["model"], system, m["effort"], "WebSearch" if web else "", plan_only=m.get("plan_only", False)))
     if use == "chatgpt":
-        return CodexBrain(m["model"], system, m["effort"], "priority", web)
+        return configured(CodexBrain(m["model"], system, m["effort"], "priority", web))
     if use == "api" and m["maker"] == "anthropic":
         parts.check_address(m["maker"], m.get("address"))
-        return AnthropicBrain(m["model"], system, m["key"], m["effort"], web)
+        return configured(AnthropicBrain(m["model"], system, m["key"], m["effort"], web))
     if use == "local":
         m = dict(m, address=parts.nearest(m["address"]))
     plans = use == "local" and "⟦" in system           # only the planner's instructions have the two ways to write a step

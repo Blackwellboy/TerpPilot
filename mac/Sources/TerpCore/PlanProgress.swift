@@ -96,6 +96,10 @@ struct PlanProgress {
                 && screen.dialog == nil && screen.rows.lazy.filter { $0.id == row.id }.prefix(2).count == 1
         }
 
+        func samePage(_ s: Screen) -> Bool {
+            key == s.key && bundle == s.bundle && page == s.url && !s.isClosed
+        }
+
         // A click may move focus before the browser publishes its selection.
         // The control values (including the initial selection) must still agree.
         func unchangedRadio(_ s: Screen) -> Bool {
@@ -105,8 +109,20 @@ struct PlanProgress {
             return before.sameWindow(now) && before.fields == now.fields
         }
 
+        // If the browser lost only the radio signal, the next plan may
+        // consider a different option. A change elsewhere needs user input.
+        func draftChanged(_ s: Screen) -> Bool {
+            guard let before = radioBefore, let now = Form(s, checkingRadio: true),
+                  before.sameWindow(now), before.fields.keys == now.fields.keys else { return true }
+            return before.fields.contains { key, field in
+                guard let after = now.fields[key] else { return true }
+                if key != id { return field != after }
+                return field.identity != after.identity || field.label != after.label || field.nameParts != after.nameParts
+            }
+        }
+
         func matches(_ s: Screen) -> Bool {
-            guard key == s.key, bundle == s.bundle, page == s.url, !s.isClosed,
+            guard samePage(s),
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
             if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
@@ -141,12 +157,15 @@ struct PlanProgress {
         let goal: String
         let checked: Int
         let expires: Date
+        var batch: BatchProgress.Checkpoint? = nil
         fileprivate let form: Form
         fileprivate let marks: [Mark]
+        fileprivate let credits: Set<Mark>
         fileprivate let insertions: [Mark: Int]
         fileprivate let known: [Int: Form.Field]
         fileprivate let readbacks: FillReadbacks
         fileprivate let radios: RadioHistory
+        var afterQuestion = false
 
         func stillApplies(_ screen: Screen?, now: Date = Date()) -> Bool {
             guard now < expires, let screen else { return false }
@@ -161,6 +180,7 @@ struct PlanProgress {
             let identity: Int, value: Int, label: Int
             let nameParts: [Row.NamePart]
             let radioGroup: Int?, selected: Bool?
+            let blankInput: Bool
 
             func sameName(as next: Field, except id: Int) -> Bool {
                 if nameParts == next.nameParts { return label == next.label }
@@ -174,8 +194,11 @@ struct PlanProgress {
 
         let key: Int, bundle: String, page: Int, title: Int, area: Int?
         let focus: Int?, selection: Int?, range: NSRange?
-        let fields: [Int: Field]
+        private(set) var fields: [Int: Field]
         private let actions: [Int: Field]
+        // A web console may label the selected account outside any input.
+        // Compare the labels without retaining their text across a pause.
+        private let context: [Int]
 
         init?(_ s: Screen, readingFill: Bool = false, checkingRadio: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
@@ -186,6 +209,10 @@ struct PlanProgress {
             // A choice can enable Continue or change a link's destination. These
             // actions must not count as fields or overlapping rows after a scroll.
             let checkActions = checkingRadio || (!readingFill && s.isBrowser && s.rows.contains { $0.web && $0.kind == .radio })
+            context = s.isBrowser && !readingFill ? s.rows.compactMap { row -> Int? in
+                guard row.kind == .text, WebCreation.identifiesScope(row) else { return nil }
+                return [row.label, row.hint, row.value].hashValue
+            }.sorted() : []
             for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind)
                 || (checkActions && r.web && r.kind.pressable) {
                 // Browser chrome and its address field aren't page inputs.
@@ -208,7 +235,9 @@ struct PlanProgress {
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
                 let group = r.kind == .radio && r.web && !r.label.flat.isEmpty ? r.radioGroup : nil
                 let field = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
-                                  nameParts: r.nameParts, radioGroup: group, selected: r.selected)
+                                  nameParts: r.nameParts, radioGroup: group, selected: r.selected,
+                                  blankInput: !readingFill && r.kind == .field && r.web && r.enabled && r.value.isEmpty && r.clippedTextHash == nil &&
+                                      !r.label.flat.isEmpty && r.nameParts.isEmpty && r.selected == nil)
                 if action && !checkingRadio { buttons[r.id] = field }
                 else { visible[r.id] = field }
             }
@@ -217,7 +246,23 @@ struct PlanProgress {
         }
 
         func sameWindow(_ next: Form) -> Bool {
-            key == next.key && bundle == next.bundle && page == next.page && title == next.title && area == next.area
+            key == next.key && bundle == next.bundle && page == next.page && title == next.title && area == next.area && context == next.context
+        }
+
+        // A radio choice can rebuild a dependent text box. Rebind only one
+        // uniquely named, empty input. Callers still compare the entire form.
+        func rebindingBlank(to next: Form) -> Form? {
+            guard sameWindow(next), fields.count == next.fields.count,
+                  let old = fields.first(where: { next.fields[$0.key] == nil }),
+                  let new = next.fields.first(where: { fields[$0.key] == nil }),
+                  old.value.blankInput, old.value == new.value,
+                  old.key != focus, new.key != next.focus,
+                  fields.values.lazy.filter({ $0.label == old.value.label }).prefix(2).count == 1,
+                  next.fields.values.lazy.filter({ $0.label == new.value.label }).prefix(2).count == 1 else { return nil }
+            var adjusted = self
+            adjusted.fields[old.key] = nil
+            adjusted.fields[new.key] = old.value
+            return adjusted
         }
 
         func sameArea(afterScroll next: Form, known: [Int: Field]) -> Bool {
@@ -251,6 +296,53 @@ struct PlanProgress {
             }
             return true
         }
+    }
+
+    /// Keep the verified choice through the next planner turn. A delayed
+    /// redraw may change one empty input's number, never another selection,
+    /// the text in a field or the user's cursor.
+    struct Choice {
+        fileprivate let form: Form
+        let rebound: Bool
+        private let id: Int
+
+        init?(_ edit: inout Edit, on s: Screen) {
+            guard s.currentPage == s.url, let before = edit.radioBefore, let now = Form(s, checkingRadio: true) else { return nil }
+            form = now
+            id = edit.mark.control
+            if edit.matches(s) {
+                rebound = false
+            } else {
+                guard let adjusted = before.rebindingBlank(to: now) else { return nil }
+                edit.radioBefore = adjusted
+                guard edit.matches(s) else { return nil }
+                rebound = true
+            }
+        }
+
+        private init(_ form: Form, id: Int) {
+            self.form = form
+            self.id = id
+            rebound = true
+        }
+
+        func unchanged(_ s: Screen) -> Bool {
+            s.isBrowser && s.currentPage == s.url && Form(s, checkingRadio: true) == form && s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1
+        }
+
+        func repeats(_ step: Step) -> Bool { step.act == "click" && step.id == id }
+
+        func afterRedraw(_ s: Screen) -> Choice? {
+            guard !rebound, s.isBrowser, s.currentPage == s.url, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  let now = Form(s, checkingRadio: true), form.rebindingBlank(to: now) == now else { return nil }
+            return Choice(now, id: id)
+        }
+    }
+
+    mutating func redrawn(on screen: Screen) {
+        // Pause uses the normal form snapshot, not the transient radio
+        // comparison that also includes buttons and link destinations.
+        if lastForm != nil { lastForm = Form(screen) }
     }
 
     /// The next viewport may no longer contain the field. Keep its exact
@@ -327,6 +419,13 @@ struct PlanProgress {
         var last: (before: Form, id: Int, cleared: Int?)?
     }
     private var radios: RadioHistory
+
+    // The transient Choice ends when a dependent field is edited. The
+    // verified form can still prove that the same selection survived.
+    var hasCheckedChoice: Bool {
+        guard let last = radios.last, let form = lastForm, last.before.sameWindow(form) else { return false }
+        return form.fields[last.id]?.selected == true
+    }
 
     // A warning or an approval can still interrupt this proposal.
     func prepareRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
@@ -576,7 +675,7 @@ struct PlanProgress {
         readbacks = pause?.readbacks ?? FillReadbacks()
         radios = pause?.radios ?? RadioHistory()
         lastForm = pause?.form
-        recent = Set(order.map(\.credit))
+        credits = pause?.credits ?? []
     }
 
     // No unchecked edit, tool call, send, navigation or ambiguous click.
@@ -590,12 +689,14 @@ struct PlanProgress {
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
         guard verified > 0, let lastForm, let screen, Form(screen) == lastForm, onlyCheckedEdits(ran) else { return nil }
         return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
-                     expires: now.addingTimeInterval(300), form: lastForm, marks: order,
+                     expires: now.addingTimeInterval(300), form: lastForm, marks: order, credits: credits,
                      insertions: insertions, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }),
                      readbacks: readbacks, radios: radios)
     }
 
-    private var recent: Set<Mark> = []
+    // A bounded list is enough to describe recent edits. Forgetting it
+    // must never make the same edit earn another turn in this request.
+    private var credits: Set<Mark> = []
     private var order: [Mark] = []
     // A verified restore is part of the edit history. It never buys time.
     private var checked = 0
@@ -692,7 +793,7 @@ struct PlanProgress {
             radios.last = (before, mark.control, nil)
             return
         }
-        if !mark.restored && recent.insert(mark.credit).inserted {
+        if !mark.restored && credits.insert(mark.credit).inserted {
             last = turn; verified += 1
         } else {
             guard mark.choice != nil || mark.restored, !order.contains(mark) else { return }
@@ -702,10 +803,7 @@ struct PlanProgress {
         }
         checked += 1
         order.append(mark)
-        if order.count > 512 {
-            let expired = order.removeFirst().credit
-            if !order.contains(where: { $0.credit == expired }) { recent.remove(expired) }
-        }
+        if order.count > 512 { order.removeFirst() }
     }
 
     mutating func shouldRefresh(_ turn: Int) -> Bool {

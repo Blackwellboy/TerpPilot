@@ -5,11 +5,12 @@ import os
 
 /// Sound, windows, timers, memory, routines and files. Everything is read back before it counts as done.
 public final class MacServices: Services, @unchecked Sendable {
-    private var _alarms: [Alarm], _notes: [String], _routines: [Routine]
+    private var _alarms: [Alarm], _notes: [String], _routines: [Routine], _tongue: Tongue = .en
     // The window looks at these while a job changes them.
     public private(set) var alarms: [Alarm] { get { lock.withLock { _alarms } } set { lock.withLock { _alarms = newValue } } }
     public private(set) var notes: [String] { get { lock.withLock { _notes } } set { lock.withLock { _notes = newValue } } }
     public private(set) var routines: [Routine] { get { lock.withLock { _routines } } set { lock.withLock { _routines = newValue } } }
+    public var tongue: Tongue { get { lock.withLock { _tongue } } set { lock.withLock { _tongue = newValue } } }
     public var changed: () -> Void = {}
     /// The user had things forgotten: since then, or all of it. Whoever else holds some of it drops it now.
     public var erased: (Date?) -> Void = { _ in }
@@ -80,7 +81,7 @@ public final class MacServices: Services, @unchecked Sendable {
         }
     }
     private func moment(_ s: Screen?) -> Moment {
-        Moment(screen: s, store: store, practice: practice, isPrivate: { [weak self] n in self?.isPrivate(n, nil) == true }, stopped: { [weak self] in self?.stopped() ?? true }, keep: { [weak self] back in self?.keep(back) }, erase: { [weak self] since, work in if let self { try self.erase(since, work) } else { throw Halt() } })
+        Moment(screen: s, store: store, practice: practice, isPrivate: { [weak self] n in self?.isPrivate(n, nil) == true }, stopped: { [weak self] in self?.stopped() ?? true }, keep: { [weak self] back in self?.keep(back) }, erase: { [weak self] since, work in if let self { try self.erase(since, work) } else { throw Halt() } }, tongue: tongue)
     }
     private func erase(_ since: Date?, _ work: () throws -> Void) throws {
         // Behind the lock, or a timer that rings meanwhile would write the old lists once more. Read again also if it broke off.
@@ -334,7 +335,7 @@ public final class MacServices: Services, @unchecked Sendable {
         case "play", "pause":
             if let why = Self.leftAlone(act, Self.sounding()) {
                 if act == "play" { throw Trouble(why) }         // it does not play, so what was to come after it waits
-                return why.capital + "."
+                return tongue == .de && act == "pause" ? "Es läuft gerade nichts." : why.capital + "."
             }
             Self.media(16)
         case "next": Self.media(17)
@@ -363,7 +364,7 @@ public final class MacServices: Services, @unchecked Sendable {
             for _ in 0..<200 where p.isRunning { Thread.sleep(forTimeInterval: 0.05) }
             if p.isRunning { p.terminate() }
             guard FileManager.default.fileExists(atPath: file.path) else { throw Trouble("the screenshot was not saved") }
-            return "The screenshot is on the desktop."
+            return tongue == .de ? "Der Screenshot liegt auf dem Schreibtisch." : "The screenshot is on the desktop."
         case "lock":
             for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: Keys.code("q") ?? 12, keyDown: down); e?.flags = [.maskCommand, .maskControl]; e?.post(tap: .cghidEventTap) }
         default: throw Trouble("I don't know how to do \(act.json)")

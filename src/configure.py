@@ -41,7 +41,7 @@ SMALL = "holds a small model, but none of those is reliable enough yet"         
 OWN = "terppilot-"              # what the copies that this program makes in Ollama are called
 SERVICES = dict(OPENROUTER="https://openrouter.ai/api/v1", GROQ="https://api.groq.com/openai/v1", MISTRAL="https://api.mistral.ai/v1",
                 DEEPSEEK="https://api.deepseek.com/v1", GEMINI="https://generativelanguage.googleapis.com/v1beta/openai", AIMLAPI="https://api.aimlapi.com/v1",
-                XAI="https://api.grok.com/v1")      # by the name of the key
+                XAI="https://api.grok.com/v1", TRUSTEDROUTER="https://api.trustedrouter.com/v1")      # by the name of the key
 WEIGHT = {"distil-large-v3": "1.5 GB", "small.en": "480 MB", "base.en": "145 MB", "tiny.en": "75 MB",
           "large-v3-turbo": "1.6 GB", "small": "480 MB", "tiny": "75 MB"}
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))           # a company's proxy cannot reach this PC itself, nor a server at home
@@ -566,10 +566,10 @@ def local(a, previous=None):
     return out
 
 
-LABELS = dict(XAI="Grok", ANTHROPIC="Anthropic", OPENAI="OpenAI", OPENROUTER="OpenRouter", MISTRAL="Mistral", DEEPSEEK="DeepSeek", GEMINI="Google Gemini", AIMLAPI="AI/ML API")       # where the name of the key does not say it well
+LABELS = dict(XAI="Grok", ANTHROPIC="Anthropic", OPENAI="OpenAI", OPENROUTER="OpenRouter", MISTRAL="Mistral", DEEPSEEK="DeepSeek", GEMINI="Google Gemini", AIMLAPI="AI/ML API", TRUSTEDROUTER="TrustedRouter")       # where the name of the key does not say it well
 ALSO = dict(GEMINI=["GOOGLE_API_KEY"])          # other names that a key of theirs often has
 TESTED = r"claude-sonnet-5[.-]6", r"gpt-6\.2-sol"        # docs/MODELS.md. Offered where the service has one of them
-CALLED = {"grok": "XAI", "claude": "ANTHROPIC", "chatgpt": "OPENAI", "gpt": "OPENAI", "google": "GEMINI", "open router": "OPENROUTER"}          # what people type for them
+CALLED = {"grok": "XAI", "claude": "ANTHROPIC", "chatgpt": "OPENAI", "gpt": "OPENAI", "google": "GEMINI", "open router": "OPENROUTER", "trusted router": "TRUSTEDROUTER"}          # what people type for them
 NAME = r"[A-Za-z_][A-Za-z0-9_]{2,60}"
 
 
@@ -700,7 +700,7 @@ def placed(said):
     return next((at for n, at in dict(OPENAI="https://api.openai.com/v1", **SERVICES).items() if word in (n.lower(), LABELS.get(n, n).lower())), said)
 
 
-def whose(was=None):
+def whose(was=None, other=None):
     """Which service his key is from: (the name of the variable, the address or ""). What he has now comes first, then what is set on this PC already."""
     known = [(n, [f"{n}_API_KEY", *ALSO.get(n, [])]) for n in ("ANTHROPIC", "OPENAI", *SERVICES)]
     there = [(n, k) for n, names in known for k in names if parts.key(k)]
@@ -725,6 +725,8 @@ def whose(was=None):
             while not (address := typed("    Address of the service, such as https://api.example.com/v1: ")) or short(address):
                 print("    It needs the address that the service gives for its API. Ctrl+C stops, and nothing is changed")
             address = placed(address)
+            if other is not None:
+                other.append(address)           # typed in by hand: then he chooses the model as with any other service
             return named(address, "\n    A name for the variable that holds your key"), address
         if row := next((r for r in rows if r != now and CALLED.get(said.lower(), said).lower() in (LABELS.get(r[0], r[0]).lower(), r[0].lower())), None):
             return row[1], SERVICES.get(row[0], "")
@@ -784,6 +786,10 @@ def asked_at(m):
     if m["maker"] == "anthropic":
         return (os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/") or "https://api.anthropic.com") + "/v1"
     return (m.get("address") or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+
+
+def same_api(old, new):
+    return old["maker"] == new["maker"] and asked_at(old) == asked_at(new)
 
 
 def unlocked(address):
@@ -865,8 +871,9 @@ def carried(a, was, model=""):
     if a.key and a.key.upper() != was["key"].upper():
         if a.address or not replacement(a.key, lived):
             return
-    if a.address and urlsplit(far(a.address)).netloc != urlsplit(was.get("address", "")).netloc:
+    if a.address and not same_api(was, dict(maker=a.maker or "openai", address=far(a.address))):
         return
+    a.kept_model = bool(model and not a.model)
     a.address, a.key, a.maker, a.model = a.address or was.get("address", ""), a.key or was["key"], was["maker"], a.model or model
 
 
@@ -880,7 +887,7 @@ def itself(a, brain):
 
 def api(a, was=None):
     """Which service, with which key. Returns the [brain] table. was: the one he has now."""
-    key, address = a.key, a.address
+    key, address, other = a.key, a.address, [a.address] if a.address else []
     parts.check_address(a.maker, address)
     if a.maker not in ("", "openai", "anthropic"):
         stop("Choose openai or anthropic for -Maker. Use -Address for a gateway.")
@@ -892,7 +899,7 @@ def api(a, was=None):
             stop("Say which key is for that address, with -Key and the NAME of the environment variable that holds it.")
         key = f"{lives(address)}_API_KEY" if a.yes else named(address, "\n    Name of the environment variable that holds your key, never the key itself")
     elif not key:
-        key, address = ((a.maker or "anthropic").upper() + "_API_KEY", address) if a.yes else whose(was)
+        key, address = ((a.maker or "anthropic").upper() + "_API_KEY", address) if a.yes else whose(was, other)
     mine = was and address == was.get("address", "") and a.maker in ("", was["maker"]) and (
         key.upper() == was["key"].upper() or a.key and not address and replacement(key, was["maker"].upper()))
     provider = belongs(key)
@@ -928,9 +935,60 @@ def api(a, was=None):
         out["model"] = a.model
         if have and a.model not in have:
             print(f"    {service(out)} does not list a model called {a.model}. If it does not answer later, check that name")
-    elif maker == "openai":
+    had = was if was and parts.theirs(was) else {}
+    if key.upper() == parts.ROUTED and parts.theirs(out) and not other:
+        return routed(a, out, had)
+    if maker == "openai" and not a.model:
         stop("Say which model as well, with -Model.") if a.yes else out.update(model=which(have or [], service(out), was["model"] if was and was.get("address") == out.get("address") and was["maker"] == maker else ""))
+    if parts.routed(out):
+        return routed(a, out, had)
+    if parts.theirs(out) and (had.get("sees") is False or parts.routed(had)):          # his no to pictures there, also when the address is written another way now. A yes was for the verified route alone
+        print("    Pictures of your windows stay off for it. sees = true in data/setup.toml changes that")
+        return dict(out, sees=False)
     return out
+
+
+def routed(a, out, was):
+    """TrustedRouter passes on what it gets, so he hears who gets it before he says yes. Only the name that it keeps to verified companies is offered, and pictures go there only after a yes. was: what he has there now."""
+    if a.yes and getattr(a, "kept_model", False) and was and same_api(was, out):
+        return out                            # a key change alone leaves the hand-written model and options to kept()
+    print(f"\n    What you ask, with the text of your windows, goes to TrustedRouter, and from there to a company that runs the model.\n"
+          f"    With {parts.ROUTE} it picks the model for each question, only at companies it has verified: they run it in confidential computing and say that they keep nothing.\n"
+          "    If none of them can answer, you get an error. It never goes to another company instead")
+    had = was.get("model", "")
+    if not out.get("model"):
+        out["model"] = parts.ROUTE if had in ("", parts.ROUTE) else choose("Which model?", [(parts.ROUTE, parts.ROUTE), (had, f"{had}, which you have now")], a.yes, 1)
+    # A model override is what the API actually used. Neither a different
+    # endpoint nor a switch from that override inherits the old permission.
+    same = bool(was) and same_api(was, out)
+    effective = was.get("extra", {}).get("model", had)
+    out["sees"] = same and had == effective == out["model"] and was.get("sees", True)
+    if out["model"] == parts.ROUTE and not a.yes:
+        print("    Pictures of your windows can go the same way. Before one does, TerpPilot looks in TrustedRouter's list whether a verified company takes pictures. If that does not say yes, it is not sent")
+        out["sees"] = agreed("Send pictures as well?", "y" if out["sees"] else "n")
+        a.route_opt_in = out["sees"]          # this setup attempt only, never written to the file
+    if not out["sees"]:
+        print("    Pictures of your windows stay off for it. sees = true in data/setup.toml changes that")
+    if same and "model" in was.get("extra", {}):
+        out["extra"] = {k: v for k, v in was["extra"].items() if k != "model"}        # it would be sent instead of the one that he has just chosen
+    return out
+
+
+def unseen(brain, thinker, selected=True):
+    """The [thinker] beside this [brain], as it is to stand in the file. If he said no to pictures at TrustedRouter, that counts for hard questions there as well. A yes counts only for the verified route."""
+    if (selected and thinker and thinker.get("same_api_model") and not thinker.get("use") and not thinker.get("model")
+            and brain.get("maker") == "openai" and "model" in thinker.get("extra", {})):
+        # An explicitly linked model follows a new selection. A separately
+        # configured thinker keeps its own options.
+        options = selected_model(dict(brain, extra=thinker["extra"]))
+        thinker = dict(thinker, extra=options["extra"])
+        if options.get("sees") is False:
+            thinker["sees"] = False
+    if not thinker or not parts.theirs(brain):
+        return thinker
+    own = parts.read(said=dict(brain=brain, thinker=thinker))["thinker"]        # it can leave out what it has in common with [brain]
+    no = brain.get("sees") is False or parts.routed(brain) and not parts.routed(own) and "sees" not in thinker
+    return dict(thinker, sees=False) if no and parts.theirs(own) else thinker
 
 
 def settled(a, out):
@@ -1078,15 +1136,26 @@ def speaker(which, yes):
     print("    Start TerpPilot again, and it talks with it" + ("" if parts.read()["voice"]["use"] == "local" else ' once [voice] in data/setup.toml says use = "local"'))
 
 
+def selected_model(table):
+    """An explicit selection wins over an older OpenAI-compatible request override."""
+    extra = table.get("extra", {})
+    if "model" not in extra or not (table.get("use") == "local" or table.get("maker") == "openai"):
+        return table
+    selected = dict(table, extra={k: v for k, v in extra.items() if k != "model"})
+    if parts.routed(table) != parts.routed(selected):
+        selected["sees"] = False               # switching routes never transfers permission
+    return selected
+
+
 def kept(was, now, table):
     """The new [brain] with what he set in the old one by hand. was: as it stood in the file. now: the same with everything filled in. What is known of one model or service says nothing about another."""
     if table["use"] in ("claude", "chatgpt"):
         return {**was, **table}
-    alike = all(now.get(k) == table.get(k) for k in (("address", "model") if table["use"] == "local" else ("address", "maker")))
+    alike = same_api(now, table) if table["use"] == "api" else all(now.get(k) == table.get(k) for k in ("address", "model"))
     keep = ("extra",) if table["use"] == "local" else ("effort", "extra")     # local() has already checked effort against this server
     out = {**{k: was[k] for k in ("rules", *(keep if alike else ())) if k in was}, **table}
     if alike and not table.get("model", "").startswith(OWN):          # of its own copies in Ollama this program knows both better
-        out.update({k: was[k] for k in ("sees", "context") if k in was})
+        out.update({k: was[k] for k in ("sees", "context") if k in was and not (k == "sees" and k in table and table["use"] == "api")})        # what he just said about pictures counts
     return out
 
 
@@ -1220,14 +1289,19 @@ def setup(a):
     vision = brain == "local" and not same and table.get("sees") is True
     if now and not same:
         table = kept(was, now, table)
-    if was.get("sees") is False:
+    if not same and not getattr(a, "kept_model", False):
+        table = selected_model(table)
+    if was.get("sees") is False and not (getattr(a, "route_opt_in", False) and parts.routed(table)):
         table["sees"] = False
     hears = had.get("ears") or (dict(use="small") if voice == "local" else {})
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
     previous = had.get("thinker", {})
     thinker = chosen or previous
-    if brain != source and not chosen:
+    # An inherited route must not carry an old key to the new API.
+    moved = now and not same and brain == "api" and not same_api(now, table)
+    reset = not chosen and (brain != source or moved and not previous.get("use"))
+    if reset:
         # The link follows the planner even through a non-API setup. No model,
         # key, endpoint or other provider settings should travel with it.
         linked = previous.get("same_api_model") and not previous.get("use")
@@ -1244,13 +1318,15 @@ def setup(a):
             for model in (table, thinker):
                 if model.get("plan_only"):
                     model.pop("plan_only")
+    if not same:
+        thinker = unseen(table, thinker, selected=not getattr(a, "kept_model", False))
     if verify and (why := verify()):
         stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
     if vision and table.get("sees") is False:
         print("    " + vision_note("brain"))
-    if brain != source and previous and previous != thinker:
-        print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
+    if reset and previous and previous != thinker:
+        print("    The thinker now uses the new brain's provider. The old settings are in data/setup.before.toml")
     told = routes()
     print(f"\n    Brain: {told['brain']}\n    Hard questions: {told['thinker']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
 

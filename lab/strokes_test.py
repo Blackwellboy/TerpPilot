@@ -384,11 +384,75 @@ def escapes():
     for what, r in (("an app that listens", given()), ("one that hangs for four seconds", given(4)), ("one that hangs for longer than anybody waits", given(60)), ("one that misses the first", given(0, 1)), ("one that hangs and then misses it", given(2, 1))): check(f"giving up a carrying, {what}: the page hears no escape", r == (0, False), r)
 
 
+def hover_checks():
+    """A move can become stale while the pointer settles over the source."""
+    from types import SimpleNamespace as N
+    from unittest.mock import patch
+    import pilot, strokes
+
+    home, start, end = (50, 60), (100, 100), (300, 200)
+    for path in ("browser", "borrowed mouse"):
+        for change in (None, pilot.BoardChanged, pilot.Halt):
+            events, board, caught = [], N(changed=None), None
+            def settle(seconds):
+                if events == ["hover"]:
+                    events.append("settled")
+                    board.changed = change
+            def before_down():
+                events.append("check")
+                if board.changed:
+                    raise board.changed()
+            class Pen(strokes.Pen):
+                def spot(self, x, y): return round(x), round(y)
+                def send(self, messages, hold=()):
+                    for code, keys, at in messages:
+                        if code == 0x200 and not keys and at == start:
+                            events.append("hover")
+                        elif code in (0x201, 0x202):
+                            events.append("down" if code == 0x201 else "up")
+            class Mouse:
+                at = home
+                def where(self): return self.at
+                def move(self, x, y):
+                    self.at = x, y
+                    if self.at == start: events.append("hover")
+                def wait(self, seconds): settle(seconds)
+                def button(self, name, down): events.append("down" if down else "up")
+            mouse = Mouse()
+            hand = Pen(0) if path == "browser" else strokes.Real(mouse)
+            with patch.object(strokes.pages, "fox", return_value=False), \
+                 patch.object(strokes, "u", N(MapVirtualKeyW=lambda *a: 0)), \
+                 patch.object(strokes, "time", N(sleep=settle, perf_counter=time.perf_counter)):
+                try:
+                    hand.stroke([start, end], ms=32, before_down=before_down)
+                except (pilot.BoardChanged, pilot.Halt) as e:
+                    caught = type(e)
+            expected = ["hover", "settled", "check"] + ([] if change else ["down", "up"])
+            case = change.__name__ if change else "unchanged"
+            check(f"{path}, {case} during hover", events == expected and caught is change and mouse.at == home, events)
+
+    # A hand on the mouse during validation owns it even when Stop wins.
+    for stop in (False, True):
+        mouse, events = Mouse(), []
+        def took_over():
+            mouse.move(720, 440)
+            if stop:
+                raise pilot.Halt()
+        try:
+            strokes.Real(mouse).stroke([start, end], ms=32, before_down=took_over)
+        except (pilot.Halt, strokes.Trouble) as e:
+            check(f"give the pointer back, Stop={stop}", isinstance(e, pilot.Halt if stop else strokes.Trouble)
+                  and mouse.at == (720, 440) and events == ["hover", "settled"], events)
+        else:
+            check("must not press after a takeover", False)
+
+
 def rules():
     """What needs no window: his own mouse, faked; what is said; and the layout."""
     import numpy as np
     import strokes
     from pc import Trouble
+    hover_checks()
 
     def seen(big, *spots):              # rows and columns of a page that look different now: did something happen there?
         now, old = (np.full((400, 600, 3), 255, np.uint8) for _ in "ab"); Page = type("Page", (), dict(at=dict(window_id=1), url="", tap=1, steady=lambda self: type("S", (), dict(body=[]))))

@@ -12,9 +12,9 @@ struct TerpPilotApp: App {
         // The windows are made by the delegate; this scene only brings the menus.
         Settings { EmptyView() }
             .commands {
-                CommandGroup(replacing: .appSettings) { Button("Settings…") { delegate.open("settings") }.keyboardShortcut(",") }
-                CommandGroup(replacing: .newItem) { Button("Open TerpPilot") { delegate.open("home") }.keyboardShortcut("0") }
-                CommandGroup(replacing: .help) { Link("TerpPilot on GitHub", destination: URL(string: "https://github.com/OnlyTerp/TerpPilot")!) }
+                CommandGroup(replacing: .appSettings) { Button(ui("Settings…", "Réglages…")) { delegate.open("settings") }.keyboardShortcut(",") }
+                CommandGroup(replacing: .newItem) { Button(ui("Open TerpPilot", "Ouvrir TerpPilot")) { delegate.open("home") }.keyboardShortcut("0") }
+                CommandGroup(replacing: .help) { Link(ui("TerpPilot on GitHub", "TerpPilot sur GitHub"), destination: URL(string: "https://github.com/OnlyTerp/TerpPilot")!) }
             }
     }
 }
@@ -88,8 +88,8 @@ struct TerpPilotApp: App {
     private func sign() {
         let on = withObservationTracking { terp.awaits } onChange: { [weak self] in Task { @MainActor in self?.sign() } }
         item?.button?.image = Self.icon(waits: on)
-        item?.button?.setAccessibilityLabel(on ? "TerpPilot, waiting for \(Wake.phrase)" : "TerpPilot")
-        item?.button?.toolTip = on ? "The microphone is open for “\(Wake.phrase)”" : nil
+        item?.button?.setAccessibilityLabel(on ? ui("TerpPilot, waiting for \(Wake.phrase)", "TerpPilot, en attente de \(Wake.phrase)") : "TerpPilot")
+        item?.button?.toolTip = on ? ui("The microphone is open for “\(Wake.phrase)”", "Le microphone est ouvert pour « \(Wake.phrase) »") : nil
     }
 
     /// The five bars, as macOS wants them: one colour, which it picks itself. `waits`: with a dot.
@@ -106,10 +106,10 @@ struct TerpPilotApp: App {
     func menuNeedsUpdate(_ m: NSMenu) {
         m.removeAllItems()
         func add(_ t: String, _ a: Selector, _ k: String = "") { let i = m.addItem(withTitle: t, action: a, keyEquivalent: k); i.target = self }
-        add(terp.open ? "Stop Listening" : (terp.shortcut.map { "Talk (\($0))" } ?? "Talk"), #selector(talk)); add("Type…", #selector(type))
-        if terp.open { add(terp.muted ? "Unmute" : "Mute", #selector(mute)) }
-        if terp.awaits { m.addItem(withTitle: "Microphone Open for “\(Wake.phrase)”", action: nil, keyEquivalent: "") }
-        if terp.prefs.wake { add("Stop Waiting for “\(Wake.phrase)”", #selector(unwake)) }
+        add(terp.open ? ui("Stop Listening", "Arrêter l'écoute") : (terp.shortcut.map { ui("Talk (\($0))", "Parler (\($0))") } ?? ui("Talk", "Parler")), #selector(talk)); add(ui("Type…", "Écrire…"), #selector(type))
+        if terp.open { add(terp.muted ? ui("Unmute", "Réactiver le micro") : ui("Mute", "Couper le micro"), #selector(mute)) }
+        if terp.awaits { m.addItem(withTitle: ui("Microphone Open for “\(Wake.phrase)”", "Microphone ouvert pour « \(Wake.phrase) »"), action: nil, keyEquivalent: "") }
+        if terp.prefs.wake { add(ui("Stop Waiting for “\(Wake.phrase)”", "Ne plus attendre « \(Wake.phrase) »"), #selector(unwake)) }
         if terp.phase == .holding {             // the way to answer with the keyboard alone
             func answer(_ title: String, _ action: Selector) {
                 let item = m.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -121,16 +121,16 @@ struct TerpPilotApp: App {
             for w in terp.question.flat.split(separator: " ") { if lines.last!.count + w.count > 58 { lines.append("") }; lines[lines.count - 1] += (lines.last!.isEmpty ? "" : " ") + w }
             lines.prefix(12).forEach { m.addItem(withTitle: $0.cut(90), action: nil, keyEquivalent: "") }
             let german = terp.prefs.language == .de
-            answer(german ? "Nein, lassen" : "No, Leave It", #selector(no(_:)))
+            answer(german ? "Nein, lassen" : ui("No, Leave It", "Non, laissez"), #selector(no(_:)))
             // Nobody should agree to something that is not shown.
-            if lines.count > 12 || lines.contains(where: { $0.count > 90 }) { add(german ? "Alles lesen und antworten …" : "Read All of It and Answer…", #selector(home)) } else { answer(german ? "Ja, ausführen" : "Yes, Do It", #selector(yes(_:))) }
+            if lines.count > 12 || lines.contains(where: { $0.count > 90 }) { add(german ? "Alles lesen und antworten …" : ui("Read All of It and Answer…", "Tout lire et répondre…"), #selector(home)) } else { answer(german ? "Ja, ausführen" : ui("Yes, Do It", "Oui, faites-le"), #selector(yes(_:))) }
             m.addItem(.separator())
         }
-        if terp.busy || terp.speaking { add("Stop What Terp Is Doing", #selector(stop)) }
+        if terp.busy || terp.speaking { add(ui("Stop What Terp Is Doing", "Arrêter ce que fait Terp"), #selector(stop)) }
         m.addItem(.separator())
-        add("Open TerpPilot", #selector(home)); add("Settings…", #selector(settings))
+        add(ui("Open TerpPilot", "Ouvrir TerpPilot"), #selector(home)); add(ui("Settings…", "Réglages…"), #selector(settings))
         m.addItem(.separator())
-        m.addItem(withTitle: "Quit TerpPilot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        m.addItem(withTitle: ui("Quit TerpPilot", "Quitter TerpPilot"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
     @objc private func talk() { terp.toggle() }
     @objc private func unwake() { terp.prefs.wake = false }

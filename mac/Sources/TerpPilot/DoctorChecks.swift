@@ -204,7 +204,7 @@ enum DoctorChecks {
     }
 }
 
-/// "Check everything" and "Copy report", with what was found below.
+/// interfaceText("Check everything", "Tout vérifier") and interfaceText("Copy report", "Copier le rapport"), with what was found below.
 struct DoctorView: View {
     var terp: Assistant
     @State private var found: [Doctor.Check] = []
@@ -213,27 +213,27 @@ struct DoctorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Heading(text: "Is everything working?")
+            Heading(text: interfaceText("Is everything working?", "Diagnostic"))
             Block {
                 HStack(spacing: 10) {
                     Text(line).font(.system(size: 13)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
-                    Button(looking ? "Looking" : "Check everything") { Task { await look() } }.buttonStyle(Pill()).disabled(looking)
-                    Button(copied ? "Copied" : "Copy report") { Task { await copy() } }.buttonStyle(Pill()).disabled(looking)
+                    Button(looking ? interfaceText("Looking", "Vérification…") : interfaceText("Check everything", "Tout vérifier")) { Task { await look() } }.buttonStyle(Pill()).disabled(looking)
+                    Button(copied ? interfaceText("Copied", "Copié") : interfaceText("Copy report", "Copier le rapport")) { Task { await copy() } }.buttonStyle(Pill()).disabled(looking)
                 }
                 ForEach(found.indices, id: \.self) { i in row(found[i]) }
             }
         }
     }
     private var line: String {
-        if copied { return "Look it over, then paste it where you ask for help. Nothing was sent." }
-        return found.isEmpty ? "Looks at permissions, microphone, brain and more. The report leaves out names, folders, addresses and keys." : Doctor.verdict(found) + "."
+        if copied { return interfaceText("Look it over, then paste it where you ask for help. Nothing was sent.", "Relisez le rapport avant de le joindre à votre demande d’aide. Rien n’a été envoyé.") }
+        return found.isEmpty ? interfaceText("Looks at permissions, microphone, brain and more. The report leaves out names, folders, addresses and keys.", "Vérifie notamment les autorisations, le micro et le modèle. Le rapport exclut les noms, dossiers, adresses et clés.") : Doctor.verdict(found) + "."
     }
     private func row(_ c: Doctor.Check) -> some View {
         let sign: String = c.ok ? "checkmark" : c.needed ? "exclamationmark.triangle.fill" : "info.circle"
         let colour: Color = c.ok ? Look.lime : c.needed ? Look.amber : Look.dim
         let about: String = [c.seen.capital, c.fix].filter { !$0.isEmpty }.joined(separator: ". ")
-        let state: String = c.ok ? "fine" : c.needed ? "needs fixing" : "a hint"
+        let state: String = c.ok ? interfaceText("fine", "OK") : c.needed ? interfaceText("needs fixing", "à corriger") : interfaceText("a hint", "conseil")
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: sign).font(.system(size: 12, weight: .semibold)).foregroundStyle(colour).frame(width: 18).accessibilityLabel(state)
             VStack(alignment: .leading, spacing: 3) {

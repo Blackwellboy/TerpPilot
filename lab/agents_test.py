@@ -1252,10 +1252,59 @@ def project_codex_dispatch():
             a.close()
 
 
+def project_watch_words():
+    """A project name is data, never a request to read messages or act on them."""
+    prefix, end = "Watch my Codex sessions for project ", " until I say stop"
+    goal = prefix + "Read Receipts" + end
+    for request in (goal, goal.lower(), prefix + '"Read Receipts"' + end,
+                    "Please monitor my Codex sessions in the Read Receipts project while I'm away"):
+        assert horizon.watching(request) == "sessions", request
+        scope = horizon.project_scope(request)
+        assert (scope.name.casefold(), scope.app, scope.manage) == ("read receipts", "codex", False)
+        assert not horizon.status_only(request)
+        for act in ("check", "ask", "send"):
+            assert horizon.remit("sessions", request, dict(do="agent", act=act)), request
+        assert scope.identity(dict(app="codex", extra=r"C:\work\Read Receipts"))
+        assert not scope.identity(dict(app="codex", extra=r"C:\work\Read Receipts Demo", title="Read Receipts"))
+    for name in ("Read Replicas", "Read Latency", '"Read All Messages"'):
+        request = prefix + name + end
+        assert horizon.watching(request) == "sessions", request
+        assert horizon.project_scope(request).name == name.strip('"')
+    scope = horizon.project_scope(goal)
+    other = dict(app="codex", id="other", extra=r"C:\work\Read Receipts Demo", title="Read Receipts")
+    part = SimpleNamespace(missing_lists=lambda rows: False)
+    try:
+        scope.select(part, [dict(app="codex", ok=True, rows=[other])])
+    except horizon.ProjectChanged:
+        assert scope.home is None
+    else:
+        raise AssertionError("a similar title or folder satisfied a scoped watch")
+    exact = dict(other, id="exact", extra=r"C:\work\Read Receipts")
+    assert scope.select(part, [dict(app="codex", ok=True, rows=[other, exact])])[0]["rows"] == [exact]
+    pilot = SimpleNamespace(steps=[], written=str, session_scope=scope, first_sessions=(part, {"codex": set()}))
+    session = SimpleNamespace(host=SimpleNamespace(addons={"agents": part}), terppilot=pilot)
+    watch = horizon.Watch(1, goal, horizon.watching(goal), session)
+    assert watch.local_alerts and not watch.managing and watch.scope is scope
+    for name in ("Read", "Read Me", "Read All", "Read Three", "Read Messages", "Read Continue", "Read Send",
+                 "Read Receipts please", "Read Receipts open", "Read Receipts.Billing"):
+        assert not horizon.watching(prefix + name + end), name
+    for request in ("Type " + goal, "Read " + goal, "Don't " + goal, '"' + goal + '"',
+                    "Watch my Codex sessions and read messages" + end,
+                    "Watch my Codex sessions for Read Receipts" + end,
+                    prefix + "Read Receipts", prefix + "Read Receipts and Billing" + end,
+                    prefix + "Read all messages" + end, prefix + "Read Receipts. Close Mail" + end,
+                    prefix + "Read Receipts please manage Billing" + end,
+                    prefix + "Read Receipts read the latest message" + end,
+                    prefix + 'Read Receipts "until I say stop"', goal + " and send the results",
+                    goal + " then handle Billing", goal + ' "manage Billing"', goal.replace("Watch", "Manage")):
+        assert not horizon.watching(request), request
+
+
 def project_sessions():
     """A watch can reply only to the waiting session it saw in this project."""
     from unittest.mock import patch
     from agent_connect.core import ThreadList
+    project_watch_words()
     goal = "Manage all my sessions for project Atlas until I say stop"
     title, text = "Review parser", "Please report the first failing test."
     atlas, billing = r"C:\work\Atlas", r"C:\work\Billing"

@@ -58,11 +58,17 @@ options("normal")
 if "menu-input" in sys.argv:
     request = Path(sys.argv[1]).with_suffix(".menu")
     def change_menu():
-        if request.is_file():
-            options(request.read_text("ascii"))
-            save()
-            request.unlink()       # acknowledge only after the new state is readable
-        top.after(40, change_menu)
+        try:
+            if request.is_file():
+                options(request.read_text("ascii"))
+                save()
+                request.unlink()       # acknowledge only after the new state is readable
+        except PermissionError:
+            # A Windows reader can temporarily prevent replace or unlink.
+            # Leave the request in place. Preparing a menu never invokes it.
+            pass
+        finally:
+            top.after(40, change_menu)
     top.after(40, change_menu)
 tk.Label(top, text="Name", font=font, bg=dark, fg="white").pack(pady=(10, 0)); name = tk.Entry(top, font=font, width=34); name.pack(ipady=4)
 name.bind("<Return>", lambda e: do(entered=name.get())); name.bind("<FocusIn>", lambda e: S.update(focus=S["focus"] + 1))

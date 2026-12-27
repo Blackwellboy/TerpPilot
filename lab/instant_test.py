@@ -268,6 +268,9 @@ LOCAL_SEARCHES = (
     "Search for Project Canary in File Explorer",
     "Search for Project Canary in my OneDrive folder",
     "Search for rent in my notes on Google",
+    "Search in the search box for Project Canary in my notebooks",
+    "Search for songs from my notebook on YouTube",
+    "Search for songs from the Project Canary notebook on YouTube",
     "Search for 'Project Canary' in my notes",
     "Search for ‘Project Canary’ in Finder on Google",
     "Search for rent in our databases on YouTube",
@@ -331,6 +334,14 @@ for text in LOCAL_SEARCHES:
     check("asks before any web search: " + text, got == ("ask", [], 1), got)
 check("the box receives a web topic", search_run("Search for log cabins") == ("done", ["log cabins"], 0))
 check("the named site receives a web topic", search_run("Search Google for history of Rome") == ("done", ["https://www.google.com/search?q=history+of+rome"], 0))
+check("a media title can name a notebook", search_run("Search for songs from The Notebook on YouTube") ==
+      ("done", ["https://www.youtube.com/results?search_query=songs+from+the+notebook"], 0))
+check("a bare category can go in the requested box", search_run("Search in the search box for notebooks") == ("done", ["notebooks"], 0))
+class WithoutBox(Results):
+    body = [row(1, "Text", "Draft")]
+
+
+check("a named box is required for a bare category", at_once("Search in the search box for notebooks", WithoutBox) == [None])
 check("Search for indexing in databases on YouTube", search_run("Search for indexing in databases on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=indexing+in+databases"], 0))
 check("Search for 'indexing in databases'", search_run("Search for 'indexing in databases'") ==

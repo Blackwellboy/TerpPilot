@@ -94,10 +94,47 @@ enum QuickPlaces {
         }
         return out
     }()
-    private static func key(_ n: String) -> String { let k = Words.joined(n); return k.hasPrefix("the ") ? String(k.dropFirst(4)) : k }
+    private static func key(_ n: String) -> String {
+        let k = Words.joined(n.replacingOccurrences(of: "ß", with: "ss"))
+        return k.hasPrefix("the ") ? String(k.dropFirst(4)) : k
+    }
 
-    static func find(_ name: String) -> (name: String, zone: TimeZone)? {
-        places[key(name)].flatMap { p in TimeZone(identifier: p.zone).map { (p.name, $0) } }
+    /// German exonyms mapped to (German display name, canonical English key or zone lookup).
+    private static let germanNames: [String: (display: String, english: String)] = [
+        "munchen": ("München", "Munich"), "koln": ("Köln", "Cologne"), "wien": ("Wien", "Vienna"),
+        "zurich": ("Zürich", "Zurich"), "genf": ("Genf", "Geneva"), "mailand": ("Mailand", "Milan"),
+        "florenz": ("Florenz", "Florence"), "venedig": ("Venedig", "Venice"), "rom": ("Rom", "Rome"),
+        "lissabon": ("Lissabon", "Lisbon"), "athen": ("Athen", "Athens"), "prag": ("Prag", "Prague"),
+        "warschau": ("Warschau", "Warsaw"), "krakau": ("Krakau", "Krakow"), "moskau": ("Moskau", "Moscow"),
+        "kiew": ("Kiew", "Kyiv"), "tokio": ("Tokio", "Tokyo"), "peking": ("Peking", "Beijing"),
+        "kairo": ("Kairo", "Cairo"), "singapur": ("Singapur", "Singapore"), "brussel": ("Brüssel", "Brussels"),
+        "kopenhagen": ("Kopenhagen", "Copenhagen"), "deutschland": ("Deutschland", "Germany"),
+        "osterreich": ("Österreich", "Austria"), "schweiz": ("Schweiz", "Switzerland"),
+        "frankreich": ("Frankreich", "France"), "spanien": ("Spanien", "Spain"), "italien": ("Italien", "Italy"),
+        "griechenland": ("Griechenland", "Greece"), "schweden": ("Schweden", "Sweden"),
+        "norwegen": ("Norwegen", "Norway"), "danemark": ("Dänemark", "Denmark"), "finnland": ("Finnland", "Finland"),
+        "polen": ("Polen", "Poland"), "tschechien": ("Tschechien", "Czechia"), "ungarn": ("Ungarn", "Hungary"),
+        "turkei": ("Türkei", "Turkey"), "agypten": ("Ägypten", "Egypt"), "indien": ("Indien", "India"),
+        "sudkorea": ("Südkorea", "South Korea"), "neuseeland": ("Neuseeland", "New Zealand"),
+        "niederlande": ("Niederlande", "Netherlands"), "belgien": ("Belgien", "Belgium"), "irland": ("Irland", "Ireland"),
+        "schottland": ("Schottland", "Scotland"), "grossbritannien": ("Großbritannien", "Britain"),
+        "mexiko": ("Mexiko", "Mexico"), "brasilien": ("Brasilien", "Sao Paulo"),
+        "argentinien": ("Argentinien", "Argentina"), "kolumbien": ("Kolumbien", "Colombia"),
+        "kalifornien": ("Kalifornien", "California"), "london": ("London", "London"),
+        "new york": ("New York", "New York"), "paris": ("Paris", "Paris"), "berlin": ("Berlin", "Berlin"),
+    ]
+    private static let englishToGerman: [String: String] = Dictionary(germanNames.values.map { (key($0.english), $0.display) }) { a, _ in a }
+
+    static func find(_ name: String, tongue: Tongue = .en) -> (name: String, zone: TimeZone)? {
+        let k = key(name)
+        if let hit = places[k], let tz = TimeZone(identifier: hit.zone) {
+            let shown = tongue == .de ? (englishToGerman[k] ?? hit.name) : hit.name
+            return (shown, tz)
+        }
+        if let alias = germanNames[k], let hit = places[key(alias.english)], let tz = TimeZone(identifier: hit.zone) {
+            return (tongue == .de ? alias.display : hit.name, tz)
+        }
+        return nil
     }
     static var zones: [String] { Array(Set(places.values.map(\.zone))) }
 }

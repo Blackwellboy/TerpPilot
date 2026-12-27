@@ -397,6 +397,21 @@ def test_mend():
     assert words.mend("hey turp, open fire fogs") == "Hey Terp, open Firefox" and words.mend("turb pilot") == "TerpPilot" and words.mend("start O B S") == "start OBS" and words.mend("open a tarp") == "open a tarp"
 
 
+def test_being_there_is_all_of_it():
+    assert words.only_goes("Could you get Notes up for me?")
+    assert words.only_goes("Show me my calculator.", "Calculator")
+    assert not words.only_goes("Show me the total due", "Invoice")
+    assert words.wants_front("I need my contacts in front", "Contacts")
+    assert not words.wants_front("I need my contacts in front", "Tasks")
+    for t in ("switch to my contacts", "Okay, go back to the letter.", "could you bring up the delivery note", "show me the other window", "could you switch over to my contacts", "back to the letter", "return to Contacts", "take me back to Notes"):
+        assert words.only_goes(t)
+    for t in ("Fill in this claim from the insurance letter and save it.", "take his number from the contacts", "go to the contacts and copy his number", "open the contacts, copy his number",
+              "Show me Sam's phone number in Contacts", "Show me the total from the invoice", "Go to the contacts to get Sam's number", "Switch to Contacts to check his email", "Switch to Contacts to get his email",
+              "Back up my files", "Return the item", "Show me the total on the invoice", "Open the file with the bill", "Show me the price of the lamp", "Open the form for Sam",
+              "Show me the mail about the trip", "Go to the form into which his number belongs"):
+        assert not words.only_goes(t)
+
+
 def test_what_is_asked():
     assert words.wants_words("what is this?") and words.wants_words("read me the headline") and not words.wants_words("can you open Files?") and not words.wants_words("close this")
     for t in ("open Paint and draw me a mouse", "open notepad, then type hello", "no wait, type meeting at noon and save it"):

@@ -53,7 +53,7 @@ class Call:
 
     def __init__(self, what, text, picture, known, windows):
         self.at, self.wall, self.what, self.text, self.picture, self.known, self.windows = time.perf_counter(), time.time(), what, text, picture, known, windows
-        self.seen, self.out, self.first, self.end, self.wrong, self.dropped = bool(picture), [], None, None, None, False
+        self.seen, self.out, self.first, self.end, self.wrong, self.dropped, self.kept = bool(picture), [], None, None, None, False, False
 
     size = property(lambda self: len(self.text) + len(self.picture or ""))
 
@@ -96,6 +96,9 @@ def named(m, system, web):
     return dict(use=m["use"], model=m["model"], to=parts.goes(m), role="plan" if "⟦" in system else "web" if web else "other", rules=len(system))
 
 
+NO_PICTURE = "\n(There is a picture with this, but you cannot see pictures. If the answer needs it, say so.)"
+
+
 def watch(brain, m, system, web=False):
     """The same brain. What it is asked and what it answers stands in BOOK from now on."""
     ask, what, known = brain.ask, named(m, system, web), [0]           # known: how many questions of this conversation came before
@@ -106,7 +109,7 @@ def watch(brain, m, system, web=False):
 
     def asked(text, on_text=None, picture=None):
         if picture and not getattr(brain, "sees", True):
-            text, picture = text + "\n(There is a picture with this, but you cannot see pictures. If the answer needs it, say so.)", None
+            text, picture = text + NO_PICTURE, None
         if text.startswith("Warm up"):                  # the same words every time, before he has asked for anything
             return ask(text, on_text, picture)
         c = BOOK.ask(what, text, picture, known[0])
@@ -125,7 +128,7 @@ def watch(brain, m, system, web=False):
             c.wrong = e
             raise
         finally:
-            c.end = time.perf_counter()
+            c.end, c.kept = time.perf_counter(), getattr(brain, "went", None) is False       # see brain.OpenBrain.cleared: it stayed here
             known[0] += 1
     brain.ask = asked
     return brain
@@ -331,7 +334,7 @@ class Book:
             shut = shut or cover.shuts(c.windows)           # the questions after it tell what was read and done there
             answer, to = "".join(c.out), c.what["to"]
             out.append(dict(kind="call", at=ms(c.at), first=c.first and round(1000 * (c.first - c.at)), ms=c.end and round(1000 * (c.end - c.at)), role=c.what["role"], model=cover(parts.called(c.what["model"])), to=to, after=bool(r.over and c.at > r.over),
-                            ahead=c.at < r.at, chars=len(c.text), known=c.known, rules=c.what["rules"], dropped=c.dropped, wrong=wrong(c.wrong), shut=shut,
+                            ahead=c.at < r.at, chars=len(c.text), known=c.known, rules=c.what["rules"], dropped=c.dropped, wrong=wrong(c.wrong), unsent=c.kept, shut=shut,
                             picture=not shut and c.picture or "", pictured=c.seen, sent=[] if shut else [dict(p, lines=[cover(x) for x in p["lines"]]) for p in pieces(c.text)],
                             got=[] if shut else [cover(x) for x in (sentences(answer, names) if c.what["role"] == "plan" else answer.strip().split("\n"))]))
         shut = shut or cover.shuts(r.windows)
@@ -565,7 +568,7 @@ def wrong(e):
     if e is None:
         return ""
     kind = type(e).__name__
-    return dict(Away="It could not be reached", Refused="It turned the question down").get(kind) or ("It ran out" if re.search(r"(?i)(?:hit|reached) your|out of (?:extra )?usage|usage limit|limit reached|credit balance|no credit left|too much right now", str(e)) else "It is signed out" if re.search(r"(?i)/login|oauth|authenticat|sign(?:ed)? (?:in|out)\b(?! first| to network)", str(e)) else
+    return dict(Away="It could not be reached", Refused="It turned the question down", Unchecked="It was not sent, because no verified company was sure to take the picture" if getattr(e, "kept", False) else "No verified company was sure to take it, so it was not sent again").get(kind) or ("It ran out" if re.search(r"(?i)(?:hit|reached) your|out of (?:extra )?usage|usage limit|limit reached|credit balance|no credit left|too much right now", str(e)) else "It is signed out" if re.search(r"(?i)/login|oauth|authenticat|sign(?:ed)? (?:in|out)\b(?! first| to network)", str(e)) else
            "It took too long" if "too long" in str(e) else "It broke off")
 
 

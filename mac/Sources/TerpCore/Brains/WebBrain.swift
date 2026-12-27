@@ -52,7 +52,12 @@ public final class WebBrain: Brain, @unchecked Sendable {
     static func why(_ e: URLError, _ who: String, _ model: String) -> String {
         switch e.code {
         case .cannotFindHost, .dnsLookupFailed: "This Mac can't find a machine called \(who). A name from your ssh settings does not count here; use its IP address."
-        case .appTransportSecurityRequiresSecureConnection: "macOS does not allow plain http to \(who). Use https, or a machine in your own network."
+        case .appTransportSecurityRequiresSecureConnection:
+            if who.lowercased().hasSuffix(".ts.net") {
+                "App Transport Security blocked HTTP to \(who) in TerpPilot. The Tailscale tunnel can be connected and still hit this rule. Enter the HTTPS URL from Tailscale Serve, keeping your model’s API path."
+            } else {
+                "App Transport Security blocked HTTP to \(who) in TerpPilot. Use the server’s HTTPS address."
+            }
         case .notConnectedToInternet: isHome("https://" + who) ? String(localized: "Check the server's network connection and TerpPilot under Privacy & Security, Local Network.") : String(localized: "This Mac couldn't reach the model service. Check the internet connection.")
         case .cannotConnectToHost: who == "api.anthropic.com" ? String(localized: "This Mac couldn't reach Anthropic. Check the internet connection and try again.") : String(localized: "The connection failed. Check that the server is running and that Address and port are correct in Settings under Brain.")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid: String(localized: "The secure connection failed. Check the server certificate and the date and time on this Mac.")

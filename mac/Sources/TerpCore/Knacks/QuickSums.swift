@@ -82,7 +82,7 @@ enum QuickSums {
     static func rounded(_ v: Decimal, _ places: Int) -> Decimal { var a = v, b = Decimal(); NSDecimalRound(&b, &a, places, .plain); return b }
 
     /// "1,234.5", and whether that is all of it. Nothing for what nobody can listen to.
-    static func said(_ v: Decimal, places: Int = 2) -> (text: String, exact: Bool)? {
+    static func said(_ v: Decimal, places: Int = 2, german: Bool = false) -> (text: String, exact: Bool)? {
         guard !v.isNaN, abs(v) < 1_000_000_000_000_000 else { return nil }
         let clean = rounded(v, 20), size = abs(clean)          // a third times three is one
         var out = rounded(clean, 4), exact = out == clean
@@ -94,8 +94,12 @@ enum QuickSums {
         let s = NSDecimalNumber(decimal: abs(out)).description(withLocale: posix).split(separator: ".").map(String.init)
         guard let front = s.first else { return nil }
         var t = ""
-        for (n, c) in front.enumerated() { if n > 0, (front.count - n) % 3 == 0 { t += "," }; t.append(c) }
-        if s.count > 1 { t += "." + s[1] }
+        let sep = german ? "." : ","
+        for (n, c) in front.enumerated() {
+            if n > 0, (front.count - n) % 3 == 0, !german || front.count >= 5 { t += sep }
+            t.append(c)
+        }
+        if s.count > 1 { t += (german ? "," : ".") + s[1] }
         return (out < 0 ? "minus " + t : t, exact)
     }
 
@@ -108,19 +112,24 @@ enum QuickSums {
     private static let signs = Rule(#"\b(?:plus|minus|times|multiplied|divided|percent|percentage|squared|cubed|power|root|half|third|thirds|quarter|quarters|slash)\b"#)
 
     /// `said` is without "what is".
-    static func answer(_ said: String) -> String? {
+    static func answer(_ said: String, tongue: Tongue = .en) -> String? {
         guard signs.has(said) else { return nil }
+        let de = tongue == .de
         func plain(_ t: String?) -> Decimal? { let w = (t ?? "").split(separator: " ").map(String.init); return number(w).flatMap { $0.end == w.count ? $0.value : nil } }
         if let m = share.full(said) ?? share2.full(said) {
             let first = said.hasPrefix("what") || said.hasPrefix("percent")
             guard let all = plain(first ? m[1] : m[2]), let part = plain(first ? m[2] : m[1]), all > 0 else { return nil }
-            return Self.said(part / all * 100).map { ($0.exact ? "That's " : "That's about ") + $0.text + " percent." }
+            return Self.said(part / all * 100, german: de).map {
+                de ? ($0.exact ? "Das sind " : "Das sind ungefähr ") + $0.text + " Prozent."
+                   : ($0.exact ? "That's " : "That's about ") + $0.text + " percent."
+            }
         }
         do {
             let w = said.split(separator: " ").map(String.init)
-            guard let r = Self.said(try value(w)) else { return nil }
-            return (r.exact ? "That's " : "That's about ") + r.text + "."
-        } catch is ByZero { return "You can't divide by zero." } catch { return nil }
+            guard let r = Self.said(try value(w), german: de) else { return nil }
+            return de ? (r.exact ? "Das ist " : "Das ist ungefähr ") + r.text + "."
+                      : (r.exact ? "That's " : "That's about ") + r.text + "."
+        } catch is ByZero { return de ? "Man kann nicht durch null teilen." : "You can't divide by zero." } catch { return nil }
     }
 
     private static func value(_ w: [String]) throws -> Decimal {

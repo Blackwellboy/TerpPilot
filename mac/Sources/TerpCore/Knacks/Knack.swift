@@ -61,9 +61,11 @@ public struct Moment {
     public let isPrivate: (String) -> Bool
     /// Around whatever takes away what Terp keeps: the app holds a part of it in memory, and drops that, too. Since when, or nothing for all of it.
     public let erase: (Date?, () throws -> Void) throws -> Void
+    /// Active spoken language, so offline knacks answer in the user's language.
+    public let tongue: Tongue
 
-    public init(screen: Screen? = nil, store: Store, practice: Bool = true, isPrivate: @escaping (String) -> Bool = { _ in false }, stopped: @escaping () -> Bool = { false }, keep: @escaping (@escaping () throws -> Void) -> Void = { _ in }, erase: @escaping (Date?, () throws -> Void) throws -> Void = { _, work in try work() }) {
-        self.screen = screen; self.store = store; self.practice = practice; self.isPrivate = isPrivate; self.stopped = stopped; self.keep = keep; self.erase = erase
+    public init(screen: Screen? = nil, store: Store, practice: Bool = true, isPrivate: @escaping (String) -> Bool = { _ in false }, stopped: @escaping () -> Bool = { false }, keep: @escaping (@escaping () throws -> Void) -> Void = { _ in }, erase: @escaping (Date?, () throws -> Void) throws -> Void = { _, work in try work() }, tongue: Tongue = .en) {
+        self.screen = screen; self.store = store; self.practice = practice; self.isPrivate = isPrivate; self.stopped = stopped; self.keep = keep; self.erase = erase; self.tongue = tongue
     }
     public func check() throws { if stopped() { throw Halt() } }
 }

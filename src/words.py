@@ -1428,6 +1428,13 @@ HANGS = re.compile(r"^(?!.*\b(?:(?:you|i) c(?:an|ould)$|what|where|who|how|which
                    # "Could you please", "what did you", "why does it": the beginning of a question
                    r"^(?:(?:hey|um|uh|so|and|okay|ok) )*(?:(?:can|could|would|will) you(?: (?:please|just|maybe|mind))+|(?:can|could) you|(?:what|where|when|(?:what|which) \w+) (?:do|does|did|can|could|should|would|will) (?:i|you|we|he|she|it|they)|(?:how|why) (?:do|does|did) (?:i|you|we|he|she|it|they)|why don't (?:you|we)))$")
 UNTIL = re.compile(r"^(?:(?:and|then|but|so) )*(?:if|unless|once|after|before|whenever|while|until|as (?:soon|long) as|when (?!do|does|did|is|are|was|were|will|can|could|should|would|has|have))\b")      # and what then?
+# In these questions the missing artist, deadline or sort key is what he asked for.
+# A pronoun, work or credit can end the subject. "The person sitting by" still needs a place.
+BY_QUESTION = re.compile(r"(?:who(?:'s| is| was| are| were) (?:(?:it|this|that|these|those|they) |"
+                         r"(?:this|that|these|those|the) (?:(?!\w+ing )\w+ )?(?:(?:song|track|album|piece|painting|picture|book|poem|film|video|work)s?|music|art) |"
+                         r"(?:it|this|that|these|those|they|the) (?:\w+ ){0,3}(?:written|made|painted|composed|performed|sung|directed|produced|created) )|"
+                         r"when(?:'s| is| was| are| were) (?:\w+ ){1,4}due |when (?:do|did) (?:you|we|they) need (?:\w+ ){1,4}|"
+                         r"what (?:should|can|do|would) (?:i|we|you) (?:sort|group|order|filter) (?:\w+ ){0,3})by")
 
 
 def lacks(text):
@@ -1437,8 +1444,15 @@ def lacks(text):
         return False
     begins = max((n for n, p in enumerate(parts) if ORDER.match(p) or QUESTION.match(p)), default=0)
     said = " ".join(parts[begins:])             # "Send the invoice. To Karen." is one order
+    if BY_QUESTION.fullmatch(said):
+        return False
     after = said.split()
     return bool(LACKS.match(said) or HANGS.search(said) or not begins and "?" not in text and UNTIL.match(said) and not any(ORDER.match(" ".join(after[n:])) for n in range(3, len(after))))
+
+
+def unfinished(text):
+    """A short command, a ready first step and a confident voice ending must all respect the same pause."""
+    return tongue.code == "en" and (text.rstrip().endswith(",") or lacks(text))
 
 
 def patience(text, sure=None):
@@ -1449,12 +1463,14 @@ def patience(text, sure=None):
     wait, said = settles(text) + 1.2 * breaks_off(text), clean(text)
     if wait >= 1.8:
         return wait
+    if sure is not None and sure <= .3:
+        return max(1.4, wait)
+    if unfinished(text):
+        return max(1.1, wait)
     if sure is not None:
-        return .1 if sure >= .7 else max(1.4, wait) if sure <= .3 else wait
+        return .1 if sure >= .7 else wait
     if tongue.code != "en":
         return wait
-    if lacks(text) or text.rstrip().endswith(","):
-        return max(1.1, wait)                   # the brain needs about as long, so if that was all after all, he hardly notices
     asks = ("?" in last(text) or QUESTION.match(" ".join(clean(last(text))))) and len(said) > 3 and not re.search(r"\b(?:is|are) there (?:an?|any)(?: \w+){1,2}$", " ".join(said))
     return .1 if wait <= .5 and 2 < len(said) < 17 and said[0] != "i" and (asks or has_order(text) or BIDS.match(" ".join(clean(last(text))))) else wait
 

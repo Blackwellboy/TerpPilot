@@ -120,32 +120,53 @@ struct WeatherSky {
     // MARK: how numbers are said
 
     /// "9 degrees", or "7 to 12 degrees".
-    func degrees(_ c: Double...) -> String {
+    func degrees(_ c: Double..., tongue: Tongue = .en) -> String {
         var n: [Int] = []
         for x in c { let v = Int((units.fahrenheit ? x * 1.8 + 32 : x).rounded()); if !n.contains(v) { n.append(v) } }
+        if tongue == .de {
+            return n.map { $0 < 0 ? "minus \(-$0)" : "\($0)" }.joined(separator: " bis ") + " Grad"
+        }
         return n.map { $0 < 0 ? "minus \(-$0)" : "\($0)" }.joined(separator: " to ") + (n == [1] || n == [-1] ? " degree" : " degrees")
     }
-    func fast(_ kmh: Double) -> String { units.miles ? "\(Int((kmh / 1.609).rounded())) miles an hour" : "\(Int(kmh.rounded())) kilometers an hour" }
-    func clock(_ d: Date) -> String {
+    func fast(_ kmh: Double, tongue: Tongue = .en) -> String {
+        if tongue == .de { return units.miles ? "\(Int((kmh / 1.609).rounded())) Meilen pro Stunde" : "\(Int(kmh.rounded())) Kilometer pro Stunde" }
+        return units.miles ? "\(Int((kmh / 1.609).rounded())) miles an hour" : "\(Int(kmh.rounded())) kilometers an hour"
+    }
+    func clock(_ d: Date, tongue: Tongue = .en) -> String {
         let all = Int((Self.hour(d) * 60).rounded()), h = all / 60, m = all % 60, two = (m < 10 ? "0" : "") + "\(m)"
+        if tongue == .de { return "\(h):\(two) Uhr" }
         if units.noon { return "\(h % 12 == 0 ? 12 : h % 12)" + (m == 0 ? "" : ":" + two) + (h < 12 ? " am" : " pm") }
         return (h < 10 ? "0" : "") + "\(h):" + two
     }
-    static func listed(_ all: [String]) -> String { all.count < 2 ? all.first ?? "" : all.dropLast().joined(separator: ", ") + " and " + (all.last ?? "") }
+    static func listed(_ all: [String], tongue: Tongue = .en) -> String {
+        all.count < 2 ? all.first ?? "" : all.dropLast().joined(separator: ", ") + (tongue == .de ? " und " : " and ") + (all.last ?? "")
+    }
 
     // MARK: what the hours come to
 
-    static func called(_ code: Int) -> String { skies[code] ?? (snows.contains(code) ? "snowing" : code >= 95 ? "stormy" : code < 60 ? "drizzling" : "raining") }
-    private static func what(_ h: Hour) -> String { snows.contains(h.code) ? "snow" : "rain" }
+    static func called(_ code: Int, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            let deSkies = [0: "klar", 1: "überwiegend klar", 2: "teilweise bewölkt", 3: "bewölkt", 45: "neblig", 48: "neblig"]
+            return deSkies[code] ?? (snows.contains(code) ? "es schneit" : code >= 95 ? "gewittrig" : code < 60 ? "nieselig" : "es regnet")
+        }
+        return skies[code] ?? (snows.contains(code) ? "snowing" : code >= 95 ? "stormy" : code < 60 ? "drizzling" : "raining")
+    }
+    private static func what(_ h: Hour, tongue: Tongue = .en) -> String {
+        if tongue == .de { return snows.contains(h.code) ? "Schnee" : "Regen" }
+        return snows.contains(h.code) ? "snow" : "rain"
+    }
     /// Those when people are up, if there are any.
     private static func up(_ all: [Hour]) -> [Hour] { let a = all.filter { (7..<22).contains(hour($0.at)) }; return a.isEmpty ? all : a }
     /// The sky most of the time, by day if there is any day in it. Rain is told apart.
-    private static func mostly(_ all: [Hour]) -> String {
+    private static func mostly(_ all: [Hour], tongue: Tongue = .en) -> String {
         let day = up(all), dry = day.compactMap { skies[$0.code] }
-        guard 2 * dry.count >= day.count else { return "gray" }
-        var best = "gray", most = 0
-        for s in dry { let n = dry.filter { $0 == s }.count; if n > most { best = s; most = n } }
-        return best
+        guard 2 * dry.count >= day.count else { return tongue == .de ? "grau" : "gray" }
+        var best = "gray", most = 0, bestCode = 3
+        for h in day where skies[h.code] != nil {
+            let n = dry.filter { $0 == skies[h.code] }.count
+            if n > most { best = skies[h.code]!; bestCode = h.code; most = n }
+        }
+        return tongue == .de ? called(bestCode, tongue: .de) : best
     }
     /// How likely it is, in steps of ten, and the hour it is most likely in. The night only counts when the day is dry. `snow`: only that.
     private static func wet(_ all: [Hour], snow: Bool = false) -> (Int, Hour?) {
@@ -158,44 +179,96 @@ struct WeatherSky {
         return (Int(((top?.chance ?? 0) / 10).rounded()) * 10, top)
     }
     /// Around which hour today, in which part of a day further off.
-    private func when(_ h: Hour, _ now: Date) -> String {
+    private func when(_ h: Hour, _ now: Date, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            if Self.midnight(h.at) == Self.midnight(now) { return h.at <= now ? "gerade" : "gegen \(clock(h.at, tongue: .de))" }
+            let t = Self.hour(h.at)
+            return t < 6 ? "in der Nacht" : t < 12 ? "am Vormittag" : t < 18 ? "am Nachmittag" : "am Abend"
+        }
         if Self.midnight(h.at) == Self.midnight(now) { return h.at <= now ? "right now" : "around \(clock(h.at))" }
         let t = Self.hour(h.at)
         return t < 6 ? "during the night" : "in the " + (t < 12 ? "morning" : t < 18 ? "afternoon" : "evening")
     }
     /// "rain likely around 3 pm", "a 40 percent chance of rain in the evening", or "" when it stays dry. `alone`: as a sentence.
-    private func rain(_ all: [Hour], _ now: Date, when timed: Bool = true, alone: Bool = false) -> String {
+    private func rain(_ all: [Hour], _ now: Date, when timed: Bool = true, alone: Bool = false, tongue: Tongue = .en) -> String {
         let (chance, top) = Self.wet(all)
         guard chance >= 30, let top else { return "" }
-        let what = Self.what(top), at = timed ? " " + when(top, now) : ""
+        let what = Self.what(top, tongue: tongue), at = timed ? " " + when(top, now, tongue: tongue) : ""
+        if tongue == .de {
+            if chance >= 60 { return alone ? "Wahrscheinlich gibt es\(at) \(what)." : "wahrscheinlich \(what)\(at)" }
+            return alone ? "Es gibt eine \(chance)-Prozent-Chance auf \(what)\(at)." : "einer \(chance)-Prozent-Chance auf \(what)\(at)"
+        }
         if chance >= 60 { return alone ? "\(what.capital) is likely\(at)." : "\(what) likely\(at)" }
         return alone ? "There is a \(chance) percent chance of \(what)\(at)." : "a \(chance) percent chance of \(what)\(at)"
+    }
+
+    private static let deWeek = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+    private static func deSpanLabel(_ label: String) -> String {
+        var out = label
+        let reps: [(String, String)] = [
+            ("right now", "gerade"), ("now", "jetzt"), ("later today", "später heute"),
+            ("tonight", "heute Abend"), ("today", "heute"), ("tomorrow", "morgen"),
+            ("this weekend", "am Wochenende"), ("next weekend", "nächstes Wochenende"),
+            ("next week", "nächste Woche"), ("the next ", "die nächsten "),
+            (" days", " Tage"), ("this morning", "heute Morgen"), ("this afternoon", "heute Nachmittag"),
+            ("this evening", "heute Abend"), ("this night", "heute Nacht"), ("this", "heute"),
+            (" morning", " Vormittag"), (" afternoon", " Nachmittag"), (" evening", " Abend"), (" night", " Nacht"),
+        ]
+        for (en, de) in reps { out = out.replacingOccurrences(of: en, with: de, options: .caseInsensitive) }
+        for (i, w) in week.enumerated() {
+            out = out.replacingOccurrences(of: w.capital, with: deWeek[i]).replacingOccurrences(of: w, with: deWeek[i])
+        }
+        return out
     }
 
     // MARK: saying it
 
     /// One or two sentences. `full`: with the state or the country.
-    func say(_ day: String, _ about: String, at clocked: Date, full: Bool = false) throws -> String {
+    func say(_ day: String, _ about: String, at clocked: Date, full: Bool = false, tongue: Tongue = .en) throws -> String {
         let now = clocked.addingTimeInterval(shift), there = " in " + (full ? town.full : town.name), to = try Self.span(day, now)
         let hours = self.hours.filter { to.since <= $0.at && $0.at < to.until }
         guard let first = hours.first else { throw Trouble("the forecast only goes \(Self.ahead) days ahead") }
-        if to.days, !["sunrise", "sunset"].contains(about) { return each(hours, to.label, there, about, now) }
+        if to.days, !["sunrise", "sunset"].contains(about) { return each(hours, to.label, there, about, now, tongue: tongue) }
 
+        let de = tongue == .de
         let label = to.label, cur = current, today = to.since <= now
         let part = label == "tonight" || Self.parts.contains { label.hasSuffix(" " + $0.0) }
-        let on = label == "now" ? "right now" : Self.week.contains(label.split(separator: " ")[0].lowercased()) ? "on " + label : label
+        let deLabel = Self.deSpanLabel(label)
+        let on = de
+            ? (label == "now" ? "gerade" : Self.week.contains(label.split(separator: " ")[0].lowercased()) ? "am " + deLabel : deLabel)
+            : (label == "now" ? "right now" : Self.week.contains(label.split(separator: " ")[0].lowercased()) ? "on " + label : label)
+
         if about == "sunrise" || about == "sunset" {
             let up = about == "sunrise"
             var date = Self.midnight(to.since)
-            if up, day.isEmpty, let rose = sun[date]?.rise, rose < now { date += Self.day }              // it is the next one they want
+            if up, day.isEmpty, let rose = sun[date]?.rise, rose < now { date += Self.day }
             let times = sun[date]
             guard let at = up ? times?.rise : times?.set, Self.midnight(at) == date, Self.hour(at) > 0 else { throw Trouble("the sun does not rise and set there that day") }
+            if de {
+                let spoken = date == Self.midnight(now) ? "heute" : date == Self.midnight(now).addingTimeInterval(Self.day) ? "morgen" : "am " + Self.deWeek[Self.weekday(date)]
+                let past = at < now
+                return "Die Sonne \(past ? "ging" : "geht") \(spoken)\(there) um \(clock(at, tongue: .de)) \(up ? "auf" : "unter")."
+            }
             let spoken = date == Self.midnight(now) ? "today" : date == Self.midnight(now).addingTimeInterval(Self.day) ? "tomorrow" : "on " + Self.named(date)
             let past = at < now
             return "The sun \(up ? past ? "rose" : "rises" : past ? "set" : "sets") at \(clock(at)) \(spoken)\(there)."
         }
         if ["rain", "snow", "umbrella"].contains(about) {
-            let snow = about == "snow", take = about == "umbrella" ? "take one: " : ""
+            let snow = about == "snow"
+            if de {
+                let take = about == "umbrella" ? "nimm einen mit: " : ""
+                if today, snow ? Self.snows.contains(cur.code) : cur.code > 50 { return "Ja, \(take)\(there.trimmingCharacters(in: .whitespaces)) \(snow ? "schneit es" : "regnet es") gerade." }
+                if label == "now" {
+                    let next = snow ? "" : rain(hours, now, alone: true, tongue: .de)
+                    return "Nein,\(there) \(snow ? "schneit es" : "regnet es") gerade nicht." + (next.isEmpty ? "" : " " + next)
+                }
+                let (chance, top) = Self.wet(hours, snow: snow)
+                guard chance >= 30, let top else { return "Nein,\(there) ist \(on) \(snow ? "kein Schnee in Sicht" : "es voraussichtlich trocken")." }
+                let whatW = Self.what(top, tongue: .de)
+                let start = chance >= 60 ? "Ja, \(take)es gibt \(on) wahrscheinlich \(whatW)" : "Vielleicht: \(chance) Prozent Wahrscheinlichkeit für \(whatW) \(on)"
+                return start + "\(there)" + (part && !today ? "" : ", " + when(top, now, tongue: .de)) + "."
+            }
+            let take = about == "umbrella" ? "take one: " : ""
             if today, snow ? Self.snows.contains(cur.code) : cur.code > 50 { return "Yes, \(take)it is \(Self.called(cur.code))\(there) right now." }
             if label == "now" {
                 let next = snow ? "" : rain(hours, now, alone: true)
@@ -210,19 +283,43 @@ struct WeatherSky {
         if about == "coat" {
             var low = out.map(\.feels).min() ?? first.feels
             if today { low = min(low, cur.feels) }
+            if de {
+                let rec = low < 7 ? "Ja, eine warme Jacke" : low < 16 ? "Ja, eine leichte Jacke" : "Nein, es geht auch ohne"
+                return "\(rec). Gefühlt wird es am kältesten \(degrees(low, tongue: .de))\(there) \(on)."
+            }
             return "\(low < 7 ? "Yes, a warm one" : low < 16 ? "Yes, a light one" : "No, you will be fine without"). It feels like \(degrees(low)) at the coldest\(there) \(on)."
         }
         if about == "wind" {
             let top = label == "now" ? cur.wind : out.map(\.wind).max() ?? first.wind
+            if de {
+                let w = top < 12 ? "Kaum Wind" : top < 29 ? "Leichter Wind" : top < 50 ? "Ziemlich windig" : "Sehr windig"
+                return "\(w)\(there) \(on), bis zu \(fast(top, tongue: .de))."
+            }
             return "\(top < 12 ? "Hardly any wind" : top < 29 ? "A light wind" : top < 50 ? "Quite windy" : "Very windy")\(there) \(on), up to \(fast(top))."
         }
         let low = hours.map(\.warm).min() ?? first.warm, high = hours.map(\.warm).max() ?? first.warm, warm = about == "warm"
+        if de {
+            if label == "now" || label == "today" {
+                let feels = abs(cur.feels - cur.warm) >= 4 ? ", gefühlt wie \(degrees(cur.feels, tongue: .de))" : ""
+                let line = "In \(full ? town.full : town.name) sind es \(degrees(cur.warm, tongue: .de))\(warm ? "" : ", " + Self.called(cur.code, tongue: .de))\(feels)."
+                let goes = label == "now" ? "" : high >= cur.warm + 2 ? "Später bis zu \(degrees(high, tongue: .de))" : low <= cur.warm - 3 ? "Später bis auf \(degrees(low, tongue: .de))" : ""
+                if warm || label == "now" { return goes.isEmpty ? line : "\(line) \(goes)." }
+                if cur.code > 50 { return goes.isEmpty ? line : "\(line) \(goes)." }
+                let wet = rain(hours, now, tongue: .de)
+                if goes.isEmpty { return line + " " + (wet.isEmpty ? "Es bleibt trocken." : rain(hours, now, alone: true, tongue: .de)) }
+                return "\(line) \(goes)" + (wet.isEmpty ? " und es bleibt trocken." : ", mit \(wet).")
+            }
+            let lead = "\(on.capital)\(there): \(degrees(low, high, tongue: .de))"
+            if warm { return lead + "." }
+            let wet = rain(hours, now, when: !part || today, tongue: .de)
+            return "\(lead), \(Self.mostly(hours, tongue: .de))" + (wet.isEmpty ? " und trocken." : ", mit \(wet).")
+        }
         if label == "now" || label == "today" {
             let feels = abs(cur.feels - cur.warm) >= 4 ? ", but it feels like \(degrees(cur.feels))" : ""
             let line = "It is \(degrees(cur.warm))\(warm ? "" : " and " + Self.called(cur.code))\(there)\(feels)."
             let goes = label == "now" ? "" : high >= cur.warm + 2 ? "It gets up to \(degrees(high)) later" : low <= cur.warm - 3 ? "It goes down to \(degrees(low)) later" : ""
             if warm || label == "now" { return goes.isEmpty ? line : "\(line) \(goes)." }
-            if cur.code > 50 { return goes.isEmpty ? line : "\(line) \(goes)." }                    // what falls now was said already
+            if cur.code > 50 { return goes.isEmpty ? line : "\(line) \(goes)." }
             let wet = rain(hours, now)
             if goes.isEmpty { return line + " " + (wet.isEmpty ? "It stays dry." : rain(hours, now, alone: true)) }
             return "\(line) \(goes)" + (wet.isEmpty ? " and stays dry." : ", with \(wet).")
@@ -234,25 +331,38 @@ struct WeatherSky {
     }
 
     /// Several days: one by one if they are few, else from the coldest to the warmest, and the days with rain.
-    private func each(_ hours: [Hour], _ label: String, _ there: String, _ about: String, _ now: Date) -> String {
-        let days = Dictionary(grouping: hours) { Self.midnight($0.at) }.sorted { $0.key < $1.key }
-        func name(_ d: Date) -> String { d == Self.midnight(now) ? "today" : Self.named(d) }
-        func both(_ h: [Hour]) -> String { degrees(h.map(\.warm).min() ?? 0, h.map(\.warm).max() ?? 0) }
-        let lead = label.capital + there + ": "
+    private func each(_ hours: [Hour], _ label: String, _ there: String, _ about: String, _ now: Date, tongue: Tongue = .en) -> String {
+        let days = Dictionary(grouping: hours) { Self.midnight($0.at) }.sorted { $0.key < $1.key }, de = tongue == .de
+        func name(_ d: Date) -> String { d == Self.midnight(now) ? (de ? "heute" : "today") : (de ? Self.deWeek[Self.weekday(d)] : Self.named(d)) }
+        func both(_ h: [Hour]) -> String { degrees(h.map(\.warm).min() ?? 0, h.map(\.warm).max() ?? 0, tongue: tongue) }
+        let lead = (de ? Self.deSpanLabel(label).capital : label.capital) + there + ": "
         if ["rain", "snow", "umbrella"].contains(about) {
-            let chances = days.map { (name($0.key), Self.wet($0.value, snow: about == "snow").0) }, what = about == "snow" ? "snow" : "rain"
+            let chances = days.map { (name($0.key), Self.wet($0.value, snow: about == "snow").0) }, what = about == "snow" ? (de ? "Schnee" : "snow") : (de ? "Regen" : "rain")
             let sure = chances.filter { $0.1 >= 60 }.map(\.0), may = chances.filter { (30..<60).contains($0.1) }.map(\.0)
+            if de {
+                if sure.isEmpty { return lead + (may.isEmpty ? "kein \(what) in Sicht." : "\(what) möglich \(Self.listed(may, tongue: .de)).") }
+                return lead + "\(what) wahrscheinlich \(Self.listed(sure, tongue: .de))" + (may.isEmpty ? "." : ", möglich \(Self.listed(may, tongue: .de)).")
+            }
             if sure.isEmpty { return lead + (may.isEmpty ? "no \(what) in sight." : "\(what) is possible \(Self.listed(may)).") }
             return lead + "\(what) is likely \(Self.listed(sure))" + (may.isEmpty ? "." : ", and possible \(Self.listed(may)).")
         }
         if days.count <= 3 {
             return lead + days.map { d, h -> String in
                 let (chance, top) = Self.wet(h)
+                if de {
+                    if chance >= 30, let top { return "\(name(d)) \(both(h)), \(Self.what(top, tongue: .de)) \(chance >= 60 ? "wahrscheinlich" : "möglich")" }
+                    return "\(name(d)) \(both(h)), \(Self.mostly(h, tongue: .de)) und trocken"
+                }
                 if chance >= 30, let top { return "\(name(d)) \(both(h)), \(Self.what(top)) \(chance >= 60 ? "likely" : "possible")" }
                 return "\(name(d)) \(both(h)), \(Self.mostly(h)) and dry"
             }.joined(separator: "; ") + "."
         }
         let likely = days.filter { Self.wet($0.value).0 >= 60 }
+        if de {
+            if likely.isEmpty { return lead + both(hours) + ". Kein Tag mit viel Regen." }
+            let snow = likely.allSatisfy { d in Self.wet(d.value).1.map { Self.what($0) == "snow" } ?? false }
+            return lead + both(hours) + ". \(snow ? "Schnee" : "Regen") wahrscheinlich " + (likely.count > days.count - 2 ? "fast jeden Tag." : "am \(Self.listed(likely.map { Self.deWeek[Self.weekday($0.key)] }, tongue: .de)).")
+        }
         if likely.isEmpty { return lead + both(hours) + ". No day with much rain." }
         let snow = likely.allSatisfy { d in Self.wet(d.value).1.map { Self.what($0) == "snow" } ?? false }
         return lead + both(hours) + ". \(snow ? "Snow" : "Rain") is likely " + (likely.count > days.count - 2 ? "nearly every day." : "on \(Self.listed(likely.map { Self.named($0.key) })).")

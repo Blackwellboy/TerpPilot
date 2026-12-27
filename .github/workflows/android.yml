@@ -1,0 +1,27 @@
+name: android
+on:
+  push:
+    branches: [main, next]
+    paths: ['android/**', .github/workflows/android.yml]
+  pull_request:
+    paths: ['android/**', .github/workflows/android.yml]
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: The Java that is on this machine already
+        run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Private words, build and tests
+        run: python3 lab/check.py
