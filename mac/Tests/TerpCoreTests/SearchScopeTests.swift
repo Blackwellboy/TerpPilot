@@ -20,6 +20,8 @@ import Testing
         "Search the log for how to render all 12 layers",
         "Search saved notes for Project Canary",
         "Search browser history for Project Canary",
+        "Search that log for rent", "Search for rent in my chat history",
+        "Search here for logs for rent", "Search here for my notes for rent",
         "Search the log",
         "Search history",
         "Search for project alpha in this chat",
