@@ -118,6 +118,29 @@ def switch(after_headers):
             release.set(); t.join(2); b.kill(); s.shutdown()
 
 
+def buffered():
+    """Dropping from a callback also cuts off the remainder of that same chunk."""
+    class Burst(Service):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            self.wfile.write(b'data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{"content":"first<think>hidden</think>stale"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            self.close_connection = True
+
+    with Server(("127.0.0.1", 0), Burst) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = others(f"http://127.0.0.1:{s.server_port}")
+        got = []
+        def first(text):
+            got.append((threading.get_ident(), text))
+            b.drop()
+        try:
+            answer = b.ask("play", first)
+            return got == [(threading.get_ident(), "first")] and answer["text"] == "first" and b.dropped
+        finally:
+            b.kill(); s.shutdown()
+
+
 def claude(address):
     os.environ["ANTHROPIC_BASE_URL"] = address
     return brain.AnthropicBrain("x", "rules", key="OPENLINE_KEY")
@@ -135,6 +158,8 @@ for name in ("claude", "others"):
     ok = got.get(name) == (1, 2, ["look\n", "look\n"]); bad += not ok; print("ok   " if ok else "WRONG", name, "(calls, requests, answers):", got.get(name))
 ended = cut(); bad += not ended; print("ok   " if ended else "WRONG", "an answer that is given up is cut off at the service too")
 for closed in (True, False): ended = endless(closed); bad += not ended; print("ok   " if ended else "WRONG", "a service that never ends its answer holds neither a thread nor a line,", "once the brain is closed" if closed else "after a moment")
+ok = buffered(); bad += not ok
+print("ok   " if ok else "WRONG", "no stale callback even in the same chunk")
 for headers in (False, True):
     ok = switch(headers); bad += not ok
     print("ok   " if ok else "WRONG", "a dropped reply never stalls or writes into the next request", "after headers" if headers else "before headers")
