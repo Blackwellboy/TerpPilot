@@ -2,6 +2,74 @@ import Foundation
 import Testing
 @testable import TerpCore
 
+@Suite struct DictationVocabularyCommands {
+    @Test func managementRequiresOptInAndDirectInput() {
+        var vocabulary = DictationVocabulary()
+        let save = DictationVocabulary.Command.save(term: "Canary", spoken: "")
+        _ = vocabulary.manage(save, for: .en, direct: true)
+        #expect(vocabulary == DictationVocabulary())
+        #expect(vocabulary.manage(.list, for: .en, direct: true) != .settings)
+        vocabulary.enabled = true
+        _ = vocabulary.manage(save, for: .en, direct: false)
+        #expect(vocabulary.entries(for: .en).isEmpty)
+        #expect(vocabulary.manage(.list, for: .en, direct: false) != .settings)
+        _ = vocabulary.manage(save, for: .en, direct: true)
+        #expect(vocabulary.hints(for: .en) == ["Canary"])
+        #expect(vocabulary.hints(for: .de).isEmpty)
+        #expect(vocabulary.manage(.list, for: .en, direct: true) == .settings)
+        vocabulary.enabled = false
+        _ = vocabulary.manage(.forget("Canary"), for: .en, direct: true)
+        #expect(vocabulary.entries(for: .en).count == 1)
+    }
+
+    @Test func commandsUseTheExistingLanguageListAndKeepTermsOffTheReply() throws {
+        var vocabulary = DictationVocabulary(enabled: true)
+        let en = try #require(DictationVocabulary.command("When I say big query, I mean BigQuery.", for: .en))
+        let de = try #require(DictationVocabulary.command("Wenn ich Längenfeld sage, meine ich Burglengenfeld", for: .de))
+        let reply = vocabulary.manage(en, for: .en, direct: true)
+        #expect(reply == .notice("Saved to dictation vocabulary."))
+        _ = vocabulary.manage(de, for: .de, direct: true)
+        #expect(vocabulary.hints(for: .de) == ["Burglengenfeld"])
+        #expect(vocabulary.apply("big query in Längenfeld", for: .en) == "BigQuery in Längenfeld")
+        #expect(vocabulary.apply("big query in Längenfeld", for: .de) == "big query in Burglengenfeld")
+        let update = try #require(DictationVocabulary.command("In my vocabulary, replace big query with QueryApp", for: .en))
+        _ = vocabulary.manage(update, for: .en, direct: true)
+        #expect(vocabulary.hints(for: .en) == ["QueryApp"])
+        let forget = try #require(DictationVocabulary.command("Vergiss das Wort Längenfeld", for: .de))
+        _ = vocabulary.manage(forget, for: .de, direct: true)
+        #expect(vocabulary.entries(for: .de).isEmpty)
+        #expect(vocabulary.entries(for: .en).count == 1)
+        try vocabulary.add(term: "QueryApp", spoken: "cue app", for: .en)
+        _ = vocabulary.manage(.forget("QueryApp"), for: .en, direct: true)
+        #expect(vocabulary.entries(for: .en).count == 2)
+    }
+
+    @Test func noActivationFromEditsControlsOrWithdrawals() throws {
+        #expect(DictationVocabulary.command("Show my custom words", for: .en) == .list)
+        #expect(DictationVocabulary.command("Welche eigenen Wörter kennst du?", for: .de) == .list)
+        #expect(DictationVocabulary.command("Remember the word Alice", for: .de) == nil)
+        #expect(DictationVocabulary.command("Lerne das Wort Alice", for: .en) == nil)
+        #expect(DictationVocabulary.command("Remember the word Alice", for: .fr) == nil)
+        for text in ["Replace Alice with Bob", "Remove the word Alice", "Ersetze Alice durch Bob",
+                     "When I say that, I mean tomorrow", "Wenn ich das sage, meine ich morgen",
+                     "Alice bedeutet Bob", "Type remember the word Alice", "never mind", "scrap that", "yes", "stop"] {
+            #expect(DictationVocabulary.command(text, for: .en) == nil)
+            #expect(DictationVocabulary.command(text, for: .de) == nil)
+        }
+        var vocabulary = DictationVocabulary(enabled: true)
+        try vocabulary.add(term: "Alice", for: .en)
+        let before = vocabulary
+        for text in ["Remember the word Bob, never mind.", "Forget the word Alice, cancel that",
+                     "When I say A, I mean B, stop", "Remember the word yes", "Remember the word scrap that",
+                     "In my vocabulary, replace yes with Alice", "Remember the word Bob?"] {
+            let command = try #require(DictationVocabulary.command(text, for: .en))
+            _ = vocabulary.manage(command, for: .en, direct: true)
+            #expect(vocabulary == before)
+        }
+        #expect(DictationVocabulary.command("Lerne das Wort Alice, doch nicht!", for: .de) == .withdrawn)
+    }
+}
+
 @Suite struct DictationVocabularyModel {
     @Test func optInByDefaultAndDisabledProducesNoHintsOrReplacements() throws {
         var vocab = DictationVocabulary()
