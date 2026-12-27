@@ -4841,12 +4841,16 @@ class Calls(unittest.TestCase):
                 self.assertFalse(s.standing)
                 self.assertEqual((len(x.cards), x.sent), (1, []))
 
-    def disconnected_watch(self, action="", lost=False, retry_fails=False):
+    def disconnected_watch(self, action="", lost=False, retry_fails=False, *, completing=False):
         """A real returning management job. Only its planner, agent and clock are synthetic."""
         x = Fake(now=1000., up=False, probes=[], waits=[], calls=[], actions=[], local=[], hold=threading.Event())
         x.row = dict(app="codex", id="editor", state="working", updated=0)
+        rows = [x.row]
+        if completing:
+            x.other = dict(x.row, id="reviewer")
+            rows.append(x.other)
         part = Fake(known=[], fresh=0., DO={"agent"})
-        part.look = lambda wait: [dict(app="codex", ok=True, rows=[dict(x.row)])]
+        part.look = lambda wait: [dict(app="codex", ok=True, rows=[dict(r) for r in rows])]
         def serve(step, window):
             x.actions.append(step["act"])
             if step["act"] == "status":
@@ -4900,9 +4904,53 @@ class Calls(unittest.TestCase):
         s.jobs.get = get_after
         s.jobs.put((s.epoch, SESSIONS, [], None))
         self.until(s, lambda: s.standing)
-        x.row.update(state="needs_you", updated=1)
+        x.row.update(state="done" if completing else "needs_you", updated=1)
         self.until(s, lambda: len(x.calls) == 2)
         return x
+
+    def test_management_outage_on_completion_keeps_watching_other_sessions(self):
+        x = self.disconnected_watch(completing=True)
+        s = x.s
+        start = x.now
+        x.hold.set()
+        self.until(s, lambda: not s.standing or x.now >= start + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 2)
+        self.assertEqual(s.standing.last["codex"], {("editor", "done", None), ("reviewer", "working", None)})
+
+        # Reconnecting alone must not replay the completed job.
+        x.up = True
+        back = x.now
+        self.until(s, lambda: not s.standing or x.now >= back + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 2)
+        x.other.update(state="needs_you", updated=2)
+        self.until(s, lambda: len(x.calls) >= 3 or not s.standing)
+        asked = x.now
+        self.until(s, lambda: not s.standing or x.now >= asked + 120)
+        self.assertTrue(s.standing)
+        self.assertIn(("reviewer", "needs_you", 2), s.standing.last["codex"])
+        self.assertEqual(len(x.calls), 3)
+        self.assertEqual(x.actions, [])
+
+    def test_another_session_can_ask_while_a_completion_is_offline(self):
+        x = self.disconnected_watch(completing=True)
+        s = x.s
+        x.hold.set()
+        self.until(s, lambda: not s.standing or len(x.probes) >= 2)
+        self.assertTrue(s.standing)
+        x.other.update(state="needs_you", updated=2)
+        question = x.now
+        self.until(s, lambda: not s.standing or x.now >= question + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 2)
+        x.up = True
+        self.until(s, lambda: len(x.calls) >= 3 or not s.standing)
+        back = x.now
+        self.until(s, lambda: not s.standing or x.now >= back + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 3)
+        self.assertEqual(x.actions, [])
 
     def test_management_outage_yields_to_typing_and_resumes_once(self):
         x = self.disconnected_watch()

@@ -682,9 +682,9 @@ class Watch:
                 and not any(state == "needs_you" for rows in self.last.values() for _, state, _ in rows))
 
     def defer(self, error):
-        """Only unanswered, read-only management passes are eligible. A
-        reachable port buys one fresh look, never a loop of model calls."""
-        if not self.managing or self.resumed or not self.alerts:
+        """After a read-only pass, keep observing even if one session
+        just finished. Only a pending question needs a fresh planner call."""
+        if not self.managing or self.resumed or not (self.alerts or self.no_alerts()):
             return False
         self.reconnected = False
         self.outage = error.host, error.port
@@ -778,11 +778,13 @@ class Watch:
                         self.partial_notice = True
                         self.announcement = self.notice(now, only_partial=True)
                         self.last, self.due = now, partial
-                        if not self.alerts:
+                        if self.reconnected and not self.alerts:
                             self.outage = None
                         return self.epoch, self.goal, [], self
                     self.last = now
-                    if not self.alerts:
+                    # A quiet local poll cannot establish planner connectivity.
+                    # Keep collecting new questions while probes back off.
+                    if self.reconnected and not self.alerts:
                         self.outage = None
                         s.push(t="working", text=self.line + ". Say Stop to finish.")
                     elif self.reconnected and (live := {name for name, _ in self.alerts} & self.live):
