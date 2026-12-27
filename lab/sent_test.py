@@ -2,9 +2,11 @@
 
     python lab/sent_test.py                                             through a real session, with a model server of its own. No window, no real model
     TERPPILOT_LAB=sent python lab/aside.py lab/sent_test.py window         the whole app: a practice page, a private window and a private site in a test Chrome, and the panel itself
+    python lab/hidden.py session_stop                                    typed requests, a mistaken finish and the real Stop button, on two practice pages
+    python lab/hidden.py session_chess                                   the same bar, a full game and Stop during a replay
     TERPPILOT_LAB=sent python lab/sent_test.py copy                        the copy button of the real panel, with a clipboard of its own: never his
 """
-from here import LAB, ROOT, SCRATCH
+from here import SCRATCH
 import json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +22,10 @@ def check(name, ok, seen=""):
     print("PASS" if ok else "FAIL", name, "" if ok else f"| {seen!r}"[:1800], flush=True)
 
 
+class AfterStop(str):
+    """Only this response may find the client already gone."""
+
+
 class Model(BaseHTTPRequestHandler):
     """A model server that writes down every question exactly as it came over the wire."""
     protocol_version, got, says, wait = "HTTP/1.1", [], [], 0
@@ -31,6 +37,12 @@ class Model(BaseHTTPRequestHandler):
         say = '{"do":"look"}'
         if not text.startswith("Warm up"): self.got.append((text, picture)); say = self.says.pop(0) if self.says else '{"do":"answer","say":"Fine."}'; say = say(text) if callable(say) else say; time.sleep(self.wait)
         if say == "DOWN": self.send_response(400); self.send_header("Content-Length", "2"); self.end_headers(); return self.wfile.write(b"{}")
+        try:
+            self.stream(say)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            if not isinstance(say, AfterStop): raise
+
+    def stream(self, say):
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers(); self.close_connection = True
         half = len(say) // 2
         for choices, more in (([dict(index=0, delta=dict(content=say[:half]), finish_reason=None)], {}), ([dict(index=0, delta=dict(content=say[half:]), finish_reason=None)], {}), ([dict(index=0, delta={}, finish_reason="stop")], {}), ([], dict(usage=dict(prompt_tokens=30000, completion_tokens=2, total_tokens=3)))):
@@ -44,6 +56,37 @@ steps = lambda *s: "\n".join(json.dumps(x) for x in s)
 flat = lambda v: json.dumps(v, ensure_ascii=False)
 
 
+def counts():
+    """Only logical model attempts during the task, even after the timeline fills."""
+    import sent
+    book = sent.Book()
+    def ask(role="plan"):
+        return book.ask(dict(use="local", model="private-name", to="", role=role, rules=1), "private-question", None, 0)
+    book.begin("")
+    for _ in range(sent.CALLS + 3): ask()
+    book.begin("spoken request")
+    ask("web")
+    ask("other")
+    book.over("spoken request", "stopped", "", 271)
+    ask()                                     # still on the timeline, after it was over
+    v = book.view()
+    check("spoken read-ahead and all later attempts through Stop count, even past the detail limit", v["attempts"] == dict(planner=sent.CALLS + 3, other=2) and v["left"] == 6 and len(v["parts"]) == sent.CALLS, v["attempts"])
+    check("the shareable summary only adds numbers", f"Task duration 271 ms. Planner attempts {sent.CALLS + 3}. Other model attempts 2." in v["report"] and "Details omitted for 6 additional calls." in v["report"] and "private-" not in v["report"], v["report"][:600])
+    book.begin("without a model")
+    book.over("without a model", "done", "", 0)
+    ask("other")
+    v = book.view()
+    check("later work cannot turn a local shortcut into a model request", v["attempts"] == dict(planner=0, other=0) and v["parts"][0]["after"] and "Task duration 0 ms." in v["report"], v)
+    book.begin("still working")
+    for _ in range(sent.CALLS + 2): ask()
+    book.list[-1].calls[-1].wall = cutoff = time.time() + 1        # even where many calls share the same tick
+    book.forget(cutoff)
+    check("after a partial Forget the retained calls are not claimed as an exact total", book.view()["attempts"] is None)
+    book.forget()
+    ask("other")
+    check("Forget clears even the calls without details", book.view()["attempts"] == dict(planner=0, other=1) and book.view()["left"] == 0)
+
+
 def rules():
     import soak_test as soak, app, parts, privacy, sent
     mind = dict(use="local", model="qwen3.8-27b-of-berta.gguf", address=f"http://127.0.0.1:{served()}/v1", context=200000, sees=True, effort="", extra={}); parts.where = lambda m: ("here", "127.0.0.1", int(m["address"].split(":")[2][:-3]))
@@ -52,6 +95,7 @@ def rules():
 
     # exactly what went over the wire, and nothing that did not
     check("before the first request the page is empty, warming up is no request", view()["of"] == 0, view())
+    counts()
     for i in range(30):
         Model.says[:] = [[steps(dict(do="remember", note=f"thing {i}"), dict(do="look")), '{"do":"answer","say":"Noted."}'], ['{"do":"think","needs":"nothing"}', "It depends on you."], []][i % 3]; ask(f"request number {i}")
         kept = [(c.text, c.picture) for c in book.list[-1].calls]
@@ -61,10 +105,14 @@ def rules():
     v = view(2); a, step, b = v["parts"]; check("a request, in order: asked, the step, asked again", [x["kind"] for x in v["parts"]] == ["call", "step", "call"] and v["goal"] == "request number 27" and v["status"] == "answer" and v["say"] == "Noted.", v)
     check("what he wanted, in words", any(p["title"] == "What you asked" and p["lines"][0] == "request number 27" for p in a["sent"]), a["sent"]); check("and what the model wrote", b["got"] == ["Say: Noted."] and a["got"][-1] == "Look again", (a["got"], b["got"]))
     check("the times fit together", 0 <= a["at"] <= a["at"] + a["first"] <= a["at"] + a["ms"] <= b["at"] + 50 and b["at"] + b["ms"] <= v["ms"] + 50 and a["at"] <= step["at"], (a["at"], a["first"], a["ms"], step["at"], b["at"], v["ms"]))
+    check("one request with two planner attempts", v["attempts"] == dict(planner=2, other=0), v["attempts"])
     v = view(1); check("a hard question: who was asked", [x["role"] for x in v["parts"]] == ["plan", "other"] and v["parts"][1]["got"] == ["It depends on you."] and v["parts"][0]["to"] == "", v)
+    check("the thinker counts separately from the planner", v["attempts"] == dict(planner=1, other=1), v["attempts"])
     n = len(Model.got); ask("Add milk to my shopping list"); v = view(); check("done without a model: the page says that", v["goal"].startswith("Add milk") and not [x for x in v["parts"] if x["kind"] == "call"] and len(Model.got) == n and "No model was asked." in v["report"], v)
     Model.says[:] = ["DOWN"]; ask("something"); v = view(); check("no answer: which one, and why", v["status"] == "error" and v["parts"][-1]["wrong"], v)
+    check("an unanswered planner request counts", v["attempts"]["planner"] >= 1 and f"Task duration {v['ms']} ms." in v["report"], v["attempts"])
     Model.wait = 1.5; r = soak.later(s, "a slow one"); time.sleep(.7); v = view(); check("while it is at work", v["live"] and v["goal"] == "a slow one" and v["parts"][0]["ms"] is None, v); s.stop(); r(10); Model.wait = 0; check("stopped", view()["status"] == "stopped", view())
+    check("an in-flight planner attempt still counts after Stop", v["attempts"] == view()["attempts"] == dict(planner=1, other=0), view()["attempts"])
 
     # a window he began to speak at, then the request
     book.begin(""); early = book.ask(dict(use="local", model="m", to="", role="plan", rules=1), "He has just begun to say something.", None, 0); early.end = time.perf_counter(); time.sleep(.02); book.begin("close it"); book.over("close it", "done", "Closed.", 5)
@@ -117,6 +165,8 @@ def rules():
     Model.says[:] = ["DOWN"] * 3; ask("the Alpenrose again"); lines = view()["report"].split("\n"); why = [x for x in lines if "why: " in x]; check("and a request that ended with an error says why, without a word of it", why and re.search(r"why: \w+ brain\.\w+:\d+", why[-1]) and lines[-1].endswith("ended: error") and "Alpenrose" not in "".join(lines), lines); print("\n".join("     " + x for x in why)); Model.says[:] = []
     pondered = s.think; s.think = lambda goal, *_: {}[goal]; Model.says[:] = ['{"do":"think","needs":"nothing"}']; ask("why is the Alpenrose red"); s.think = pondered; lines = view()["report"].split("\n"); check("one that broke off in app.py as well", re.search(r"why: KeyError app\.carry_out:\d+", "\n".join(lines)) and "Alpenrose" not in "".join(lines), lines)
 
+    report_privacy()
+
     # forgetting, room, speed
     Model.says[:] = []; ask("the plumber is called Hedwig"); ask("Forget the last ten minutes"); check("forget the last ten minutes takes it, through the real session", "Hedwig" not in flat([view(i) for i in range(view()["of"])]) and not any(c for r in book.list for c in r.calls), [view(i) for i in range(view()["of"])])
     log = "".join(p.read_text("utf-8", "replace") for p in soak.OUT.rglob("*") if p.is_file() and p.name != "mode.json.log"); check("nothing of what was sent is in a file", "Goal:" not in log and "Alpenrose" not in log.replace("Clicked Alpenrose", ""), re.findall(".{80}Goal:.{80}", log)[:2])
@@ -132,6 +182,38 @@ def rules():
 PAGE = """<!doctype html><title>%s</title><h1>%s</h1><p>%s</p><label>Password <input type=password value="Rhododendron99"></label><button onclick="document.querySelector('h1').textContent+=' %s'">%s</button>"""
 SITE = {"/shop": ("Practice shop", "Shop", "Edelweiss is on the shelf", "watered", "Water Alpenrose"), "/secret": ("Secret garden", "Garden", "Enzian grows in the dark", "picked", "Pick Arnika"), "/bank": ("Statement", "Account", "Balance 9981", "paid", "Pay Hedwig")}
 HIS = "Edelweiss|Alpenrose|Secret garden|Enzian|Arnika|Statement|9981|Hedwig|Rhododendron"
+
+
+def report_privacy():
+    """A failed request with a custom deployment name, a local filename and a pasted query token."""
+    import parts, sent
+    from unittest.mock import patch
+
+    def failed(account):
+        setup = parts.read(said=dict(brain=dict(use="local", model=rf"C:\Models\team-{account}backup.gguf"),
+                                     thinker=dict(use="api", maker="openai", model=f"gpt-4.{account}")))
+        secret = f"Bearer fake-{account} account-{account}@example.invalid notes-{account}.txt"
+        book = sent.Book()
+        book.begin("read the notes")
+        call = book.ask(dict(use="api", model=f"gpt-6.2?access_token={account}b", role="plan", to=secret, rules=42), secret, None, 0)
+        call.out = [secret]
+        call.wrong = RuntimeError("authentication failed " + secret)
+        book.note("fault", dict(error=call.wrong, code=secret))
+        book.over("read the notes", "error", secret, 3250)
+        request = book.list[-1]
+        request.at = call.at = 1.0
+        call.first, call.end, request.over = 1.25, 4.0, 4.25
+        request.marks = [(4.0, *m[1:]) for m in request.marks]
+        with patch.object(parts, "shown", return_value=setup):
+            return book.view()["report"]
+
+    first, second = failed("194030271821"), failed("479357281627")
+    check("a report never copies account numbers from models, paths, credentials or failed replies",
+          first == second and not re.search(r"194030271821|Bearer|example\.invalid|\.txt|access_token", first))
+    check("safe error categories and timings remain", all(x in first for x in ("why: RuntimeError", "it is signed out", "+0.25 s  its first word", "+3.25 s  ended: error")))
+    for name, want in [(r"C:\cache\qwen3.8-27b-of-berta.gguf", "qwen 3.8 27b"), ("gpt-6.2-sol", "gpt 6.2 sol"),
+                       ("claude-sonnet-5-6", "claude sonnet 5 6"), ("custom-token=27b", ""), ("qwen-27backup", "qwen")]:
+        check("a report only describes recognized model labels", sent.model(dict(use="local", model=name)) == ("local model " + want).rstrip())
 
 
 class Site(BaseHTTPRequestHandler):
@@ -157,6 +239,174 @@ def app_(name, only):
     mind = dict(use="local", model="qwen3.8-27b", address=f"http://127.0.0.1:{served()}/v1", context=200000, sees=True, effort="", extra={}); parts.where = lambda m: ("here", "127.0.0.1", int(m["address"].split(":")[2][:-3]))
     parts.NOW = parts.read("none"); parts.NOW["brain"], parts.NOW["thinker"] = dict(mind), dict(mind); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = "none", "off", ["privacy"]
     server = app.Server(port=app_test.port(47690), only=only, logs=home / "data/calls"); server.run(); return home, server, stage.shell(server.port, server.key, home / "data/shell.json", "--show-in-captures=1", "--test")
+
+
+def session(chess=False):
+    """A single running session. Only the practice browser is a target, and only the bar can give orders."""
+    import aside, ctypes, tempfile
+    desk = ctypes.create_unicode_buffer(128)
+    aside.u.GetThreadDesktop.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(aside.u.GetThreadDesktop(aside.k.GetCurrentThreadId()))
+    if not (os.environ.get("TERPPILOT_LAB") and aside.u.GetUserObjectInformationW(handle, 2, desk, ctypes.sizeof(desk), None) and desk.value == aside.NAME):
+        raise RuntimeError("Run this on a separate desktop with python lab/hidden.py session_stop")
+    outside = []
+    def local_only(event, args):
+        if event in ("socket.connect", "socket.getaddrinfo", "socket.gethostbyname", "socket.sendto"):
+            at = args[1] if event in ("socket.connect", "socket.sendto") else args[0]
+            if (at[0] if isinstance(at, tuple) else at) not in ("127.0.0.1", "::1", "localhost", None, ""):
+                outside.append(event)
+                raise OSError("The practice session is local only")
+    sys.addaudithook(local_only)
+    class Practice(Site):
+        def do_GET(self):
+            if not chess or self.path not in ("/chess", "/again"): return super().do_GET()
+            import session_board
+            body = session_board.HTML.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with tempfile.TemporaryDirectory(dir=SCRATCH, prefix="session-", ignore_cleanup_errors=True) as folder, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, ThreadingHTTPServer(("127.0.0.1", 0), Practice) as site:
+        for http in (model, site):
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+        home = Path(folder)
+        setup = home / "setup.toml"
+        setup.write_text(f'[brain]\nuse = "local"\nmodel = "qwen3.8-27b"\naddress = "http://127.0.0.1:{model.server_port}/v1"\ncontext = 200000\n[voice]\nuse = "none"\n[ears]\nuse = "off"\n[addons]\nuse = ["privacy"]\n', "utf-8")
+        os.environ.update(TERPPILOT_SETUP=str(setup), TERPPILOT_DATA=folder, NO_PROXY="127.0.0.1,localhost")
+        (home / "settings.json").write_text('{"news":false,"language":"en","silent":true}', "utf-8")
+        (home / "learned").write_text("3", "utf-8")
+        import app, bar_test, lab_chrome as chrome, pc, stage
+        app.Session.rehearse = app.Session.watch_escape = lambda self: None
+        pc.player.glance, pc.volume = lambda *a: {}, lambda: None
+        chrome.HOME, chrome.PROFILE = home, str(home / "profile")
+        origin = f"http://127.0.0.1:{site.server_port}"
+        entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+        server = app.Server(port=chrome.port(), only=set(), logs=home / "calls")
+        shell = tab = None
+
+        def wait(what, test, seconds=20):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                if test(): return
+                time.sleep(.05)
+            raise AssertionError(f"Timed out waiting for {what}: {results()}, {len(Model.got)} provider requests")
+
+        def messages(kind):
+            with server.seen.mutex:
+                return [m for _, m in server.seen.queue if m.get("t") == kind]
+
+        def results():
+            return [m["status"] for m in messages("result")]
+
+        def bar(code):
+            return bar_test.ask(server, window="capsule", js=code)
+
+        def type_in(text, *answers):
+            if server.session is not s or Model.says:
+                raise AssertionError("session replaced or earlier request did not use its planned responses")
+            Model.says[:] = answers
+            s.desktop.front = hwnd
+            server.push(t="write")
+            wait("the input", lambda: bar("typing && document.activeElement === $('box')") is True)
+            bar_test.ask(server, window="capsule", keys=[dict(type="char", keyCode=c) for c in text])
+            wait("the complete typed request", lambda: bar("$('box').value") == text)
+            bar_test.ask(server, window="capsule", keys=[dict(type=k, keyCode="Enter") for k in ("keyDown", "char", "keyUp")])
+            wait("the request from the bar", lambda: any(m.get("page") and m.get("text") == text for m in messages("type")))
+
+        def button(label, start=0):
+            # A correction may only contain what changed since the previous look.
+            for text, _ in reversed(Model.got[start:]):
+                found = re.findall(r'(?:\[|"id":)(\d+)(?:\] button "|,"role":"button","name":")' + re.escape(label), text)
+                if found: return int(found[-1])
+            raise AssertionError(f"No control for {label!r} in this task")
+
+        def press(label, proof):
+            def respond(text):
+                return steps(dict(do="click", id=button(label)), dict(do="done", expect=[dict(shows=proof)], say="Done."))
+            return respond
+
+        def late(answer):
+            def respond(text):
+                reply = answer(text)
+                entered.set()
+                if not release.wait(20) or not messages("stopping"): return "DOWN"
+                returned.set()
+                return AfterStop(reply)
+            return respond
+
+        def play():
+            import session_board as board
+            from horizon_script import GAME
+            def clicks(start):
+                def square(name):
+                    return lambda text: steps(dict(do="click", id=button("Square " + name, start)), dict(do="look"))
+                return list(map(square, board.PRESSES))
+            turns = clicks(len(Model.got))
+            # The check really holds after three moves, but the game isn't over.
+            turns.insert(6, steps(dict(do="done", expect=[dict(shows="Your turn")], say="Game over.")))
+            turns.append(steps(dict(do="done", expect=[dict(shows=board.MATE)], say="White won.")))
+            type_in(GAME, *turns)
+            wait("checkmate", lambda: results() and not s.active, 90)
+            board.verify(tab, stopped=False)
+            check("34 presses and 33 plies to mate, despite a false finish", results() == ["done"] and len(Model.got) == len(turns) and "a move is not the end of the game" in Model.got[7][0], (results(), len(Model.got)))
+            tab.js("location.assign('/again')")
+            wait("a new board", lambda: heading() == "Your turn")
+            replay = clicks(len(Model.got))
+            type_in("Play chess to the end", *replay[:board.STOP], late(replay[board.STOP]))
+            return len(turns) + board.STOP + 1
+
+        try:
+            server.run()
+            chrome.PORT = chrome.port()
+            first = origin + ("/chess" if chess else "/shop")
+            browser, hwnd = chrome.start(Fake(call=lambda *a, **k: None), first)
+            if not hwnd: raise AssertionError("No practice window")
+            server.only.add(browser.pid)
+            tab = chrome.Tab(next(p["webSocketDebuggerUrl"] for p in chrome.pages() if p["url"] == first))
+            heading = lambda: tab.js("document.querySelector('h1')?.innerText")
+            server.session = s = app.Session(server.push, server.only, server.logs)
+            shell = stage.shell(server.port, server.key, home / "shell.json", "--test")
+            if shell is None: raise AssertionError("The Electron shell is missing")
+            wait("the capsule", lambda: server.socket and getattr(server, "windows", None))
+            wait("the ready bar", lambda: bar("ready") is True)
+            if chess:
+                before_next = play()
+            else:
+                if heading() != "Shop": raise AssertionError("Bad initial page")
+                type_in("water one", steps(dict(do="done", expect=[dict(shows="watered")], say="Already watered.")), press("Water Alpenrose", "watered"))
+                wait("the corrected result", lambda: results() and not s.active)
+                check("a false done is challenged, then exactly one click", results() == ["done"] and len(Model.got) == 2 and "watered" in Model.got[1][0] and "Already watered" not in messages("result")[0]["text"] and heading() == "Shop watered", (results(), heading()))
+                type_in("water another one", late(press("Water Alpenrose", "watered")))
+                before_next = 3
+            wait("the delayed provider request", entered.is_set, 45 if chess else 20)
+            wait("the active Stop button", lambda: bar("!$('main').hidden && !$('main').disabled && $('main').textContent === 'Stop'") is True)
+            bar("$('main').click();1")
+            wait("Stop from the bar", lambda: any(m.get("page") for m in messages("stop")) and messages("stopping"), 5)
+            release.set()
+            wait("the stopped result", lambda: returned.is_set() and len(results()) >= 2 and not s.active)
+            if chess:
+                import session_board
+                session_board.verify(tab, stopped=True)
+            check("the late click did not run", results() == ["done", "stopped"] and heading() == ("Your turn" if chess else "Shop watered"), (results(), heading()))
+            tab.js("location.assign('/secret')")
+            wait("the second practice page", lambda: heading() == "Garden")
+            type_in("pick one", press("Pick Arnika", "picked"))
+            wait("the next result", lambda: len(results()) >= 3 and not s.active)
+            check("the same session accepts the next task once", server.session is s and results() == ["done", "stopped", "done"] and len(messages("stop")) == 1 and len(Model.got) == before_next + 1 and not Model.says and heading() == "Garden picked", (results(), heading(), len(Model.got)))
+            check("all requests stayed on this PC and the microphone stayed off", not outside and not messages("offer") and not messages("ear"), outside)
+        finally:
+            release.set()
+            if shell and shell.poll() is None:
+                server.push(t="shell", do="quit")
+                try: shell.wait(5)
+                except subprocess.TimeoutExpired: subprocess.run(["taskkill", "/F", "/T", "/PID", str(shell.pid)], capture_output=True, timeout=10)
+            if tab: tab.close()
+            chrome.stop()
+            if server.session: server.session.close()
+            site.shutdown(); model.shutdown()
 
 
 def window():
@@ -227,7 +477,7 @@ def inner():
 
 if __name__ == "__main__":
     part = (sys.argv[1:] or ["rules"])[0]
-    try: dict(rules=rules, window=window, copy=copy, inner=inner)[part]()
+    try: dict(rules=rules, window=window, session=session, chess=lambda: session(chess=True), copy=copy, inner=inner)[part]()
     except Exception: import traceback; traceback.print_exc(); check(f"{part} ran", False)
     if "soak_test" in sys.modules:
         sys.modules["soak_test"].clear_up()

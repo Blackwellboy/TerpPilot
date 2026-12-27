@@ -42,6 +42,12 @@ class Range(stand.Cells):
     @property
     def Locked(self): got = {k not in self.s.unlocked for k in self.keys()}; return got.pop() if len(got) == 1 else None
     @property
+    def EntireRow(self):
+        if self.s.visibility == "missing": return stand.bag()
+        if self.s.visibility == "busy": raise Refused(BUSY)
+        states = {r in self.s.hidden for r in range(self.box[0], self.box[2] + 1)}
+        return stand.bag(Hidden=states.pop() if len(states) == 1 else None)
+    @property
     def MergeArea(self): return next((Range(self.s, *m) for m in self.s.merged if m[0] <= self.box[0] <= m[2] and m[1] <= self.box[1] <= m[3]), self)
     def Select(self):
         if self.s.stuck: raise Refused(-2147352567, "Select method of Range class failed")
@@ -51,7 +57,9 @@ class Range(stand.Cells):
 
 class Sort(stand.Sort):
     """Rows that a filter hides stay where they are."""
+    applied = 0
     def Apply(self):
+        self.applied += 1
         kept = {k: v for k, v in self.s.raw.items() if k[0] in self.s.hidden}; rows = [r for r in range(self.where.box[0], self.where.box[2] + 1) if r not in self.s.hidden]
         if not kept: return super().Apply()
         (key, order), x, x2 = self.by[0], self.where.box[1], self.where.box[3]; old = dict(self.s.raw)
@@ -60,6 +68,7 @@ class Sort(stand.Sort):
 
 class Sheet(stand.Sheet):
     merged, hidden, unlocked, stuck, FilterMode, Visible = (), (), (), False, False, -1
+    visibility = "available"
     def __init__(self, book, name): super().__init__(book, name); self.Sort = Sort(self)
     def Range(self, at): r = super().Range(at); return Range(self, *r.box)
     def Activate(self):
@@ -92,6 +101,47 @@ def merged():
     got = x.do(put="Budget", at="A1"); check("  and so does the first of them", got == "Filled in A1." and x.sheet.raw[1, 1] == "Budget", got)
     got = x.do(put="Costs", at="A1:C1"); check("  and one title for all of them, as they are marked when he clicks there", got == "Filled in A1:C1." and x.sheet.raw[1, 1] == "Costs", got)
     got = x.do(put=[["Plan", "May", "June"]], at="A1"); check("  but three different ones do not", got.startswith("NO:") and "B1" in got and x.sheet.raw[1, 1] == "Costs", got); x.close()
+
+
+def sort_visibility():
+    rows = [["Item", "Price"], ["Rug", 120.0], ["Zebra", 250.0], ["Desk", 40.0]]
+    def command(x, key):
+        x.host.terppilot.past.begin()
+        step = x.o.quick("sort by " + key, DEVICE)
+        return step and said(lambda: x.o.serve(step, DEVICE) or x.o.told(step))
+
+    for case, key, options in (
+            ("filtered names", "item", dict(hidden=[3], FilterMode=True)),
+            ("filtered prices", "price", dict(hidden=[3], FilterMode=True)),
+            ("manually hidden row", "item", dict(hidden=[3])),
+            ("all rows hidden", "item", dict(hidden=[2, 3, 4])),
+            ("missing visibility", "item", dict(visibility="missing")),
+            ("busy visibility", "item", dict(visibility="busy")),
+            ("filter during setup", "item", {})):
+        x = Excel(rows, **options)
+        if case == "filter during setup":
+            setup = x.sheet.Sort.SetRange
+            def hide(area):
+                setup(area)
+                x.sheet.hidden, x.sheet.FilterMode = [3], True
+            x.sheet.Sort.SetRange = hide
+        old = dict(x.sheet.raw)
+        got = command(x, key)
+        check(f"{case}: no partial sort", got and got.startswith("NO:") and "filter" in got
+              and not x.sheet.Sort.applied and x.sheet.raw == old, (got, x.sheet.Sort.applied, x.sheet.raw))
+        x.close()
+
+    for hidden in ([], [8]):
+        x = Excel(rows, hidden=hidden, FilterMode=bool(hidden))
+        if hidden: x.sheet.raw[8, 1] = "Separate table"
+        old = dict(x.sheet.raw)
+        got = command(x, "item")
+        order = [[x.sheet.raw[r, c] for c in (1, 2)] for r in (2, 3, 4)]
+        check(f"visible sort with hidden rows {hidden}", got == "Sorted 3 rows by Item"
+              and x.sheet.Sort.applied == 1 and order == sorted(rows[1:]), (got, order))
+        ok, message = undo.take(x.host.terppilot, {})
+        check("visible sort can still be undone", ok and x.sheet.raw == old, (message, x.sheet.raw))
+        x.close()
 
 
 def filtered():
@@ -212,7 +262,7 @@ def times():
     got = office.Excel(x.book).values((0, 0, 0, 2)); check("a time of day is told as a time, not as a day in 1899", got == [["08:30", "2026-03-02 08:30", "2026-03-02"]], got); x.close()
 
 
-for part in (merged, filtered, forms, sheets, picked, busy, slow, counted, abroad, quotes, numbers, times):
+for part in (merged, filtered, sort_visibility, forms, sheets, picked, busy, slow, counted, abroad, quotes, numbers, times):
     try: part()
     except Exception as e: check(f"{part.__name__} ran to its end", False, e)
 print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); raise SystemExit(not all(good))

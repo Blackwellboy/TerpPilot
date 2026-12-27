@@ -321,8 +321,11 @@ def whole():
     q = Room("way back", yes=True); q.m.notes.save(["My wife is Ana", "I own a boat"]); q.says("Forget everything you know about me"); t = held(q.m.notes.path, .8); said = q.back(); t.join(); check("everything was forgotten, and the undo fails while another program has the notes: he hears it", not said[0] and "memory.md cannot be" in said[1] and not q.m.notes.all(), (said, q.m.notes.all()))
     q.back(); check("and the next undo brings all of them back", q.m.notes.all() == ["My wife is Ana", "I own a boat"], q.m.notes.all())
     import privacy; p = privacy.Privacy.__new__(privacy.Privacy); p.host, p.fresh = r.host, lambda s: None; r.s.file, r.s.outside, r.s.notes = None, Fake(now=True), n; forget = lambda: p.lately(time.time() - 60)
+    cleared = []
+    r.s.forget_chess = cleared.append
     r.did("open the porch", "More", "Porch"); m.close(); t = held(n.path, .8); got = forget(); t.join(); check("forget the last minutes: it names the notes when they could not follow", got == ["memory.md"] and len(n.all()) == 3, (got, n.all()))
     r.did("open the porch", "More", "Porch"); m.close(); f = open(m.path); got = forget(); f.close(); check("and the ways it learned", got == ["learned.json"] and "porch" in m.path.read_text("utf-8") and not n.all(), (got, n.all())); got = forget(); check("said once more when nobody has them: gone", got == [] and "porch" not in m.path.read_text("utf-8"), got)
+    check("all three attempts invalidate pending game replies, even when a file is held", len(cleared) == 3, cleared)
     r.did("open the porch", "More", "Porch"); m.close(); t = held(m.path, .1); x = memory.Memory(r.host); t.join(); check("held for a moment at the start: it knows what it learned", len(x.ways) == 1, x.ways)
     e = Room("emoji"); e.did("open the porch", "Porch \ud83d"); e.m.close(); e.did("open the attic", "Attic"); e.m.close(); x = memory.Memory(e.host); check("a name cut off in the middle of an emoji does not cost what it learned", len(e.m.ways) == len(x.ways) == 2 and not list(x.path.parent.glob("*.new")), (e.m.ways, x.ways))
     n = pc.Notes(HOME / "wide" / "memory.md"); n.path.parent.mkdir()

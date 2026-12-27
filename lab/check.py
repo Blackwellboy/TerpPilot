@@ -19,7 +19,7 @@ HIDE, CI = 0x08000000 if os.name == "nt" else 0, bool(os.environ.get("GITHUB_ACT
 CHROME = any(Path(os.environ.get(v) or "none", "Google/Chrome/Application/chrome.exe").is_file() for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"))
 
 # The slowest first. Several run at once, so each has to keep to files of its own under the temp folder it is given.
-TESTS = ["envelope_test.py", "soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over", "voice/rules.py talk1", "voice/rules.py talk2", "voice/rules.py paint", "injection_test.py", "doors_test.py", "choices_test.py", "asks_test.py", "ends_test.py", "privacy_test.py", "tongue_test.py", "longtalk_test.py", "ownlanguage_test.py", "aloud_test.py", "bench_test.py", "listen_test.py plain", "rest_test.py words", "sheet_test.py startup", "habits_test.py words heard routines schedules files", "meetings_test.py", "agents_test.py", "t3_test.py", "catchup_test.py", "pulls_test.py", "deeds_test.py", "head_test.py", "pauses_test.py", "parts_test.py", "first_test.py",
+TESTS = ["envelope_test.py", "soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over", "voice/rules.py talk1", "voice/rules.py talk2", "voice/rules.py paint", "injection_test.py", "doors_test.py", "choices_test.py", "asks_test.py", "ends_test.py", "privacy_test.py", "tongue_test.py", "longtalk_test.py", "ownlanguage_test.py", "aloud_test.py", "bench_test.py", "listen_test.py plain", "rest_test.py words", "sheet_test.py startup", "habits_test.py words heard routines schedules files", "meetings_test.py", "agents_test.py sessions", "agents_test.py on_it", "t3_test.py", "catchup_test.py", "pulls_test.py", "deeds_test.py", "head_test.py", "pauses_test.py", "parts_test.py", "first_test.py",
          "tunes_test.py plain", "diffs_test.py",
          "instant_test.py", "narrate_test.py",
          "pulse_test.py plain",
@@ -566,7 +566,7 @@ TESTS += ["been_test.py", "scribe_test.py", "truth_test.py"]
 TESTS.append("plaintalk_test.py")
 TESTS.append("formboxes_test.py")
 TESTS.append("joins_test.py")
-TESTS.append("horizon_test.py")
+TESTS += ["horizon_test.py", "chess_history_test.py", "chess_consent_test.py"]
 ELSEWHERE["horizon_page"] = "Chrome and a hidden desktop"
 ELSEWHERE["horizon_schedule"] = "WinForms and a hidden desktop"
 TESTS.append("agentlog_test.py"); STRICT.add("agentlog")
@@ -591,7 +591,8 @@ for practice in "across asks_real attacker_real bulk call controls day drops fol
 
 
 # How long the long ones take on GitHub's machines, in seconds. It only decides what starts first and which machine gets it: a test that is not here runs just the same.
-SECONDS = {"soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over": 148, "voice/rules.py talk1": 90, "voice/rules.py talk2": 90, "agents_test.py": 140,
+SECONDS = {"soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over": 148, "voice/rules.py talk1": 90, "voice/rules.py talk2": 90,
+           "agents_test.py sessions": 62, "agents_test.py on_it": 78,
            "tongue_test.py ko": 132, "gecko_test.py": 113, "hearsay_test.py": 112, "tongue_test.py id vi": 96, "renew_test.py": 95, "mate_test.py": 92,
            "broken_test.py hangs": 85, "tongue_test.py ca he": 82, "longtalk_test.py es de fr pt it": 80, "far_test.py": 74, "tongue_test.py ru uk": 73, "been_test.py": 71, "pauses_test.py": 70, "sheet_test.py startup": 69,
            "tongue_test.py ja zh": 69, "tongue_test.py cs sk hu": 64, "longtalk_test.py ko": 63, "tongue_test.py nl pl sv": 63, "tongue_test.py el bg hr": 61, "narrate_test.py": 60, "tongue_test.py ar hi": 60,

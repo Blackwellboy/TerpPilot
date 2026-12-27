@@ -37,6 +37,34 @@ KINDS = [(re.compile(said, re.I), re.compile(seen, re.I)) for said, seen in (
 NAMED = re.compile(r"\b(?:from|into|in|to|on|with|against|than|of|and|fill|compare|check) (?:the |my |that |our )?(?:\w+ )??([a-z0-9]{4,})\b")
 PLAIN = set("this that these those with from into onto then them they have what which where when about please copy paste compare window windows page pages site other both tabs open here there google chrome microsoft edge brave "
             "number numbers name names first last next line text form list file".split())
+NOTE_APP = re.compile(r"\b(?:obsidian|onenote|notion|evernote|notepad(?:\+\+| plus plus)?)(?![\w+])")
+NOTES = re.compile(r"\b(?:notes?|notepad)\b")
+NOTE_AT = re.compile(r"\b(?:use|using|from|in|into|to|on|with|against|compare|check|and|versus|vs) (?:the |my |our |that |this )?$")
+TOGETHER = re.compile(r" (?=(?:and|with|against|versus|vs|into|to (?:my|the|our)|from (?:my|the|our)) )")
+NOTE_QUESTION = "Which note should I use? Please bring it to the front in the app you named."
+
+
+def defer_notes(goal):
+    """A partial 'use my notes' can still name a different app. Do not even look up candidates yet."""
+    text = goal.casefold()
+    return bool((NOTES.search(text) or NOTE_APP.search(text)) and
+                (SPANS.search(goal) or note_apps(goal)) and (not PLACES.search(goal) or WEIGH.search(goal)))
+
+
+def note_apps(goal):
+    """A named notes app is a source constraint. A title containing its name is not evidence of that app."""
+    text = " ".join(goal.casefold().split())
+    if not NOTE_APP.search(text) or PLACES.search(goal) and not WEIGH.search(goal):
+        return ()
+    if re.search(r"^(?:please )?(?:how (?:do|can|would|should) (?:i|we)|how to|teach me (?:how )?to)\b", text):
+        return ()
+    if not SPANS.search(goal) and not re.search(r"\b(?:read|summari[sz]e)\b", text):
+        return ()
+    names = [m[0] for m in NOTE_APP.finditer(text) if NOTE_AT.search(text[max(0, m.start() - 32):m.start()]) or
+             re.match(r"(?:['’]s)? (?:\w+ ){0,2}notes?\b", text[m.end():m.end() + 80])]
+    if not names or not (NOTES.search(text) or set(names).intersection(NAMED.findall(text))):
+        return ()
+    return tuple(dict.fromkeys(name.replace(" plus plus", "++") + ".exe" for name in names))
 
 
 NTH = "first second third fourth fifth sixth".split()
@@ -363,10 +391,58 @@ class Across:
         return self.whole(other, where) if hasattr(other, "tap") else f"{where}: {other.describe()[:3000]}{self.more(other, where, most=2600)}"
 
     # ---- what his words are about ---------------------------------------------
-    def meant(self, goal, said, here):
+    def note_windows(self, apps, windows, here):
+        """Resolve all the sources before reading any. Neither a title nor recency can choose a vault."""
+        found = []
+        for app in apps:
+            choices = [x for x in windows if x["app_name"].casefold() == app]
+            active = [x for x in choices if x["window_id"] == here]
+            if len(active or choices) != 1:
+                return None
+            x = (active or choices)[0]
+            if self.host.desktop.shy(x["window_id"]):
+                return None
+            found.append(x)
+        return found if sum(x["window_id"] != here for x in found) <= 2 else None
+
+    @staticmethod
+    def note_ids(chosen):
+        return tuple((x["app_name"].casefold(), x["window_id"], x["pid"]) for x in chosen)
+
+    def note_question(self, goal, window, source=None):
+        """Before planning, ask for a definite source without disclosing other windows or private titles."""
+        if source is not None:
+            source.pop("windows", None)
+            source["question"] = NOTE_QUESTION
+        apps = note_apps(goal)
+        if apps:
+            chosen = self.note_windows(apps, self.host.desktop.windows(age=0), window.at["window_id"] if window else None)
+            if chosen is None:
+                return NOTE_QUESTION
+            if source is not None:
+                source["windows"] = self.note_ids(chosen)
+        if source is not None:
+            source["question"] = ""
+        return ""
+
+    def meant(self, goal, said, here, source=None):
         """The windows and tabs he names besides the one in front, two at most."""
+        apps = note_apps(goal)
+        windows, picked = self.host.desktop.windows(age=0) if apps else self.host.desktop.windows(), []
+        if apps:
+            chosen = self.note_windows(apps, windows, here)
+            if chosen is None or source is not None and self.note_ids(chosen) != source.get("windows"):
+                return None                          # different from an app already in front
+            picked = [dict(window=x, tab=None, note=True) for x in chosen if x["window_id"] != here]
+            # Only independent places such as "with the spreadsheet" may still match a title.
+            said = " ".join(s for s in TOGETHER.split(said) if not NOTE_APP.search(s) and not NOTES.search(s)
+                            and not re.match(r"and (?:answer|tell|summari[sz]e|explain|reply|respond|write)\b", s))
+            if len(picked) == 2 or not said.strip():
+                return picked
         spots = []
-        for x in self.host.desktop.windows():
+        for x in windows:
+            if apps and (NOTE_APP.fullmatch(x["app_name"].casefold().removesuffix(".exe")) or self.host.desktop.shy(x["window_id"])):
+                continue
             browser = x["app_name"].casefold() in BROWSERS
             for t in (page.tabs(x["window_id"]) if browser else []) or [None]:
                 shows = not t or t["selected"]
@@ -375,7 +451,7 @@ class Across:
                                   seen=title if browser else f"{title} {x['app_name'].casefold().removesuffix('.exe')}"))
         late = list(self.host.desktop.seen)                     # titles, the one he saw last at the end
         fresh = lambda s: late.index(reflex.bare(s["title"])) if reflex.bare(s["title"]) in late else -1
-        if other := OTHER.search(goal):
+        if not apps and (other := OTHER.search(goal)):
             spots = [s for s in spots if not s["front"]]
             if re.match(r"(?i)tab|page|site", other[1] or other[2]) and any(s["mine"] for s in spots):
                 near = [s for s in spots if s["mine"]]
@@ -384,29 +460,60 @@ class Across:
             return [s for s in spots if not s["tab"] and not s["window"]["minimized"]][:1]      # the windows come in the order he used them
         out = [[s for s in spots if seen.search(s["seen"])] for word, seen in KINDS if word.search(said)]
         out += [[s for s in spots if word in words.clean(s["title"])] for word in dict.fromkeys(NAMED.findall(said)) if word not in PLAIN]
-        picked = []
         for group in out:
             if group and not any(s["front"] or s in picked for s in group):         # it can be the one in front that he means
                 picked.append(max(group, key=lambda s: (sum(x in said for x in words.clean(s["title"]) if len(x) > 3 and x not in PLAIN), fresh(s), not s["tab"])))
         return picked[:2]
 
-    def beside(self, goal, window, still=False):
+    def beside(self, goal, window, still=False, source=None):
         """What the brain should know when his words reach into another window: (text, {number: window} for those it can go on in at once).
         still: he may not be done talking, so nothing on his screen may move yet."""
-        if window is None or not SPANS.search(goal) or PLACES.search(goal) and not WEIGH.search(goal):
+        if still and defer_notes(goal):
+            return "", {}
+        if source is not None:
+            source["question"] = NOTE_QUESTION
+        result = self._beside(goal, window, still, source)
+        if result is None:
+            return "", {}
+        if source is not None and "windows" in source:
+            # Desktop.windows normally caches the driver list for two seconds.
+            # If the source was closed or replaced during the read, discard it.
+            now = self.note_windows(note_apps(goal), self.host.desktop.windows(age=0), window.at["window_id"])
+            if now is None or self.note_ids(now) != source["windows"]:
+                return "", {}
+        if source is not None:
+            source["question"] = ""
+        return result
+
+    def _beside(self, goal, window, still, source):
+        apps = note_apps(goal)
+        if source is not None and "windows" in source:
+            if not window or not apps:
+                return None
+            for app, hwnd, pid in source["windows"]:
+                if hwnd == window.at["window_id"] and (window.at.get("pid") != pid or window.app.casefold() != app):
+                    return None
+        if window is None or not (SPANS.search(goal) or apps) or PLACES.search(goal) and not WEIGH.search(goal):
             return "", {}
         said = HERE.sub(" ", goal.casefold())
-        if not OTHER.search(goal) and not any(word.search(said) for word, _ in KINDS) and set(NAMED.findall(said)) <= PLAIN:
+        if not apps and NOTE_APP.search(goal.casefold()) and NOTES.search(goal.casefold()):
+            return "", {}                                       # an app mentioned as a topic does not authorize a generic notes read
+        if not apps and not OTHER.search(goal) and not any(word.search(said) for word, _ in KINDS) and set(NAMED.findall(said)) <= PLAIN:
             return "", {}                                       # no word for another place, so nothing is even looked up
-        spots = self.meant(goal, said, window.at["window_id"])
-        if not spots and not OTHER.search(goal):
+        spots = self.meant(goal, said, window.at["window_id"], source)
+        if spots is None:
+            return None
+        if not spots and (not OTHER.search(goal) or apps):
             return "", {}
         d, lines = self.host.desktop, []
         near = {d.numbers[window.at["window_id"]]: window}
         for s in spots:
             n = d.numbers[s["window"]["window_id"]]
             if not s["tab"]:
-                near[n] = other = d.at(s["window"]).look()
+                other = d.at(s["window"]).look()
+                if s.get("note") and (other.app.casefold() != s["window"]["app_name"].casefold() or d.shy(s["window"]["window_id"])):
+                    return None
+                near[n] = other
                 lines.append(f"\nWindow {n} was read as well.\n{other.describe()[:12_000]}{self.more(other, f'window {n}', still=still)}")
                 continue
             where = f"tab {s['tab']['id']} of window {n}"

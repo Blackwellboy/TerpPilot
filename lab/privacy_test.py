@@ -36,8 +36,9 @@ PLAIN = ["Set a timer for 10 minutes", "what is 47 times 1200", "put 1200 in the
 
 def session(privacy):
     """A session without its windows and voices: only what it keeps."""
-    import app, pc, undo
+    import app, door, pc, undo
     s = app.Session.__new__(app.Session)
+    s.lane = door.Lane()
     s.data, s.logs, s.file, s.hush, s.head, s.terppilot, s.jobs, s.pushed = HOME / "data", HOME / "data/calls", None, False, None, None, None, []
     s.push = lambda **m: s.pushed.append(m); s.forget(); s.state, s.pending, s.active, s.goals, s.outcome, s.last = "idle", None, None, 0, None, None
     s.renew = lambda: s.pushed.append(dict(t="renewed"))
@@ -125,7 +126,14 @@ def rules():
         a.file.write_text('{"kept":')
         check("the unreadable queue is reported even with the agents off", not p.agents(now-600)[1] and a.file.read_text() == '{"kept":')
         a.file.unlink()
+    s.chess_report, s.chess_saved = "Older game", now - 3600
+    s.forget_chess(now - 600)
+    check("an older requested game result survives the cutoff", s.chess_report == "Older game")
+    s.chess_report, s.chess_saved = "Last game", now - 20
+    revision = s.chess_revision
     told = ask("Forget the last ten minutes.")
+    check("the recent game report and permission for a late reply are gone",
+          not s.chess_report and s.chess_revision > revision)
     check("unfinished saves go even with the parts switched off, his own file and older ones stay", not any(x.exists() for x in half) and other.exists() and old.exists())
     other.unlink()
     left = text()

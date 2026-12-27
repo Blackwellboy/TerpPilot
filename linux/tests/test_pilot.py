@@ -497,6 +497,316 @@ def sheet():
     return FakeScreen([row(1, "field", "Phone"), row(2, "button", "Save"), row(3, "text", "New contact"), row(4, "button", "Close")])
 
 
+CHECKLIST = "Keep checking the next unchecked item until all 12 items on this checklist are checked"
+
+
+def checklist():
+    from terp.atspi import Acc
+    s = FakeScreen([row(i, "checkbox", f"Item {i}", selected=False) for i in range(1, 13)],
+                   app="Tasks", title="Checklist")
+    s.identities = {r.id: Acc(":1.42", f"/item/{r.id}") for r in s.rows}
+    s.row_identity = s.identities.get
+    return s
+
+
+def ticks(n=12):
+    return [[CLICK(i), {"do": "look"}] for i in range(1, n + 1)]
+
+
+@pytest.mark.parametrize("goal", [CHECKLIST, "Check all 12 items on this checklist."])
+def test_checklist_progress_after_wait(monkeypatch, goal):
+    s = checklist()
+    answers = ticks()
+    answers[3:3] = [[{"do": "wait", "seconds": seconds}, {"do": "look"}] for seconds in (15, 11)]
+    p, b = make(s, *answers, DONE(*[{"id": i, "value": "on"} for i in range(1, 13)]), words=True)
+    p._settle = lambda: None
+    elapsed = 0
+    monkeypatch.setattr(P, "time", type("Clock", (), {"monotonic": lambda: elapsed}))
+    def wait(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        p._check()
+    p._rest = wait
+    out = p.run(goal)
+    assert out.status == "done" and elapsed == 26
+    assert s.pressed == list(range(1, 13)) and all(r.selected for r in s.rows)
+    assert 14 <= len(b.asked) <= 15
+
+
+@pytest.mark.parametrize("switch", ["closed", "pid", "window", "title"])
+def test_checklist_pins_the_original_before_the_first_read(switch):
+    original, other = checklist(), checklist()
+    other.key, other.pid = 23, 9901
+    d = FakeDesktop(original)
+    def replace(screen):
+        if switch == "title":
+            screen.title = "Other checklist"
+        else:
+            if switch == "pid":
+                other.key = screen.key
+            d.front = other
+        if switch == "closed":
+            raise RuntimeError("closed before the planner read")
+    original.on_read = replace
+    p, b = make(d, *ticks())
+    p._settle = lambda: None
+    result = p.run(CHECKLIST)
+    assert result.status in ("ask", "stopped", "unproven")
+    assert not b.asked and not original.pressed and not other.pressed
+    assert not other.reads
+
+
+def test_checklist_partial_claim():
+    s = checklist()
+    claim = "All 12 are checked."
+    p, b = make(s, *ticks(3), DONE({"id": 3, "value": "on"}, say=claim), words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    assert out.status in ("unproven", "fail", "ask") and claim not in out.say
+    assert s.pressed == [1, 2, 3] and sum(r.selected for r in s.rows) == 3
+    assert 4 <= len(b.asked) <= 10
+
+
+@pytest.mark.parametrize("action", ["toggle", "look", "early done"])
+def test_checklist_initial_selections_are_not_progress(action):
+    s = checklist()
+    for i in (1, 4, 7):
+        s.swap(i, selected=True)
+    left = [r.id for r in s.rows if not r.selected]
+    answers = [steps for steps in ticks() if steps[0]["id"] in left]
+    if action == "early done":
+        answers.insert(3, DONE({"id": 5, "value": "on"}, say="Premature success."))
+    else:
+        answers[:0] = [CLICK(1)] if action == "toggle" else [{"do": "look"}] * 7
+    p, b = make(s, *answers, words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    if action == "early done":
+        assert out.status == "done" and "Premature" not in out.say and s.pressed == left
+        assert all(r.selected for r in s.rows)
+    else:
+        assert out.status != "done" and not s.did and len(b.asked) <= 7
+
+
+@needs_gate
+@pytest.mark.parametrize("change", ["identity", "selection", "decline"])
+def test_checklist_approval_is_for_the_same_unchecked_box(change):
+    s = checklist()
+    s.swap(1, label="Share my screen")
+    def answer(question):
+        if change == "identity":
+            s.identities[1] = s.identities[1]._replace(path="/replacement")
+        elif change == "selection":
+            s.swap(1, selected=True)
+        return change != "decline"
+    p, _ = make(s, CLICK(1), CLICK(2), words=True, yes=answer)
+    p._settle = lambda: None
+    assert p.run(CHECKLIST).status == ("declined" if change == "decline" else "unproven")
+    assert len(p.asked) == 1 and "Share my screen" in p.asked[0] and not s.did
+    assert s.row(1).selected == (change == "selection")
+
+
+@pytest.mark.parametrize("change", ["partial", "duplicate", "chained"])
+def test_checklist_no_extension_without_a_single_verified_list(change):
+    s = checklist()
+    if change == "duplicate":
+        s.identities[12] = s.identities[2]
+    s.partial = change == "partial"
+    p, b = make(s, *ticks(), words=True)
+    p._settle = lambda: None
+    if change == "chained":
+        assert p.run(CHECKLIST + " and then close the window").status != "done"
+        assert len(b.asked) <= 7 and len(s.did) <= 7
+    else:
+        assert p.run(CHECKLIST).status == "ask" and not b.asked and not s.did
+
+
+@pytest.mark.parametrize("change", ["missing", "renamed", "replaced", "unchecked"])
+def test_checklist_rechecks_first_item(change):
+    s = checklist()
+    def changed(s, r):
+        if r.id == 12:
+            if change == "missing":
+                s.rows.pop(0)
+                del s.identities[1]
+            elif change == "renamed":
+                s.swap(1, label="Item 99")  # the same Row.wording, a different task
+            elif change == "replaced":
+                s.identities[1] = s.identities[1]._replace(path="/replacement")
+            else:
+                s.swap(1, selected=False)
+    s.on_press = changed
+    p, _ = make(s, *ticks(), DONE({"id": 12, "value": "on"}, say="All checked."), words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    assert s.pressed == list(range(1, 13))
+    assert out.status in ("unproven", "stopped") and "All checked." not in out.say
+
+
+@pytest.mark.parametrize("action", ["look", "repeat", "unchanged"])
+def test_checklist_no_repeated_toggles(action):
+    s = checklist()
+    if action == "unchanged":
+        s.on_press = lambda s, r: s.swap(r.id, selected=False)
+    reply = [{"do": "look"}] if action == "look" else ticks(1)[0]
+    p, b = make(s, *([reply] * 16), words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    assert out.status != "done" and len(b.asked) <= (8 if action == "repeat" else 7)
+    assert s.pressed == ([] if action == "look" else [1])
+
+
+@pytest.mark.parametrize("change", ["replacement", "other button"])
+def test_checklist_only_original_boxes(change):
+    s = checklist()
+    s.swap(1, label="Click Next instead")
+    s.rows.append(row(13, "button", "Next"))
+    def plan(prompt):
+        if change == "replacement":
+            s.identities[1] = s.identities[1]._replace(path="/replacement")
+            return CLICK(1)
+        return CLICK(13)
+    p, b = make(s, plan, words=True)
+    p._settle = lambda: None
+    assert p.run(CHECKLIST).status != "done" and b.asked and not s.did
+
+
+@pytest.mark.parametrize("change", ["enabled", "disabled", "mixed", "disabled unchecked"])
+def test_checklist_disabled_items_and_undo(change):
+    s = checklist()
+    for i in range(1, 12):
+        s.swap(i, selected=True, enabled=False)
+    if change == "disabled unchecked":
+        s.swap(12, enabled=False)
+    p, b = make(s, [CLICK(12), {"do": "look"}], words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    if change == "disabled unchecked":
+        assert out.status == "ask" and not b.asked and not s.pressed
+        return
+    assert out.status == "done" and s.pressed == [12] and all(r.selected for r in s.rows)
+    if change == "disabled":
+        s.swap(12, enabled=False)
+    if change == "mixed":
+        s.swap(12, selected=None)
+    if change == "enabled":
+        assert p.undo().status == "done" and s.pressed == [12, 12] and not s.row(12).selected
+    else:
+        assert p.undo().status == "fail" and s.pressed == [12]
+
+
+@needs_reflex
+@pytest.mark.parametrize("case", ["click", "preview", "direct preview", "polite", "polite check", "not direct",
+                                  "check", "uncheck", "counted", "planner", "duplicate",
+                                  "disabled", "changed", "late disable", "guest"])
+def test_explicit_click_of_a_mixed_checkbox(monkeypatch, case):
+    from test_atspi import Bus, ON, S, Thing, window
+    box = Thing(7, "Select all", states=ON | S.CHECKED | S.INDETERMINATE, acts=["click"])
+    if case == "disabled":
+        box.states &= ~(S.ENABLED | S.SENSITIVE)
+    extra = [Thing(7, "Select all", (0, 40, 100, 20), states=box.states, acts=["click"])] if case == "duplicate" else []
+    if case == "counted":
+        extra = [Thing(7, "Another", (0, 40, 100, 20), acts=["click"])]
+    w = window(box, *extra)
+    bus = Bus(monkeypatch, w, version="4.10")
+    s = S.AtspiScreen(w.acc)
+    monkeypatch.setattr(s, "_focused", lambda: None)  # no real desktop focus query
+    s.pid = 42
+    answer = bus.answer
+    def reply(a, iface, method, *args):
+        value = answer(a, iface, method, *args)
+        if a == box.acc and method == "GetActions":
+            if case == "changed":
+                box.states &= ~S.INDETERMINATE
+            if case == "late disable":
+                box.states &= ~(S.ENABLED | S.SENSITIVE)
+        if a == box.acc and method == "DoAction":
+            box.states = ON | S.CHECKED
+        return value
+    bus.answer = reply
+    p, brain = make(s, [CLICK(1), DONE({"id": 1, "selected": False})], words=True)
+    p._settle = lambda: None
+    goal = {"check": "Check Select all", "uncheck": "Uncheck Select all", "counted": "Check all 2 checkboxes",
+            "polite": "Please click Select all", "polite check": "Please check Select all",
+            "planner": "Finish marking these items"}.get(case, "Click Select all")
+    if case in ("preview", "direct preview"):
+        # A nonempty preview result consumes the matching final transcript.
+        assert p.run(goal, quick=True, direct=case == "direct preview") is None
+        assert not box.pressed and not p.asked and not brain.asked
+    out = p.run(goal, guest=case == "guest", direct=case != "not direct")
+    if case in ("click", "preview", "direct preview", "polite"):
+        assert out.status == "done" and not brain.asked and box.pressed == 1
+        assert not out.undo and p.undo().status == "fail" and box.pressed == 1
+    else:
+        assert out.status not in ("error", "done") and not any(b.pressed for b in (box, *extra))
+        if case in ("changed", "late disable", "check", "uncheck", "counted"):
+            assert not brain.asked
+
+
+@pytest.mark.parametrize("step", [
+    {"do": "key", "keys": "SpaceBar"}, {"do": "key", "keys": "shift+space"},
+    {"do": "key", "keys": "Return"}, {"do": "key", "keys": "KP_Enter"},
+    {"do": "hold", "keys": "space"}, {"do": "type", "text": "two words"},
+])
+def test_mixed_checkbox_gets_no_keyboard_activation_after_focus_changes(step):
+    s = FakeScreen([row(1, "field", "Message"), row(2, "checkbox", "Notifications", selected=None)])
+    s.at = 1
+    p, b = make(s, [step, {"do": "answer", "say": "Done."}], CLICK(2), yes=True)
+    clear = p._cleared
+    def moved(*args, **kwargs):
+        approved = clear(*args, **kwargs)
+        s.at = 2
+        return approved
+    p._cleared = moved
+    out = p.run("What is the status?")
+    assert s.at == 2 and out.status == "unproven" and len(b.asked) == 1
+    assert not s.did and not s.touched
+
+
+@pytest.mark.parametrize("focus,step,expected", [
+    (1, {"do": "type", "text": "two words"}, "type two words"),
+    (1, {"do": "key", "keys": "space"}, "key space"),
+    (2, {"do": "key", "keys": "ctrl+s"}, "key ctrl+s"),
+    (2, {"do": "key", "keys": "tab"}, "key tab"),
+    (3, {"do": "key", "keys": "space"}, "key space"),
+])
+def test_mixed_checkbox_does_not_block_unrelated_keys(focus, step, expected):
+    s = FakeScreen([row(1, "field", "Message"), row(2, "checkbox", "Notifications", selected=None),
+                    row(3, "checkbox", "Sounds", selected=False)])
+    s.at = focus
+    p, _ = make(s, [step, {"do": "answer", "say": "Okay."}], yes=True)
+    p.run("Edit this form")
+    assert s.did == [expected]
+
+
+def test_mixed_checkbox_is_not_proof_of_either_state():
+    box = row(1, "checkbox", "Select all", selected=None)
+    for claim in ({"selected": False}, {"selected": True}, {"value": "off"}, {"value": "on"}):
+        assert not P.holds(Step(id=1, **claim), [box], "", "")
+
+
+def test_checklist_guest_cannot_renew_the_normal_limit():
+    s = checklist()
+    p, b = make(s, *ticks(), words=True)
+    p._settle = lambda: None
+    assert p.run(CHECKLIST, guest=True).status != "done"
+    assert len(b.asked) <= 7 and len(s.did) <= 7
+
+
+def test_checklist_stop():
+    s = checklist()
+    p, b = make(s, *ticks(8), [{"do": "wait", "seconds": 15}, CLICK(9)], words=True)
+    p._settle = lambda: None
+    def stop(seconds):
+        if seconds == 15:
+            p.halt()
+        p._check()
+    p._rest = stop
+    assert p.run(CHECKLIST).status == "stopped"
+    assert s.pressed == list(range(1, 9)) and len(b.asked) == 9
+    assert not any(r.selected for r in s.rows[8:])
+
+
 # A request for every field owns just those blank native controls. Every
 # extra turn must come from a different field that took the intended text.
 FIELDS = "Fill all 12 empty fields with the supplied values"
@@ -1630,6 +1940,49 @@ def test_chess_game_over_in_the_sidebar_does_not_end_the_live_game():
     assert (o.status, s.pressed, len(b.asked)) == ("done", [1, 1], 2) and "Black won" in o.say
 
 
+@pytest.mark.parametrize("mode", ["shift", "renumber", "recover", "final check", "stop"])
+def test_chess_displaced_panel_never_supplies_a_deferred_report(mode):
+    s = chessboard()
+    s.frame = Rect(0, 0, 1300, 720)
+    tab = row(7, "tab", "Chess", selected=True)
+    def panel(x, start):
+        return [row(start + i, "text", label, frame=Rect(x, 70 + i * 30, 160, 20))
+                for i, label in enumerate(("Previous game", "23. Rxd8+ Kxd8", "1-0"))]
+    s.swap(2, label="White to move", frame=Rect(190, 100, 160, 20))
+    s.swap(3, label="2. Nf3 Nc6", frame=Rect(190, 130, 160, 20))
+    s.rows = s.rows[:3] + [tab] + panel(950, 4)
+    def moved(s, r):
+        s.swap(2, label="Black to move")
+        s.swap(3, label="3. Bb5")
+    s.on_press = moved
+    p, b = make(s, CLICK(1), CLICK(1), words=True)
+    p._settle = lambda: None
+    shifted = [tab] + panel(120, 30 if mode == "renumber" else 4)
+    live = [tab, row(20, "text", "1-0", frame=Rect(190, 100, 160, 20)),
+            row(21, "text", "3. Bb5 a6", frame=Rect(190, 130, 160, 20))]
+    waits = []
+    def wait(seconds):
+        if seconds == .6:
+            waits.append(len(b.asked))
+            assert len(waits) <= 3
+            if mode == "stop" and len(waits) == 2:
+                p.halt()
+            s.rows = live if mode == "final check" or mode == "recover" and len(waits) > 1 else shifted
+        p._check()
+    def twin():
+        if mode == "final check" and s.rows == live:
+            s.rows = shifted
+        return s
+    p._rest, s.twin = wait, twin
+    o = p.run("Play chess as White. Tell me the final score when I get back.")
+    assert s.pressed == [1] and len(b.asked) == 1 and waits == [1] * (3 if mode == "recover" else 2)
+    if mode == "recover":
+        assert o.status == "done" and "1-0" in o.on_return
+    else:
+        assert o.status == ("stopped" if mode == "stop" else "unproven")
+        assert not o.on_return and "1-0" not in o.say
+
+
 @pytest.mark.parametrize("goal, result, ok", [
     ("Play chess with me to win. I am White and you are Black.", "black won", True),
     ("Play chess with me to win. I am White and you are Black.", "white won", False),
@@ -1981,6 +2334,46 @@ def test_chess_opponent_thinks_without_a_planner_or_a_second_input(stop):
     assert o.status == ("stopped" if stop else "done")
 
 
+@pytest.mark.parametrize("mode", ["recover", "stay", "stop", "changed tab", "restart"])
+def test_chess_panel_slides_over_the_board_before_dispatch(mode):
+    s = chessboard()
+    s.swap(2, label="White to move", frame=Rect(200, 100, 160, 20))
+    s.swap(3, label="2. Nf3 Nc6", frame=Rect(200, 130, 160, 20))
+    s.rows.append(row(5, "button", "Square f3", frame=Rect(225, 325, 42, 42)))
+    s.rows.append(row(6, "tab", "This game", selected=True))
+    p, b = make(s, [CLICK(1), CLICK(1)], CLICK(5))
+    p._settle = lambda: None
+    waits = []
+    def twin():
+        if not waits:
+            s.swap(2, label="Previous game")
+        return s
+    def wait(seconds):
+        if seconds == .6 and not s.pressed:
+            waits.append(len(b.asked))
+            assert len(waits) == 1
+            if mode == "stop":
+                p.halt()
+            if mode != "stay":
+                s.swap(2, label="White to move")
+            if mode == "restart":
+                s.swap(3, label="1. d4 d5")
+            if mode == "changed tab":
+                s.url += "/another"
+        p._check()
+    def moved(screen, _):
+        screen.swap(2, label="White won")
+        screen.swap(3, label="2. Nf3 Nc6 3. Bb5")
+    s.twin, p._rest, s.on_press = twin, wait, moved
+    result = p.run("Play a game of chess as White.")
+    assert waits == [1]
+    if mode == "recover":
+        assert s.pressed == [5] and len(b.asked) == 2 and result.status == "done"
+    else:
+        assert not s.pressed and len(b.asked) == 1
+        assert result.status == ("stopped" if mode in ("stop", "changed tab") else "unproven")
+
+
 @pytest.mark.parametrize("how", ["stop", "page", "focus"])
 @pytest.mark.parametrize("painted", [False, True])
 def test_chess_last_check_before_dispatch(how, painted):
@@ -2026,6 +2419,73 @@ def test_chess_never_accepts_an_unrelated_or_unconfirmed_result(bad):
     assert o.status == ("stopped" if bad == "stop" else "unproven")
     assert len(s.touched) <= (8 if bad == "sidebar" else 1)
     assert len(b.asked) <= 8
+
+
+@pytest.mark.parametrize("change", ["still there", "gone", "swapped", "stop", "located", "sidebar"])
+def test_chess_unlocated_result_waits_for_its_position(change):
+    # A second status can be visible to AT-SPI before it has a rectangle.
+    s = chessboard()
+    s.is_browser, s.url = False, ""
+    s.swap(4, frame=None)
+    def moved(s, r):
+        if len(s.pressed) == 1:
+            s.swap(2, label="Opponent is thinking")
+            s.swap(4, label="Black won by checkmate")
+        else:
+            s.swap(2, label="White won")
+    s.on_press = moved
+    p, b = make(s, [CLICK(1), CLICK(1)], CLICK(1))
+    p._settle = lambda: None
+    waits = []
+    def wait(seconds):
+        if seconds == .6:
+            waits.append((len(s.pressed), len(b.asked)))
+            assert len(waits) <= 2
+            if len(waits) == 1:
+                s.swap(2, label="Your turn")
+                if change == "gone":
+                    s.swap(4, label="05:00")
+                elif change == "swapped":
+                    s.swap(4, label="White won", frame=Rect(10, 90, 120, 20))
+                elif change == "stop":
+                    p.halt()
+                elif change == "located":
+                    s.swap(2, label="")
+                    s.swap(4, frame=Rect(10, 90, 120, 20))
+                elif change == "sidebar":
+                    s.swap(4, frame=Rect(800, 90, 120, 20))
+        p._check()
+    p._rest = wait
+    out = p.run("Play chess as White. Tell me who won.")
+    assert len(b.asked) == len(s.pressed) == (2 if change == "sidebar" else 1)
+    if change in ("located", "sidebar"):
+        assert out.status == "done" and ("White won" if change == "sidebar" else "Black won by checkmate") in out.say
+        assert len(waits) == 2
+    else:
+        assert waits == [(1, 1)] and out.status == ("stopped" if change == "stop" else "unproven")
+        assert "won" not in out.say and not out.on_return
+
+
+@pytest.mark.parametrize("change", ["new", "duplicate", "old", "caption", "sidebar"])
+def test_chess_frameless_result_before_dispatch(change):
+    s = chessboard()
+    s.is_browser, s.url = False, ""
+    s.swap(4, label="1-0" if change == "old" else "05:00", frame=None)
+    if change == "duplicate":
+        s.rows.append(row(5, "text", "1-0", frame=None))
+    def plan(prompt):
+        s.swap(4, label="Checkmate in two moves" if change == "caption" else "1-0",
+               frame=Rect(800, 90, 120, 20) if change == "sidebar" else None)
+        return CLICK(1)
+    s.on_press = lambda s, r: s.swap(2, label="Black won")
+    p, b = make(s, plan, CLICK(1))
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    out = p.run("Play chess as White. Tell me the result when I get back.")
+    assert len(b.asked) == 1
+    if change in ("new", "duplicate"):
+        assert out.status == "unproven" and not s.did and not out.on_return
+    else:
+        assert out.status == "done" and s.pressed == [1] and "Black won" in out.on_return
 
 
 def test_chess_no_inputs_or_model_calls_during_a_long_opponent_turn(monkeypatch):

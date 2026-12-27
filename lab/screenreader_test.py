@@ -108,8 +108,19 @@ def answers(b):
     """One key, and the mouse that rests."""
     sent = lambda: [m["yes"] for _, m in list(b.server.seen.queue) if m.get("t") == "answer"]; lit = lambda: b.js("[...document.querySelectorAll('.marked')].map(e=>e.id).join()"); shot = lambda name: bar_test.ask(b.server, window="capsule", picture=str(OUT.parent / f"{name}.png"))
     press = lambda of="k": b.push(t="onekey", of=of); shut = lambda: (b.push(t="held", yes=False), time.sleep(.4)); n = [0]
-    def ask(cursor=None): b.push(**dict(MAIL, of="k")); time.sleep(.15); n[0] = len(sent())
+    def ask(cursor=None): b.push(**dict(MAIL, of="k", dwell="hover")); time.sleep(.15); n[0] = len(sent())
     new = lambda: sent()[n[0]:]
+    b.server.set(answer="buttons"); time.sleep(.3); ask()
+    check("buttons or keys: no scanning and no invitation to say yes", lit() == "" and b.js("spokenCard().includes('Alt + Y') && !spokenCard().includes('Say yes')"))
+    check("even beside right-to-left text the shortcuts stay in yes/no order", b.js(r"""
+        answerHint().startsWith('\u2066') && answerHint().endsWith('Alt + Y / Alt + N\u2069') &&
+        ['yes','no'].every(id=>{const button=$(id),key=button.querySelector('kbd');
+            return key.dir==='ltr' && key.textContent.replaceAll(' ','')===button.getAttribute('aria-keyshortcuts')})
+    """))
+    b.server.set(answer="usual"); time.sleep(.3); press(); time.sleep(.4)
+    check("the open card still needs a deliberate press", new() == [] and b.js("answerHint().includes('Alt + Y')"))
+    bar_test.ask(b.server, window="capsule", keys=[dict(type="keyDown", keyCode="Y", modifiers=["alt"]), dict(type="keyUp", keyCode="Y", modifiers=["alt"])])
+    check("Alt + Y answers the open card", until(lambda: new() == [True]), new()); shut()
     b.js(NONE); b.server.set(answer="key", pace=1); time.sleep(.3); ask(); check("one key: No is marked first, and the card says how", lit() == "no" and "Press F9" in b.js("$('sub').textContent"), (lit(), b.js("$('sub').textContent"))); press(); time.sleep(.2); check("a press in the first moment is none", new() == [])
     check("then Yes", until(lambda: lit() == "yes", 3)); press(); time.sleep(.15); check("a press that comes a little late, meant for No, is no yes", new() == [] and b.js("holding")); shot("key"); press("another"); time.sleep(.4); check("a key press for another question is none", new() == []); press(); press(); press(); time.sleep(.3); check("the key on Yes is one yes, however often it is pressed", new() == [True], new()); shut()
     ask(); check("(No is marked)", until(lambda: b.js("lit==='no'&&!tooSoon()"), 3)); press(); time.sleep(.2); check("the key on No is a no", new() == [False], new()); shut(); press(); time.sleep(.2); check("no question: the key does nothing", new() == [False] and lit() == "")
@@ -121,6 +132,7 @@ def answers(b):
     at = lambda name: b.js(f"(r=>[r.left+r.width/2,r.top+r.height/2])($('{name}').getBoundingClientRect())"); move = lambda x, y, on=None: (bar_test.ask(b.server, window="capsule", keys=[dict(type="mouseMove", x=round(x), y=round(y), globalX=round((on or (x, y))[0]) + 500, globalY=round((on or (x, y))[1]) + 500)]), time.sleep(.05))          # on: where on the screen, if the bar moved and not the mouse. Two moves within one picture are one for the page
     ask(); time.sleep(.8); yes, no, away = at("yes"), at("no"), at("line"); check("the card says how", "Rest the mouse" in b.js("$('sub').textContent")); move(*away); move(*yes); time.sleep(.5); shot("rest"); part = b.js("$('yes').style.getPropertyValue('--rest')"); move(*away); time.sleep(.9); check("the mouse only passes over Yes: no answer, and what was filled is empty again", new() == [] and 20 < float(part.strip("%") or 0) < 80 and b.js("$('yes').style.getPropertyValue('--rest')") == "", (new(), part))
     t = time.time(); move(*yes); done = until(lambda: new(), 3); took = time.time() - t; check("it rests there for the whole second: yes, once", done and new() == [True] and .95 <= took < 1.6, (new(), took)); time.sleep(1.4); move(yes[0] + 2, yes[1]); time.sleep(1.2); check("it stays lying there: not again", new() == [True], new()); shut()
+    check("a hover has its own permission, separate from a click", [m.get("of") for _, m in list(b.server.seen.queue) if m.get("t") == "answer"][-1:] == ["hover"])
     ask(); move(yes[0] + 1, yes[1]); time.sleep(.8); move(yes[0], yes[1]); time.sleep(1.4); check("the next question opens under the mouse: nothing is pressed", new() == [], new()); move(*away); move(*no); until(lambda: new(), 3); check("away and onto No: a no", new() == [False], new()); shut()
     move(*yes); ask(); time.sleep(.8); move(yes[0] + 1, yes[1]); time.sleep(1.3); quiet = new() == []; move(*away); move(*yes); check("it lay on Yes, goes away and comes back: then it counts", until(lambda: new(), 3) and quiet and new() == [True], (quiet, new())); shut()
     ask(); time.sleep(.8); move(*away); move(*away); move(*yes, on=away); time.sleep(1.4); check("the bar slides under a mouse that lies still: nothing is pressed", new() == [], new()); move(yes[0] + 6, yes[1]); check("then he moves it a little there: yes", until(lambda: new(), 3) and new() == [True], new()); shut()

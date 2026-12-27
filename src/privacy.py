@@ -694,6 +694,7 @@ class Privacy:
     def lately(self, since):
         """Everything from then on: on disk, in memory, and in the conversations with the models. Gives the files that another program would not let go of."""
         s, data, held = self.host.s, Path(self.host.data), []
+        s.forget_chess(since)
         # Forget at the source first. A replay or caption started while we empty it
         # must not pick up an old sample after its own copy has already been cleared.
         for name in ("listen", "hearsay", "captions"):

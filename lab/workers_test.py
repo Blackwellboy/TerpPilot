@@ -237,10 +237,15 @@ def gate():
     old.do_finish("It opens at seven."); late.do_finish("There are three of them."); old.heard, old.log.at, old.ended, still_.heard, told.heard = ago, ago, ago + 60, ago, ago; told.tell("and is the lift broken"); [x.save() for x in (old, still_, late)]
     import privacy; from types import SimpleNamespace as Plain; p = privacy.Privacy.__new__(privacy.Privacy); p.fresh = lambda s: None           # what "forget the last ten minutes" calls, with nothing else in it
     p.host = Plain(data=host.data, addons=dict(workers=t), s=Plain(file=None, notes=Plain(new={}), outside=Plain(now=True), terppilot=Plain(past=Plain(lock=threading.Lock(), done=[]))))
+    cleared = []
+    p.host.s.forget_chess = cleared.append
     damaged = W.WORK / ".jobs/7.json"; damaged.write_text("[1]", "utf-8")
     staged = [damaged.with_name(f"{told.id}{end}") for end in (".new", ".json.new")]
     for path in staged: path.write_text(json.dumps(dict(home=t.home, ask="lift broken")))
-    left = lambda: "".join(f.read_text("utf-8") for f in (W.WORK / ".jobs").glob("*")); before, held, now = left(), p.lately(time.time() - 600), left()
+    left = lambda: "".join(f.read_text("utf-8") for f in (W.WORK / ".jobs").glob("*"))
+    since = time.time() - 600
+    before, held, now = left(), p.lately(since), left()
+    check("worker history and pending game reports use the same cutoff", cleared == [since], cleared)
     check("forget the last ten minutes: what he told an agent since, and what it found, is in no note and on no list", all(x in before for x in ("knee clinics", "There are three", "lift broken")) and not held and not any(x in now for x in ("knee clinics", "There are three", "lift broken")) and late not in t.all and not any(f"work/{x.id}" in W.agentlog.BOOK.all for x in (late, told)) and f"work/{old.id}" in W.agentlog.BOOK.all, (held, now[-600:]))
     check("a note without an owner stays, but does not stop him forgetting", damaged.exists() and p.host.s.goals > 0); damaged.unlink()
     check("an agent still at work keeps its note, not an unfinished copy", (staged[0].with_suffix(".json")).exists() and not any(x.exists() for x in staged))

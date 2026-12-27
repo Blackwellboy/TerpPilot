@@ -1,7 +1,7 @@
 """Setting up with a model on his own PC: the card, and what is said and offered while no server has a model yet. The servers are pretend ones on this PC. Nothing is installed,
 started or downloaded, and no real setup file is touched.
 
-    python lab/homemodel_test.py [part ...]      parts: graphics guided pulling elsewhere studio cloud
+    python lab/homemodel_test.py [part ...]      parts: graphics guided pulling elsewhere denied studio cloud
 """
 import builtins, json, os, sys, tempfile, threading, types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,10 +145,66 @@ def elsewhere():
     configure.SERVERS = (("Ollama", 9), ("llama.cpp", s.port)); r = go(address="127.0.0.1"); check("a name without a port: the usual ones are tried", isinstance(r, dict) and r["address"] == s.at, (r, said))
     configure.parts.at_home = lambda m: False
     try:
-        r = go(address="127.0.0.1:9"); check("nothing answers there: what that PC needs", isinstance(r, EOFError) and heard("On that PC", "OLLAMA_HOST=0.0.0.0", "firewall"), said)
+        r = go(address="127.0.0.1:9"); check("nothing answers there: check that PC without opening it up", isinstance(r, EOFError) and heard("On that PC", "server is running", "address, port") and "0.0.0.0" not in str(said), said)
         s2 = serve({"/v1/models": dict(data=[]), "/api/version": dict(version="1")}); go(address=s2.at); check("it answers without a model: nothing is offered for a PC that is not this one", heard("answers, but it has no model yet") and len(asked) == 1, (said, asked)); s2.shutdown()
     finally: configure.parts.at_home = home
     r = go(address="http://pc:80a/v1"); check("an address that is none does not end in a traceback", isinstance(r, EOFError) and heard("No model answers"), (r, said)); s.shutdown()
+
+
+def denied():
+    """A rejection is an answer. Neither the URL nor the server's reason belongs in the explanation."""
+    from unittest.mock import patch
+    from urllib.error import HTTPError
+    at = "https://lab.invalid/private-path/v1"
+    cases = [(401, "-Brain api"), (403, "permission"), (404, "base address"), (429, "Wait"), (503, "server's status")]
+    for code, advice in cases:
+        error = HTTPError(at + "/models", code, "private-reason", {}, None)
+        with patch.object(configure, "get", side_effect=error) as request:
+            r = go(address=at, yes=True)
+            check(f"HTTP {code} at his server: what to do, no response or address echoed",
+                  isinstance(r, SystemExit) and heard(f"HTTP {code}", advice) and "private-" not in str(said)
+                  and not heard("No model answers") and not asked and request.call_count == 1, said)
+            check("  looking around stays quiet", configure.models(at) is None)
+    with patch.object(configure, "get", side_effect=[error, dict(data=[dict(id="mine")])]) as request, \
+            patch.object(configure, "ollama", return_value=None), patch.object(configure, "loaded", return_value=None):
+        r = go("", address=at)
+        check("Enter retries only the original address after refusal", isinstance(r, dict) and r["address"] == at and r["model"] == "mine"
+              and [c.args[0] for c in request.call_args_list] == [at + "/models"] * 2 and "private-" not in str(asked), (r, asked))
+    with patch.object(configure, "get") as request:
+        for address in (at + "?token=private-value", "https://me:private-pass@lab.invalid/v1"):
+            r = go(address=address, yes=True)
+            check("a pasted login is neither tried nor printed", isinstance(r, SystemExit) and not request.called and "private-" not in str(said), said)
+    for code in (401, 403, 429, 503):
+        with patch.object(configure, "get", side_effect=[HTTPError(at, code, "", {}, None), dict(data=[dict(id="other")])]) as request:
+            try: configure.reach("lab")
+            except HTTPError as e: check("no second server after HTTP " + str(code), e.code == code and request.call_count == 1)
+            else: check("the first server's reply matters", False)
+    with patch.object(configure, "SERVERS", (("Lab", 8080),)), patch.object(configure, "get", side_effect=[HTTPError(at, 404, "", {}, None), dict(data=[dict(id="mine")])]):
+        check("a PC name alone still looks on the usual ports even if its web page answers", configure.reach("lab") == ("http://lab:8080/v1", ["mine"]))
+
+    from io import BytesIO
+    def rejected(code):
+        return HTTPError("https://private-user:private-pass@lab.invalid/?token=private-query", code, "private-reason",
+                         {"Authorization": "private-token"}, BytesIO(b"private-body"))
+
+    with patch.object(configure, "SERVERS", (("First", 11434), ("Second", 1234), ("Third", 8080))):
+        for code, advice in ((401, "-Brain api"), (403, "permission"), (429, "Wait"), (503, "server's status")):
+            replies = [OSError() if code == 401 else rejected(404), rejected(405), rejected(code), TimeoutError()]
+            with patch.object(configure.DIRECT, "open", side_effect=replies) as request:
+                r = go(address="lab", yes=True)
+                check(f"bare PC name: HTTP {code} on a usual port is an answer, without any secrets",
+                      isinstance(r, SystemExit) and heard("port 1234", f"HTTP {code}", advice)
+                      and not heard("No model answers") and "private-" not in str(said) and not asked, said)
+                check("  same ports, same timeout, no credential sent",
+                      [c.args[0].host for c in request.call_args_list] == ["lab", "lab:11434", "lab:1234", "lab:8080"]
+                      and all(c.kwargs["timeout"] == 2 and c.args[0].header_items() == [("Content-type", "application/json")]
+                              for c in request.call_args_list))
+        with patch.object(configure, "get", side_effect=[OSError(), rejected(401), dict(data=[dict(id="mine")])]) as request:
+            check("a model list on a later usual port wins over a rejection",
+                  configure.reach("lab") == ("http://lab:1234/v1", ["mine"]) and request.call_count == 3)
+        with patch.object(configure, "get", side_effect=[OSError(), TimeoutError(), OSError(), OSError()]):
+            check("no reply on any port still reports the connection problem",
+                  isinstance(go(address="lab", yes=True), SystemExit) and heard("No model answers at http://lab"), said)
 
 
 def studio():
@@ -175,5 +231,5 @@ def cloud():
 
 
 if __name__ == "__main__":
-    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (graphics, guided, pulling, elsewhere, studio, cloud): part()
+    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (graphics, guided, pulling, elsewhere, denied, studio, cloud): part()
     print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

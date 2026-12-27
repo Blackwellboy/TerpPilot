@@ -12,7 +12,7 @@ from threading import Lock
 from typing import Dict, List, Optional
 from weakref import WeakKeyDictionary
 
-from .core import Adapter, ConnectError, app_names, canonical_app, get_adapter
+from .core import Adapter, ConnectError, ThreadList, app_names, canonical_app, get_adapter
 
 
 def plain(e: Exception) -> str:
@@ -85,7 +85,8 @@ class Hub:
 
     def list(self, limit: int = 60, wait: float = 6.0, only: Optional[List[str]] = None,
              pending: Optional[dict] = None) -> List[dict]:
-        """One slow or closed app never holds up or breaks the others."""
+        """One slow or closed app never holds up or breaks the others.
+        A partial list can be displayed but cannot establish a unique target."""
         names = [n if n in self.apps else canonical_app(n) for n in only] if only else list(self.apps)
         end, out = time.monotonic() + wait, []
         jobs = {n: self._request(n, limit, pending) for n in dict.fromkeys(names)}
@@ -126,7 +127,14 @@ class Hub:
                         pending[n] = ticket
                     raise Late
                 rows = job.result()
-                out.append({"app": n, "ok": True, "why": "", "rows": rows})
+                # A newer target search can supersede a delayed watch read.
+                # Don't widen the watch's baseline when that search went deeper.
+                if len(rows) > limit:
+                    rows = ThreadList(rows, limit)
+                reply = {"app": n, "ok": True, "why": "", "rows": rows}
+                if getattr(rows, "partial", False):
+                    reply["partial"] = True
+                out.append(reply)
             except Late:
                 out.append({"app": n, "ok": False, "why": "it did not answer in time", "rows": []})
             except ConnectError as e:

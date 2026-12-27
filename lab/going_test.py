@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
 import pilot, native, surf
+import across  # noqa: F401  Bind the planner's Windows imports before replacing native.u.
 good = []
 
 

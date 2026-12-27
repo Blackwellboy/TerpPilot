@@ -6,7 +6,7 @@ from types import SimpleNamespace
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path[:0] = [ROOT, LAB]
 import agents, privacy, pulls, reflex, t3_test as t3                            # noqa: E402
-from t3_test import BAD, T, W, check, iso, made, quick, says                       # noqa: E402
+from t3_test import BAD, PRICE_HELPER, T, W, check, iso, made, quick, says         # noqa: E402
 
 START, t3.HOME = time.time(), t3.HOME.with_name("t3pulls")        # of its own: t3_test.py may run at the same time
 said = lambda text: reflex.plain(reflex.gist(text))
@@ -170,7 +170,8 @@ def asks():
     got = hears("Are my PRs merged yet?")
     check("no open ones does not mean all were merged", got == "1 was merged: 1200 (Login). 1 was closed without merging: 134 (Menus).", got)
     check("spoken thousands", hears("Is PR one thousand two hundred merged yet?") == "Yes. Pull request 1200 (Login) was merged 2 days ago.")
-    have(a1=[pull(133), pull(9, "An old one", "merged", mergedAt=iso(9 * 86400))], b2=[pull(140, "Menus", checksState="failing", watch=dict(failedChecks=["tests (3.11)"]))], c3=[pull(12, "Prices", mergeability="conflicting", checksState="passing")], s1=[pull(77, "From a helper", checksState="pending")])
+    have(a1=[pull(133), pull(9, "An old one", "merged", mergedAt=iso(9 * 86400))], b2=[pull(140, "Menus", checksState="failing", watch=dict(failedChecks=["tests (3.11)"]))], c3=[pull(12, "Prices", mergeability="conflicting", checksState="passing")],
+         **{PRICE_HELPER: [pull(77, "From a helper", checksState="pending")]})
     got = hears("How are my PRs doing?")
     check("all of them, what needs him first", got == "Your threads have 4 open pull requests. 140 (Menus) has a failed check, tests (3.11). 12 (Prices) has conflicts. 133 is green, and nothing stands in its way. 77 has checks that are still running.", got)
     check("one by its number, also from another app", hears("Is 133 merged yet?", other) == "Not yet. Pull request 133 (Fix login) is green, and nothing stands in its way.", hears("Is 133 merged yet?", other))
@@ -210,7 +211,8 @@ def asks():
     hides = privacy.names.hides; have(a1=[pull(8)], b2=[pull(9)])
     try: privacy.names.hides = lambda app, title="": "it" if "Login" in title else ""; got = hears("How are my PRs doing?"); check("those of a private thread are left out", "9 (" in got and "8 (" not in got and quick(a, "Is 8 merged yet?", g) is None and "8 " not in a.about_pulls(), got)
     finally: privacy.names.hides = hides
-    have(s1=[pull(77, "Hidden work", repo="org/hidden-repo")], a1=[pull(8)]); helper = next(t for t in W.threads if t["id"].endswith("s1"))["title"]
+    have(a1=[pull(8)], **{PRICE_HELPER: [pull(77, "Hidden work", repo="org/hidden-repo")]})
+    helper = next(t for t in W.threads if t["id"] == PRICE_HELPER)["title"]
     try: privacy.names.hides = lambda app, title="": "it" if title == helper else ""; got = hears("How are my PRs doing?"); check("nor is one that a private helper of a thread opened", "77" not in got and quick(a, "Is 77 merged yet?", g) is None and "Hidden" not in a.about_pulls() and "no thread" in says(lambda: a.serve(dict(act="pulls", of=77, ask="wait"), g)) and not a.eyes, got); privacy.names.hides = lambda app, title="": "it" if "Hidden" in title else ""; got = hears("How are my PRs doing?"); check("or one with a private name itself", "77" not in got and "8 (" in got, got)
     finally: privacy.names.hides = hides
     key = "ghp_" + "abcdefghij0123456789" * 2; have(a1=[pull(8, checksState="failing", watch=dict(failedChecks=[key]))]); got = hears("Did the checks fail on PR 8?"); h.asked = "is my PR ok"; check("no key in the name of a check is said, or gets to the brain", got.startswith("Yes. A check failed") and key not in got + a.about_pulls() + hears("How are my PRs doing?"), got)
@@ -299,6 +301,71 @@ Ask Claude whether the PR has any conflicts | Ask Claude if there are comments o
 Tell Claude the PR passed | Tell Claude the PR failed | Tell Claude the PR is green | Tell Claude the PR can be merged | Ask Claude if the PR is ready | Ask Claude whether the PR has passed CI | Ask Claude for an update on PR 133 | Ask Claude how much longer the PR will take"""
 
 
+def older_links():
+    """The panel is short. A PR lookup and its later checks must still see the owner."""
+    from unittest.mock import patch
+    recent = [t3.thread(f"recent-{i}", f"Recent {i}", i) for i in range(500)]
+    owner = t3.thread("old", "Original work", 8 * 86400, pullRequests=[pull(300, "Far down")])
+    threads = recent + [owner]
+    ad = T.T3Adapter(str(t3.HOME))
+    ad._shell = lambda: dict(threads=threads, projects=W.projects)
+    sent, hidden = [], set()
+    ad.send = lambda row, *args, **kw: sent.append(row["id"]) or {}
+    h, g = t3.agents_test.Host(), t3.Glass("recent-0")
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = agents.Agents(h, t3.Hub(dict(t3=ad)))
+    a.private = lambda app, title="": title in hidden
+    a.session_rules = lambda: frozenset(hidden)
+    a.keep_peeping = lambda: None
+    a.book = a.follow = lambda *args, **kw: None
+    a.seen = lambda *args: "landed"
+    try:
+        a.look()
+        panel = [r["id"] for r in a.known[0]["rows"]]
+        check("the ordinary T3 panel stops at 80 without the old owner",
+              a.known[0].get("partial") and len(panel) == 80 and "old" not in panel)
+        step = quick(a, "Tell me when PR 300 is merged", g)
+        answer = step and says(lambda: a.serve(step, g))
+        check("the old link is found and watched without widening the panel",
+              [x["n"] for x in a.eyes] == [300] and [r["id"] for r in a.known[0]["rows"]] == panel, answer)
+        owner["pullRequests"] = [pull(300, "Far down", "merged", mergedAt=iso(3), seen=1)]
+        with patch.object(agents.pc, "others", return_value=False):
+            a.peep_once()
+            a.peep_once()
+        check("the older thread's merge is heard once and polling sends nothing",
+              len(h.spoken) == 1 and "300" in h.spoken[0] and "merged" in h.spoken[0] and not a.eyes and not sent, h.spoken)
+
+        h.said = "ask the thread for PR 300 to run the tests"
+        for change in ("pending owner", "new request", "replaced request", "private", "duplicate ID", "unchanged"):
+            threads[:] = recent + [owner]
+            owner["pullRequests"] = [pull(300, "Far down")]
+            owner["pendingRuntimeRequest"] = dict(id="before", blocking=True) if change == "replaced request" else None
+            hidden.clear()
+            sent.clear()
+            approved = []
+
+            def approve(what, *args, **kw):
+                approved.append(what)
+                if change == "pending owner":
+                    threads.append(t3.thread("other", "Other work", 8 * 86400, pullRequests=[dict(pull(300), snapshot=None)]))
+                elif change in ("new request", "replaced request"):
+                    owner["pendingRuntimeRequest"] = dict(id="after", blocking=True)
+                elif change == "private":
+                    hidden.add(owner["title"])
+                elif change == "duplicate ID":
+                    threads.append(t3.thread("old", "Other work", 8 * 86400))
+                return True
+
+            h.approve = approve
+            got = says(lambda: a.serve(dict(act="ask", to=["the thread for PR 300"], text="Run the tests."), g))
+            check(f"old PR owner, {change} during approval: verify again before sending",
+                  len(approved) == 1 and owner["title"] in approved[0] and not a.kept and
+                  sent == (["old"] if change == "unchanged" else []) and
+                  (change != "private" or owner["title"] not in str((got, h.spoken, h.logged))), (got, approved, sent))
+    finally:
+        a.close()
+
+
 def changing_targets():
     """A title is no replacement for a link. Approval and window focus can take time."""
     name, original, hides = "the thread for PR 133", W.threads, privacy.names.hides
@@ -309,7 +376,7 @@ def changing_targets():
         bare = dict(pull(133), snapshot=None)
         have(b2=[bare])
         a, h, g, opened, shown = made()
-        for why, links in (("pending link", dict(b2=[bare])), ("pending helper", dict(c3=[pull(133)], s1=[bare])),
+        for why, links in (("pending link", dict(b2=[bare])), ("pending helper", {"c3": [pull(133)], PRICE_HELPER: [bare]}),
                            ("two repositories on one thread", dict(b2=[pull(133), pull(133, repo="someone/other")])),
                            ("two roots", dict(b2=[pull(133)], c3=[pull(133)]))):
             have(**links)
@@ -353,7 +420,7 @@ def changing_targets():
                 ("only checks changed", lambda: have(b2=[pull(133, checksState="pending")]))):
             root.update(title="Fix the Firefox menu", projectId="p1")
             privacy.names.hides = hides
-            owner = "s1" if "helper" in change else "b2"
+            owner = PRICE_HELPER if "helper" in change else "b2"
             have(**({} if change.startswith("title now") else {owner: [pull(133)]}))
             a, h, g, *_ = made("ask the thread for PR 133 to run the tests")
             ad, sent, approved = a.hub["t3"], [], []
@@ -446,7 +513,7 @@ def title_privacy():
         a.private = lambda app, title="": title in hidden
         row = dict(app="claude", title="Pricing", place="Store", id="c1", status="idle")
         a.keep("claude", "Pricing", row, "Draft", False, ask=when != "before approval")
-        a.look = lambda only: [dict(ok=True, rows=[row])]
+        a.look = lambda only, **kw: [dict(ok=True, rows=[row])] if only == ["claude"] else []
         a.hub["claude"].send = lambda c, *x, **kw: sent.append(c["id"]) or {}
         a.seen, a.follow = lambda *args: "landed", lambda *args, **kwargs: None
         if when == "before approval":
@@ -602,6 +669,7 @@ def independent_destinations():
 
 def goes():
     """"The thread for PR 133", wherever a thread can be named."""
+    older_links()
     shared_approval()
     independent_destinations()
     title_privacy()
@@ -760,7 +828,17 @@ def waits():
             elif what == "private": privacy.names.hides = lambda app, title="": "it" if "Login" in title else ""
             else: a.look = lambda *x, **k: [dict(app="t3", ok=False, why="", rows=[])]
             a.peep_once(); n = len(news), len(a.eyes); a.look, W.threads[:], privacy.names.hides = look, all_, hides; a.peep_once(); a.peep_once(); check(f"T3 Code is {what} when the call is over: not said now, not lost, and told once when it is back", n == (0, 1) and len(news) == 1 and not a.eyes, (n, news, a.eyes))
-        helper = next(t for t in W.threads if t["id"].endswith("s1")); was = helper["title"]; a, h, g = fresh(s1=[pull(77, "Hidden work")]); wait(a, g, "PR 77 is merged"); n = len(a.eyes); have(s1=[pull(77, "Hidden work", "merged", mergedAt=iso(4))]); helper["title"] = "Diary"; privacy.names.hides = lambda app, title="": "it" if "Diary" in title else ""; a.peep_once(); check("its helper has a private name by now: he does not hear of it", n == 1 and not news, (n, news)); helper["title"], privacy.names.hides = was, hides
+        helper = next(t for t in W.threads if t["id"] == PRICE_HELPER)
+        was = helper["title"]
+        a, h, g = fresh(**{PRICE_HELPER: [pull(77, "Hidden work")]})
+        wait(a, g, "PR 77 is merged")
+        n = len(a.eyes)
+        have(**{PRICE_HELPER: [pull(77, "Hidden work", "merged", mergedAt=iso(4))]})
+        helper["title"] = "Diary"
+        privacy.names.hides = lambda app, title="": "it" if "Diary" in title else ""
+        a.peep_once()
+        check("its helper has a private name by now: he does not hear of it", n == 1 and not news, (n, news))
+        helper["title"], privacy.names.hides = was, hides
         a, h, g = fresh(a1=[pull(133, checksState="pending")], b2=[pull(133, checksState="pending")]); wait(a, g, "the checks are done on PR 133"); have(a1=[pull(133, checksState="failing", seen=5, watch=dict(failedChecks=["Secret plan"]))], b2=[pull(133, checksState="failing")]); privacy.names.hides = lambda app, title="": "it" if "Login" in title else ""; a.peep_once(); check("the name of the failed check came from a thread that is private now: it is not said", len(news) == 1 and "Secret" not in news[0], news); privacy.names.hides = hides
         a, h, g = fresh(a1=[pull(133)], b2=[pull(140, "Menus")]); wait(a, g, "PR 133 is merged", "PR 140 is merged"); have(a1=[over()], b2=[pull(140, "Menus", "merged", mergedAt=iso(4))]); turns = []; busy[0] = lambda: turns.append(1) or (("call", "Zoom") if len(turns) > 1 else None); a.peep_once(); check("a call begins between two of them: the second one waits", len(news) == 1 and len(a.eyes) == 1, (news, a.eyes)); busy[0] = None; a.peep_once(); check("and comes afterwards", len(news) == 2 and not a.eyes, news)
         a, h, g = fresh(a1=[pull(133)], c3=[pull(140, "Menus")]); wait(a, g, "PR 133 is merged", "PR 140 is merged"); have(a1=[over()], c3=[pull(140, "Menus", "merged", mergedAt=iso(4))]); was, first = W.threads[2]["title"], []
@@ -781,9 +859,37 @@ def waits():
         a.look(); says(lambda: a.serve(quick(a, "Tell me when PR 300 is merged", g), g)); waited = len(a.eyes); [t["pullRequests"][0]["snapshot"].update(state="merged", mergedAt=iso(3)) for t in W.threads if t.get("pullRequests") and t["pullRequests"][0]["number"] == 300]; a.peep_once(); check("one of an old thread is not lost the moment it is merged", waited == 1 and news == ["Pull request 300 (Far down) was merged just now."], (waited, news)); W.threads[:] = [t for t in W.threads if t not in many]
         a.file = t3.HOME / "broken.json"
         for bad in ('{"eyes":[{}]}', '{"eyes":[{"host":"h","repo":"r","n":1,"until":[],"at":1}]}', '{"eyes":[{"host":"h","repo":"r","n":1,"until":{},"at":1}]}', '{"eyes":[{"host":"h","repo":"r","n":1,"until":"merged","at":NaN}]}', '{"eyes":[{"host":"h","repo":"r","n":1,"until":"merged","at":99999999999}]}', '{"eyes":1}', '{"eyes":[{"at":1}]}', '[]', '{"eyes":[{"host":"h","repo":"r","n":1,"until":"never","at":1}, {"host":"github.com","repo":"someone/lamp-shop","n":133,"until":"merged","at":%f}]}' % time.time()): a.file.write_text(bad, "utf-8"); a.left(); check(f"{bad[:40]} on the disk stops nothing", len(a.eyes) == ("lamp-shop" in bad), a.eyes)
-        a.eyes = []; a.file.unlink(); have(a1=[pull(133, "A name for the title")]); a, h, g, *_ = made("ask the login thread what is new", yes=True, at="a1"); a.file = t3.HOME / "open2.json"; disk, keep = [], agents.pc.keep; agents.pc.keep = lambda file, text, *x, **k: disk.append(text) or keep(file, text, *x, **k); says(lambda: a.serve(dict(act="ask", to=["the login thread"], text="What is new?"), g)); agents.pc.keep = keep       # the file itself is gone again once the answer is there
-        check("what waits on the disk says nothing about pull requests", any("receipt" in x for x in disk) and not any(x in y for x in ('"linked"', "A name for", '"pulls"') for y in disk), disk); a.close()
+        a.eyes = []; a.file.unlink()
+        waiting_receipt()
     finally: agents.pc.others = real
+
+
+def waiting_receipt():
+    """Two login threads. Only an unambiguous ask should save a receipt."""
+    from unittest.mock import patch
+    have(a1=[pull(133, "A name for the title")])
+    a, h, g, *_ = made("ask the login thread what is new", yes=True, at="a1")
+    a.file = t3.HOME / "open2.json"
+    disk, keep, before = [], agents.pc.keep, len(W.calls)
+    sent = lambda: [args[2] for args, _ in W.calls[before:] if args[:2] == ["thread", "send"]]
+
+    def record(file, text):
+        keep(file, text)
+        if file == a.file:                      # gone again once the answer is there
+            disk.append(text)
+
+    try:
+        with patch.object(agents.pc, "keep", record):
+            got = says(lambda: a.serve(dict(act="ask", to=["the login thread"], text="What is new?"), g))
+            check("Login page and Old login idea: no guessing by recency",
+                  "Which one" in str(got) and not sent() and not a.kept and not disk, (got, sent(), disk))
+            h.said = "ask the login page thread what is new"
+            got = says(lambda: a.serve(dict(act="ask", to=["the login page thread"], text="What is new?"), g))
+        check("what waits on the disk says nothing about pull requests",
+              sent() == ["a1"] and any(x["conv"]["id"] == "a1" and x.get("receipt") for y in disk for x in json.loads(y)["open"])
+              and not any(x in y for x in ('"linked"', "A name for", '"pulls"') for y in disk), (got, sent(), disk))
+    finally:
+        a.close()
 
 
 def watch_queue():
