@@ -799,6 +799,11 @@ def _another_order(before, join, tail):
     import reflex
     import split
     said = reflex.END.sub("", reflex.START.sub("", tail))
+    # In a how-to question a bare event after a temporal preposition
+    # describes when it happens. "Next reboot" or "restart Chrome" still
+    # carries a distinct command.
+    if join in ("after", "before") and said in ("reboot", "restart", "shutdown", "startup"):
+        return False
     if join == "next" and " " not in said:
         if before.split()[-1] in split.GLUED:    # "for the next restart", "to the next tab"
             return False
@@ -814,16 +819,16 @@ def _another_order(before, join, tail):
                      r"(?: (?:(?:more|a) )?(?:per ?cent(?:age)?(?: points?)?|points?|steps?|levels?|notch(?:es)?))?(?: |$)", amount)
         if not m:
             return False
-        # A sequence marker already introduces a second command. Its level
-        # can have an open-ended destination or time ("in VLC", "in five
-        # minutes from now"). While/before/after also introduce symptoms.
-        if join not in ("while", "before", "after"):
+        # Even "next" can mean "the next volume one chapter at a time".
+        # A level needs a complete ending. Only a sequence can add a free
+        # app name here; "while volume in VLC ..." describes a symptom.
+        rest = amount[m.end():]
+        if join not in ("while", "before", "after") and re.fullmatch(r"in (?:[a-z0-9]+ ){0,4}[a-z0-9]+", rest):
             return True
-        rest = amount[m.end():]             # a qualified setting or another command can follow
         if rest.endswith(" from") and " from now" in tail:  # END strips a final "now"
             rest += " now"
         return (not rest or rest in ("more", "or so", "temporarily", "right away") or
-                bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"in {reflex.SPAN}(?: from now)?", rest)
+                bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"(?:in|after) {reflex.SPAN}(?: from now)?", rest)
                      or wants_it_done(rest) or split.VERBS.match(rest)))
 
     setting = said.replace("-", " ")       # twenty-five, also in volume rules that expect words
