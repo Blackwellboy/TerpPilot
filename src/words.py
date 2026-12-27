@@ -831,6 +831,7 @@ def _another_order(before, join, tail):
             rest += " now"
         return (not rest or rest in ("more", "or so", "temporarily", "right away") or
                 bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"(?:in|after) {reflex.SPAN}(?: from now)?", rest)
+                     or split.SCHEDULE.match(rest) or reflex.ON_CLOCK.match(rest)
                      or wants_it_done(rest) or split.VERBS.match(rest)))
 
     setting = said.replace("-", " ")       # twenty-five, also in volume rules that expect words
