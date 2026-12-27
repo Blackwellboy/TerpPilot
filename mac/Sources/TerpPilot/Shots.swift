@@ -680,6 +680,9 @@ import TerpCore
                 async let pending = t.pretendAsk("Send: “Hi”")
                 await wait(1) { t.phase == .holding }
                 let prompt = t.questionID
+                t.demoHear("Can you stop")
+                t.demoCommit(finishing: true)
+                check("a partial stop cannot take over an approval at release", t.phase == .holding && t.questionID == prompt)
                 t.demoHear("yes")
                 if route == "switch" {
                     t.prefs.buttonApprovals = true
@@ -705,7 +708,128 @@ import TerpCore
                 let accepted = await pending
                 check("approval result for \(route)", accepted == (route == "default" || route == "click"))
             }
+            // Exercise the approval timer itself. A refusal that starts a new
+            // job with the same words is not a successful interruption.
+            for route in ["voice", "buttons", "typed", "revised"] {
+                t.prefs.buttonApprovals = route == "buttons"
+                t.pretend(.listening, "")
+                async let pending = t.pretendAsk("Send: “Hi”")
+                await wait(1) { t.phase == .holding }
+                let replacement = "No, open Calculator instead"
+                if route == "typed" {
+                    var cleared = false
+                    t.sendDraft("Can you stop?", fromLink: true) { cleared = true }
+                    check("a link cannot dismiss an approval", !cleared && t.phase == .holding)
+                    t.sendDraft("Can you stop?") { cleared = true }
+                    check("the owner's typed interruption was submitted", cleared)
+                } else {
+                    t.demoHear(route == "buttons" ? "Scrap that" : "Can you stop")
+                    if route == "revised" { t.demoHear(replacement) }
+                    t.demoPause()
+                }
+                let dismissed = t.phase != .holding
+                if !dismissed { t.reply(false) }
+                let accepted = await pending
+                let expected = route == "revised" ? [replacement] : []
+                check("the approval declines and only an explicit replacement queues (\(route))",
+                      dismissed && !accepted && t.waiting.map(\.goal) == expected)
+                t.stop()
+            }
             t.prefs.buttonApprovals = false
+            // Feed volatile revisions through the same receipt check as the
+            // timer. Use an inert working state, no microphone, job or voice.
+            t.pretend(.working, "Working")
+            for (start, whole) in [("Can you stop", "Can you stop the timer?"), ("Scrap that", "Scrap that idea"),
+                                   ("That’ll do", "That’ll do nicely"), ("I said stop", "I said “stop”")] {
+                t.demoHear(start)
+                t.demoSettleStop(after: 0.2)
+                t.demoSettleStop(after: 1, quiet: 0.1)
+                t.demoHear(whole)
+                t.demoSettleStop(after: 2)
+                check("a revised interruption keeps working: \(whole)", t.line == "Working")
+            }
+            t.demoHear("Can you stop")
+            t.demoBuffer("Can you stop the music?")
+            t.demoSettleStop(after: 1)
+            check("a newer receipt wins before its callback arrives", t.line == "Working")
+            t.demoHear("Scrap that")
+            t.demoBuffer("Scrap that")
+            t.demoSettleStop(after: 1)
+            check("even identical words need the current receipt", t.line == "Working")
+            t.demoHear("Scrap that")
+            t.demoHear("")
+            t.demoSettleStop(after: 1)
+            check("a withdrawn interruption cannot halt a job", t.line == "Working")
+            t.demoHear("That’ll do")
+            t.demoCommit(finishing: true)
+            check("key release cannot rush a spoken interruption", t.line == "Working" && t.demoBuffered == "That’ll do")
+            t.demoSettleStop(after: 1)
+            check("a settled request stops the running job", t.line == "Stopped")
+            t.pretend(.working, "Working")
+            t.demoPlayback("I heard you say, can you stop, before.")
+            t.demoHear("Can you stop")
+            t.demoSettleStop(after: 1)
+            check("playback does not stop itself", t.line == "Working")
+            t.said("Can you stop")
+            check("a typed request during that playback still stops", t.line == "Stopped" && t.waiting.isEmpty)
+            t.demoPlayback("Working on the file.")
+            t.pretend(.working, "Working")
+            t.demoHear("I said stop")
+            t.demoSettleStop(after: 1)
+            check("a distinct settled request can interrupt playback", t.line == "Stopped")
+            t.said("dictation")
+            t.demoHear("Scrap that")
+            t.demoSettleStop(after: 1)
+            check("an extended interruption during playback does not end dictation", t.dictating)
+            t.stop()
+            t.demoPlayback("")
+            t.pretend(.working, "Working")
+            t.demoHear("Stop!")
+            check("legacy Stop still works immediately", t.line == "Stopped")
+            t.stop()
+            // Give the dispatcher two distinct, inert task identities. The
+            // owner of a request can't change while its callback is delayed.
+            for replacement in ["Scrap that", "Stop!", "Open Calculator"] {
+                t.pretend(.working, "First")
+                t.demoJob(Task {})
+                t.demoHear("Can you stop", from: 0, to: 600)
+                t.demoBuffer(replacement)
+                t.demoSettleStop(after: 1)
+                t.demoJob(Task {})
+                t.pretend(.working, "Second")
+                t.demoHear(replacement, from: 0, to: 600)
+                t.demoCommit(finishing: true)
+                t.demoSettleStop(after: 1)
+                check("a delayed revision “\(replacement)” cannot affect another job",
+                      t.line == "Second" && t.waiting.isEmpty && t.demoBuffered == nil)
+                t.demoJob(nil); t.stop()
+            }
+            for fresh in [false, true] {
+                t.pretend(.working, "First")
+                t.demoJob(Task {})
+                t.demoHear("Scrap that", from: 0, to: 600)
+                t.demoHear("", from: 0, to: 600)
+                t.demoJob(Task {})
+                t.pretend(.working, "Second")
+                t.demoSettleStop(after: 2)
+                t.demoHear("Can you stop", from: fresh ? 800 : 0, to: fresh ? 1400 : 600)
+                t.demoSettleStop(after: 1)
+                check("only new audio after a withdrawal can stop the next job (fresh: \(fresh))",
+                      t.line == (fresh ? "Stopping" : "Second") && t.waiting.isEmpty)
+                t.demoJob(nil); t.stop()
+            }
+            t.pretend(.working, "Working")
+            t.said("Can you stop", spoken: true)
+            t.demoHear("Can you")
+            t.demoBuffer("Can you stop")
+            t.demoCommit(finishing: true)
+            check("neither bare speech nor a substituted final receipt bypasses the pause",
+                  t.line == "Working" && t.waiting.isEmpty && t.demoBuffered == nil)
+            t.demoHear("Can you stop")
+            t.demoHear("Can you stop the timer?")
+            t.demoCommit()
+            check("a correction for the same job still queues once", t.waiting.map(\.goal) == ["Can you stop the timer?"])
+            t.stop()
             // Hold the dispatcher in its working state so the actual settled
             // request is visible in the queue without running it.
             for (first, whole, scrolling) in [
@@ -745,7 +869,7 @@ import TerpCore
                 check("a fresh “\(whole)” without scrolling remains a request", later.cancelled && t.waiting.map(\.goal) == [whole])
                 t.stop()
             }
-            for tail in ["Stop!", "Stop stop", "Yes", "Cancel, yes", "the print job", ""] {
+            for tail in ["Stop!", "Stop stop", "Stop, can you stop", "Cancel, scrap that", "Yes", "Cancel, yes", "the print job", ""] {
                 t.pretend(.working, open: true, "Working")
                 t.demoHear(tail.hasPrefix("Cancel") ? "Cancel" : "Stop")
                 let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
@@ -778,6 +902,80 @@ import TerpCore
             t.demoPause()
             check("new speech after a withdrawal can still be queued", t.waiting.map(\.goal) == ["Open Calculator"])
             t.stop()
+            // No withdrawal or cut between jobs. A's provisional phrase is
+            // still pending when the next job hears a standalone “No, stop!”.
+            let stops: [(base: Int64, onset: Int64?, fresh: Bool)] = [
+                (2000, nil, false), (4000, 480, false), (6000, 832, true)
+            ]
+            for sample in stops {
+                t.pretend(.working, "First")
+                t.demoJob(Task {})
+                let age = t.demoSpeechAge
+                t.demoHear("Can you stop", from: sample.base, to: sample.base + 600)
+                t.demoSettleStop(after: 0.2)
+                t.demoJob(Task {})
+                let second = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, "Second", watches: [second])
+                check("the two jobs share the pending phrase (\(sample.base))",
+                      t.demoSpeechAge == age && t.demoBuffered == "Can you stop")
+                if let onset = sample.onset {
+                    t.demoHear("No, stop!", from: sample.base + onset, to: sample.base + 1216)
+                } else {
+                    t.demoHear("No, stop!")
+                }
+                check("only independent audio stops the second job immediately (\(sample.base))",
+                      second.cancelled == sample.fresh && t.line == (sample.fresh ? "Stopping" : "Second") && t.waiting.isEmpty)
+                if sample.fresh, let onset = sample.onset {
+                    t.demoJob(Task {})
+                    let third = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                    t.pretend(.working, "Third", watches: [third])
+                    t.demoHear("No, stop!", from: sample.base + onset, to: sample.base + 1280)
+                    t.demoCommit(finishing: true)
+                    check("a repeated final Stop cannot interrupt a third job", !third.cancelled && t.line == "Third" && t.waiting.isEmpty)
+                } else {
+                    t.demoSettleStop(after: 1)
+                    check("a stale Stop cannot fire later (\(sample.base))", !second.cancelled && t.line == "Second" && t.waiting.isEmpty)
+                }
+                t.demoJob(nil); t.stop()
+            }
+            // No callback reached the assistant before the routine advanced.
+            // A revised hypothesis has the same owner as the delayed original.
+            for (i, revision) in ["", "I said stop", "Stop", "Open Calculator"].enumerated() {
+                let start = Int64(8000 + i * 2000)
+                t.pretend(.working, "First")
+                t.demoJob(Task {})
+                t.demoHear("Wrong window, stop", from: start, to: start + 600, deliver: false)
+                t.demoJob(Task {})
+                t.pretend(.working, "Second")
+                t.demoDeliver()
+                if !revision.isEmpty { t.demoHear(revision, from: start, to: start + 600) }
+                t.demoSettleStop(after: 1)
+                check("late first transcript and revision “\(revision)” cannot reach the next job",
+                      t.line == "Second" && t.demoBuffered == nil && t.waiting.isEmpty)
+                t.demoHear("Wrong window, stop", from: start + 800, to: start + 1500)
+                t.demoSettleStop(after: 1)
+                check("a new interruption still reaches the second job (\(i))", t.line == "Stopping")
+                t.demoJob(nil); t.stop()
+            }
+            for mode in ["distinct", "echo", "revised", "late echo", "late command", "new job"] {
+                t.pretend(.working, "Working")
+                t.demoJob(Task {})
+                t.demoPlayback(mode == "echo" ? "I said stop before." : "Can you stop the timer?")
+                t.demoHear("I said stop")
+                t.demoSettleStop(after: 0.3)
+                t.demoSpeechEnded()
+                if mode == "revised" { t.demoHear("I said stop the timer") }
+                if mode == "new job" { t.demoJob(Task {}) }
+                t.demoPlaybackTail()
+                if mode == "late echo" { t.demoHear("Can you stop") }
+                if mode == "late command" { t.demoHear("Can you stop the timer?"); t.demoCommit() }
+                t.demoSettleStop(after: 0.66)
+                check("neither playback cut rushes an interruption (\(mode))", t.line == "Working")
+                t.demoSettleStop(after: 0.8)
+                check("only the distinct interruption survives playback (\(mode))",
+                      t.line == (mode == "distinct" ? "Stopping" : "Working") && t.demoBuffered == nil && t.waiting.isEmpty)
+                t.demoJob(nil); t.stop()
+            }
             t.pretend(.working, open: true, "Working")
             t.demoHear("Stop"); t.demoHear("yes")
             async let shadow = t.pretendAsk("Send: “Hi”")

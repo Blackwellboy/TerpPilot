@@ -12,6 +12,12 @@ public enum Kind: String, Sendable {
 public struct Row: Sendable, Equatable {
     public var id: Int
     public var kind: Kind
+    /// Structural metadata for this read. A heading is still a text row.
+    var isHeading = false
+    /// Flattening a text label for the planner loses the original line breaks.
+    var wasMultiline = false
+    /// Visit of the enclosing article or region in this scan only. Never serialized.
+    var passageGroup: Int?
     public var label: String
     public var value: String
     /// Only for clipped fields. The unseen suffix stays out of the displayed value.
@@ -47,8 +53,9 @@ public struct Row: Sendable, Equatable {
     var looks: String { kind == .progress ? label : "\(label)|\(value)|\(selected.map(String.init) ?? "-")|\(enabled)" }
 
     /// `more`: how much of a text box is shown.
-    func line(_ more: Int = 300) -> String {
-        var s = "[\(id)] \(kind.rawValue) \(label.cut(160).json)"
+    func line(_ more: Int = 300, headings: Bool = false) -> String {
+        let role = headings && isHeading && kind == .text ? "heading" : kind.rawValue
+        var s = "[\(id)] \(role) \(label.cut(160).json)"
         if !value.isEmpty { s += " = " + value.cut(kind == .area ? more : 300).json }
         else if !hint.isEmpty && hint != label { s += " hint " + hint.cut(80).json }
         if selected == true { s += kind == .checkbox ? " (on)" : " (selected)" } else if selected == false && kind == .checkbox { s += " (off)" }

@@ -518,7 +518,13 @@ enum ChessMatch {
                 san = last
             }
         }
-        private var liveMove: LastMove?, otherMove: LastMove?
+        private struct OutsideMove {
+            let move: LastMove, slot: Slot
+            func stillVisible(_ fresh: OutsideMove?) -> Bool {
+                fresh?.move == move && fresh?.slot.sameColumn(slot) == true
+            }
+        }
+        private var liveMove: LastMove?, otherMove: OutsideMove?
         private static let otherPanel = Rule(#"(?:(?:previous|last|other|past) (?:game|match)|(?:(?:game|move) )?history|analysis|game review|replay)(?: *[:.?!…：–—-]+)?"#, .caseInsensitive)
         private var otherHeadings: [Slot] = []
         // A heading can precede its moves by many rows. A collapsed section
@@ -554,6 +560,7 @@ enum ChessMatch {
         mutating func rememberHistory(_ observed: Board) {
             needsHistory = observed.needsHistory
             guard !observed.lostTurn else { return }
+            handoff = observed.handoff
             if historyColumn == nil { historyColumn = observed.historyColumn }
             adjacent = observed.adjacent
             liveMove = observed.liveMove
@@ -572,8 +579,85 @@ enum ChessMatch {
             needsHistory = prior.hasBoundHistory
             lostTurn = true
         }
-        private var numbers: [(number: Int, slot: Slot)] = []
+        private typealias Counter = (number: Int, slot: Slot)
+        private var numbers: [Counter] = []
+        // The turn label, the counter and our move need not appear together.
+        // Remember our move separately from liveMove, which can already be
+        // the opponent's reply by the time both halves are readable.
+        private struct Handoff {
+            let counter: Counter
+            var lead: LastMove?
+            // Only the previous and current numbered pairs can straddle this handoff.
+            var observed: [Int: String] = [:]
+        }
+        private var handoff: Handoff?
+        private var awaitingReply = false
+        // One new ply follows the last observation directly. For a jump,
+        // require the bound move and every intervening ply in this column.
+        private func continues(_ old: LastMove, through lead: LastMove, previous: LastMove?) -> Bool {
+            guard lead.ply > old.ply else { return lead == old }
+            guard let bridge = movesByPly(in: old.ply...lead.ply),
+                  bridge[old.ply] == nil || bridge[old.ply] == old.san else { return false }
+            if lead.ply == old.ply + 1 { return true }
+            // The intervening White move may have occupied the previous read.
+            if let previous, previous.ply == old.ply + 1, lead.ply == previous.ply + 1 { return true }
+            return bridge.count == lead.ply - old.ply + 1
+        }
+        private mutating func hold(_ counter: Counter, tracking prior: Board?) {
+            if let held = prior?.handoff, held.counter.number == counter.number {
+                guard counter.slot.near(held.counter.slot) else { lostTurn = true; return }
+                handoff = held
+            } else {
+                handoff = Handoff(counter: counter)
+            }
+            // Learn the lead only when it is itself the latest live move.
+            // Neither an earlier pair nor a full reply can supply it.
+            guard historyColumn != nil, let player,
+                  let lead = latest.flatMap(LastMove.init), !markedAsHistory(counter.slot),
+                  prior.map({ follows($0) }) ?? true else { return }
+            let last = 2 * counter.number
+            guard last > 0 else { return }
+            // A jump needs the preceding pair to establish continuity. Once
+            // our move for this number is pinned, both halves of the
+            // current pair still matter. The reply is checked separately.
+            let ours = player == "white" ? last - 1 : last
+            let established = handoff?.lead?.ply == ours || (prior?.liveMove == nil && lead.ply == ours)
+            let first = established ? last - 1 : max(1, last - 3)
+            guard let visible = movesByPly(in: first...last) else { lostTurn = true; return }
+            for (ply, san) in visible {
+                if let known = handoff?.observed[ply], known != san { lostTurn = true; return }
+                handoff?.observed[ply] = san
+            }
+            // After Black moves, the counter may already name White's next turn.
+            guard player == "white" && lead.ply == last - 1 ||
+                  player == "black" && (lead.ply == last || lead.ply == last - 2) else { return }
+            // A still-visible opponent label can outlast an old Black move
+            // and its successor. Losing the label cannot move the pin.
+            if let pinned = handoff?.lead {
+                guard lead.ply > pinned.ply, other && !us, move != nil else { return }
+            }
+            if let old = handoff?.lead ?? prior?.liveMove,
+               !continues(old, through: lead, previous: prior?.liveMove) {
+                lostTurn = true
+                return
+            }
+            handoff?.lead = lead
+        }
+        // Black's reply can complete a numbered pair without changing its
+        // counter. Require both plies in the already bound live history.
+        private func showsReply(to prior: Board) -> Bool {
+            guard let player, ["white", "black"].contains(player), let old = prior.handoff?.lead, let current = liveMove,
+                  current.ply == old.ply + 1, current.ply.isMultiple(of: 2) == (player == "white"),
+                  follows(prior), let pair = movesByPly(in: old.ply...current.ply) else { return false }
+            return pair[old.ply] == old.san && pair[current.ply] == current.san
+        }
+
         private var records: [(ply: Int, text: String, slot: Slot)] = []
+        private func latestOutside(_ column: Slot) -> OutsideMove? {
+            guard let row = records.filter({ !$0.slot.sameColumn(column) }).max(by: { $0.ply < $1.ply }),
+                  let move = LastMove(row) else { return nil }
+            return OutsideMove(move: move, slot: row.slot)
+        }
         private var mates: [(ply: Int, notation: String, slot: Slot, grouped: Bool)] = []
 
         // A move already on this board is not a fresh finish.
@@ -617,7 +701,7 @@ enum ChessMatch {
         }
         // A move list or a stale AX value alongside a newer label doesn't
         // establish a current move. Comparing that frame with itself must be inert.
-        private var move: (number: Int, slot: Slot)? {
+        private var move: Counter? {
             guard let first = numbers.first,
                   numbers.allSatisfy({ $0.number == first.number && $0.slot.near(first.slot) }) else { return nil }
             return first
@@ -635,7 +719,7 @@ enum ChessMatch {
         private var other: Bool { turns.contains { $0.ours == false } }
         private var colours: Set<String> { Set(turns.compactMap { $0.colour }) }
         var needsSide: Bool { !colours.isEmpty && !us && !other }
-        var waiting: Bool { other && !us || needsSide || colours.count > 1 }
+        var waiting: Bool { other && !us || needsSide || colours.count > 1 || awaitingReply }
         var canSuggest: Bool { us && !other && !waiting && results.isEmpty && !lostTurn }
         // A side answer applies to just the position we asked about. Store
         // parsed turn and move evidence only, never a screenshot.
@@ -924,8 +1008,7 @@ enum ChessMatch {
                 }
             }
             if let historyColumn {
-                let distant = records.filter { !$0.slot.sameColumn(historyColumn) }
-                    .max { $0.ply < $1.ply }.flatMap(LastMove.init)
+                let distant = latestOutside(historyColumn)
                 records.removeAll { !$0.slot.sameColumn(historyColumn) }
                 history.removeAll { !$0.slot.sameColumn(historyColumn) }
                 let current = latest.flatMap(LastMove.init)
@@ -949,6 +1032,9 @@ enum ChessMatch {
                         self = Board(displacedFrom: prior)
                         return
                     }
+                    // Matching opening moves can be visible in both games.
+                    // A remembered sidebar row isn't proof it is still there.
+                    let slid = prior.otherMove.map { current == $0.move && !$0.stillVisible(distant) } ?? false
                     if let old = prior.liveMove, let current {
                         let reset = current.ply < old.ply || current.ply == old.ply && current != old
                         let jump = current.ply > old.ply + 2
@@ -959,20 +1045,30 @@ enum ChessMatch {
                         }
                         let overlap = bound[old.ply]
                         let contradicted = overlap != nil && overlap != old.san
-                        let reflow = current == prior.otherMove && current != distant && current != old &&
+                        let reflow = slid && current != old &&
                             (jump || overlap != old.san)
                         if reset || contradicted || reflow || prior.needsHistory && jump {
                             self = Board(displacedFrom: prior)
                             return
                         }
+                    } else if slid {
+                        self = Board(displacedFrom: prior)
+                        return
                     }
                 }
                 liveMove = current ?? prior?.liveMove
                 otherMove = distant ?? prior?.otherMove
-            } else if adjacent == nil && !otherHeadings.isEmpty {
+            } else if adjacent == nil {
+                // The old panel may be visible before our first move. Don't
+                // let that row become the lead if it slides under the turn.
+                if other && !us && move != nil || prior?.handoff != nil, let anchor = anchors.first {
+                    otherMove = latestOutside(anchor) ?? prior?.otherMove
+                }
                 // An unbound sidebar cannot advance a stationary live board.
-                records = records.filter { !markedAsHistory($0.slot) }
-                history = history.filter { !markedAsHistory($0.slot) }
+                if !otherHeadings.isEmpty {
+                    records = records.filter { !markedAsHistory($0.slot) }
+                    history = history.filter { !markedAsHistory($0.slot) }
+                }
             }
             // Use the original turn position for both ownership and stale
             // labels over a result. A second board may show the opposite turn.
@@ -982,9 +1078,23 @@ enum ChessMatch {
                 // Only a counter already present in the same place can keep
                 // a counter-only view. Never use one to excuse a displaced turn.
                 if !hasTurn {
-                    if prior.adjacent == nil, !sawTurn, let move, let old = prior.move, move.slot.near(old.slot) { return }
-                    lostTurn = true
+                    guard prior.adjacent == nil, !sawTurn, let move, let old = prior.handoff?.counter ?? prior.move,
+                          move.slot.near(old.slot) else { lostTurn = true; return }
+                    if let held = prior.handoff {
+                        // Losing the label is not a handoff. A frozen counter
+                        // cannot release another input or renew the idle clock.
+                        if move.number == held.counter.number {
+                            hold(move, tracking: prior)
+                            awaitingReply = !showsReply(to: prior)
+                        } else if move.number != held.counter.number + 1 || !follows(prior) || markedAsHistory(move.slot) {
+                            lostTurn = true
+                        }
+                    }
+                    return
                 }
+            }
+            if other && !us, let counter = move ?? prior?.handoff?.counter {
+                hold(counter, tracking: prior)
             }
         }
 
@@ -1188,6 +1298,7 @@ enum ChessMatch {
         }
 
         func advanced(from prior: Board) -> Bool {
+            if awaitingReply { return false }
             if colours.count == 1, prior.colours.count == 1, colours != prior.colours, follows(prior) { return true }
             // Compare counters to one another, even if the turn is displayed
             // elsewhere. A lone counter must not take over a missing turn.

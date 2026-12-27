@@ -210,6 +210,7 @@ final class Shortcut {
     private struct RemoteItem { let clean: String, voice: String, tongue: Tongue, speed: Double }
     private let mouth = AVSpeechSynthesizer()
     var changed: (Bool) -> Void = { _ in }
+    var queuedText: (String) -> Void = { _ in }
     private var queued: [ObjectIdentifier] = [], last = Date.distantPast
     private var speechConfig = SpeechServerConfig(), speechKey = "", ttsCooldownUntil = Date.distantPast
     private var remoteQueue: [RemoteItem] = [], playing: Playback?
@@ -313,6 +314,9 @@ final class Shortcut {
             speakLocal(clean, voice: voice, t, speed: speed)
         }
         updateSounding()
+        // Include the text actually queued for local and remote speech,
+        // including replies held until after the microphone went quiet.
+        if sounding { queuedText(clean) }
     }
 
     private func speakLocal(_ clean: String, voice: String, _ t: Tongue, speed: Double) {
