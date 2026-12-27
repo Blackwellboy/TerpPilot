@@ -1293,6 +1293,8 @@ class Choices:
         if m["use"] == "api" and (raw() != said or source(m) != id):
             raise No("Your setup changed while I was trying that model. Choose it once more.")
         said[role] = m
+        if role == "brain" and said.get("thinker"):
+            said["thinker"] = configure.unseen(m, said["thinker"])
         self.put(said)
         return r
 

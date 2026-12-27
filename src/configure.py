@@ -924,7 +924,9 @@ def api(a, was=None):
         return routed(a, out, had)
     if maker == "openai" and not a.model:
         stop("Say which model as well, with -Model.") if a.yes else out.update(model=which(have or [], service(out), was["model"] if was and was.get("address") == out.get("address") and was["maker"] == maker else ""))
-    return routed(a, out, had) if parts.routed(out) else out
+    if parts.routed(out):
+        return routed(a, out, had)
+    return dict(out, sees=False) if had.get("sees") is False and parts.theirs(out) else out          # his no to pictures there, also when the address is written another way now
 
 
 def routed(a, out, was):

@@ -137,6 +137,8 @@ other = dict(key, key="TRUSTEDROUTER_API_TOKEN", model="someone/else"); id = cho
 other = dict(other, model=parts.ROUTE, sees=False); t = page.table("brain", id, "someone/else", dict(brain=other)); check("  his no there counts for the next model as well", (t["model"], t.get("sees")) == ("someone/else", False), t)
 check("  what he set by hand stays", [table(parts.ROUTE, dict(key, model=parts.ROUTE, sees=x))["sees"] for x in (True, False)] == [True, False], 0)
 check("  a yes for another model there is none for this one", table(parts.ROUTE, dict(key, model="someone/else", sees=True)).get("sees") is False, 0)
+wrote, page.tried, page.halt, page.say, page.put = [], {}, None, lambda *a: None, lambda said: wrote.append(json.loads(json.dumps(said))); was, choices.trial, choices.stopped, choices.raw = (choices.trial, choices.stopped, choices.raw), lambda *a: {}, lambda *a: None, lambda: dict(brain=dict(use="claude"), thinker=dict(sees=True))
+page.to_mind(dict(what="brain", id=choices.ROUTED, model=parts.ROUTE), False); check("  chosen beside a [thinker] that says only sees = true: off for both", [wrote[-1][x]["sees"] for x in ("brain", "thinker")] == [False, False], wrote); choices.trial, choices.stopped, choices.raw = was
 was, choices.models, choices.parts.has = (choices.models, parts.has), lambda *a, **k: ["a/b", parts.ROUTE, "trustedrouter/fast"], lambda k: True
 had, choices.raw = choices.raw, lambda: {}
 page.list("brain", choices.ROUTED); check("  only that one is on its list", list(page.lists.values()) == [[parts.ROUTE]], page.lists)
@@ -164,6 +166,7 @@ def whole(answers, was=None, **said):
     finally: configure.typed, configure.settled, parts.key = real, kept_, had_; del configure.print
 t, said = whole(["y"], key="TRUSTEDROUTER_API_KEY"); check("from the start: his key alone is enough, and pictures are asked about", (t["model"], t["sees"], t["address"]) == (parts.ROUTE, True, HERE) and "from there to a company" in said, (t, said))
 t, said = whole([], dict(mine, sees=False), key="TRUSTEDROUTER_API_KEY", address="https://api.trustedrouter.com:443/v1", model=parts.ROUTE); check("  nobody there, the same address in another form: off stays off", t["sees"] is False, t)
+t, said = whole([], dict(key, model="a/b", sees=False), key="TRUSTEDROUTER_API_KEY", address="https://api.trustedrouter.com:443/v1", model="a/c"); check("  and with another model, too", (t["model"], t.get("sees")) == ("a/c", False), t)
 t, said = whole([""], key="WORK_KEY", address=HERE, model="a/b"); check("  Another service and another model: as before, not a word about pictures", (t["model"], "sees" in t) == ("a/b", False) and "pictures" not in said, (t, said))
 t, said = whole([""], key="WORK_KEY", address=HERE, model=parts.ROUTE); check("  Another service and this route: asked, and Enter is no", t.get("sees") is False and "Send pictures as well?" in said, (t, said))
 t, said = whole([lambda said: said.split("  Another service")[0].split()[-1], HERE, "", "a/b"]); check("  Another service, with the name for the key that it proposes: he chooses the model as before", (t["key"], t["model"], "sees" in t) == ("TRUSTEDROUTER_API_KEY", "a/b", False), (t, said))
