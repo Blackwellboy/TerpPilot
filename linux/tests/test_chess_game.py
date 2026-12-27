@@ -657,6 +657,44 @@ def test_old_compact_game_cannot_reappear_as_a_shorter_table(caption):
     assert not match.result_verified and not match.on_return
 
 
+@pytest.mark.parametrize("clipped", [False, True])
+@pytest.mark.parametrize("old", ["4.Ba4 Nf6", "4.Ba4 Nf6 5.O-O Be7 6.Re1 b5"])
+def test_resized_table_cannot_use_the_previous_games_entire_pair(old, clipped):
+    match = game.Match("Play chess as White. Report the score on my return.")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
+    assert match.read(two_games("White to move", live, "1-0", previous=old))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    half = two_games("Black to move", live + " 4.Ba4", "1-0", previous="4...Nf6" if clipped else old)
+    assert match.read(half)[0] == "wait"
+    # The old caption can travel with its table. Both games had Ba4, so
+    # seeing that same pair twice cannot establish that Black replied.
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6"]
+    board = resized_table("White to move", pairs, [0, 40, 70, 130], caption="4.Ba4 Nf6")
+    assert match.displaced(board)
+    assert [match.read(board)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert (match.ply, match.pending, match.tries) == (6, True, 2)
+    assert not match.result_verified and not match.on_return
+
+
+@pytest.mark.parametrize("caption,ok", [
+    ("2.Nf3 Nc6 3.Bb5 a6 4.Ba4", True), ("2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6", True),
+    ("2.Nf3 Nc6 3.Bc4 a6 4.Ba4", False), ("2.Nf3 Nc6 3.Bb5 a6 4.Bxc6", False),
+    ("2.Nf3 Nc6", False), ("5.O-O Be7 6.Re1 b5", False),
+])
+def test_resized_table_can_scroll_past_the_start_of_a_caption(caption, ok):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6"
+    assert match.read(two_games("White to move", live, "1-0"))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    board = resized_table("White to move", ["3. Bb5 a6", "4. Ba4 Nf6", "5. O-O Be7"], [0, 40, 130], caption=caption)
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.pending, match.tries) == ((10, False, 0) if ok else (8, True, 2))
+    assert not match.result_verified
+
+
 @pytest.mark.parametrize("compact_first", [False, True])
 @pytest.mark.parametrize("caption,ok", [
     ("4.Ba4 Nf6", True), ("4...Nf6", False), ("4.Bxc6 Nf6", False), ("", False), ("OCR", False),
