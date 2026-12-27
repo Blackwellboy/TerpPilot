@@ -225,6 +225,20 @@ def forgotten():
         listen.Tap, listen.Thin, hearsay.stretch, pc.playing = tap, thin, stretch, playing
 
 
+def replay_tap(stopped, drained, clock):
+    """The speaker worker asks for the next block only after processing the previous one."""
+    empty = np.zeros(0, np.float32)
+    while not stopped.wait(.05):
+        yield empty
+    yield np.zeros(speakers.WIDE, np.float32)  # finish any partial frame of replay before advancing time
+    clock.perf_counter = time.perf_counter
+    yield np.zeros(9 * speakers.RATE, np.float32)
+    drained.set()
+    while True:
+        time.sleep(.05)
+        yield empty
+
+
 def session():
     """The whole program with stand-ins for Claude, the voice and the driver; only what stands before Windows and the speech model is made up."""
     players, now, says = [], dict(playing=False), [""]; listen.Tap = Tap; ears.voices = lambda: None; pc.playing = lambda: dict(now); pc.media = lambda do: (players.append(do), now.update(playing=do == "play"))
