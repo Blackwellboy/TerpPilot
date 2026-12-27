@@ -43,11 +43,36 @@ public struct WakeReplies {
 /// What comes next. `of`: the run of a routine it belongs to. `after`: what had to happen first. `fix`: it corrects the request before.
 /// `due`: nobody said it just now, its time has come.
 public struct Turn: Equatable {
+    /// A waiting task can still run after its call ends. Its answer belongs
+    /// to the voice generation that accepted it, including in a routine.
+    public struct Reply: Equatable {
+        private let generation: UUID?
+        private let enabled: Bool
+        public init(_ generation: UUID? = nil, enabled: Bool = false) {
+            self.generation = generation; self.enabled = enabled
+        }
+
+        /// An explicit read-aloud can override the preference, never Stop.
+        public func token(current: UUID, explicit: Bool = false) -> UUID? {
+            generation == current && (enabled || explicit) ? generation : nil
+        }
+    }
+
     public var goal: String, of: Int?, after: Watch?, fix: Slips.Fix?, due: Bool
     public var accepted: ContinuousClock.Instant?
-    public init(goal: String, of: Int? = nil, after: Watch? = nil, fix: Slips.Fix? = nil, due: Bool = false, accepted: ContinuousClock.Instant? = nil) { self.goal = goal; self.of = of; self.after = after; self.fix = fix; self.due = due; self.accepted = accepted }
+    public let reply: Reply
+    public init(goal: String, of: Int? = nil, after: Watch? = nil, fix: Slips.Fix? = nil, due: Bool = false, accepted: ContinuousClock.Instant? = nil, reply: Reply = Reply()) {
+        self.goal = goal; self.of = of; self.after = after; self.fix = fix; self.due = due
+        self.accepted = accepted; self.reply = reply
+    }
     /// It stands by itself, and has nothing to do with the job that is running or with what is being said.
     public var alone: Bool { due || after != nil }
+
+    public func expanded(_ goals: [String], run: Int) -> [Turn] {
+        goals.enumerated().map { i, goal in
+            Turn(goal: goal, of: run, due: alone, accepted: i == 0 ? accepted : nil, reply: reply)
+        }
+    }
 }
 
 /// The order in which requests are done, and what becomes of them when one does not work out.

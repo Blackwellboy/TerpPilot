@@ -203,6 +203,22 @@ private let twice = [Row(id: 1, kind: .button, label: "Remove", frame: at(300, 2
         var out: [String] = []; for c in t { out += s.add(String(c)) }
         #expect(out == ["Dr. Who is a series from 1963. It has 3.5 stars on St. Mary's long list!", "Is that much?"] || out == ["Dr. Who is a series from 1963.", "It has 3.5 stars on St. Mary's long list!", "Is that much?"]); #expect(s.last() == "Yes")
     }
+    @Test func anApprovalKeepsTheWholeExplanationForLocalSpeech() async throws {
+        let answer = "The form was sent successfully. The next step is a review. Keep the receipt."
+        let s = Fake(form)
+        let (p, _) = pilot(Desk(s), [#"{"do":"click","id":2}"# + "\n" + #"{"do":"think"}"#, answer])
+        let log = Log(p)
+        p.approve = { _ in true }
+        let outcome = await p.run("finish this form for me and explain what happens next")
+        var o = try #require(outcome)
+        #expect(s.did.filter { $0 == "press Send" }.count == 1)
+        #expect(o.status == .answer && o.askedApproval && o.localSpeechOnly)
+        #expect(log.said.isEmpty && o.resultSpeech(redirected: false) == answer)
+        #expect(o.resultSpeech(redirected: true) == nil)
+        o.status = .stopped
+        #expect(o.resultSpeech(redirected: false) == nil)
+    }
+
     @Test func onlyTheRestIsLeftToSay() async {
         let (p, _) = pilot(Desk(Fake(form)), [#"{"do":"think"}"#, "It is a small form with a message box. You can send it."]), log = Log(p)
         let o = await p.run("what is this window for?"); #expect(o?.say == "It is a small form with a message box. You can send it."); #expect(log.said.joined(separator: " ") + (o?.voice ?? "") == "It is a small form with a message box." + "You can send it.")

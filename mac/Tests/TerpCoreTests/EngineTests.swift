@@ -15,7 +15,8 @@ final class Fake: Screen {
     init(_ rows: [Row]) { self.rows = rows }
     var cover: Shut?
     var onRead: (Fake) -> Void = { _ in }
-    func read() throws { if isClosed { throw Closed.no }; onRead(self) }
+    var readFailure: Error?
+    func read() throws { if isClosed { throw Closed.no }; if let readFailure { throw readFailure }; onRead(self) }
     var onNativeTabs: (Fake) throws -> [Row]? = { _ in nil }
     func readNativeTabs() throws -> [Row]? { try onNativeTabs(self) }
     var onReadAll: (Fake) -> Void = { _ in }

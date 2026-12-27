@@ -13,6 +13,9 @@ public final class Watch: Identifiable, @unchecked Sendable {
     public let what: String
     /// What the user wants then.
     public let goal: String?
+    // Captured from an explicit user request before asking a planner
+    // what to watch. A generated goal cannot add an application launch.
+    let handoff: ChessMatch.Handoff?
     let until: Until
     private let screen: Screen, bar: Int?, home: String, bundle: String, browser: Bool, allowed: Bool
     private enum Identity: Equatable {
@@ -34,9 +37,10 @@ public final class Watch: Identifiable, @unchecked Sendable {
     /// `shows`, `gone`: words that will be there, or not be there any more. Neither: the one progress bar in this window that is still moving.
     convenience init(_ s: Screen, shows: String? = nil, gone: String? = nil) throws { try self.init(s, shows.map(Until.shows) ?? gone.map(Until.gone) ?? .bar) }
     /// `allowed`: the user has said yes to this very press.
-    init(_ s: Screen, _ until: Until, goal: String? = nil, allowed: Bool = false) throws {
+    init(_ s: Screen, _ until: Until, goal: String? = nil, allowed: Bool = false,
+         handoff: ChessMatch.Handoff? = nil) throws {
         screen = s.twin(); app = s.app; key = s.key; bundle = s.bundle; browser = s.isBrowser
-        self.until = until; self.goal = goal; self.allowed = allowed
+        self.until = until; self.goal = goal; self.allowed = allowed; self.handoff = handoff
         // The live page is not the cached host of the last accessibility scan.
         let page = s.isBrowser ? s.currentPage : ""
         let original = Shut.site(page)
@@ -78,7 +82,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
             name = "a change in \(app)"
         }
         bar = id; what = name + (goal.map { ", then: \($0.cut(80))" } ?? "")
-        if browser, needsWindow, let goal, Reflexes.parts(goal).contains(where: Reflexes.relativeTab) {
+        if browser, needsWindow, let goal, handoff != nil || Reflexes.parts(goal).contains(where: Reflexes.relativeTab) {
             let selected = try selectionAfterRead()
             guard let pin = identity(selected) else { throw Trouble("I couldn't identify the watched tab") }
             tabSource = TabSource(page: page, hidden: selected == nil, identity: pin)
@@ -105,7 +109,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     public var canAct: Bool { presses || goal != nil }
     public var cancelled: Bool { lock.withLock { dropped } }
     /// Is it about the window that is watched? By then another one may be in front.
-    var needsWindow: Bool { goal.map(Reflexes.needsWindow) ?? false }
+    var needsWindow: Bool { handoff != nil || (goal.map(Reflexes.needsWindow) ?? false) }
     /// Brings that window up, for a goal that is about it.
     func raise() { if !cancelled && matches(screen) { screen.raise() } }
     /// What is said when the waiting begins.
@@ -157,7 +161,7 @@ public final class Watch: Identifiable, @unchecked Sendable {
     public var progress: String { last }
     #if DEBUG
     /// For pictures only: it never sees anything.
-    public init(picture what: String, _ app: String, goal: String? = nil) { screen = Nowhere(); self.app = app; key = 0; self.what = what; until = .shows(what); self.goal = goal; home = ""; bundle = ""; browser = false; allowed = false; bar = nil }
+    public init(picture what: String, _ app: String, goal: String? = nil) { screen = Nowhere(); self.app = app; key = 0; self.what = what; until = .shows(what); self.goal = goal; handoff = nil; home = ""; bundle = ""; browser = false; allowed = false; bar = nil }
     private final class Nowhere: Screen {
         let app = "", bundle = "", title = "", url = "", key = 0, rows: [Row] = [], isBrowser = false, frame = CGRect.zero
         func read() throws { throw Trouble("nothing here") }

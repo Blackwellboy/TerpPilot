@@ -74,7 +74,7 @@ struct TerpPilotApp: App {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil); NSApp.activate()
     }
-    func windowWillClose(_ n: Notification) { window?.contentView = nil; window = nil; NSApp.setActivationPolicy(.accessory) }       // it lives on in the menu bar, and nothing in the closed window goes on moving
+    func windowWillClose(_ n: Notification) { terp?.cancelSetup(); window?.contentView = nil; window = nil; NSApp.setActivationPolicy(.accessory) }       // it lives on in the menu bar, and nothing in the closed window goes on moving
 
     static func window(_ v: some View) -> NSWindow {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)

@@ -83,7 +83,27 @@ final class Program: @unchecked Sendable {
     /// Where a command line program is installed, if it is.
     static func find(_ name: String) -> URL? {
         let env = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        return (places + env).map { URL(fileURLWithPath: $0).appendingPathComponent(name) }.first { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0.path, isDirectory: &d) && !d.boolValue && FileManager.default.isExecutableFile(atPath: $0.path) }
+        let paths = (places + env).map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
+        if name == "codex", let desktop = desktopCodex(in: FileManager.default.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask])) {
+            return desktop
+        }
+        return paths.first(where: runnable)
+    }
+
+    private static func runnable(_ url: URL) -> Bool {
+        var folder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) &&
+            !folder.boolValue && FileManager.default.isExecutableFile(atPath: url.path)
+    }
+
+    /// ChatGPT ships a signed helper even when the user never installed a shell command.
+    /// Use its own account protocol. No access to browser or desktop session storage.
+    static func desktopCodex(in folders: [URL]) -> URL? {
+        let paths = [
+            "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "Codex.app/Contents/Resources/codex"
+        ]
+        return folders.flatMap { root in paths.map { root.appendingPathComponent($0) } }.first(where: runnable)
     }
 
     /// The `claude` program: installed for the Terminal, or else the copy that the Claude app brings along.
