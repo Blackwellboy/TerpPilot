@@ -948,7 +948,10 @@ class Assistant:
             if n.typing is not None:
                 theirs["typing"] = n.typing
             if n.first and n.first != n.goal:
-                o = p.run(n.first, quick=True, armed=True, more=more, talk=talk)
+                # Try the correction locally. Unlike a microphone preview it
+                # can be final, but only the full request goes to a planner.
+                o = p.run(n.first, quick=True, armed=True, more=more, talk=talk, direct=n.direct,
+                          final_correction=not quick and n.source == "you" and n.of is None and not n.enter and not n.work)
             if o is None and n.enter:
                 o = n.enter(p)
             if o is None and n.work:
