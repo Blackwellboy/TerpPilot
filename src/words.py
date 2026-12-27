@@ -814,9 +814,16 @@ def _another_order(before, join, tail):
                      r"(?: (?:(?:more|a) )?(?:per ?cent(?:age)?(?: points?)?|points?|steps?|levels?|notch(?:es)?))?(?: |$)", amount)
         if not m:
             return False
+        # A sequence marker already introduces a second command. Its level
+        # can have an open-ended destination or time ("in VLC", "in five
+        # minutes from now"). While/before/after also introduce symptoms.
+        if join not in ("while", "before", "after"):
+            return True
         rest = amount[m.end():]             # a qualified setting or another command can follow
+        if rest.endswith(" from") and " from now" in tail:  # END strips a final "now"
+            rest += " now"
         return (not rest or rest in ("more", "or so", "temporarily", "right away") or
-                bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"in {reflex.SPAN}", rest)
+                bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"in {reflex.SPAN}(?: from now)?", rest)
                      or wants_it_done(rest) or split.VERBS.match(rest)))
 
     setting = said.replace("-", " ")       # twenty-five, also in volume rules that expect words
