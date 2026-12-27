@@ -1011,9 +1011,7 @@ struct MCPSession {
         if !busy, !speaking, !locked, !talking, !late.isEmpty {
             let notices = late
             late = []
-            put(notices.map(\.text).joined(separator: ". "))
-            let current = voice.currentNotices(notices)
-            if !current.isEmpty { speak(current, by: noticeVoice) }
+            showNotices(notices)
         }
         if endingDictation != round, !awaitingStop, !heard.isEmpty, open, !muted, !speaking, !ears.transcribing, receipt === ears.latest {
             let still = Date().timeIntervalSince(changedAt)
@@ -1677,7 +1675,7 @@ struct MCPSession {
         overlay.rest()
         let speech = speakReceipt(o.resultSpeech(redirected: instead), by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
         let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits
-        late += left.lost.map { ($0, jobVoice) }
+        late += left.lost.map { Voice.Notice(text: $0, language: .en, reply: prefs.speaks && !quiet ? jobVoice : nil) }
         past = (goal, o, mending, Date(), speech)
         if let m = fixing, instead, let i = waiting.firstIndex(where: { $0.goal == m.goal }) { waiting[i].fix = Slips.fix(goal, steps: o.steps, granted: o.granted, over: isOver(o), exact: m.exact, before: mending) }
         fixing = nil; instead = false
@@ -1750,7 +1748,7 @@ struct MCPSession {
         cancelMCPStart()
         for w in watches where (cancelActions ? w.canAct : w.presses) { remove(w) }
         for n in waiting { n.after?.drop() }
-        for lost in Turns.lost(waiting) { late.append((lost, nil)) }
+        for lost in Turns.lost(waiting) { late.append(.init(text: lost, language: .en, reply: nil)) }
         waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; tried = ""; aiming = nil
         if !keepingSpeech { receipt = nil; if open { ears.cut() } }
         if pen { hangUp() }
@@ -1943,7 +1941,10 @@ struct MCPSession {
     /// The trigger has fired. Time spent behind another task or dictation
     /// counts from here, not from when the watch or schedule was created.
     func enqueueDue(_ goal: String, after watch: Watch? = nil) {
-        guard !locked else { late.append((ui("I did not do this, because the Mac was locked: \(goal.cut(80))", "Je n'ai pas fait cela, car le Mac était verrouillé : \(goal.cut(80))"), voice.replyID)); return }
+        guard !locked else {
+            announce(ui("I did not do this, because the Mac was locked: \(goal.cut(80))", "Je n'ai pas fait cela, car le Mac était verrouillé : \(goal.cut(80))"), from: voice.replyID, by: noticeVoice)
+            return
+        }
         waiting.append(Next(goal: goal, after: watch, due: watch == nil, accepted: .now, reply: replyOwner))
     }
 
@@ -2035,18 +2036,23 @@ struct MCPSession {
     }
     @ObservationIgnored private var askingKnacks = false
     @ObservationIgnored private var askedKnacks = Date.distantPast
-    @ObservationIgnored private var late: [(text: String, voice: UUID?)] = []
+    @ObservationIgnored private var late: [Voice.Notice] = []
     private func ring(_ a: Alarm) {
         for k in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 1.1) { NSSound(named: "Glass")?.play() } }
         let what = a.what.isEmpty ? ui("Your timer is done", "Votre minuteur est terminé") : a.what.hasPrefix("to ") ? ui("Time \(a.what)", "C'est le moment : \(a.what)") : ui("Time for \(a.what)", "C'est l'heure : \(a.what)")          // "Time to call mom"
-        announce(what, from: voice.replyID)
+        announce(what, from: voice.replyID, by: noticeVoice)
     }
     private var wakeInput: Bool { ears.pendingSpeech || beginning.waiting() }
     /// Leave a wake follow-up and its pending reply ahead of unrelated announcements.
     private var talking: Bool { pen || !heard.isEmpty || woken && (wakeInput || !voice.wakeReplies.isEmpty) }
-    private func announce(_ what: String, from captured: UUID) {
-        if busy || speaking || locked || talking { late.append((what, prefs.speaks && !quiet ? captured : nil)) }
-        else { put(what); if captured == voice.replyID { speak(what, by: noticeVoice) } }
+    private func announce(_ what: String, from captured: UUID, by language: Tongue = .en) {
+        let notice = Voice.Notice(text: what, language: language, reply: prefs.speaks && !quiet ? captured : nil)
+        if busy || speaking || locked || talking { late.append(notice) }
+        else { showNotices([notice]) }
+    }
+    private func showNotices(_ notices: [Voice.Notice]) {
+        put(notices.map(\.text).joined(separator: ". "))
+        if prefs.speaks && !quiet { voice.sayNotices(notices, voice: prefs.voice, speed: prefs.voiceSpeed) }
     }
 
     // MARK: from the window
