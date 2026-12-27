@@ -39,9 +39,9 @@ body:
     attributes:
       label: The report (optional)
       description: |
-        - **Windows** — In TerpPilot's folder, run `.venv\Scripts\python src\doctor.py --report`.
-        - **Mac** — In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**.
-        - **Linux preview** — In the `linux/` folder on `next`, run `./terppilot doctor --report`.
+        - **Windows**. In TerpPilot's folder, run `.venv\Scripts\python src\doctor.py --report`.
+        - **Mac**. In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**.
+        - **Linux preview**. In the `linux/` folder on `next`, run `./terppilot doctor --report`.
 
         If the Mac app won't open and it's in Applications, try `/Applications/TerpPilot.app/Contents/MacOS/TerpPilot --doctor --report` in Terminal. Terminal can't verify the app's permissions.
 

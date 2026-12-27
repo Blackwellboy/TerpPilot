@@ -10,9 +10,9 @@
 
 **How to get a report**
 
-- [Windows](docs/PROBLEMS.md) — Run `.venv\Scripts\python src\doctor.py --report` in TerpPilot's folder.
-- [Mac](mac/docs/PROBLEMS.md) — In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**. If the app won't open and it's in Applications, try `/Applications/TerpPilot.app/Contents/MacOS/TerpPilot --doctor --report` in Terminal. Only the in-app check can verify TerpPilot's permissions.
-- [Linux preview on `next`](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install) — Run `./terppilot doctor --report` in the `linux/` folder.
+- [Windows](docs/PROBLEMS.md). Run `.venv\Scripts\python src\doctor.py --report` in TerpPilot's folder.
+- [Mac](mac/docs/PROBLEMS.md). In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**. If the app won't open and it's in Applications, try `/Applications/TerpPilot.app/Contents/MacOS/TerpPilot --doctor --report` in Terminal. Only the in-app check can verify TerpPilot's permissions.
+- [Linux preview on `next`](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install). Run `./terppilot doctor --report` in the `linux/` folder.
 
 Reports are optional. If you can't get one, give the OS and TerpPilot versions you know and the last error you saw. Issues are public. Review what you paste, remove secrets and private text, and leave out transcripts, recordings and files from `data/`.
 
