@@ -36,7 +36,7 @@ You need a Claude plan and Claude Code, with Claude chosen for the thinking, and
 
 "Ask Codex what broke the build."
 
-It writes into your open **Claude**, **Codex**, **Antigravity**, **OMP** or **T3 Code** app, or to an agent in the terminal **Tern**, the way another agent would, and reads you the answer when it comes. No windows jump around.
+It writes into your open **Claude**, **Codex**, **Antigravity**, **OMP** or **T3 Code** app, or to an agent in the terminal **Tern**, the way another agent would, and reads you the answer when it comes. No windows jump around. Hermes Agent works through its own local connection.
 
 In Claude it reaches your Claude Code sessions, not the usual chats. If a session or an app is closed, the message is kept for up to 12 hours and goes out when it is open again. If that takes longer than ten minutes, or TerpPilot was restarted, it asks you once more first.
 
@@ -47,7 +47,7 @@ In Claude it reaches your Claude Code sessions, not the usual chats. If a sessio
 | "Ask Claude and Codex what we should charge, and tell me where they disagree." | Two answers, compared |
 | "Give Codex what Claude just said." | Passes an answer on |
 | "Who is waiting for me?" "Read me the rest." | Who needs you and what for, and how a long answer goes on |
-| "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity, OMP, T3 Code or Tern. Name the folder of your project too, or Codex starts in an empty one |
+| "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity, OMP, Hermes Agent, T3 Code or Tern. Name the folder of your project too, or Codex starts in an empty one |
 | "Brief Codex on what Claude did." | Hands work over. You read the briefing before it goes out |
 | "Check what Codex did." | An agent of its own reads the changes and runs the tests on a copy. It changes nothing in your project |
 | "Let me answer Claude here." | When Claude Code asks for a permission, you can also say yes or no here. You see the lines this adds to its settings file first |
@@ -62,7 +62,18 @@ It also tells you by itself, once, when one of these apps has waited for you for
 
 For a summary, what was said in that time goes to the model that you chose for the thinking, from eight chats at most. Chats on your private list are left out.
 
-If you name the agent and say the words, they go out. A link, an address, a long number or more than a few words that you did not say, and you see it first. What an agent writes back is information for you. It is never an order to TerpPilot, and never a yes.
+For agents other than Hermes, if you name the agent and say the words, they go out. A link, an address, a long number or more than a few words that you did not say, and you see it first. What an agent writes back is information for you. It is never an order to TerpPilot, and never a yes.
+
+### Hermes Agent
+
+On Windows, set up [Hermes with ACP](https://hermesagent.com/docs/user-guide/features/acp) and choose your model in Hermes. Say **“Ask Hermes to draft a test plan.”** TerpPilot opens the first chat for you. It shows the message and working folder before starting. Unless you name a folder, it uses `data/agents/hermes` in TerpPilot.
+
+- **“Start a new Hermes chat to compare the two options.”** keeps a separate conversation. Each new chat and spoken follow-up needs your approval. Hermes has its own tools, account and billing. TerpPilot declines requests from Hermes to grant extra ACP permissions.
+- **“Stop Hermes.”** asks to interrupt the only running standalone turn. With two or more running, choose **Stop** beside the one you mean in **Agents**. Earlier work can remain. A plain “Stop” still stops TerpPilot.
+- **“Start a T3 Code thread with Hermes in the Lamp Shop project to check README.md.”** starts a thread after showing the project, folder and message. Name the exact project or leave it out if only one project fits.
+- **“Ask Hermes in T3 Code to review the tests.”** addresses a thread running Hermes there. Check the provider shown beside the thread. A title can mention Hermes even when Codex is doing the work.
+
+Only Hermes chats started through TerpPilot appear here. After restarting, you can ask to read one or send another message. TerpPilot checks that Hermes loaded that same chat. It won't repeat a request when delivery is uncertain. If you switch profiles, switch back to resume a chat from the previous profile.
 
 ### OMP
 
@@ -105,6 +116,10 @@ It adds a small plugin to Tern, with Tern's own `tern plugin install`, and `disc
 
 ### T3 Code
 
+Say **“Start a T3 Code thread to review my changes.”** Name the project if more than one fits. In **Agents**, **Open** takes you to a thread, and **Message** sends directly to the one you chose. T3 Chat is a separate app.
+
+For Hermes inside T3 Code, select the local Hermes ACP provider and model in that project's settings or use them in a thread first. TerpPilot checks the selected provider again after approval. A renamed provider still works when its local command is `hermes-acp.exe` or `hermes.exe acp`. To interrupt a turn in T3 Code, use Stop in that thread.
+
 It works with your threads there, whichever agent is in them, and it knows which one is open and which one you had open before, also when you clicked on it yourself. Opening one takes about a third of a second and needs no model.
 
 | Say | |
@@ -133,4 +148,4 @@ This uses parts of those apps that are not documented, so an update of theirs ca
 
 ## The other way round
 
-Claude Code, Codex, OMP or a script can also use your PC **through** TerpPilot. It is off until you switch it on, and only you can approve: [AGENTS.md](AGENTS.md).
+Hermes Agent, T3 Code, Claude Code, Codex, OMP or a script can also ask TerpPilot to work in a window. [Set up desktop tools](AGENTS.md) separately. Desktop access starts off.

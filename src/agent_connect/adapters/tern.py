@@ -24,7 +24,7 @@ EXE = "tern.exe"
 PLUGIN = Path(__file__).resolve().parents[1] / "bridges" / "tern"
 _STALE = 15                 # seconds. The plugin writes at least every four
 _STATES = {"working": WORKING, "waiting_input": NEEDS_YOU}
-_KINDS = (("claude", "claude"), ("codex", "codex"), ("agy", "agy"), ("antigravity", "agy"), ("grok", "grok"), ("omp", "omp"))
+_KINDS = (("claude", "claude"), ("codex", "codex"), ("agy", "agy"), ("antigravity", "agy"), ("grok", "grok"), ("omp", "omp"), ("hermes", "hermes"))
 MISSING = "it is not connected yet. Run: python src/terppilot.py connect tern"
 
 

@@ -121,6 +121,39 @@ input,select{min-width:0;max-width:100%}.tight header .do{flex-wrap:wrap;min-wid
 .pair{grid-column:1/3;display:flex;flex-wrap:wrap;gap:18px;margin-top:10px;align-items:flex-start}.pair svg{width:196px;height:196px;border-radius:10px;flex:none}.pair>div{flex:1 1 250px;display:grid;gap:7px}.pair+.code,.code+.do,.set>div+.do{margin-top:10px}.pair .t b{font:600 19px/1.4 Consolas,monospace;letter-spacing:.06em;user-select:text}
 /* narrower than its own window gets: in Edge, or with the page made bigger there */
 @media (max-width:600px){main{padding:0 14px 32px}#app{grid-template-columns:112px minmax(0,1fr)}nav{padding:56px 6px 16px}nav button{padding:0 8px}#name{left:14px}header{flex-wrap:wrap}.find{width:100%}.set{gap:0 14px;grid-template-columns:minmax(0,1fr) auto}.b{white-space:normal;height:auto;min-height:32px;max-width:130px}.more .b,.side .b{max-width:none}.pick .side{grid-column:2/4;flex-wrap:wrap;padding-top:4px}.pick .side:empty{display:none}}
+/* Agent connections share the panel's type and focus ring. Only the open connection shows local paths. */
+.links{border-radius:14px;background:var(--up);padding:0 18px}
+.link+.link{border-top:1px solid var(--hair)}
+.link-top{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:14px;align-items:center;padding:15px 0}
+.link-top svg{width:23px;height:23px;color:var(--dim)}
+.link-top .t{font-weight:600;font-size:15px}
+.link-top .o{font-size:13px;margin-top:2px}
+.link-top .b{min-width:88px;text-align:center}
+.link-info{margin:0 0 0 38px;padding:2px 0 19px;overflow-wrap:anywhere}
+.link-info .t{font-weight:550}
+.link-info .note{margin-top:4px;max-width:66ch}
+.link-info .do{flex-wrap:wrap;margin-top:14px;gap:8px}
+.link-info .do .b{height:auto;min-height:32px;padding:6px 13px;white-space:normal}
+.link-info .b.drop{color:var(--red)}
+.link-info .detail{padding-top:9px;color:var(--dim);font-size:13px}
+.link-info summary{width:fit-content;color:var(--ink);padding:3px 1px;border-radius:3px}
+.link-info summary:hover{text-decoration:underline;text-underline-offset:3px}
+.link-info .path{font:12.5px/1.5 Consolas,monospace;color:var(--dim);white-space:pre-wrap;user-select:text;margin-top:3px}
+.link-info .pick-project{max-height:220px;overflow:auto;padding:4px 5px;margin:6px -5px -3px}
+.pick-project button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;padding:9px 10px;border-radius:9px}
+.pick-project button:hover,.pick-project button:focus-visible{background:var(--soft)}
+.pick-project button .o{grid-row:2;font-size:13px;unicode-bidi:plaintext}
+.pick-project button svg{grid-column:2;grid-row:1/3}
+.link-info .try-it{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px}
+.link-info .try-it span{flex:1 1 220px;user-select:text}
+.link-info .note strong{font-weight:550;color:var(--ink)}
+.link-info .warn{color:var(--amber)}
+.link-info .done{color:var(--lime)}
+.slim .links{padding:0 12px}.slim .link-top{grid-template-columns:22px minmax(0,1fr);gap:8px 10px}
+.slim .link-top .b{grid-column:2;justify-self:start;align-self:start}
+.slim .link-info{margin:0}.slim .link-top .t{font-size:14px}
+.slim .link-info .pick-project{max-height:190px}
+@media(forced-colors:active){.links{border:1px solid CanvasText}.link+.link{border-color:CanvasText}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
@@ -170,7 +203,7 @@ const empty=(b,t)=>el('div','empty',el('b','',b),ty(t));
 /* A formatter is dear to make, and a long history needs hundreds of times. One serves for all that is drawn in one go, and no longer: he may change his clock or his language. */
 let forms={};const form=(d,how)=>isNaN(d)?'Invalid Date':(forms[how]||(setTimeout(()=>forms={}),forms[how]=new Intl.DateTimeFormat([],HOW[how]))).format(d),HOW={time:{hour:'2-digit',minute:'2-digit',hour12:false},day:{weekday:'long',day:'numeric',month:'long'},weekday:{weekday:'long'}};
 const secs=ms=>ms==null?'':ms<100?'under 0.1 s':ms<9950?(ms/1000).toFixed(1)+' s':Math.round(ms/1000)+' s';
-function go(p){writing=null;if(p!=='settings'){goal='';forgetTrial()}if(code&&p!=='settings'){send({t:'phone',do:'cancel'});uncode(true)}if(page==='agents')seen(...work.values());page=['history','last','agents','routines','lists','memory','usage','settings'].includes(p)?p:'history';document.querySelectorAll('nav [data-page]').forEach(b=>b.dataset.page===page?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));$('main').scrollTop=0;ask();draw()}
+function go(p){writing=null;if(p!=='agents')resetLink();if(p!=='settings'){goal='';forgetTrial()}if(code&&p!=='settings'){send({t:'phone',do:'cancel'});uncode(true)}if(page==='agents')seen(...work.values());page=['history','last','agents','routines','lists','memory','usage','settings'].includes(p)?p:'history';document.querySelectorAll('nav [data-page]').forEach(b=>b.dataset.page===page?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));$('main').scrollTop=0;ask();draw()}
 function ask(){if(page==='history')send({t:'history'});if(page==='last')look();if(page==='agents'){book();send({t:'agent',do:'list'});send({t:'work',do:'list'});if(!apps)setTimeout(()=>{if(!apps){apps=[];soon()}},10000)}if(page==='routines')send({t:'habit',do:'list'});if(page==='lists')send({t:'lists',do:'list'});if(page==='memory'){send({t:'memory',do:'list'});send({t:'pin',do:'list'})}if(page==='settings'){send({t:'choose',do:'look'});send({t:'agent',do:'hook'});send({t:'agenda',do:'look'});send({t:'styles',do:'list'});send({t:'obs',do:'look'});send({t:'skills',do:'list'})}}
 function head(title,...right){return el('header','',el('div','',el('h1','',title)),...right)}
 let notices=null,preview=null,previewTimer;
@@ -204,20 +237,42 @@ last(){const s=sees,turn=n=>{typed.delete('report');open.delete('report');send({
   out.append(el('div',cls,el('span','when',plus(x.at)),el('span','',...body),el('span','ms',ms)))});
  if(s.left)out.append(el('div','empty',s.left+' more questions of this request are not kept.'));out.append(...hired(s),el('p','note foot','Passwords and private windows are left out, and the sound of a call is not in here. What went to each agent is also on the page Agents, under History.'));return out},
 agents(){const out=el('div','page',head('Agents')),rank=w=>w.state==='needs_you'?0:['working','queued'].includes(w.state)?1:fresh(w)||open.has('job '+w.id)?2:3,mine=[...work.values()].sort((a,b)=>rank(a)-rank(b)||b.at-a.at);
- out.append(el('h2','','Working for you'));
- if(!mine.length)out.append(empty('No agents running','Say "spawn an agent to research microphones under 200 dollars". It reports back when it is done.'));
+ if(mine.length)out.append(el('h2','','Working for you'));
  const few=mine.filter((w,i)=>i<6||rank(w)<3),moreJobs=rest('mine',mine.length,few.length);for(const w of open.has('mine')?mine:few)out.append(job(w));
  if(moreJobs)out.append(moreJobs);
+ out.append(el('h2','','Voice and tools'),connections());
  out.append(el('h2','','In your apps'));if(!apps){out.append(el('div','empty','Looking at your apps'));return out}
  for(const a of apps.filter(a=>a.agents.length)){out.append(el('h3','',a.app));const box=el('div');out.append(box);
-  const few=a.agents.filter((g,i)=>i<5||g.state==='needs_you'),more=rest(a.app,a.agents.length,few.length);for(const g of open.has(a.app)?a.agents:few){const id=a.app+'/'+g.id,act=el('div','do',was(id,g.name),g.state==='needs_you'&&of(keyed(btn('Open '+a.app,()=>send({t:'agent',do:'open',app:a.app,id:g.id}),'b ask'),'show '+id),g.name),g.closed?null:keyed(btn(writing===id?'Cancel':'Message',()=>{writing=writing===id?null:id;draw();if(writing===id)alike_('to ').find(e=>e.dataset.k==='to '+id)?.focus()}),'say '+id));if(!g.closed)of(act.lastChild,g.name);
-   const say={working:'Working',needs_you:'Waiting for you',done:'Done'}[g.state],it=el('div','item'+(writing===id?' open':''),state(g.state,say||'Quiet'),el('div','',el('div','t cut',g.name),el('div','o cut',sent.get(id)||[g.closed?'Closed, open it to write to it':say,g.last].filter(Boolean).join('. '))),act);
-   if(writing===id){const i=keyed(el('input'),'to '+id),back=()=>{writing=null;draw();alike_('say ').find(e=>e.dataset.k==='say '+id)?.focus()};i.value=typed.get('to '+id)||'';i.oninput=()=>typed.set('to '+id,i.value);i.placeholder='Message '+g.name;i.setAttribute('aria-label',i.placeholder);const f=el('form','say',i,el('button','b go','Send'));f.onsubmit=e=>{e.preventDefault();if(!i.value.trim())return;send({t:'agent',do:'send',app:a.app,id:g.id,text:i.value.trim()});sent.set(id,'Sending');typed.delete('to '+id);back()};f.onkeydown=e=>{if(e.key==='Escape')back()};it.append(f)}
+  const few=a.agents.filter((g,i)=>i<5||g.state==='needs_you'),more=rest(a.app,a.agents.length,few.length);
+  for(const g of open.has(a.app)?a.agents:few){
+   const id=a.app+'/'+g.id,draft=g.view?id+'/'+g.view:id,hermes=a.app==='Hermes Agent',t3=a.app==='T3 Code',
+    tell=(do_,more)=>send({t:'agent',do:do_,app:a.app,id:g.id,view:g.view,...more}),
+    compose=()=>{writing=writing===draft?null:draft;draw();if(writing===draft)alike_('to ').find(e=>e.dataset.k==='to '+draft)?.focus()},
+    show=!hermes&&(g.state==='needs_you'||t3)&&of(keyed(btn(g.state==='needs_you'?'Open '+a.app:'Open',()=>tell('open'),g.state==='needs_you'?'b ask':'b'),'show '+id),g.name),
+    message=hermes&&g.live?drop('Stop',id+' '+g.live,g.name,()=>tell('cancel',{turn:g.live})):keyed(btn(writing===draft?'Cancel':'Message',compose),'say '+id),
+    act=el('div','do',was(id,g.name),show,g.closed?null:of(message,g.name)),
+    say={working:'Working',needs_you:hermes?'Check this chat':'Waiting for you',done:'Done'}[g.state],
+    context=[g.provider,t3||hermes&&g.about!=='hermes'?g.about:''].filter(Boolean).join(' · '),
+    status=sent.get(id)||[g.closed?'Closed, open it to write to it':say,g.last].filter(Boolean).join(' · '),
+    it=el('div','item'+(writing===draft?' open':''),state(g.state,say||'Quiet'),el('div','',el('div','t cut',g.name),el('div','o cut',[context,status].filter(Boolean).join(' · '))),act);
+   if(writing===draft){
+    const key='to '+draft,i=keyed(el('input'),key),back=()=>{writing=null;draw();alike_('say ').find(e=>e.dataset.k==='say '+id)?.focus()};
+    i.value=typed.get(key)||'';i.oninput=()=>typed.set(key,i.value);i.placeholder='Message '+g.name;i.setAttribute('aria-label',i.placeholder);
+    const f=el('form','say',i,el('button','b go','Send'));
+    f.onsubmit=e=>{
+     e.preventDefault();if(!i.value.trim())return;
+     const current=apps?.find(x=>x.app===a.app)?.agents.find(x=>x.id===g.id);
+     if(g.view&&current?.view!==g.view){$('told').textContent='This chat changed. Choose the chat again.';typed.delete(key);back();return}
+     if(!ws||ws.readyState!==1){$('told').textContent='Not connected. Your message hasn’t been sent.';return}
+     tell('send',{text:i.value.trim()});sent.set(id,'Sending');typed.delete(key);back()
+    };
+    f.onkeydown=e=>{if(e.key==='Escape')back()};it.append(f)
+   }
    if(open.has('was '+id))it.append(past(id));box.append(it)}
   if(more)box.append(more)}
  const here=new Set([...[...work.keys()].map(k=>'work/'+k),...apps.flatMap(a=>a.agents.map(g=>a.app+'/'+g.id))]),gone=[...logs.values()].filter(x=>!here.has(x.key));
  if(gone.length)out.append(el('h2','','Not listed any more'),el('div','',...(open.has('gone')?gone:gone.slice(0,5)).map(x=>el('div','item',state('','Gone'),el('div','',el('div','t cut',x.name),el('div','o cut',(x.app||'Working for you')+', '+when(x.at))),el('div','do',was(x.key,x.name)),open.has('was '+x.key)&&past(x.key)))),rest('gone',gone.length,5)||'');
- const none=apps.filter(a=>!a.agents.length);if(!apps.some(a=>a.agents.length))out.append(empty('None found','When Codex, Claude Code or another AI app is open, its agents show up here. Then you can say "ask Codex to run the tests".'));if(none.length)out.append(el('div','empty',none.map(a=>!a.ok&&(a.why||'').startsWith(a.app)?a.why.replace(/\.$/,''):a.app+': '+(a.ok?'nothing open':a.why||'not running')).join('. ')+'.'));
+ const none=apps.filter(a=>!a.agents.length);if(!apps.some(a=>a.agents.length))out.append(empty('No active chats','Start a chat by voice or open a project in T3 Code. You can also say “spawn an agent to research microphones under 200 dollars”.'));if(none.length)out.append(el('div','empty',none.map(a=>!a.ok&&(a.why||'').startsWith(a.app)?a.why.replace(/\.$/,''):a.app+': '+(a.ok?'nothing open':a.why||'not running')).join('. ')+'.'));
  if(logs.size)out.append(el('p','note foot','History is only in memory and goes when TerpPilot closes. Passwords and private windows are left out. What an agent in an app reads by itself is not known here.'));
  return out},
 routines(){const out=el('div','page',head('Routines')),h=habits||{},hints=[];if(course)out.append(lastRun(course));
@@ -318,7 +373,7 @@ settings(){const out=el('div','page',head('Settings')),P=C?parts():{},group=(tit
   set_('Read my notifications','Ask "what did I miss?" or "did Sam write?". What is read out goes through the voice you chose, and a question about them to the model that plans for you.'+(set.inbox?' Below: programs that are never read, one to a line.':''),'They are looked at when you ask, or while you wait for somebody, and are in no log. Whatever your phone sends comes from Phone Link, and what a website sends from the browser.',flip('Read my notifications',!!set.inbox,on=>{set.inbox=on;send({t:'set',inbox:on});draw()}),set.inbox&&skip),
   obs&&obsBox(set_),
   cal&&calendar(set_),
-  set_('Let other agents use this PC','Claude Code, Codex or a script can work in your windows. You let each program in once, and anything risky still waits for your yes.','It is let in by the name Windows has for it, and that name is on the question. Switching this off forgets who you let in. When you want something yourself, they stop.',flip('Let other agents use this PC',!!set.agents,on=>{on&&open.add('more Let other agents use this PC');set.agents=on;send({t:'set',agents:on});draw()}),set.agents&&open.has('more Let other agents use this PC')&&el('div','code',el('code','',line),copy)),
+  set_('Let other agents use this PC','Hermes Agent, T3 Code, Claude Code, Codex or a script can work in your windows. You let each program in once, and anything risky still waits for your yes.','It is let in by the name Windows has for it, and that name is on the question. Switching this off forgets who you let in. When you want something yourself, they stop.',flip('Let other agents use this PC',!!set.agents,on=>{on&&open.add('more Let other agents use this PC');set.agents=on;send({t:'set',agents:on});draw()}),set.agents&&open.has('more Let other agents use this PC')&&el('div','code',el('code','',line),copy)),
   phoneBox(set_),
   set_('Say when an agent waits','Once, when one of your AI apps has waited for you for two minutes, or has written nothing for twenty.','',sw('Say when an agent waits','nudge',set.nudge!==false)),
   hook&&set_('Answer Claude Code here','When it asks for a permission, you are asked here too and can say yes or no.','It goes on asking in its own window. This adds a few lines to its settings file; you see them first.',flip('Answer Claude Code here',hook.on,on=>send({t:'agent',do:'hook',on})),hook.why&&el('p','',hook.why+'.')));
@@ -389,6 +444,113 @@ function job(w){const id='job '+w.id,over=!['queued','working','needs_you'].incl
  return el('div','item'+(w.state==='failed'?' bad':''),state(w.state==='queued'?'':w.state==='done'&&fresh(w)?'new':w.state,{needs_you:'Needs your yes',working:'Working',queued:'Waiting',done:fresh(w)?'New result':'Done',failed:'Failed',stopped:'Stopped'}[w.state]),text,act,open.has('was work/'+w.id)&&past('work/'+w.id))}
 /* What an agent was told, what went along, what came back and what it asked. Asked for when he looks, so nothing is sent around while nobody does */
 let logs=new Map(),turns=new Map(),looked,aim='';
+/* Each panel can review a single agent connection. Editing requires a one-use reply from this socket. */
+const linkedApps={hermes:['Hermes Agent','Ask Hermes to draft a test plan.'],t3:['T3 Code','Start a T3 Code thread to review my changes.']};
+let linkView=null,linkN=0,linkTimer;
+function resetLink(){clearTimeout(linkTimer);++linkN;linkView=null}
+function linkFocus(name){const b=[...$('main').querySelectorAll('[data-k]')].find(x=>x.dataset.k==='link '+name);
+ if(b){b.focus({preventScroll:true});b.scrollIntoView({block:'nearest'})}}
+function closeLink(app){resetLink();draw();linkFocus(app)}
+function linkAsked(app,op='inspect',project='',token=''){
+ if(linkView?.waiting==='apply')return;
+ resetLink();const n=linkN;
+ linkView={app,project,n,waiting:op,source:ws};draw();if(op==='apply')$('link-status')?.focus({preventScroll:true});else linkFocus(app);
+ const failed=()=>linkReply({n,state:'blocked',why:op==='apply'?'I lost the confirmation. Check the connection before trying again.':'I couldn’t reach TerpPilot. Reopen the panel and try again.'});
+ if(ws?.readyState!==1){failed();return}
+ linkTimer=setTimeout(failed,45000);
+ send({t:'agent link',n,app,project,do:op,token})
+}
+function linkReply(m){
+ const v=linkView;
+ if(!v?.waiting||m.n!==v.n||page!=='agents'||v.source!==ws||air&&!open.has('shown'))return;
+ clearTimeout(linkTimer);v.waiting='';v.data=m;
+ const focused=document.activeElement?.closest('.link')?.dataset.app===v.app;
+ draw();const title=$('link-status');if(title){$('told').textContent=title.textContent;if(focused){title.focus({preventScroll:true});title.parentElement.scrollIntoView({block:'nearest'})}}
+}
+function linkAccess(){typed.delete('setting');goal='sw Let other agents use this PC';location.hash='settings'}
+function linkDetails(v){
+ const m=v.data,app=v.app,hermes=app==='hermes',name=linkedApps[app][0],project=v.project,
+ box=el('div','link-info'),title=el('p','t'),actions=el('div','do'),
+ note=(...s)=>box.append(el('p','note',...s)),again=()=>linkAsked(app),
+ action=(text,fn,cls='b')=>actions.append(keyed(btn(text,fn,cls),'link '+text)),
+ inspect=()=>linkAsked(app,'inspect',project),
+ apply=()=>linkAsked(app,'apply',project,m.token),
+ test=()=>linkAsked(app,'test',project);
+ box.id='link-'+app;title.id='link-status';title.tabIndex=-1;keyed(title,'link status');box.append(title);
+ if(v.waiting){title.textContent={test:'Checking the five local tools…',apply:'Saving your choice…',cleanup:'Checking what is left…',inspect:hermes?'Checking the active Hermes profile…':'Checking T3 Code…'}[v.waiting];return box}
+ const paths=()=>{const details=el('details','detail',el('summary','','Files and command'));
+  for(const p of m.files.length?m.files:[m.config])details.append(el('div','path',p));
+  details.append(el('div','path',[m.command,...m.args].map(x=>x.includes(' ')?'"'+x+'"':x).join(' ')));
+  details.open=!!v.files;details.ontoggle=()=>{if(details.isConnected)v.files=details.open};box.append(details)};
+ if(m.state==='blocked'){
+  title.textContent='Connection needs attention';title.classList.add('warn');note(m.why);
+  action('Check again',again);action('Settings',()=>{location.hash='settings'})
+ }else if(m.state==='projects'){
+  title.textContent='Choose a project';note('Only the project you choose will use TerpPilot’s tools.');
+  const list=el('div','pick-project');list.setAttribute('role','group');list.ariaLabel='T3 Code projects';
+  for(const p of m.projects){const b=keyed(btn('',()=>linkAsked(app,'inspect',p.key),''),'link project '+p.key);
+   b.append(el('span','t',p.title),el('span','o',p.folder),chevron());list.append(b)}
+  box.append(list)
+ }else if(m.state==='review'||m.state==='cleanup'||v.removing){
+  const cleanup=m.state==='cleanup',removing=!!v.removing||cleanup,server=m.parts.includes('server'),skill=m.parts.includes('skill');
+  const scope=hermes&&m.scope==='Default profile'?'the default Hermes profile':m.scope;
+  title.textContent=cleanup?'Remove the remaining setup from '+scope+'?':removing?'Disconnect from '+scope+'?':(m.partial?'Repair ':'Connect ')+scope+'?';
+  if(!hermes||m.scope!=='Default profile')box.append(el('p','path',m.folder));
+  if(removing){note('This removes '+(server?'the local tool connection':'only the slash command')+(server&&skill?' and /terppilot':'')+'. It leaves your chats and other settings in place.');
+   if(m.customSkill)note('Your edited /terppilot command will stay in Hermes.')}
+  else{
+   if(m.partial)note('Part of your setup is missing. Restore it or remove what remains.')
+   note(hermes?(server?'Add five desktop tools'+(skill?' and the /terppilot command':'')+'.':'Add /terppilot to use your existing tools.'):'Add five desktop tools to this T3 Code project. Nothing is written to the repository.');
+   note('Your voice commands work separately. Connecting won’t change desktop permissions.')
+  }
+  paths();action(removing?'Disconnect':m.partial?'Repair':hermes?'Connect Hermes':'Connect project',apply,removing?'b ask':'b go');
+  if(m.partial)action('Remove remaining setup',()=>linkAsked(app,'cleanup',project));
+  if(cleanup)action('Cancel',inspect);
+  else if(removing||!hermes)action(removing?'Cancel':'Change project',()=>{if(removing){v.removing=false;draw();linkFocus('Disconnect')}else again()})
+ }else if(m.state==='removed'){
+  title.textContent='Disconnected from '+m.scope;
+  note(m.remaining?'A separately configured tool connection remains. Check it in '+name+'.':'Open a new chat for the change to take effect. Any work already started may continue.');
+  action('Done',()=>closeLink(app));action('Review setup',again)
+ }else{
+  const tested=m.state==='tested',cmd=hermes?'/terppilot Describe the active window without changing anything.':'Use TerpPilot to describe the active window without changing anything.';
+  title.textContent=(tested?'Five tools found':m.inherited?'Configured for all projects':'Configured')+' · '+m.scope;
+  if(tested){title.classList.add('done');note('The local check found look, act, check, task and stop. It didn’t read your screen or run a task.')}
+  if(m.customSkill)note('Your /terppilot command has changed. You can disconnect the tools without removing your edits.');
+  else{
+   if(!set.agents)note(el('strong','','Desktop access is off. '),'Review “Let other agents use this PC” in Settings before trying it.');
+   note(hermes?'Start a new Hermes chat and try this.':'Start a new agent session in this project, then try this.');
+   const copy=btn('Copy',b=>{navigator.clipboard.writeText(cmd).then(()=>{b.textContent='Copied'},()=>{b.textContent='Select the text'});setTimeout(()=>{b.textContent='Copy'},1600)});
+   copy.ariaLabel='Copy example for '+name;box.append(el('div','try-it',el('span','',cmd),copy));
+  }
+  if(m.config)paths();
+  if(!set.agents&&!m.customSkill)action('Review access',linkAccess,'b go');
+  if(!tested)action('Test tools',test,set.agents?'b go':'b');
+  if(!hermes)action('Other projects',again);
+  if(m.action==='unlink')action('Disconnect',()=>{v.removing=true;v.files=true;draw();linkFocus('Cancel')},'b drop');
+  else if(m.installed||tested)action('Manage',inspect);
+  else if(m.manual)note('The connection was reformatted. Remove the terppilot entry in Hermes, then check this profile again.')
+  else note('This connection was set up outside TerpPilot. Manage it in '+name+'.')
+ }
+ if(actions.children.length)box.append(actions);
+ return box
+}
+function linkIcon(app){
+ const ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');
+ for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':true}))s.setAttribute(k,v);
+ p.setAttribute('d',app==='hermes'?'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4 3 3-3 3m6 0h4':'M8 6a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0ZM8 18a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0ZM21 6a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0ZM5.5 8.5v7M18.5 8.5v.8A3.7 3.7 0 0 1 14.8 13h-5a4.3 4.3 0 0 0-4.3 4.3');
+ s.append(p);return s
+}
+function connections(){
+ const box=el('div','links');
+ for(const [app,[name,example]] of Object.entries(linkedApps)){
+  const here=app===linkView?.app,row=el('div','link'),b=of(keyed(btn(here?'Close':'Manage tools',()=>here?closeLink(app):linkAsked(app)),'link '+app),name);
+  row.dataset.app=app;b.setAttribute('aria-expanded',String(here));b.disabled=linkView?.waiting==='apply';
+  row.append(el('div','link-top',linkIcon(app),el('div','',el('div','t',name),el('div','o','Say “'+example+'”')),b));
+  if(here){b.setAttribute('aria-controls','link-'+app);row.append(linkDetails(linkView))}
+  row.onkeydown=e=>{if(here&&e.key==='Escape'&&linkView?.waiting!=='apply'){e.preventDefault();closeLink(app)}};box.append(row)
+ }
+ return box
+}
 function book(){clearTimeout(looked);looked=setTimeout(()=>{if(page!=='agents')return;send({t:'sent',agent:''});for(const k of open)if(k.startsWith('was '))send({t:'sent',agent:k.slice(4)})},150)}
 function booked(m){const was=JSON.stringify(m.agent?turns.get(m.agent):[...logs.values()]);if(m.agent)turns.set(m.agent,m.turns);else logs=new Map(m.all.map(x=>[x.key,x]));if(page==='agents'&&was!==JSON.stringify(m.agent?m.turns:m.all)&&!getSelection().toString())soon();if(m.agent&&m.agent===aim){aim='';draw();document.querySelector('[data-k="was '+CSS.escape(m.agent)+'"]')?.closest('.item').scrollIntoView()}}
 function was(key,name){if(!logs.has(key))return null;const id='was '+key,o=open.has(id),b=keyed(btn('History',()=>{open[o?'delete':'add'](id);if(!o)send({t:'sent',agent:key});draw()}),id);b.setAttribute('aria-expanded',o);return of(b,name)}
@@ -676,17 +838,40 @@ $('check').onclick=()=>{
 };
 $('update').onclick=()=>send({t:'type',text:'update yourself'});
 $('changes').onclick=()=>send({t:'type',text:"what's new in the new version"});
-function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'+m.id)==='Sending')$('told').textContent='Delivered'+(m.name?' to '+m.name:'');
+/* A new provider may reuse the same thread ID. Neither a draft nor a reply belongs there. */
+function agentList(next){
+ for(const a of apps||[])for(const row of a.agents){
+  if(!row.view||next.find(x=>x.app===a.app)?.agents.some(x=>x.id===row.id&&x.view===row.view))continue;
+  const id=a.app+'/'+row.id;sent.delete(id);typed.delete('to '+id+'/'+row.view)
+ }
+ apps=next
+}
+function agentEvent(m){
+ if(m.do==='list')return agentList(m.apps);
+ const id=m.app+'/'+m.id;
+ if('view' in m&&(!m.view||!apps?.find(a=>a.app===m.app)?.agents.some(r=>r.id===m.id&&r.view===m.view))){
+  if(m.do==='sent'&&m.ok===false)$('told').textContent='This chat changed. Check it before sending again.';
+  return
+ }
+ if(m.do==='trouble')sent.set(id,m.why||'It did not open');
+ if(m.do==='sent'){
+  if(m.ok!==false&&sent.get(id)==='Sending')$('told').textContent='Delivered'+(m.name?' to '+m.name:'');
+  sent.set(id,m.ok===false?m.why||'Not delivered':'Delivered')
+ }
+ if(m.do==='answer'||m.do==='done')sent.set(id,String(m.text||'Answered').slice(0,240))
+}
+function on(m){
  if(m.t==='ready'){
   if(requestedOffer)requestedOffer.setup=false;
   if(!$('updateHelp').hidden){$('updateHelp').hidden=true;$('news').hidden=false}
  }
  if(m.t==='ready'&&page==='settings'&&(C&&C.health.checks||[]).some(c=>!c.ok&&/^Signed in to /.test(c.name)))send({t:'choose',do:'look'});
  if(m.t==='result'&&page!=='last'){sees=null;back=0}if(m.t==='result'){if(page==='history')ask();else{rows=null;asks=[]}}switch(m.t){
+ case'agent link':linkReply(m);break;
  case'sent':typeof m.agent==='string'?booked(m):came(m);break;
  case'try words':if(!air&&wordTrial&&wordTrial.source===ws&&m.n===wordTrial.n&&$('sentence')?.value===wordTrial.text)
   $('spelling').textContent=wordTrial.result=[m.text,m.note].filter(Boolean).join('\n');break;
- case'veil':air=m.why;if(air)forgetTrial();open.delete('shown');if(SHY[page])draw();if($('sentence')){$('sentence').readOnly=!!air;if(air){$('sentence').value='';$('spelling').textContent=''}}break;
+ case'veil':air=m.why;if(air){resetLink();forgetTrial()};open.delete('shown');if(SHY[page])draw();if($('sentence')){$('sentence').readOnly=!!air;if(air){$('sentence').value='';$('spelling').textContent=''}}break;
  case'news':case'checked version':{
   const manual=m.t==='checked version';
   if(manual)checking(false);else if((set.news===false&&!m.requested)||$('check').disabled)break;
@@ -702,7 +887,7 @@ function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'
   set={...set,...m};const z=sized();if(z!==grown){grown=z;window.shell?.grow?.(z)}}
   showSettings();break;
  case'choices':if(!m.addons.some(x=>x.id==='skills'&&x.on))craft=null;else if(!craft&&page==='settings')send({t:'skills',do:'list'});if(!m.addons.some(x=>x.id==='agenda'&&x.on))cal=null;else if(!cal)send({t:'agenda',do:'look'});chosen(m);if(!obs&&page==='settings')send({t:'obs',do:'look'});break;case'sample':sample(m);break;case'signed in':if(page==='settings')ask();break;case'key':keyName=m.name||'Taken by another program';writeKey=m.write||'';showSettings();break;
- case'agent':if(m.do==='hook'){hook=m;if(page==='settings')soon();break}if(m.do==='list')apps=m.apps;else{const id=m.app+'/'+m.id;if(m.do==='trouble')sent.set(id,m.why||'It did not open');if(m.do==='sent')sent.set(id,m.ok===false?m.why||'Not delivered':'Delivered');if(m.do==='answer'||m.do==='done')sent.set(id,String(m.text||'Answered').slice(0,240))}if(page==='agents'){soon();if(m.do!=='list')book()}count();break;
+ case'agent':if(m.do==='hook'){hook=m;if(page==='settings')soon();break}agentEvent(m);if(page==='agents'){soon();if(m.do!=='list')book()}count();break;
  case'work':if(page==='last'&&m.do==='card'){clearTimeout(looking);looking=setTimeout(look,700)}if(m.do==='trouble')sent.set('job '+m.id,m.text);else if(m.do==='card'){sent.delete('job '+m.id);work.set(m.id,{at:Date.now(),...m})}else if(m.do==='gone')(m.ids||[]).forEach(i=>work.delete(i));else if(m.do==='list')for(const w of m.jobs||[])work.set(w.id,{at:Date.now(),...w});if(page==='agents'){soon();if(m.do==='card'||m.do==='gone')book()}count();break;
  case'access':{const was=beside;beside=m;if(was.name!==m.name||was.mode!==m.mode)showSettings();break}
  case'skills':craft=m;if(page==='settings')soon();break;
@@ -728,6 +913,7 @@ addEventListener('keydown',e=>{const by={'+':.1,'=':.1,'-':-.1,'0':0}[e.key];if(
 function connect(n=0){ws=new WebSocket(`ws://127.0.0.1:${location.port}/live?k=${encodeURIComponent(key)}&role=panel`);ws.onopen=()=>{n=0;releaseState();ask();if(page!=='agents')send({t:'work',do:'list'});usedNow()};const source=ws;ws.onmessage=e=>{if(source===ws&&source.readyState===1)on(JSON.parse(e.data))};
  ws.onclose=()=>{if(source!==ws)return;
   checking(false);releaseState('Not connected. Try again.');
+  if(linkView){resetLink();if(page==='agents')draw()}
   forgetTrial();if($('sentence')){$('sentence').value='';$('spelling').textContent=''}
   busy_.clear();if(n>3)$('foot').textContent='Not connected';setTimeout(connect,Math.min(4000,250*2**n),n+1)}}
 if(K.has('preview')){window.on=on}else connect();visit(location.hash.slice(1)||'history');

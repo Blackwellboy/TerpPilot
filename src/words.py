@@ -1534,6 +1534,9 @@ def breathless(text):
     return text
 
 
+HERMES_STOP = re.compile(r"(?i)(?:please )?(?:stop|cancel|interrupt),? (?:the )?hermes(?: agent)?(?: (?:task|turn|chat|session))?(?: please)?[.!?]*")
+
+
 def called_off(text, doing="", asked=False, amiss=False):
     """"Cancel that and go home": he takes back what is running, and this gives the words behind that. "" if there are none, None if he takes nothing back.
     doing: the request that is running. "Forget the form" is about it only if there is a form in it, and "forget the customer name" is only about a part of it. asked: a question of ours is open, and then only a stop counts. amiss: it looks behind a complaint already, "that's wrong, stop", and does not do so at every comma again."""
@@ -1542,6 +1545,8 @@ def called_off(text, doing="", asked=False, amiss=False):
         return "" if is_stop(tongue.outside_quotes(text)) else None
     if is_stop(text) or is_stop(besides(text)):
         return ""
+    if not asked and HERMES_STOP.fullmatch(text.strip()):
+        return None  # A pause in "stop, Hermes" still names a single external turn.
     text = breathless(steady(text)) if len(text) < 500 else text
     whole = " ".join(clean(tongue.en(text))) if len(text) < 200 else ""
     if HOLDS.match(whole) or WRONG_STOP.match(whole) or not asked and (MOMENT.match(whole) and (tongue.code == "en" or WAITS.match(tongue.plain(text))) or PANIC.match(whole) and not tongue.fine(text) or "?" not in text and SPARES.match(whole) or "?" not in text[:-1] and same_work(whole, doing)):

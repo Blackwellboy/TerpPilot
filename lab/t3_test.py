@@ -29,6 +29,35 @@ def thread(id, title, seen, project="p1", **more):
                      visibleItemCount=4, modelSelection=dict(instanceId="codex", model="gpt-6.3"), lineage={}), **more)
 
 
+def transcript(ident, talk):
+    return dict(threadId=ident, items=[dict(sourceThreadId=ident, visibility="local",
+                item=dict(threadId=ident, runId=f"r{i}", type=kind, startedAt=iso(1), messageId=f"m{i}",
+                          **({"prompt": "Run git push?"} if text is None else {"text": text})))
+                for i, (kind, text) in enumerate(talk, 1)])
+
+
+def with_launch(ad, shell, action, change=None):
+    """Publish an actual new row and its one local message just for this fixture."""
+    from unittest.mock import patch
+    command, get = ad._t3, ad._get
+    reply = {}
+    def start(*args, text):
+        got = command(*args, text=text)
+        selected = (dict(instanceId=args[args.index("--provider") + 1], model=args[args.index("--model") + 1])
+                    if "--provider" in args else shell["projects"][0]["defaultModelSelection"])
+        shell["threads"].append(thread("new", "Actual title", 0, modelSelection=selected))
+        reply.update(transcript("new", [("user_message", text)]))
+        if change:
+            change(shell["threads"][-1], reply)
+        return dict(got, runId="r1")
+    n = len(shell["threads"])
+    try:
+        with patch.object(ad, "_t3", start), patch.object(ad, "_get", lambda path: reply if path.endswith("/transcript") else get(path)):
+            return action()
+    finally:
+        del shell["threads"][n:]
+
+
 class World:
     """What the server and the command of the pretend T3 Code know."""
 
@@ -52,12 +81,15 @@ class World:
             if args[2] not in {t["id"] for t in self.threads}:
                 return "Error: The thread was not found. (404)\n    at somewhere"
             self.talk.setdefault(args[2], []).append(("user_message", text))
-            return dict(threadId=args[2], messageId="m1", status="started")
+            return dict(threadId=args[2], messageId=f"m{len(self.talk[args[2]])}", delivery="started", runId="r1", status="running")
         if args[:2] == ["thread", "start"]:
             if "--generate-title" in args and self.old: return "Error: Unknown flag --generate-title"
             name = args[args.index("--title") + 1] if "--title" in args else text.splitlines()[0]
-            self.threads.append(thread("n1", name, 0, project=args[2], status="running")); self.talk["n1"] = [("user_message", text)]
-            return dict(threadId="n1", projectId=args[2])
+            selected = (dict(instanceId=args[args.index("--provider") + 1], model=args[args.index("--model") + 1])
+                        if "--provider" in args else next(p["defaultModelSelection"] for p in self.projects if p["id"] == args[2]))
+            self.threads.append(thread("n1", name, 0, project=args[2], status="running", modelSelection=selected))
+            self.talk["n1"] = [("user_message", text)]
+            return dict(threadId="n1", projectId=args[2], runId="r1")
         return {}
 
 
@@ -81,7 +113,7 @@ class Server(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/orchestration/threads/([^/]+)/transcript", self.path)
         if not m or unquote(m[1]) not in {t["id"] for t in W.threads}:
             return self.answer(404, {})
-        self.answer(200, dict(items=[dict(item=dict(type=kind, startedAt=iso(1), **({"prompt": "Run git push?"} if text is None else {"text": text}))) for kind, text in W.talk.get(unquote(m[1]), [])]))
+        self.answer(200, transcript(unquote(m[1]), W.talk.get(unquote(m[1]), [])))
 
     def do_POST(self):                          # from the pretend command
         d = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); self.answer(200, W.command(d["args"], d["text"]))
@@ -422,7 +454,10 @@ def send_cancellation():
     from unittest.mock import patch
 
     a = T.T3Adapter(str(HOME))
-    row, text = dict(id="mcp:d4"), "Review the café notes & report back."
+    text = "Review the café notes & report back."
+    shell = dict(projects=W.projects, threads=[thread("mcp:d4", "Café notes", 5)])
+    a._shell = lambda: shell
+    row = a.list()[0]
     stopped = threading.Event()
     command = a._command()
 
@@ -431,7 +466,7 @@ def send_cancellation():
         return command
 
     with patch.object(a, "_runtime"), patch.object(a, "available", return_value=True), patch.object(T, "subprocess") as process:
-        process.run.return_value = SimpleNamespace(returncode=0, stdout=b'{"messageId":"m1"}')
+        process.run.return_value = SimpleNamespace(returncode=0, stdout=b'{"threadId":"mcp:d4","messageId":"m1","delivery":"started"}')
         with patch.object(a, "_command", lookup):
             result = says(lambda: a.send(row, text, cancelled=stopped.is_set))
         check("Stop during command lookup prevents starting T3",
@@ -449,9 +484,10 @@ def new_cancellation():
     """A rejected title option is safe to retry only while the request is live."""
     from unittest.mock import patch
     a, text = T.T3Adapter(str(HOME)), "Check the draft"
-    project = dict(id="p1", title="Project", defaultModelSelection=True)
+    project = dict(id="p1", title="Project", defaultModelSelection=dict(instanceId="codex", model="gpt-6.3"))
     for at in ("lookup", "refusal", None):
         stopped, sent = threading.Event(), []
+        shell = dict(projects=[project], threads=[])
 
         def lookup():
             if at == "lookup":
@@ -464,9 +500,11 @@ def new_cancellation():
                     stopped.set()
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"unknown flag: --generate-title")
             sent.append((command, options["input"]))
-            return SimpleNamespace(returncode=0, stdout=b'{"threadId":"fresh"}')
+            shell["threads"].append(thread("fresh", "New thread", 0))
+            return SimpleNamespace(returncode=0, stdout=b'{"threadId":"fresh","projectId":"p1","runId":"r1"}')
 
-        with patch.object(a, "_runtime"), patch.object(a, "_shell", return_value=dict(projects=[project])), \
+        with patch.object(a, "_runtime", return_value=dict(port=12, pid=17, version="0.1.18")), patch.object(a, "_shell", return_value=shell), \
+                patch.object(a, "_get", return_value=transcript("fresh", [("user_message", text)])), \
                 patch.object(a, "available", return_value=True), patch.object(a, "_command", lookup), \
                 patch.object(T, "subprocess") as process:
             process.run.side_effect = run
@@ -479,6 +517,274 @@ def new_cancellation():
             check("an older T3 accepts the prompt once without the unsupported option",
                   process.run.call_count == 2 and sent == [(["fixture", "thread", "start", "p1", "-", "--title", "New thread", "--json"], text.encode())]
                   and result["id"] == "fresh" and result["receipt"]["text"] == text)
+
+
+def provider_and_receipts():
+    """The provider instance owns the thread. A model name or a receipt for another target cannot stand in for it."""
+    from unittest.mock import patch
+    ad, calls = T.T3Adapter(str(HOME)), []
+    decoy = thread("d", "Hermes", 0, modelSelection=dict(instanceId="codex", model="hermes-3"))
+    target = thread("h", "Invoices", 40, modelSelection=dict(instanceId="hermesAgent", model="team/model"))
+    shell = dict(threads=[decoy], projects=W.projects)
+    ad._runtime = lambda: dict(port=12, pid=17, version="0.1.18")
+    ad._shell = lambda old=0: shell
+    reply = dict(threadId="new", projectId="p1", runId="run")
+    ad._t3 = lambda *args, **kw: calls.append(args) or reply
+    check("a Codex model called hermes-3 is not Hermes", ad.list()[0]["by"] == "codex" and
+          "Pick it once" in says(lambda: ad.new("Check", cwd="p1", model="Hermes")) and not calls)
+    shell["threads"].append(target)
+    for provider in ("hermes", "HermesAgent", "hermes-agent", "hermes_agent"):
+        target["modelSelection"]["instanceId"] = provider
+        row = next(r for r in ad.list() if r["id"] == "h")
+        launched = with_launch(ad, shell, lambda: ad.new("Check", cwd="p1", model="Hermes Agent"))
+        check(f"{provider}: exact provider and model for the new thread", row["by"] == launched["by"] == "hermes"
+              and calls[-1][-4:] == ("--provider", provider, "--model", "team/model"))
+    n = len(calls)
+    target["modelSelection"]["instanceId"] = "hermes"
+    check("a different Hermes instance cannot receive this send", "changed" in says(lambda: ad.send(row, "Check")) and len(calls) == n)
+    target["pendingRuntimeRequest"] = dict(id="q1", kind="user_input")
+    row = next(r for r in ad.list() if r["id"] == "h")
+    target["pendingRuntimeRequest"]["id"] = "q2"
+    check("a replacement question cannot receive an old answer", "changed" in says(lambda: ad.send(row, "Red")) and len(calls) == n)
+    target["pendingRuntimeRequest"]["id"] = "q1"
+    reply = dict(threadId="h", requestId="q1", delivery="answered")
+    check("Stop during the final read prevents the send", "Stopped" in says(lambda: ad.send(row, "Red", cancelled=lambda: True)) and len(calls) == n)
+    target["pendingRuntimeRequest"]["userOnly"] = True
+    check("a user-only question stays in T3", "changed" in says(lambda: ad.send(row, "Red")) and len(calls) == n)
+    target["pendingRuntimeRequest"].pop("userOnly")
+    check("an answer for this question needs no message id", ad.send(row, "Red")["text"] == "Red")
+    reply["requestId"] = "q2"
+    check("an answer to a different question is unverified", "could not verify" in says(lambda: ad.send(row, "Red")))
+    row = ad.list()[0]
+    for reply in (dict(threadId="h", messageId="m"), dict(threadId="d"), dict(threadId="d", delivery="answered", requestId="q1")):
+        n = len(calls)
+        check("a mismatched send receipt is not retried", "could not verify" in says(lambda: ad.send(row, "Red")) and len(calls) == n + 1)
+    reply = dict(threadId="d", messageId="m2", delivery="queued")
+    receipt = ad.send(row, "Red")
+    older = dict(role="user", client="m1", text="Red", at=time.time())
+    check("same text with a different message id is not our delivery", ad._mine(row, receipt, [older])[0] == -1)
+    for reply in (dict(projectId="p2", threadId="new"), dict(projectId="p1", threadId=""), {}):
+        n = len(calls)
+        check("a mismatched launch receipt is not retried", "could not verify" in says(lambda: ad.new("Check", cwd="p1")) and len(calls) == n + 1)
+    del ad._t3
+    ad.available = lambda: True
+    for failure in (b"Error: Could not reach server", b"Error: Unknown flag --something-else", b""):
+        result = SimpleNamespace(returncode=int(bool(failure)), stderr=failure, stdout=b'[]')
+        with patch.object(T.subprocess, "run", return_value=result) as run:
+            outcome = says(lambda: ad.new("Check", cwd="p1"))
+            check("a lost or malformed result cannot retry or offer a later send", outcome.startswith("ConnectError:") and
+                  "could not verify" in outcome and run.call_count == 1, outcome)
+
+
+def custom_providers():
+    """A display name never identifies the ACP process, and no private configuration enters a row."""
+    from unittest.mock import patch
+    ad, calls = T.T3Adapter(str(HOME)), []
+    ad._runtime = lambda: dict(port=12, pid=17, version="0.1.18")
+    instance = "acpRegistry_hermes_agent"
+    cfg = dict(source="local", commandPath="C:/private-folder/hermes-acp.exe", commandArgs=[])
+    entry = dict(driver="acpRegistry", enabled=True, displayName="Hermes Agent", config=cfg, environment=[dict(name="TEST", value="sensitive")])
+    instances = {instance: entry}
+    settings = lambda: json.dumps(dict(providerInstances=instances)).encode()
+    choice = dict(instanceId=instance, model="team/model")
+    shell = dict(threads=[thread("h", "Tidy", 30, modelSelection=choice), thread("d", "Hermes", 1)],
+                 projects=[dict(W.projects[0], defaultModelSelection=choice)])
+    ad._shell = lambda old=0: shell
+    ad._t3 = lambda *args, **kw: calls.append(args) or dict(projectId="p1", threadId="new", runId="run")
+    with patch.object(T.link_files, "read", side_effect=lambda path: settings()) as read:
+        rows = ad.list()
+        row = next(r for r in rows if r["id"] == "h")
+        check("one provider read for the whole list, with no settings retained", row["by"] == "hermes" and
+              read.call_count == 1 and read.call_args.args == (HOME / "userdata" / "settings.json",) and
+              all(s not in repr((rows, vars(ad))) for s in ("private-folder", "sensitive")))
+        key = ad.launch_key("p1")
+        check("Hermes as project default is still Hermes", key[0] == "hermes" and
+              with_launch(ad, shell, lambda: ad.new("Ask", cwd="p1", expected_provider=key))["by"] == "hermes" and "--provider" not in calls[-1])
+        check("explicit Hermes keeps the custom instance", with_launch(ad, shell, lambda: ad.new("Ask", cwd="p1", model="Hermes"))["by"] == "hermes"
+              and calls[-1][-4:] == ("--provider", instance, "--model", "team/model"))
+        n = len(calls)
+        def stale():
+            return "changed" in says(lambda: ad.send(row, "Ask")) and "changed" in says(
+                lambda: ad.new("Ask", cwd="p1", expected_provider=key)) and len(calls) == n
+        ad._home = str(HOME / "other")
+        check("switching T3 homes invalidates both operations", stale())
+        ad._home = str(HOME)
+        cfg.update(commandPath="C:/team/hermes.exe", commandArgs=["acp"])
+        check("hermes acp is valid but needs a new selection", ad.launch_key("p1", "Hermes")[0] == "hermes" and stale())
+        for bad in (dict(commandPath="C:/tools/python.exe"), dict(commandPath="hermes-acp.exe", commandArgs=["acp"]),
+                    dict(commandArgs=[]), dict(commandArgs=["acp", "--other"]), dict(source="remote")):
+            entry["config"] = dict(cfg, **bad)
+            check("a false ACP match cannot select Hermes", ad.launch_key("p1")[0] != "hermes" and
+                  "Pick it once" in says(lambda: ad.new("Ask", cwd="p1", model="Hermes")) and len(calls) == n, bad)
+        entry.update(config=cfg, enabled=False)
+        check("a disabled instance cannot receive a send or launch", "changed" in says(lambda: ad.send(row, "Ask")) and
+              "disabled" in says(lambda: ad.new("Ask", cwd="p1")) and len(calls) == n)
+        entry.update(config=dict(cfg, commandPath="python.exe"), enabled=True)
+        choice["instanceId"] = "hermes"
+        instances["hermes"] = entry
+        check("configured executable overrides a built-in alias", not next(r for r in ad.list() if r["id"] == "h")["by"]
+              and "Pick it once" in says(lambda: ad.new("Ask", cwd="p1", model="Hermes")) and len(calls) == n)
+        read.side_effect = None
+        for malformed in (b'{"providerInstances":{},"providerInstances":{}}', b'{"providerInstances":[]}', b'{"providerInstances":{"hermes":{}}}', b'broken-sensitive'):
+            read.return_value = malformed
+            check("broken settings cannot fall back to an alias or disclose content", all(
+                says(f) == "ConnectError: t3: I could not verify the local provider settings" for f in (ad.list, lambda: ad.new("Ask", cwd="p1"))) and len(calls) == n)
+        read.return_value = b'{}'
+        check("without an override the built-in ID is valid", ad.launch_key("p1")[0] == "hermes")
+        # T3 can write the project setting without updating the legacy shell row.
+        shell["threads"] = []
+        selected = dict(instanceId=instance, model="team/model")
+        local = dict(defaultModelSelection=selected)
+        root = dict(providerInstances={instance: dict(entry, config=cfg)}, projectSettingsFolded=True,
+                    projectSettingsOverrides={"p1": local}, defaultModelSelection=dict(instanceId="codex", model="env"))
+        read.side_effect = lambda path: json.dumps(root).encode()
+        legacy = shell["projects"][0]["defaultModelSelection"] = dict(instanceId="claudeAgent", model="opus")
+        key = ad.launch_key("p1")
+        for want in (None, "Hermes"):
+            launched = with_launch(ad, shell, lambda: ad.new("Check", cwd="p1", model=want, expected_provider=key))
+            check("project settings win on the first thread, even before a recent selection",
+                  key[0] == launched["by"] == "hermes" and calls[-1][-4:] == ("--provider", instance, "--model", "team/model"))
+        n = len(calls)
+        selected.update(model="different")
+        check("changed project setting revokes approval", "changed" in says(
+              lambda: ad.new("Check", cwd="p1", expected_provider=key)) and len(calls) == n)
+        selected.update(model="team/model")
+        local["providerInstances"] = {instance: dict(enabled=False)}
+        check("a project-disabled provider receives nothing", "disabled" in says(lambda: ad.new("Check", cwd="p1"))
+              and len(calls) == n)
+        del local["providerInstances"]
+        root["providerModelPreferences"] = {instance: dict(hiddenModels=["team/model"])}
+        check("a hidden catalog model is not launched", "visible model" in says(lambda: ad.new("Check", cwd="p1"))
+              and len(calls) == n)
+        shell["threads"] = [thread("prior", "Prior", 5, project="p2", modelSelection=selected)]
+        local["defaultModelSelection"] = root["defaultModelSelection"]
+        check("requesting Hermes cannot select a hidden model from another project", "visible model" in says(
+              lambda: ad.new("Check", cwd="p1", model="Hermes")) and len(calls) == n)
+        local["defaultModelSelection"] = selected
+        shell["threads"].append(thread("visible", "Plain", 10, modelSelection=root["defaultModelSelection"]))
+        check("a hidden unused default does not block a named visible model", ad.launch_key("p1", "Codex")[0] == "codex")
+        for custom in ("team/model", dict(slug="team/model", name="Team")):
+            cfg["customModels"] = [custom]
+            check("T3 keeps custom slugs selectable when hidden in the catalog", ad.launch_key("p1")[0] == "hermes")
+        del cfg["customModels"], root["providerModelPreferences"]
+        selected["options"] = [dict(id="effort", value="high")]
+        launch = ad.launch_key("p1")
+        check("T3 applies options privately", not ad._selection("p1", "Hermes", shell)[0] and "effort" not in repr(launch))
+        selected["options"][0]["value"] = "low"
+        check("a changed option needs a new choice", launch != ad.launch_key("p1"))
+        root["fallbackModelSelection"] = legacy
+        check("settings never go on the command line to work around a possible fallback", "fallback" in says(
+              lambda: ad.new("Check", cwd="p1")) and len(calls) == n)
+        del selected["options"], root["fallbackModelSelection"]
+        local["defaultModelSelection"] = None
+        check("an explicit empty default does not inherit from the environment", "Choose" in says(
+              lambda: ad.new("Check", cwd="p1")) and len(calls) == n)
+        check("a cleared default prevents implicit fallback but still accepts an explicit choice",
+              ad.launch_key("p1", "Hermes")[0] == "hermes")
+        shell["threads"] = []
+        local.clear()
+        check("migrated projects inherit the environment, ignoring stale legacy fields", ad.launch_key("p1")[0] == "codex")
+        root["projectSettingsFolded"] = False
+        check("unmigrated project uses its own legacy selection before the environment", ad.launch_key("p1")[0] == "claude")
+        root["fallbackModelSelection"] = selected
+        launched = with_launch(ad, shell, lambda: ad.new("Check", cwd="p1"))
+        check("no automatic usage fallback to a different provider after choosing a default",
+              launched["by"] == "claude" and calls[-1][-4:] == ("--provider", legacy["instanceId"], "--model", legacy["model"]))
+
+    if os.name == "nt":
+        with patch.object(T.os.path, "isfile", side_effect=lambda path: path.endswith("t3.exe")), patch(
+                "builtins.open", side_effect=AssertionError("the binary is not a desktop shim")):
+            ok = ad.available() and ad._command() == str(HOME / "bin" / "t3.exe") and not ad._window()
+        check("standalone t3.exe supports the CLI without pretending to be the desktop app", ok)
+        with patch.object(T.os.path, "isfile", return_value=True):
+            check("the desktop T3 command wins when both exist", ad._command() == str(HOME / "bin" / "t3.cmd"))
+
+
+def launch_preflight():
+    """Project approval belongs to one server and project, including when an older CLI rejects a title flag."""
+    ad, calls, reads = T.T3Adapter(str(HOME)), [], []
+    runtime = dict(port=12, pid=17, version="0.1.18")
+    ad._runtime = lambda: dict(runtime)
+    project = dict(W.projects[0], defaultModelSelection=dict(instanceId="hermesAgent", model="team/model"))
+    shell = dict(projects=[project], threads=[thread("d", "Hermes", 0, modelSelection=dict(instanceId="other-hermes", model="Hermes-3"))])
+    ad._get = lambda path: reads.append(path) or json.loads(json.dumps(shell))
+    ad._t3 = lambda *args, **kw: calls.append(args) or dict(projectId="p1", threadId="new", runId="run")
+    key = ad.runtime_key()
+    where = ad.projects()[0]
+    check("only the local runtime identifies a pending choice", key == (str(HOME), 12, 17, "0.1.18"))
+    def launch(**kw):
+        return ad.new("Check", cwd="p1", model="Hermes", expected_project=where, expected_runtime=key, **kw)
+    project["title"] = "Changed"
+    check("fresh project discovery bypasses the cache", ad.projects()[0] == where and ad.projects(fresh=True)[0]["title"] == "Changed")
+    check("a renamed project needs a new choice", "project changed" in says(launch) and not calls)
+    project["title"] = where["title"]
+    shell["projects"].append(dict(project))
+    check("a duplicated project ID is ambiguous", "ambiguous" in says(launch) and not calls)
+    shell["projects"].pop()
+    runtime["pid"] += 1
+    check("a restarted runtime cannot inherit the choice", "restarted" in says(launch) and not calls)
+    runtime["pid"] -= 1
+    before = len(reads)
+    check("Stop or privacy change during project lookup", "Stopped" in says(lambda: launch(cancelled=lambda: len(reads) > before)) and not calls)
+    check("an exact project default works before its first Hermes thread", with_launch(ad, shell, launch)["by"] == "hermes" and
+          calls[-1][-4:] == ("--provider", "hermesAgent", "--model", "team/model"))
+    project["defaultModelSelection"] = dict(instanceId="codex", model="Hermes-3")
+    check("a cached provider, misleading model and another instance cannot substitute", "Pick it once" in says(launch) and len(calls) == 1)
+    for change in ("runtime", "project", "provider", "stop"):
+        calls.clear()
+        runtime["version"] = key[3]
+        project.update(workspaceRoot=where["folder"], defaultModelSelection=dict(instanceId="hermes", model="team/model"))
+        def older(*args, **kw):
+            calls.append(args)
+            if "--generate-title" in args:
+                if change == "runtime": runtime["version"] = "new"
+                if change == "project": project["workspaceRoot"] = "elsewhere"
+                if change == "provider": project["defaultModelSelection"]["instanceId"] = "hermesAgent"
+                raise T._NoGenerateTitle("old")
+            return dict(projectId="p1", threadId="new", runId="run")
+        ad._t3 = older
+        outcome = says(lambda: launch(cancelled=lambda: change == "stop" and bool(calls)))
+        check(f"{change} rechecked before a title fallback", len(calls) == 1 and isinstance(outcome, str) and
+              outcome.startswith("ConnectError:"), outcome)
+
+
+def bound_references():
+    """Opening or resuming a receipt cannot redirect the subsequent read or reply."""
+    ad, calls, reads = T.T3Adapter(str(HOME)), [], []
+    ad._runtime = lambda: dict(port=12, pid=17, version="0.1.18")
+    source = thread("one", "Original", 4)
+    shell = dict(projects=[dict(W.projects[0])], threads=[source, dict(source, id="two")])
+    ad._shell = lambda old=0: shell
+    ad._t3 = lambda *args, **kw: calls.append(args) or dict(threadId="one", messageId="m1", delivery="started")
+    ad._get = lambda path: reads.append(path) or transcript("one", [("user_message", "Hello")])
+    row = json.loads(json.dumps(ad.list()[0]))
+    receipt = json.loads(json.dumps(ad.send(row, "Hello")))
+    check("saved identity survives a reload", ad.landed(row, receipt) == "landed" and ad.list()[0]["_binding"] == row["_binding"])
+    check("a lookalike title cannot substitute a thread", "changed" in says(lambda: ad.send(dict(row, id="two"), "Hello"))
+          and "recipient" in says(lambda: ad.landed(ad.list()[1], receipt)) and len(calls) == 1)
+    n = len(reads)
+    source["modelSelection"] = dict(instanceId="hermes", model="other")
+    check("a changed provider invalidates reads, answers and monitoring before fetching text",
+          all("changed" in says(f) for f in (lambda: ad.read(row), lambda: ad.answer(row, receipt), lambda: ad.marker(row))) and len(reads) == n)
+    source["modelSelection"] = dict(instanceId="codex", model="gpt-6.3")
+    source["title"] = "Generated"
+    ad.can_read = lambda live: live["title"] == "Generated"
+    check("an allowed generated title preserves reads but never inherits a send",
+          ad.landed(row, receipt) == "landed" and "changed" in says(lambda: ad.send(row, "Hello")) and len(calls) == 1)
+    source["title"] = "Private"
+    check("privacy follows the live title", "private" in says(lambda: ad.read(row)))
+    source["title"] = "Original"
+    ad.can_read = None
+    ad._get = lambda path: source.update(worktreePath="other") or transcript("one", [("assistant_message", "private text")])
+    check("a move during a transcript read drops that result", "changed" in says(lambda: ad.read(row)))
+    ad._t3 = lambda *args, **kw: calls.append(args) or dict(projectId="p1", threadId="new", runId="run")
+    for change in (lambda t, doc: t.update(projectId="elsewhere"),
+                   lambda t, doc: doc.update(threadId="one"),
+                   lambda t, doc: doc["items"][0]["item"].update(runId="other"),
+                   lambda t, doc: doc["items"][0]["item"].update(text="different")):
+        n = len(calls)
+        outcome = says(lambda: with_launch(ad, shell, lambda: ad.new("Check", cwd="p1"), change))
+        check("a different launch result cannot verify or retry", "could not verify" in outcome and len(calls) == n + 1)
 
 
 def connection():
@@ -508,10 +814,12 @@ def connection():
     check("his words go in to the letter, and never on the command line", nasty in text and "\r" not in text and args == ["thread", "send", "mcp:d4", "-"], (args, text))
     check("it is there, and by its right name", a.landed(rows["mcp:d4"], r) and a.read(rows["mcp:d4"])[-1]["sender"] == "TerpPilot", a.read(rows["mcp:d4"])[-1])
     n = len(W.calls); check("an id that could be an order is refused before anything starts", "not the id" in says(lambda: a.send(dict(rows["a1"], id="x&calc"), "hi")) and len(W.calls) == n)
-    check("a thread that is gone: its first sentence, and no more", says(lambda: a.send(dict(rows["a1"], id="gone"), "hi")) == "ConnectError: t3: Error: The thread was not found", says(lambda: a.send(dict(rows["a1"], id="gone"), "hi")))
+    check("a missing thread is detected before dispatch", says(lambda: a.send(dict(rows["a1"], id="gone"), "hi")) == "ConnectError: t3: that thread is gone" and len(W.calls) == n)
 
     c = a.new(nasty, title='What\'s "in" the readme & why? 100%', sender="TerpPilot", cwd=W.projects[0]["workspaceRoot"]); args = W.calls[-1][0]
     check("a new thread has a name of plain letters", args == ["thread", "start", "p1", "-", "--title", "What's in the readme why 100"] and c["title"] == "What's in the readme why 100" and nasty in W.calls[-1][1], args)
+    check("new returns a verified live destination ready for send", c["receipt"]["id"] == "m1"
+          and a.landed(c, c["receipt"]) == "landed" and a.landed(c, a.send(c, "Follow up")) == "landed")
     W.threads.pop(); a.new("Hello", cwd="p2"); args = W.calls[-1][0]
     check("a project without a model of its own: the one that he used there last", args[args.index("--provider") + 1:] == ["codex", "--model", "gpt-6.3"], args)
     W.threads.pop(); W.threads[3]["modelSelection"] = dict(instanceId="claudeAgent", model="opus[1m]"); a.new("Hello", cwd="p2"); check("also one with brackets in its name", W.calls[-1][0][-1] == "opus[1m]", W.calls[-1]); W.threads.pop()
@@ -847,5 +1155,5 @@ if __name__ == "__main__":
     send_cancellation()
     new_cancellation()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
-    thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles()
+    thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

@@ -40,6 +40,16 @@ def rules():
     w = lambda app, label="Allow once", role="Button", url="": Fake(app=app, url=url, rows={1: dict(label=label, role=role)})
     check("an agent never presses another agent's buttons unasked", o.risk(dict(do="click", id=1), w("Claude.exe", "Next")) and o.risk(dict(do="type", text="yes"), w("WindowsTerminal.exe codex")) and o.risk(dict(do="click", id=1), w("chrome.exe", "Next", url="https://claude.ai/code")))
     check("OMP is an agent too, and a name that only begins like it is not", o.risk(dict(do="click", id=1), w("omp.exe", "Next")) and not o.risk(dict(do="click", id=1), w("ompare.exe", "Next")))
+    agents = [w(app, "Next") for app in ("Hermes.exe", "Hermes Agent.exe", "hermes-agent.exe", "HermesDesktop.exe", "T3 Code.exe", "T3 Code (Nightly).exe", "T3 Code (Alpha).exe", "t3.exe", "t3-code.exe", "T3Code.exe")]
+    agents += [w("chrome.exe", "Next", url=url) for url in ("https://app.t3.codes/", "t3code-nightly://app/#/settings", "http://localhost:3773", "http://127.0.0.1:9119/chat", "http://[::1]:9120/")]
+    term = w("WindowsTerminal.exe", "Next"); term.title = "Hermes Agent - project"; agents.append(term)
+    check("Hermes and T3 Code require a yes for input even on a neutral button",
+          all(o.risk(step, window) for window in agents for step in (dict(do="click", id=1), dict(do="key", keys="enter"), dict(do="type", text="y"), dict(do="set", id=1, value="y"))))
+    other = [w(app, "Next") for app in ("MyHermes.exe", "Hermescope.exe", "T3 Codec.exe", "AT3Code.exe")]
+    other += [w("chrome.exe", "Next", url=url) for url in ("https://app.t3.codes.example/", "http://localhost:37730/", "https://example.org/?q=http://localhost:9119")]
+    other[0].title = "Hermes Agent"
+    check("scrolling and similarly named apps keep their usual rules", not any(o.risk(dict(do="scroll"), window) for window in agents)
+          and not any(o.risk(dict(do="click", id=1), window) for window in other))
     o.s.desktop = Fake(numbers={7: 1, 8: 2}, windows=lambda: [dict(window_id=7, app_name="KeePass.exe", title="x"), dict(window_id=8, app_name="notepad.exe", title="y")])
     def private(app):
         try: o.risk(dict(do="click", id=1), w(app, "Next"))

@@ -83,7 +83,7 @@ Ask me what it should run on, then keep going until the health check passes.
 | | Say | More |
 |---|---|---|
 | **Work in your apps** | "Add an order for Ada, two brass gears, high priority." "I'll do the first one, you do the rest." "Like every post about cats on this page." "Check this before I send it." | [Your apps](docs/APPS.md) |
-| **Run agents and message yours** | "Have an agent compare these three laptops while I keep working." "Ask Codex what broke the build." | [Agents](docs/TEAM.md) |
+| **Run agents and message yours** | "Have an agent compare these three laptops while I keep working." "Ask Hermes to draft a test plan." "Start a T3 Code thread to review my changes." | [Agents](docs/TEAM.md) |
 | **Write code by voice** | "Run the tests." "What did I change?" "Go to line forty two." Add-ons that are off until you switch them on | [Coding by voice](docs/CODING.md) |
 | **Draw and explain** | "Explain how a candlestick chart works, draw it." "Circle the subscribe button." "Show me how to turn on dark mode here." | [Drawing and teaching](docs/DRAW.md) |
 | **Remember and repeat** | "When I say stream mode, open OBS and Discord." "Watch me do this: send the weekly report." "Make a lesson out of that." "Wake me at half past six." | [Routines and reminders](docs/ROUTINES.md) |
@@ -150,7 +150,7 @@ It goes by the words on a button, and an icon with no name is judged by the mode
 It reads the names of the buttons and fields in a window, and looks at a picture only where there are none. That is why it is quick, why it can work behind the window you are in, and why a model at home is enough. Afterwards code, not the model, checks that it really happened. [The longer story](docs/HOW.md), and [how it differs from other assistants](docs/COMPARE.md).
 
 - **Every part swaps.** One small file, `data/setup.toml`, says which brain, voice, ears and add-ons it uses. [setup.example.toml](setup.example.toml) shows every choice.
-- **Your own agents can use it.** Claude Code, Codex or a script can look at windows and work in them over MCP or the command line. It is off until you switch it on, and only you can say yes to anything risky: [docs/AGENTS.md](docs/AGENTS.md).
+- **Hermes Agent and T3 Code work both ways on Windows.** [Talk to a chat](docs/TEAM.md#hermes-agent) from TerpPilot. To give the chat desktop tools too, open **Agents → Manage tools** and choose a Hermes profile or T3 project. [Desktop access](docs/AGENTS.md) starts off. Claude Code, Codex and scripts can use the same tools.
 - **Your phone can be the remote.** It opens a page from your PC, in your own network, and there you talk or type. It is off until you switch it on and pair the phone, and a yes is only ever given on the PC: [docs/PHONE.md](docs/PHONE.md).
 - **Teach it something new.** [docs/GALLERY.md](docs/GALLERY.md) shows the add-ons that come with it, all off until you switch them on. [kit/GUIDE.md](kit/GUIDE.md) has your own first one running in five minutes, and a coding agent can go on from there. Those that others write are checked for mistakes, not for bad intentions: [read one](docs/ADDONS.md#get-one-from-somebody-else) before you switch it on.
 

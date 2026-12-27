@@ -28,6 +28,8 @@ It knows the words on such buttons in English and in the 31 other languages of i
 
 **One thing goes out without asking:** a message to your own Claude, Codex, Antigravity, OMP, T3 Code or Tern app, when you named the app or the chat and the words are yours. A link, an address, a long number or more than a few words that you did not say, and you see it first. In T3 Code only the name of the thread counts, or that it is this one, right where you say whom it is for. If that chat is closed, the message waits up to 12 hours. It goes out by itself only if the chat opens within ten minutes. Later it asks again.
 
+Spoken requests to Hermes, including Hermes in T3 Code, need a yes. A message you type and send to a chat in Agents goes straight to that chat. Hermes and the agent in a T3 Code thread use their own tools and permissions. Check the working folder before starting. Connecting [desktop tools](AGENTS.md) does not switch on access to this PC.
+
 Three more things to know. A file you name yourself is attached without another question, and some pages upload it at once. An ordinary link that only leads to another page, such as a help page on how to delete an account, is mostly opened without a question. And a routine or something you showed it still asks at each step that needs a yes.
 
 **If a video or another person might say yes**, open **Settings → Privacy → Always asks first** and set **Your yes** to **Buttons or keys**. Click the approval button or bring the keyboard to the bar and press **Alt + Y**. You can still say **No** or **Stop**. Switching back to **Usual** allows a spoken yes starting with the next question. This changes how you approve a card. Commands that need no confirmation still work by voice.

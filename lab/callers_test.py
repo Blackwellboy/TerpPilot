@@ -208,6 +208,11 @@ def programs():
     card = answers(s, False); r = curl(fake); c = card()
     check("a program that calls itself Claude Code: the card has its file's name and place, and it is not let in", c and c["who"] == "Claude Code.exe" and str(fake) in c["by"] and "no maker's signature" in c["by"] and r["status"] == "declined", (c, r))
     check("what it calls itself stands there as what it says", "It calls itself \u201cClaude Code\u201d" in c["by"], c["by"])
+    for exe, claim in (("Hermes.exe", "T3 Code"), ("T3 Code.exe", "Hermes Agent")):
+        guest = program(exe)
+        card = answers(s, False); r = curl(guest, who=claim); c = card()
+        check(f"{exe}: the program on the card comes from Windows, not its claim", c and c["who"] == exe and str(guest) in c["by"]
+              and f"It calls itself \u201c{claim}\u201d" in c["by"] and r["status"] == "declined" and not s.outside.book(), (c, r))
     s.cards.clear(); r = curl(fake); check("after a no it does not get to ask again at once", r["status"] == "declined" and not s.cards, (r, s.cards))
     server.set(agents=False); server.set(agents=True); key = outside.key(s.data)
     card = answers(s, True, fake.name); r = curl(fake); c = card(); check("switched off and on he is asked anew, and a yes lets it in", c and r == dict(r, status="done", say="seen"), (c, r))
@@ -263,16 +268,42 @@ def callers_key(exe):
 
 
 def asyncio_mcp(s, answers):
-    """As MCP: this test starts the server, so it is this test that is asked about, although it says claude-code."""
+    """This test starts the MCP server, so it is this test that is asked about, whatever name the client supplies."""
     import asyncio
     from mcp import ClientSession, StdioServerParameters, types
     from mcp.client.stdio import stdio_client
-    async def go():
-        how = StdioServerParameters(command=sys.executable, args=[str(APP / "terppilot.py"), "mcp"], env=dict(os.environ))
-        async with stdio_client(how) as (r, w), ClientSession(r, w, client_info=types.Implementation(name="claude-code", version="1")) as c:
-            await c.initialize(); return (await c.call_tool("look", {})).content[0].text
-    card = answers(s, True, "callers test.py"); r = asyncio.run(go()); c = card()
+    import terppilot
+    from unittest.mock import patch
+
+    async def go(claim, *, verify=False):
+        command, args = sys.executable, [str(APP / "terppilot.py"), "mcp"]
+        env = dict(os.environ)
+        if claim in ("hermes-agent", "t3-code"):
+            # The host inherited the wrong installation. The approved link
+            # must still reach this session and use its own instance's key.
+            command, args = terppilot.bridge(s.data)
+            env.update(TERPPILOT_DATA=str(HOME / "other"), TERPPILOT_PORT=str(port()))
+        how = StdioServerParameters(command=command, args=args, env=env)
+        async with stdio_client(how) as (r, w), ClientSession(r, w, client_info=types.Implementation(name=claim, version="1")) as c:
+            await c.initialize()
+            if verify:
+                return [(await c.call_tool("check", dict(name="Build", shows=state))).content[0].text
+                        for state in ("Ready", "Running")]
+            return (await c.call_tool("look", {})).content[0].text
+    for claim in ("hermes-agent", "t3-code"):
+        card = answers(s, False, "callers test.py"); r = asyncio.run(go(claim)); c = card()
+        check(f"MCP clientInfo {claim} grants no access", c and c["who"] == "callers test.py" and f"It calls itself \u201c{claim}\u201d" in c["by"] and "declined" in r, (c, r))
+        s.outside.nos.clear()      # same test process, fresh decision
+    card = answers(s, True, "callers test.py"); r = asyncio.run(go("claude-code")); c = card()
     check("an MCP client that says claude-code is shown as what it is", c and c["who"] == "callers test.py" and "It calls itself \u201cClaude Code\u201d" in c["by"] and "done. seen" in r, request_status(s, c, r.partition(".")[0]))
+    # Same approved process, now with a different self-reported name. Only
+    # the window is synthetic. Windows still identifies the caller over HTTP.
+    window = Fake(app="practice.exe", text="Build", rows={1: dict(role="Edit", label="Build", value="Ready")},
+                  look=lambda: None, describe=lambda: "Build status")
+    with patch.object(s.outside, "window", return_value=window):
+        yes, no = asyncio.run(go("hermes-agent", verify=True))
+    check("the linked instance checks the practice window in spite of the inherited profile",
+          yes.startswith("done. Yes.") and no.startswith("done. No.") and '"value": "Ready"' in yes, (yes, no))
 
 
 def windows():

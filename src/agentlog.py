@@ -30,6 +30,7 @@ class Turn:
         self.texts, self.went, self.asked, self.open = [], [], [], {}
         self.answer, self.over, self.why, self.tokens, self.calls = "", None, "", 0, False      # calls: it only holds what the agent asked him
         self.windows, self.more_windows = windows or sent.BOOK.windows(), []
+        self.title, self.call, self.project, self.provider = "", "", "", None
 
     def tell(self, text):
         self.texts.append((time.time(), text[:ROOM], len(text)))
@@ -102,10 +103,11 @@ class Book:
     def __init__(self):
         self.lock, self.all, self.began = threading.RLock(), {}, time.time()
 
-    def add(self, key, app, name, turn, call="", called="", part=False):
+    def add(self, key, app, name, turn, call="", called="", part=False, provider=None, project=""):
         """key: as the panel calls it, "work/3f" or "Codex/3f". call: how he hears it. called: how he may say the app. part: one of a team."""
         with self.lock:
             turns = self.all.pop(key, {}).get("turns", [])
+            turn.title, turn.call, turn.project, turn.provider = name, call or name, project, provider
             self.all[key] = dict(key=key, app=app, name=name, call=call or name, called=called, part=part, turns=[*turns, turn][-TURNS:])
             for old in list(self.all)[:-KEEP]:
                 del self.all[old]
@@ -123,7 +125,8 @@ class Book:
         """An agent asked him something in the middle of its work. That belongs to the job it is at, if it has it from here."""
         with self.lock:
             last = (self.all.get(key) or dict(turns=[None]))["turns"][-1]
-            if not last or last.over and not last.calls:
+            if (not last or last.over and not last.calls or name != last.title
+                    or more.get("provider") != last.provider or more.get("project", "") != last.project):
                 last = self.add(key, app, name, Turn(), **more)
                 last.calls, last.over = True, last.at
             elif asked:
@@ -139,23 +142,66 @@ class Book:
             self.all = {k: x for k, x in self.all.items() if x["turns"]}
 
     # ---- reading it
+    @staticmethod
+    def visible(x):
+        """Apply today's private list to the chat and to each turn's original destination.
+        A T3 thread can change providers without changing its panel key."""
+        if not x or not x["app"]:
+            return x
+        app = x["app"]
+        current = x["turns"][-1]
+        if privacy.names.hides(app, x["name"]) or current.project and privacy.names.hides(app, current.project):
+            return None
+        targets = {(t.title, t.project, t.provider) for t in x["turns"]}
+        allowed = set()
+        for title, project, provider in targets:
+            if title != x["name"] and privacy.names.hides(app, title):
+                continue
+            if project and project != current.project and privacy.names.hides(app, project):
+                continue
+            if provider:
+                from agents import APPS
+                if privacy.names.hides(APPS.get(provider, provider)):
+                    continue
+            allowed.add((title, project, provider))
+        turns = [t for t in x["turns"] if (t.title, t.project, t.provider) in allowed]
+        # A hidden provider may also have changed the title or spoken label.
+        return dict(x, turns=turns, name=turns[-1].title, call=turns[-1].call) if turns else None
+
+    def recent(self):
+        with self.lock:
+            rows = [dict(x, turns=x["turns"][:]) for x in reversed(self.all.values())]
+        return [visible for x in rows if (visible := self.visible(x))]
+
+    def snapshot(self, key):
+        with self.lock:
+            x = self.all.get(key)
+            return x and dict(x, turns=x["turns"][:])
+
     def list(self):
         """Every agent there is something about, the one used last first."""
-        with self.lock:
-            rows = list(self.all.values())[::-1]
         cover = Cover(Turn(windows=({}, {})))
-        return [dict(key=x["key"], app=x["app"], name=cover(x["name"]), n=len(x["turns"]), at=x["turns"][-1].at) for x in rows]
+        return [dict(key=x["key"], app=x["app"], name=cover(x["name"]), n=len(x["turns"]), at=x["turns"][-1].at) for x in self.recent()]
 
     def view(self, key):
-        with self.lock:
-            x = self.all.get(key) or dict(turns=[])
-            turns = list(x["turns"])[::-1]
-        return dict(agent=key, turns=[shown(t) for t in turns])
+        visible = self.visible(self.snapshot(key))
+        return dict(agent=key, turns=[shown(t) for t in reversed(visible["turns"])] if visible else [])
 
     def find(self, name, app=""):
         """The agent he means, the one used last if his words fit several. app: the name of the app, when that is all he said."""
-        with self.lock:
-            rows = [x for x in list(self.all.values())[::-1] if not x["part"]]
+        name = name.casefold()
+        if T3_CHAT.search(name):
+            return None
+        rows = [x for x in self.recent() if not x["part"]]
+        # A newer worker or thread called "Hermes" is not the standalone app.
+        # For "Hermes in T3 Code" both the host and the provider must match.
+        target, hosted = destination(name)
+        app = target or app
+        if app:
+            rows = [x for x in rows if x["app"] == app]
+        if hosted:
+            rows = [x for x in rows if next((t.provider for t in reversed(x["turns"]) if not t.calls), None) == "hermes"]
+            name = HERMES.sub("", name)
         said, sent_to, asker = set(re.findall(r"\w+", name)) - SMALL, lambda x: not all(t.calls for t in x["turns"]), None
         if not said and re.search(r"\b(?:agent|worker)\b", name):           # "what did you tell the agent?": one of his own, if there is one
             return next((x for x in rows if not x["app"]), next(filter(sent_to, rows), rows[0] if rows else None))
@@ -171,7 +217,27 @@ class Book:
 
 SMALL = set("the a an my your in on at of for one ones agent agents chat chats worker session bot s".split())
 PLACE = re.compile(r"(?:in|on|at|for)\b")
+HERMES = re.compile(r"\bhermes(?: agent)?\b")
+T3_NAME = r"(?:t ?3|(?:t|tea|tee) three)"
+T3 = re.compile(rf"\b{T3_NAME}(?: ?code)?\b")
+T3_CHAT = re.compile(rf"\b{T3_NAME}[ .-]?chat\b")
 BOOK = Book()
+
+
+def destination(name):
+    """The T3 host and its provider are separate from standalone Hermes."""
+    t3, hermes = T3.search(name), HERMES.search(name)
+    if not (t3 or hermes):
+        return "", False
+    # In "the Hermes one in Codex" the last name addresses the app, even
+    # when there is no Codex history yet. agents itself imports this module.
+    if hermes and re.search(rf"\b(?:in|on|at) (?:the |my )?{HERMES.pattern}$", name):
+        return "Hermes Agent", False
+    from agents import APPS, CALLED
+    for key, called in CALLED.items():
+        if re.search(rf"\b(?:in|on|at) (?:the |my )?(?:{called})$", name):
+            return APPS[key], key == "t3" and bool(hermes)
+    return ("T3 Code" if t3 else "Hermes Agent"), bool(t3 and hermes)
 
 
 # ---- what must not be seen, as on the page "Last request" ----
@@ -226,9 +292,17 @@ def quick(text, app=lambda name: ""):
     if not (m := TOLD.fullmatch(text)):
         return None
     name = m["a"] or m["b"] or m["c"] or m["d"]
+    if T3_CHAT.search(name):
+        return None
+    _, hosted = destination(name)
     if x := BOOK.find(name):
-        return dict(act="told", of=x["key"], show=bool(m["show"]))
-    return dict(act="told", of="", name=f"that chat in {who}" if any(x["app"] == who for x in list(BOOK.all.values())) else who) if (who := app(name)) else None
+        step = dict(act="told", of=x["key"], show=bool(m["show"]))
+        if hosted:
+            step["provider"] = "hermes"
+        return step
+    if hosted:
+        return dict(act="told", of="", name="Hermes in T3 Code")
+    return dict(act="told", of="", name=f"that chat in {who}" if any(x["app"] == who for x in BOOK.recent()) else who) if (who := app(name)) else None
 
 
 def clock(at):
@@ -253,9 +327,11 @@ def answer(step, host, rows=()):
 
 
 def told(step):
-    with BOOK.lock:
-        x = BOOK.all.get(step.get("of"))
-        turns = [t for t in x["turns"] if not t.calls] if x else []
+    snapshot = BOOK.snapshot(step.get("of"))
+    x = BOOK.visible(snapshot)
+    if snapshot and not x:
+        return "I cannot read that private chat."
+    turns = [t for t in x["turns"] if not t.calls and (not step.get("provider") or t.provider == step["provider"])] if x else []
     if not turns:
         return f"I have sent {x['call'] if x else step.get('name') or 'it'} nothing {since()}."
     t, name = turns[-1], x["call"]
@@ -279,12 +355,19 @@ def day(rows=()):
         return any(q[0] >= midnight for q in t.asked) if t.calls else t.over is None or t.over >= midnight
 
     with BOOK.lock:
-        all_ = [(x, t) for x in list(BOOK.all.values())[::-1] if not x["part"] and (t := [t for t in x["turns"] if today(t)])]
+        all_ = [(dict(x, turns=x["turns"][:]), t) for x in reversed(BOOK.all.values())
+                if not x["part"] and (t := [t for t in x["turns"] if today(t)])]
         used = sum(t.tokens for x in BOOK.all.values() for t in x["turns"] if t.at >= midnight)
     sent.BOOK.settle()
 
     def line(x, turns):
         t = turns[-1]
+        visible = BOOK.visible(x)
+        if not visible or t not in visible["turns"]:
+            if t.calls:
+                n = sum(q[0] >= midnight for q in t.asked)
+                return f"{sent.HIDDEN} asked you {n} thing{'s' * (n != 1)}"
+            return sent.HIDDEN
         cover = Cover(t)
         name = cover(x["call"])
         if t.calls:

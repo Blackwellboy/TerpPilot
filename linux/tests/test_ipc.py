@@ -143,6 +143,19 @@ def test_what_an_agent_is():
     assert not ipc.agent(["/bin/bash", "-i"]) and not ipc.agent(["gnome-terminal", "--", "vim", "claude.txt"])
 
 
+@pytest.mark.parametrize("args", [["/opt/bin/hermes", "chat"], ["python3", "/opt/bin/hermes-agent"], ["python", "-m", "hermes_cli.main"],
+                                  ["node", "/opt/bin/t3code.js"], ["/opt/t3-code"], ["/opt/T3 Code (Nightly)"]])
+def test_agent_above_a_terminal_cannot_answer(args):
+    assert ipc.agent(args)
+    assert not ipc.typed([["bash"], ["kitty"], args])
+
+
+@pytest.mark.parametrize("name", ["myhermes", "hermescope", "t3", "t3codec", "at3-code"])
+def test_unrelated_process_above_a_terminal(name):
+    assert not ipc.agent([name])
+    assert ipc.typed([["bash"], ["kitty"], [name]])
+
+
 def test_not_from_a_script(server):
     out = subprocess.run([sys.executable, "-c", ASK], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
     assert "False" in out

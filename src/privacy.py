@@ -46,6 +46,8 @@ FILES.append(("trouble.txt", "what went wrong in the window of the bar, and wher
 FILES += [("rows.log", "which rows went into a form lately, as fingerprints", True), ("rows.key", "the key those fingerprints are made with", True)]
 FILES.append(("addons-removed", "add-ons you removed or replaced", False))
 FILES.append(("trouble.txt", "what went wrong in the window of the bar", True))
+FILES.append(("hermes_chats.json", "local references to Hermes chats", True))
+FILES.append(("agent_links", "which agent connections I added, for disconnecting them", False))
 
 # ---- secrets --------------------------------------------------------------
 _PASS = r"passwor[dt]|kennwort|mots? de passe|contrase[nñ]a|senha|palavra-passe|parola d'ordine|clave (?:secreta|de acceso|del? wi-?fi)|passcode|passphrase"          # in the six languages he can speak
@@ -615,8 +617,23 @@ class Privacy:
         if agents:
             return agents.forget(since)
         if not since:
-            return "", True                     # the wipe takes the whole file
-        path = Path(self.host.data) / "agents_open.json"
+            return "", True                     # the full wipe removes both files
+        data, done = Path(self.host.data), True
+        # Even with Agents off, remove local chat references without opening Hermes or its profile.
+        try:
+            (data / "hermes_chats.json").lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            done = False
+        else:
+            from agent_connect.adapters.hermes import HermesAdapter
+            from agent_connect.core import ConnectError
+            try:
+                HermesAdapter(data=data).forget(since)
+            except ConnectError:
+                done = False
+        path = data / "agents_open.json"
         try:
             before = os.lstat(path)
             if before.st_file_attributes & 0x400:
@@ -638,7 +655,7 @@ class Privacy:
             pass
         except (OSError, Trouble, ImportError):
             return "", False
-        return "", True
+        return "", done
 
     def gone(self, path):
         """Deletes a file, or a folder with what is in it. Never follows a link out of the folder."""
@@ -676,7 +693,7 @@ class Privacy:
         s = self.host.s
         undated = since < self.began and [n for n in s.notes.all() if n not in s.notes.new]
         held, (lost, done) = self.lately(since), self.agents(since)
-        held += [] if done else ["agents_open.json"]
+        held += [] if done else ["saved agent messages or chat references"]
         if memory := self.host.addons.get("memory"):
             memory.show()
         if held:

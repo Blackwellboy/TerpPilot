@@ -101,6 +101,7 @@ def rules():
     import agents, habits
     from unittest.mock import patch
     a = agents.Agents.__new__(agents.Agents)
+    a.hub = Fake(apps={})
     a.host, a.lock, a.off, a.file = s.host, threading.RLock(), threading.Event(), s.data / "agents_open.json"
     a.sums = a.reads = 1           # a summary was in flight when the owner asked to forget
     a.kept, a.was, a.open, a.answers, a.latest = [dict(name="shop", text="just now", at=now)], dict(kept=[], open=[]), {}, {}, None
@@ -114,7 +115,7 @@ def rules():
     check("an unfinished save is named even if there is no other copy", "unfinished saves" in p.found())
     check("forget clears an unfinished save from before, too", a.forget(now - 600)[1] and not a.file.with_suffix(".new").exists())
     check("forget also withdraws the in-flight summary", not a.summing() and a.veiled(dict(digest=1)))
-    half = [s.data / name for name in ("agents_open.new", "habits.new", "agents_open.json.new", "weather.json.new", "feedback.cut", "memory/pins.json.new", "calls/old.cut", "lists/Notes.txt.new", "backups/3.result.new", "addons-data/skills.json.new")]
+    half = [s.data / name for name in ("agents_open.new", "hermes_chats.json.new", "habits.new", "agents_open.json.new", "weather.json.new", "feedback.cut", "memory/pins.json.new", "calls/old.cut", "lists/Notes.txt.new", "backups/3.result.new", "addons-data/skills.json.new")]
     for path in half: path.parent.mkdir(exist_ok=True); path.write_text("just now")
     other = s.data / "other.new"; other.write_text("his")
     old = s.data / "tests.json.new"; old.write_text("old"); os.utime(old, (now - 3600,) * 2)
@@ -126,6 +127,15 @@ def rules():
         a.file.write_text('{"kept":')
         check("the unreadable queue is reported even with the agents off", not p.agents(now-600)[1] and a.file.read_text() == '{"kept":')
         a.file.unlink()
+        refs = s.data / "hermes_chats.json"
+        first = dict(id="first", binding="one", title="Old chat", cwd=str(s.data), updated=now-3600)
+        second = dict(first, id="second", title="Recent chat", updated=now-60)
+        refs.write_text(json.dumps(dict(profile=str(s.data / "profile"), chats=[first, second])), "utf-8")
+        check("forget with Agents off keeps just the older Hermes chat", p.agents(now-600)[1] and json.loads(refs.read_bytes())["chats"] == [first])
+        check("forget with Agents off removes the last local Hermes reference", p.agents(now-7200)[1] and not refs.exists())
+        refs.write_text('{"chats":', "utf-8")
+        check("an unreadable local Hermes list is reported and left intact", not p.agents(now-600)[1] and refs.read_bytes() == b'{"chats":')
+        refs.unlink()
     s.chess_report, s.chess_saved = "Older game", now - 3600
     s.forget_chess(now - 600)
     check("an older requested game result survives the cutoff", s.chess_report == "Older game")

@@ -52,6 +52,20 @@ def own():
     return next((p for p in (here.parents[1] / ".venv/Scripts/python.exe", now.with_name("python.exe")) if p.is_file()), now)
 
 
+def bridge(data=None):
+    """The local stdio launcher for our own installation. Never accept commands from a client."""
+    args = [str(Path(__file__).resolve()), "mcp"]
+    if data is not None:
+        # Hosts can filter the environment (Hermes) or inherit an unrelated
+        # instance (a second T3 server). Bind to this installation, never a key.
+        base = int(os.environ.get("TERPPILOT_PORT") or 47615)
+        root = Path(data).resolve()
+        if not 0 < base <= 65535 or not root.drive or root.drive.startswith("\\\\"):
+            raise ValueError("Use a local data folder and a valid port.")
+        args.extend(["--instance", str(root), str(base)])
+    return str(own()), args
+
+
 def connect(who="claude"):
     """The line that adds this to Claude Code or Codex, with the paths as they are here. The MCP packages are only in TerpPilot's own Python, and not in whatever "python" means elsewhere."""
     here = Path(__file__).resolve()
@@ -73,12 +87,19 @@ def join(what, remove, p):
         sys.exit(str(e).partition(": ")[2])
 
 
+_instance_port = None
+
+
 def port():
     """Where it listens. It writes that down when Windows did not let it have the usual one."""
     try:
+        if _instance_port is not None:
+            # A spare chosen on startup belongs to the same data folder.
+            path = DATA / "port"
+            return int(path.read_text("utf-8")) if path.exists() else _instance_port
         return int(os.environ.get("TERPPILOT_PORT") or (DATA / "port").read_text("utf-8"))
     except (OSError, ValueError):
-        return 47615
+        return _instance_port or 47615
 
 
 def person(pid):
@@ -336,6 +357,7 @@ WORDS = dict(click="name", set="name", type="text", key="keys", scroll="way", me
 
 
 def main():
+    global DATA, _instance_port
     if sys.argv[1:] == ["hook"]:
         return hook()
     for out in (sys.stdout, sys.stderr):        # first of all: --help shows where this is installed, and that name can have letters that Windows' old code page lacks
@@ -354,7 +376,15 @@ def main():
     p.add_argument("--job")
     p.add_argument("--as", dest="who", default=os.environ.get("TERPPILOT_WHO") or "A script", help="what this calls itself; the user also sees which program it is")
     p.add_argument("--json", action="store_true", help="the whole answer as JSON")
+    p.add_argument("--instance", nargs=2, metavar=("DATA", "PORT"), help=argparse.SUPPRESS)
     a = p.parse_intermixed_args()
+    if a.instance:
+        directory, base = a.instance
+        data = Path(directory)
+        if (a.verb != "mcp" or not data.is_absolute() or data.drive.startswith("\\\\")
+                or not re.fullmatch(r"[0-9]{1,5}", base) or not 0 < int(base) <= 65535):
+            p.error("MCP needs a local data folder and a valid port.")
+        DATA, _instance_port = data, int(base)
     if a.verb == "mcp":
         return mcp()
     if a.verb in ("connect", "disconnect"):

@@ -202,6 +202,15 @@ Open Settings from the icon next to the clock. Under "What it runs on", open the
 **It says that a limit is reached, or that the voice is used up.**
 That is the limit of your own plan. The page **Usage** shows how much is used and when it starts again, if the service says so. Until then, choose something else in Settings under "What it runs on". For the voice, the one on this PC needs no plan.
 
+**Hermes Agent is missing or a chat will not resume.**
+Install Hermes with ACP support. TerpPilot checks the Windows installation for `hermes-acp.exe` or `hermes.exe acp`. For a custom installation, put the folder with `hermes-acp.exe` on your PATH. Open Hermes once and select its model. TerpPilot uses `HERMES_HOME` if you set it, otherwise the active profile under `%LOCALAPPDATA%\hermes`. To resume an older chat, select its original profile. Check the last message in Hermes before repeating a request.
+
+**T3 Code asks for a model or the thread did not start.**
+Open the project in T3 Code and select its default provider and model. If that model is disabled or hidden, choose one you can use. When both model options and an automatic fallback are configured, start the thread in T3 Code and use **Message** on its row in TerpPilot. This keeps your options private and avoids sending a new request to a different provider. If delivery is unclear, check the thread before trying again.
+
+**Hermes or T3 Code cannot find the desktop tools.**
+Open **Agents → Manage tools** in TerpPilot and check the profile or project. Choose **Test tools** and open a fresh agent session. For T3 Code use 0.1.18 or later with a provider that accepts MCP. Check that `T3CODE_HOME` points to your running installation if you use a custom folder. [Setup and permissions](AGENTS.md#hermes-agent-and-t3-code-on-windows) are separate. If a server or skill was edited, review it in the host. TerpPilot leaves your edits in place.
+
 **A message to Claude, Codex, Antigravity, OMP, T3 Code or Tern did not arrive.**
 The app has to be open. Tern is [connected once](TEAM.md#tern). OMP is [too](TEAM.md#omp), and a session that was open before that has to be opened again. Most of these apps have no official door for this, so an update of theirs can break it. Please report it with the app's version.
 

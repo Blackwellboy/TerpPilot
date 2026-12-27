@@ -1,6 +1,34 @@
-# Use the PC from Claude Code, Codex or a script
+# Use your PC from another agent
 
 Any program on this PC can use TerpPilot as its hands. TerpPilot has to be running, and **Let other agents use this PC** has to be on in its settings (it is off at first).
+
+## Hermes Agent and T3 Code on Windows
+
+To [talk to an agent](TEAM.md#hermes-agent), leave desktop access off. To let the agent ask TerpPilot to work in a window, follow these steps.
+
+If you are updating an older copy and TerpPilot says it needs new parts, close it and run `update.cmd` in its folder. Hermes setup uses PyYAML to check your existing settings.
+
+1. Open **Agents → Manage tools** beside the app. Check the active Hermes profile or choose one local T3 Code project. **Files and command** shows what will change.
+2. Choose **Connect Hermes** or **Connect project**. **Test tools** checks that the local MCP server offers the five tools. It reads no windows and makes no model request.
+3. To use them, choose **Review access** and switch on **Let other agents use this PC** yourself. This switch lets other programs ask too. You decide which callers to allow and approve sensitive steps on the PC.
+4. Open a fresh chat in that profile or a fresh agent session in that project. Try one of these read-only requests with a window you are comfortable sharing.
+
+| Where | Try |
+|---|---|
+| Hermes | `/terppilot Describe the active window without changing anything.` |
+| T3 Code | “Use TerpPilot to describe the active window without changing anything.” |
+
+Check the program name and path on the approval card. Windows may show `hermes-acp.exe` for a standalone Hermes chat. When Hermes runs inside T3 Code, the caller may be `t3.exe`. A new process can require a fresh decision. If you don’t recognize the program, decline.
+
+Hermes gets an [MCP server](https://hermesagent.com/docs/user-guide/features/mcp) in `config.yaml` and a [skill](https://hermesagent.com/docs/user-guide/features/skills) in `skills/terppilot/SKILL.md`. [T3 Code project tools](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/tools.md) need version 0.1.18 or later and a provider that accepts MCP servers. The change is in your local T3 settings. It adds nothing to the repository.
+
+**Disconnect** under **Manage tools** removes only unchanged entries TerpPilot added. Open a new session afterwards. If the host manages an existing connection, edit it there. Switching off desktop access in TerpPilot blocks requests from all programs. It leaves the connection settings in place.
+
+If you already removed part of the Hermes setup, choose **Repair** to restore it or **Remove remaining setup** to review and remove what is left. If Hermes rewrote the settings and TerpPilot cannot safely undo the edit, remove just the `terppilot` server in Hermes first. Then use **Manage tools** to remove the command.
+
+Linux has [its own setup](../linux/docs/AGENTS.md).
+
+## Claude Code, Codex and scripts
 
 ```
 claude mcp add terppilot -- "C:/path/to/TerpPilot/.venv/Scripts/python.exe" "C:/path/to/TerpPilot/src/terppilot.py" mcp
