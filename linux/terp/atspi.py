@@ -1365,7 +1365,11 @@ class AtspiScreen:
             if (role, name, about) != (n.role, n.name, n.about) or not st & EDITABLE or not st & (SENSITIVE | ENABLED):
                 return None
             # A page switch can leave the old fields VISIBLE and editable but no longer showing.
-            if not st & SHOWING or st & (DEFUNCT | READ_ONLY) or not isinstance(size, int) or not 0 <= size <= 512:
+            if not st & SHOWING or st & (DEFUNCT | READ_ONLY) or not isinstance(size, int) or not 0 <= size <= self.MOST:
+                return None
+            # A requested replacement is short, but the existing draft may
+            # be longer. Only read back a long value we already saw in full.
+            if size > 512 and size != len(row.value):
                 return None
             if self.gtk4:
                 attrs, *letters = shown
@@ -1379,7 +1383,7 @@ class AtspiScreen:
         if count is None:
             return None
         value = ask_all([(a, TEXT, "GetText", "ii", 0, count or -1)], .8)[0]
-        if not isinstance(value, str) or len(value) != count:
+        if not isinstance(value, str) or len(value) != count or (count > 512 and value != row.value):
             return None
         # A bounded read can return our exact text as a prefix of someone
         # else's longer edit. Some toolkits also reject -1 for the end.

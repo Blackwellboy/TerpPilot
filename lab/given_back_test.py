@@ -88,11 +88,11 @@ def searchers():
     """The one that looks things up on the web. He quits, or a question comes, while one is still starting."""
     def fresh(late=1):
         go, made, s = threading.Event(), [], app.Session.__new__(app.Session)
-        def new():
+        def new(setup=None):
             made.append(b := Fake(shut=[], gone=lambda: bool(b.shut))); b.close = b.kill = lambda: b.shut.append(1)
             len(made) <= late and go.wait(10); return b
         nothing = Fake(close=lambda: None)
-        s.searcher = s.thinker = s.limited = s.standin = None; s.search_brain, s.looks_up, s.log, s.end, s.terppilot = new, lambda needs: True, lambda *a, **k: None, lambda *a, **k: None, Fake(brain=None)
+        s.searcher = s.thinker = s.limited = s.standin = None; s.search_brain, s.search_setup, s.log, s.end, s.terppilot = new, parts.now, lambda *a, **k: None, lambda *a, **k: None, Fake(brain=None)
         s.spare = s.host = s.wake = s.timers = s.voice = s.speakers = s.outside = s.hands = nothing; s.desktop = Fake()
         return s, go, made
     def asks(s, got):
@@ -104,9 +104,9 @@ def searchers():
         check("a question for the web waits for the one on its way and makes no second one", got == made == [s.searcher] and not made[0].shut, made)
         s, go, made = fresh(); s.warm_search(); until(lambda: made); got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); time.sleep(.1); s.close(); go.set(); t.join(10); s.warming.join(10)
         check("he quits while a question waits for it: it is closed, and no other one is started", got == ["stop"] and len(made) == 1 and all(b.shut for b in made), (got, made))
-        s, go, made = fresh(); s.warming = Fake(join=lambda *a: None); got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); until(lambda: made); s.close(); go.set(); t.join(10)
+        s, go, made = fresh(); s.warming = Fake(is_alive=lambda: False); got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); until(lambda: made); s.close(); go.set(); t.join(10)
         check("he quits while a question starts one of its own: that one is closed", got == ["stop"] and len(made) == 1 and made[0].shut, (got, made))
-        s, go, made = fresh(); s.warm_search(); until(lambda: made); first, s.warming, got = s.warming, Fake(join=lambda *a: None), []; asks(s, got); go.set(); first.join(10)
+        s, go, made = fresh(); s.warm_search(); until(lambda: made); first, s.warming, got = s.warming, Fake(is_alive=lambda: False), []; asks(s, got); go.set(); first.join(10)
         check("one that comes after a question no longer waited for it is closed, and the other one stays", got == [s.searcher] == [made[1]] and made[0].shut and not made[1].shut, (got, made))
     finally: app.pc.player, app.meter.book = player, saved
 
