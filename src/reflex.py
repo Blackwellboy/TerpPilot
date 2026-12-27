@@ -467,6 +467,12 @@ def ended(said):
     return said if not m or HUSHES.match(EASY.sub("", said)) and re.search(r"\b(?:chrome|browser)\b", m[0]) else said[:m.start()]
 
 
+def elsewhere(said, app=""):
+    """Did he name a place that plain() leaves out, as in "read the page in the News tab"? Then a rule about what is in front of him must not answer. app: the program in front."""
+    m = END.search(" ".join(words.clean(str(said))))
+    return bool(m and (re.search(r"\b(?:tab|that (?:page|screen|site|website))\b", m[0]) or "chrome" in m[0] and (app or "").casefold() != "chrome.exe"))
+
+
 # "Turn it down, I can't hear myself think": why he wants it, and nothing that changes what he wants. Only what is all understood: "turn it down, it's fine", "mute it, my phone I mean" and "pause it, I'm kidding" are something else
 FEELS = r"(?:(?:way|far|just|so|too|a bit|a little|kind of|kinda|really|pretty|super|very|quite|all) )*(?:loud|quiet|noisy|boring|awful|terrible|annoying|much|horrible|bad|amazing|great|awesome|blaring)"
 WHY = re.compile(rf"(?:(?:because|cause|cuz|since|sorry) )?(?:(?:it's|that's|this is|this song's|this song is|this one's) {FEELS}|(?:it's|that's|this is) (?:hurting my ears|killing my ears|my (?:jam|song|favou?rite(?: song| part)?))|"
@@ -1559,7 +1565,7 @@ def find(text, page, look=None, desktop=None):
     if r:
         return Reflex("click", r, r["label"])
     t = tab_for(want, tabs, recent) if press and tab else None if press else tab_for(bare_, tabs)
-    if desktop and not t and want.endswith(" folder") and (m := FOLDER.fullmatch(START.sub("", raw))) and not called(want, rows):       # plain() leaves out "in Chrome". Only the folders Desktop.open knows
+    if desktop and not t and want.endswith(" folder") and (m := FOLDER.fullmatch(START.sub("", raw))) and not called(want, rows) and (" my " in f" {raw} " or not called(m[1].removesuffix(" folder"), rows)):       # plain() leaves out "in Chrome". Only the folders Desktop.open knows, and "the Downloads folder" can be the Downloads of this page
         return Reflex("app", m[1], m[1])
     return Reflex("tab", t, t["label"]) if t else Reflex("app", name, name) if not press and not tab and titled(name) else None
 

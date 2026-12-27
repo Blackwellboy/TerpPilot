@@ -182,6 +182,9 @@ def says():
     a.host.goal = "Check if I am free tomorrow and send Sam an invite"
     a.host.asked = reflex.parts(reflex.gist(a.host.goal))[0]
     check("the invitation still needs the brain", not a.quick(reflex.plain(a.host.asked), None))
+    for text, ok in (("Check if I'm free tomorrow in the Team tab", False), ("Check if I'm free tomorrow on that page", False), ("Check if I'm free tomorrow, please", True)):
+        a.host.goal = a.host.asked = text
+        check(f"{'his calendar' if ok else 'another calendar than his'}: {text}", bool(a.quick(reflex.plain(text), None)) == ok)
     a.host.goal = a.host.asked = ""
     for text, want in (
         ("what's on my calendar", "3 things today: "), ("What do I have today?", '3 things today: "Standup" at 9:30 AM, "Design review" at 2 PM and "Call with Sam" at 4:30 PM.'),

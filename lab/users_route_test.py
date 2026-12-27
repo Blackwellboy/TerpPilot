@@ -133,6 +133,12 @@ for said in ("watch me do this, never mind", "switch the sound to my headphones,
     if not reflex.TAKES_BACK.search(said): bad.append((said, "is not taken back"))
 for said in ("play Never Mind", "never mind", "No. Stop.", "tell Sam I said no", "stop, please", "note to self: say never mind", 'type "yes, never mind"'):
     if reflex.TAKES_BACK.search(said): bad.append((said, "takes nothing back"))
+# a page can have a folder of that name too, such as Google Drive: "my" is his own on this PC, else somebody has to look which one he means
+drive = Page()
+drive.body = [row(1, "Hyperlink", "Downloads")]
+for said, want in {"Open my Downloads folder": "app", "Open the Downloads folder": None, "Go to the Pictures folder": "app"}.items():
+    got = reflex.find(said, drive, desktop=Desktop())
+    if (got and got.kind) != want: bad.append((said, "on a page with Downloads", got, "should be", want))
 for b in bad:
     print("WRONG", *b)
 print(f"{len(MODEL) + len(AT_ONCE) - len(bad)} of {len(MODEL) + len(AT_ONCE)}")

@@ -8,7 +8,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### New
 
-- **More short commands that need no model.** For your Windows folders, for the brightness of the screen, to make the current window bigger or smaller, and to have a web page read aloud. With a calendar connected, also for whether you are free. Try this: "Open my Downloads folder."
+- **More short commands that need no model.** For your Windows folders, for the brightness of the screen, and to make the current window bigger or smaller. With a calendar connected, also for whether you are free. Try this: "Open my Downloads folder."
 - **Point while you talk.** "This", "these three" and "there" mean what your mouse was on at that word. It outlines what it understood first, and asks when two things are equally near. Try this: "Put this there."
 - **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
 - **Captions on anything that plays.** Small white lines at the bottom of the screen, made on your PC, also translated into English. They stay until you stop them or it goes quiet. "Hear what the PC plays" has to be on in Settings. Try this: "Put captions on this video."

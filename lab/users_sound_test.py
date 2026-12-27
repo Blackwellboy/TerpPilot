@@ -80,6 +80,9 @@ goes(("sys", dict(act="brightness", to="down")), "turn the brightness down", "tu
 goes(("sys", dict(act="brightness", to="up")), "turn up the brightness", "increase brightness", "turn the brightness up a little"); goes(None, "make the brightness", "dim the lights", "turn the brightness down half")
 goes(("sys", dict(act="brightness", to="up")), "Make my screen brighter", "Can you make the monitor a little bit brighter?", "brighten up the screen")
 goes(("sys", dict(act="brightness", to="down")), "make the screen a bit dimmer", "make my screen slightly darker", "make the screen less bright", "dim my display")
+for text, ok in (("Make the screen brighter in the photo tab", False), ("Make the screen darker on that page", False), ("Make the screen brighter please", True)):
+    S.host.asked = text; check(f"{'this screen' if ok else 'not this screen, but what is on it'}: {text}", bool(S.quick(reflex.plain(text), None)) == ok)
+del S.host.asked
 goes(None, "make it brighter", "make my photo darker", "make the screen in the video brighter", "make the screen brighter by ten percent", "make my screen dimmer at night")
 light = Fake(at=40); S.lamps = lambda: [(light.at, 80, lambda v: setattr(light, "at", v))]; note, system.undo.setting = system.undo.setting, lambda *a, **k: None
 for step, want in ((dict(to="up", by=10), 48), (dict(to="down", by=20), 32), (dict(to=10), 8), (dict(to="up"), 24)): S.do_brightness(step, None); check(f"brightness {step}: {want} of 80", light.at == want, light.at)

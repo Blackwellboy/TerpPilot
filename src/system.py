@@ -3707,8 +3707,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return dict(do="sys", act="output", to=to)
         ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
         if m := BRIGHT.fullmatch(t):
-            if m["look"]:
-                return dict(do="sys", act="brightness", to="up" if m["look"] == "brighter" else "down")
+            if m["look"]:                       # "... in the photo tab" is about what is shown there
+                return None if reflex.elsewhere(getattr(self.host, "asked", "")) else dict(do="sys", act="brightness", to="up" if m["look"] == "brighter" else "down")
             way, exact = ways.get(m[1] or (m[3] or "").removesuffix(" up") or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
             by, to = reflex.number(m["by"] or ""), reflex.number(exact) if exact else way
             if to is not None and (by or not m["by"]):
