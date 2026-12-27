@@ -157,6 +157,19 @@ private final class FlowServices: Services {
         #expect(steps.map(\.act) == ["diagram", "answer"])
         #expect(steps.first?.string("title") == "Passage overview")
 
+        // A separator outside the article cannot be another post.
+        var divided = rows + [Row(id: 4, kind: .text, label: "— • —", web: true)]
+        let withRule = Pilot.describe(Fake(divided), goal: explainPost, room: apple.room, apple: apple)
+        let drawn = try await AppleDiagram.plan("Goal: \(explainPost.json)\n\n\(withRule)") { input in
+            #expect(input.contains(passage.json) && !input.contains("— • —"))
+            return flow
+        }
+        #expect(drawn != nil)
+        divided[3].isHeading = true
+        #expect(!AppleDiagram.headingsMatch(divided))
+        divided[3] = Row(id: 4, kind: .text, label: "Related", web: true)
+        #expect(!AppleDiagram.headingsMatch(divided))
+
         // Neither other goals nor other models get new row kinds.
         let normal = Pilot.describe(page, goal: explainPost, room: apple.room)
         #expect(normal.contains(rows[0].line()) && rows[0].kind == .text)

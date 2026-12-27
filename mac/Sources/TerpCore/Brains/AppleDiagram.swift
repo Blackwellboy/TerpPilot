@@ -77,7 +77,11 @@ enum AppleDiagram {
     static func headingsMatch(_ rows: [Row]) -> Bool {
         guard let heading = rows.first(where: \.isHeading) else { return true }
         guard let group = heading.passageGroup else { return false }
-        return rows.allSatisfy { $0.kind != .text || $0.passageGroup == group }
+        return rows.allSatisfy { row in
+            if row.kind != .text || row.passageGroup == group { return true }
+            // The passage reader ignores decorative rules with no words.
+            return !row.isHeading && row.value.isEmpty && Words.clean(row.label).isEmpty
+        }
     }
 
     static func plan(_ prompt: String, generate: (String) async throws -> Draft) async throws -> String? {
