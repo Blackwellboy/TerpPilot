@@ -615,11 +615,9 @@ struct MCPSession {
                     if self.tongue.isStop(text) { return self.stop() }
                     guard !self.halting else { return }
                     self.said(text, spoken: true)
-                case .audio(let data):
-                    if self.open && self.prefs.speaks && !self.quiet && !self.speaking && self.phase != .holding { mic.play(data) }
                 case .ended:
                     self.hangUp()
-                    self.tell("ChatGPT voice disconnected. Check your plan and update Codex, or choose Mac voice in Settings.", bad: true, aloud: false)
+                    self.tell("ChatGPT voice disconnected. Check your plan and update ChatGPT, or choose Mac voice in Settings.", bad: true, aloud: false)
                 }
             }
         }
@@ -1519,7 +1517,7 @@ struct MCPSession {
         }
         if !speaking { finishPush() }
     }
-    func stopReading() { voice.stopReplies() }
+    func stopReading() { liveMic?.hush(); voice.stopReplies() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -1945,7 +1943,8 @@ struct MCPSession {
     // MARK: local tools
 
     var mcpConfigURL: URL { store.folder.appendingPathComponent("mcp.json") }
-    var canStartMCP: Bool { prefs.brain.supportsLocalTools && prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
+    var canRestartSetup: Bool { prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
+    var canStartMCP: Bool { prefs.brain.supportsLocalTools && canRestartSetup }
 
     private func cancelMCPStart() {
         guard let dialog = mcpDialog else { return }

@@ -56,6 +56,12 @@ struct SettingsPage: View {
     @State private var deaf = false                 // this Mac cannot hear the chosen language
     var body: some View {
         Page(title: "Settings") {
+            Button("Run setup again") {
+                guard terp.canRestartSetup else { return }
+                terp.prefs.ready = false
+            }.buttonStyle(Pill()).disabled(!terp.canRestartSetup)
+                .help("End any active call or task first. Your history and saved accounts stay in place.")
+        } content: {
             Heading(text: "Brain").padding(.top, -26)
             BrainPicker(terp: terp)
             Heading(text: "Talking")
@@ -689,6 +695,18 @@ struct AccountStatus {
     }
 }
 
+private func setupStatus(_ provider: DoctorMac.AccountCheck.Provider, _ status: Doctor.Sign) -> String {
+    switch (provider, status) {
+    case (.chatgpt, .yes): "ChatGPT is connected."
+    case (.chatgpt, .no): "Choose Sign in and continue with your ChatGPT account in the browser."
+    case (.chatgpt, .key): "API billing detected. Sign in with your ChatGPT plan to avoid API charges."
+    case (.chatgpt, _): "Couldn’t verify ChatGPT. Sign in or check again after updating the app."
+    case (.claude, .no): "Choose Sign in to connect your Claude plan. You may need to confirm it in your browser even if the Claude app is open."
+    case (.claude, .yes): "Claude is connected."
+    default: provider.message(status)
+    }
+}
+
 struct BrainPicker: View {
     @Bindable var terp: Assistant
     var short = false
@@ -754,7 +772,7 @@ struct BrainPicker: View {
             Text(reason).fixedSize(horizontal: false, vertical: true)
             HStack {
                 switch kind {
-                case .chatgpt: Link("Get Codex", destination: URL(string: "https://developers.openai.com/codex/cli/")!)
+                case .chatgpt: Link("Get ChatGPT for Mac", destination: URL(string: "https://openai.com/chatgpt/desktop/")!)
                 case .claude: Link("Get Claude", destination: URL(string: "https://claude.com/download")!)
                 case .antigravity: Link("Get Antigravity", destination: URL(string: "https://antigravity.google/")!)
                 default: EmptyView()
@@ -863,10 +881,7 @@ struct BrainPicker: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 if let signed {
-                    Text(provider.message(signed)).foregroundStyle(signed == .yes ? Look.lime : Look.ink)
-                    if provider == .chatgpt, signed != .yes {
-                        Link("Terminal instructions", destination: URL(string: "https://github.com/OnlyTerp/TerpPilot/blob/main/mac/docs/PROBLEMS.md#the-brain")!)
-                    }
+                    Text(setupStatus(provider, signed)).foregroundStyle(signed == .yes ? Look.lime : Look.ink)
                 } else {
                     Text(check.signing ? "Finish signing in to \(provider.name) in your browser." : "Checking \(provider.name) sign-in…")
                 }
@@ -1003,7 +1018,7 @@ private struct CallChoice: View {
     var checked: (Bool) -> Void = { _ in }
     @State private var request: DoctorMac.AccountCheck?
     @State private var status: Doctor.Sign?
-    @State private var probe: CodexCall?
+    @State private var probe: LiveMicrophone?
     @State private var outcome: String?
     private var grok: Bool { terp.prefs.speechServer.ttsAddress == SpeechServer.grok }
     private var selection: String {
@@ -1038,10 +1053,10 @@ private struct CallChoice: View {
                 Text("Tap the mic to send call audio and spoken replies to OpenAI through Codex. Your chosen model handles tasks. Live voice requires a supported ChatGPT plan.")
                 if let reason = BrainKind.chatgpt.missing {
                     Text(reason)
-                    Link("Get Codex", destination: URL(string: "https://developers.openai.com/codex/cli/")!)
+                    Link("Get ChatGPT for Mac", destination: URL(string: "https://openai.com/chatgpt/desktop/")!)
                 }
-                if let status { Text(DoctorMac.AccountCheck.Provider.chatgpt.message(status)) }
-                else { Text(request?.signing == true ? "Finish signing in through your browser." : "Checking ChatGPT sign-in…") }
+                if let status, BrainKind.chatgpt.missing == nil { Text(setupStatus(.chatgpt, status)) }
+                else if BrainKind.chatgpt.missing == nil { Text(request?.signing == true ? "Finish signing in through your browser." : "Checking ChatGPT sign-in…") }
                 if let outcome { Text(outcome) }
                 HStack {
                     if status == .yes {
@@ -1076,18 +1091,18 @@ private struct CallChoice: View {
     private func testVoice() {
         guard probe == nil, terp.prefs.liveVoice, status == .yes else { return }
         checked(false)
-        let call = CodexCall()
+        let call = LiveMicrophone()
         probe = call; outcome = nil
         Task { @MainActor in
             defer { if probe === call { probe = nil } }
             do {
                 try await call.verify()
                 guard probe === call, terp.prefs.liveVoice else { return }
-                outcome = "ChatGPT accepted the live connection. No audio was sent."
+                outcome = "ChatGPT accepted the live connection. The microphone stayed off."
                 checked(true)
             } catch {
                 guard probe === call else { return }
-                outcome = "Couldn’t start live voice. Update Codex and check your plan, or choose Mac."
+                outcome = "Couldn’t start live voice. Update ChatGPT and check your plan, or choose Mac."
             }
         }
     }
@@ -1150,11 +1165,11 @@ struct Welcome: View {
                 VStack(alignment: .leading, spacing: 22) {
                     switch step {
                     case 0:
-                        title("What do you already use?", "Pick one for planning tasks. You’ll choose how to talk next.")
+                        title("What do you already use?", "Choose your apps. We’ll check your accounts and guide you through sign-in.")
                         Block {
                             plan(.claude, "ChatGPT + Claude", "ChatGPT live voice, Sonnet for steps and Opus for hard questions.", live: true)
                             plan(.claude, "Claude", "Sonnet for everyday tasks, Opus for harder questions.")
-                            plan(.chatgpt, "ChatGPT", "Use your ChatGPT plan through Codex.")
+                            plan(.chatgpt, "ChatGPT", "Use your ChatGPT plan for tasks and questions.")
                             plan(.apple, "Apple Intelligence", "Simple tasks on this Mac. No account needed.")
                             plan(.antigravity, "Gemini", "Connect your Google plan through Antigravity.")
                             Menu("Use an API key") {

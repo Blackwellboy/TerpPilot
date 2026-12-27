@@ -5,7 +5,7 @@ import Foundation
 /// handoff summary or respond to a server tool request with permission.
 public final class CodexCall: @unchecked Sendable {
     public enum Event: Equatable, Sendable {
-        case ready, words(String), audio(Data), ended
+        case ready, answer(String), words(String), ended
     }
     private let lock = NSLock()
     private let writes = DispatchQueue(label: "TerpPilot.live.writes")
@@ -17,9 +17,21 @@ public final class CodexCall: @unchecked Sendable {
     public init() { launch = { try CodexBrain.voiceProgram() } }
     init(launch: @escaping @Sendable () throws -> Program) { self.launch = launch }
 
-    static func start(_ id: String) -> [String: Any] {
+    // Newer CLI versions keep disabled servers in the list with empty inventories.
+    // Never accept unknown inventory shapes, partial pages or usable capabilities.
+    static func isolated(_ result: [String: Any]) -> Bool {
+        guard result["nextCursor"] == nil || result["nextCursor"] is NSNull,
+              let rows = result["data"] as? [[String: Any]] else { return false }
+        return rows.allSatisfy { row in
+            let emptyTools = (row["tools"] as? [String: Any])?.isEmpty ?? (row["tools"] as? [Any])?.isEmpty ?? false
+            return emptyTools && (row["resources"] as? [Any])?.isEmpty == true &&
+                (row["resourceTemplates"] as? [Any])?.isEmpty == true
+        }
+    }
+
+    static func start(_ id: String, offer: String) -> [String: Any] {
         ["threadId": id, "version": "v3", "outputModality": "audio",
-         "transport": ["type": "websocket"], "includeStartupContext": false,
+         "transport": ["type": "webrtc", "sdp": offer], "includeStartupContext": false,
          "clientManagedHandoffs": true, "delegationAckFiller": false,
          "prompt": """
          Transcribe the user's speech for TerpPilot. Delegate every request to TerpPilot.
@@ -39,25 +51,15 @@ public final class CodexCall: @unchecked Sendable {
             guard p["role"] as? String == "user", let text = p["text"] as? String,
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 16_384 else { return nil }
             return .words(text)
-        case "thread/realtime/outputAudio/delta":
-            guard let a = p["audio"] as? [String: Any], a["sampleRate"] as? Int == 24000,
-                  a["numChannels"] as? Int == 1, let encoded = a["data"] as? String, encoded.utf8.count <= 256_000,
-                  let pcm = Data(base64Encoded: encoded), !pcm.isEmpty, pcm.count % 2 == 0 else { return .ended }
-            return .audio(pcm)
+        case "thread/realtime/sdp":
+            guard let sdp = p["sdp"] as? String, sdp.hasPrefix("v=0"), sdp.utf8.count < 128_000 else { return .ended }
+            return .answer(sdp)
         default: return nil
         }
     }
 
-    /// Prove voice availability before asking the user to open a microphone.
-    public func verify() async throws {
-        try await connect(probe: true) { _ in }
-    }
-
-    public func run(_ deliver: @escaping @MainActor @Sendable (Event) -> Void) async throws {
-        try await connect(probe: false, deliver)
-    }
-
-    private func connect(probe: Bool, _ deliver: @escaping @MainActor @Sendable (Event) -> Void) async throws {
+    public func run(offer: String, _ deliver: @escaping @MainActor @Sendable (Event) -> Void) async throws {
+        guard offer.hasPrefix("v=0"), offer.utf8.count < 128_000 else { throw Down("Could not start WebRTC.") }
         let p = try launch()
         guard lock.withLock({ if stopped || process != nil { return false }; process = p; return true })
         else { p.kill(); throw CancellationError() }
@@ -92,35 +94,29 @@ public final class CodexCall: @unchecked Sendable {
         let account = try await rpc(2, "account/read", [:])
         try CodexBrain.requirePlan(account["account"] as? [String: Any])
         let servers = try await rpc(3, "mcpServerStatus/list", [:])
-        guard let tools = servers["data"] as? [[String: Any]], tools.isEmpty else { throw Down("Disable Codex tool servers for voice.") }
+        guard Self.isolated(servers) else { throw Down("Disable Codex tool servers for voice.") }
         let result = try await rpc(4, "thread/start", ["ephemeral":true, "approvalPolicy":"never", "sandbox":"read-only",
             "cwd": FileManager.default.temporaryDirectory.path, "baseInstructions":"Never use tools."])
         guard let id = (result["thread"] as? [String: Any])?["id"] as? String, !id.isEmpty else { throw Down("No voice thread.") }
-        try send(5, "thread/realtime/start", Self.start(id))
-        var started = false, accepted = false, listening = false
+        try send(5, "thread/realtime/start", Self.start(id, offer: offer))
+        var answer: String?
+        var accepted = false, listening = false
         while true {
             let m = try await receive()
             if m["id"] as? Int == 5, m["result"] != nil { accepted = true }
             if let event = Self.decode(m, thread: id) {
                 if event == .ended { throw Down("ChatGPT live voice ended.") }
-                if event == .ready { started = true }
-                else if listening { await deliver(event) }
+                if case .answer(let sdp) = event { answer = sdp }
+                if listening, case .words = event { await deliver(event) }
             }
-            if started && accepted && !listening {
+            if let answer, accepted && !listening {
                 timeout.cancel()
                 try Task.checkCancellation()
-                if probe { return }
                 lock.withLock { thread = id }
                 listening = true
-                await deliver(.ready)
+                await deliver(.answer(answer))
             }
         }
-    }
-
-    public func feed(_ pcm: Data) {
-        guard !pcm.isEmpty, pcm.count <= 96_000, pcm.count % 2 == 0 else { return }
-        post("appendAudio", ["audio": ["data": pcm.base64EncodedString(), "sampleRate": 24000,
-                                     "numChannels": 1, "samplesPerChannel": pcm.count / 2]])
     }
 
     public func say(_ text: String) { post("appendSpeech", ["text": text]) }
