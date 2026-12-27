@@ -845,10 +845,12 @@ def test_paused_open_and_media_followups_stay_local():
 
 def test_song_request_waits_for_the_artist_but_the_final_is_local():
     for lead in ("", "Can you ", "I want you ", "I want you to ", "How about ", "Hey Terp, could you please "):
-        prefix = lead + "play a song"
-        assert not reflex.shaped(prefix) and not reflex.shaped(prefix + ", please.")
-        assert short(do(prefix)) == "play"
-        assert short(do(prefix + " by Nina Simone")) != "play"
+        for request in ("play a song", "play music"):
+            prefix = lead + request
+            assert not reflex.shaped(prefix) and not reflex.shaped(prefix + ", please.")
+            assert short(do(prefix)) == "play"
+            assert short(do(prefix + " by Nina Simone")) != "play"
+    assert not reflex.shaped("Open the folder,") and reflex.shaped("Open the folder.")
     assert short(do("Play")) == "play"
     for command, action in (("Press play", "play"), ("Resume", "play"), ("Press pause", "pause"), ("Pause", "pause")):
         assert reflex.shaped(command) and short(do(command)) == action
