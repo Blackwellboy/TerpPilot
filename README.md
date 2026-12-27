@@ -47,7 +47,9 @@ Setup looks at what this PC has already, such as a sign-in or a model server, an
 
 **At the end it offers to start. When the small bar is there, press Ctrl+Alt+L and talk.** Press the keys again to hang up. Next time, press the Windows key, type TerpPilot and press Enter, or run `start.cmd`. The setup times above are from an earlier version of the setup. **[Ten things to say first](docs/FIRST.md)** shows you around.
 
-Say "update yourself" to get a new version (from 0.5.0 on), or run `update.cmd`. Both keep your settings. `remove.cmd` removes it and asks about each thing first.
+**Already using TerpPilot on Windows?** From 0.5.0 on, open the panel and click **Check for updates** under the TerpPilot logo, beside your version. If a newer release is available, click **What's new** or **Update**. You can also say "update yourself".
+
+**On 0.4.22 or earlier?** Quit TerpPilot from its icon beside the clock. Open the folder that contains `start.cmd` and double-click `update.cmd`. If you used the one-line installer, the folder is usually `%USERPROFILE%\TerpPilot`. Both update methods keep your settings and history. `remove.cmd` removes TerpPilot and asks about each thing first.
 
 ### Pick what it runs on
 

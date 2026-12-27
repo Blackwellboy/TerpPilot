@@ -204,7 +204,13 @@ def panel(open_, pictures):
             dict(t="work", do="card", id="w1", name="Microphones", state="working", step="Reading")]
     for size, contrast, w, h in ((100, "usual", 1040, 720), (200, "usual", 1366, 728), (200, "strong", 1366, 728), (200, "usual", 1920, 1040)):
         page = open_("panel.html", w, h, (w, h)); wrong = []
-        for m in feed: page.evaluate("m=>on(m)", dict(m, size=size, contrast=contrast) if m["t"] == "settings" else m)
+        for m in feed: page.evaluate("m=>on(m)", dict(m, version="0.5.0", size=size, contrast=contrast) if m["t"] == "settings" else m)
+        page.evaluate("()=>on({t:'news',now:'0.5.0',to:'0.5.10'})")
+        check(f"sidebar at {size} percent: installed and offered versions fit", page.evaluate("""()=>{
+            const v=$('versions');
+            return $('installed').textContent==='v0.5.0' && v.innerText.includes('0.5.10') &&
+              [...v.querySelectorAll('button')].every(b=>b.offsetWidth && b.scrollWidth<=b.clientWidth+1) && v.scrollWidth<=v.clientWidth+1
+        }"""))
         for name in ("history", "agents", "routines", "lists", "memory", "settings"):
             page.evaluate("p=>go(p)", name); page.wait_for_timeout(90)
             if out := page.evaluate("()=>{const m=$('main'),r=m.getBoundingClientRect();return[...m.querySelectorAll('*')].filter(e=>{const q=e.getBoundingClientRect();return q.width&&!e.closest('svg')&&(q.right>r.right+1||q.left<r.left-1)}).map(e=>e.outerHTML.slice(0,90))}"): wrong.append((name, "outside", out[:2]))
@@ -217,6 +223,21 @@ def panel(open_, pictures):
         if size == 100:
             b = page.locator("[data-k='size 200']"); check("the settings page has the size beside the other choices", b.count() == 1 and b.get_attribute("aria-label") == "Size: 200 %" and page.locator("[data-k='size 100']").get_attribute("aria-pressed") == "true")
             page.evaluate("()=>{window.sent_=[];ws={readyState:1,send:t=>sent_.push(JSON.parse(t))}}"); b.click(); page.locator("[data-k='contrast strong']").click(); check("and sends what he picked", page.evaluate("()=>sent_.filter(m=>m.t==='set')") == [dict(t="set", size=200), dict(t="set", contrast="strong")], page.evaluate("()=>sent_"))
+            page.evaluate("()=>on({t:'settings',news:false})")
+            check("automatic notices turn off, the installed version stays", page.locator('#news').is_hidden() and page.locator('#installed').is_visible())
+            page.locator('#check').press("Enter")
+            check("checking is separate from the conversation and does not navigate", page.locator('#check').is_disabled()
+                  and page.evaluate("()=>[page,sent_.at(-1)]") == ["settings", dict(t="check updates")])
+            page.evaluate("()=>on({t:'checked version',failed:true})")
+            check("a failed check offers another try and no update", page.locator('#check').is_enabled() and "Try again" in page.inner_text('#releaseStatus') and page.locator('#news').is_hidden())
+            page.locator('#check').click()
+            page.evaluate("()=>on({t:'checked version',now:'0.5.0',to:''})")
+            check("nothing to install", page.inner_text('#releaseStatus') == "Up to date" and page.locator('#news').is_hidden())
+            page.locator('#check').click()
+            page.evaluate("()=>on({t:'checked version',now:'0.5.0',to:'0.5.10'})")
+            page.locator('#changes').click(); page.locator('#update').click()
+            check("even with daily checks off the buttons use the existing requests", page.evaluate("()=>sent_.filter(m=>m.t==='type')")
+                  == [dict(t="type", text="what's new in the new version"), dict(t="type", text="update yourself")])
             page.evaluate("()=>{go('memory')}"); page.wait_for_timeout(50); page.locator("[aria-label='Forget: I live in Utrecht']").focus(); page.evaluate("()=>draw()"); check("the keyboard stays on the button when the page is drawn anew", page.evaluate("()=>document.activeElement.getAttribute('aria-label')") == "Forget: I live in Utrecht")
             page.evaluate("m=>{on(m);draw()}", dict(t="memory", do="list", notes=["My dog is called Biscuit"], meant=[], ways=[])); check("when its button is gone it is on the page, and on no other button", page.evaluate("()=>document.activeElement.tagName!=='BUTTON'&&!!document.activeElement.closest('#main')"), page.evaluate("()=>document.activeElement.outerHTML.slice(0,200)"))
         page.close()
