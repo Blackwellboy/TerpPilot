@@ -692,7 +692,7 @@ class Sight:
             try:
                 lines = lines_in(page, reader, self.size)
             except (ImportError, RuntimeError):         # no text recognition for his language: boxes, icons and the picture are left
-                lines = []
+                lines, language = [], None             # retry on the next look, even if the picture hasn't changed
             old, had, was_at = self.rows, self.read, self.place
             self.lines = lines
             self.words = "\n".join(wording(line) for line in (level(lines, cursor) if shell else lines))

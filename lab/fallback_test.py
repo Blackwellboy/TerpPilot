@@ -16,7 +16,7 @@ from soak_test import TWO, ask, check, got, how, later, session, texts, until
 LIMIT = "You've hit your limit · resets 3pm (Europe/Berlin)"
 near, STATE, asked = parts.where, dict(claude="in", chatgpt="out"), []
 parts.where = lambda m: near(m) if m["use"] in ("claude", "chatgpt") else (f"127.0.0.1:{M.port}", "127.0.0.1", M.port)
-accounts.state = lambda who: STATE[who]
+accounts.state = lambda who, *, plan=False: STATE[who]
 
 
 class Model(ThreadingHTTPServer):
@@ -77,6 +77,21 @@ def places():
     has(a=dict(use="api", address="https://openrouter.ai/api/v1", key="PRACTICE_KEY", model="m"), **own()); check("at home comes first, a key last", [m["use"] for m in fallback.known(parts.now())] == ["local", "claude", "chatgpt", "api"], fallback.known(parts.now()))
     has(a=dict(use="nonsense"), b=dict(use="local")); check("nonsense in the file is passed over", {m["use"] for m in fallback.known(parts.now())} == {"claude", "chatgpt"})
     os.environ["ANTHROPIC_API_KEY"] = "practice"; check("Claude Code that would bill a key is never offered as his plan", not fallback.answers(dict(use="claude"))); del os.environ["ANTHROPIC_API_KEY"]
+    # Even a previously used CLI account is offered as a subscription here.
+    for history in ({}, {"old": dict(use="claude", plan_only=False)}):
+        has(**history)
+        saved = dict(use="claude", model="custom")
+        candidate = next(m for m in fallback.known(dict(thinker=saved)) if m["use"] == "claude")
+        check("subscription stays guarded during launch and retries",
+              candidate.get("plan_only") is True and parts.thinks({}, candidate, parts.FILE).get("plan_only") is True
+              and "plan_only" not in saved)
+        with patch("welcome.override", return_value=""):
+            for status in ("in", "key", "unknown", "out"):
+                with patch.object(accounts, "state", return_value=status) as probe:
+                    check(f"a Claude plan must be verified before the offer ({status})",
+                          fallback.answers(candidate) == (status == "in") and probe.call_args.kwargs == {"plan": True})
+        with patch("welcome.override", return_value="custom route"), patch.object(accounts, "state") as probe:
+            check("separate Claude routing is never offered as a subscription", not fallback.answers(candidate) and not probe.called)
 
 
 def yes():
