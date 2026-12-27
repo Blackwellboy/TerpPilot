@@ -1025,7 +1025,10 @@ def opened_app(result, window, still):
     app = (getattr(window, "app", "") or "").casefold()
     at = getattr(window, "at", {})
     hwnd, pid = at.get("window_id"), at.get("pid")
-    if not (hwnd and pid and app and name) or app in reflex.BROWSERS or app.removesuffix(".exe").replace(" ", "") != name.casefold().replace(" ", ""):
+    if not (hwnd and pid and app and name) or hasattr(window, "tap") or app in reflex.BROWSERS | {"duckduckgo.exe", "whale.exe", "thorium.exe"}:
+        return None
+    from desktop import OWN                     # the same exact executable aliases used to open it
+    if app.removesuffix(".exe").replace(" ", "") != name.casefold().replace(" ", "") and name.casefold() not in OWN.get(app, "").split("|"):
         return None
     expires = time.perf_counter() + 10
 

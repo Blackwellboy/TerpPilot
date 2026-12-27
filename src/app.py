@@ -2169,10 +2169,14 @@ class Session:
                     return                      # "No, just open the folder" is a no and a new request
             else:
                 self.answer(False, "later")         # nobody of his own work waits for this one, and what he wants himself comes first
+        literal = False
         if earlier and began - until < (8 if words.trails(earlier) or words.lead_only(earlier) else 2.5) + words.extra():
             if not words.trails(earlier) and not words.lacks(earlier):
                 self.breaths.append(began - until)
-            text = words.continued(earlier, text)         # he only took a breath
+            # A pause can outlast the message's continuation window. Use the
+            # first phrase's onset, as turn_over does, before stripping a lead.
+            literal = words.lead_only(earlier) and self.quoting(self.onset)
+            text = f"{earlier} {text}" if literal else words.continued(earlier, text)
         else:
             self.onset = began
             self.breaths.append(0.0)
@@ -2185,7 +2189,7 @@ class Session:
         if words.lead_only(text):
             self.later((.45 if self.quoting(self.onset) else 8) + words.extra())
             return True
-        quick = reflex.shaped(reflex.gist(text)) or words.is_complaint(text) or words.SHUT_IT.fullmatch(text)
+        quick = literal or reflex.shaped(reflex.gist(text)) or words.is_complaint(text) or words.SHUT_IT.fullmatch(text)
         if epoch != self.epoch or self.piece != (text, ended):
             return True
         if self.head and (quick and not self.head.text or self.head.more(text)):
