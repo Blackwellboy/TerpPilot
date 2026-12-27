@@ -984,6 +984,23 @@ def test_reminder_tail_precedes_voice_modes(paused_call, tail, expected):
     assert a.quiet  # a separate request still changes the mode
 
 
+@pytest.mark.parametrize("action", ["be quiet", "you can talk again", "feed the cat"])
+def test_a_paused_reminder_reaches_the_local_scheduler(paused_call, action):
+    import datetime as dt
+    from terp import reflex, when
+
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow.", True, 99.)
+    clock.now += 3
+    a.captured(action + " at noon", False, 102.)
+    a.captured(action + " at noon", True, 102.)
+    assert sent == [f"Remind me tomorrow to {action} at noon"]
+    assert not a.quiet and not a.dictating and not a.begun
+    assert when.asked(reflex.plain(sent[0]), now=dt.datetime(2026, 12, 27, 9)) == {
+        "on": "2026-12-28", "at": "12:00", "for": "to " + action,
+    }
+
+
 def test_reminder_spoken_in_three_parts(paused_call):
     a, clock, sent = paused_call
     for part in ("Remind me tomorrow", "to", "stop talking"):
