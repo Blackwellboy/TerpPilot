@@ -305,9 +305,43 @@ class Windows(speech.Reader):
 speech.names = lambda: Windows.names            # and what Windows would list
 
 
+def grok_first_start():
+    """The installer was open before he added the variable. Its next child still has the old environment."""
+    from unittest.mock import Mock, patch
+    address, key, fake = "https://api.grok.com/v1", "XAI_API_KEY", "pretend-first-start"
+    child, server = {}, Mock()
+    response = server.getresponse.return_value
+    response.status, response.length, response.will_close = 200, 0, True
+    response.read.return_value = b"pretend audio"
+    with patch.object(nearby, "os", types.SimpleNamespace(environ=child)), patch.object(parts, "looked_up", return_value=fake) as lookup, \
+            patch.object(nearby.Line, "open", return_value=server) as opened, patch.object(nearby, "grok_samples", return_value=True):
+        voice = nearby.Says(dict(address=address, key=key))
+        check("first start sees the new Windows key", not nearby.problem(address, key) and voice.ask("Hello"))
+        method, path, body, headers = server.request.call_args.args
+        check("only the Grok reply header gets the key", method == "POST" and path == "/v1/tts" and
+              json.loads(body) == dict(text="Hello", voice_id="eve", language="auto") and
+              headers.get("Authorization") == "Bearer " + fake and not child and all(c.args == (key,) for c in lookup.call_args_list))
+        lookup.reset_mock()
+        child[key] = "explicit-process-value"
+        voice.ask("Next")
+        check("an explicit process key still wins", server.request.call_args.args[-1]["Authorization"] == "Bearer " + child.pop(key) and not lookup.called)
+        opened.reset_mock()
+        for at, variable, path, body in ((address + ".other", key, "/tts", b"{}"), ("https://api.grok.com.example.org/v1", key, "/tts", b"{}"),
+                                         (address, "OTHER_KEY", "/tts", b"{}"), (address, key, "/audio/transcriptions", b"{}"),
+                                         (address, key, "/models", None)):
+            why = raises(nearby.Line(at, variable).ask, path, body)[0]
+            check("no borrowed key for " + at + path, variable in why and fake not in why and not opened.called and not lookup.called)
+        nearby.Line(address).ask("/models")
+        check("an anonymous probe stays anonymous", "Authorization" not in server.request.call_args.args[-1] and not lookup.called)
+        lookup.return_value = ""
+        opened.reset_mock()
+        check("a missing key fails before connection", key in raises(voice.ask, "Hello")[0] and not opened.called and not child)
+
+
 def grok():
     from unittest.mock import patch
     import av
+    grok_first_start()
     buffer = io.BytesIO()
     with av.open(buffer, mode="w", format="mp3") as output:
         stream = output.add_stream("mp3", rate=24000)
@@ -322,7 +356,7 @@ def grok():
     with patch.object(engine.way, "ask", return_value=(200, buffer.getvalue())) as send:
         sound, rate = engine.ask("test")
         path, data = send.call_args.args
-        check("Grok receives only reply text and the selected voice", path == "/tts" and json.loads(data) == dict(text="test", voice_id="eve"))
+        check("Grok receives reply text, the selected voice and automatic language", path == "/tts" and json.loads(data) == dict(text="test", voice_id="eve", language="auto"))
         check("spoken replies decode to mono PCM", rate == 24000 and sound.dtype == np.int16 and sound.ndim == 1 and max(sound) > 150)
     check("no key, no speech request", raises(nearby.Says(dict(address="https://api.grok.com/v1")).ask, "test")[0])
     check("an error body is never speech", raises(nearby.grok_samples, b"{}")[0])

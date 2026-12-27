@@ -955,6 +955,7 @@ def named_markdown():
     (docs / "Work Vault" / "Ledger.md").write_text("another vault")
     files = object.__new__(system.Files)
     files.places, files.dirs, files.halt = {"documents": [docs]}, {str(vault): []}, False
+    files.rest, files.dirty, files.ready = {}, set(), {}
     files.lock = contextlib.nullcontext()
     s = mine(files=files)
     other = across.Across(Fake())             # a filename must never need a desktop or a matching window
@@ -969,6 +970,19 @@ def named_markdown():
             patch.object(Path, "open", side_effect=AssertionError):
         hit = ask('Find my Obsidian note named "Roadmap 42" in my Work vault.')
         assert r"Projects\Roadmap 42.md" in hit and "142" not in hit and "private text" not in hit
+        assert ask("Search my Work vault for Roadmap 42.") == hit
+        assert ask('Search my Work vault for "Roadmap 42".') == hit
+        assert ask('Search my Work vault for Roadmap 42.md') == hit
+        files.dirs[str(docs / "Work Vault")] = []
+        assert "Ledger.md" in ask('Search my "Work Vault" vault for Ledger')
+        assert "found no" in ask('Search my Work vault for "Budget"')
+        assert "found no" in ask('Search my Work vault for "Obsidian note"')
+        files.dirs[str(docs / "Second" / "Work")] = []
+        with patch.object(os, "scandir", side_effect=AssertionError):
+            assert "more than one folder" in said(lambda: ask('Search my Work vault for "Roadmap 42"'))
+        assert ask("Find the Markdown note Roadmap 42 in Documents/Work.") == r"Found Projects\Roadmap 42.md in Documents/Work."
+        del files.dirs[str(docs / "Second" / "Work")]
+        assert ask('Search my Work vault for "Roadmap 42"') == hit
         assert s.serve(dict(do="sys", act="find", kind="md", words="Budget", open=True), None) == hit
         assert "Ledger.md" in ask("Find the Markdown note Ledger in Documents/Work Vault")
         assert "found no" in ask("Find the Markdown note called Budget in Documents/Work")
@@ -993,6 +1007,7 @@ def local_vault_only():
     """No existence probe on a mapped drive or past a junction, even when a folder is queued."""
     files = object.__new__(system.Files)
     files.lock, files.halt, files.stopped = contextlib.nullcontext(), False, False
+    files.rest, files.dirty, files.ready = {}, set(), {}
     drive = Path("Z:/")
     files.places = {"documents": [drive / "Docs"]}
     files.dirs = {str(drive / name): [] for name in ("Work", "Work Folder")}
@@ -1019,6 +1034,116 @@ def local_vault_only():
     return True
 check("a vault lookup checks drive, ancestor, queued links and exact folder names", local_vault_only)
 
+def incomplete_vault():
+    """No link traversal, downloads or definite answers from partial folder trees."""
+    files = object.__new__(system.Files)
+    files.lock, files.halt, files.stopped = contextlib.nullcontext(), False, False
+    docs = Path("C:/Documents")
+    work = docs / "Work"
+    files.places, files.dirs = {"documents": [docs]}, {str(docs): [], str(work): []}
+    files.rest, files.dirty, files.ready = {}, set(), {}
+    def find(where="Work"):
+        return files.markdown("Budget", where)
+    def entry(name, flags=0):
+        def inspect(*, follow_symlinks):
+            assert not follow_symlinks
+            return Fake(st_file_attributes=flags)
+        return Fake(name=name, path=str(work / name), stat=inspect, is_dir=lambda **kw: False, is_file=lambda **kw: True)
+    with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 3)), \
+            patch.object(os, "lstat", return_value=Fake(st_file_attributes=0)) as inspect, \
+            patch.object(os, "scandir") as scan:
+        files.dirs[str(work / "Documents")] = []
+        assert "more than one folder" in said(lambda: find("Documents"))
+        del files.dirs[str(work / "Documents")]
+        for field, uncertain in (("rest", {"root": ["Other/Work"]}), ("dirty", {"root"}),
+                                 ("ready", {"root": Fake(is_set=lambda: False)})):
+            with patch.object(files, field, uncertain):
+                assert "full path" in said(find)
+        scan.assert_not_called()
+        inspect.assert_not_called()
+        visible = entry("Budget.md")
+        files.rest = {"root": ["Other/Work"]}
+        scan.return_value.__enter__.return_value = [visible, entry("Unrelated.png", 0x401400)]
+        assert find("Documents/Work") == ["Budget.md"]
+        files.rest.clear()
+        for entries in ([entry("Budget.md", 0x1000)], [visible, entry("Archive", 0x401410)],
+                        [entry("Archive", 0x410)], [entry("Budget.markdown", 0x40000), visible]):
+            scan.reset_mock()
+            scan.return_value.__enter__.return_value = entries
+            assert "could not check the whole vault" in said(find)
+            scan.assert_called_once_with(work)
+        def stop(path):
+            files.stopped = path == work
+            return Fake(st_file_attributes=0)
+        scan.reset_mock()
+        inspect.side_effect = stop
+        assert "Stopped" in said(find)
+        scan.assert_not_called()
+    return True
+check("a short folder list or a skipped cloud subtree cannot prove a vault result", incomplete_vault)
+
+def refresh_vault():
+    """Saving a file elsewhere must not strand a working vault search."""
+    files = object.__new__(system.Files)
+    files.lock, files.halt, files.stopped = contextlib.nullcontext(), False, False
+    docs, downloads = Path("C:/Documents"), Path("D:/folder/Downloads")
+    work, changed = docs / "Work", str(downloads)
+    files.places, files.dirs = {"documents": [docs], "downloads": [downloads]}, {str(work): [], changed: []}
+    files.rest, files.dirty = {}, set()
+    files.ready = {str(p): Fake(is_set=lambda: True) for p in (docs, downloads)}
+    def find():
+        return files.markdown("Budget", "Work")
+    def entry(name, flags=0):
+        def inspect(*, follow_symlinks):
+            assert not follow_symlinks
+            return Fake(st_file_attributes=flags, st_size=9, st_ctime=1, st_mtime=2)
+        return Fake(name=name, stat=inspect, path=str(work / name), is_dir=lambda **kw: False, is_file=lambda **kw: True)
+    saved = entry("Saved.txt")
+    rows, visits = [saved], []
+    def listing(path):
+        visits.append(path)
+        assert path in (work, downloads)
+        return contextlib.nullcontext(rows if path == downloads else [entry("Budget.md")])
+    with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 3)), patch.object(os, "scandir", listing), \
+            patch.object(os, "lstat", return_value=Fake(st_file_attributes=0)) as inspect, \
+            patch.object(files, "fresh", side_effect=AssertionError), patch("builtins.open", side_effect=AssertionError):
+        assert find() == ["Budget.md"]
+        files.dirty.add(changed)
+        assert find() == find() == ["Budget.md"] and not files.dirty
+        assert files.dirs[changed] == [("Saved.txt", "txt", 9, 1, 2)]
+        assert visits == [work, downloads, work, work]
+        files.dirty.add(changed)
+        visits.clear()
+        inspect.reset_mock()
+        with patch.object(system.k, "GetDriveTypeW", return_value=4):
+            assert "full path" in said(find) and files.dirty
+        inspect.assert_not_called()
+        inspect.return_value = Fake(st_file_attributes=0x410)
+        assert "full path" in said(find) and files.dirty
+        inspect.assert_called_once_with(downloads.parent)
+        inspect.return_value = Fake(st_file_attributes=0)
+        with patch.object(os, "scandir", side_effect=PermissionError):
+            assert "full path" in said(find) and files.dirty
+        assert not visits
+        for rows in ([entry("Work", 0x10)], [entry("Cloud", 0x401410)], [saved] * 2049):
+            assert "full path" in said(find) and files.dirty
+        assert visits == [downloads] * 3 and files.dirs[changed] == [("Saved.txt", "txt", 9, 1, 2)]
+        def interrupt():
+            yield saved
+            files.stopped = True
+        rows = interrupt()
+        assert "Stopped" in said(find) and files.dirty
+        files.stopped = False
+        def another_change():
+            yield saved
+            files.dirty.add(changed)
+        rows = another_change()
+        assert "full path" in said(find) and files.dirty
+        rows = [saved]
+        assert find() == ["Budget.md"] and not files.dirty
+    return True
+check("a small local file change refreshes a short vault name without following links or losing changes", refresh_vault)
+
 def folder_of(name):
     f = object.__new__(system.Files); f.places, f.dirs = {}, {}
     with instead((system.os.path, "isdir", lambda p: str(p).casefold() == "d:\\")): return [str(x).upper() for x in f.where(name)]
@@ -1039,9 +1164,9 @@ def local_filenames():
     files.dirs = {str(HOME / "Accounts"): rows + [("Budget 42", "folder", 0, 1, 1)]}
     app = mine(host=owner, files=files, found=["stale"], every=["stale"])
     owner.addons = {"system": app}
-    def ask(text):
+    def ask(text, act="filenames"):
         r = job.run(text, None, desktop=Fake(), talk=("user: previous request",))
-        assert r["status"] == "done" and r["calls"] == 0 and len(r["steps"]) == 1 and r["steps"][0]["act"] == "filenames"
+        assert r["status"] == "done" and r["calls"] == 0 and len(r["steps"]) == 1 and r["steps"][0]["act"] == act
         assert "budget" not in str(r["steps"]).casefold()
         return r["say"]
     with patch.object(files, "find", unavailable), patch.object(files, "fresh", unavailable), patch.object(app, "open", unavailable), \
@@ -1055,6 +1180,17 @@ def local_filenames():
         assert "off the web" in ask('Search for "Budget" on my computer on Google')
         assert "off the web" in ask('Search through my downloads for "Budget" on Google')
         with patch.object(files, "filenames", unavailable):
+            with patch.object(files, "markdown", return_value=["Roadmap 42.md"]) as lookup:
+                assert "Roadmap 42.md" in ask('Search my Work vault for "Roadmap 42"', "find")
+                lookup.assert_called_once_with("Roadmap 42", "Work")
+                app.found, app.every = ["previous"], ["previous"]
+                for request in ('Search my Obsidian vault for "Budget"', 'Search my vault for Budget',
+                                'Search my Work or Home vault for Budget', 'Search my Work vault for "../Budget"',
+                                'Search my Work vault for "Budget" via example.com', 'Search my Work vault for Budget on Bing'):
+                    assert "one local folder" in ask(request, "find")
+                    assert not app.found and not app.every
+                assert "off the web" in ask('Search my Work vault for "Budget" on Google')
+                lookup.assert_called_once()
             assert "off the web" in ask('Okay. Search my computer for "Budget 42.xlsx" on Google.')
             for request in ('Search my Documents folder for "Budget" on Google', 'Search for "Budget" in my Downloads folder on YouTube',
                             'Search my Obsidian vault for "Budget" on Google', 'Search my local files for "Budget" on Google'):
