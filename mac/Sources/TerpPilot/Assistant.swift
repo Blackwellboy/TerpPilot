@@ -289,7 +289,7 @@ struct MCPSession {
         services.app = { [weak desktop] in desktop?.named($0) }
         pilot = Pilot(desktop: desktop, services: services, planner: { try await brains.planner() }, thinker: { try await brains.thinker(web: $0) })
         helpers = Helpers(store: store) { try brains.helper($0, web: $1) }
-        brains.use(prefs); speakIn(prefs.language)
+        brains.use(prefs); speakIn(prefs.language); ears.setVocabulary(prefs.vocabulary)
         helped = helpers.all
         helpers.changed = { [weak self] _ in Task { @MainActor in if let self { self.helped = self.helpers.all } } }
         helpers.finished = { [weak self, voice = self.voice] words in
@@ -440,6 +440,7 @@ struct MCPSession {
         overlay.pointer = prefs.pointer; overlay.recorded = prefs.recorded; DiagramWindow.shared.recorded = prefs.recorded
         brains.use(prefs)
         if prefs.outside != old.outside { openGate() }
+        if prefs.vocabulary != old.vocabulary { ears.setVocabulary(prefs.vocabulary) }
         if prefs.language != old.language { hangUp(); speakIn(prefs.language) }          // the ears open again in the new one
     }
     private func warmSpeech() {
@@ -659,6 +660,8 @@ struct MCPSession {
                                           customSpeech: prefs.speechServer.enabled || prefs.speechServer.ttsEnabled) { return liveCall() }
         opening = true; endAfter = false; woken = false; settling = false; failed = false; typing = false
         voice.wakeReplies.clear()
+        // The first recognition context is built while the call is opening.
+        if pen { dictating = true }
         round += 1
         let mine = round, start = ears.open(after: waker.close(), answering: phase == .holding)
         if phase == .asleep { phase = .opening; put(ui("One moment")) }
@@ -669,13 +672,13 @@ struct MCPSession {
                 try got.get()
                 open = true; receipt = nil; tried = ""; lastWord = Date()
                 if phase == .opening { phase = .listening }
-                if pen { dictating = true }
                 if !busy { put(ui(pen ? "Dictating" : "Listening"), pen ? ui("Let go to write it") : "") }
                 NSSound(named: "Tink")?.play()
                 names(); if !pen { Task { await brains.warm().value; if mine == round { readAhead() } } }
             } catch {
                 discardTalkPress()
                 let released = penDone || endAfter
+                if pen { dictating = false }
                 clearPen(); endAfter = false; settling = false
                 if phase == .opening { phase = .asleep }
                 if released && error is CancellationError { put(ui("Hold the key until Dictating appears, then speak and release.")) }
@@ -1056,8 +1059,9 @@ struct MCPSession {
             phrase = ears.consumeApproval(settled)
         } else if dictating && !pen {
             let old = written[book]
+            let previous = old?.sheet.vocabulary == prefs.vocabulary ? old?.sheet : nil
             phrase = ears.consumeDictation(settled, tongue: tongue, unchanged: Date().timeIntervalSince(changedAt),
-                                           previous: old?.sheet, many: old?.many ?? true, writing: writer != nil,
+                                           previous: previous, many: old?.many ?? true, writing: writer != nil,
                                            finishing: finishing)
         } else {
             phrase = ears.consume(settled, finishing: finishing)
@@ -1306,7 +1310,7 @@ struct MCPSession {
     /// Held dictation has a book of its own and is bound to the original field.
     private func write(_ t: String, heldIn: Dictation.Target? = nil, release: Ears.Phrase? = nil) {
         let held = heldIn != nil, call = round, captured = voice.replyID
-        let desktop = desktop, tongue = tongue, mine = sheet, book = held ? 0 : self.book
+        let desktop = desktop, tongue = tongue, vocab = prefs.vocabulary, mine = sheet, book = held ? 0 : self.book
         let onset = held ? release?.target : aiming?.onset
         let canEdit = held ? release?.isFinal == true : aiming?.canEdit == true
         aiming = nil
@@ -1334,7 +1338,8 @@ struct MCPSession {
                 let same = old.map { $0.key == s.key && $0.box == box?.id && (!held || Date().timeIntervalSince($0.at) < 180) } ?? false
                 let said = tongue.dictated(t)          // nothing for "scratch that"
                 if said == nil, !same { throw Trouble("I can only take back what I wrote last, where I wrote it") }
-                var page = same && old?.sheet.language == tongue ? old!.sheet : Dictation.Sheet(language: tongue)
+                var page = Dictation.Sheet.continuing(same ? old?.sheet : nil, language: tongue,
+                                                      vocabulary: vocab, retracting: said == nil)
                 let many = box?.kind != .field
                 let change = try page.hear(said ?? "scratch that", before: s.before(80), many: many)
                 // Recheck the actual change after queued writes and a fresh
@@ -2042,6 +2047,21 @@ struct MCPSession {
     func look(at s: Shut) { services.remove(shut: s) }
     /// Gives what is wrong with it, if anything is.
     func neverLook(at name: String) -> String? { do { try services.shut(name); return nil } catch { return "\(error)".capital + "." } }
+    func addVocabulary(term: String, spoken: String) -> String? {
+        var next = prefs.vocabulary
+        do { try next.add(term: term, spoken: spoken, for: prefs.language); prefs.vocabulary = next; return nil }
+        catch { return "\(error)".capital + "." }
+    }
+    func removeVocabulary(_ id: UUID) {
+        var next = prefs.vocabulary
+        next.remove(id: id, for: prefs.language)
+        prefs.vocabulary = next
+    }
+    func clearVocabulary() {
+        var next = prefs.vocabulary
+        next.clear(for: prefs.language)
+        prefs.vocabulary = next
+    }
     func remove(_ r: Routine) { services.remove(routine: r.id) }
     func remove(_ a: Alarm) { services.remove(alarm: a.id) }
     func remove(_ p: Planned) {

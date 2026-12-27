@@ -351,6 +351,34 @@ import Testing
 }
 
 @Suite struct AppleDictationWindow {
+    @Test(arguments: [false, true])
+    func aCommandOrAnswerWaitsForDictationHintsToClear(question: Bool) async throws {
+        let ears = Ears(), voice = try sound(0.2)
+        var vocab = DictationVocabulary(enabled: true)
+        try vocab.add(term: "Healio", for: .en)
+        ears.setVocabulary(vocab)
+        ears.trackDictation { 1 }
+        ears.pretendCall()
+        let stream = ears.pretendAnalyzer(try heard(), session: 1)
+        let (paused, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        _ = ears.pretendHintSink(initial: ["Healio"]) { names in
+            #expect(names.isEmpty)
+            for await _ in paused {}
+        }
+        if question { ears.cut(question: true) }
+        else { ears.trackDictation(nil) }
+        ears.sift(voice, session: 1, route: 0)
+        #expect(ears.pendingSpeech)
+        gate.finish()
+        let heard = await Ears.bounded(.seconds(2)) {
+            for await _ in stream { return true }
+            return false
+        }
+        #expect(heard && !ears.pendingSpeech)
+        await ears.stop()
+    }
+
     /// What the analyzer asks for on a Mac. On macOS 27 it ends the program when it is given Float32.
     private func heard() throws -> AVAudioFormat { try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)) }
     private func sound(_ level: Float, other: Float = 0) throws -> AVAudioPCMBuffer {

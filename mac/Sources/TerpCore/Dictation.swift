@@ -422,10 +422,27 @@ public enum Dictation {
         private var pieces: [String] = [], had: String?
         public private(set) var typed = ""
         public let language: Tongue?
+        public let vocabulary: DictationVocabulary
         private var foreign: Bool { language != .en }
-        public init(language: Tongue) { self.language = language }
+        public init(language: Tongue, vocabulary: DictationVocabulary = DictationVocabulary()) {
+            self.language = language
+            self.vocabulary = vocabulary
+        }
         /// `foreign`: these words are not English, so the English rules for signs and numbers leave them alone.
-        public init(foreign: Bool = false) { language = foreign ? nil : .en }
+        public init(foreign: Bool = false, vocabulary: DictationVocabulary = DictationVocabulary()) {
+            language = foreign ? nil : .en
+            self.vocabulary = vocabulary
+        }
+
+        /// Undo uses the exact text we wrote. New speech after an edit starts
+        /// a separate sheet so new rules can't reformat earlier phrases.
+        public static func continuing(_ previous: Sheet?, language: Tongue, vocabulary: DictationVocabulary,
+                                      retracting: Bool) -> Sheet {
+            if let previous, previous.language == language, retracting || previous.vocabulary == vocabulary {
+                return previous
+            }
+            return Sheet(language: language, vocabulary: vocabulary)
+        }
 
         /// The next words. `before`: what stands before the cursor, or nothing if this box does not tell. `many`: it can hold several lines.
         public mutating func hear(_ text: String, before: String?, many: Bool = true) throws -> Change {
@@ -468,7 +485,7 @@ public enum Dictation {
         private func mandarin(_ many: Bool) -> String {
             var text = pieces.joined(separator: " ")
             if !many { text = text.replacingOccurrences(of: #"\s*\n\s*"#, with: " ", options: .regularExpression) }
-            let t = Self.compact.replace(text, "").trimmingCharacters(in: .whitespaces)
+            let t = vocabulary.apply(Self.compact.replace(text, "").trimmingCharacters(in: .whitespaces), for: .zh)
             guard let left = had?.last, !left.isWhitespace, let right = t.first,
                   !"([{@#/".contains(left), !Self.compact.has("\(left) \(right)") else { return t }
             return " " + t
@@ -482,10 +499,14 @@ public enum Dictation {
             var t = foreign ? whole.replacingOccurrences(of: #" *\n *"#, with: "\n", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: " ")) : Dictation.written(whole)
             if t.isEmpty { return "" }
             if !many { t = t.replacingOccurrences(of: #"\s*\n\s*"#, with: " ", options: .regularExpression).trimmed }
-            guard let had else { return t.hasSuffix("\n") ? t : t + " " }          // nobody knows what stands there, so the space for the next words comes behind these
+            guard let had else {
+                if let language { t = vocabulary.apply(t, for: language) }
+                return t.hasSuffix("\n") ? t : t + " "
+            }          // nobody knows what stands there, so the space for the next words comes behind these
             let line = had.replacingOccurrences(of: " +$", with: "", options: .regularExpression), quotes = (had.components(separatedBy: "\n").last ?? "").filter { $0 == "\"" }.count
             let end = line.hasSuffix("\"") && quotes % 2 == 0 ? line.dropLast().last : line.last          // behind a quotation counts how that ended
             if let c = end, !".!?\n:\"…".contains(c), line.components(separatedBy: "\n").last?.trimmed != "-", let first = Pat(#"^[A-Za-z']+"#).find(t)?.all, starts.contains(first.lowercased()), !["i", "i'm"].contains(first.lowercased()) { t = first.lowercased() + t.part(first.long) }
+            if let language { t = vocabulary.apply(t, for: language) }
             // One sentence in a box of one line, such as a search or a name, has no full stop.
             if !many, had.isEmpty, t.hasSuffix("."), Pat(#"[.!?](?=\s|$)"#).all(t).count == 1 { t.removeLast() }
             guard let c = had.last, !c.isWhitespace, !",.;:!?)…\n".contains(t.first!) else { return t }

@@ -1,0 +1,263 @@
+import Foundation
+
+/// Opt-in personal words and dictation replacements, stored per language.
+/// Hints help on-device speech recognition hear custom names; replacements
+/// run only inside `Dictation.Sheet` so commands and approvals stay untouched.
+public struct DictationVocabulary: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Identifiable, Sendable {
+        public var id: UUID
+        /// The spelling you want recognized and written (for example, "BigQuery").
+        public var term: String
+        /// Optional misheard form to replace in dictated text only (for example, "big query").
+        /// Leave empty to use this entry as an on-device recognition hint only.
+        public var spoken: String
+
+        public init(id: UUID = UUID(), term: String, spoken: String = "") {
+            self.id = id
+            self.term = term
+            self.spoken = spoken
+        }
+    }
+
+    public static let maxEntriesPerLanguage = 100
+    public static let maxLength = 80
+
+    /// Explicit opt-in. When off, neither recognition hints nor replacements are used.
+    public var enabled = false
+    /// Personal lists keyed by spoken language. Entries for one language never apply to another.
+    public var lists: [Tongue: [Entry]] = [:]
+
+    public init(enabled: Bool = false, lists: [Tongue: [Entry]] = [:]) {
+        self.enabled = enabled
+        var sanitized: [Tongue: [Entry]] = [:]
+        for (language, entries) in lists {
+            let clean = Self.sanitize(entries)
+            if !clean.isEmpty { sanitized[language] = clean }
+        }
+        self.lists = sanitized
+    }
+
+    private enum CodingKeys: String, CodingKey { case enabled, lists }
+
+    /// Advance past each row before decoding it. A damaged row or language
+    /// list should never erase the other words when settings are saved next.
+    private struct StoredList: Decodable {
+        var entries: [Entry] = []
+        init(from decoder: Decoder) throws {
+            guard var rows = try? decoder.unkeyedContainer() else { return }
+            while !rows.isAtEnd, let row = try? rows.superDecoder() {
+                if let entry = try? Entry(from: row) { entries.append(entry) }
+            }
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
+        if let raw = try? c.decode([String: StoredList].self, forKey: .lists) {
+            for (key, list) in raw {
+                guard let language = Tongue(rawValue: key) else { continue }
+                let clean = Self.sanitize(list.entries)
+                if !clean.isEmpty { lists[language] = clean }
+            }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        var raw: [String: [Entry]] = [:]
+        for (language, entries) in lists {
+            let clean = Self.sanitize(entries)
+            if !clean.isEmpty { raw[language.rawValue] = clean }
+        }
+        try c.encode(raw, forKey: .lists)
+    }
+
+    public func entries(for language: Tongue) -> [Entry] {
+        lists[language] ?? []
+    }
+
+    /// On-device recognition hints for the selected language only.
+    public func hints(for language: Tongue) -> [String] {
+        guard enabled, let items = lists[language], !items.isEmpty else { return [] }
+        var seen = Set<String>(), out: [String] = []
+        for item in items {
+            let key = item.term.lowercased()
+            if seen.insert(key).inserted { out.append(item.term) }
+        }
+        return out
+    }
+
+    /// Replacement pairs for dictated text in the selected language, longest spoken form first.
+    public func replacements(for language: Tongue) -> [(spoken: String, term: String)] {
+        guard enabled, let items = lists[language], !items.isEmpty else { return [] }
+        return items.enumerated()
+            .filter { !$0.element.spoken.isEmpty }
+            .sorted { a, b in
+                if a.element.spoken.count != b.element.spoken.count {
+                    return a.element.spoken.count > b.element.spoken.count
+                }
+                return a.offset < b.offset
+            }
+            .map { ($0.element.spoken, $0.element.term) }
+    }
+
+    /// Adds or updates one entry in the selected language's list.
+    public mutating func add(term rawTerm: String, spoken rawSpoken: String = "", for language: Tongue) throws {
+        let term = try Self.validate(rawTerm, required: true, label: "word or phrase")
+        var spoken = try Self.validate(rawSpoken, required: false, label: "heard phrase")
+        if spoken == term { spoken = "" }
+        var current = lists[language] ?? []
+        let hint = current.firstIndex { $0.spoken.isEmpty && $0.term.caseInsensitiveCompare(term) == .orderedSame }
+        if !spoken.isEmpty,
+           let i = current.firstIndex(where: { !$0.spoken.isEmpty && $0.spoken.caseInsensitiveCompare(spoken) == .orderedSame }) {
+            current[i].term = term
+            current[i].spoken = spoken
+            // Retargeting an existing rule may supersede a hint-only row.
+            if let hint { current.remove(at: hint) }
+        } else if let hint {
+            current[hint].term = term
+            current[hint].spoken = spoken
+        } else if spoken.isEmpty, current.contains(where: { $0.term.caseInsensitiveCompare(term) == .orderedSame }) {
+            return
+        } else {
+            guard current.count < Self.maxEntriesPerLanguage else {
+                throw Trouble("You can keep up to \(Self.maxEntriesPerLanguage) words per language.")
+            }
+            current.append(Entry(term: term, spoken: spoken))
+        }
+        lists[language] = current
+    }
+
+    public mutating func remove(id: UUID, for language: Tongue) {
+        guard var current = lists[language] else { return }
+        current.removeAll { $0.id == id }
+        lists[language] = current.isEmpty ? nil : current
+    }
+
+    public mutating func clear(for language: Tongue) {
+        lists.removeValue(forKey: language)
+    }
+
+    public mutating func clearAll() {
+        lists.removeAll()
+    }
+
+    /// Applies whole-word/phrase replacements for `language` in a single left-to-right pass
+    /// so rules never cascade into each other or rewrite substrings inside larger words.
+    public func apply(_ text: String, for language: Tongue) -> String {
+        guard !text.isEmpty else { return text }
+        let rules = replacements(for: language)
+        guard !rules.isEmpty else { return text }
+        var patterns: [String] = []
+        patterns.reserveCapacity(rules.count)
+        for rule in rules {
+            patterns.append("(" + Self.pattern(for: rule.spoken) + ")")
+        }
+        guard let regex = try? NSRegularExpression(pattern: patterns.joined(separator: "|"), options: [.caseInsensitive]) else {
+            return text
+        }
+        let source = text as NSString
+        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: source.length))
+        guard !matches.isEmpty else { return text }
+        var out = ""
+        out.reserveCapacity(text.count)
+        var cursor = 0
+        for match in matches {
+            let range = match.range
+            guard range.location >= cursor else { continue }
+            if range.location > cursor {
+                out += source.substring(with: NSRange(location: cursor, length: range.location - cursor))
+            }
+            var replacement: String?
+            for i in rules.indices where match.range(at: i + 1).location != NSNotFound {
+                replacement = rules[i].term
+                break
+            }
+            out += replacement ?? source.substring(with: range)
+            cursor = range.location + range.length
+        }
+        if cursor < source.length {
+            out += source.substring(with: NSRange(location: cursor, length: source.length - cursor))
+        }
+        return out
+    }
+
+    private static func pattern(for spoken: String) -> String {
+        let parts = spoken.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+        // Formatting has already turned explicit line and paragraph commands into newlines.
+        let body = parts.joined(separator: #"\h+"#)
+        let left = spoken.first.map(needsWordBoundary) == true ? #"(?<![\p{L}\p{N}_])"# : ""
+        let right = spoken.last.map(needsWordBoundary) == true ? #"(?![\p{L}\p{N}_])"# : ""
+        return left + body + right
+    }
+
+    /// Latin/Cyrillic/Greek words and digits require word boundaries; CJK ideographs and kana do not use spaces.
+    private static func needsWordBoundary(_ c: Character) -> Bool {
+        guard c.isLetter || c.isNumber else { return false }
+        return !c.unicodeScalars.contains(where: isCJK)
+    }
+
+    private static func isCJK(_ s: UnicodeScalar) -> Bool {
+        switch s.value {
+        case 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2EBEF: true
+        default: false
+        }
+    }
+
+    private static func normalize(_ raw: String) -> String {
+        raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func visible(_ s: String) -> Bool {
+        !s.unicodeScalars.contains {
+            $0.properties.isDefaultIgnorableCodePoint
+                || CharacterSet.controlCharacters.contains($0)
+                || CharacterSet.newlines.contains($0)
+                || (0xF700...0xF8FE).contains($0.value)
+        }
+    }
+
+    private static func validate(_ raw: String, required: Bool, label: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard visible(trimmed) else { throw Trouble("Keep each \(label) on one line without control characters.") }
+        let clean = normalize(trimmed)
+        if clean.isEmpty {
+            if required { throw Trouble("Enter a \(label) first.") }
+            return ""
+        }
+        guard clean.count <= maxLength else {
+            throw Trouble("Keep each \(label) under \(maxLength) characters.")
+        }
+        return clean
+    }
+
+    private static func sanitize(_ entries: [Entry]) -> [Entry] {
+        var out: [Entry] = []
+        var seenSpoken = Set<String>(), seenTerms = Set<String>()
+        var hintOnly: [String: Int] = [:]
+        for entry in entries {
+            guard out.count < maxEntriesPerLanguage,
+                  let term = try? validate(entry.term, required: true, label: "word or phrase"),
+                  var spoken = try? validate(entry.spoken, required: false, label: "heard phrase") else { continue }
+            if spoken == term { spoken = "" }
+            let key = term.lowercased()
+            let clean = Entry(id: entry.id, term: term, spoken: spoken)
+            if spoken.isEmpty {
+                guard seenTerms.insert(key).inserted else { continue }
+                hintOnly[key] = out.count
+            } else {
+                guard seenSpoken.insert(spoken.lowercased()).inserted else { continue }
+                seenTerms.insert(key)
+                if let index = hintOnly.removeValue(forKey: key) {
+                    out[index] = clean
+                    continue
+                }
+            }
+            out.append(clean)
+        }
+        return out
+    }
+}
