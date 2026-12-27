@@ -5,7 +5,7 @@
     api       Anthropic, or any service that speaks OpenAI's chat protocol, with a key
     local     the same protocol, from a model on this PC or in the house
 
-Every brain is one conversation: ask(text, on_text, picture) gives dict(text, final, first, total). It only returns text. It has no tools
+Every brain is one conversation: ask(text, on_text, picture) gives dict(text, final, first, total), plus search for web questions. It has no tools
 except, where asked for, a web search, and it cannot act. kill() ends it at once, close() politely, gone() says whether it still runs.
 """
 import collections
@@ -93,9 +93,96 @@ class Timed:
             if self.on_text:
                 self.on_text(text)
 
-    def done(self, final=None):
+    def done(self, final=None, *, search=None):
         end, text = time.perf_counter(), "".join(self.out)
-        return dict(text=text or final or "", final=final or text, first=round(1000 * ((self.first or end) - self.start)), total=round(1000 * (end - self.start)))
+        answer = dict(text=text or final or "", final=final or text, first=round(1000 * ((self.first or end) - self.start)), total=round(1000 * (end - self.start)))
+        if search is not None:                  # never substitute the lead-in to a search for a missing answer
+            answer.update(search=search, text=final or "", final=final or "")
+        return answer
+
+
+class Lookup:
+    """Only for this ask. Match tool calls to results without keeping the query, links or page contents."""
+    def __init__(self):
+        self.calls, self.ambiguous = {}, False
+
+    def start(self, key):
+        if not isinstance(key, str) or not key.strip() or key in self.calls:
+            self.ambiguous = True
+        else:
+            self.calls[key] = None
+
+    def finish(self, key, evidence):
+        if not isinstance(key, str) or key not in self.calls or self.calls[key] is not None:
+            self.ambiguous = True
+        else:
+            self.calls[key] = evidence or "none"
+
+    def receipt(self, ok):
+        if not ok or self.ambiguous or None in self.calls.values():
+            return "none"
+        return next((r for r in self.calls.values() if r != "none"), "none")
+
+    def claude(self, event):
+        """Claude Code sends the completed tool call as assistant and its result as user."""
+        message = event.get("message")
+        blocks = isinstance(message, dict) and message.get("content")
+        if not isinstance(blocks, list) or event.get("parent_tool_use_id") or event.get("isReplay"):
+            return
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            if event["type"] == "assistant" and b.get("type") == "tool_use" and b.get("name") == "WebSearch":
+                self.start(b.get("id"))
+            elif event["type"] == "user" and b.get("type") == "tool_result":
+                output = event.get("tool_use_result")
+                ok = b.get("is_error", False) is False and (output is None or len(blocks) == 1) and claude_hits(output, b.get("content"))
+                self.finish(b.get("tool_use_id"), ok and "hits")
+
+    def anthropic(self, blocks):
+        for b in blocks:
+            if b.type == "server_tool_use" and getattr(b, "name", None) == "web_search":
+                self.start(getattr(b, "id", None))
+            elif b.type == "web_search_tool_result":
+                rows = getattr(b, "content", None)
+                hits = isinstance(rows, list) and any(getattr(h, "type", None) == "web_search_result" and
+                                                     web_hit(getattr(h, "title", None), getattr(h, "url", None)) for h in rows)
+                self.finish(getattr(b, "tool_use_id", None), hits and "hits")
+
+    def codex(self, method, row):
+        # App-server can report that a search completed without reporting individual hits.
+        key, action = row.get("id"), row.get("action")
+        if action is not None and (not isinstance(action, dict) or action.get("type") != "search"):
+            return
+        if method == "item/started":
+            self.start(key)
+        elif method == "item/completed":
+            ok = (row.get("status", "completed") == "completed" and not row.get("error") and not row.get("isError") and not row.get("is_error")
+                  and ("results" not in row or isinstance(row["results"], list) and row["results"]))
+            self.finish(key, ok and "completed")
+
+
+def web_hit(title, url):
+    return bool(isinstance(title, str) and title.strip() and isinstance(url, str) and re.fullmatch(r"https?://[^\s/?#]+(?:[/?#]\S*)?", url, re.I))
+
+
+def claude_hits(output, content):
+    def hits(rows):
+        return isinstance(rows, list) and any(isinstance(r, dict) and web_hit(r.get("title"), r.get("url")) for r in rows)
+
+    if output is not None:                       # WebSearchOutput.results also contains ordinary strings from the model
+        if not isinstance(output, dict) or type(output.get("searchCount", 1)) is not int or output.get("searchCount", 1) < 1:
+            return False
+        rows = output.get("results")
+        return isinstance(rows, list) and any(isinstance(r, dict) and hits(r.get("content")) for r in rows)
+    if isinstance(content, str):                # older versions put a Links array in the tool result
+        for line in content.splitlines():
+            if line.startswith("Links: "):
+                try:
+                    return hits(json.loads(line[7:]))
+                except (ValueError, RecursionError):
+                    return False
+    return False
 
 
 def end(p):
@@ -161,13 +248,15 @@ NOT_THAT = "\nThe user's email address, which stands in front of this conversati
 
 
 class ClaudeBrain(Numbered):
-    """One long-lived `claude -p` process per conversation, all tools removed."""
+    """One long-lived `claude -p` process per conversation, optionally with WebSearch."""
+    web = False
     sees = True
     knows = property(lambda self: accounts.address())
     paper = None                                # the file with its instructions, until it has read them
     long, hurry, patience, cut = LONG, HURRY, 10, 0         # patience: seconds for it to say that it heard a stop; cut: how often the program put a summary in place of the talk so far
 
     def __init__(self, model, system, effort="low", tools=""):
+        self.web = tools == "WebSearch"
         system = wording(system, self.short) + (NOT_THAT if tools else "")
         env = accounts.env()
         env["MAX_THINKING_TOKENS"] = "0"
@@ -238,6 +327,7 @@ class ClaudeBrain(Numbered):
 
     def answer(self, text, on_text, picture):
         t, fresh, self.asked = Timed(on_text), not self.asked, True
+        search = Lookup() if self.web else None
         content = [dict(type="text", text=text)]
         if picture and self.sees:                 # base64 png
             content.insert(0, dict(type="image", source=dict(type="base64", media_type="image/png", data=picture)))
@@ -265,6 +355,12 @@ class ClaudeBrain(Numbered):
             if not got:
                 raise RuntimeError("claude exited: " + b"".join(self.err).decode("utf-8", "replace")[-600:])
             event = json.loads(got)
+            if search and event.get("type") in ("assistant", "user"):
+                search.claude(event)
+                if event["type"] == "user":
+                    said, why = len(t.out), None
+            if search and event.get("subtype") == "api_retry":
+                search, said, why = Lookup(), len(t.out), None
             if event.get("type") == "stream_event":
                 kind, delta = event["event"].get("type"), event["event"].get("delta") or {}
                 if delta.get("type") == "text_delta":
@@ -280,7 +376,7 @@ class ClaudeBrain(Numbered):
                     self.tokens(event["event"], more=False)
                 elif kind == "message_stop":
                     whole = len(t.out)
-                    if why == "end_turn" and t.out[said:]:
+                    if why == "end_turn" and t.out[said:] and not search:
                         self.late = True    # the program tidies up for a moment before it reports the same
                         return t.done("".join(t.out[said:]))
             elif event.get("type") == "control_response":
@@ -296,6 +392,9 @@ class ClaudeBrain(Numbered):
                 if len(t.out) > whole and not self.dropped:       # as above, only that it asked anew without writing along: what came in ends with half a step
                     self.kill()
                     raise Cut()
+                if search:
+                    ok = why == "end_turn" and not self.dropped and event.get("is_error") is False and event.get("subtype", "success") == "success"
+                    return t.done("".join(t.out[said:]) if ok else "", search=search.receipt(ok))
                 return t.done(event.get("result"))
             else:
                 self.aside(event)
@@ -366,6 +465,7 @@ class CodexBrain(Numbered):
     long, hooks, several, turn, over, sides = LONG, True, False, (0, None, ""), False, ()     # hooks: are there any of his own; several: may there be more than one thread; turn: which question is asked, where, and what Codex calls it; over: Codex has ended
     patience = property(lambda self: None if self.hooks else 10)       # with hooks a dropped answer is let go at once, or runs to its end so that they do too, and that may take long
     FINE, MOST = {"userMessage", "agentMessage", "reasoning"}, 3
+    fine = frozenset(FINE)                      # no tools until the constructor explicitly enables search
     CUT = "(That was cut off here, because he went on or changed his mind. Nothing more of it was carried out.)"
     PAST = "(Nobody read that answer to its end, because he went on or changed his mind. No more of it was carried out than %s.)"
 
@@ -498,6 +598,7 @@ class CodexBrain(Numbered):
 
     def answer(self, text, on_text, picture):
         t, last, begun, given_up = Timed(on_text), "", None, lambda: self.several and self.dropped        # begun: the piece of its answer that is still being written
+        search = Lookup() if "webSearch" in self.fine else None
         picture = "data:image/png;base64," + picture if picture and self.sees else None
         asked = [*([dict(type="input_image", image_url=picture, detail="high")] if picture else []), dict(type="input_text", text=text)]
         while not (side := next((s for s in self.sides if s.ready), None)):
@@ -505,7 +606,7 @@ class CodexBrain(Numbered):
             self.until(lambda: given_up() or not all(s.busy for s in self.sides))
             if given_up():                      # never put, but whoever gave it up counts on it being known
                 self.tell(asked, item("user", self.CUT))
-                return t.done()
+                return t.done(search="none" if search else None)
         self.sides = [side, *(s for s in self.sides if s is not side)]
         side.news, side.busy, side.read = collections.deque(), True, False
         try:
@@ -515,6 +616,7 @@ class CodexBrain(Numbered):
                 side.busy = False
                 raise
             self.turn = self.number, side.id, turn.get("id")
+            turn_id = turn.get("id") if isinstance(turn.get("id"), str) and turn["id"].strip() else None
             if self.dropped:                    # before it had a name
                 self.cut_off(self.number)
             while True:
@@ -522,24 +624,39 @@ class CodexBrain(Numbered):
                 if given_up():
                     so_far = "".join(t.out)
                     self.tell(asked, *([item("assistant", so_far)] if so_far else []), item("user", self.CUT), but=side, note=item("user", self.PAST % (json.dumps(so_far, ensure_ascii=False) if so_far else "nothing")))
-                    return t.done(last)
+                    return t.done("" if search else last, search="none" if search else None)
                 m = side.news.popleft()
                 method, params = m.get("method", ""), m.get("params", {})
+                if search and method.startswith("item/") and (not turn_id or params.get("turnId") != turn_id):
+                    if method != "item/started" or params["item"].get("type") in self.fine:
+                        continue               # an old turn must not supply this answer or its search
                 if begun is not None and not self.dropped and (method == "error" and params.get("willRetry") or method == "item/agentMessage/delta" and params.get("itemId", "") != begun):
                     self.kill()                 # the line broke in the middle, and Codex asks anew by itself: its first steps would run a second time. A new planner is told which ones ran
                     raise Cut()
-                if method == "item/agentMessage/delta":
+                if search and method == "error":
+                    search, last = Lookup(), ""
+                elif search and method in ("item/started", "item/completed") and params["item"].get("type") == "webSearch":
+                    search.codex(method, params["item"])
+                    last = ""
+                elif method == "item/agentMessage/delta":
                     begun = params.get("itemId", "")
                     t.add(params["delta"])
                 elif method == "item/started" and params["item"].get("type") not in self.fine:
                     self.kill()                 # it has nothing to work with here, so this should not happen
                     raise RuntimeError(f"codex tried to use {params['item'].get('type')}")
                 elif method == "item/completed" and params["item"].get("type") == "agentMessage":
+                    if search:
+                        begun = None
+                        if params["item"].get("phase") in (None, "final_answer"):
+                            last = params["item"].get("text") or ""
+                        continue                # wait for the outcome, even after a final_answer
                     last, begun = params["item"].get("text") or last, None
                     if last and params["item"].get("phase") == "final_answer":
                         break                   # his own Codex hooks run now, and take up to two seconds
                 elif method == "turn/completed":
                     turn = params.get("turn", {})
+                    if search and (not turn_id or turn.get("id") != turn_id or turn.get("status") != "completed" or turn.get("error")):
+                        search, last = Lookup(), ""
                     if turn.get("status") == "failed":
                         why = turn.get("error") or {}
                         if re.search(r"(?i)(?:policy|safety|cyber)(?!_?capacity)", str(why.get("codexErrorInfo") or "")):
@@ -547,8 +664,8 @@ class CodexBrain(Numbered):
                         raise RuntimeError(str(why)[:600])
                     break
             if self.several:
-                self.tell(asked, item("assistant", last or "".join(t.out), phase="final_answer"), but=side)
-            return t.done(last)
+                self.tell(asked, item("assistant", last if search else last or "".join(t.out), phase="final_answer"), but=side)
+            return t.done(last, search=search.receipt(not self.dropped) if search else None)
         finally:
             side.news, side.read = None, not given_up()
 
@@ -729,6 +846,7 @@ class AnthropicBrain(Web):
 
     def ask(self, text, on_text=None, picture=None):
         t = Timed(on_text)
+        search = Lookup() if self.tools else None
         content = [dict(type="text", text=text)]
         if picture and self.sees:
             content.insert(0, dict(type="image", source=dict(type="base64", media_type="image/png", data=picture)))
@@ -759,6 +877,8 @@ class AnthropicBrain(Web):
                     self.spent((u.input_tokens or 0) + new + old, old, u.output_tokens or 0)
                 if m.stop_reason == "refusal":
                     raise Refused(str(getattr(getattr(m, "stop_details", None), "explanation", "") or "refusal")[:600])
+                if search:                     # a pause_turn can split a tool call, its result and the answer
+                    search.anthropic(m.content)
                 kept = [b for b in m.content if b.type != "text" or b.text.strip()]          # it may end without a word, and the service refuses every later question of a conversation with an empty answer in it, or with one that ends in a thought
                 if not kept and not t.out and m.stop_reason != "pause_turn":
                     raise Down("Claude gave no answer. Ask me once more.")
@@ -767,7 +887,8 @@ class AnthropicBrain(Web):
                     break
             at = max((i for i, b in enumerate(m.content) if b.type.endswith("tool_result")), default=-1)      # what it says after its last search
             before = None
-            return t.done("".join(b.text for b in m.content[at + 1:] if b.type == "text"))
+            final = "".join(b.text for b in m.content[at + 1:] if b.type == "text")
+            return t.done(final, search=search.receipt(m.stop_reason == "end_turn" and not self.dropped) if search else None)
         except Exception as e:
             known = self.trouble(e)
             raise known from (e if known is not e else None)

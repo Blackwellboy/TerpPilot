@@ -428,6 +428,98 @@ def provider_pictures():
 provider_pictures()
 
 
+def searches():
+    """The model's own words are never evidence that a tool succeeded."""
+    from contextlib import nullcontext
+    claim = "I checked the web."
+    link = dict(title="Printer help", url="https://help.example/queue")
+    call = dict(type="assistant", message=dict(content=[dict(type="tool_use", name="WebSearch", id="one")]))
+    done = dict(type="result", result=claim, is_error=False)
+
+    def back(key="one", content="", **extra):
+        return dict(type="user", message=dict(content=[dict(type="tool_result", tool_use_id=key, content=content, **extra)]))
+
+    legacy = back(content="Links: " + json.dumps([link]))
+    result = dict(back(), tool_use_result=dict(results=["a comment", dict(tool_use_id="nested", content=[link])]))
+
+    def code(*events, final=True):
+        b = claude(*message(["Let me check."], "tool_use"), *events, *(message([claim]) if final else []), done,
+                   *message([claim]), done)
+        b.web = True
+        return b.ask("first"), b.ask("second")
+
+    for hit in (legacy, result):
+        first, second = code(call, hit)
+        check("Claude: matching web hits count for one question only", first["search"] == "hits" and first["final"] == claim
+              and second["search"] == "none" and "help.example" not in str(first), (first, second))
+    for events in ((), (call,), (legacy,), (call, call, result), (call, result, legacy), (call, back("old", "Links: " + json.dumps([link]))),
+                   (call, dict(result, tool_use_result=dict(results=["I found it"]))), (call, dict(result, tool_use_result=dict(results=[]))),
+                   (call, dict(result, tool_use_result=dict(result["tool_use_result"], searchCount=0))),
+                   (call, back(content='Links: [{"title":"News","url":"not a link"}]')),
+                   (call, back(content="Links: []")), (call, back(content="Links: [")), (call, back(content="Links: " + json.dumps([link]), is_error=True)),
+                   (call, dict(result, isReplay=True)), (call, result, dict(type="system", subtype="api_retry"))):
+        first, _ = code(*events)
+        check("Claude: no receipt for absent, empty, unpaired, failed or retried searches", first["search"] == "none", first)
+    first, _ = code(call, result, final=False)
+    check("Claude: no pre-search commentary in an empty answer", first["text"] == first["final"] == "", first)
+
+    def search(method="item/completed", turn="now", key="one", **fields):
+        return dict(method=method, params=dict(turnId=turn, item=dict(type="webSearch", id=key, **fields)))
+
+    def chat(*events, final=True, status="completed"):
+        def say(phase):
+            m = item(claim, phase)
+            m["params"]["turnId"] = "now"
+            return m
+        b = codex(dict(id=1, result=dict(turn=dict(id="now"))), say("commentary"), *events, *([say("final_answer")] if final else []),
+                  dict(method="turn/completed", params=dict(turn=dict(id="now", status=status))))
+        b.fine = b.FINE | {"webSearch"}
+        return b.ask("question")
+
+    start, end = search("item/started"), search(action=dict(type="search"))
+    r = chat(start, end)
+    check("Codex: matched completed search, individual hits unknown", r["search"] == "completed" and r["final"] == claim, r)
+    for events in ((), (start,), (end,), (start, end, end), (start, search(turn="old")), (start, search(turn=None)), (start, search(key="two")),
+                   (start, search(results=[])), (start, search(action=dict(type="openPage"))), (start, search(status="failed")),
+                   (start, search(error="offline")), (start, end, dict(method="error", params=dict(turnId="now", willRetry=True)))):
+        r = chat(*events)
+        check("Codex: no completion from words, stale events, errors or a different tool", r["search"] == "none", r)
+    check("Codex: no receipt for an interrupted turn", chat(start, end, status="interrupted")["search"] == "none")
+    r = chat(start, end, final=False)
+    check("Codex: no pre-search commentary in an empty answer", r["text"] == r["final"] == "", r)
+
+    def api(*messages, web=True):
+        todo = iter(messages)
+        def stream(**_):
+            reason, blocks = next(todo)
+            return nullcontext(Fake(text_stream=[b.text for b in blocks if b.type == "text"],
+                                    get_final_message=lambda: Fake(content=blocks, stop_reason=reason)))
+        b = brain.AnthropicBrain.__new__(brain.AnthropicBrain)
+        b.lib, b.client, b.system, b.name, b.effort, b.talk = Fake(), Fake(messages=Fake(stream=stream)), [], "test", "low", []
+        b.tools = dict(tools=["web_search"]) if web else {}
+        return b.ask("question")
+
+    use = Fake(type="server_tool_use", name="web_search", id="one")
+    hit = Fake(type="web_search_result", **link)
+    text = Fake(type="text", text=claim)
+    def found(content, key="one"):
+        return Fake(type="web_search_tool_result", content=content, tool_use_id=key)
+    r = api(("pause_turn", [text, use]), ("pause_turn", [found([hit])]), ("end_turn", [text]))
+    check("Anthropic: a search and its hits can span continuations of one ask", r["search"] == "hits" and r["final"] == claim, r)
+    for blocks in ([text], [found([hit]), text], [use, found([], "one"), text], [use, found([hit], "old"), text],
+                   [use, found([hit]), found([]), text], [use, Fake(type="web_search_tool_result", content=[hit]), text],
+                   [use, found(Fake(type="web_search_tool_result_error")), text], [use, found([text]), text]):
+        r = api(("end_turn", blocks))
+        check("Anthropic: empty, failed, mismatched or absent searches do not count", r["search"] == "none", r)
+    r = api(("end_turn", [text, use, found([hit])]))
+    check("Anthropic: no pre-search commentary in an empty answer", r["text"] == r["final"] == "", r)
+    r = api(("end_turn", [text]), web=False)
+    check("ordinary questions retain their original answer shape", "search" not in r and r["final"] == claim, r)
+
+
+searches()
+
+
 # ---- no thinking first ----------------------------------------------------------
 class Asked:
     long, short = 10 ** 9, True
