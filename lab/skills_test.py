@@ -103,12 +103,17 @@ check("keys that lie in the folder go nowhere", list(s.hand("secrets")[0]) == ["
 def broken(*a): raise pc.Trouble("the disk is full")
 
 
-def switch_failures():
-    """A saved yes, then a disk that cannot save a switch. The disk and the skill both live in memory."""
-    from unittest.mock import patch
+def lamp_skill():
     folder = HOME / "switch-test"
     x = Fake(folder=folder, place=str(folder), name="lamp-note", called="lamp note", key="lampnote", by="", of=lambda: "", about="Write a note", alone=False,
              mark="same", texts={"SKILL.md": "Only after review."}, others=[], programs=lambda: [], odd=lambda: [], read=lambda: x)
+    return x
+
+
+def switch_failures():
+    """A saved yes, then a disk that cannot save a switch. The disk and the skill both live in memory."""
+    from unittest.mock import patch
+    x = lamp_skill()
     goal = "use my lamp note skill"
     def start():
         s = skills.Skills(host)
@@ -122,7 +127,7 @@ def switch_failures():
     for voice in (True, False):
         route = "voice" if voice else "settings"
         disk, sent, asked = {}, [], []
-        host = Fake(data=folder, terppilot=Fake(guest=None, open=False, goal=goal), push=lambda **m: sent.append(m), log=lambda *a, **k: None, approve=lambda *a, **k: asked.append(a) or True)
+        host = Fake(data=x.folder, terppilot=Fake(guest=None, open=False, goal=goal), push=lambda **m: sent.append(m), log=lambda *a, **k: None, approve=lambda *a, **k: asked.append(a) or True)
         with patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})), patch.object(parts, "asked", return_value=""):
             s = start()
             s.serve(dict(do="skill", name=x.name))
@@ -147,7 +152,104 @@ def switch_failures():
             check(f"{route}: enabling after retry still needs a new yes", x.place not in s.off and "Only after review." not in s.guide(goal) and "Only after review." in s.hand(x.name)[0]["SKILL.md"] and len(asked) == 2)
 
 
+def late_skill_answers():
+    """Change Settings while the approval card is open. Return its old Yes only after the switch has finished."""
+    from unittest.mock import patch
+    x, goal = lamp_skill(), "use my lamp note skill"
+    def switch(on):
+        s.clicked(dict(t="skills", do="switch", id=x.place, on=on))
+    def approve(what, item="", many=()):
+        asked.append(what)
+        if len(asked) == 1:
+            if mode == "unsaved off":
+                with patch.object(pc, "keep", broken):
+                    switch(False)
+            else:
+                switch(False)
+                if mode == "off then on":
+                    switch(True)                 # the folder, text and mark are unchanged
+        return True
+    def use():
+        if worker:
+            team.serve(dict(do="work", act="start", name="notes", ask="Write a lamp note with my skill", skill=x.name))
+        else:
+            s.serve(dict(do="skill", name=x.name))
+    for worker in (False, True):
+        for mode in ("saved off", "unsaved off", "off then on"):
+            label = ("worker" if worker else "planner") + ", " + mode
+            disk, asked, jobs = {}, [], []
+            host = Fake(data=x.folder, terppilot=Fake(guest=None, open=False, goal=goal), said="have an agent write a lamp note with my skill", push=lambda **k: None, log=lambda *a, **k: None, approve=approve)
+            with patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})), patch.object(parts, "asked", return_value=""):
+                s = host.skills = skills.Skills(host)
+                s.there = lambda: [x]
+                team = workers.Workers.__new__(workers.Workers)
+                team.host, team.todo = host, Fake(put=jobs.append)
+                team.add = lambda name, ask, **more: Fake(name=name, **more)   # only the handoff, never a live job
+                error = why(use)
+                check(f"{label}: late yes cannot restore approval or disclose the skill", error and asked == ["Use your skill lamp note"]
+                      and not s.known(x) and x.place not in s.yes and not skills.Skills(host).known(x) and not s.page and not s.followed(goal)
+                      and "Only after review." not in s.guide(goal) and not jobs, (error, asked, s.yes, s.page, jobs))
+                check(f"{label}: the switch and retry state survive the late answer", (x.place in s.off) == (mode != "off then on")
+                      and (x.place in s.unsaved_off) == (mode == "unsaved off") and (x.place in skills.Skills(host).off) == (mode == "saved off"))
+                if mode != "off then on":
+                    switch(True)
+                error = why(use)
+                delivered = len(jobs) == 1 and jobs[0].guide[0] == x.texts if worker else "Only after review." in s.page and s.followed(goal) == s.page
+                check(f"{label}: a fresh yes allows the same skill", not error and len(asked) == 2 and delivered and skills.Skills(host).known(x), (error, asked, jobs))
+
+
+def switch_during_use():
+    """Settings changes before the planner gets the suggestion, the approval comes back, or the second copy is saved."""
+    from unittest.mock import patch
+    root = HOME / "during-use"
+    a, b = root / "first", root / "second"
+    draft = "NAME: Lamp note\nDESCRIPTION: Write a lamp note.\nTEXT:\nKeep this private."
+    host = Fake(data=root, said="make a skill for writing lamp notes", terppilot=Fake(guest=None, open=False, goal="", check=lambda: None),
+                push=lambda **k: None, log=lambda *a, **k: None, approve=lambda *a, **k: True, brain=lambda role: Fake(ask=lambda prompt: dict(final=draft)))
+    with patch.object(skills, "PLACES", [a, b]), patch.object(skills, "NEW", [(root, a, "First"), (root, b, "Second")]), patch.object(parts, "asked", return_value=""):
+        put("release-notes", NOTES, a)
+        s = skills.Skills(host)
+        x = s.agree("release-notes")
+        goal = "write the release notes for this version"
+        check("an unchanged skill is still suggested", x.about[:160] in s.guide(goal))
+        def during_lookup(at):
+            s.switch(x, False)
+            return True
+        with patch.object(os.path, "isdir", during_lookup):
+            hint = s.guide(goal)
+        check("off during suggestion lookup withholds the name and description", x.place in s.off and x.name not in hint and x.about[:160] not in hint, hint)
+
+        put("twin", "Private instructions.", b)
+        s.looked = 0
+        def forget_twin(*args, **kwargs):
+            put("twin", "Private instructions.", a)       # the other copy now comes first
+            s.looked = 0
+            s.serve(s.quick("forget my twin skill"))
+            return True
+        with patch.object(host, "approve", forget_twin):
+            error = why(lambda: s.serve(dict(do="skill", name="twin")))
+        check("forgetting the other copy retires the pending yes", error and not s.page and not s.followed("") and str(b / "twin") not in skills.Skills(host).yes, (error, s.page))
+
+        s.lately = lambda: []
+        s.make("lamp-note")
+        lamp = s.like("lamp-note")[0]
+        keep = pc.keep
+        def during_write(path, data):
+            if path == b / "lamp-note/SKILL.md":
+                s.switch(lamp, False)
+            return keep(path, data)
+        draft = draft.replace("Keep this private.", "Replacement text.")
+        with patch.object(pc, "keep", during_write):
+            why(lambda: s.make("lamp-note"))
+        fresh = skills.Skills(host)
+        copies = {str(at / "lamp-note") for at in (a, b)}
+        check("off during replacement stays off for both copies after restart", copies <= s.off and copies <= fresh.off and not copies.intersection(fresh.yes)
+              and "Replacement text." not in fresh.guide("use my lamp note skill"), (s.off, fresh.off, fresh.yes))
+
+
 switch_failures()
+late_skill_answers()
+switch_during_use()
 keep, pc.keep = pc.keep, broken; put("late", "---\nname: late\n---\nHi."); s.looked = 0; check("a full disk: it works all the same", "Hi." in opened("late")); pc.keep = keep
 s.path.write_text("[1", "utf-8"); check("a broken list means that he is asked again", skills.Skills(h).yes == {})
 
