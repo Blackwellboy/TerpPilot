@@ -76,6 +76,9 @@ public final class Pilot: @unchecked Sendable {
     /// Count requests at the Brain boundary, including ones that fail. A
     /// detached worker may outlive Stop, so it holds only its own run's counter.
     private final class Requests: @unchecked Sendable {
+        let quick: Bool
+        init(quick: Bool = false) { self.quick = quick }
+
         private let lock = NSLock()
         private var ended = false, total = 0, plans = 0
 
@@ -355,7 +358,9 @@ public final class Pilot: @unchecked Sendable {
 
     private func finish(_ status: Status, _ say: String, aloud: Bool = true, keepingPlan: Bool = false) -> Outcome {
         lock.withLock {
-            if !keepingPlan { paused = nil }
+            // A quick probe can finish for a guest or return a clarification.
+            // Only run() knows whether a direct shortcut actually replaced the offer.
+            if !requests.quick && !keepingPlan { paused = nil }
             real = job
             lastApp = status == .done && !guest && startedIn == conversation && !self._halted ? openedHere : nil
         }
@@ -371,7 +376,7 @@ public final class Pilot: @unchecked Sendable {
     /// `guest`: it comes from another program. None of its words count as the user's then, see `Guests`.
     public func run(_ goal: String, talk: [String] = [], quick: Bool = false, armed: Bool = false, more: Bool = false, guest: Bool = false, fix: Slips.Fix? = nil, marked: String? = nil, markedTarget: Dictation.Target? = nil, direct: Bool = false) async -> Outcome? {
         if !armed { arm() }
-        let these = Requests()
+        let these = Requests(quick: quick)
         let before = lock.withLock { requests = these; return pauseVersion }
         let result = await execute(goal, talk: talk, quick: quick, more: more, guest: guest, fix: fix, marked: marked, markedTarget: markedTarget, direct: direct)
         if quick, let result, !guest {
