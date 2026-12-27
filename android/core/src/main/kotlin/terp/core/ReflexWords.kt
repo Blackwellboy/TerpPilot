@@ -107,7 +107,7 @@ internal class ReflexWords(
         val target = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: return null
         if (unclear.containsMatchIn(target) || target.last() in " .'-") return null
         val app = Words.app(target, apps) ?: return null
-        return step("open", "app", app.name)
+        return step("open", "app", Reflexes.openTarget(target, app, apps))
     }
 
     private fun timed(command: String) = ReflexTimes.read(command)?.let { Move.Do(listOf(it)) }

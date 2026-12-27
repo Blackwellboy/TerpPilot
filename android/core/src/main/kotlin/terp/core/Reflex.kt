@@ -163,7 +163,9 @@ object Reflexes {
         return bareRaw to emptyList()
     }
 
-    private fun openTarget(spoken: String, app: AppInfo, apps: List<AppInfo>): String = when {
+    // Re-reading a bare label can silently select the default instead of
+    // the requested maker. Keep the same target in every language.
+    internal fun openTarget(spoken: String, app: AppInfo, apps: List<AppInfo>): String = when {
         Words.app(app.name, apps) == app -> app.name
         Words.app(spoken, apps) == app -> spoken
         else -> app.pack
@@ -229,8 +231,9 @@ object Reflexes {
         }
         val match = launch.matchEntire(s) ?: return null
         val bare = match.groupValues[2]
-        if (!s.startsWith("switch") && !s.startsWith("start")) {
-            ReflexPlaces.site(text.takeLast(bare.length))?.let { return move("go", "url" to it) }
+        val raw = text.takeLast(bare.length)
+        if (!s.startsWith("switch") && !s.startsWith("start") && apps.none { it.pack == raw }) {
+            ReflexPlaces.site(raw)?.let { return move("go", "url" to it) }
         }
         val (spoken, hits) = launchMatches(text, s, apps) ?: return null
         if (hits.isNotEmpty()) {
