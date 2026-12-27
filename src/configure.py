@@ -222,7 +222,7 @@ def choose(question, choices, yes, at=0):
         print(f"    A number from 1 to {len(choices)}, please. Enter alone takes the one in brackets")
 
 
-def look(brain=True, wait=6):
+def look(brain=True, wait=6, *, welcome=False):
     """What is on this PC already, everything asked at once, and what has not answered in time is left. Only the names of keys, never what is in them.
     Nothing in here may stop the setup: what could not be found out is not in the answer, and the question is asked without it."""
     found, answers = {}, {}
@@ -231,7 +231,7 @@ def look(brain=True, wait=6):
         import accounts                         # not at the top: it needs Windows, and starts Claude Code or Codex
         found[who] = "unknown" if accounts.program(who) else "missing"
         if found[who] == "unknown":
-            how = accounts.state(who)
+            how = accounts.state(who, plan=True) if welcome and who == "claude" else accounts.state(who)
             alone = dict(brain=dict(use="claude"), thinker=dict(use="claude"), voice=dict(use="none"), addons={})
             found[who] = "key" if who == "claude" and how in ("in", "unknown") and accounts.billed(alone) else how
 
@@ -248,7 +248,10 @@ def look(brain=True, wait=6):
         found.update(card=card())
         if not found["card"] and (more := others()):
             found["other"] = more[0]
-    keys = [k for n in ("ANTHROPIC", "OPENAI", *SERVICES) for k in (f"{n}_API_KEY", *ALSO.get(n, [])) if parts.key(k)] if brain else []         # before the sign-ins: Claude Code bills one that this window does not know yet, too
+    # The picker must be able to tell a removed Windows key from a key
+    # inherited by this process. Do not copy keys into its environment.
+    present = parts.has if welcome else parts.key
+    keys = [k for n in ("ANTHROPIC", "OPENAI", *SERVICES) for k in (f"{n}_API_KEY", *ALSO.get(n, [])) if present(k)] if brain else []
     jobs = [(plan, "chatgpt")] + ([(plan, "claude"), (graphics,), *((server, name, port) for name, port in SERVERS)] if brain else [])
     threads, until = [threading.Thread(target=quietly, args=job, daemon=True) for job in jobs], time.monotonic() + wait
     [t.start() for t in threads]
@@ -789,11 +792,11 @@ def host_of(address):
         return ""
 
 
-def tried(m):
+def tried(m, *, token=None):
     """Do this key and this address work together? Asks only for the list of models, which costs nothing. Returns (the models or None, what is wrong):
     "" nothing, "open" the list is there for everybody, so it says nothing about the key, "key", "address", "silent" nobody answers, "unsure"."""
     at = asked_at(m)
-    key, maker = parts.key(m["key"]), m["maker"]
+    key, maker = parts.key(m["key"]) if token is None else token, m["maker"]
     if not re.fullmatch("[!-~]+", key):         # a space or a letter that no key has
         return None, "key"
     try:
@@ -1133,6 +1136,18 @@ def preset(provider):
     return table
 
 
+def routes():
+    """Say which billing rule was saved, without guessing how Claude Code is signed in."""
+    setup = parts.read()
+    told = parts.told(setup)
+    for role in ("brain", "thinker"):
+        model = setup[role]
+        if model["use"] == "claude":
+            billing = "Claude subscription only" if model.get("plan_only") else "Claude Code settings (may bill a key or use a custom provider)"
+            told[role] = f"{parts.called(model['model'])}, {billing}"
+    return told
+
+
 def setup(a):
     if a.brain in ("", "api"):
         parts.check_address(a.maker, a.address)     # before even looking for keys on this PC
@@ -1143,32 +1158,35 @@ def setup(a):
     source, spoke = was.get("use", "claude"), had.get("voice", {}).get("use", "chatgpt")
     more = a.model or a.address or a.key or a.maker         # something else about the brain
     if parts.FILE.is_file() and not (a.brain or a.voice or more) and (had or a.yes):
-        told = parts.told(parts.read())                     # with a mistake in it, this stops and says which
-        if choose("It is set up already.", [(True, f"Leave it as it is: {told['brain']}; voice: {told['voice']}"), (False, "Choose again")], a.yes):
+        told = routes()                     # with a mistake in it, this stops and says which
+        if choose("It is set up already.", [(True, f"Leave it as it is: {told['brain']}; hard questions: {told['thinker']}; voice: {told['voice']}"), (False, "Choose again")], a.yes):
             return print("    data/setup.toml stays as it is")
     asked = not a.brain and not (had and (a.voice or more))
     talk = not a.voice and (asked or bool(a.brain) or not had)              # is the voice a question as well?
+    first = (getattr(a, "welcome", False) and not (a.yes or had or more or a.voice or a.brain)
+             and not parts.FILE.exists() and sys.stdin.isatty())
     if (asked or talk) and not a.yes:
         print("\n    Looking at what is on this PC already. That takes a few seconds", flush=True)
-        found = look(asked)
-    chosen = picked = replies = None
-    if (getattr(a, "welcome", False) and not (a.yes or had or more or a.voice or a.brain)
-            and not parts.FILE.exists() and sys.stdin.isatty()):
+        found = look(asked, welcome=True) if first else look(asked)
+    chosen = picked = replies = verify = None
+    if first:
         import welcome
         choice = welcome.choose(found)
         if choice is None:
             stop("Setup cancelled. Nothing was saved.")
         if choice != "manual":
             a = argparse.Namespace(**vars(a))
-            a.brain, a.model, hard, a.voice = choice
+            a.brain, a.model, hard, a.voice, checks = choice
+            verify = lambda: welcome.problem(choice[0], choice[3], checks)
+            if why := verify():
+                stop(why)
             if a.brain in (*SERVICES, "ANTHROPIC", "OPENAI"):
                 picked = dict(preset(a.brain), model=a.model)
+                chosen = dict(same_api_model=True)    # never pin a second copy of the API route
                 a.brain = "api"
             else:
                 chosen = dict(use=a.brain, model=hard)
             if a.voice == "grok":
-                if not parts.key("XAI_API_KEY", fresh=True):
-                    stop("Set XAI_API_KEY for Grok spoken replies.")
                 a.voice = "local"
                 replies = dict(use="local", engine="server", address=SERVICES["XAI"], key="XAI_API_KEY", speaker="eve")
     named = dict(vars(a), back=asked and not a.yes)
@@ -1178,7 +1196,8 @@ def setup(a):
         itself(a, brain)
         a.address = placed(a.address) if brain == "api" else a.address
         unused(a, brain, asked and not a.yes)
-        now = parts.read()["brain"] if had and brain == source else None                        # the same source: what he does not name about it stays
+        current = parts.read() if had and brain == source else None
+        now = current["brain"] if current else None            # the same source: what he does not name about it stays
         if now and brain == "api" and (more or a.yes):
             carried(a, now, was.get("model", ""))
         elif now and brain == "local" and more and not a.brain:
@@ -1201,15 +1220,33 @@ def setup(a):
         hears = dict(hears, use="small")
     previous = had.get("thinker", {})
     thinker = chosen or previous
-    # Without its own source the thinker would apply the old key and options to the new API.
+    # An inherited route must not carry an old key to the new API.
     moved = now and not same and brain == "api" and any(now.get(k) != table.get(k) for k in ("address", "maker"))
-    if previous and (brain != source or moved and not previous.get("use")):
-        thinker = dict(sees=False) if previous.get("sees") is False else {}
+    reset = not chosen and (brain != source or moved and not previous.get("use"))
+    if reset:
+        # The link follows the planner even through a non-API setup. No model,
+        # key, endpoint or other provider settings should travel with it.
+        linked = previous.get("same_api_model") and not previous.get("use")
+        thinker = dict(same_api_model=True) if linked else {}
+    if previous.get("sees") is False:
+        thinker["sees"] = False
+    if verify and brain == "claude":
+        # The picker offered a subscription, even if Claude Code is installed later.
+        table["plan_only"] = thinker["plan_only"] = True
+    elif current and a.brain == "claude" and not a.yes and sys.stdin.isatty():
+        # Only an explicit interactive -Brain claude may relax a saved subscription requirement.
+        roles = [name for role, name in (("brain", "planning"), ("thinker", "hard questions")) if current[role].get("plan_only")]
+        if roles and agreed(f"Allow Claude Code settings for {' and '.join(roles)}? This may bill a key or use a custom provider. No keeps the Claude subscription requirement."):
+            for model in (table, thinker):
+                if model.get("plan_only"):
+                    model.pop("plan_only")
+    if verify and (why := verify()):
+        stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
-    if previous and thinker != previous:
+    if reset and previous and previous != thinker:
         print("    The thinker now uses the new brain's provider. The old settings are in data/setup.before.toml")
-    told = parts.told(parts.read())
-    print(f"\n    Brain: {told['brain']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
+    told = routes()
+    print(f"\n    Brain: {told['brain']}\n    Hard questions: {told['thinker']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
 
 
 if __name__ == "__main__":

@@ -54,8 +54,8 @@ def speech_key(key, reply_to=""):
     if not key:
         return ""
     token = os.environ.get(key, "")
-    if not token and key == "XAI_API_KEY" and reply_to in (GROK, GROK + "/"):
-        return parts.looked_up(key)
+    if key == "XAI_API_KEY" and reply_to in (GROK, GROK + "/"):
+        return parts.as_meant(token) or parts.looked_up(key)
     return token
 
 
