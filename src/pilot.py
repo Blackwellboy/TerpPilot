@@ -834,6 +834,30 @@ def twins(window, row):
     return [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]
 
 
+def named_siblings(rows, same):
+    """A list can expose its name as an interactive link or numbered text.
+    Follow parent links even when the indented tree has been shortened."""
+    def owner(i):
+        seen = {i}
+        while i in rows and (i := rows[i].get("parent_index")) in rows and i not in seen:
+            role = rows[i]["role"]
+            if role in ROWS:
+                return i
+            if role in alike.CLOSED or role in alike.FIELDS or role == "Window":
+                return None
+            seen.add(i)
+        return None
+
+    owners = {i: owner(i) for i in same}
+    labels = {n: [] for n in owners.values() if n is not None}
+    for i, r in rows.items():
+        if r["role"] not in ("Text", "Hyperlink") or r.get("is_password") or not r.get("label"):
+            continue
+        if (n := owner(i)) in labels:
+            labels[n].append((i, (r["role"], r["label"], r.get("url"))))
+    return {i: [identity for other, identity in labels.get(n, ()) if i != other] for i, n in owners.items()}
+
+
 def line_text(tree, rows, same, high):
     """Unnumbered names inside a row, even through a numbered Group or Pane."""
     lines = alike.Lines(tree or "", rows)
@@ -896,17 +920,19 @@ def line_mate(then, now, id, before_tree="", after_tree=""):
                 if len(was) != 1 or len(hits) != 1:
                     return False
 
-            # The driver's numbered rows may only say App.Person. The name
-            # can be a plain Text child with no control number of its own.
+            # The driver may call every row App.Person. Bind both numbered
+            # sibling names and unnumbered labels to their actual row.
+            linked, current = named_siblings(then, was), named_siblings(now, hits)
             if '- Text "' in (before_tree or "") or '- Text "' in (after_tree or ""):
-                first = line_text(before_tree, then, was, high)
-                last = line_text(after_tree, now, hits, high)
-                if first[id] or any(last.values()):
-                    if not first[id]:
-                        return False
-                    was = [i for i in was if first[i] == first[id] and parents(then, i) == mine]
-                    hits = [i for i in hits if last[i] == first[id]]
-                    return hits[0] if len(was) == len(hits) == 1 else False
+                for identity, tree, rows, some in ((linked, before_tree, then, was), (current, after_tree, now, hits)):
+                    for i, labels in line_text(tree, rows, some, high).items():
+                        identity[i].extend(("Text", label, None) for label in labels)
+            if linked[id] or any(current.values()):
+                if not linked[id]:
+                    return False
+                was = [i for i in was if linked[i] == linked[id] and parents(then, i) == mine]
+                hits = [i for i in hits if current[i] == linked[id]]
+                return hits[0] if len(was) == len(hits) == 1 else False
             if before[id]:
                 return hits[0]
     if named:
@@ -963,6 +989,13 @@ def which_one(window, id, chosen):
     Gives that, and for the card: line, if this alone says which it is; among, if it only says that there are several."""
     row = window.rows[id]
     same = [i for i in twins(window, row) if not window.rows[i].get("seen") and not getattr(window, "spare", bool)(window.rows[i])]
+    if id in same and words.plain(row.get("label")) and row.get("parent_index") in window.rows:
+        nearby = named_siblings(window.rows, same)
+        if len(nearby[id]) == 1:
+            name = " ".join(nearby[id][0][1].split())
+            if (name and len(name) <= 160 and all(name not in [" ".join(label.split()) for _, label, _ in names]
+                                                  for i, names in nearby.items() if i != id)):
+                return [name], dict(line=name)
     if len(same) < 2 or id not in same or not words.plain(row.get("label")):
         return [], {}
     if not (at := alike.its_place(getattr(window, "tree", ""), window.rows, id)):
