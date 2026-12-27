@@ -1123,6 +1123,25 @@ def loudness(said):
     return None if n is None else dict(act="volume", to=n, **whole)
 
 
+LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
+SOME = rf"(?: {LITTLE})?"
+BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten) (?:the |my )?(?:screens?|monitors?|brightness){SOME}|"
+                    rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
+BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
+
+
+def brightness(said):
+    """Recognize a brightness control without loading Windows or looking at a monitor."""
+    ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
+    if m := BRIGHT.fullmatch(said):
+        way, exact = ways.get(m[1] or m[3] or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
+        by, to = number(m["by"] or ""), number(exact) if exact else way
+        if to is not None and (by or not m["by"]):
+            return dict(act="brightness", to=to, **(dict(by=by) if by else {}))
+    if (m := BRIGHTER.fullmatch(said)) and (by := number(m["by"])) and m["by"] not in ("half", "halfway") and (by <= 30 or " by " in said):       # "down seventy" would be nearly black
+        return dict(act="brightness", to=m["way"], by=by)
+
+
 def moves(said):
     """"Skip ahead 30 seconds", "rewind", "jump to 2:30", "start it over": dict(by=) or dict(to=) in seconds, or nothing."""
     if OVER_AGAIN.fullmatch(said):
@@ -1254,6 +1273,10 @@ _MINE = r"(?:my|our|the|this|that|these|those|his|her|their|your)"
 _LOCAL = r"(?:all (?:of )?)?(?:my|this|the) (?:computer|pc|laptop|files)"
 LOCAL_FILES = re.compile(rf"search (?:(?:in|on|through|across) )?{_LOCAL} for\b")
 LOCAL_AFTER = re.compile(rf"(?:search|look) for (.+?) (?:in|on|across) {_LOCAL}")
+# Reserve even incomplete vault requests for Files. Stop at "for" so a web
+# query about a vault never supplies a local folder.
+VAULT_SEARCH = re.compile(r'(?:please\s+)?search\s+(?:(?:in|through)\s+)?(?:my|our|the)\s+'
+                          r'("[^"]+"\s+|(?:(?!for\b)\S+\s+)*?)vaults?\b', re.I)
 WEB_END = re.compile(rf" (?:on|in) (?:(?:{WHERE})(?: (?:dot )?(?:com|tv))?|the web|the internet)$")
 
 
@@ -1397,7 +1420,7 @@ def find(text, page, look=None, desktop=None):
         # plain() would turn 'Open Disc. "Open Discord."' into "open discord".
         return None
     said = plain(text)
-    if local_files(text) or re.match(r"look for (?:my |the |a )?(?:markdown|obsidian) note\b", said):
+    if VAULT_SEARCH.match(said) or local_files(text) or re.match(r"look for (?:my |the |a )?(?:markdown|obsidian) note\b", said):
         return None                             # even a trailing "on Google" cannot turn a local request into a web search
     look, tabs, web = look or (lambda: getattr(page, "body", [])), getattr(page, "tabs", ()), hasattr(page, "tap")
     recent, raw = getattr(desktop, "seen", {}), " ".join(words.clean(text))
