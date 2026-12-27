@@ -849,10 +849,15 @@ def _another_order(before, join, tail):
                     or split.AT_PLACE.match(phrase) or reflex.monitors.ON.match(phrase))
             if not part:
                 break
+            # A sequenced level with an explicit duration is an instruction,
+            # even when the speaker goes on to qualify the interval. The
+            # temporal joins below can instead describe a symptom.
+            if span and join in ("next", "afterward", "afterwards", "finally", "lastly", "please", "now", "plus"):
+                return True
             qualified = True
             rest = phrase[part.end():].strip()
             if span:
-                rest = re.sub(r"^(?:or so|at (?:most|least)|max(?:imum)?|minimum|or (?:less|more))(?: |$)", "", rest)
+                rest = re.sub(r"^(?:or so|at (?:most|least)|max(?:imum)?|minimum|or (?:less|more)|straight|total|in total|longer|more)(?: |$)", "", rest)
             else:
                 rest = re.sub(r"^[ap] ?m(?: |$)", "", rest)
             if not rest or rest in ("morning", "afternoon", "evening", "night", "from now"):
