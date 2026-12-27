@@ -3,10 +3,18 @@
 **Most useful right now**
 
 - **Scores from local models.** [docs/LOCAL.md](docs/LOCAL.md#add-your-model-to-the-table) shows the two commands. A bad score is as useful as a good one.
-- **Reports from other PCs.** It was built on one. Say what worked and what did not, and paste what `.venv\Scripts\python src\doctor.py --report` says into an [issue](https://github.com/OnlyTerp/TerpPilot/issues/new/choose).
+- **Reports from other computers.** [Open an issue](https://github.com/OnlyTerp/TerpPilot/issues/new/choose) and say what you tried, what worked and what did not. Include your platform and the brain you chose.
 - **Short commands you say differently.** Add your words to [lab/commands_test.py](lab/commands_test.py), and open a pull request even if you cannot make them pass.
 - **The guides.** If a sentence in [docs/](docs) is wrong or did not help you, change it. `python lab\docs_test.py` checks the links, and that the short commands in there really are short commands.
 - **Add-ons.** [kit/GUIDE.md](kit/GUIDE.md) takes you, or your coding agent, from an idea to a tested one.
+
+**How to get a report**
+
+- [Windows](docs/PROBLEMS.md) — Run `.venv\Scripts\python src\doctor.py --report` in TerpPilot's folder.
+- [Mac](mac/docs/PROBLEMS.md) — In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**. If the app won't open and it's in Applications, try `/Applications/TerpPilot.app/Contents/MacOS/TerpPilot --doctor --report` in Terminal. Only the in-app check can verify TerpPilot's permissions.
+- [Linux preview on `next`](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install) — Run `./terppilot doctor --report` in the `linux/` folder.
+
+Reports are optional. If you can't get one, give the OS and TerpPilot versions you know and the last error you saw. Issues are public. Review what you paste, remove secrets and private text, and leave out transcripts, recordings and files from `data/`.
 
 **Before a pull request**
 

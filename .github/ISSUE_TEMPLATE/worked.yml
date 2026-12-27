@@ -1,17 +1,44 @@
-name: It works on my PC
-description: One minute, and it helps the next person with a PC like yours
+name: It works on my computer
+description: One minute, and it helps the next person with a setup like yours
 labels: [worked]
 body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Review your report before posting. Remove names, addresses, paths, keys and private text. Leave out transcripts, recordings and files from `data/`.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where are you running TerpPilot?
+      options: [Windows, macOS, Linux preview (next), Other]
+    validations: { required: true }
+  - type: dropdown
+    id: brain
+    attributes:
+      label: Which brain did you choose?
+      options:
+        - Claude plan (Claude Code)
+        - ChatGPT plan (Codex)
+        - On this Mac (Apple Intelligence)
+        - Antigravity on Mac (Gemini and other models)
+        - A local model
+        - An API key or another model server
+        - Short commands only
+        - It is not set up yet
+        - Other or unsure
+    validations: { required: true }
   - type: textarea
     id: report
     attributes:
-      label: The report
-      description: "In TerpPilot's folder: .venv\\Scripts\\python src\\doctor.py --report. Look it over before you paste it here."
+      label: The report (optional)
+      description: |
+        - **Windows** — In TerpPilot's folder, run `.venv\Scripts\python src\doctor.py --report`.
+        - **Mac** — In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**.
+        - **Linux preview** — In the `linux/` folder on `next`, run `./terppilot doctor --report`.
       render: text
-    validations: { required: true }
   - type: textarea
     id: said
     attributes:
       label: What did you try first, and how did it go?
       placeholder: |
         "Play the second video" worked at once. It heard "gears" as "skiers" twice.
+    validations: { required: true }
