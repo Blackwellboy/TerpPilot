@@ -2669,6 +2669,8 @@ def current_rows(window):
 
 
 def counted(window, goal, standing, additional=None, source=None):
+    if additional and not additional.matches(window):
+        return
     reports = {}
     for key, n, reported, origin in batch_reports(window, additional.request if additional else goal, standing):
         reports.setdefault(key, set()).add((n, reported, origin))
@@ -2723,11 +2725,40 @@ def batch_reports(window, goal, standing, *, include_conflicts=False):
                     continue
             if total is None and re.search(rf"\b(?:not|never|don't)\s+{action}", goal, re.I):
                 continue
-            # A line in another panel can repeat the exact same count. A
-            # native element index alone can also be reused after a redraw.
-            identity = (row.get("automation_id"), row.get("runtime_id"), row.get("parent_index"))
-            origin = row.get("role"), repr(identity), index if not any(identity[:2]) else None
-            yield (verb, unit, total, batch), n, reported, origin
+            # An item ID ("layer #12") is no evidence of twelve finished
+            # items. Keep that distinction even when no other count appears.
+            if "#" in label:
+                if not include_conflicts:
+                    continue
+                n = -1
+            yield (verb, unit, total, batch), n, reported, counter_origin(index, row)
+
+
+def counter_origin(index, row):
+    # Status controls often share an automation ID. Without a runtime
+    # identity require the same row, parent and anchor. Width can grow.
+    box = row.get("at") or row.get("frame")
+    if isinstance(box, dict):
+        anchor = box.get("x"), box.get("y")
+    else:
+        anchor = tuple(box[:2]) if isinstance(box, (list, tuple)) else ()
+    locator = row.get("runtime_id") or (row.get("parent_index"), index, anchor)
+    return row.get("role"), row.get("automation_id"), repr(locator)
+
+
+def pending_counter(window):
+    """Bind a unique status placeholder before a number appears. A second
+    text field cannot report the result while that control is redrawing."""
+    candidates = []
+    for i, r in window.rows.items():
+        if r.get("role") not in ("Text", "StatusBar") or r.get("is_password"):
+            continue
+        label = " ".join(str(r.get("label") or "").casefold().split()).rstrip(".…")
+        if r["role"] == "StatusBar" or label in ("ready", "not started", "starting", "preparing", "rendering",
+                                                "scanning", "reviewing", "processing", "in progress"):
+            candidates.append(counter_origin(i, r))
+    if len(candidates) == 1:
+        return candidates[0]
 
 
 TIMECODE = r"[0-9]{1,2}:[0-5][0-9]:[0-5][0-9](?:[.,][0-9]{1,3})?"
@@ -2917,6 +2948,8 @@ def batch_view(window, goal):
         if name and not re.search(r"(?<!\w)" + re.escape(batch_name(name)) + r"(?!\w)", here):
             continue
         observed.add((key, n, reported, origin))
+    if any(n >= 0 for _, n, _, _ in observed):
+        observed = {report for report in observed if report[1] >= 0}
     if observed or re.fullmatch(rf"{BATCH_START}(?:render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
                                 rf"{BATCH_AMOUNT}[a-z]+[.!?]?", order(goal), re.I):
         return target(window), frozenset(observed)
@@ -2927,25 +2960,32 @@ class Additional(NamedTuple):
     request: str
     start: int
     capacity: int | None
+    title: str = ""
+
+    def matches(self, window):
+        return not self.title or self.title == batch_name(getattr(window, "title", "") or "")
 
     @classmethod
     def read(cls, window, goal):
         match = re.fullmatch(rf"{BATCH_START}(render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
                              rf"(another |(?:the )?next )?({QUANTITY}) (more )?"
-                             r"(layers?|frames?|pages?|rows?|files?|documents?)[.!?]?", order(goal), re.I)
+                             r"(layers?|frames?|pages?|rows?|files?|documents?)(?: in (.+?))?[.!?]?", batch_name(goal), re.I)
         if not match or not (match[2] or match[4]):
             return None
-        action, _, number, _, units = match.groups()
+        action, _, number, _, units, name = match.groups()
+        if name and QUOTED.fullmatch(name):
+            name = name[1:-1].strip()
         amount = int(number.replace(",", ""))
         request = f"{action} {number} {units}"
         view = batch_view(window, request)
-        if not amount or not view or len(view[1]) != 1 or not current_rows(window):
-            return cls(request, -1, None)
+        if (not amount or not view or len(view[1]) != 1 or not current_rows(window)
+                or name is not None and (not name or name != batch_name(getattr(window, "title", "") or ""))):
+            return cls(request, -1, None, name or "")
         (_, start, capacity, _), = view[1]
         total = start + amount
-        if total > 99999999 or capacity is not None and total > capacity:
+        if start < 0 or total > 99999999 or capacity is not None and total > capacity:
             return cls(request, -1, capacity)
-        return cls(f"{action} {total} {units}", start, capacity)
+        return cls(f"{action} {total} {units}", start, capacity, name or "")
 
     def accepts(self, n, reported):
         return 0 <= self.start <= n and self.capacity == reported
@@ -2959,6 +2999,10 @@ def batch_blocked(view, additional=None, *, pressing=True):
     if len(observed) > 1:
         return "The window shows different counts. I couldn't verify the requested total."
     for (_, unit, total, _), n, reported, _ in observed:
+        if n < 0:
+            if not pressing or additional:
+                return "The window shows an item number. I couldn't verify how many were finished."
+            continue
         if additional:
             if not additional.accepts(n, reported):
                 return "The starting count or the available total changed. I couldn't verify the extra items."
@@ -2984,7 +3028,8 @@ class Progress:
         self.counts, self.edits = {}, set()
         self.batch_target, self.initial_counts, self.last_credit = None, {}, None
         self.request, self.additional, self.bound_goal = None, None, None
-        self.counter = None
+        self.batch_reached, self.asked_on_click = False, False
+        self.counter, self.launch_target = None, None
         self.shown_total = ""
 
     @staticmethod
@@ -3017,35 +3062,78 @@ class Progress:
             self.request = goal
             self.additional = Additional.read(window, goal) if window and re.search(r"\d", goal) else None
             self.bound_goal, self.batch_target, self.initial_counts, self.last_credit = None, None, {}, None
-            self.counter = None
+            self.counter, self.batch_reached, self.asked_on_click = None, False, False
+            self.launch_target = None
+        if self.launch_target and target(window) != self.launch_target:
+            return target(window), frozenset()
+        if self.additional and not self.additional.matches(window):
+            return target(window), frozenset()
         view = batch_view(window, self.additional.request if self.additional else goal)
+        if view and not view[1] and self.batch_target is None and self.counter is None and current_rows(window):
+            self.counter = pending_counter(window)
         if view and view[1] and self.bound_goal != goal:
             self.bound_goal, self.batch_target = goal, view[0]
             self.initial_counts = {key: n for key, n, _, _ in view[1]}
-            if len(view[1]) == 1:
+            if len(view[1]) == 1 and self.counter is None:
                 self.counter = next(iter(view[1]))[3]
+        if view and len(view[1]) == 1 and not self.blocked(view, pressing=False):
+            (_, _, total, _), n, _, _ = next(iter(view[1]))
+            self.batch_reached |= n == total
         if not view and (self.additional or self.bound_goal == goal):
             return target(window), frozenset()
         return view
 
+    def can_open(self, window, app, prior, current):
+        """Only a fresh, count-free launcher can hand a job to an app."""
+        if (self.batch_target or self.launch_target or not current_rows(window)
+                or not current or prior != current or prior[1]):
+            return False
+        if not self.additional:
+            return True
+        # A missing relative baseline cannot be reset in the same window.
+        # Check for a count even if the title did not match the request.
+        extra = self.additional
+        visible = batch_view(window, extra.request)
+        return bool(extra.title and not extra.matches(window) and batch_name(app) == extra.title
+                    and visible and not visible[1])
+
+    def opened(self, window, goal):
+        # Bind the actual destination and discard any Ready label from
+        # the launcher. An opening alone proves nothing about the count.
+        self.launch_target, self.counter = target(window), None
+        if not current_rows(window) or not self.launch_target:
+            return False
+        if self.additional:
+            self.additional = Additional.read(window, goal)
+            if not self.additional or self.additional.start < 0:
+                return False
+        return self.view(window, goal) is not None
+
     def blocked(self, view, *, pressing=True):
+        if self.launch_target and view[0] != self.launch_target:
+            return "I couldn't confirm the window that opened for this job."
         if self.initial_counts and (not view[1] or view[0] != self.batch_target):
             return "I couldn't check the latest count in the original window."
         if self.counter is not None and any(origin != self.counter for _, _, _, origin in view[1]):
             return "I couldn't verify the count in the original control."
+        if pressing and self.batch_reached:
+            return "The counter already reached the requested total. I stopped before pressing again."
         return batch_blocked(view, self.additional, pressing=pressing)
 
-    def clicked(self, prior):
+    def clicked(self, prior, approved=False):
         # A new click needs its own evidence before a retry. The counter
         # may appear for the first time on the next read.
         if not self.initial_counts:
             self.batch_target, _, self.initial_counts = prior
         self.last_credit = None
+        self.asked_on_click = approved
 
     def incomplete_batch(self, window, goal, *, cold=False):
         """A short count can disprove completion. Only a verified advance
         on the last click can also invite the planner to continue."""
         self.shown_total = ""
+        if self.launch_target and target(window) != self.launch_target:
+            return False, "I couldn't verify the count in the window that opened for this job."
         if not self.batch_target and not cold:
             return None
         where = target(window)
@@ -3054,12 +3142,12 @@ class Progress:
                 return False, "I couldn't check the latest count in the original window."
             return None
         view = batch_view(window, self.additional.request if self.additional else goal)
-        if self.additional and not view:
+        if self.additional and (not view or not self.additional.matches(window)):
             return False, "I couldn't verify the extra items."
         if view and not current_rows(window):
             return False, "I couldn't check the latest count in the original window."
         if not view or not view[1]:
-            if self.additional or self.initial_counts and (view or self.bound_goal == goal):
+            if self.launch_target or self.additional or self.initial_counts and (view or self.bound_goal == goal):
                 return False, "I couldn't check the latest count in the original window."
             return None
         if reason := self.blocked(view, pressing=False):
@@ -3069,7 +3157,7 @@ class Progress:
         if n == total:
             self.shown_total = f"The window shows {unit} {n} of {total}."
             return None
-        safe = self.last_credit == (key, n) and verb in ("rendered", "reviewed", "checked", "scanned")
+        safe = not self.asked_on_click and self.last_credit == (key, n) and verb in ("rendered", "reviewed", "checked", "scanned")
         return safe, f"The window shows {unit} {n} of {total}. I couldn't verify the rest."
 
     def repeated_count(self, window, actions, goal):

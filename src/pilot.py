@@ -1161,6 +1161,7 @@ class TerpPilot:
         self.spoken, self.told = "", []     # his own words for this job; what the add-ons have found out for the brain
         self.order = ""                     # of these, what counts as an order now, see words.order
         self.goal, self.card = "", {}       # what the job is about; what the card tells him beside the question
+        self.approval_count = 0
         self.saw = None, {}                 # the controls by the numbers the brain knows them by: which window, and role and name of each
         self.out = ["", ""]                 # what this request has carried out of the window so far, in addresses, searches and messages; and only the values of the addresses
         self.brought = []                   # what add-ons told: (when, text). Not in lately, or a few harmless answers push a mail out of it
@@ -1925,6 +1926,7 @@ class TerpPilot:
             self.card = dict(told, **(dict(again="yes") if anew else {}), **mark) if told else told
             try:
                 check()
+                self.approval_count += 1
                 yes = self.approve(what, of or chosen)
             finally:
                 self.card = {}              # it belongs to this question only
@@ -3295,7 +3297,7 @@ class TerpPilot:
                 return None
             if left := progress.incomplete_batch(self.window, goal, cold=True):
                 safe, remaining = left
-                if (not safe or self.waited or any(truth.ONCE.search(d) for d in self.deeds if d)
+                if (not safe or any(truth.ONCE.search(d) for d in self.deeds if d)
                         or self.pressed and proof.COMMITS.search(self.pressed.name)
                         or any(s["do"] != "click" for s in self.steps)):
                     return "", remaining, False
@@ -3785,7 +3787,7 @@ class TerpPilot:
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         if tapped and len(self.steps) == had:
                             source_square, before_square = tapped, horizon.board_text(self.window)
-                        recorded = len(self.steps)
+                        recorded, approvals = len(self.steps), self.approval_count
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
@@ -3928,7 +3930,7 @@ class TerpPilot:
                         if prior and len(self.steps) == recorded + 1:
                             actions.append((self.steps[-1], prior))
                             if prior[1] == "click" and not mode:
-                                progress.clicked(prior)
+                                progress.clicked(prior, self.approval_count != approvals)
                         self.heed.after()
                         self.stuck = None
                         self.deeds.append(truth.done(step, row, self.led))
@@ -4138,6 +4140,7 @@ class TerpPilot:
                 trouble = "you said this was done and the check failed, so end with done and a check that holds now, or with fail"
             if not trouble and not self.guest and kind in ("ask", "fail") and (what := handover.meant(ending, self.window)):
                 return his(what, ending["say"])
+            opening_job = False
             if batch and not trouble and (kind in GOING or kind in ("answer", "think")):
                 # A navigation can itself return success, or replace the only
                 # window that disproves it. Read that evidence before leaving.
@@ -4151,7 +4154,11 @@ class TerpPilot:
                 current = progress.view(self.window, goal)
                 if batch[1] and (not current or not current[1] or current[0] != batch[0]):
                     return finish("unproven", "I couldn't check the latest count in the original window.")
-                if gap := batch_gap():
+                if kind == "open" and not self.steps and progress.batch_target is None:
+                    opening_job = progress.can_open(self.window, str(ending.get("app") or ""), batch, current)
+                    if not opening_job or horizon.target(desktop.current()) != batch[0]:
+                        return finish("unproven", "I couldn't confirm a fresh start in the requested app.")
+                if not opening_job and (gap := batch_gap()):
                     return finish("unproven", gap[1])
             if kind in ("declined", "ask", "fail", "answer") and not trouble:
                 if kind == "answer" and self.report != known_report:           # written before the brain knew what came of its step
@@ -4189,6 +4196,14 @@ class TerpPilot:
                         if not self.guest and envelope.launches(name, self.order or self.spoken) and not agrees(f"Open {whole(name, 80)}", whole(name, 80)):
                             return finish("declined", "Okay, I left it closed.")
                         self.emit("doing", step=ending, name=name)
+                        if opening_job:
+                            # A count may surface while a launch is being approved.
+                            self.window.read()
+                            self.check()
+                            latest = progress.view(self.window, goal)
+                            if (not progress.can_open(self.window, str(ending.get("app") or ""), batch, latest)
+                                    or horizon.target(desktop.current()) != batch[0]):
+                                return finish("unproven", "The starting window changed before the app opened.")
                         self.window = desktop.open(str(ending.get("app")))
                         self.trail.append(dict(do="open", place="", role="App", name=str(name), on=False, alone=not self.waited))
                     else:
@@ -4201,7 +4216,13 @@ class TerpPilot:
                     self.served += 1            # the host itself saw it come up
                     self.emit("step", step=ending, ok=True, ms=round(1000 * (time.perf_counter() - t)), name=name)
                     self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
-                    if ending.get("say") and not onward and not self.unseen and not game and not (kind == "go" and webstate.wrong(self.window)):        # the host itself saw the tab, page or window come up
+                    if opening_job:
+                        self.window.read()
+                        self.check()
+                        if (horizon.target(desktop.current()) != horizon.target(self.window)
+                                or not progress.opened(self.window, goal)):
+                            return finish("unproven", "I couldn't confirm the starting count in the requested window.")
+                    if not batch and ending.get("say") and not onward and not self.unseen and not game and not (kind == "go" and webstate.wrong(self.window)):        # the host itself saw the tab, page or window come up
                         return finish("done", ending["say"], proof=[kind])
                 except Halt:
                     return finish("stopped", "")
@@ -4230,7 +4251,13 @@ class TerpPilot:
                     return finish("stopped", "")
                 if self.halted or self.gone():
                     return finish("stopped", "")
-            if kind == "done" and not trouble and (gap := batch_gap()):
+            # A same-reply final click may still be settling. Let the
+            # existing proof wait read the result without another action.
+            settling = (kind == "done" and not trouble and batch and len(batch[1]) == 1
+                        and ending.get("expect") and len(self.steps) == had + 1
+                        and self.steps[-1]["do"] == "click"
+                        and any(n == key[2] - 1 for key, n, _, _ in batch[1]))
+            if kind == "done" and not trouble and not settling and (gap := batch_gap()):
                 if not gap[0] or gap[0] in self.warned or calls >= turns:
                     return finish("unproven", gap[1])
                 self.warned.add(gap[0])
@@ -4275,6 +4302,8 @@ class TerpPilot:
                     fresh = [x for x in expect if (not closed if before is None else isinstance(x, dict) and "changed" in x or getattr(self.window, "heard", int)() or not before.holds(x))]       # what stands in a window behind it may always have stood there
                     try:
                         missing = self.shows(self.window, expect, before) if expect and self.window else expect
+                        if batch and (self.halted or self.gone()):
+                            return finish("stopped", "")
                     except Halt:
                         return finish("stopped", "")
                     if closed or expect and not missing or not (closed := self.onward(desktop, .5 if not expect and CLOSES.match(tongue.en(goal)) else 0)):
