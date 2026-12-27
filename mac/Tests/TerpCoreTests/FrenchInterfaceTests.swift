@@ -9,6 +9,32 @@ import Testing
     #expect(GermanText.localize("Listening to someone", language: .fr) == "Listening to someone")
 }
 
+@Test func frenchMicrophoneNoticesUseTheVoiceOfTheDisplayedText() {
+    let denied = "Allow the microphone in System Settings, Privacy & Security, then try again."
+    let notice = GermanText.speechNotice(denied, language: .fr)
+    #expect(notice.voice == .fr)
+    #expect(notice.text.contains("Confidentialité et sécurité, puis Microphone"))
+    #expect(notice.text.contains("Autorisez TerpPilot"))
+    for (reason, expected) in [
+        ("No microphone found. Plug one in, then try again.", "Aucun micro détecté"),
+        ("The microphone could not be opened.", "Impossible d’activer le micro"),
+        ("I stopped hearing you. Try again.", "Je ne vous entends plus"),
+        ("macOS couldn't prepare the French speech model. Check your internet connection and start Talk again. You can still type.", "relancez « Parler »"),
+        ("The speech server failed. Using Apple speech recognition for now.", "reconnaissance vocale d’Apple")
+    ] {
+        let copy = GermanText.speechNotice(reason, language: .fr)
+        #expect(copy.voice == .fr && copy.text.contains(expected))
+    }
+    for reason in [denied + " The device changed.", "The input is busy.", "Listening"] {
+        let fallback = GermanText.speechNotice(reason, language: .fr)
+        #expect(fallback.text == reason && fallback.voice == .en)
+    }
+    for other in Tongue.allCases where other != .fr {
+        let unchanged = GermanText.speechNotice(denied, language: other)
+        #expect(unchanged.text == denied && unchanged.voice == .en)
+    }
+}
+
 @Test func frenchHomeExamplesUseLocalCommands() {
     for (phrase, command) in [("Ouvre Calculette.", "open Calculator"),
                               ("Cherche « lofi » sur YouTube", "search youtube for lofi"),

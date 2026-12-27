@@ -326,14 +326,14 @@ struct MCPSession {
             Task { @MainActor in self?.hear(current) }
         }
         ears.serverHeard = { [weak self] phrase, age in self?.receive(phrase, age: age) }
-        ears.broke = { [weak self] why in self?.hangUp(); self?.tell(why, bad: true) }
+        ears.broke = { [weak self] why in self?.hangUp(); self?.speechFailure(why) }
         ears.onServerNotice = { [weak self] note, age in
             Task { @MainActor in
                 guard let self, self.ears.age == age else { return }
                 self.beginning.discardBefore(age)
                 if self.receipt?.age != age { self.receipt = nil; self.tried = "" }
                 if self.phase == .holding { self.sub = self.ui("I couldn't hear that. Use the buttons to answer."); return }
-                self.put(note)
+                self.put(GermanText.speechNotice(note, language: self.tongue).text)
             }
         }
         applySpeechServer()
@@ -685,7 +685,7 @@ struct MCPSession {
                 clearPen(); endAfter = false; settling = false
                 if phase == .opening { phase = .asleep }
                 if released && error is CancellationError { put(ui("Hold the key until Dictating appears, then speak and release.")) }
-                else { tell((error as? Down)?.description ?? ui("The microphone could not be opened.", "Le microphone n'a pas pu être ouvert."), bad: true) }
+                else { speechFailure((error as? Down)?.description ?? "The microphone could not be opened.") }
             }
             opening = false
             permits.look()
@@ -1388,7 +1388,7 @@ struct MCPSession {
             } catch is Halt {} catch {
                 await MainActor.run {
                     guard self.sheet == mine, !self.locked, !held || call == self.round else { return }
-                    self.tell("\(error)".capital + ".", bad: true, aloud: self.wrong(book) && captured == self.voice.replyID)
+                    self.tell("\(error)".capital + ".", bad: true, aloud: self.wrong(book) && captured == self.voice.replyID, by: .en)
                 }
             }
         }
@@ -1655,7 +1655,6 @@ struct MCPSession {
     /// `place`: what was said after it, while the job ran, is still to come.
     private func finish(_ goal: String, _ o: Pilot.Outcome, _ app: String, _ place: CMTime?, accepted: ContinuousClock.Instant) {
         rested()
-        let o = o.localizedReply(tongue)
         let timing = Record.Timing(o, since: accepted)
         took = o.status == .ask || timing.elapsedMS < 50 ? "" : String(format: "%.1f s", Double(timing.elapsedMS) / 1000)
         let words = o.say.isEmpty ? o.status == .stopped ? ui("Stopped", "Arrêté") : o.steps.last ?? ui("Done", "Terminé") : o.say
@@ -1969,7 +1968,14 @@ struct MCPSession {
     // MARK: telling
 
     private func put(_ l: String, _ s: String = "") { line = l; sub = s; yours = false; took = ""; shownAt = Date() }
-    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text, by: tongue == .fr ? .fr : .en) } }
+    private func speechFailure(_ reason: String) {
+        let notice = GermanText.speechNotice(reason, language: tongue)
+        tell(notice.text, bad: true, by: notice.voice)
+    }
+    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true, by language: Tongue? = nil) {
+        failed = bad; put(text)
+        if aloud { speak(text, by: language ?? (tongue == .fr ? .fr : .en)) }
+    }
     private func speakReceipt(_ text: String?, by who: Tongue, localOnly: Bool) -> UUID? {
         defer { approvalVoice = nil }
         guard let text else { return nil }
@@ -2314,7 +2320,7 @@ final class Brains: @unchecked Sendable {
         old.forEach { $0.close() }
     }
     private func change(_ p: Preferences) -> [Brain] {
-        let same = p.sameBrain(as: prefs)
+        let same = p.sameBrain(as: prefs) && (p.brain != .apple || p.language == prefs.language)
         prefs = p
         return same ? [] : drop()
     }
@@ -2328,7 +2334,7 @@ final class Brains: @unchecked Sendable {
         let rules = own ?? (thinking ? Prompts.thinker : Prompts.planner), once = own != nil
         if let no = p.brain.missing { throw Down(no) }
         switch p.brain {
-        case .apple: return AppleBrain(plans: !thinking)
+        case .apple: return AppleBrain(plans: !thinking, language: p.language)
         case .chatgpt: return CodexBrain(model: p.chatgptModel.isEmpty ? nil : p.chatgptModel, rules: rules, web: web)
         case .claude:
             let role: ClaudeBrain.Role = checking ? .check : (thinking ? .questions : .steps)
