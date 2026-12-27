@@ -1902,7 +1902,127 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(o?.status == (stage == "same" ? .done : .stopped) && s.touched.count == (stage == "same" ? 1 : 0))
     }
 
-    @Test(arguments: [#"{"do":"click","id":1}"#, #"{"do":"point","x":500,"y":500,"on":"Knight"}"#])
+    @Test(arguments: ["rank during capture", "partial read", "disabled on read", "duplicate id", "stop during capture"])
+    func aFinalCaptureCannotAuthorizeAStaleChessButton(_ change: String) async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "e2")]
+        let (p, _) = pilot(Desk(s), [go, #"{"do":"click","id":1}"#])
+        var highlighted = false, captured = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { [weak p] _ in
+            if highlighted {
+                captured = true
+                if change == "rank during capture" { s.rows[0].label = "e4" }
+                if change == "stop during capture" { p?.halt() }
+            }
+            return see([("Your turn", 300, 100)])
+        }
+        s.onRead = { win in
+            guard captured else { return }
+            if change == "partial read" { win.partial = true }
+            if change == "disabled on read" { win.rows[0].enabled = false }
+            if change == "duplicate id", win.rows.count == 1 { win.rows.append(Row(id: 1, kind: .button, label: "e5")) }
+        }
+        let o = await p.run("Play a game of chess")
+        #expect(captured && s.pressed.isEmpty && s.touched.isEmpty)
+        #expect(o?.status == (change == "stop during capture" ? .stopped : .unproven))
+    }
+
+    @Test(arguments: ["rank", "removed", "disabled", "new id", "new role"])
+    func aHighlightedChessSquareMustStillBeTheSameControl(_ change: String) async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "e2")]
+        let (p, _) = pilot(Desk(s), [go, #"{"do":"click","id":1}"#])
+        p.sight = { _ in see([("Your turn", 300, 100)]) }
+        var highlighted = false
+        p.emit = { event in
+            guard case .touch(_, false) = event, !highlighted else { return }
+            highlighted = true
+            switch change {
+            case "rank": s.rows[0].label = "e4"  // Generic button wording strips digits.
+            case "removed": s.rows.removeAll()
+            case "disabled": s.rows[0].enabled = false
+            case "new id": s.rows[0].id = 2
+            default: s.rows[0].kind = .link
+            }
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted)
+        #expect(s.pressed.isEmpty && s.touched.isEmpty)
+    }
+
+    @Test(arguments: ["resign dialog", "different square", "unchanged"])
+    func aHighlightedChessPointMustStillHitTheSameSquare(_ change: String) async {
+        let s = blank(), point = CGPoint(x: room.midX, y: room.midY)
+        let box = CGRect(x: point.x - 30, y: point.y - 10, width: 60, height: 20)
+        s.rows = [Row(id: 1, kind: .button, label: "e4 White pawn", frame: box)]
+        let (p, _) = pilot(Desk(s), [go, #"{"do":"point","x":500,"y":500,"on":"e4 White pawn"}"#])
+        p.sight = { _ in see([("Your turn", 300, 100)]) }
+        var highlighted = false
+        p.emit = { event in
+            guard case .touch(_, false) = event, !highlighted else { return }
+            highlighted = true
+            #expect(s.called(point) == "e4 White pawn")
+            // The board and its turn label remain visible behind the sheet.
+            if change == "resign dialog" {
+                s.dialog = ["Resign this game?"]
+                s.rows = [Row(id: 2, kind: .button, label: "Resign", frame: box)]
+            } else if change == "different square" {
+                s.rows[0].label = "e5 White pawn"
+            }
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted && s.pressed.isEmpty)
+        if change == "unchanged" {
+            #expect(s.touched == [.click(point, right: false, times: 1, seconds: 0.05)])
+        } else {
+            #expect(s.touched.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["source", "destination", "unchanged"])
+    func aNewOfferOverEitherEndOfAChessDragBlocksIt(_ change: String) async {
+        let s = blank()
+        let move = #"{"do":"drag","from":[350,700],"to":[350,500],"on":"e2 to e4"}"#
+        let (p, _) = pilot(Desk(s), [go, move])
+        var highlighted = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            let source = highlighted && change == "source" ? "Buy hints" : "e2"
+            let destination = highlighted && change == "destination" ? "Buy hints" : "e4"
+            return see([("Your turn", 300, 100), (source, 350, 700), (destination, 350, 500)])
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted && s.pressed.isEmpty)
+        #expect(s.touched.count == (change == "unchanged" ? 1 : 0))
+    }
+
+    @Test(arguments: ["click", "point", "drag"], [false, true])
+    func aResultAtTheFinalCueBlocksTheMoveButATickingClockDoesNot(_ kind: String, _ mate: Bool) async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "e2")]
+        let move: String
+        switch kind {
+        case "click": move = #"{"do":"click","id":1}"#
+        case "point": move = #"{"do":"point","x":350,"y":700,"on":"e2"}"#
+        default: move = #"{"do":"drag","from":[350,700],"to":[350,500],"on":"e2 to e4"}"#
+        }
+        let (p, _) = pilot(Desk(s), [go, move])
+        var highlighted = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            // Only the picture reports the result. App, window and AX square stay the same.
+            let status = highlighted && mate ? "White won by checkmate" : "Your turn"
+            return see([(status, 300, 100), (highlighted ? "03:58" : "03:59", 720, 220)], highlighted ? 100 : 0)
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted)
+        #expect(s.pressed == (!mate && kind == "click" ? [1] : []))
+        #expect(s.touched.count == (!mate && kind != "click" ? 1 : 0))
+    }
+
+    @Test(arguments: [#"{"do":"click","id":1}"#, #"{"do":"point","x":500,"y":500,"on":"Knight"}"#,
+                      #"{"do":"drag","from":[350,700],"to":[350,500],"on":"e2 to e4"}"#])
     func stopAtTheLastCuePreventsTheMove(_ move: String) async {
         let s = blank()
         s.rows = [Row(id: 1, kind: .button, label: "Knight")]
@@ -2226,6 +2346,27 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         let result = await p.run("Play a game of chess")
         #expect(result?.status == .unproven && changed == 3)
         #expect(s.touched.isEmpty && brain.asked.count == 2)
+    }
+
+    @Test(arguments: ["planning", "highlight"], [false, true])
+    func aShiftedHistoryLineCanShowAnotherTurnBeforeTheClick(_ stage: String, _ advanced: Bool) async {
+        let s = blank(), move = #"{"do":"point","x":700,"y":800,"on":"d2"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let (p, brain) = pilot(Desk(s), [go, move])
+        let opening = "1. e4 e5 2. Nf3 Nc6"
+        var highlighted = false, shifted = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            // A whole move pair can arrive between frames. It is still White's
+            // turn and the same pawn is still on d2 in both positions.
+            if stage == "planning" ? brain.asked.count >= 2 : highlighted { shifted = true }
+            let line = shifted && advanced ? opening + " 3. Bb5 a6" : opening
+            return see([("Your turn", 300, 100), (line, 300, shifted ? 350 : 220), ("d2", 700, 800)])
+        }
+        _ = await p.run("Play chess as White")
+        #expect(shifted && s.pressed.isEmpty)
+        if stage == "highlight" { #expect(highlighted) }
+        #expect(s.touched.count == (advanced ? 0 : 1))
     }
 
     @Test(arguments: ["unchanged", "different opening", "replay", "partial", "gone"])

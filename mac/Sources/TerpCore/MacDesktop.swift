@@ -197,9 +197,17 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     public func hidden() -> [(pid: pid_t, at: CGRect)] {
         running().filter { !closed.isEmpty || Self.isBrowser($0.bundleIdentifier ?? "") }.flatMap { a in listed(a.processIdentifier).filter { closed.covers($0, a.processIdentifier) }.compactMap { w in AX.frame(w).map { (a.processIdentifier, $0) } } }
     }
+    // Match the system player independently of display language and directory scan order.
+    private static func musicURL() -> URL? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music"),
+              Bundle(url: url)?.bundleIdentifier == "com.apple.Music" else { return nil }
+        return url
+    }
+
     /// The app with exactly this name.
     public func named(_ name: String) -> (name: String, bundle: String)? {
         let want = Self.plain(name)
+        if want == "music", only == nil, Self.musicURL() != nil { return ("Music", "com.apple.Music") }
         if let a = running().first(where: { Words.joined($0.localizedName ?? "") == want }), let b = a.bundleIdentifier { return (a.localizedName ?? name, b) }
         guard only == nil, let u = installed()[want], let b = Bundle(url: u)?.bundleIdentifier else { return nil }
         return (u.deletingPathExtension().lastPathComponent, b)
@@ -210,6 +218,10 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     private static let folders: [String: FileManager.SearchPathDirectory] = ["downloads": .downloadsDirectory, "documents": .documentDirectory, "desktop": .desktopDirectory, "pictures": .picturesDirectory, "movies": .moviesDirectory, "music folder": .musicDirectory, "applications": .applicationDirectory]
     private static let nicknames: [String: String] = ["settings": "system settings", "system preferences": "system settings", "chrome": "google chrome", "vs code": "visual studio code", "vscode": "visual studio code", "code": "visual studio code", "word": "microsoft word", "excel": "microsoft excel",
                                                       "powerpoint": "microsoft powerpoint", "outlook": "microsoft outlook", "teams": "microsoft teams", "zoom": "zoom us", "brave": "brave browser", "edge": "microsoft edge", "browser": "", "my browser": ""]
+
+    static func isMicrosoftApp(_ name: String) -> Bool {
+        name.hasPrefix("microsoft ") && nicknames.values.contains(name)
+    }
 
     /// Installed apps by the name people say.
     private func installed(refresh: Bool = false) -> [String: URL] {
@@ -250,8 +262,10 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         return a.count > 1 && a.count == b.count && said.count > 4 && zip(a, b).allSatisfy { $1.hasPrefix($0) }
     }
     private func match(_ name: String) -> (String, URL)? {
-        let want = Self.plain(name), all = installed()
+        let want = Self.plain(name)
         if want.isEmpty { return nil }
+        if want == "music" { return Self.musicURL().map { (want, $0) } }
+        let all = installed()
         if let u = all[want] ?? all[want.replacingOccurrences(of: " ", with: "")] { return (want, u) }
         let ends = all.filter { $0.key.hasSuffix(" " + want) || $0.key.hasPrefix(want + " ") }
         if ends.count == 1 { return ends.first.map { ($0.key, $0.value) } }
@@ -266,6 +280,10 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
 
     private func found(_ name: String, hidden: Bool = false) -> NSRunningApplication? {
         let want = Self.plain(name), all = running(hidden: hidden)
+        if want == "music" {
+            let players = all.filter { $0.bundleIdentifier == "com.apple.Music" }
+            return players.count == 1 ? players[0] : nil
+        }
         return all.first { Words.joined($0.localizedName ?? "") == want } ?? match(name).flatMap { m in all.first { $0.bundleURL?.resolvingSymlinksInPath().path == m.1.resolvingSymlinksInPath().path } }
     }
     public func isRunning(_ app: String) -> Bool { only == nil && found(app, hidden: true) != nil }

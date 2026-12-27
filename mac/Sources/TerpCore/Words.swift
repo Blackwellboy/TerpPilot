@@ -111,16 +111,17 @@ public enum Words {
 
     // MARK: ways of listening
 
-    public enum Mode: Sendable { case hush, loud, dictate }
+    public enum Mode: Sendable { case hush, loud, dictate, dictationShortcut }
     private static let lead = #"(?:(?:okay|ok|alright|all right|hey|yo|bro|dude|man|actually|now|and|so|please|well|terp|terp ?pilot|hang on|can you|could you|just|i need you to|i want you to|for now|oh|wait) )*"#
     private static let hush = Rule("^" + lead + #"(?:(?:be|stay|keep) (?:quiet|silent)|(?:stop|quit|no more) talking|shut up|hush|quiet mode|silent mode|don't (?:talk|say anything)|mute yourself|talk less)\b(?! about)(?! off)"#)
     private static let loud = Rule("^" + lead + #"(?:(?:you can|start) (?:talk|speak|talking|speaking)(?: again)?|unmute yourself|talk to me(?: again)?|quiet mode off|(?:turn off|end|stop|leave) (?:quiet|silent) mode|you can unmute)\b"#)
     private static let dictate = Rule("^" + lead + #"(?:type (?:everything|what|whatever) i say|(?:start|take|begin) (?:a )?dictat\w+|dictation(?: mode)?\b(?! (?:mode )?off)|write down everything i say|let me dictate|i'm (?:gonna|going to) dictate)\b"#)
     private static let done = Rule(#"(?:(?:okay|ok|alright|and|now|yeah|terp|terp ?pilot) )*(?:(?:i'm |we're |that's it |all )?done(?: (?:dictating|typing|with that))?|(?:stop|end|finish) (?:dictating|dictation|typing)|dictation off|that's (?:it|all))"#)
 
-    public static func mode(_ text: String) -> Mode? {
+    public static func mode(_ text: String, live: Bool = false) -> Mode? {
         let said = joined(text)
-        return dictate.has(said) ? .dictate : loud.has(said) ? .loud : hush.has(said) ? .hush : nil
+        if dictate.has(said) { return live ? .dictationShortcut : .dictate }
+        return loud.has(said) ? .loud : hush.has(said) ? .hush : nil
     }
     public static func endsDictation(_ text: String) -> Bool { done.full(joined(text)) != nil }
 
@@ -203,9 +204,17 @@ public enum Words {
     )
     private static let tiny: Set<String> = ["hi", "no", "ok", "up", "go", "on", "in", "so", "do", "yo", "ya", "me", "we", "it", "ai", "tv", "pc", "hm", "x"]
     private static let hums = Rule(#"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+"#)
+    // Speech can deliver a vendor on its own before the name of the app.
+    // Keep this narrow. A complete name like “Music” should still open at once.
+    private static let opening = Rule(#"(?:(?:please|hey|terp ?pilot|terp|can you|could you|would you|i want you to) )*(?:open(?: up)?|launch) (?:(?:my|the) )?(microsoft|mi|micro)"#)
+    static func incompleteLaunch(_ text: String) -> Bool {
+        let name = joined(text)
+        return opening.full(name) != nil || (name.hasSuffix(" my") && ["open", "open up", "launch"].contains(begun.full(name)?[1] ?? ""))
+    }
     // Use the same boundaries as the complete shortcuts. "Write play a" is dictation.
-    private enum Missing { case down, music, song, artist, duration }
+    private enum Missing { case down, music, song, artist, duration, appName }
     private static func missing(_ t: String) -> Missing? {
+        if opening.full(t) != nil { return .appName }
         if t.hasSuffix("shut it"), Pilot.quitsOpenedApp(t + " down") { return .down }
         if t.hasSuffix(" me"), Reflexes.wantsSong(t + " a song") { return .music }
         if t.hasSuffix(" a"), Reflexes.wantsSong(t + " song") { return .song }
@@ -218,6 +227,7 @@ public enum Words {
     public static func stump(_ text: String) -> String? {
         let w = clean(text), t = w.joined(separator: " ")
         if let m = begun.full(t), let v = m[1] { return v.capital + " what?" }
+        if opening.full(t) != nil { return "Which app should I open?" }
         if leadIn.full(text) != nil || missing(t) != nil { return "Go on?" }
         if half.has(text), w.count < 3, w.allSatisfy({ ["and", "or", "but", "so", "because", "then", "to", "the", "a", "an", "some", "of", "with", "for", "like", "um", "uh"].contains($0) }) { return "Say that again?" }
         if unfinished(text) { return "Go on?" }
@@ -292,6 +302,15 @@ public enum Words {
             let word = cleanRest.split(separator: " ").first
             var namedTitle = false
             switch part {
+            case .appName:
+                // A correction may repeat the vendor or the whole command. Never
+                // guess an app from “mi”, or append a new command to an old one.
+                guard let prefix = opening.full(first)?[1], trim.lowercased().hasSuffix(prefix) else { return rest }
+                if cleanRest == prefix { return begun }
+                if MacDesktop.isMicrosoftApp(cleanRest) {
+                    return String(trim.dropLast(prefix.count)) + rest.flat
+                }
+                guard prefix == "microsoft", MacDesktop.isMicrosoftApp("microsoft " + cleanRest) else { return rest }
             case .down: guard word == "down" else { return rest }
             case .song: guard word == "song" || word == "track" else { return rest }
             case .duration:

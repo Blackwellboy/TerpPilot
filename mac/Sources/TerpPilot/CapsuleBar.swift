@@ -32,7 +32,7 @@ struct CapsuleBar: View {
     private var tiny: Bool { !near && !terp.typing && !asking && terp.phase == .listening && terp.line.isEmpty && !terp.undoable }
     /// Only there to show that the microphone is open for the phrase.
     private var calm: Bool { terp.awaits && !near && terp.phase == .asleep && terp.line.isEmpty }
-    private var words: String { terp.line.isEmpty ? (terp.open ? terp.ui(terp.muted ? "Muted" : "Listening") : terp.awaits ? "Say “\(Wake.phrase)”" : "Terp") : terp.line }
+    private var words: String { terp.line.isEmpty ? (terp.open ? terp.ui(terp.muted ? "Muted" : "Listening") : terp.awaits ? ui("Say “\(Wake.phrase)”", "Dites « \(Wake.phrase) »") : "Terp") : terp.line }
     private var width: CGFloat { tiny ? 60 : asking || terp.typing || terp.busy ? 420 : 420 }
 
     private var top: Bool { terp.prefs.spot?.top ?? false }
@@ -90,10 +90,10 @@ struct CapsuleBar: View {
                     Spacer(minLength: 0)
                     if terp.phase == .working { Clock(since: terp.since) } else if !terp.took.isEmpty && !asking { Text(terp.took).modifier(Small()) }
                 }
-                if terp.undoable && !terp.busy && !terp.typing { Button("Undo") { terp.undo() }.buttonStyle(Pill()).transition(.opacity) }
-                if terp.phase == .working || terp.speaking && !asking || terp.overlay.readout != nil && !terp.typing && !asking { Button("Stop") { terp.stop() }.buttonStyle(Pill()) }
-                else if terp.typing && !asking { Button(foreign ? "Send ⌘↩" : "Send", action: send).buttonStyle(Pill(kind: .main)).keyboardShortcut(foreign ? KeyboardShortcut(.return, modifiers: .command) : nil).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty) }
-                else if !terp.open && !asking && !calm && terp.phase != .opening { Button("Talk") { terp.call() }.buttonStyle(Pill(kind: .main)) }
+                if terp.undoable && !terp.busy && !terp.typing { Button(ui("Undo", "Annuler")) { terp.undo() }.buttonStyle(Pill()).transition(.opacity) }
+                if terp.phase == .working || terp.speaking && !asking || terp.overlay.readout != nil && !terp.typing && !asking { Button(ui("Stop", "Arrêter")) { terp.stop() }.buttonStyle(Pill()) }
+                else if terp.typing && !asking { Button(foreign ? ui("Send ⌘↩", "Envoyer ⌘↩") : ui("Send", "Envoyer"), action: send).buttonStyle(Pill(kind: .main)).keyboardShortcut(foreign ? KeyboardShortcut(.return, modifiers: .command) : nil).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty) }
+                else if !terp.open && !asking && !calm && terp.phase != .opening { Button(ui("Talk", "Parler")) { terp.call() }.buttonStyle(Pill(kind: .main)) }
             }
         }
         .padding(.leading, 16).padding(.trailing, tiny ? 16 : terp.phase == .working || terp.speaking || terp.typing || terp.undoable || !terp.open && !calm ? 10 : 20)
@@ -103,13 +103,13 @@ struct CapsuleBar: View {
     private var tools: some View {
         HStack(spacing: 2) {
             Spacer(minLength: 0)
-            Button { withAnimation(Look.ease) { if terp.typing { leave() } else { terp.typing = true } } } label: { Image(systemName: "keyboard") }.buttonStyle(RoundIcon(active: terp.typing)).help("Type instead").accessibilityLabel("Type instead")
-            Button { terp.show("home") } label: { Image(systemName: "macwindow") }.buttonStyle(RoundIcon()).help("Open TerpPilot").accessibilityLabel("Open TerpPilot")
+            Button { withAnimation(Look.ease) { if terp.typing { leave() } else { terp.typing = true } } } label: { Image(systemName: "keyboard") }.buttonStyle(RoundIcon(active: terp.typing)).help(ui("Type instead", "Écrire à la place")).accessibilityLabel(ui("Type instead", "Écrire à la place"))
+            Button { terp.show("home") } label: { Image(systemName: "macwindow") }.buttonStyle(RoundIcon()).help(ui("Open TerpPilot", "Ouvrir TerpPilot")).accessibilityLabel(ui("Open TerpPilot", "Ouvrir TerpPilot"))
             Button { terp.prefs.speaks.toggle() } label: { Image(systemName: terp.prefs.speaks ? "speaker.wave.2" : "speaker.slash.fill") }.buttonStyle(RoundIcon(active: !terp.prefs.speaks))
-                .help(terp.prefs.speaks ? "Stop answering out loud" : "Answer out loud").accessibilityLabel(terp.prefs.speaks ? "Stop answering out loud" : "Answer out loud")
+                .help(terp.prefs.speaks ? ui("Stop answering out loud", "Arrêter de répondre à voix haute") : ui("Answer out loud", "Répondre à voix haute")).accessibilityLabel(terp.prefs.speaks ? ui("Stop answering out loud", "Arrêter de répondre à voix haute") : ui("Answer out loud", "Répondre à voix haute"))
             if terp.open {
-                Button { terp.mute() } label: { Image(systemName: terp.muted ? "mic.slash.fill" : "mic") }.buttonStyle(RoundIcon(active: terp.muted)).help(terp.muted ? "Unmute the microphone" : "Mute the microphone").accessibilityLabel(terp.muted ? "Unmute" : "Mute")
-                Button("End") { terp.end() }.buttonStyle(Pill()).padding(.leading, 4)
+                Button { terp.mute() } label: { Image(systemName: terp.muted ? "mic.slash.fill" : "mic") }.buttonStyle(RoundIcon(active: terp.muted)).help(terp.muted ? ui("Unmute the microphone", "Réactiver le microphone") : ui("Mute the microphone", "Couper le microphone")).accessibilityLabel(terp.muted ? ui("Unmute", "Réactiver le micro") : ui("Mute", "Couper le micro"))
+                Button(ui("End", "Terminer")) { terp.end() }.buttonStyle(Pill()).padding(.leading, 4)
             }
         }
         .padding(.horizontal, 10)
@@ -120,8 +120,8 @@ struct CapsuleBar: View {
         return VStack(spacing: 10) {
             Asked(text: terp.question, tall: 210, language: terp.prefs.language).padding(.horizontal, 14).padding(.vertical, 12).background(Look.softer, in: .rect(cornerRadius: 14))
             HStack(spacing: 8) {
-                Button { terp.click(false, asked: asked) } label: { Text(terp.prefs.language == .de ? "Nein, lassen" : "No, leave it") }.buttonStyle(Pill(tall: 42, wide: true))
-                Button { terp.click(true, asked: asked) } label: { Text(terp.prefs.language == .de ? "Ja, ausführen" : "Yes, do it") }.buttonStyle(Pill(kind: .amber, tall: 42, wide: true))
+                Button { terp.click(false, asked: asked) } label: { Text(terp.prefs.language == .de ? "Nein, lassen" : ui("No, leave it", "Non, laissez")) }.buttonStyle(Pill(tall: 42, wide: true))
+                Button { terp.click(true, asked: asked) } label: { Text(terp.prefs.language == .de ? "Ja, ausführen" : ui("Yes, do it", "Oui, faites-le")) }.buttonStyle(Pill(kind: .amber, tall: 42, wide: true))
             }
         }
         .id(asked)

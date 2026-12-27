@@ -181,7 +181,7 @@ import TerpCore
         var sent = [String](), here = [String](), edges = [Bool]()
         var ends = [(Bool) -> Void](), tasks = [Task<Void, Never>]()
         voice.changed = { edges.append($0) }
-        voice.localForTest = { here.append($0) }
+        voice.localForTest = { text, _ in here.append(text) }
         voice.playbackForTest = { text, address, key, done in
             sent.append("\(address) \(key) \(text)")
             ends.append(done)
@@ -235,11 +235,29 @@ import TerpCore
         check("a current failure falls back in order and unmutes once",
               here.suffix(2) == ["reply", "continued"] && edges.suffix(2) == [true, false] && sent.count == 7)
 
+        let notices = Voice()
+        var readings = [(String, Tongue)]()
+        notices.localForTest = { readings.append(($0, $1)) }
+        let staleNotice = notices.replyID
+        notices.stopReplies()
+        let activeNotice = notices.replyID
+        notices.sayNotices([.init(text: "Reminder: walk", language: .en, reply: activeNotice)], voice: "", speed: 1)
+        check("an immediate reminder keeps its English voice", readings.count == 1 && readings[0].0 == "Reminder: walk" && readings[0].1 == .en)
+        readings.removeAll()
+        notices.sayNotices([.init(text: "Reminder: walk", language: .en, reply: activeNotice),
+                            .init(text: "withdrawn", language: .fr, reply: staleNotice),
+                            .init(text: "Votre minuteur est terminé", language: .fr, reply: activeNotice),
+                            .init(text: "silent", language: .en, reply: nil),
+                            .init(text: "Helper finished", language: .en, reply: activeNotice)], voice: "", speed: 1)
+        check("delayed notices keep their own voices and skip muted or withdrawn replies",
+              readings.map { $0.0 } == ["Reminder: walk", "Votre minuteur est terminé", "Helper finished"]
+                && readings.map { $0.1 } == [.en, .fr, .en])
+
         // Wake results can wait upstream of the player. Deliver a late
         // callback both ways, directly and while a follow-up is still live.
         let pending = Voice()
         var delivered: [String] = []
-        pending.localForTest = { delivered.append("local " + $0) }
+        pending.localForTest = { text, _ in delivered.append("local " + text) }
         var complete: ((Bool) -> Void)?
         pending.playbackForTest = { text, address, _, done in
             complete = done
@@ -256,8 +274,8 @@ import TerpCore
             let late = result("delayed", captured, held: true)
             _ = result("direct", captured, held: false)
             let drained = pending.wakeReplies.take(call: 7, listening: false)
-            let notices = pending.currentNotices([("old", captured), ("fresh", pending.replyID)])
-            check(label, queued != nil && late == nil && drained.isEmpty && delivered.isEmpty && notices == "fresh")
+            pending.sayNotices([.init(text: "old", language: .fr, reply: captured)], voice: "", speed: 1)
+            check(label, queued != nil && late == nil && drained.isEmpty && delivered.isEmpty)
         }
         revoked("enabling server speech cannot forward a deferred Apple reply") {
             pending.configureSpeechServer(first, key: "one")
@@ -470,7 +488,7 @@ import TerpCore
                 a.prefs.ready = true; a.prefs.speaks = true; a.prefs.buttonApprovals = false
                 let voice = a.demoVoice
                 var spoken = [String]()
-                voice.localForTest = { spoken.append("Mac " + $0) }
+                voice.localForTest = { text, _ in spoken.append("Mac " + text) }
                 voice.playbackForTest = { text, _, _, _ in
                     spoken.append("server " + text)
                     return Task { @MainActor in }
