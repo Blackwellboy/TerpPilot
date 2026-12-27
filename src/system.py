@@ -1897,7 +1897,8 @@ USES = re.compile(r"what(?:'s| is) (?:using|eating|hogging|taking(?: up)?)(?: up
 OUTPUT = re.compile(r"(?:switch|change|set|move|put|send) (?:the |my )?(?:sound|audio|output|speakers?)(?: output| device)? (?:over )?(?:to|through|on) (?:the |my )?(.+)|(?:use|switch to) (?:the |my )?((?:\w+ )?(?:headphones|headset|speakers|earbuds|airpods))")
 LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
 SOME = rf"(?: {reflex.LITTLE})?"
-BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten) (?:the |my )?(?:screens?|monitors?|brightness){SOME}|"
+BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten(?: up)?) (?:the |my )?(?:screens?|monitors?|displays?|brightness){SOME}|"
+                    rf"make (?:the|my) (?:screen|monitor|display){SOME} (?P<look>brighter|dimmer|darker|less bright)|"
                     rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
 BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
 # "Set the sound to thirty" is how loud it is, and "to something nicer" no loudspeaker either
@@ -3706,7 +3707,9 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return dict(do="sys", act="output", to=to)
         ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
         if m := BRIGHT.fullmatch(t):
-            way, exact = ways.get(m[1] or m[3] or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
+            if m["look"]:
+                return dict(do="sys", act="brightness", to="up" if m["look"] == "brighter" else "down")
+            way, exact = ways.get(m[1] or (m[3] or "").removesuffix(" up") or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
             by, to = reflex.number(m["by"] or ""), reflex.number(exact) if exact else way
             if to is not None and (by or not m["by"]):
                 return dict(do="sys", act="brightness", to=to, **(dict(by=by) if by else {}))

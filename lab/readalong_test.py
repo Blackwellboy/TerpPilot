@@ -119,6 +119,14 @@ def opens(window): b = book(); b.hwnd, b.url = window.at["window_id"], window.ur
 L.open = opens; serve = lambda window=web, **k: L.serve(read(**k), window); said = lambda: " ".join(H.v.said); over = lambda: until(lambda: not L.reading)
 def fresh(): H.quiet = True; L.pause(); time.sleep(.15); H.quiet = False; H.v.said.clear(); H.s.speaking, H.s.playing = False, 0.0
 quick = lambda t, window=web: L.quick(plain(t), window)
+for t in ("Read this web page aloud for me.", "Can you read aloud this article?", "Read out loud the entire story.", "Read me the whole webpage."):
+    check(t, quick(t) == read() and not quick(t, Win(False)), quick(t))
+for t in ("Read this web page and tell me the main point.", "Read the article about speaking aloud."):
+    check(f"not the whole page: {t}", not quick(t), quick(t))
+H.goal = "Could you read this page and tell me the main point?"
+H.asked = reflex.parts(reflex.gist(H.goal))[0]
+check("the question needs a model, not the whole page read out", not quick(H.asked), quick(H.asked))
+H.goal = H.asked = ""
 serve(); over(); check("the whole page", said() == " ".join(rows), said())
 fresh(); serve(to="last sentence"); over(); check("the last sentence, and only that", said() == rows[9], said())
 fresh(); serve(to="previous paragraph"); over(); check("the paragraph before", said() == rows[7], said())

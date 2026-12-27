@@ -1218,7 +1218,10 @@ More: jump in the video, read on or from a part.'''
             hit = re.fullmatch(r"(?:skip|jump|go)(?: ahead| forward| back| down)? to the (?:part|section|bit) (?:about|on|where (?:it|he|she|they) (?:talks?|says?) (?:about )?)(.{3,60})", text)
             if hit:
                 return go("read", to=hit[1].strip())
-        if window is not None and hasattr(window, "tap") and re.fullmatch(r"read (?:me |out )?(?:this|the)(?: whole| entire| full)? (?:article|page|story|blog post)(?: (?:to me|out loud|aloud|out|for me))*", text):
+        if window is not None and hasattr(window, "tap") and re.fullmatch(r"read (?:me |out |out loud |aloud )?(?:this|the)(?: whole| entire| full)? (?:article|(?:web ?)?page|story|blog post)(?: (?:to me|out loud|aloud|out|for me))*", text):
+            pieces = reflex.parts(reflex.gist(reflex.smooth(getattr(self.host, "goal", "") or "")))
+            if getattr(self.host, "asked", text) in pieces[:-1]:
+                return None                     # "read this page and tell me the main point": the brain needs the whole request
             return go("read")
         if not re.search(r"\b(?:video|part|bit|point|where|when)\b", text) or not self.tube(window):
             return None

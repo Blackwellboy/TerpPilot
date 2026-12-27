@@ -55,8 +55,8 @@ LATER = {"what are my agents doing"}           # nothing to see for somebody who
 
 YOU = r"(?: (?:terp|terppilot|terp ?pilot|terp))?"
 HERE = r"(?: (?:for me|here|in here|with (?:this|it)|on this (?:page|site)|in this (?:app|window|program)|right now))"
-CAN = re.compile(rf"what (?:all |kind of things |sort of things |things )?(?:can|could) (?:you do{HERE}*|i (?:do|say|ask) (?:to |with )?you{HERE}*|i (?:say|ask){HERE}+){YOU}|"
-                 rf"what are you able to do{HERE}*|show me what you can do{HERE}*|i (?:don't|do not) know what to (?:say|ask) (?:to )?you|how do i (?:use|talk to) you|help(?:(?: me)? out)?{YOU}")          # "help me" alone is how "help me write an email" begins
+CAN = re.compile(rf"what (?:all |kind of things |sort of things |things )?(?:can|could) (?:you do{HERE}*|you help me with|i (?:do|say|ask) (?:to |with )?you{HERE}*|i (?:say|ask){HERE}+){YOU}|"
+                 rf"what are you able to do{HERE}*|(?:show|tell) me what you can do{HERE}*|i (?:don't|do not) know what to (?:say|ask) (?:to )?you|how do i (?:use|talk to) you|help(?:(?: me)? out)?{YOU}")          # "help me" alone is how "help me write an email" begins
 ELSE = re.compile(rf"what else (?:can|could) (?:you do|i (?:say|ask)(?: (?:to )?you)?){HERE}*|(?:is there )?anything else you can do{HERE}*")
 HOW = r"(?:how (?:do|can|could) i|can i|(?:tell me )?how to) "
 NUMBERS = re.compile(rf"{HOW}(?:(?:click|press)(?: (?:a |the )?buttons?)? (?:by|with|using) (?:the )?(?:numbers?|number labels)|"
@@ -339,6 +339,8 @@ class Hello:
         if ELSE.fullmatch(text) or (MORE.fullmatch(text) or asks("more", said)) and time.time() - self.asked < 40:
             return does("more")
         if CAN.fullmatch(text) or asks("help", said):
+            if said in reflex.parts(reflex.gist(reflex.smooth(getattr(self.host, "goal", "") or "")))[:-1]:
+                return None                     # an answer here would leave the rest of his request out
             return does("ideas")
         if NUMBERS.fullmatch(text) or asks("numbers", said):
             return does("numbers")

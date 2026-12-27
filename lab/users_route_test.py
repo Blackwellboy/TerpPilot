@@ -87,9 +87,11 @@ MODEL = [
     # taken back at the very end
     "Search receta de arroz, mejor no", "search for tickets, olvídalo", "search for train fares, déjalo", "close the calculator and open Discord, mejor no",
     "pause the video, never mind", "turn the volume to fifty. No. Stop.", "mute it, no, don't", "open Discord, actually no", "close the calculator... forget it",
+    "open my downloads folder in Chrome", "open my downloads folder on OneDrive", "open the Documents folder on this page", "show me my pictures from Friday", "open my music", "click the Videos folder",
     # another name, not another spelling
     "Click Christina", "Open Contacts"]
 AT_ONCE = {
+    "Open my Downloads folder": ["app downloads folder"], "Can you open the Documents folder?": ["app documents folder"], "show me my music folder please": ["app music folder"], "go to the Pictures folder": ["app pictures folder"],
     # he stops and begins again with the same words
     "google error, uh google error 0x80070005": ["site google results for error 0x80070005"], "search for Drop the, um, search for Drop the Mic": ["search results for drop the mic"], "volume to... volume to forty": ["pc volume 40"], "open Word... open Excel": ["app word", "app excel"],
     "set a timer for ten minutes, um, set a timer for ten minutes and mute it": ["timer 10 minutes", "pc mute"],
