@@ -8,24 +8,24 @@ import TerpCore
 enum BrainKind: String, Codable, CaseIterable, Identifiable {
     case apple, chatgpt, claude, antigravity, anthropic, server
     var id: String { rawValue }
-    var title: String { switch self { case .apple: "On this Mac"; case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Gemini, through Antigravity"; case .anthropic: "Claude API key"; case .server: "Local or cloud model" } }
+    var title: String { switch self { case .apple: interfaceText("On this Mac", "Sur ce Mac"); case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: interfaceText("Gemini, through Antigravity", "Gemini via Antigravity"); case .anthropic: interfaceText("Claude API key", "Clé API Claude"); case .server: interfaceText("Local or cloud model", "Modèle local ou distant") } }
     var about: String {
         switch self {
-        case .apple: "Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window."
-        case .chatgpt: "Use your ChatGPT subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI."
-        case .claude: "Use your Claude subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
-        case .antigravity: "Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job."
-        case .anthropic: "Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
-        case .server: "Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
+        case .apple: interfaceText("Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window.", "Apple Intelligence. Gratuit. Rien ne quitte votre Mac. Convient aux tâches courtes dans une seule fenêtre.")
+        case .chatgpt: interfaceText("Use your ChatGPT subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI.", "Utilise votre abonnement ChatGPT. Adapté aux tâches longues. OpenAI reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes.")
+        case .claude: interfaceText("Use your Claude subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic.", "Utilise votre abonnement Claude. Adapté aux tâches longues. Anthropic reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes.")
+        case .antigravity: interfaceText("Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job.", "Utilise votre forfait Google via Antigravity. Adapté aux tâches longues. Google reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes. Terp efface ses conversations de l’historique d’Antigravity après chaque tâche.")
+        case .anthropic: interfaceText("Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic.", "Facturation à l’usage. Anthropic reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes.")
+        case .server: interfaceText("Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner.", "Utilisez une API compatible ou un serveur local comme Ollama. Votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes sont envoyés à l’adresse indiquée. Un serveur sur votre réseau lit la fenêtre active pendant que vous parlez pour répondre plus vite.")
         }
     }
     /// Why it cannot be chosen right now, or nothing.
     var missing: String? {
         switch self {
         case .apple: AppleBrain.trouble
-        case .chatgpt: CodexBrain.installed ? nil : "Install or update ChatGPT in Applications, then choose Check again."
-        case .claude: ClaudeBrain.installed ? nil : "Open the Claude desktop app and select its Code tab once. Then choose Check again."
-        case .antigravity: AntigravityBrain.installed ? nil : "Needs agy, the command line program of Google's Antigravity, from antigravity.google."
+        case .chatgpt: CodexBrain.installed ? nil : interfaceText("Install or update ChatGPT in Applications, then choose Check again.", "Installez ou mettez à jour ChatGPT dans Applications, puis relancez la vérification.")
+        case .claude: ClaudeBrain.installed ? nil : interfaceText("Open the Claude desktop app and select its Code tab once. Then choose Check again.", "Ouvrez l’app Claude et sélectionnez une fois l’onglet Code. Relancez ensuite la vérification.")
+        case .antigravity: AntigravityBrain.installed ? nil : interfaceText("Needs agy, the command line program of Google's Antigravity, from antigravity.google.", "Nécessite agy, l’outil en ligne de commande de Google Antigravity, disponible sur antigravity.google.")
         default: nil
         }
     }

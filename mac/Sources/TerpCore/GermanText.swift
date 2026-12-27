@@ -33,9 +33,40 @@ public enum GermanText {
         "Tell Terp what to do": "Sag Terp, was zu tun ist",
     ]
 
+    private static let french: [String: String] = [
+        "One moment": "Un instant",
+        "Listening": "À l’écoute",
+        "Muted": "Micro coupé",
+        "Stopped": "Arrêté",
+        "Stopping": "Arrêt en cours",
+        "Dictation is off": "Dictée désactivée",
+        "Hold the key until Dictating appears, then speak and release.": "Maintenez la touche jusqu’à l’affichage de « Dictée en cours », parlez, puis relâchez-la.",
+        "I heard nothing": "Je n’ai rien entendu",
+        "Click in a text box and try dictating again.": "Cliquez dans un champ de texte et réessayez de dicter.",
+        "Another task started. I didn't write anything.": "Une autre tâche a démarré. Je n’ai rien écrit.",
+        "I couldn't confirm the original window. I didn't write anything.": "Je n’ai pas pu vérifier la fenêtre d’origine. Je n’ai rien écrit.",
+        "Dictating": "Dictée en cours",
+        "Say “done” to end": "Dites « terminé » pour finir",
+        "Working": "En cours",
+        "Listening…": "À l’écoute…",
+        "What should I do?": "Que dois-je faire ?",
+        "Should I do this?": "Confirmez-vous cette action ?",
+        "Listening for your answer…": "J’attends votre réponse…",
+        "Use the buttons to answer": "Utilisez les boutons pour répondre",
+        "Click Yes to approve": "Cliquez sur Oui pour confirmer",
+        "I couldn't hear that. Use the buttons to answer.": "Je n’ai pas compris. Utilisez les boutons pour répondre.",
+        "Let go to write it": "Relâchez pour insérer le texte",
+        "Scroll to read all of it": "Faites défiler pour tout lire",
+        "Go on, or pause and I start": "Continuez ou faites une pause pour lancer l’action",
+        "Terp hears nothing until you unmute it": "Réactivez le micro pour que Terp vous entende",
+        "Say it in your own words": "Utilisez vos propres mots",
+        "Tell Terp what to do": "Indiquez à Terp ce qu’il doit faire",
+    ]
+
     /// The caller supplies a fixed UI string. Never pass a transcript or a model reply here.
     public static func localize(_ text: String, language: Tongue) -> String {
-        language == .de ? exact[text] ?? text : text
+        if language == .fr { return french[text] ?? text }
+        return language == .de ? exact[text] ?? text : text
     }
 
     // Only the app may choose a template. Never infer where a message ends by
