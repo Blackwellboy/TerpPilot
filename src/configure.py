@@ -949,10 +949,12 @@ def routed(a, out, was):
 
 
 def unseen(brain, thinker):
-    """The [thinker] beside this [brain], as it is to stand in the file. If he said no to pictures at TrustedRouter, that counts for hard questions there as well."""
-    if not thinker or brain.get("sees") is not False or not parts.theirs(brain):
+    """The [thinker] beside this [brain], as it is to stand in the file. If he said no to pictures at TrustedRouter, that counts for hard questions there as well. A yes counts only for the verified route."""
+    if not thinker or not parts.theirs(brain):
         return thinker
-    return dict(thinker, sees=False) if parts.theirs(parts.read(said=dict(brain=brain, thinker=thinker))["thinker"]) else thinker        # it can leave out what it has in common with [brain]
+    own = parts.read(said=dict(brain=brain, thinker=thinker))["thinker"]        # it can leave out what it has in common with [brain]
+    no = brain.get("sees") is False or parts.routed(brain) and not parts.routed(own) and "sees" not in thinker
+    return dict(thinker, sees=False) if no and parts.theirs(own) else thinker
 
 
 def settled(a, out):

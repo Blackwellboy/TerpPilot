@@ -78,6 +78,8 @@ check("  only a picture from before was in the way: on without it", said == "Blu
 s = Service(row(), no=[(503, "try later")]); b = s.brain(); s.on_list = lambda: s.looks > 1 and s.rows.__setitem__(0, row(floor=2)); said = ask(b)
 check("a try breaks off, and by then the route is not verified: no second picture", isinstance(said, brain.Unchecked) and (s.looks, s.pictures) == (2, 1), (said, s.looks, s.pictures))
 check("  and it does not say that nothing went", "I sent no picture" not in str(said) and "not send your picture again" in str(said) and "It was not sent" not in sent.wrong(said), str(said))
+s = Service(row(), no=[web.ConnectError("no")]); b = s.brain(); s.on_list = lambda: s.looks > 1 and s.rows.__setitem__(0, row(floor=2)); said = ask(b)
+check("  nobody was reached the first time: then it does say so", "I sent no picture" in str(said) and said.kept and b.went is False, str(said))
 s = Service(row(), no=[(503, "try later")]); b = s.brain(); said = ask(b); check("  still verified: asked once more", said == "Blue." and (s.looks, s.pictures) == (2, 2), (said, s.looks, s.pictures))
 
 # ---- what is still in the conversation
@@ -119,7 +121,8 @@ for name, model, address in (("another model at TrustedRouter, typed in by hand"
     s = Service(); said = ask(s.brain(model, address)); check(f"{name}: nothing is asked first", said == "Blue." and (s.pictures, s.looks) == (1, 0), (said, s.pictures, s.looks))
 s = Service(row(floor=2)); said = ask(s.brain("someone/else", extra=dict(model=parts.ROUTE))); check("the route named in `extra`: asked about, too", isinstance(said, brain.Unchecked) and not s.sent, said)
 s = Service(); said = ask(s.brain(extra=dict(model="someone/else"))); check("  and another one named there is not", said == "Blue." and s.looks == 0 and s.sent[0]["model"] == "someone/else", (said, s.looks))
-os.environ["OPENAI_BASE_URL"] = HERE; s = Service(row(floor=2)); client = s.brain().client; said = ask(brain.OpenBrain(parts.ROUTE, "Rules.", None, "K", client=client)); check("TrustedRouter named only in Windows' variable: asked about, too", isinstance(said, brain.Unchecked) and not s.sent, said); del os.environ["OPENAI_BASE_URL"]
+for at in (HERE, "https://user@example.org@api.trustedrouter.com/v1"):
+    os.environ["OPENAI_BASE_URL"] = at; s = Service(row(floor=2)); client = openai.OpenAI(api_key="k", max_retries=0, http_client=web.Client(transport=web.MockTransport(s))); said = ask(brain.OpenBrain(parts.ROUTE, "Rules.", None, "K", client=client)); check(f"TrustedRouter named only in Windows' variable, {at}: asked about, too", isinstance(said, brain.Unchecked) and not s.sent, said); del os.environ["OPENAI_BASE_URL"]
 s = Service(row()); ask(s.brain()); check("no request says which program it is from", s.heads and not any("x-title" in h or "http-referer" in h for h in s.heads), s.heads)
 os.environ["K"] = "k"; heads = {k.lower() for k in brain.OpenBrain(parts.ROUTE, "Rules.", HERE, "K").client.default_headers}; check("  nor does the client that TerpPilot makes itself", not heads & {"x-title", "http-referer"}, heads)
 
@@ -172,6 +175,7 @@ t, said = whole([""], key="WORK_KEY", address=HERE, model=parts.ROUTE); check(" 
 t, said = whole([lambda said: said.split("  Another service")[0].split()[-1], HERE, "", "a/b"]); check("  Another service, with the name for the key that it proposes: he chooses the model as before", (t["key"], t["model"], "sees" in t) == ("TRUSTEDROUTER_API_KEY", "a/b", False), (t, said))
 t = setup(["y"], dict(mine, extra=dict(model="a/b", top_p=1), sees=False))[0]; check("  an older `extra` does not put another model in its place", t["extra"] == dict(top_p=1) and parts.routed(configure.kept(dict(mine, extra=dict(model="a/b", top_p=1)), dict(mine), t)), t)
 t = [configure.unseen(dict(mine, sees=False), x).get("sees") for x in (dict(sees=True), dict(key, model="a/b", sees=True), dict(use="api", key="OPENAI_API_KEY", model="gpt-6", sees=True))]; check("  a no counts for a [thinker] that leaves things out, but not for one elsewhere", t == [False, False, True], t)
+t = [configure.unseen(dict(mine, sees=True), x).get("sees") for x in (dict(extra=dict(model="a/b")), dict(extra=dict(model="a/b"), sees=True), dict(effort="high"))]; check("  a yes counts for the verified route alone, unless he wrote more by hand", t == [False, True, None], t)
 t = configure.unseen(dict(mine, sees=False), dict(mine, sees=True)); check("  a no counts for hard questions there, too", t["sees"] is False, t)
 check("  but not for a model elsewhere, and a yes changes nothing", configure.unseen(dict(mine, sees=False), dict(use="claude", model="opus")) == dict(use="claude", model="opus") and configure.unseen(dict(mine, sees=True), dict(mine, sees=False))["sees"] is False and configure.unseen(dict(mine, sees=False), {}) == {}, 0)
 t = configure.kept(dict(mine, sees=True), dict(mine, sees=True), dict(mine, sees=False)); check("  the older yes does not come back", t["sees"] is False, t)

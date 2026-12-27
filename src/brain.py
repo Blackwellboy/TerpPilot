@@ -940,7 +940,7 @@ class OpenBrain(Web):
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
-        self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=address, model=model, extra=extra)), 0, False       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
+        self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(self.client.base_url), model=model, extra=extra)), 0, False       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
         self.room = 3 * context if context else 4 * LONG        # characters, see weigh(); a little under what fits, so an answer still does
         self.warmed = address if address and not key and parts.at_home(dict(address=address)) else None
@@ -1092,7 +1092,7 @@ class OpenBrain(Web):
             return
         o, sent, used, why, hidden = self.lib, sum(self.size(m, 0) for m in self.talk), None, None, Hidden(t.add)       # sent: only the text. What a picture takes is anything from 85 tokens to thousands
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
-        self.went = True
+        before, self.went = self.went, True
         try:
             self.stream = self.client.chat.completions.create(model=self.name, messages=self.talk, stream=True, **(dict(stream_options=dict(include_usage=True)) if self.counts else {}), **self.more, **(dict(response_format=self.form) if self.form else {}))
             for chunk in self.stream:
@@ -1124,6 +1124,8 @@ class OpenBrain(Web):
                     raise Down(whynot.of_service("late", self.called, self.name, home=self.near))
         except Exception as e:
             self.fit = 0                        # whatever is tried next, its list is read anew first
+            if type(e.__cause__).__name__ in ("ConnectError", "ConnectTimeout"):
+                self.went = before              # nobody was reached, so nothing went
             if not (isinstance(e, o.APIError) or busy.cut(e) or busy.late(e)):          # the last two: the line broke in the middle of an answer, and the library lets that through as it is
                 raise
             if not t.out and (isinstance(e, o.APIConnectionError) and self.moved(e) or self.tries.again(e)):
