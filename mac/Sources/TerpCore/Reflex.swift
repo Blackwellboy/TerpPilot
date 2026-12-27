@@ -276,6 +276,27 @@ public enum Reflexes {
     private static let inBox = "(?: (?:in|on|with|using) (?:the |this |that )?search (?:box|bar|field))?", boxed = Rule(#"\bsearch (?:box|bar|field)\b"#)
     private static let trails = Rule(#"(?:\.\.+|…)\W*$|\b(?:for|some|a|an|the|to|and|or|like|uh|um|uhm)\W*$"#, .caseInsensitive)
     private static let hunt = Rule("(?:search|look)(?: up)?(?: (?:on )?(\(whereTo)))?\(inBox) for (.+?)\(inBox)(?: on (\(whereTo)))?|search(?: up)? (?!for\\b)(.+?)\(inBox)(?: on (\(whereTo)))?|look up (.+?) on (\(whereTo))|(google) (.+)")
+    // "Project Atlas logs for X" and "X in my logs from yesterday" have
+    // a local source. "Lectures on databases" is an ordinary search topic.
+    private static let localSource = "(?:logs?|files?|documents?|folders?|downloads|(?:desktop|finder|(?:file|windows) explorer)|bookmarks?|notes?|notebooks?|history|vaults?|chats?|"
+        + "e ?mails?|messages?|inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase|"
+        + "obsidian|one ?note|notion|evernote|notepad(?: plus plus)?)"
+    private static let sourceName = #"(?:(?!(?:for|in|on|from|to|about|inside|through|across|or|and) )[\w'’]+ ){0,10}"#
+    private static let sourceFirst = "^(?:here for )?(?:(?:in|inside|through|across|on) )?"
+    private static let sourceIn = #"\b(?:in|inside|from|through|across|within|under) "#
+    // A leading "search for" already introduces the topic, as in
+    // "search for piano notes for beginners".
+    private static let searchWithin = Rule(#"\#(sourceFirst)\#(sourceName)\#(localSource)(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){0,5})? for\b"#)
+    // A named site disambiguates "indexing in databases", never "in my databases".
+    private static let unspecifiedScope = Rule(#"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b"#)
+    private static let category = Rule(localSource)
+    private static let mediaTitle = Rule(#"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+"#)
+    private static let localQuery = Rule(
+        #"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"#
+        + #"(?!\bin databases$)\#(sourceIn)(?!history$)\#(sourceName)\#(localSource)\b|"#
+        + #"(?:\#(sourceFirst)|\bon )(?:my|our|this|that|these|those|local|saved|private) \#(sourceName)\#(localSource)\b|"#
+        + #"\#(sourceFirst)(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){0,5}"#
+        + #"\#(localSource)(?:$| (?:for|from|since|before|after|dated|without|yesterday|today|last)\b)"#)
     private static let odd = Rule(#"[+#@$%&/\\*=<>]"#)           // "C++" does not survive being cut to plain words
     private static let question = Rule(#"^(?:what|who|how|why|where|when|which|is|are|do|does|did|can|could|will|would|should|tell|read)\b"#)
     private static let spelledOut = Rule(#"^\W*(?:(?:hey|terp|can you|could you|please|just|now|ok|okay)[ ,]+)*(?:open|go to|take me to|bring up|pull up)(?: up)? ((?:[a-z0-9-]+(?:\.| dot ))+(?:com|org|net|io|ai|gg|dev|app|fun|tv|xyz|co|so|us|uk|edu|gov))(?: (?:for me|please))*\W*$"#, .caseInsensitive)
@@ -299,6 +320,8 @@ public enum Reflexes {
 
     /// One of what was found: "pick a song", "choose the second one". But "compare and choose a laptop" is all one search.
     private static let aResult = #"(?:(?:the|a|an|any|some|me|one of) )*(?:\w+ )?(?:ones?|songs?|videos?|results?|links?|tracks?|playlists?|albums?|mix|something|whatever|first|second|third|last)\b"#
+    // Apostrophes inside a word stay in the search topic.
+    private static let searchLiteral = Rule(#"["“”]([^"“”]+)["“”]|(?<!\w)['‘]((?:[^'‘’\r\n]|(?<=\w)['’](?=\w))+)[’'](?!\w)"#)
     private static let quoted = Rule(#"["“”]([^"“”]+)["“”]"#), hums = Rule(#"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*"#)
     private static let then = Rule(#"[\s,.;]*\b(?:and then|and|then)\b,?\s+(?=(?:(?:can|could) you |please |also |just |go ahead and |maybe )*((?:hit|press) (?:play|pause|enter|return)|(?:pick|choose|select)(?= "# + aResult + #")|rewind|fast forward|unmute|unpause|tell|open|go|click|play|search|scroll|refresh|reload|pause|read|write|close|quit|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|drag|move|switch|let me know|see|describe|full ?screen|maximize|minimize|put|make|set|start|post|send|reply|delete|buy|follow)\b)"#, .caseInsensitive)
     private static let sentence = Rule(#"[.!;]+\s+(?=(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press)\b)"#, .caseInsensitive)
@@ -762,8 +785,8 @@ public enum Reflexes {
             if Film.isOpen(s.url) { return .film(f) }
             if f == .ad, let r = Film.skipButton(rows) { return .click(r) }
         }
-        let quotes = quoted.all(text)
-        if quotes.count == 1, let q = quotes[0][1], let m = hunt.full(plain(quoted.replace(text, " \(stand) "))), m.groups.contains(stand) { return hunting(m, text, screen, look, exactly: q) }
+        let quotes = searchLiteral.all(text)
+        if quotes.count == 1, let q = quotes[0][1] ?? quotes[0][2], let m = hunt.full(plain(searchLiteral.replace(text, " \(stand) "))), m.groups.contains(stand) { return hunting(m, text, screen, look, exactly: q) }
         if let m = hunt.full(said) { return hunting(m, text, screen, look) }
         if let (seconds, what) = clock(said) { return .step(["do": "timer", "seconds": String(seconds), "for": what]) }
         if screen != nil, rolls(said) { return .roll(Rule(#"\bup\b"#).has(said) ? "up" : "down", said.contains("slow")) }
@@ -840,6 +863,14 @@ public enum Reflexes {
         if parts(text).count > 1 || exactly == nil && (odd.has(text) || trails.has(text)) { return nil }          // "search for some...": the rest is still to come
         guard let what = exactly ?? [m[2], m[4], m[6], m[9]].compactMap({ $0 }).first.map({ hums.replace(Words.original(entered.replace($0, ""), in: text), "").trimmingCharacters(in: .whitespaces) }), !what.isEmpty else { return nil }
         let site = [m[1], m[3], m[5], m[7], m[8]].compactMap { $0 }.first
+        if exactly == nil, m[1] == nil, m[8] == nil {
+            let topic = Words.joined(what)
+            // Only a bare category can use this shortcut. Keep "in my notebooks" local.
+            let inBox = boxed.has(Words.joined(text)) && category.full(topic) != nil
+            let title = site != nil && mediaTitle.full(topic) != nil
+            if !inBox && !title,
+               localQuery.has(topic) || site == nil && unspecifiedScope.has(topic) || m[4] != nil && searchWithin.has(topic) { return nil }
+        }
         if exactly == nil, question.has(Words.joined(what)) || what.split(separator: " ").count > 12 || itself.contains(Words.joined(what)) { return nil }      // an answer is wanted, not results
         let rows = screen == nil ? [] : look()               // first, or the address is the one of the tab before
         let host = screen.flatMap { URL(string: $0.url)?.host } ?? ""
