@@ -7,8 +7,12 @@ internal object ReflexPlaces {
     private val dot = Regex(" dot ", RegexOption.IGNORE_CASE)
     private val address = Regex("""(?:https://)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(/[a-z0-9_./~%+-]*)?""", RegexOption.IGNORE_CASE)
 
+    // "com.whatsapp" is the name of an app that isn't installed, not a site.
+    private val packName = Regex("(?:com|org)\\.[a-z0-9_.]+", RegexOption.IGNORE_CASE)
+
     /** Only the address given by the user. Never add words from the screen. */
     fun site(name: String): String? {
+        if (packName.matches(name)) return null
         val match = address.matchEntire(name.replace(dot, ".")) ?: return null
         val (host, path) = match.destructured
         val url = "https://" + host.lowercase() + path.ifEmpty { "/" }
@@ -31,7 +35,7 @@ internal object ReflexPlaces {
     private val last = Regex("(?:search(?: for)?|look up|look for) (.+?) (?:on|in|using) ($WHERE)", RegexOption.IGNORE_CASE)
     private val web = Regex("(?:search for|google|web search for) (.+)", RegexOption.IGNORE_CASE)
     private val googleApp = Regex("google (?:maps|play(?: store)?|docs|photos|drive|sheets|slides|calendar|home|mail|translate|assistant|chrome|meet)", RegexOption.IGNORE_CASE)
-    private val unclear = Regex("""\b(?:then|but|and|or|instead|also|if|when|before|after|unless|except|without|don't|never|not|in|inside|on|via|through|using|from|with|my|this|that|here|there|it|these|those|tell me|send me|show me|give me)\b|[,;!?]|\.\s""", RegexOption.IGNORE_CASE)
+    private val unclear = Regex("""\b(?:then|but|and|or|instead|also|if|when|before|after|unless|except|without|don't|never|not|in|inside|within(?! (?:\d|walking|driving|the|an?|one|two|three|five|ten)\b)|on|via|through|using|from|with|my|this|that|here|there|it|these|those|tell me|send me|show me|give me)\b|[,;!?]|\.\s""", RegexOption.IGNORE_CASE)
     private val question = Regex("^(?:what|how|why|where|who|which|can|could|is|do|does|tell|read|find|open|show|send|for|the web for)\\b|\\b(?:for|the|a|to|of|like|some|an)$", RegexOption.IGNORE_CASE)
 
     fun search(text: String): String? {

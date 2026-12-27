@@ -14,7 +14,14 @@ internal object ReflexTimes {
 
     // An alarm step only carries a time and a label. A weekday cannot be
     // represented by putting it in the label and ringing at the next 7:00.
-    private val schedule = Regex("""\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend)s?\b|\b(?:next|daily|weekly|monthly|yearly)\b""")
+    // The same goes for a date, a number of days, and for a timer.
+    private val schedule = Regex(
+        """\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend|workday|holiday|day|week|month|year)s?\b|""" +
+            """\b(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|mornings|afternoons|evenings|nights|noon|midday|midnight)\b|""" +
+            """\b(?:january|february|march|april|may|june|july|august|september|october|november|december|christmas|easter)\b|""" +
+            """\b(?:next|each|daily|weekly|monthly|yearly|first|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|""" +
+            """(?:thir|four|fif|six|seven|eigh|nine)teenth|twentieth|thirtieth)\b"""
+    )
 
     fun read(text: String): Step? {
         if ("alarm" in text || text.startsWith("wake me ")) {
@@ -35,7 +42,7 @@ internal object ReflexTimes {
             val (duration, label) = if (pattern == named) m.groupValues[2] to m.groupValues[1]
                 else m.groupValues[1] to m.groupValues[2]
             val value = seconds(duration) ?: continue
-            if (unclear.containsMatchIn(label)) return null
+            if (unclear.containsMatchIn(label) || schedule.containsMatchIn(label)) return null
             return Step("do" to "timer", "seconds" to value, "for" to label)
         }
         return null

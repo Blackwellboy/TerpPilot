@@ -305,6 +305,43 @@ class GalaxyRequestsTest {
             assertTrue(text, read(text, stockGalaxyApps()) is Move.Do)
     }
 
+    @Test fun `the name of an app that is missing is not a web address`() {
+        for (text in listOf("Open com.whatsapp", "Go to COM.SAMSUNG.ANDROID.MESSAGING", "Open org.example.app"))
+            assertNull(text, read(text, stockGalaxyApps()))
+        for ((text, url) in listOf("Open bbc.com" to "https://bbc.com/", "Go to https://com.example.org/a" to "https://com.example.org/a"))
+            assertEquals(text, url, (read(text, stockGalaxyApps()) as Move.Do).steps.single().string("url"))
+    }
+
+    @Test fun `within and inside name where to look`() {
+        for (text in listOf("Search for invoices within Gmail", "Play jazz inside Tidal", "Navigate to Paris inside Waze"))
+            assertNull(text, read(text, stockGalaxyApps()))
+        for (text in listOf("Search for hotels within 5 km", "Search for a hotel within walking distance"))
+            assertTrue(text, read(text, stockGalaxyApps()) is Move.Do)
+        val played = (read("Play jazz inside YouTube Music", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals("jazz", played.string("query"))
+        assertEquals("youtube music", played.string("player"))
+        assertEquals("Inside Out", (read("Play Inside Out", stockGalaxyApps()) as Move.Do).steps.single().string("query"))
+    }
+
+    @Test fun `a condition for the way is not part of the place`() {
+        for (text in listOf("Get directions to Paris walking", "Navigate to Paris avoiding tolls", "Drive to Paris leaving now",
+            "Drive to Paris tonight", "Drive to work every day", "Walk to Paris through the park", "Directions to the airport fastest route"))
+            assertNull(text, read(text, stockGalaxyApps()))
+        for ((text, to) in listOf("Directions to the bus station" to "the bus station", "Drive to 5 Ocean Way" to "5 Ocean Way", "Drive to Past Times Cafe" to "Past Times Cafe",
+            "Walk to the driving range" to "the driving range", "Navigate to \"Walking Street Tonight\"" to "Walking Street Tonight"))
+            assertEquals(text, to, (read(text, stockGalaxyApps()) as Move.Do).steps.single().string("to"))
+    }
+
+    @Test fun `dates and numbers of days are not labels`() {
+        for (day in listOf("january fifth", "two days", "work days", "workdays", "each morning", "the week", "mon", "christmas", "the fourth"))
+            assertNull(day, read("Set an alarm for 7 am for $day", stockGalaxyApps()))
+        for (text in listOf("Set a timer for 10 minutes for next friday", "Start a friday timer for 10 minutes"))
+            assertNull(text, read(text, stockGalaxyApps()))
+        for (name in listOf("gym", "school", "morning run"))
+            assertEquals(name, (read("Set an alarm for 7 am for $name", stockGalaxyApps()) as Move.Do).steps.single().string("for"))
+        assertEquals("pasta", (read("Set a timer for 10 minutes for pasta", stockGalaxyApps()) as Move.Do).steps.single().string("for"))
+    }
+
     @Test fun `phone defaults break duplicate label ties while explicit maker names override`() {
         val withDefaults = dualGalaxyApps().map { app ->
             val preferred = app.pack in setOf(
