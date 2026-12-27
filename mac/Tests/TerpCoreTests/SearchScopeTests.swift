@@ -26,6 +26,17 @@ import Testing
         #"Search my OneNote notes for "Project Canary" on Google"#,
         "Search my crash logs for Project Canary",
         "Search for launch dates in my Atlas project notes",
+        "Search my Desktop for Project Canary",
+        "Search Desktop for Project Canary",
+        "Search for Project Canary in Finder",
+        "Search for Project Canary on the desktop",
+        "Search for Project Canary in File Explorer",
+        "Search for Project Canary in my OneDrive folder",
+        "Search for rent in my notes on Google",
+        "Search for 'Project Canary' in my notes",
+        "Search for ‘Project Canary’ in Finder on Google",
+        "Search for rent in our databases on YouTube",
+        "Search for rent in saved notes in databases on YouTube",
         "Search that log for rent", "Search for rent in my chat history",
         "Search here for logs for rent", "Search here for my notes for rent",
         "Search the log",
@@ -58,6 +69,8 @@ import Testing
         ("Search for meeting notes templates", "meeting notes templates"),
         ("Search log cabins", "log cabins"),
         (#"Search for "rent in saved notes""#, "rent in saved notes"),
+        ("Search for 'indexing in databases'", "indexing in databases"),
+        ("Search for ‘rent in saved notes’", "rent in saved notes"),
         ("Search “the log for Project Canary”", "the log for Project Canary")
     ])
     func aTopicStillUsesTheAvailableSearchRoute(_ goal: String, _ query: String) {
@@ -69,7 +82,7 @@ import Testing
         #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
     }
 
-    @Test(arguments: ["lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
+    @Test(arguments: ["indexing in databases", "lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
     func anOrdinaryTopicCanStillChooseADestinationAtTheEnd(_ words: String) async {
         let goal = "Search for " + words + " on YouTube"
         let url = "https://www.youtube.com/results?search_query=" + Reflexes.query(words)
