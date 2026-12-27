@@ -1,7 +1,9 @@
 <p align="center"><img src="docs/media/banner.png" alt="TerpPilot. Talk to your PC. It does the rest." width="860"></p>
 
 <p align="center">
-<a href="#set-it-up">Set it up</a> ·
+<a href="#set-it-up">Windows setup</a> ·
+<a href="mac/README.md#install">Mac app</a> ·
+<a href="https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install">Linux preview</a> ·
 <a href="docs/FIRST.md">Ten things to say first</a> ·
 <a href="#what-it-can-do">What it can do</a> ·
 <a href="#how-well-it-works">How well it works</a> ·
@@ -11,9 +13,9 @@
 
 TerpPilot is an open source voice assistant for Windows that uses your PC with you. Say what you want: it answers, presses the real buttons in the apps and tabs you have open, draws on your screen, and passes work on to your other AI agents. It does this in the background, so your mouse stays yours. A few programs take a click only from the real mouse: there it borrows yours for a moment and puts it back.
 
-**On a Mac?** [Install the native Mac app](mac/README.md#install) on Apple silicon with macOS 26 or later.
+**On a Mac?** [Download the Mac disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.1.1) for Apple silicon and macOS 26 or later. [Mac setup and permissions](mac/README.md#install) explains the first launch. Xcode is only needed to build from source.
 
-**On Linux?** [Install the Linux preview](linux/README.md#install) from the [`linux/` folder](linux/) on `next`. It was tested on virtual desktops. [What works on X11 and Wayland](linux/README.md#your-desktop) depends on your desktop. The steps below are for Windows.
+**On Linux?** [Install the Linux preview](linux/README.md#install) from the [`linux/` folder](linux/). It was tested on virtual desktops. [What works on X11 and Wayland](linux/README.md#your-desktop) depends on your desktop. The steps below are for Windows.
 
 <p align="center"><img src="docs/media/demo.gif" alt="Someone asks out loud for a diagram of how a rocket gets to orbit, and TerpPilot draws it with labels" width="860"></p>
 <p align="center"><sub>"On my right monitor, draw me a diagram of how a rocket gets to orbit." While it plans, the clip runs 8 times faster. The rest is real speed.</sub></p>

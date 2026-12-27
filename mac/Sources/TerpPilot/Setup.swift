@@ -8,41 +8,62 @@ import TerpCore
 enum BrainKind: String, Codable, CaseIterable, Identifiable {
     case apple, chatgpt, claude, antigravity, anthropic, server
     var id: String { rawValue }
-    var title: String { switch self { case .apple: "On this Mac"; case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Gemini, through Antigravity"; case .anthropic: "Claude API key"; case .server: "Your own local model" } }
+    var title: String { switch self { case .apple: "On this Mac"; case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Gemini, through Antigravity"; case .anthropic: "Claude API key"; case .server: "Local or cloud model" } }
     var about: String {
         switch self {
         case .apple: "Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window."
-        case .chatgpt: "Your ChatGPT plan, through Codex. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI."
-        case .claude: "Claude Code, as you signed it in. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
+        case .chatgpt: "Use your ChatGPT subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI."
+        case .claude: "Use your Claude subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
         case .antigravity: "Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job."
         case .anthropic: "Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
-        case .server: "Ollama, LM Studio, vLLM and the like, on this Mac or in your network. Any service that speaks OpenAI's protocol works. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
+        case .server: "Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
         }
     }
     /// Why it cannot be chosen right now, or nothing.
     var missing: String? {
         switch self {
         case .apple: AppleBrain.trouble
-        case .chatgpt: CodexBrain.installed ? nil : "Needs the Codex app from OpenAI, signed in."
-        case .claude: ClaudeBrain.installed ? nil : "Not found on this Mac. Install Claude Code or the Claude app from claude.com/download."
+        case .chatgpt: CodexBrain.installed ? nil : "Install or update ChatGPT in Applications, then choose Check again."
+        case .claude: ClaudeBrain.installed ? nil : "Open the Claude desktop app and select its Code tab once. Then choose Check again."
         case .antigravity: AntigravityBrain.installed ? nil : "Needs agy, the command line program of Google's Antigravity, from antigravity.google."
         default: nil
         }
     }
-    /// Brains whose sign-in Terp can start.
-    var login: Login? { switch self { case .claude: ClaudeBrain.login; case .antigravity: AntigravityBrain.login; default: nil } }
+    var account: DoctorMac.AccountCheck.Provider? {
+        switch self { case .chatgpt: .chatgpt; case .claude: .claude; case .antigravity: .antigravity; default: nil }
+    }
+    /// Codex uses its own browser command and account status reader in AccountCheck.
+    var login: Login? { account?.login }
     var staysHere: Bool { self == .apple }
+    /// Can it look something up on the web?
+    var searches: Bool { self != .apple && self != .server }
 }
 
 struct Preferences: Codable, Equatable {
     var ready = false                   // first-run setup is done
     var brain = BrainKind.apple
     var chatgptModel = "", claudeModel = "claude-sonnet-5-6", thinkerModel = "claude-opus-5-6", geminiModel = "gemini-4-hydrogen-low", geminiThinker = "gemini-4-neon-medium", serverAddress = "http://127.0.0.1:11434/v1", serverModel = "", serverSees = false, serverThinks = false
-    var speaks = true, voice = ""
+    var liveVoice = false
+    var speaks = true, voice = "", voiceSpeed = 1.0
+    var language = Tongue.en            // what the user speaks, and what the brains answer in
+    var speechServer = SpeechServerConfig()
     var shortcut = 0
+    var penShortcut: Int? = nil         // nil: first free key in Shortcut.pens (⌃⌥D first)
     var bar = false                     // stays on screen while Terp is asleep
     var spot: Spot?                     // where the user dragged it
+    var wake = false                    // waits for "Hey Terp", with the microphone open
+    var buttonApprovals = false         // require the Yes button for actions and new agents
     var pointer = true, recorded = true, pictures = false
+    var outside = false                 // other programs may ask Terp for something
+
+    var windowInput: Doctor.WindowInput {
+        switch brain {
+        case .apple: .apple
+        case .antigravity: .antigravity
+        case .server: serverSees ? .images : .textServer
+        case .chatgpt, .claude, .anthropic: .images
+        }
+    }
 
     init() {}
     /// Settings from an older version may lack what is new. Those keep their defaults.
@@ -51,7 +72,48 @@ struct Preferences: Codable, Equatable {
         let c = try d.container(keyedBy: CodingKeys.self)
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.ready, &ready); get(.brain, &brain); get(.chatgptModel, &chatgptModel); get(.claudeModel, &claudeModel); get(.thinkerModel, &thinkerModel); get(.geminiModel, &geminiModel); get(.geminiThinker, &geminiThinker); get(.serverAddress, &serverAddress); get(.serverModel, &serverModel); get(.serverSees, &serverSees); get(.serverThinks, &serverThinks)
-        get(.speaks, &speaks); get(.voice, &voice); get(.shortcut, &shortcut); get(.bar, &bar); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures)
+        get(.liveVoice, &liveVoice)
+        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
+        get(.buttonApprovals, &buttonApprovals)
+        // A missing preference keeps Automatic. A malformed choice must not claim a different microphone key.
+        do { penShortcut = try c.decodeIfPresent(Int.self, forKey: .penShortcut) }
+        catch { penShortcut = -1 }
+    }
+
+    /// Compare the complete settings used by Brains, not the short label a
+    /// person sees. Two endpoints behind the same host can be different.
+    func sameBrain(as other: Preferences) -> Bool {
+        brain == other.brain && chatgptModel == other.chatgptModel &&
+            claudeModel == other.claudeModel && thinkerModel == other.thinkerModel &&
+            geminiModel == other.geminiModel && geminiThinker == other.geminiThinker &&
+            serverAddress == other.serverAddress && serverModel == other.serverModel &&
+            serverSees == other.serverSees && serverThinks == other.serverThinks
+    }
+
+    /// Only the steps model receives local guides. Never put a whole URL,
+    /// credentials, a local file path or arbitrary model text in a prompt.
+    var skillDestination: String? {
+        let provider: String, model: String
+        switch brain {
+        case .apple: return brain.supportsLocalTools ? "Apple Intelligence" : nil
+        case .chatgpt: provider = "ChatGPT"; model = chatgptModel.isEmpty ? "auto" : chatgptModel
+        case .claude: provider = "Claude Code"; model = claudeModel
+        case .anthropic: provider = "Anthropic"; model = claudeModel
+        case .antigravity: provider = "Gemini"; model = geminiModel
+        case .server:
+            guard let url = URLComponents(string: serverAddress), let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https", url.user == nil, url.password == nil,
+                  // A short hostname could be retried as a different .local host.
+                  let name = url.host, name == "localhost" || name.contains(".") || name.contains(":"),
+                  let host = url.url?.host, !host.isEmpty, !host.contains(where: { "() ".contains($0) }) else { return nil }
+            provider = scheme + " " + host + (url.port.map { ":\($0)" } ?? "")
+            model = serverModel
+        }
+        let parts = model.components(separatedBy: "/")
+        guard parts.count <= 2, !model.contains(where: { "()".contains($0) }),
+              parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else { return nil }
+        let label = "\(provider) (\(parts.joined(separator: ":")))"
+        return Gate.validSkillDestination(label) ? label : nil
     }
 }
 
@@ -59,9 +121,30 @@ struct Preferences: Codable, Equatable {
 enum Keychain {
     private static func query(_ name: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.onlyterp.TerpPilot", kSecAttrAccount as String: name] }
     static func get(_ name: String) -> String {
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(query(name).merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return "" }
+        guard let d = try? read(name) else { return "" }
         return String(decoding: d, as: UTF8.self)
+    }
+    private static func read(_ name: String) throws -> Data? {
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query(name).merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = out as? Data else { throw SetupKeys.Failure.unavailable }
+        return data
+    }
+
+    // Setup knows whether each item exists. Do not upsert: if an item
+    // appears while adding, or disappears while updating, stop instead.
+    static var setup: SetupKeys {
+        SetupKeys(read: read) { name, before, after in
+            let item = query(name)
+            guard let after else { return before != nil && SecItemDelete(item as CFDictionary) == errSecSuccess }
+            let data = [kSecValueData as String: after]
+            if before != nil { return SecItemUpdate(item as CFDictionary, data as CFDictionary) == errSecSuccess }
+            var new = item
+            new[kSecValueData as String] = after
+            new[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
+        }
     }
     /// False if macOS did not keep it. The old key stays then.
     static func set(_ name: String, _ value: String) -> Bool {
@@ -75,55 +158,209 @@ enum Keychain {
         guard let c = URLComponents(string: address.trimmingCharacters(in: .whitespaces)), let h = c.host else { return "server" }
         return "server \(c.scheme ?? "")://\(h.lowercased())" + (c.port.map { ":\($0)" } ?? "")
     }
+    static func speechServer(_ address: String) -> String {
+        guard let c = URLComponents(string: address.trimmingCharacters(in: .whitespaces)), let h = c.host else { return "speech-server" }
+        return "speech-server \(c.scheme ?? "")://\(h.lowercased())" + (c.port.map { ":\($0)" } ?? "")
+    }
+    /// A reply server may share a host with transcription or another service behind a proxy.
+    static func speechVoice(_ address: String) -> String {
+        guard let base = try? SpeechServer.validatedVoiceURL(address) else { return "speech-voice" }
+        return "speech-voice " + base.absoluteString
+    }
 }
 
 /// The key that works in every app. A tap opens or ends a call; holding it is push to talk.
 final class Shortcut {
-    static let choices: [(name: String, code: Int, mods: Int)] = [("⌃⌥L", kVK_ANSI_L, controlKey | optionKey), ("⌥Space", kVK_Space, optionKey), ("⌃⌥Space", kVK_Space, controlKey | optionKey), ("⇧⌘J", kVK_ANSI_J, shiftKey | cmdKey), ("F6", kVK_F6, 0)]
-    var down: () -> Void = {}, up: () -> Void = {}
-    private var key: EventHotKeyRef?, handler: EventHandlerRef?
+    static let choices = TalkShortcut.choices
+    var down: @MainActor (Double) -> Void = { _ in }, up: @MainActor (Double) -> Void = { _ in }
+    /// Hold it, speak, let go: it is written where the cursor is.
+    static let pens = TalkShortcut.pens
+    private let binding = HotKeyBinding<EventHotKeyRef> { UnregisterEventHotKey($0) == noErr }
+    private var handler: EventHandlerRef?
+    private var nextID: UInt32
+    private var listening: UInt32?
+    private var generation: UInt64 = 0
+    private var edges = ShortcutEdges()
 
-    init() {
+    // Discard events already enqueued for an interrupted call.
+    func discardEvents() { generation &+= 1; edges = ShortcutEdges() }
+
+    /// Every one of them hears of every key, so each has a number of its own.
+    init(_ id: UInt32 = 1) {
+        nextID = id
         var kinds = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)), EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, e, me in
             let s = Unmanaged<Shortcut>.fromOpaque(me!).takeUnretainedValue()
-            GetEventKind(e) == UInt32(kEventHotKeyPressed) ? s.down() : s.up()
+            var which = EventHotKeyID()
+            let told = GetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &which)
+            guard told == noErr, which.signature == 0x54455250, which.id == s.listening else { return OSStatus(eventNotHandledErr) }
+            let time = GetEventTime(e), press = GetEventKind(e) == UInt32(kEventHotKeyPressed)
+            guard s.edges.accept(press: press, at: time) else { return noErr }
+            let generation = s.generation, id = which.id
+            // Enqueue both edges in Carbon delivery order. Do not keep EventRef.
+            DispatchQueue.main.async { [weak s] in
+                guard let s, generation == s.generation, id == s.listening else { return }
+                if press { s.down(time) } else { s.up(time) }
+            }
             return noErr
         }, 2, &kinds, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
-    deinit { if let key { UnregisterEventHotKey(key) }; if let handler { RemoveEventHandler(handler) } }
-    /// False if another app holds that key already.
-    @discardableResult func use(_ n: Int) -> Bool {
-        if let key { UnregisterEventHotKey(key) }
-        key = nil
-        let c = Self.choices[min(max(0, n), Self.choices.count - 1)]
-        return RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), EventHotKeyID(signature: 0x54455250, id: 1), GetApplicationEventTarget(), 0, &key) == noErr
+    deinit { if let handler { RemoveEventHandler(handler) } }
+    /// On a collision, report the previous binding or none at all. Never pick a new microphone key unasked.
+    func use(_ n: Int, refresh: Bool = false) -> String? {
+        if Self.choices.indices.contains(n) { take(n, Self.choices[n], refresh: refresh) }
+        return binding.active.map { Self.choices[$0].name }
+    }
+    @discardableResult private func take(_ index: Int, _ c: (name: String, code: Int, mods: Int), refresh: Bool = false) -> Bool {
+        if !refresh, binding.active == index { return true }
+        // Never reuse the old registration's ID on retry. A late event
+        // from it must not reach a new call. Talk uses odd IDs, pen even.
+        let candidate = nextID
+        nextID &+= 2
+        let previous = binding.active
+        let success = binding.select(index, refresh: refresh) {
+            var key: EventHotKeyRef?
+            let hotKey = EventHotKeyID(signature: 0x54455250, id: candidate)
+            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), hotKey, GetApplicationEventTarget(), 0, &key) == noErr else { return nil }
+            return key
+        }
+        if success { listening = candidate }
+        if binding.active == nil { listening = nil }
+        // A pending Retry can reclaim the same key while it is still held.
+        if binding.active != previous { edges = ShortcutEdges() }
+        return success
+    }
+    func usePen(_ preferred: Int? = nil, refresh: Bool = false) -> (index: Int, name: String)? {
+        binding.selectPen(preferred) { take($0, Self.pens[$0], refresh: refresh) }
     }
 }
 
-/// macOS's own voice, made on this Mac.
+/// macOS's own voice, or an optional reply server with automatic macOS fallback.
 @MainActor final class Voice: NSObject, AVSpeechSynthesizerDelegate {
+    private struct RemoteItem { let clean: String, voice: String, tongue: Tongue, speed: Double }
     private let mouth = AVSpeechSynthesizer()
     var changed: (Bool) -> Void = { _ in }
+    var queuedText: (String) -> Void = { _ in }
     private var queued: [ObjectIdentifier] = [], last = Date.distantPast
+    private var speechConfig = SpeechServerConfig(), speechKey = "", ttsCooldownUntil = Date.distantPast
+    private var remoteQueue: [RemoteItem] = [], playing: Playback?
+    // Capture only this identifier when work starts, never a key or URL.
+    // A helper may finish off the main thread before its notice is delivered.
+    private nonisolated let revision = Locked(wrappedValue: UUID())
+    nonisolated var replyID: UUID { revision.wrappedValue }
+    var wakeReplies = WakeReplies()
+    private var sounding = false
     override init() { super.init(); mouth.delegate = self }
 
-    static var all: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") }
+    func configureSpeechServer(_ config: SpeechServerConfig, key: String) {
+        let changed = config.ttsEnabled != speechConfig.ttsEnabled ||
+            !config.effectiveTTSAddress.utf8.elementsEqual(speechConfig.effectiveTTSAddress.utf8) ||
+            config.ttsModel != speechConfig.ttsModel || config.ttsVoice != speechConfig.ttsVoice || !key.utf8.elementsEqual(speechKey.utf8)
+        guard changed else { return }
+        discardRemote()
+        speechConfig = config
+        speechKey = key
+        ttsCooldownUntil = .distantPast
+        invalidateReplies()
+        updateSounding()
+    }
+
+    private func invalidateReplies() {
+        wakeReplies.clear()
+        revision.wrappedValue = UUID()
+    }
+
+    /// Stop also withdraws text not yet handed to a player. An ordinary
+    /// pause between jobs must keep deferred replies from the same call.
+    func stopReplies() {
+        invalidateReplies()
+        hush()
+    }
+
+    func currentNotices(_ notices: [(text: String, voice: UUID?)]) -> String {
+        let current = replyID
+        return notices.compactMap { $0.voice == current ? $0.text : nil }.joined(separator: ". ")
+    }
+
+    func result(_ text: String, from captured: UUID?, voice: String, _ t: Tongue, speed: Double,
+                wakeCall: Int?, listening: Bool, localOnly: Bool = false) -> UUID? {
+        guard captured == replyID else { return nil }
+        if let wakeCall, wakeReplies.hold(text, by: t, call: wakeCall, listening: listening, localOnly: localOnly) {
+            return wakeReplies.last
+        }
+        enqueue(text, voice: voice, t, speed: speed, local: localOnly)
+        return nil
+    }
+
+    func speakHeld(call: Int, listening: Bool, enabled: Bool, voice: String, speed: Double) {
+        let local = wakeReplies.localSpeechOnly
+        let lines = wakeReplies.take(call: call, listening: listening)
+        guard enabled else { return }
+        for line in lines {
+            enqueue(line.text, voice: voice, line.tongue, speed: speed, local: local)
+        }
+    }
+
+    func preview(_ text: String, voice: String, _ t: Tongue, speed: Double) {
+        hush()
+        sayLocal(text, voice: voice, t, speed: speed)
+    }
+
+    static func all(_ t: Tongue) -> [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices().filter { t.fits($0.language) && !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.identifier.contains("eloquence") }
             .sorted { ($0.quality.rawValue, $1.name) > ($1.quality.rawValue, $0.name) }
     }
-    static func best(_ id: String) -> AVSpeechSynthesisVoice? {
-        AVSpeechSynthesisVoice(identifier: id) ?? all.first { $0.quality != .default } ?? AVSpeechSynthesisVoice(language: "en-US")
+    /// The chosen one, if it speaks that language.
+    static func best(_ id: String, _ t: Tongue) -> AVSpeechSynthesisVoice? {
+        if let v = AVSpeechSynthesisVoice(identifier: id), t.fits(v.language) { return v }
+        let available = all(t)
+        if let better = available.first(where: { $0.quality != .default }) { return better }
+        if let preferred = AVSpeechSynthesisVoice(language: t.region.replacingOccurrences(of: "_", with: "-")),
+           t.fits(preferred.language) { return preferred }
+        return available.first
     }
+    static let speeds: [Double] = [0.75, 0.90, 1.00, 1.15, 1.25, 1.40, 1.50, 1.75, 2.00]
+    static func speedLabel(_ s: Double) -> String { String(format: "%.2f×", s) }
+    static func rate(for speed: Double) -> Float { Float(min(0.80, max(0.35, 0.52 + (speed - 1.0) * 0.28))) }
     private static let marks = Rule(#"[*_`#]+"#), links = Rule(#"https?://\S+"#)
     /// Several in a row are spoken one after the other.
-    func say(_ text: String, voice: String) {
-        let u = AVSpeechUtterance(string: Self.marks.replace(Self.links.replace(text, "a link"), ""))
-        u.voice = Self.best(voice); u.rate = 0.52; u.postUtteranceDelay = 0
+    func say(_ text: String, voice: String, _ t: Tongue, speed: Double = 1.0) {
+        enqueue(text, voice: voice, t, speed: speed, local: false)
+    }
+
+    /// An approval or Apple preview must never reach a server or overlap its audio.
+    func sayLocal(_ text: String, voice: String, _ t: Tongue, speed: Double = 1.0) {
+        enqueue(text, voice: voice, t, speed: speed, local: true)
+    }
+
+    private func enqueue(_ text: String, voice: String, _ t: Tongue, speed: Double, local: Bool) {
+        let clean = Self.marks.replace(Self.links.replace(text, t == .de ? "ein Link" : "a link"), "")
+        guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if local { discardRemote() }
+        if !local, speechConfig.ttsEnabled, !speechConfig.effectiveTTSAddress.isEmpty, Date() >= ttsCooldownUntil {
+            remoteQueue.append(RemoteItem(clean: clean, voice: voice, tongue: t, speed: speed))
+            playNext()
+        } else {
+            speakLocal(clean, voice: voice, t, speed: speed)
+        }
+        updateSounding()
+        // Include the text actually queued for local and remote speech,
+        // including replies held until after the microphone went quiet.
+        if sounding { queuedText(clean) }
+    }
+
+    private func speakLocal(_ clean: String, voice: String, _ t: Tongue, speed: Double) {
+        #if DEBUG
+        if let localForTest { localForTest(clean); return }
+        #endif
+        let u = AVSpeechUtterance(string: clean)
+        u.voice = Self.best(voice, t)
+        if t == .zh && u.voice == nil { return }  // Leave the text visible instead of using a different spoken language.
+        u.rate = Self.rate(for: speed); u.postUtteranceDelay = 0
         guard !u.speechString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let id = ObjectIdentifier(u), long = 12 + Double(u.speechString.count) * 0.13
         said[id] = u; queued.append(id)
-        if queued.count == 1 { changed(true) }
+        updateSounding()
         mouth.speak(u)
         // Should the voice never report back, Terp must not stay deaf for ever.
         last = max(last, Date()).addingTimeInterval(long)
@@ -134,10 +371,115 @@ final class Shortcut {
             over(id)
         }
     }
+
+    /// Each request has its own player, delegate and timeout. A late callback
+    /// cannot finish the next clip, even if Stop was immediately followed by Say.
+    @MainActor private final class Playback: NSObject, AVAudioPlayerDelegate {
+        var task: Task<Void, Never>?
+        private var player: AVAudioPlayer?
+        private let finish: (Playback, Bool) -> Void
+
+        init(_ finish: @escaping (Playback, Bool) -> Void) { self.finish = finish }
+
+        func play(_ wav: Data) throws -> TimeInterval {
+            let p = try AVAudioPlayer(data: wav)
+            guard p.duration.isFinite, p.duration > 0, p.duration <= 300 else { throw Down("Invalid speech duration.") }
+            player = p
+            p.delegate = self
+            guard p.play() else { throw Down("Audio playback failed.") }
+            return max(4.0, p.duration + 2.0)
+        }
+
+        func cancel() {
+            task?.cancel(); task = nil
+            player?.delegate = nil
+            player?.stop(); player = nil
+        }
+
+        func complete(_ success: Bool) { finish(self, success) }
+        nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+            Task { @MainActor [weak self] in self?.complete(flag) }
+        }
+        nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+            Task { @MainActor [weak self] in self?.complete(false) }
+        }
+    }
+
+    #if DEBUG
+    var localForTest: ((String) -> Void)?
+    var playbackForTest: ((String, String, String, @escaping (Bool) -> Void) -> Task<Void, Never>)?
+    #endif
+
+    private func playNext() {
+        guard playing == nil, queued.isEmpty, !remoteQueue.isEmpty else { return }
+        let item = remoteQueue.removeFirst()
+        let clip = Playback { [weak self] clip, success in
+            guard let self, self.playing === clip else { return }
+            self.playing = nil
+            clip.cancel()
+            if !success {
+                self.ttsCooldownUntil = Date().addingTimeInterval(SpeechServer.retryCooldown)
+                let fallback = [item] + self.remoteQueue
+                self.remoteQueue.removeAll()
+                for line in fallback {
+                    self.speakLocal(line.clean, voice: line.voice, line.tongue, speed: line.speed)
+                }
+            }
+            self.playNext()
+            self.updateSounding()
+        }
+        playing = clip
+        let config = speechConfig, key = speechKey
+        #if DEBUG
+        if let playbackForTest {
+            clip.task = playbackForTest(item.clean, config.effectiveTTSAddress, key, clip.complete)
+            return
+        }
+        #endif
+        clip.task = Task { @MainActor [weak clip] in
+            do {
+                try Task.checkCancellation()
+                let wav = try await SpeechServer.synthesize(text: item.clean, config: config, apiKey: key,
+                                                          language: item.tongue, speed: item.speed)
+                try Task.checkCancellation()
+                guard let clip else { return }
+                let limit = try clip.play(wav)
+                try await Task.sleep(for: .seconds(limit))
+            } catch {
+                // A cancelled clip has no fallback. Other errors and timeouts use Apple.
+            }
+            if !Task.isCancelled { clip?.complete(false) }
+        }
+    }
+
+    private func discardRemote() {
+        remoteQueue.removeAll()
+        let clip = playing
+        playing = nil
+        clip?.cancel()
+    }
+
+    private func updateSounding() {
+        let active = !queued.isEmpty || playing != nil
+        guard sounding != active else { return }
+        sounding = active
+        changed(active)
+    }
+
     private var said: [ObjectIdentifier: AVSpeechUtterance] = [:]
     /// Silent at once. Says so only if there was something to end, because Terp listens anew after speaking.
-    func hush() { guard !queued.isEmpty else { return }; queued = []; said = [:]; last = .distantPast; mouth.stopSpeaking(at: .immediate); changed(false) }
-    private func over(_ id: ObjectIdentifier) { guard let i = queued.firstIndex(of: id) else { return }; queued.remove(at: i); said[id] = nil; if queued.isEmpty { last = .distantPast; changed(false) } }
+    func hush() {
+        discardRemote()
+        if !queued.isEmpty {
+            queued = []; said = [:]; last = .distantPast; mouth.stopSpeaking(at: .immediate)
+        }
+        updateSounding()
+    }
+    private func over(_ id: ObjectIdentifier) {
+        guard let i = queued.firstIndex(of: id) else { return }
+        queued.remove(at: i); said[id] = nil
+        if queued.isEmpty { last = .distantPast; playNext(); updateSounding() }
+    }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { let id = ObjectIdentifier(u); Task { @MainActor in self.over(id) } }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { let id = ObjectIdentifier(u); Task { @MainActor in self.over(id) } }
 }
@@ -148,7 +490,7 @@ final class Shortcut {
     var reach = Trust.reach                      // `hands` is on as soon as it is one app
     var mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     var picture = CGPreflightScreenCaptureAccess()
-    var askedHands = false
+    private var askedHands = false
     private var askedPicture = false
     func look() {
         let h = AXIsProcessTrusted(), r = Trust.reach, m = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, p = CGPreflightScreenCaptureAccess()
@@ -156,6 +498,7 @@ final class Shortcut {
     }
     var enough: Bool { hands && mic }
     var isAppBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+    private let readOnlyVolume = (try? Bundle.main.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
     var appName: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
             ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
@@ -167,28 +510,26 @@ final class Shortcut {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security")!)
         }
     }
-    func revealApp() { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
-    /// A new build of the app counts as another app, and macOS keeps the old entry, switched on and without effect.
-    /// On the first click for a bundled build, clear the stale entry once, then prompt and open the page for it in System Settings, see HandsPane
-    /// (because macOS suppresses the system prompt on repeat attempts or unbundled source builds).
+    var recovery: HandsPane.Recovery {
+        HandsPane.Recovery(Bundle.main.bundleURL, named: appName, reach: reach, asked: askedHands, readOnly: readOnlyVolume)
+    }
+    var handsLabel: String { recovery.label }
+
+    /// Prompting is asynchronous. Recheck on return to TerpPilot, without removing anyone's choices.
     func askHands() {
-        guard !AXIsProcessTrusted() else { look(); if reach == .some { Self.open("Accessibility") }; return }          // what the user has chosen there stays
-        let first = !askedHands
-        askedHands = true
-        let id = first && isAppBundle ? Bundle.main.bundleIdentifier : nil
-        Task.detached {
-            // The second one keeps the chosen apps since 27.3. An older macOS does not know it, and nothing happens.
-            if let id { for what in ["Accessibility", "AccessibilityPerTarget"] {
-                let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil"); p.arguments = ["reset", what, id]
-                p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-                if (try? p.run()) != nil { p.waitUntilExit() }
-            } }
-            await MainActor.run {
-                let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                self.look()
-                if !trusted { Self.open("Accessibility") }
+        look()
+        if recovery.install != nil {
+            if let folder = FileManager.default.urls(for: .applicationDirectory, in: .localDomainMask).first {
+                NSWorkspace.shared.open(folder)
             }
+            return
         }
+        if recovery.prompt {
+            askedHands = true
+            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            look()
+        }
+        if reach != .all { Self.open("Accessibility") }
     }
     func askMic() { if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { AVCaptureDevice.requestAccess(for: .audio) { _ in Task { @MainActor in self.look() } } } else { Self.open("Microphone") } }
     /// Here, too, the entry of an older build would stand in the way.
@@ -215,7 +556,7 @@ final class Shortcut {
 /// A look at a window, or at a whole display, as it is drawn. The words in it are read on this Mac.
 enum Camera {
     /// `keep`: the picture itself may go to the brain. Otherwise only its words are used.
-    static func of(_ s: Screen, keep: Bool, hidden: () -> [(pid: pid_t, at: CGRect)] = { [] }, closed: Closed? = nil) async -> Sight? {
+    static func of(_ s: Screen, keep: Bool, language: Tongue = .en, hidden: () -> [(pid: pid_t, at: CGRect)] = { [] }, closed: Closed? = nil) async -> Sight? {
         guard !s.isClosed else { return nil }
         let at = s.place ?? s.frame, app = s.bundle, display = s.display
         guard CGPreflightScreenCaptureAccess(), at.width > 1, let all = try? await SCShareableContent.excludingDesktopWindows(!display, onScreenWindowsOnly: true) else { return nil }
@@ -238,6 +579,6 @@ enum Camera {
         let c = SCStreamConfiguration(), scale = min(2, 1900 / max(rect.width, rect.height))
         c.width = Int(rect.width * scale); c.height = Int(rect.height * scale); c.showsCursor = false; c.ignoreShadowsSingleWindow = true
         guard let i = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: c) else { return nil }
-        return await Task.detached { Eyes.read(i, frame: rect, keep: keep) }.value
+        return await Task.detached { Eyes.read(i, frame: rect, keep: keep, language: language) }.value
     }
 }

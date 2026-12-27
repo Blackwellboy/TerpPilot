@@ -37,7 +37,7 @@ Yes, also when both are signed in at the same time. Give each their own copy, in
 **Does it run on Windows 10? On a Mac or Linux?**
 Windows 11 is the tested version. Setup accepts 64-bit Windows 10 from version 2004 (build 19041). Windows 10 differences were tested with stand-ins only. Run `winver` to check your build. On ARM you need Windows 11.
 
-The [Mac app](../mac/README.md#install) requires Apple silicon and macOS 26 or later. The [Linux preview](../linux/README.md#install) is in the [`linux/` folder](../linux/) on `next`. From that folder, use `./install.sh --dry-run` to preview the installation.
+The [Mac app](../mac/README.md#install) requires Apple silicon and macOS 26 or later. The [Linux preview](../linux/README.md#install) is in the [`linux/` folder](../linux/). From that folder, use `./install.sh --dry-run` to preview the installation.
 
 **Does it run on Windows in S mode, LTSC or Server?**
 Not in S mode: that only runs apps from the Microsoft Store. You can [leave S mode](https://support.microsoft.com/help/4023898) without charge, but there is no way back into it. LTSC and Server come without the Store and mostly without winget, so "install VLC" does not work there until you add winget as [Microsoft describes](https://learn.microsoft.com/windows/iot/iot-enterprise/deployment/install-winget-windows-iot). Our automatic tests at GitHub run on Windows Server, but we know of nobody who works with TerpPilot on it, or on LTSC.
@@ -70,6 +70,12 @@ Check that Claude Code or Codex is signed in to the intended account. If you rea
 
 - **Stay on the same plan.** Quit TerpPilot. In `data/setup.toml`, set `model` to the exact model ID your plan offers, in double quotes. Use `[brain]` for planning or `[thinker]` for hard questions. Edit the existing entry if present. [See the file format](../setup.example.toml). Save and restart TerpPilot.
 - **Switch to another provider.** In **Settings → What it runs on**, open **Planning** or **Hard questions**. Press **Try** beside an available alternative. This sends a test request that may count toward usage. If it works, press **Use it** to switch.
+
+### Calculator opens but longer tasks fail
+
+1. Press **Ctrl+Alt+K** and type “Open Calculator”. This checks the command path without using the microphone. It can still work when the planner is unavailable.
+2. Open a short, non-private test document with a made-up detail. Ask “Summarize this document in one sentence.” If the longer request fails, run the check at the top of this page. For a plan, check sign-in. For a [local server](LOCAL.md#3-check-it), check the selected model is loaded and the context is large enough.
+3. If typing works but speaking fails, check [the microphone and shortcut](#talking-to-it). If it works but seems slow, open **History → Last request** to compare model time with the rest of the job. For a full comparison, time the same task from your last word to the visible result, including any waits for the app.
 
 **It says "Sign in".**
 Click it. That opens Claude Code's or Codex's own sign-in in your browser. If Claude Code or Codex is missing, it offers to install it first. You closed the window, or none came? Click again. TerpPilot never sees your password, and goes on by itself afterwards. If only the live voice is missing its ChatGPT sign-in, everything else runs already: type meanwhile, or choose another voice in Settings.

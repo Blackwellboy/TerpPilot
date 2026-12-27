@@ -1,14 +1,26 @@
 import Foundation
 
-/// A regular expression, compiled once. `full` must cover the whole text, `find` may stand anywhere.
+/// A regular expression, compiled once, when it is first needed: there are hundreds, and most sentences touch a few. `full` must cover the whole text, `find` may stand anywhere.
 public final class Rule: @unchecked Sendable {
-    private let any: NSRegularExpression
-    private let whole: NSRegularExpression
+    private let pattern: String, options: NSRegularExpression.Options, lock = NSLock()
+    private var loose: NSRegularExpression?, tight: NSRegularExpression?
 
-    public init(_ pattern: String, _ options: NSRegularExpression.Options = []) {
-        // Patterns are constants in this package, and the tests compile every one of them.
-        any = try! NSRegularExpression(pattern: pattern, options: options)
-        whole = try! NSRegularExpression(pattern: "^(?:" + pattern + ")$", options: options)
+    public init(_ pattern: String, _ options: NSRegularExpression.Options = []) { self.pattern = pattern; self.options = options }
+
+    // Patterns are constants in this package, and the tests go through them.
+    private var any: NSRegularExpression {
+        lock.lock(); defer { lock.unlock() }
+        if let r = loose { return r }
+        let r = try! NSRegularExpression(pattern: pattern, options: options)
+        loose = r
+        return r
+    }
+    private var whole: NSRegularExpression {
+        lock.lock(); defer { lock.unlock() }
+        if let r = tight { return r }
+        let r = try! NSRegularExpression(pattern: "^(?:" + pattern + ")$", options: options)
+        tight = r
+        return r
     }
 
     public struct Match {

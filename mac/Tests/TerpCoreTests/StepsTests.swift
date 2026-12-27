@@ -166,9 +166,12 @@ final class Close: Brain, @unchecked Sendable {
 private final class Mock: @unchecked Sendable {
     private let l = try! NWListener(using: .tcp, on: .any), lock = NSLock()
     private var got: [[String: Any]] = []
+    private var headers: [String] = []
     var asked: [[String: Any]] { lock.withLock { got } }
+    var requests: [String] { lock.withLock { headers } }
     let answer: ([String: Any]) -> (Int, [String], Double)          // the code, the pieces, and the pause between them
-    init(_ a: @escaping ([String: Any]) -> (Int, [String], Double)) { answer = a }
+    private let rawStream: Bool
+    init(rawStream: Bool = false, _ a: @escaping ([String: Any]) -> (Int, [String], Double)) { self.rawStream = rawStream; answer = a }
     func start() async -> String {
         l.newConnectionHandler = { [self] c in c.start(queue: .global()); read(c, Data()) }
         await withCheckedContinuation { k in l.stateUpdateHandler = { if case .ready = $0 { k.resume() } }; l.start(queue: .global()) }
@@ -179,7 +182,7 @@ private final class Mock: @unchecked Sendable {
             let all = had + (d ?? Data())
             if let r = all.range(of: Data("\r\n\r\n".utf8)) {
                 let head = String(decoding: all[..<r.lowerBound], as: UTF8.self), n = Rule(#"content-length: (\d+)"#, .caseInsensitive).find(head)?[1].flatMap(Int.init) ?? 0
-                if all.count - r.upperBound >= n, let o = try? JSONSerialization.jsonObject(with: all[r.upperBound...]) as? [String: Any] { lock.withLock { got.append(o) }; return reply(c, o) }
+                if all.count - r.upperBound >= n, let o = try? JSONSerialization.jsonObject(with: all[r.upperBound...]) as? [String: Any] { lock.withLock { got.append(o); headers.append(head) }; return reply(c, o) }
             }
             if !end, e == nil { read(c, all) }
         }
@@ -188,25 +191,328 @@ private final class Mock: @unchecked Sendable {
         let (code, pieces, pause) = answer(o)
         func send(_ s: String) { c.send(content: Data(s.utf8), completion: .contentProcessed { _ in }) }
         send("HTTP/1.1 \(code) X\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
-        if o["stream"] as? Bool == true { for p in pieces { send("data: {\"choices\":[{\"delta\":{\"content\":\(p.json)}}]}\n\n"); Thread.sleep(forTimeInterval: pause) } }
+        if code != 200 || rawStream { if !pieces.isEmpty { send(pieces.joined()) } }
+        else if o["stream"] as? Bool == true { for p in pieces { send("data: {\"choices\":[{\"delta\":{\"content\":\(p.json)}}]}\n\n"); Thread.sleep(forTimeInterval: pause) } }
         else { send("{\"choices\":[{\"message\":{\"content\":\(pieces.joined().json)}}]}") }
         c.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
     }
 }
 @Suite struct TheUsersServer {
     private final class Got: @unchecked Sendable { @Locked var all: [String] = [] }
-    private func brain(_ at: String, _ m: String, thinks: Bool = false) -> WebBrain { WebBrain(maker: .openai, address: at, key: "", model: m, rules: "R", steps: true, thinks: thinks) }
+    private func brain(_ at: String, _ m: String, thinks: Bool = false, key: String = "") -> WebBrain { WebBrain(maker: .openai, address: at, key: key, model: m, rules: "R", steps: true, thinks: thinks) }
 
     @Test func withoutThinking() async throws {
         let s = Mock { _ in (200, ["ok"], 0) }, at = await s.start(); _ = try await brain(at, "a").ask("q", picture: nil) { _ in }; _ = try await brain(at, "b", thinks: true).ask("q", picture: nil) { _ in }
         #expect(s.asked[0]["reasoning_effort"] as? String == "none"); #expect(s.asked[1]["reasoning_effort"] == nil); #expect(s.asked[1]["temperature"] != nil)
+        #expect((s.asked[0]["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false]); #expect(s.asked[0]["temperature"] != nil)
+    }
+    @Test func withoutThinkingForAKeyedSelfHostedServer() async throws {
+        let s = Mock { _ in (200, ["ok"], 0) }, at = await s.start()
+        _ = try await brain(at, "a", key: "test-token").ask("q", picture: nil) { _ in }
+        _ = try await brain(at, "a", thinks: true, key: "test-token").ask("q", picture: nil) { _ in }
+        #expect(s.asked.count == 2)
+        #expect(s.asked[0]["reasoning_effort"] as? String == "none")
+        #expect((s.asked[0]["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false])
+        #expect(s.asked[0]["temperature"] == nil); #expect(s.asked[0]["stream_options"] == nil)
+        #expect(s.asked[1]["reasoning_effort"] == nil)
+        #expect(s.asked[1]["chat_template_kwargs"] == nil)
+        #expect(s.asked[1]["temperature"] == nil); #expect(s.asked[1]["stream_options"] == nil)
+    }
+    @Test func withoutThinkingCoversEveryOpenAIFormatAddress() throws {
+        for (address, key, home) in [("https://api.example.com/v1", "", false), ("https://api.example.com/v1", "test-token", false), ("http://127.0.0.1:1/v1", "test-token", true)] {
+            let request = try brain(address, "a", key: key).request("q", nil), body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
+            #expect(body["reasoning_effort"] as? String == "none", "\(address)")
+            #expect((body["chat_template_kwargs"] as? [String: Bool]) == (home ? ["enable_thinking": false] : nil), "\(address)")
+            #expect(body["temperature"] == nil, "\(address)")
+            #expect(body["stream_options"] == nil, "\(address)")
+        }
+    }
+    @Test func anthropicDoesNotGainOpenAIReasoningOptions() throws {
+        let b = WebBrain(maker: .anthropic, address: "https://api.example.com", key: "test-token", model: "m", rules: "R", steps: true, thinks: false)
+        let body = try JSONSerialization.jsonObject(with: b.request("q", nil).httpBody ?? Data()) as? [String: Any] ?? [:]
+        #expect(body["reasoning_effort"] == nil); #expect(body["chat_template_kwargs"] == nil); #expect(body["temperature"] == nil)
+    }
+    @Test func aSeparateThinkerLeavesReasoningToTheServer() throws {
+        let b = WebBrain(maker: .openai, address: "http://127.0.0.1:1/v1", key: "test-token", model: "m", rules: "", steps: false, thinks: false)
+        let body = try JSONSerialization.jsonObject(with: b.request("q", nil).httpBody ?? Data()) as? [String: Any] ?? [:]
+        #expect(body["reasoning_effort"] == nil && body["chat_template_kwargs"] == nil)
+    }
+    @Test(arguments: ["reasoning_effort", "chat_template_kwargs"])
+    func onlyTheUnsupportedFieldIsRemoved(_ field: String) async throws {
+        let s = Mock { $0[field] != nil ? (422, ["Unsupported parameter: \(field)"], 0) : (200, ["ok"], 0) }
+        let base = await s.start(), address = base + "/custom?route=local/"
+        let b = brain(address, "a", key: "test-token")
+        b.start("a synthetic window")
+        let picture = Data([1, 2, 3])
+        let first = try b.request("q", picture)
+        #expect(first.url?.absoluteString == base + "/custom/chat/completions?route=local/")
+        #expect(try await b.ask("q", picture: picture) { _ in } == "ok")
+        try #require(s.asked.count == 2 && s.requests.count == 2)
+        for header in s.requests {
+            #expect(header.hasPrefix("POST /v1/custom/chat/completions?route=local/ HTTP/"))
+            let tokens = header.components(separatedBy: "\r\n").filter { $0.lowercased().hasPrefix("authorization:") }
+                .map { $0.dropFirst("authorization:".count).trimmingCharacters(in: .whitespaces) }
+            #expect(tokens == ["Bearer test-token"])
+        }
+        var expected = s.asked[0]
+        let removed = expected.removeValue(forKey: field)
+        #expect(removed != nil)
+        #expect((expected["messages"] as? [Any])?.count == 4)
+        #expect(String(decoding: first.httpBody ?? Data(), as: UTF8.self).contains(picture.base64EncodedString()))
+        let wanted = try JSONSerialization.data(withJSONObject: expected, options: .sortedKeys)
+        let retried = try JSONSerialization.data(withJSONObject: s.asked[1], options: .sortedKeys)
+        #expect(retried == wanted)
+        _ = try await b.ask("again", picture: nil) { _ in }
+        try #require(s.asked.count == 3)
+        #expect(s.asked[2][field] == nil)
+        #expect(s.asked[2][field == "reasoning_effort" ? "chat_template_kwargs" : "reasoning_effort"] != nil)
+        #expect((s.asked[2]["messages"] as? [Any])?.count == 6)
+    }
+    @Test(arguments: [false, true]) func successiveOptionRejectionsOnlyTeachAfterAcceptance(_ warmup: Bool) async throws {
+        let s = Mock { body in
+            if body["reasoning_effort"] != nil { return (400, ["Unknown field reasoning_effort"], 0) }
+            if body["chat_template_kwargs"] != nil { return (422, ["Unsupported parameter: chat_template_kwargs"], 0) }
+            return (200, ["ok"], 0)
+        }
+        let b = brain(await s.start(), "a", key: warmup ? "" : "test-token")
+        if warmup { try await b.warm() }
+        else { #expect(try await b.ask("q", picture: nil) { _ in } == "ok") }
+        #expect(try await b.ask("next", picture: nil) { _ in } == "ok")
+        #expect(s.asked.map { $0["reasoning_effort"] != nil } == [true, false, false, false])
+        #expect(s.asked.map { $0["chat_template_kwargs"] != nil } == [true, true, false, false])
+        #expect(s.asked.map { ($0["messages"] as? [Any])?.count ?? 0 } == [2, 2, 2, warmup ? 2 : 4])
+    }
+    @Test func repeatedRejectionStopsWithoutLearningOrStrippingAnotherOption() async throws {
+        let s = Mock { _ in (400, ["Unknown field reasoning_effort"], 0) }
+        let b = brain(await s.start(), "a", key: "test-token")
+        do { _ = try await b.ask("q", picture: nil) { _ in }; Issue.record("Expected rejection") }
+        catch is Down {}
+        #expect(s.asked.map { $0["reasoning_effort"] != nil } == [true, false])
+        #expect(s.asked.allSatisfy { $0["chat_template_kwargs"] != nil })
+        let next = try JSONSerialization.jsonObject(with: b.request("next", nil).httpBody ?? Data()) as? [String: Any]
+        #expect(next?["reasoning_effort"] != nil && next?["chat_template_kwargs"] != nil)
+    }
+    @Test(arguments: [
+        (#"{"error":{"Message":"Unknown field reasoning_effort"}}"#, "reasoning_effort"),
+        (#"{"Type":"error","Code":400,"Error":{"Message":"Unknown field reasoning_effort"}}"#, "reasoning_effort"),
+        (#"{"Error":{"Code":"invalid_value","Param":"reasoning_effort","Message":"Invalid value: 'none'."}}"#, "reasoning_effort"),
+        (#"{"DETAIL":[{"Loc":["body","enable_thinking"],"Type":"extra_forbidden","input":{"Message":"Invalid API key","message":"Unknown field reasoning_effort"}}]}"#, "chat_template_kwargs"),
+        (#"{"param":null,"error":{"message":"Unknown field reasoning_effort"}}"#, "reasoning_effort"),
+        (#"{"type":null,"code":null,"DETAIL":null,"message":null,"ERROR":{"Param":null,"Message":"Unknown field reasoning_effort"}}"#, "reasoning_effort"),
+        (#"{"error":{"code":"invalid_value","param":"reasoning_effort","message":"Invalid value: 'none'. Supported values are: 'low', 'medium', and 'high'."}}"#, "reasoning_effort"),
+        (#"{"error":{"message":"This model does not support the parameter 'reasoning_effort'.","param":null}}"#, "reasoning_effort"),
+        (#"{"error":{"code":"unsupported_parameter","param":"chat_template_kwargs.enable_thinking","message":"Unsupported parameter: chat_template_kwargs.enable_thinking"}}"#, "chat_template_kwargs"),
+        (#"{"error":{"param":"enable_thinking","message":"This model does not support the parameter 'chat_template_kwargs.enable_thinking'."}}"#, "chat_template_kwargs"),
+        (#"{"error":{"param":"chat_template_kwargs","message":"Unknown field enable_thinking"}}"#, "chat_template_kwargs"),
+        (#"{"error":{"code":"unsupported_parameter","param":"enable_thinking"}}"#, "chat_template_kwargs"),
+        (#"{"code":"unsupported_parameter","param":"reasoning_effort","message":null}"#, "reasoning_effort"),
+        (#"{"ERROR":{"CODE":"unknown_parameter","Param":"chat_template_kwargs","Message":null}}"#, "chat_template_kwargs"),
+        (#"{"error":{"type":"invalid_request_error","message":"The model 'local-1' does not support reasoning_effort."}}"#, "reasoning_effort"),
+        (#"{"detail":[{"loc":["body","chat_template_kwargs","enable_thinking"],"type":"extra_forbidden"}]}"#, "chat_template_kwargs"),
+        (#"{"detail":[{"loc":["body","chat_template_kwargs.enable_thinking"],"type":"extra_forbidden"}]}"#, "chat_template_kwargs"),
+        (#"{"detail":[{"loc":["body","enable_thinking"],"type":"extra_forbidden"}]}"#, "chat_template_kwargs"),
+    ]) func plannerNormalizesOnlyTheRejectedOption(_ detail: String, _ field: String) async throws {
+        let s = Mock { $0[field] != nil ? (400, [detail], 0) : (200, ["ok"], 0) }
+        let b = brain(await s.start(), "a", key: "test-token")
+        #expect(try await b.ask("q", picture: nil) { _ in } == "ok")
+        #expect(s.asked.map { $0[field] != nil } == [true, false])
+        let other = field == "reasoning_effort" ? "chat_template_kwargs" : "reasoning_effort"
+        #expect(s.asked.allSatisfy { $0[other] != nil })
+        let next = try JSONSerialization.jsonObject(with: b.request("again", nil).httpBody ?? Data()) as? [String: Any]
+        #expect(next?[field] == nil && next?[other] != nil)
+    }
+    @Test(arguments: [400, 401]) func rejectedValueMustStillBePresentAndNeverTeachesOnFailure(_ status: Int) async throws {
+        let detail = #"{"error":{"code":"invalid_value","param":"reasoning_effort","message":"Invalid value: 'none'."}}"#
+        let s = Mock { _ in (status, [detail], 0) }, b = brain(await s.start(), "a", key: "test-token")
+        do { _ = try await b.ask("q", picture: nil) { _ in }; Issue.record("Expected rejection") }
+        catch is Down {}
+        let expected = status == 400 ? [true, false] : [true]
+        #expect(s.asked.map { $0["reasoning_effort"] as? String == "none" } == expected)
+        #expect(s.asked.allSatisfy { $0["chat_template_kwargs"] != nil })
+        let next = try JSONSerialization.jsonObject(with: b.request("next", nil).httpBody ?? Data()) as? [String: Any]
+        #expect(next?["reasoning_effort"] as? String == "none" && next?["chat_template_kwargs"] != nil)
+    }
+    @Test func literalValidationTargetsTheFieldEvenWhenTheMessageDoesNotNameIt() async throws {
+        let detail = #"{"detail":[{"loc":["body","reasoning_effort"],"type":"literal_error","msg":"Input should be 'low', 'medium' or 'high'","input":"none"}]}"#
+        let s = Mock { $0["reasoning_effort"] != nil ? (422, [detail], 0) : (200, ["ok"], 0) }
+        let b = brain(await s.start(), "a", key: "test-token")
+        #expect(try await b.ask("q", picture: nil) { _ in } == "ok")
+        #expect(s.asked.map { $0["reasoning_effort"] != nil } == [true, false])
+        #expect(s.asked.allSatisfy { $0["chat_template_kwargs"] != nil })
+    }
+    @Test(arguments: [
+        #"{"error":{"message":"Unknown field reasoning_effort"},"Error":{"Code":"invalid_api_key"}}"#,
+        #"{"code":"invalid_api_key","Error":{"Message":"Unknown field reasoning_effort"}}"#,
+        #"{"param":"model","Error":{"Message":"Unknown field reasoning_effort"}}"#,
+        #"{"error":{"message":"Unknown field reasoning_effort","Message":"Unknown field model"}}"#,
+        #"{"error":{"Type":"authentication_error","message":"Unknown field reasoning_effort"}}"#,
+        #"{"error":{"code":"unsupported_parameter","param":"enable_thinking","message":false}}"#,
+        #"{"error":{"code":"unsupported_parameter","param":"enable_thinking","detail":"Invalid API key"}}"#,
+        #"{"error":{"message":"Unknown field reasoning_effort","detail":"Invalid API key"}}"#,
+        #"{"code":"unsupported_parameter","param":"enable_thinking","error":400}"#,
+        #"{"error":{"Param":"model","message":"Unknown field reasoning_effort"}}"#,
+        #"{"Error":{"Code":"invalid_value","Param":"reasoning_effort","Message":"Invalid value: 'NONE'."}}"#,
+        #"{"detail":[{"loc":["body","enable_thinking"],"Loc":["body","model"],"type":"extra_forbidden"}]}"#,
+        #"{"Error":{"Request":{"Message":"Unknown field reasoning_effort"}}}"#,
+        #"{"error":{"code":"invalid_value","param":"reasoning_effort","message":"Invalid value: 'low'. Supported values are: 'none' and 'high'."}}"#,
+        #"{"param":null,"PARAM":"model","error":{"message":"Unknown field reasoning_effort"}}"#,
+        #"{"message":"Invalid API key","param":null,"error":{"message":"Unknown field reasoning_effort"}}"#,
+        #"{"code":["authentication_error"],"error":{"message":"Unknown field reasoning_effort"}}"#,
+        #"{"error":{"code":"invalid_value","param":"reasoning_effort","message":"Invalid value: 'NONE'."}}"#,
+        #"{"error":{"code":"invalid_value","param":"reasoning_effort","message":"Invalid value: 'none'. Supported values are: 'none' and 'high'."}}"#,
+        #"{"error":{"code":"invalid_value","param":"reasoning_effort","message":"Invalid value: 'none'. Invalid API key."}}"#,
+        #"{"error":{"code":"invalid_value","param":"model","message":"Invalid value: 'none'."}}"#,
+        #"{"error":{"code":"invalid_value","param":"enable_thinking","message":"Invalid value: 'none'."}}"#,
+        #"{"error":{"code":"invalid_value","type":"authentication_error","param":"reasoning_effort","message":"Invalid value: 'none'."}}"#,
+        #"{"detail":[{"loc":["body","messages",0],"type":"literal_error","msg":"Invalid message","input":"Unknown field reasoning_effort"}]}"#,
+        #"{"error":{"type":"authentication_error","message":"Invalid token"},"request":{"reasoning_effort":"none"}}"#,
+        #"{"error":{"param":"model","message":"Unsupported parameter: reasoning_effort"}}"#,
+        #"{"error":{"param":"reasoning_effort","code":"unsupported_parameter","message":"Unsupported parameter: chat_template_kwargs.enable_thinking"}}"#,
+        #"{"error":{"param":"chat_template_kwargs.other","message":"Unknown field enable_thinking"}}"#,
+        #"{"error":{"code":"invalid_api_key","message":"This model does not support the parameter 'reasoning_effort'."}}"#,
+        #"{"error":{"code":"model_not_found","message":"This model does not support the parameter 'reasoning_effort'."}}"#,
+        #"{"error":{"code":"unsupported_parameter","param":"enable_thinking","message":"Invalid API key"}}"#,
+        #"{"error":{"param":"chat_template_kwargs","message":"Unknown field chat_template_kwargs.enable_thinking.other"}}"#,
+        #"{"error":{"message":"Invalid key. This model does not support the parameter 'reasoning_effort'."}}"#,
+        #"{"error":{"message":"Invalid input","request":"This model does not support the parameter 'reasoning_effort'."}}"#,
+        #"{"detail":[{"loc":["body","chat_template_kwargs","other"],"type":"extra_forbidden"}]}"#,
+        #"{"detail":[{"loc":["body","enable_thinking"],"type":"extra_forbidden"},{"loc":["body","image"],"type":"literal_error"}]}"#,
+        "Unsupported parameter: chat_template_kwargs[other]",
+        "Unsupported parameters: reasoning_effort and image",
+        "This model does not support the parameter 'chat_template_kwargs.other'.",
+        "Invalid image format. Request included reasoning_effort and chat_template_kwargs.",
+    ]) func anEchoOrAnUnrelatedFailureNeverRetries(_ detail: String) async throws {
+        let s = Mock { _ in (422, [detail], 0) }, b = brain(await s.start(), "a", key: "test-token")
+        do { _ = try await b.ask("q", picture: nil) { _ in }; Issue.record("Expected a validation failure") }
+        catch is Down {}
+        #expect(s.asked.count == 1)
+    }
+    @Test func partialStreamFailureNeverNegotiatesOrLearns() async throws {
+        let s = Mock(rawStream: true) { body in
+            if body["reasoning_effort"] != nil { return (400, ["Unknown field reasoning_effort"], 0) }
+            return (200, [#"data: {"choices":[{"delta":{"content":"partial"}}]}"#, "\n\n",
+                          #"data: {"error":{"message":"Unknown field chat_template_kwargs"}}"#, "\n\n"], 0)
+        }
+        let b = brain(await s.start(), "a", key: "test-token")
+        do { _ = try await b.ask("q", picture: nil) { _ in }; Issue.record("Expected a stream failure") }
+        catch is Down {}
+        #expect(s.asked.count == 2)
+        let next = try JSONSerialization.jsonObject(with: b.request("next", nil).httpBody ?? Data()) as? [String: Any]
+        #expect(next?["reasoning_effort"] != nil && next?["chat_template_kwargs"] != nil)
+    }
+    @Test(arguments: [400, 422]) func unrelatedErrorsDoNotChangeTheNextRequest(_ status: Int) async throws {
+        let s = Mock { _ in (status, ["Invalid image format"], 0) }, b = brain(await s.start(), "a", key: "test-token")
+        do { _ = try await b.ask("q", picture: Data([1])) { _ in }; Issue.record("invalid picture accepted") }
+        catch is Down {}
+        #expect(s.asked.count == 1)
+        let body = try JSONSerialization.jsonObject(with: b.request("next", nil).httpBody ?? Data()) as? [String: Any] ?? [:]
+        #expect(body["reasoning_effort"] != nil && body["chat_template_kwargs"] != nil)
     }
     @Test func aServerThatDoesNotKnowTheWord() async throws {
         let s = Mock { $0["reasoning_effort"] == nil ? (200, ["ok"], 0) : (400, [], 0) }, b = brain(await s.start(), "a")
         #expect(try await b.ask("q", picture: nil) { _ in } == "ok"); _ = try await b.ask("again", picture: nil) { _ in }
         #expect(s.asked.count == 3); #expect((s.asked[2]["messages"] as? [Any])?.count == 4)
     }
+    @Test(arguments: [400, 422]) func anOnlineServerThatRejectsReasoningEffortIsAskedAgainWithoutIt(_ status: Int) async throws {
+        let s = Mock { $0["reasoning_effort"] == nil ? (200, ["ok"], 0) : (status, [], 0) }, b = brain(await s.start(), "a", key: "test-token")
+        #expect(try await b.ask("q", picture: nil) { _ in } == "ok")
+        #expect(s.asked.count == 2)
+        #expect(s.asked[0]["reasoning_effort"] as? String == "none")
+        #expect((s.asked[0]["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false])
+        #expect(s.asked[1]["reasoning_effort"] == nil); #expect(s.asked[1]["chat_template_kwargs"] == nil); #expect(s.asked[1]["temperature"] == nil)
+        _ = try await b.ask("again", picture: nil) { _ in }
+        #expect(s.asked.count == 3); #expect(s.asked[2]["reasoning_effort"] == nil)
+    }
+    @Test(arguments: [400, 422]) func anOnlineServerThatAlwaysRejectsTheOptionsGetsOnlyOneRetry(_ status: Int) async throws {
+        let s = Mock { _ in (status, [], 0) }, b = brain(await s.start(), "a", key: "test-token")
+        do {
+            _ = try await b.ask("q", picture: nil) { _ in }
+            Issue.record("Expected HTTP \(status) to fail")
+        } catch is Down {}
+        #expect(s.asked.count == 2)
+        #expect(s.asked[0]["reasoning_effort"] as? String == "none")
+        #expect((s.asked[0]["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false])
+        #expect(s.asked[1]["reasoning_effort"] == nil); #expect(s.asked[1]["chat_template_kwargs"] == nil)
+        let next = try JSONSerialization.jsonObject(with: b.request("next", nil).httpBody ?? Data()) as? [String: Any] ?? [:]
+        #expect(next["reasoning_effort"] != nil && next["chat_template_kwargs"] != nil)
+    }
+    @Test(arguments: [401, 500]) func onlineErrorsOtherThanRejectedOptionsKeepTheRequest(_ status: Int) async throws {
+        let s = Mock { _ in (status, [], 0) }, b = brain(await s.start(), "a", key: "test-token")
+        do {
+            _ = try await b.ask("q", picture: nil) { _ in }
+            Issue.record("Expected HTTP \(status) to fail")
+        } catch is Down {}
+        #expect(s.asked.count == (status == 500 ? 2 : 1))
+        #expect(s.asked.allSatisfy { $0["reasoning_effort"] as? String == "none" })
+    }
     /// The model writes its thoughts first, and only marks where they end. No step in them may run.
+    @Test(arguments: [false, true]) func keyedThoughtsAfterAPlainReply(_ thinks: Bool) async throws {
+        let tentative = #"{"do":"click","id":7}"#, final = #"{"do":"ask","say":"Which one?"}"#
+        let s = Mock { body in
+            if body["reasoning_effort"] != nil { return (400, ["Unknown field reasoning_effort"], 0) }
+            let count = (body["messages"] as? [Any])?.count ?? 0
+            return count == 2 ? (200, ["plain"], 0) : (200, [tentative + "\n", "no</th", "ink>", final], 0)
+        }
+        let b = brain(await s.start(), "a", thinks: thinks, key: "test-token"), g = Got()
+        try await b.warm()
+        b.ahead("never send this window")
+        #expect(!b.near && b.opening == nil && s.asked.isEmpty)
+        #expect(try await b.ask("q", picture: nil) { _ in } == "plain")
+        #expect(try await b.ask("again", picture: nil) { g.all.append($0) } == final)
+        #expect(g.all.joined() == final)
+        #expect(s.asked.count == (thinks ? 2 : 3))
+    }
+    @Test func failedWarmupDoesNotDisableOptions() async throws {
+        let s = Mock { _ in (422, [], 0) }, b = brain(await s.start(), "a")
+        try await b.warm()
+        #expect(s.asked.count == 2)
+        let next = try JSONSerialization.jsonObject(with: b.request("next", nil).httpBody ?? Data()) as? [String: Any] ?? [:]
+        #expect(next["reasoning_effort"] != nil && next["chat_template_kwargs"] != nil && next["stream_options"] != nil)
+    }
+    @Test func warmupCannotAuthorizeStepsBeforeTheEndOfThinking() async throws {
+        let tentative = #"{"do":"click","id":7}"#, final = #"{"do":"ask","say":"Which one?"}"#
+        let s = Mock { $0["stream"] as? Bool == true ? (200, [tentative, "</th", "ink>", final], 0) : (200, ["Ready."], 0) }
+        let b = brain(await s.start(), "a"), g = Got()
+        try await b.warm()
+        #expect(try await b.ask("q", picture: nil) { g.all.append($0) } == final)
+        #expect(g.all.joined() == final)
+    }
+    @Test func aRepeatedEndingNeedsAnUnambiguousEndOfStream() async throws {
+        let edit = #"{"do":"set","id":1,"value":"A"}"#
+        let done = #"{"do":"done","expect":[{"id":1,"value":"A"}]}"#
+        let loop = edit + "\n" + String(repeating: done + "\n", count: 12)
+        #expect(WebBrain.circles(loop))
+        let ended = "data: [DONE]\n\n"
+        let stop = "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n"
+        let length = "data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\n"
+        func event(_ piece: String) -> String { "data: {\"choices\":[{\"delta\":{\"content\":\(piece.json)}}]}\n\n" }
+        for suffix in [ended, stop, "", length + ended, "data: broken\n\n" + ended,
+                       event("</think>") + event(#"{"do":"ask","say":"Which one?"}"#) + ended,
+                       event(#"{"do":"click","id":1}"#) + ended, event(String(repeating: done + "\n", count: 100)) + ended] {
+            let stream = event(loop) + suffix
+            let s = Mock(rawStream: true) { body in
+                let warm = #"{"choices":[{"message":{"content":"Ready."}}]}"#
+                return (200, [body["stream"] as? Bool == true ? stream : warm], 0)
+            }
+            let b = brain(await s.start(), "loop"), g = Got()
+            try await b.warm()
+            if suffix == ended || suffix == stop {
+                let answer = try await b.ask("q", picture: nil) { g.all.append($0) }
+                #expect(answer == edit + "\n" + done)
+                #expect(g.all == [answer])
+                let next = try JSONSerialization.jsonObject(with: b.request("again", nil).httpBody ?? Data()) as? [String: Any]
+                let prior = (next?["messages"] as? [[String: Any]])?.dropLast().last
+                #expect(prior?["content"] as? String == answer)
+            } else {
+                do { _ = try await b.ask("q", picture: nil) { g.all.append($0) }; Issue.record("Unexpected recovery") }
+                catch is Down {}
+                #expect(g.all.isEmpty)
+            }
+        }
+        for bad in ["", "thinking", #"{"do":"click","id":1}"#, #"{"do":"set","value":"A"}"#] {
+            #expect(WebBrain.repeatedEnding(bad + "\n" + done + "\n" + done) == nil)
+        }
+    }
     @Test func thoughts() async throws {
         let s = Mock { _ in (200, ["maybe {\"do\":\"click\"}\n", "no</th", "ink>\n", "yes"], 0.01) }, b = brain(await s.start(), "a"), g = Got()
         for _ in 0..<2 { g.all = []; #expect(try await b.ask("q", picture: nil) { g.all.append($0) } == "\nyes"); #expect(g.all.joined() == "\nyes") }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TerpCore
 
@@ -16,8 +17,10 @@ enum Look {
     static let soft = Color.white.opacity(0.08)
     static let softer = Color.white.opacity(0.045)
 
-    static let ease = Animation.spring(response: 0.36, dampingFraction: 0.86)
-    static let quick = Animation.spring(response: 0.22, dampingFraction: 0.9)
+    /// With "Reduce motion" on, nothing springs: it only fades, and quickly.
+    @MainActor static var ease: Animation { still ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.86) }
+    @MainActor static var quick: Animation { still ? .easeOut(duration: 0.1) : .spring(response: 0.22, dampingFraction: 0.9) }
+    @MainActor private static var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }
 
 extension Font {
@@ -35,21 +38,30 @@ struct Mark: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var tone: Color { switch mood { case .off: Look.off; case .on, .working: Look.lime; case .ask: Look.amber; case .broken: Look.red } }
-    private var moves: Bool { mood == .on || mood == .working || speaking }
+    /// Without a microphone behind it, "on" stands still.
+    private var moves: Bool { !still && (speaking || mood == .working || mood == .on && levels != nil) }
 
+    /// At rest there is no clock at all: one that runs for nothing lays the whole window out again for every picture on the screen.
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 40, paused: !moves || still)) { t in
-            let time = t.date.timeIntervalSinceReferenceDate, bands = levels?.now ?? []
-            HStack(spacing: size * 0.095) {
-                ForEach(0..<5, id: \.self) { i in
-                    Capsule().fill(tone).frame(width: size * 0.115, height: max(size * 0.15, size * 0.86 * height(i, time, bands)))
-                }
-            }
-            .frame(width: size, height: size)
+        Group {
+            if moves { TimelineView(.animation(minimumInterval: 1 / 24)) { t in bars(t.date.timeIntervalSinceReferenceDate, levels?.now ?? []) } } else { bars(0, levels?.now ?? []) }
         }
         .accessibilityHidden(true)
     }
 
+    private func bars(_ time: Double, _ bands: [Float]) -> some View {
+        Canvas { ctx, canvasSize in
+            let barW = size * 0.115, gap = size * 0.095
+            let startX = (canvasSize.width - (barW * 5 + gap * 4)) / 2
+            let shading = GraphicsContext.Shading.color(tone)
+            for i in 0..<5 {
+                let h = max(size * 0.15, size * 0.86 * height(i, time, bands))
+                let rect = CGRect(x: startX + CGFloat(i) * (barW + gap), y: (canvasSize.height - h) / 2, width: barW, height: h)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: barW / 2), with: shading)
+            }
+        }
+        .frame(width: size, height: size)
+    }
     private func height(_ i: Int, _ t: Double, _ bands: [Float]) -> Double {
         if speaking { return 0.24 + 0.3 * abs(sin(t * 5.3 + Double(i) * 1.7)) + 0.24 * abs(sin(t * 8.1 - Double(i))) }
         if mood == .working { return still ? 0.4 : 0.36 + 0.24 * sin(t * 4.4 - Double(i) * 0.9) }
@@ -139,6 +151,21 @@ struct Empty: View {
             Text(hint).font(.system(size: 14)).foregroundStyle(Look.dim).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 470, alignment: .leading).padding(.vertical, 10)
+    }
+}
+
+/// ⌘F goes to it, Escape empties it.
+struct SearchBox: View {
+    @Binding var text: String
+    var name: String
+    @FocusState private var on: Bool
+    var body: some View {
+        HStack(spacing: 7) {
+            Button { on = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Look.dim) }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command).help("Search (⌘F)").accessibilityHidden(true)
+            TextField("Search", text: $text).textFieldStyle(.plain).font(.system(size: 14)).focused($on).onExitCommand { text = "" }.accessibilityLabel(name)
+            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Look.dim) }.buttonStyle(.plain).accessibilityLabel("Clear the search") }
+        }
+        .padding(.horizontal, 12).frame(width: 210, height: 32).background(Look.softer, in: .capsule).overlay(Capsule().strokeBorder(on ? .white.opacity(0.28) : Look.hair))
     }
 }
 

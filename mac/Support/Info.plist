@@ -12,11 +12,18 @@
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>CFBundleURLTypes</key><array><dict>
+		<key>CFBundleURLName</key><string>com.onlyterp.TerpPilot</string>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>CFBundleURLSchemes</key><array><string>terppilot</string></array>
+	</dict></array>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSMicrophoneUsageDescription</key><string>Terp listens only while you talk to it. Your speech becomes text on this Mac.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Terp listens during calls and, if enabled, for “Hey Terp” on this Mac. Apple transcribes locally unless you choose a speech server for calls.</string>
 	<key>NSSpeechRecognitionUsageDescription</key><string>Your speech becomes text on this Mac.</string>
 	<key>NSAppleEventsUsageDescription</key><string>For the things you ask for: pausing music, dark mode, and the like.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key><string>To tell you what is on your calendar when you ask, and to add an entry after you said yes.</string>
+	<key>NSRemindersFullAccessUsageDescription</key><string>To add, read and check off reminders when you ask for it.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Only if you choose a model that runs on another machine in your network.</string>
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>NSHumanReadableCopyright</key><string>See LICENSE in the TerpPilot repository.</string>
