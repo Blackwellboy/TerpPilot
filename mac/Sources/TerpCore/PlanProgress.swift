@@ -319,7 +319,8 @@ struct PlanProgress {
     }
     private var radios: RadioHistory
 
-    mutating func reserveRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
+    // A warning or an approval can still interrupt this proposal.
+    func prepareRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
         let retry = radios.pressed[s.key]?.contains(id) == true
         guard var proposed = edit, let now = proposed.radioBefore else { return !retry }
         if let last = radios.last, let group = now.fields[id]?.radioGroup,
@@ -334,10 +335,14 @@ struct PlanProgress {
                 proposed.clearedRadio = last.id
             }
         } else if retry { return false }
-        radios.pressed[s.key, default: []].insert(id)
-        radios.last = nil
         edit = proposed
         return true
+    }
+
+    // A press may reach the browser even when AX reports an error.
+    mutating func pressingRadio(_ id: Int, on s: Screen) {
+        radios.pressed[s.key, default: []].insert(id)
+        radios.last = nil
     }
 
     // A one-time insertion is spent before dispatch. A delayed read or a
