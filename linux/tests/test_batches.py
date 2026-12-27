@@ -203,6 +203,62 @@ def test_click_and_changed_in_one_reply_need_the_final_count():
     assert result.status == "done" and presses == calls == 2
 
 
+def test_another_three_layers_counts_from_the_initial_two():
+    plan = [[CLICK, done("Rendered layer 3")], [CLICK, LOOK], [CLICK, done("Rendered layer 5")]]
+    result, presses, calls = run(plan, lambda n: f"Rendered layer {2+n}", "Render another 3 layers")
+    assert result.status == "done" and presses == calls == 3
+
+
+@pytest.mark.parametrize("goal", ["Render another 3 layers", "Render the next 3 layers", "Render 3 more layers"])
+def test_a_relative_target_can_be_part_of_a_larger_job(goal):
+    plan = [[CLICK, LOOK], [CLICK, LOOK], [CLICK, done("Rendered layer 5 of 12")]]
+    result, presses, _ = run(plan, lambda n: f"Rendered layer {2+n} of 12", goal)
+    assert result.status == "done" and presses == 3
+
+
+@pytest.mark.parametrize("first", ["Ready", "Rendered layer 2 of 4", "Rendered layer 2 of 12"])
+def test_a_relative_target_needs_the_same_viable_job(first):
+    plan = [[CLICK, done("Rendered layer 3 of 20")], [CLICK, LOOK]]
+    result, presses, _ = run(plan, lambda n: "Rendered layer 3 of 20" if n else first, "Render another 3 layers")
+    assert result.status == "unproven" and presses == int(first.endswith("12"))
+
+
+def test_an_answer_cannot_count_existing_layers_as_new():
+    claim = {"do": "answer", "say": "Finished."}
+    result, presses, _ = run([claim], lambda n: "Rendered layer 3", "Render another 3 layers")
+    assert not presses and result.status == "unproven" and claim["say"] not in result.say
+
+
+def test_a_saved_preview_cannot_replace_a_missing_layer_count():
+    labels = ["Rendered layer 2", "Saving preview", "Preview saved"]
+    plan = [[CLICK, LOOK], [CLICK, LOOK], done("Preview saved")]
+    result, presses, _ = run(plan, labels.__getitem__, "Render 12 layers")
+    assert presses == 1 and result.status == "unproven" and "Finished." not in result.say
+
+
+@pytest.mark.parametrize("claim", [done("Preview saved"), {"do": "answer", "say": "Finished."}])
+def test_a_missing_count_blocks_a_claim_even_without_a_second_press(claim):
+    labels = ["Rendered layer 2", "Preview saved"]
+    result, presses, _ = run([[CLICK, LOOK], claim], labels.__getitem__, "Render 12 layers")
+    assert presses == 1 and result.status == "unproven" and claim["say"] not in result.say
+
+
+def test_missing_layer_count_can_return_without_another_press():
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layer 2")], title="Rendering")
+    screen.on_press = lambda s, _: s.swap(2, label="Saving preview")
+
+    def redraw(prompt):
+        assert "Saving preview" in prompt
+        screen.swap(2, label="Rendered layer 12")
+        return LOOK
+
+    brain = FakeBrain([CLICK, LOOK], redraw, done("Rendered layer 12"))
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run("Render 12 layers")
+    assert result.status == "done" and screen.pressed == [1] and len(brain.asked) == 3
+
+
 def test_a_jump_is_not_permission_for_another_press():
     labels = ["Rendered layers 0/12", "Rendered layers 3/12", "Rendered layers 12/12"]
     result, presses, calls = run([[CLICK, done()], [CLICK, done(labels[-1])]], labels.__getitem__)

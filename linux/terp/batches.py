@@ -7,7 +7,8 @@ from . import fields
 # is not a request to keep working. No inference from page or selection numbers.
 _JOB = re.compile(r"(?:please )?(?:(?:can|could|would|will) you (?:please )?)?"
                   r"(?:(?:finish|continue|keep) )?(render(?:ing)?|scan(?:ning)?|review(?:ing)?) "
-                  r"(?:all (?:of )?)?(?:the )?([1-9][0-9]{0,7}) (layer|frame|page|row|file|document)s?[.!?]?")
+                  r"(?:(another |(?:the )?next )|(?:all (?:of )?)?(?:the )?)([1-9][0-9]{0,7}) "
+                  r"(more )?(layer|frame|page|row|file|document)s?[.!?]?")
 _RESULT = {"render": "rendered", "review": "reviewed", "scan": "scanned"}
 
 
@@ -16,16 +17,22 @@ class Batch:
     def start(cls, goal, screen):
         match = _JOB.fullmatch(" ".join(goal.casefold().split()))
         if match and screen:
-            action, number, unit = match.groups()
-            return cls(screen, "scan" if action == "scanning" else action.removesuffix("ing"), number, unit)
+            action, relative, number, more, unit = match.groups()
+            return cls(screen, "scan" if action == "scanning" else action.removesuffix("ing"), number, unit, bool(relative or more))
 
-    def __init__(self, screen, action, number, unit):
+    def __init__(self, screen, action, number, unit, relative=False):
         self.window, self.url = fields.target(screen), screen.url
         self.browser, self.tab = screen.is_browser, self.selected_tab(screen)
         self.unit, self.total = unit, int(number)
         self.report = re.compile(rf"{_RESULT[action]} {unit}s? #?([0-9]{{1,8}})(?:(?: of | */ *)([0-9]{{1,8}}))?[.!]?")
         self.controls = {"adjust", "next", "advance", f"next {unit}", f"{action} next {unit}"}
-        self.current = self.read(screen)
+        # A relative request has one starting point. Neither a later redraw
+        # nor a second press can establish a different baseline or capacity.
+        first = self._report(screen)
+        self.starting = (first or (-1, None)) if relative else None
+        if self.starting and self.starting[0] >= 0:
+            self.total += self.starting[0]
+        self.current = self._checked(first)
         self.high, self.last = max(0, self.current or 0), 0
         self.known = self.current is not None
         self.prompted = 0
@@ -52,7 +59,7 @@ class Batch:
             return None
         return row.id, row.kind, row.label, row.hint, row.value, row.url, row.selected, identity
 
-    def read(self, screen):
+    def _report(self, screen):
         """None for no matching report. A conflicting report must never earn a turn."""
         if not self.same(screen):
             return None
@@ -64,10 +71,25 @@ class Batch:
             return None
         # An incomplete view can expose a counter but may hide a conflicting one.
         if len(seen) == 1 and not screen.partial and screen.dialog is None:
-            n, total = seen.pop()
-            if n <= self.total and total in (None, self.total):
-                return n
-        return -1
+            return seen.pop()
+        return -1, None
+
+    def _checked(self, report):
+        if self.starting and self.starting[0] < 0:
+            return -1
+        if report is None:
+            return None
+        n, capacity = report
+        if self.starting:
+            start, original = self.starting
+            if n < start or capacity != original or capacity is not None and capacity < self.total:
+                return -1
+        elif capacity not in (None, self.total):
+            return -1
+        return n if n <= self.total else -1
+
+    def read(self, screen):
+        return self._checked(self._report(screen))
 
     def observe(self, screen, turn, control):
         old, self.current = self.current, self.read(screen)
