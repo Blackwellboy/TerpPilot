@@ -18,6 +18,17 @@ SESSIONS = "Manage my sessions while I am away"
 MONITOR = "Watch this window until I tell you to stop"
 
 
+class PageClock:
+    # Stage changes synchronously on every click. Skip only the planner's
+    # fixed pause for a page to update, keeping the real clock for limits.
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, seconds):
+        if seconds != .06:
+            time.sleep(seconds)
+
+
 class Stage(rig.Page):
     def __init__(self, game=False):
         self.buttons = sorted(set(PLAY)) if game else ["Adjust"]
@@ -275,7 +286,7 @@ class Turns(unittest.TestCase):
         w = rig.Native(dict(role="Edit", label="Start", value="09:00"), title="Schedule", app="practice.exe", url="")
         progress = horizon.Progress(w)
         step = dict(do="set", id=1, value="10:01")
-        before = horizon.target(w), "set", (1, "Edit", "Start", hash("09:00"))
+        before = progress.before(w, step, "Set Start", "")
         actions = [(step, before)]
         self.assertFalse(progress.checked_clock(w, actions))    # ignored
         w.rows[1]["value"] = "10:02"
@@ -290,8 +301,8 @@ class Turns(unittest.TestCase):
         self.assertFalse(progress.checked_clock(w, actions * 2))
         self.assertFalse(progress.checked_clock(w, [(dict(step, add=True), before)]))
         self.assertTrue(progress.checked_clock(w, actions))
+        again = progress.before(w, step, "Set Start", "")
         w.rows[1]["value"] = "10:03"
-        again = horizon.target(w), "set", (1, "Edit", "Start", hash("10:01"))
         self.assertFalse(progress.checked_clock(w, [(dict(step, value="10:03"), again)]))
 
     def test_schedule_values_are_edits_not_clock_ticks(self):
@@ -438,6 +449,1125 @@ class Turns(unittest.TestCase):
                 result = p.run(goal, w, pilot.LOCAL_TURNS, d)
                 self.assertEqual((result["status"], result["calls"], len(result["steps"])), (status, 19, 18))
                 self.assertEqual(w.rows[1]["value"] if edit else w.words, "Label 18" if edit else "Rendered layer 18")
+
+    def render_layers(self, layer, max_calls, stop_at=None):
+        w = Stage()
+        w.mark("Rendered layer 0")
+        def click(row):
+            w.did.append(row["label"])
+            w.mark(f"Rendered layer {layer(len(w.did))}")
+        w.click = click
+        def plan(text):
+            if len(w.did) == stop_at:
+                p.halted = True    # Stop while the next click is being planned
+            if w.words == "Rendered layer 600":
+                return [dict(do="done", expect=[dict(shows=w.words)])]
+            return "click 1\nlook\n"
+        p, d = planner(w, plan)
+        p.brain.max_calls = max_calls
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Finish rendering all 600 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertLessEqual(len(p.brain.prompts), max_calls, (len(w.did), w.words))
+        self.assertEqual(set(w.did), {"Adjust"})
+        return result, w
+
+    def test_repeated_layers_outliving_recent_scenes_do_not_renew_turns(self):
+        result, w = self.render_layers(lambda n: n % 98, 160)
+        self.assertIn(result["status"], ("unverified", "ask"))
+        self.assertGreaterEqual(len(w.did), 98)
+        self.assertLessEqual(len(w.did), 97 + horizon.PATIENCE)
+
+    def test_one_layer_cannot_prove_the_requested_total(self):
+        for kind in ("early", "changed", "first reply", "wrong answer", "recover"):
+            with self.subTest(kind=kind):
+                w = Stage()
+                w.mark("Rendered layer 0")
+                early = False
+                def plan(text):
+                    nonlocal early
+                    n = len(w.did)
+                    if kind == "first reply" and not n:
+                        return [dict(do="click", id=1), dict(do="done", say="Finished.", expect=[dict(shows="Rendered layer 1")])]
+                    if n >= (1 if kind == "first reply" else 3) and not (kind == "recover" and early and n < 12):
+                        early = True
+                        check = dict(changed=0) if kind == "changed" else dict(shows=w.words)
+                        return [dict(do="answer" if kind == "wrong answer" else "done", say="Finished.", expect=[check])]
+                    return "click 1\nlook\n"
+                p, d = planner(w, plan)
+                p.brain.max_calls = 19
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Finish rendering all 12 layers", w, pilot.LOCAL_TURNS, d)
+                if kind == "recover":
+                    self.assertEqual((result["status"], len(w.did)), ("done", 12))
+                    self.assertIn("3 of 12", p.brain.prompts[4])
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertEqual(len(w.did), 1 if kind == "first reply" else 3)
+                    self.assertIn(f"{len(w.did)} of 12", result["say"])
+                    self.assertNotIn("Finished", result["say"])
+
+    def test_only_the_latest_press_approval_blocks_a_batch_retry(self):
+        for approved in (1, 2):
+            with self.subTest(approved=approved):
+                w, asked = Stage(), []
+                w.mark("Rendered layer 0")
+
+                def plan(text):
+                    if len(p.brain.prompts) == 3 or len(w.did) == 3:
+                        return [dict(do="done", say="Finished.", expect=[dict(shows=w.words)])]
+                    return "click 1\nlook\n"
+
+                p, d = planner(w, plan)
+                p.brain.max_calls = 6
+                p.risk = lambda *a: "Adjust this layer" if len(w.did) + 1 == approved else None
+                p.approve = lambda *a: asked.append(len(w.did) + 1) or True
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 3 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(asked, [approved])
+                if approved == 1:
+                    self.assertEqual((result["status"], w.did, w.words), ("done", ["Adjust"] * 3, "Rendered layer 3"))
+                    self.assertIn("2 of 3", p.brain.prompts[3])
+                else:
+                    self.assertEqual((len(p.brain.prompts), w.did), (3, ["Adjust"] * 2))
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("Finished", result["say"])
+
+    def test_another_three_layers_are_counted_from_the_starting_layer(self):
+        for goal in ("Render another 3 layers", "Render another 3 layers in Practice",
+                     'Render another 3 layers in "Practice"'):
+            with self.subTest(goal=goal):
+                self.check_another_three_layers(goal)
+
+    def check_another_three_layers(self, goal):
+        w = Stage()
+        w.mark("Rendered layer 2")
+        early = False
+
+        def click(row):
+            w.did.append(row["label"])
+            w.mark(f"Rendered layer {2 + len(w.did)}")
+
+        def plan(text):
+            nonlocal early
+            if w.words == "Rendered layer 3" and not early:
+                early = True
+                return [dict(do="done", say="Finished.", expect=[dict(shows=w.words)])]
+            if len(w.did) < 3:
+                return "click 1\nlook\n"
+            return [dict(do="done", expect=[dict(shows="Rendered layer 5")])]
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 6
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+        self.assertTrue(early)
+        self.assertEqual((result["status"], len(w.did), w.words), ("done", 3, "Rendered layer 5"))
+
+    def test_a_rollback_after_three_extra_layers_cannot_reopen_the_batch(self):
+        w = Stage()
+        count = lambda n: f"Rendered layer {n} of 12"
+        w.mark(count(2))
+        observed = []
+
+        def click(row):
+            w.did.append(w.words)
+            w.mark(count(2 + len(w.did)))
+
+        def plan(text):
+            observed.append(w.words)
+            if len(w.did) < 2:
+                return "click 1\nlook\n"
+            if len(w.did) == 2:
+                return "click 1\nclick 1\nlook\n"  # The second click is already queued.
+            if len(w.did) > 3:
+                return [dict(do="fail", say="An extra press was dispatched.")]
+            if w.words == count(5):
+                w.mark("Saving preview")
+                return "look\n"
+            if w.words == "Saving preview":
+                w.mark(count(4))
+                return "look\n"
+            return "click 1\nlook\n"  # A fresh plan after the rollback.
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 7
+        clock = Mock(wraps=time)
+        clock.perf_counter.side_effect = range(11, 1000, 11)  # Let the preview wait expire without sleeping.
+        with patch.object(pilot, "time", PageClock()), patch.object(pilot.proof, "time", clock):
+            result = p.run("Render another 3 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(observed, [count(2), count(3), count(4), count(5), "Saving preview", count(4)])
+        self.assertEqual(w.did, [count(2), count(3), count(4)])
+        self.assertIn(result["status"], ("unproven", "unverified"))
+
+    def test_relative_counts_require_an_unchanged_capacity(self):
+        for goal, initial, seen, expected in (
+                ("Render the next 3 layers", "Rendered layer 8 of 12", "Rendered layer 9 of 12", 3),
+                ("Render 3 more layers", "Rendered layer 8 of 12", "Rendered layer 9 of 12", 3),
+                ("Render another 3 layers", "Rendered layer 8 of 12", "Rendered layer 9 of 30", 1),
+                ("Render another 3 layers", "Rendered layer 8 of 12", "Rendered layer 9", 1),
+                ("Render another 3 layers", "Rendered layer 8 of 12", "Rendered layer 7 of 12", 1),
+                ("Render another 3 layers", "Rendered layer 8 of 10", "", 0),
+                ("Render another 3 layers", "No starting count", "", 0)):
+            with self.subTest(goal=goal, initial=initial, seen=seen):
+                w = Stage()
+                w.mark(initial)
+
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(seen if len(w.did) == 1 else f"Rendered layer {8 + len(w.did)} of 12")
+
+                def plan(text):
+                    if len(w.did) < 3:
+                        return "click 1\nlook\n"
+                    return [dict(do="done", expect=[dict(shows=w.words)])]
+
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 5
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(len(w.did), expected)
+                if expected == 3:
+                    self.assertEqual((result["status"], w.words), ("done", "Rendered layer 11 of 12"))
+                else:
+                    self.assertEqual(result["status"], "unproven")
+
+    def test_a_saved_preview_cannot_replace_the_missing_layer_count(self):
+        for kind in ("done", "answer", "restored", "retry"):
+            with self.subTest(kind=kind):
+                w = Stage()
+                w.mark("Rendered layer 2")
+                last = "Rendered layer 12" if kind == "restored" else "Preview saved"
+
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("Saving preview" if len(w.did) == 1 else last)
+
+                def plan(text):
+                    if not w.did or kind == "retry":
+                        return "click 1\nlook\n"
+                    if w.words == "Saving preview":
+                        w.mark(last)  # A passive update, without another press.
+                        return "look\n"
+                    return [dict(do="answer" if kind == "answer" else "done", say="All 12 rendered.", expect=[dict(shows=last)])]
+
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(w.did), w.words), (1, "Saving preview" if kind == "retry" else last))
+                if kind == "restored":
+                    self.assertEqual(result["status"], "done")
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("All 12 rendered", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_the_first_render_count_must_not_come_from_chat(self):
+        for source in ("RenderStatus", "Chat"):
+            with self.subTest(source=source):
+                w = Stage()
+                w.app, w.url = "practice.exe", ""
+                w.rows[2].update(element_index=2, automation_id="RenderStatus")
+                w.rows[3] = dict(w.rows[2], id=3, element_index=3, automation_id="Chat",
+                                 label="Waiting for a message", at=(450, 80, 650, 110))
+                observed = []
+
+                def read():
+                    w.old = False
+                    return w
+
+                def click(row):
+                    w.did.append(row["label"])
+                    w.rows[2]["label"] = "Saving preview"
+
+                def plan(text):
+                    observed.append((w.rows[2]["label"], w.rows[3]["label"]))
+                    if not w.did:
+                        return "click 1\nlook\n"
+                    if len(observed) == 2:
+                        w.rows[2 if source == "RenderStatus" else 3]["label"] = "Rendered layer 12"
+                        return "look\n"
+                    return [dict(do="done", say="All 12 rendered.", expect=[dict(shows="Rendered layer 12")])]
+
+                w.read, w.click = read, click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                clock = Mock(wraps=time)
+                clock.perf_counter.side_effect = range(11, 1000, 11)
+                with patch.object(pilot, "time", PageClock()), patch.object(pilot.proof, "time", clock):
+                    result = p.run("Render all 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Adjust"])
+                self.assertEqual(observed[:2], [("Ready", "Waiting for a message"), ("Saving preview", "Waiting for a message")])
+                self.assertIn("Rendered layer 12", observed[2])
+                if source == "RenderStatus":
+                    self.assertEqual(result["status"], "done")
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("All 12 rendered", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_chat_cannot_replace_the_render_counter(self):
+        for source, counter_id, chat_id in (
+                ("counter", "RenderStatus", "Chat"), ("chat", "RenderStatus", "Chat"),
+                ("chat reusing index", "RenderStatus", "Chat"),
+                ("counter", "", ""), ("chat reusing index", "", ""), ("chat", "Status", "Status")):
+            with self.subTest(source=source, counter_id=counter_id, chat_id=chat_id):
+                w = Stage()
+                w.app, w.url = "practice.exe", ""
+                # This stand-in uses a native document (no URL). A successful
+                # native read refreshes the rows and clears the old flag.
+                def read():
+                    w.old = False
+                    return w
+
+                w.read = read
+                w.rows[2].update(element_index=2, automation_id=counter_id, label="Rendered layer 11")
+                w.rows[3] = dict(w.rows[2], id=3, element_index=3, automation_id=chat_id, label="Waiting for a message",
+                                 at=(450, 80, 650, 110))
+
+                def click(row):
+                    w.did.append(row["label"])
+                    if source == "counter":
+                        w.rows[2] = dict(w.rows[2], label="Rendered layer 12")
+                    else:
+                        # The render status disappeared. Re-enumeration may give its number to Chat.
+                        del w.rows[2]
+                        i = 2 if source == "chat reusing index" else 3
+                        w.rows[i] = dict(w.rows.pop(3), id=i, element_index=i, label="Rendered layer 12")
+
+                def plan(text):
+                    if not w.did:
+                        return "click 1\nlook\n"
+                    return [dict(do="done", say="All 12 rendered.", expect=[dict(shows="Rendered layer 12")])]
+
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Adjust"])
+                self.assertTrue(w.holds(dict(shows="Rendered layer 12")))
+                if source == "counter":
+                    self.assertEqual(result["status"], "done")
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("All 12 rendered", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_a_layer_number_alone_cannot_prove_the_batch_total(self):
+        for label in ("Rendered layer #12", "Rendered 12 of 12 layers"):
+            with self.subTest(label=label):
+                w = Stage()
+
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(label)
+
+                def plan(text):
+                    if not w.did:
+                        return "click 1\nlook\n"
+                    return [dict(do="done", say="All 12 rendered.", expect=[dict(shows=label)])]
+
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render all 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.did, w.words), (["Adjust"], label))
+                self.assertTrue(w.holds(dict(shows=label)))
+                if label == "Rendered 12 of 12 layers":
+                    self.assertEqual(result["status"], "done")
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("All 12 rendered", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_consecutive_layer_numbers_do_not_earn_more_turns(self):
+        goal, step = "Render all 12 layers", dict(do="click", id=1)
+        for pattern, earns in (("Rendered layer #{}", False), ("Rendered {} of 12 layers", True)):
+            with self.subTest(pattern=pattern):
+                w = Stage()
+                w.mark(pattern.format(11))
+                progress = horizon.Progress(w)
+                progress.view(w, goal)
+                prior = progress.snapshot(w, step, goal, "")
+                w.mark(pattern.format(12))
+                actions = [(step, prior)] if prior else []
+                self.assertEqual(progress.extend(horizon.MOST, w, actions, goal, ""), earns)
+                self.assertEqual(progress.limit > horizon.MOST, earns)
+
+    def test_render_count_before_the_unit_must_reach_the_requested_total(self):
+        for n in (4, 12):
+            with self.subTest(n=n):
+                w = Stage()
+                w.mark(f"Rendered {n - 1} of 12 layers")
+
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(f"Rendered {n} of 12 layers")
+
+                def plan(text):
+                    if not w.did:
+                        return "click 1\nlook\n"
+                    return [dict(do="done", say="All 12 rendered.", expect=[dict(shows=w.words)])]
+
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.did, w.words), (["Adjust"], f"Rendered {n} of 12 layers"))
+                if n == 12:
+                    self.assertEqual(result["status"], "done")
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("All 12 rendered", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_an_unrelated_counter_does_not_block_done(self):
+        w = Stage()
+        w.mark("Rendered layer 0")
+        p, d = planner(w, lambda t: "click 1\nlook\n" if len(w.did) < 3 else
+                       [dict(do="done", expect=[dict(shows="Rendered layer 3")])])
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Click Adjust three times. Do not render 12 layers.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((result["status"], len(w.did)), ("done", 3))
+
+    def test_batch_proof_needs_a_fresh_counter_bound_to_this_job(self):
+        w, step = Stage(), dict(do="click", id=1)
+        w.url = ""  # Native rows stay stale until the next successful read.
+        w.title = "Scene B"
+        goal = "Render 12 layers"
+        w.mark("Rendered layer 2")
+        prior = horizon.Progress.before(w, step, goal, "")
+        w.mark("Rendered layer 3")
+        p = horizon.Progress(w)
+        self.assertFalse(p.incomplete_batch(w, goal))
+        p.clicked(prior)
+        self.assertFalse(p.incomplete_batch(w, goal)[0])
+        self.assertIn("3 of 12", p.incomplete_batch(w, goal)[1])
+        p.extend(1, w, [(step, prior)], goal, "")
+        self.assertTrue(p.incomplete_batch(w, goal)[0])
+        for text in ("Render 12 layers in Scene A", "Search for how to render 12 layers",
+                     "Click Adjust and type render 12 layers", "Stop rendering 12 layers",
+                     "Render 12 layers, then don't render 12 layers", 'Type "render 12 layers"'):
+            other = horizon.Progress(w)
+            w.mark("Rendered layer 2")
+            previous = other.before(w, step, text, "")
+            w.mark("Rendered layer 3")
+            if previous:
+                other.clicked(previous)
+            self.assertFalse(other.incomplete_batch(w, text), text)
+        for attr, value in (("read_out", False), ("partial", True), ("old", True)):
+            with patch.object(w, attr, value, create=True):
+                self.assertFalse(p.incomplete_batch(w, goal)[0], attr)
+                self.assertNotIn("3 of 12", p.incomplete_batch(w, goal)[1], attr)
+        w.at["window_id"] = 9
+        self.assertFalse(p.incomplete_batch(w, goal)[0])
+
+    def test_conflicting_counts_cannot_trigger_another_click(self):
+        for reason in ("different total", "two counters", "consequential action", "confirmation"):
+            with self.subTest(reason=reason):
+                w = Stage()
+                submit = reason == "consequential action"
+                verb = "Submitted order" if submit else "Rendered layer"
+                if reason == "confirmation":
+                    w.rows[1]["label"] = "Confirm"
+                w.mark(f"{verb} 0")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(f"{verb} 1" + (" of 1" if reason == "different total" else ""))
+                    if reason == "two counters":
+                        w.rows[3] = dict(w.rows[2], element_index=3, label="Rendered layer 2")
+                w.click = click
+                def plan(text):
+                    if len(p.brain.prompts) == 2:
+                        return [dict(do="done", say="Finished.", expect=[dict(shows=w.words)])]
+                    return "click 1\nlook\n"
+                p, d = planner(w, plan)
+                p.approve = lambda *a, **kw: True
+                p.brain.max_calls = 5
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Submit 12 orders" if submit else "Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(p.brain.prompts), len(w.did), result["status"]), (2, 1, "unproven"))
+
+    def test_misleading_layer_receipts_never_invite_a_retry(self):
+        for reason in ("late", "jump", "wrong total", "partial", "unchanged", "backward", "mixed", "slash"):
+            with self.subTest(reason=reason):
+                w = Stage()
+                if reason != "late":
+                    w.mark("Rendered layer 0")
+
+                def click(row):
+                    w.did.append(row["label"])
+                    n = len(w.did)
+                    w.mark(f"Rendered layer {n}")
+                    if n == 1:
+                        if reason == "jump":
+                            w.mark("Rendered layer 3")
+                        elif reason == "wrong total":
+                            w.mark("Rendered layer 12 of 20")
+                        elif reason == "slash":
+                            w.mark("Rendered layers 3/12")
+                        elif reason == "mixed":
+                            w.rows[3] = dict(w.rows[2], id=3, element_index=3, label="Rendered layer 0")
+                    elif reason == "partial":
+                        w.partial = True
+                    else:
+                        w.mark("Rendered layer 1" if reason == "unchanged" else "Rendered layer 0")
+
+                def plan(text):
+                    if len(w.did) == steps and len(p.brain.prompts) == steps + 1:
+                        return [dict(do="done", say="All 12 rendered.", expect=[dict(shows=w.words)])]
+                    return "click 1\nlook\n"
+
+                steps = 2 if reason in ("partial", "unchanged", "backward") else 1
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = steps + 3
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(w.did), len(p.brain.prompts)), (steps, steps + 1))
+                self.assertIn(result["status"], ("unproven", "unverified"))
+                self.assertNotIn("All 12 rendered", result["say"])
+
+    def test_a_jump_then_a_rebound_cannot_invite_another_press(self):
+        w = Stage()
+        w.mark("Rendered layers 0/12")
+
+        def click(row):
+            w.did.append(row["label"])
+            n = len(w.did)
+            w.mark(f"Rendered layers {8 if n != 2 else 7}/12")
+            w.title = f"Preview {n}"  # A different scene even on the second visit to 8.
+
+        def plan(text):
+            if len(p.brain.prompts) == 4:
+                return [dict(do="done", say="Finished.", expect=[dict(shows=w.words)])]
+            if len(w.did) > 3:
+                return [dict(do="fail", say="An extra press was dispatched.")]
+            return "click 1\nlook\n"
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 6
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((len(w.did), len(p.brain.prompts), w.words), (3, 4, "Rendered layers 8/12"))
+        self.assertIn(result["status"], ("unproven", "unverified"))
+        self.assertNotIn("Finished", result["say"])
+
+    def test_the_initial_count_is_a_floor_for_renewal(self):
+        w, step, goal = Stage(), dict(do="click", id=1), "Render 12 layers"
+        w.mark("Rendered layers 8/12")
+        progress = horizon.Progress(w)
+        for calls, n in enumerate((7, 8, 9), horizon.MOST):
+            prior = progress.before(w, step, goal, "")
+            progress.clicked(prior)
+            w.mark(f"Rendered layers {n}/12")
+            progress.extend(calls, w, [(step, prior)], goal, "")
+            self.assertEqual(progress.limit, calls + horizon.PATIENCE if n == 9 else horizon.MOST, n)
+            self.assertEqual(progress.incomplete_batch(w, goal)[0], n == 9, n)
+
+    def test_a_partial_count_and_an_unrelated_change_cannot_prove_completion(self):
+        w = Stage()
+        w.mark("Rendered layers 3/12")
+        w.partial = True
+        w.rows[3] = dict(w.rows[2], id=3, label="Preview pending")
+
+        def plan(text):
+            w.rows = {**w.rows, 3: dict(w.rows[3], label="Preview ready")}
+            return [dict(do="done", say="All 12 rendered.", expect=[dict(shows="Preview ready")])]
+
+        p, d = planner(w, plan)
+        p.brain.max_calls = 3
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertIn(result["status"], ("unproven", "unverified"))
+        self.assertNotIn("All 12 rendered", result["say"])
+        self.assertFalse(result.get("proof"))
+        self.assertFalse(w.did)
+
+    def test_a_delayed_final_count_is_read_without_replaying_the_click(self):
+        for outcome in ("done", "stopped", "unchanged"):
+            with self.subTest(outcome=outcome):
+                w, reads = Stage(), []
+                w.mark("Rendered layers 11/12")
+
+                def read():
+                    if w.did:
+                        if len(reads) == 1 and outcome != "unchanged":
+                            w.mark("Rendered layers 12/12")
+                            if outcome == "stopped":
+                                p.halted = True  # Stop arrived during the read that would prove success.
+                        reads.append(w.words)
+                        if len(reads) > 128:
+                            p.halted = True  # Bound a broken polling loop in the fixture.
+                    return w
+
+                w.read = read
+                w.click = lambda row: w.did.append(row["label"])
+                check = dict(shows="Rendered layers 12/12")
+                p, d = planner(w, lambda _: [dict(do="click", id=1), dict(do="done", expect=[check])])
+                p.brain.max_calls = 2
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(p.brain.prompts), w.did), (1, ["Adjust"]))
+                self.assertGreaterEqual(len(reads), 2)
+                self.assertLessEqual(len(reads), 128)
+                self.assertEqual(reads[0], "Rendered layers 11/12")
+                if outcome == "unchanged":
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                else:
+                    self.assertEqual((result["status"], reads[1]), (outcome, "Rendered layers 12/12"))
+                self.assertEqual(result.get("proof") or [], [check] if outcome == "done" else [])
+
+    def test_a_same_reply_completion_reads_the_last_click_before_deciding(self):
+        for outcome in ("stopped", "unproven", "done"):
+            with self.subTest(outcome=outcome):
+                w = Stage()
+                w.mark("Rendered layer 0")
+                read = w.read
+                def update(*args, **kw):
+                    if len(w.did) == 2:
+                        if outcome == "stopped":
+                            p.halted = True
+                        w.mark("Rendered layer 12")
+                    return read(*args, **kw)
+
+                def plan(text):
+                    if len(w.did) == 1:
+                        check = dict(shows="Rendered layer 12") if outcome == "done" else dict(changed=0)
+                        return [dict(do="click", id=1), dict(do="done", say="Finished.", expect=[check])]
+                    return "click 1\nlook\n"
+
+                w.read = update
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(w.did), len(p.brain.prompts)), (2, 2))
+                self.assertEqual(result["status"], outcome)
+                if outcome == "unproven":
+                    self.assertIn("12 of 12", result["say"])
+
+    def test_cold_batch_claim_needs_the_requested_total(self):
+        for kind in ("done", "answer"):
+            for label in ("Rendered layer 3", "Rendered layer 12 of 20", "Rendered layers 13/12", "two counters"):
+                with self.subTest(kind=kind, label=label):
+                    w = Stage()
+                    w.mark("Rendered layer 12" if label == "two counters" else label)
+                    if label == "two counters":
+                        w.rows[3] = dict(w.rows[2], id=3, element_index=3, label="Rendered layer 3")
+                    p, d = planner(w, lambda _: [dict(do=kind, say="Finished.", expect=[dict(shows=w.words)])])
+                    p.brain.max_calls = 3
+                    with patch.object(pilot, "time", PageClock()):
+                        result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                    self.assertEqual(w.did, [])
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("Finished", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_launcher_ready_does_not_claim_the_renderers_counter(self):
+        for leave in (False, True):
+            with self.subTest(leave=leave):
+                launcher, renderer = Stage(), Stage()
+                launcher.title = "Launcher"
+                launcher.rows[2].update(automation_id="LauncherStatus", label="Ready")
+                renderer.title, renderer.url = "Renderer", "https://practice.invalid/renderer"
+                renderer.at = dict(pid=2, window_id=9)
+                renderer.rows[2]["automation_id"] = "RenderStatus"
+                renderer.mark("Rendered layers 10/12")
+
+                def click(row):
+                    renderer.did.append(row["label"])
+                    renderer.mark(f"Rendered layers {10 + len(renderer.did)}/12")
+
+                def plan(text):
+                    if len(p.brain.prompts) == 1:
+                        return [dict(do="open", app="Renderer")]
+                    if leave and len(renderer.did) == 1:
+                        return [dict(do="open", app="Launcher", say="Finished.")]
+                    if len(renderer.did) < 2:
+                        return "click 1\nlook\n"
+                    return [dict(do="done", expect=[dict(shows="Rendered layers 12/12")])]
+
+                renderer.click = click
+                p, d = planner(launcher, plan)
+                p.brain.max_calls = 5
+                d.open = Mock(side_effect=[renderer, launcher])
+                d.current = lambda: p.window
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", launcher, pilot.LOCAL_TURNS, d)
+                d.open.assert_called_once_with("Renderer")
+                self.assertFalse(launcher.did)
+                self.assertIs(p.window, renderer)
+                if leave:
+                    self.assertEqual((renderer.did, renderer.words), (["Adjust"], "Rendered layers 11/12"))
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                else:
+                    self.assertEqual((result["status"], renderer.did, renderer.words),
+                                     ("done", ["Adjust"] * 2, "Rendered layers 12/12"))
+
+    def test_opening_a_window_is_not_a_render_receipt(self):
+        for case in ("ready", "during preparation", "late count", "different window"):
+            with self.subTest(case=case):
+                desktop, renderer = Stage(), Stage()
+                desktop.title = "Desktop"
+                desktop.mark("Loading")
+                renderer.at = dict(pid=2, window_id=9)
+                renderer.title = "Practice"
+                renderer.mark("Ready")
+
+                def plan(text):
+                    if len(p.brain.prompts) == 1:
+                        if case == "late count":
+                            desktop.mark("Rendered layers 2/12")
+                        return [dict(do="open", app="Practice", say="Finished.")]
+                    if case == "different window":
+                        renderer.at = dict(pid=2, window_id=10)
+                        renderer.mark("Rendered layers 12/12")
+                    return [dict(do="done", say="Finished.")]
+
+                p, d = planner(desktop, plan)
+                if case == "during preparation":
+                    send = p.emit
+
+                    def present(event, *args, **kw):
+                        if event == "doing" and kw.get("step", {}).get("do") == "open":
+                            desktop.mark("Rendered layers 2/12")
+                        return send(event, *args, **kw)
+
+                    p.emit = present
+                p.brain.max_calls = 4
+                d.open = Mock(return_value=renderer)
+                d.current = lambda: p.window
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", desktop, pilot.LOCAL_TURNS, d)
+                if case in ("late count", "during preparation"):
+                    d.open.assert_not_called()
+                else:
+                    d.open.assert_called_once_with("Practice")
+                self.assertFalse(desktop.did or renderer.did)
+                self.assertIn(result["status"], ("ask", "unproven", "unverified", "stopped"))
+                self.assertNotIn("Finished", result["say"])
+
+    def test_named_extra_layers_start_in_the_requested_renderer(self):
+        goal = "Render another 3 layers in Practice"
+        for case in ("match", "wrong request", "wrong app opened", "different window"):
+            with self.subTest(case=case):
+                desktop = rig.Native(title="Desktop", app="explorer.exe", url="")
+                renderer = Stage()
+                renderer.at = dict(pid=2, window_id=9)
+                renderer.title = "Other" if case == "wrong app opened" else "Practice"
+                renderer.mark("Rendered layer 2 of 12")
+
+                def click(row):
+                    renderer.did.append(renderer.words)
+                    renderer.mark(f"Rendered layer {2 + len(renderer.did)} of 12")
+
+                def plan(text):
+                    if len(p.brain.prompts) == 1:
+                        return [dict(do="open", app="Other" if case == "wrong request" else "Practice")]
+                    if case == "different window" and len(renderer.did) == 1:
+                        # A second window of the same app has the same title and control layout.
+                        renderer.at = dict(pid=2, window_id=10)
+                        renderer.mark("Rendered layer 5 of 12")
+                    elif len(renderer.did) < 3:
+                        return "click 1\nlook\n"
+                    return [dict(do="done", say="Finished.", expect=[dict(shows="Rendered layer 5 of 12")])]
+
+                renderer.click = click
+                p, d = planner(desktop, plan)
+                p.brain.max_calls = 6
+                d.open = Mock(return_value=renderer)
+                d.current = lambda: p.window
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run(goal, desktop, pilot.LOCAL_TURNS, d)
+                self.assertFalse(desktop.did)
+                if case == "wrong request":
+                    d.open.assert_not_called()
+                else:
+                    d.open.assert_called_once_with("Practice")
+                if case == "match":
+                    self.assertEqual(renderer.did, [f"Rendered layer {n} of 12" for n in (2, 3, 4)])
+                    self.assertEqual((result["status"], renderer.words), ("done", "Rendered layer 5 of 12"))
+                else:
+                    self.assertEqual(renderer.did, ["Rendered layer 2 of 12"] if case == "different window" else [])
+                    if case == "different window":
+                        self.assertEqual((renderer.at["window_id"], renderer.words), (10, "Rendered layer 5 of 12"))
+                    self.assertIn(result["status"], ("ask", "unproven", "unverified", "stopped"))
+                    self.assertNotIn("Finished", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_navigation_cannot_leave_an_incomplete_batch_and_claim_success(self):
+        for step in (dict(do="open", app="Notepad"), dict(do="go", url="https://practice.invalid/elsewhere"),
+                     dict(do="window", window=2), dict(do="tab", id=2)):
+            with self.subTest(step=step):
+                w, other = Stage(), Stage()
+                w.mark("Rendered layers 3/12")
+                other.title, other.url = "Unrelated", "https://practice.invalid/elsewhere"
+                if step["do"] in ("open", "window"):
+                    other.at = dict(pid=2, window_id=9)
+                p, d = planner(w, lambda _: [dict(step, say="Finished.")])
+                p.brain.max_calls = 3
+                navigate = Mock(return_value=other)
+                d.open = d.go = d.view = d.tab = navigate
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                navigate.assert_not_called()
+                self.assertIn(result["status"], ("unproven", "unverified"))
+                self.assertNotIn("Finished", result["say"])
+                self.assertFalse(result.get("proof"))
+
+    def test_batch_checks_follow_windows_read_together(self):
+        from across import Across
+
+        for case in ("already finished", "leave unfinished", "wrong renderer", "finish normally"):
+            with self.subTest(case=case):
+                source, other = Stage(), Stage()
+                leaving = case in ("leave unfinished", "wrong renderer")
+                source.title = "Renderer A" if leaving else "Transcript"
+                if leaving:
+                    source.mark("Rendered layers 3/12")
+                other.title = "Transcript" if case == "leave unfinished" else "Renderer B"
+                other.at, other.url = dict(window_id=9, pid=2), "https://practice.invalid/other"
+                start = 12 if case == "already finished" else 11
+                if case != "leave unfinished":
+                    other.mark(f"Rendered layers {start}/12")
+
+                def click(row):
+                    other.did.append(row["label"])
+                    other.mark(f"Rendered layers {start + len(other.did)}/12")
+
+                def plan(text):
+                    if len(p.brain.prompts) == 1:
+                        switch = dict(do="window", window=2)
+                        if case == "leave unfinished":
+                            return [switch, dict(do="done", say="Finished.")]
+                        if case == "already finished":
+                            return [switch, dict(do="click", id=1), dict(do="look")]
+                        return [switch, dict(do="look")]
+                    if len(p.brain.prompts) == 2 and case in ("wrong renderer", "finish normally"):
+                        return [dict(do="click", id=1), dict(do="look")]
+                    return [dict(do="done", say="Finished.", expect=[dict(shows=other.words)])]
+
+                other.click, other.look = click, other.read
+                p, d = planner(source, plan)
+                p.brain.max_calls = 4
+                d.seen, d.numbers = [], {7: 1, 9: 2}
+                d.windows = lambda: [dict(w.at, app_name="Practice.exe", title=w.title, minimized=False)
+                                     for w in (source, other)]
+                d.at = lambda info: {7: source, 9: other}[info["window_id"]]
+                p.host = Fake(desktop=d, terppilot=p, owner=lambda do: None)
+                p.host.across = Across(p.host)
+                p.host.across.more = lambda *a, **kw: ""  # No native table lookup on synthetic windows.
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers and check the other window.", source, pilot.LOCAL_TURNS, d)
+                self.assertIs(p.near.get(2), other)
+                self.assertFalse(source.did)
+                self.assertEqual(other.did, ["Adjust"] if case == "finish normally" else [])
+                if leaving:
+                    self.assertIs(p.window, source)
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("Finished", result["say"])
+                    self.assertFalse(result.get("proof"))
+                else:
+                    self.assertEqual(other.words, "Rendered layers 12/12")
+                    if case == "finish normally":
+                        self.assertEqual(result["status"], "done")
+
+    def test_an_unrelated_render_count_still_allows_opening_an_app(self):
+        w, other = Stage(), Stage()
+        w.mark("Rendered layers 3/12")
+        other.title, other.at = "Notepad", dict(pid=2, window_id=9)
+        p, d = planner(w, lambda _: [dict(do="open", app="Notepad", say="Opened.")])
+        d.open = Mock(return_value=other)
+        p.brain.max_calls = 2
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Open Notepad", w, pilot.LOCAL_TURNS, d)
+        d.open.assert_called_once_with("Notepad")
+        self.assertEqual(result["status"], "done")
+
+    def test_batch_activation_keys_cannot_press_after_the_total(self):
+        for key in ("enter", "space"):
+            for queued in (False, True):
+                with self.subTest(key=key, queued=queued):
+                    w = Stage()
+                    w.mark("Rendered layers 3/12")
+                    w.rows[1]["focused"] = True
+
+                    def click(row):
+                        w.did.append(row["label"])
+                        w.mark("Rendered layers 12/12")
+
+                    def plan(text):
+                        if len(p.brain.prompts) > 1:
+                            return [dict(do="done", expect=[dict(shows="Rendered layers 12/12")])]
+                        if not queued:
+                            w.mark("Rendered layers 12/12")  # The app finished while the planner answered.
+                        return ([dict(do="click", id=1)] if queued else []) + [dict(do="key", keys=key), dict(do="look")]
+
+                    w.click = click
+                    p, d = planner(w, plan)
+                    p.brain.max_calls = 3
+                    with patch.object(pilot, "time", PageClock()):
+                        p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                    self.assertEqual(w.did, ["Adjust"] if queued else [])
+                    self.assertEqual(w.words, "Rendered layers 12/12")
+
+    def test_batch_activation_keys_can_finish_unless_stopped_on_the_final_read(self):
+        for key in ("enter", "space"):
+            for stop in (False, True):
+                with self.subTest(key=key, stop=stop):
+                    w = Stage()
+                    w.mark("Rendered layers 11/12")
+                    w.rows[1]["focused"] = True
+
+                    def press(name):
+                        w.did.append((name, w.words))
+                        w.mark("Rendered layers 12/12")
+
+                    def stop_on_read():
+                        p.halted = True
+                        return w
+
+                    def plan(text):
+                        if len(p.brain.prompts) == 1:
+                            return [dict(do="key", keys=key), dict(do="look")]
+                        return [dict(do="done", expect=[dict(shows="Rendered layers 12/12")])]
+
+                    w.key = press
+                    if stop:
+                        # Arm Stop only after the key is ready for its last pre-dispatch read.
+                        w.stir = lambda: setattr(w, "read", stop_on_read)
+                    p, d = planner(w, plan)
+                    p.brain.max_calls = 3
+                    with patch.object(pilot, "time", PageClock()):
+                        result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                    if stop:
+                        self.assertTrue(p.halted)
+                        self.assertEqual((result["status"], w.did, w.words), ("stopped", [], "Rendered layers 11/12"))
+                    else:
+                        self.assertEqual(w.did, [(key, "Rendered layers 11/12")])
+                        self.assertEqual((result["status"], w.words), ("done", "Rendered layers 12/12"))
+                        self.assertEqual(result["proof"], [dict(shows=w.words)])
+
+    def test_a_finished_batch_discards_the_next_queued_click(self):
+        w = Stage()
+        w.mark("Rendered layer 11")
+
+        def click(row):
+            w.did.append(w.words)
+            w.mark("Rendered layer 12")
+
+        def plan(text):
+            if len(p.brain.prompts) == 1:
+                return "click 1\nclick 1\nlook\n"
+            return [dict(do="done", expect=[dict(shows="Rendered layer 12")])]
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 3
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(w.did, ["Rendered layer 11"])
+        self.assertEqual(w.words, "Rendered layer 12")
+        self.assertIn(result["status"], ("done", "unproven", "unverified"))
+        if result["status"] != "done":
+            self.assertIn("12 of 12", result["say"])
+
+    def test_a_finished_batch_discards_a_queued_menu_command(self):
+        for counted in (True, False):
+            with self.subTest(counted=counted):
+                goal = "Render 12 layers" if counted else "Use Adjust and then choose Next Layer from the Render menu."
+                w = rig.Native(dict(label="Adjust"), dict(role="Text", label="Rendered layers 11/12"),
+                               title="Practice", app="practice.exe", url="")
+
+                def read():
+                    w.old = False
+                    return w
+
+                def dispatch(what, **args):
+                    if what == "click":
+                        w.did.append(("click", args["element_token"]))
+                        w.rows[2]["label"] = "Rendered layers 12/12"
+                    return dict(ok=True, ms=1, text="", data={})
+
+                def menu(window, path, row, check):
+                    w.did.append(("menu", path))
+                    w.rows[2]["label"] = "Next layer selected"
+                    return []  # Completed by the native menu adapter, no foreground fallback.
+
+                def plan(text):
+                    if len(p.brain.prompts) == 1:
+                        return "click 1\nmenu Render > Next Layer\nlook\n"
+                    return [dict(do="done", expect=[dict(shows=w.rows[2]["label"])])]
+
+                w.read = read
+                p, d = planner(w, plan)
+                p.hands.call = dispatch
+                p.brain.max_calls = 3
+                with patch.object(pilot, "time", PageClock()), patch.object(pilot.native, "popups", return_value=[]), \
+                     patch.object(pilot.native, "press", return_value=False), patch.object(pilot.knobs, "ticks", return_value={}), \
+                     patch.object(pilot.knobs, "menu", side_effect=menu), patch.object(pilot.native, "keep_focus", side_effect=AssertionError):
+                    result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                expected = [("click", "1:1")]
+                if not counted:
+                    expected.append(("menu", ["Render", "Next Layer"]))
+                self.assertEqual(w.did, expected, result["say"])
+                self.assertEqual(w.rows[2]["label"], "Rendered layers 12/12" if counted else "Next layer selected")
+
+    def test_a_finished_batch_discards_a_queued_point(self):
+        w = Stage()
+        w.mark("Rendered layers 11/12")
+        icon = dict(id=3, role="Icon", label="Advance", at=(220, 40, 250, 70), box=(220, 40, 250, 70))
+        w.painted, w.covers = {3: icon}, list
+        w.sight = Fake(sent=1, spot=lambda *args: icon, ready=lambda window, row: (row, None),
+                       press=Mock(return_value=dict(ok=True, ms=1, text="")), after=lambda *args: "here")
+
+        def click(row):
+            w.did.append(row["label"])
+            w.mark("Rendered layers 12/12")
+
+        def plan(text):
+            if len(p.brain.prompts) == 1:
+                return [dict(do="click", id=1), dict(do="point", id=3, target="Advance"), dict(do="look")]
+            return [dict(do="done", expect=[dict(shows=w.words)])]
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 3
+        with patch.object(pilot, "time", PageClock()):
+            p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((w.did, w.words), (["Adjust"], "Rendered layers 12/12"))
+        w.sight.press.assert_not_called()
+
+    def test_batch_click_rechecks_the_total_after_planning(self):
+        for change in ("while planning", "on read", "unchanged"):
+            with self.subTest(change=change):
+                w = Stage()
+                w.mark("Rendered layer 11")
+                pending = False
+
+                def read():
+                    nonlocal pending
+                    if pending:
+                        w.mark("Rendered layer 12")
+                        pending = False
+                    return w
+
+                def click(row):
+                    w.did.append(w.words)
+                    w.mark("Rendered layer 12")
+
+                def plan(text):
+                    nonlocal pending
+                    if len(p.brain.prompts) == 1:
+                        if change == "while planning":
+                            w.mark("Rendered layer 12")
+                        pending = change == "on read"
+                        return "click 1\nlook\n"
+                    return [dict(do="done", expect=[dict(shows="Rendered layer 12")])]
+
+                w.read, w.click = read, click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 3
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Rendered layer 11"] if change == "unchanged" else [])
+                self.assertEqual(w.words, "Rendered layer 12")
+                if change == "unchanged":
+                    self.assertEqual(result["status"], "done")
+
+    def test_highlight_cannot_transfer_a_batch_press(self):
+        for change in ("label", "disabled", "target", "counter", "partial", "stop", "same"):
+            with self.subTest(change=change):
+                w = Stage()
+                w.mark("Rendered layer 11")
+                w.click = lambda r: (w.did.append(r["label"]), w.mark("Rendered layer 12"))
+                p, d = planner(w, lambda t: "click 1\nlook\n" if len(p.brain.prompts) == 1 else
+                               [dict(do="done", expect=[dict(shows="Rendered layer 12")])])
+                p.brain.max_calls = 3
+                def highlight(row, **how):
+                    if change == "label":
+                        w.rows[1]["label"] = "Publish"
+                    elif change == "disabled":
+                        w.rows[1]["enabled"] = False
+                    elif change == "target":
+                        w.url = "https://practice.invalid/other"
+                    elif change == "counter":
+                        w.mark("Rendered layer 12")
+                    elif change == "partial":
+                        w.partial = True
+                    elif change == "stop":
+                        p.halted = True
+                p.touch = highlight
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Adjust"] if change == "same" else [])
+                if change == "stop":
+                    self.assertEqual(result["status"], "stopped")
+                elif change == "same":
+                    self.assertEqual(result["status"], "done")
+
+    def test_rendering_continues_past_a_short_redraw(self):
+        # 1..97, then 95, 96, 97 and on to 600.
+        result, w = self.render_layers(lambda n: n if n <= 97 else n - 3, 604)
+        self.assertEqual((result["status"], len(w.did), w.words), ("done", 603, "Rendered layer 600"))
+
+    def test_stop_during_a_long_render_prevents_the_next_click(self):
+        result, w = self.render_layers(lambda n: n, 162, stop_at=160)
+        self.assertEqual((result["status"], len(w.did), w.words), ("stopped", 160, "Rendered layer 160"))
+
+    def test_render_progress_belongs_to_one_window_and_batch(self):
+        goal = "Render 600 layers in Scene A, then render 600 layers in Scene B."
+        w, step = Stage(), dict(do="click", id=1)
+        progress = horizon.Progress(w)
+        calls = horizon.MOST
+        for window, title in ((7, "Scene A"), (8, "Scene A"), (8, "Scene B")):
+            w.at["window_id"], w.title = window, title
+            # 96 was never credited, but a redraw below 97 cannot earn it.
+            for first, earns in ((96, True), (95, False), (96, False), (97, True)):
+                with self.subTest(window=window, title=title, layer=first + 1):
+                    w.mark(f"Rendered layer {first}")
+                    prior = progress.before(w, step, goal, "")
+                    w.mark(f"Rendered layer {first + 1}")
+                    previous = progress.limit
+                    progress.extend(calls, w, [(step, prior)], goal, "")
+                    self.assertEqual(progress.limit, calls + horizon.PATIENCE if earns else previous)
+                    calls += 1
+
+    def test_only_distinct_revisions_can_keep_renewing_one_field(self):
+        for cycling in (True, False):
+            with self.subTest(cycling=cycling), patch.object(pilot, "time", PageClock()):
+                w = Stage()
+                w.rows[1].update(role="Edit", label="Notes")
+                def write(row, value):
+                    w.did.append(value)
+                    w.rows = {**w.rows, 1: dict(row, value=value)}
+                w.set = write
+                def plan(text):
+                    n = len(w.did) + 1
+                    if n > 320:
+                        return [dict(do="done", expect=[dict(id=1, value="Draft revision 320")])]
+                    value = f"Draft revision {n % 97 if cycling else n}"
+                    return [dict(do="set", id=1, value=value), dict(do="look")]
+                p, d = planner(w, plan)
+                p.brain.max_calls = horizon.MOST + 1 if cycling else 321
+                result = p.run("Change each label", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.rows[1]["value"], w.did[-1])
+                if cycling:
+                    self.assertIn(result["status"], ("unverified", "ask"))
+                    self.assertEqual(len(set(w.did)), 97)
+                    self.assertGreater(len(w.did), 97)
+                    self.assertLessEqual(result["calls"], horizon.MOST)
+                else:
+                    self.assertEqual((result["status"], len(set(w.did)), w.did[-1]), ("done", 320, "Draft revision 320"))
 
     def test_numbered_work_must_advance_the_requested_operation(self):
         def earns(goal, first, second, title="Practice"):
@@ -623,6 +1753,492 @@ class Turns(unittest.TestCase):
         w.rows[1]["is_password"] = True
         self.assertIsNone(progress.before(w, step, WORK, ""))
 
+    def append_run(self, goal, edits, typing=False, label="Caption"):
+        # Keep the original field snapshots intact for the final checks.
+        w = rig.Page(*(dict(role="Edit", label=f"{label} {i}", value="Draft", focused=i == 1)
+                       for i in range(1, max(i for i, _ in edits) + 1)), url="https://practice.invalid/notes")
+        def write(row, value):
+            w.did.append((row["id"], value))
+            w.rows = {**w.rows, row["id"]: dict(row, value=value)}
+        w.set = write
+        w.write = lambda text, lines: w.add(w.cursor(), text)
+        wanted = {i: "Draft" for i in w.rows}
+        for i, text in edits:
+            wanted[i] += text
+        def plan(prompt):
+            n = len(p.brain.prompts) - 1
+            if n < len(edits):
+                i, text = edits[n]
+                use_type = n % 2 if typing == "both" else typing
+                step = dict(do="type", text=text) if use_type else dict(do="set", id=i, value=text, add=True)
+                return [step, dict(do="look")]
+            return [dict(do="done", expect=[dict(id=i, value=value) for i, value in wanted.items()])]
+        p, d = planner(w, plan)
+        p.brain.max_calls = len(edits) + 1
+        with patch.object(horizon, "MOST", 12):
+            result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+        return result, w, wanted
+
+    def test_repeated_appends_do_not_renew_the_limit_with_a_growing_field(self):
+        for typing, cycle in ((False, [" Intro"]), (False, [" Intro", " End"]), (True, [" Intro"]), ("both", [" Intro", " Outro"])):
+            with self.subTest(typing=typing, cycle=cycle):
+                edits = [(1, cycle[n % len(cycle)]) for n in range(15)]
+                r, w, _ = self.append_run("Add the caption to my notes.", edits, typing)
+                self.assertLessEqual(r["calls"], 12)
+                self.assertIn(r["status"], ("ask", "unverified"))
+                self.assertNotIn("proof", r)
+                self.assertGreaterEqual(len(w.did), len(cycle))
+                self.assertEqual(w.rows[1]["value"], "Draft" + "".join(t for _, t in edits[:len(w.did)]))
+
+    def test_distinct_appends_or_targets_can_cross_the_limit(self):
+        lines = [(1, f" Line {i}.") for i in range(1, 16)]
+        fields = [(i, " edited") for i in range(1, 16)]
+        for typing, edits in ((False, lines), (True, lines), (False, fields)):
+            with self.subTest(typing=typing, fields=edits is fields):
+                goal = "Append edited to every caption" if edits is fields else "Append each line to my notes"
+                r, w, wanted = self.append_run(goal, edits, typing)
+                self.assertEqual((r["status"], r["calls"], len(w.did)), ("done", 16, 15), r["say"])
+                self.assertEqual({i: row["value"] for i, row in w.rows.items()}, wanted)
+
+    def test_once_follows_an_invoice_after_sort(self):
+        def rows(a, b):
+            return rig.Native(*(r for i, n in ((1, a), (3, b)) for r in (
+                dict(role="ListItem", label=f"Invoice {n}", element_index=i),
+                dict(role="Edit", label="Note", value="Draft", parent_index=i,
+                     element_index=i + 1, automation_id=f"note{n}"))),
+                title="Invoices", app="practice.exe", url="")
+
+        for retry, other in ((4, "Draft"), (2, "Draft OK")):
+            with self.subTest(retry=retry):
+                w = rows(1001, 1002)
+                w.tree = ""
+
+                def plan(_):
+                    n = len(p.brain.prompts)
+                    if n == 1:
+                        w.rows = rows(1002, 1001).rows
+                    if n > 2:
+                        return [dict(do="ask", say="What next?")]
+                    return [dict(do="set", id=2 if n == 1 else retry, value="OK", add=True), dict(do="look")]
+
+                p, d = planner(w, plan)
+                result = p.run("Append OK to each invoice note once.", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.rows[4]["value"], w.rows[2]["value"]), ("Draft OK", other), result)
+                self.assertEqual(len(result["steps"]), 1 if retry == 4 else 2)
+
+    def test_queued_duplicate_does_not_append_twice(self):
+        w = rig.Page(dict(role="Edit", label="Caption", value="Draft", focused=True), url="https://practice.invalid/notes")
+        def write(row, value):
+            w.did.append(value)
+            w.rows = {1: dict(row, value=value)}
+        w.set = write
+        w.write = lambda text, lines: w.add(w.cursor(), text)
+        def plan(prompt):
+            if len(p.brain.prompts) == 1:
+                return [dict(do="set", id=1, value=" Intro", add=True), dict(do="type", text=" Intro"), dict(do="look")]
+            return [dict(do="done", expect=[dict(id=1, value="Draft Intro")])]
+        p, d = planner(w, plan)
+        result = p.run("Add the caption once.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(w.did, ["Draft Intro"])
+        self.assertIn(result["status"], ("ask", "done"))
+
+    def test_one_append_does_not_land_twice(self):
+        for typing in (False, True, "both"):
+            r, w, _ = self.append_run("Add the caption to my notes once.", [(1, " Intro")] * 4, typing)
+            self.assertEqual(w.rows[1]["value"], "Draft Intro")
+            self.assertEqual(len(w.did), 1)
+            self.assertEqual(r["status"], "ask")
+            self.assertNotIn("proof", r)
+
+    def test_once_before_or_after_the_destination(self):
+        for goal in ("Append Intro once to Caption 1.", "Type Intro in Caption 1 once, please!",
+                     'Please insert "Intro" once into Caption 1, please.'):
+            with self.subTest(goal=goal):
+                r, w, _ = self.append_run(goal, [(1, " Intro")] * 3, "both")
+                self.assertEqual((r["status"], len(w.did), w.rows[1]["value"]), ("ask", 1, "Draft Intro"))
+        r, w, _ = self.append_run('Append "once" to Caption 1 twice.', [(1, " once")] * 2)
+        self.assertEqual((r["status"], w.rows[1]["value"]), ("done", "Draft once once"))
+
+    def test_a_partial_proof_cannot_complete_two_counted_destinations(self):
+        goal = "Append Ada once to Row 1 and twice to Row 2."
+        for edits in ([(1, " Ada"), (2, " Ada")], [(2, " Ada"), (2, " Ada")]):
+            with self.subTest(edits=edits):
+                r, w, _ = self.append_run(goal, edits, label="Row")
+                self.assertNotEqual(r["status"], "done", r)
+                self.assertNotIn("proof", r)
+                self.assertEqual(len(w.did), 2)
+
+    def test_an_explicit_repeat_belongs_only_to_its_own_row(self):
+        edits = [(1, " Ada"), (1, " Ada"), (2, " Ada")]
+        for goal in ("Append Ada to row 1 twice and to row 2 once.",
+                     'Append "Ada" to row 2 once and to row 1 twice.',
+                     "Append Ada twice to row 1 and once to row 2, please.",
+                     "Append Ada once to row 2 and to row 1 twice."):
+            for extra in ([], [(1, " Ada")], [(2, " Ada")]):
+                with self.subTest(goal=goal, extra=extra):
+                    r, w, _ = self.append_run(goal, edits + extra, label="Row")
+                    self.assertEqual((w.rows[1]["value"], w.rows[2]["value"]), ("Draft Ada Ada", "Draft Ada"))
+                    self.assertEqual(len(w.did), 3)
+                    self.assertEqual(r["status"], "ask" if extra else "done", r["say"])
+
+    def native_notes(self, *labels):
+        w = rig.Native(*(dict(role="Edit", label=name, value="Draft", element_index=i)
+                         for i, name in enumerate(labels, 1)), title="Editor", app="practice.exe", url="")
+        w.children = []
+        for i, row in w.rows.items():
+            left, top, right, bottom = row["at"]
+            row["frame"] = dict(x=left, y=top, w=right - left, h=bottom - top)
+            w.children.append((100 + i, "EDIT" if i == 1 else "RICHEDIT50W", row["at"]))
+        def visible(hwnd):
+            self.assertEqual(hwnd, w.at["window_id"])
+            return list(w.children)
+        self.enterContext(patch.object(rig.native, "parts", side_effect=visible))
+        return w, horizon.Progress(w)
+
+    def try_append(self, w, progress, goal, i, text):
+        step = dict(do="set", id=i, add=True, value=text)
+        before = progress.before(w, step, goal, "")
+        self.assertIsNotNone(before)
+        if progress.already_inserted(goal, step, before, []):
+            return False
+        row = w.rows[i]
+        w.set(row, horizon.append_text(row["value"], text))
+        progress.repeated_insertions(w, [(step, before)])
+        return True
+
+    def test_repeat_counts_belong_to_named_fields(self):
+        for goal in ("Append Ada once to Summary and twice to Notes.",
+                     "Append Ada twice to Notes and once to Summary.",
+                     "Append Ada to Summary once and to Notes twice.",
+                     "Append Ada to Notes twice and to Summary once."):
+            with self.subTest(goal=goal):
+                w, progress = self.native_notes("Summary", "Notes")
+                for i in (1, 2, 2):
+                    self.assertTrue(self.try_append(w, progress, goal, i, "Ada"))
+                for i in (1, 2):
+                    self.assertFalse(self.try_append(w, progress, goal, i, "Ada"))
+                self.assertEqual([r["value"] for r in w.body], ["Draft Ada", "Draft Ada Ada"])
+
+    def test_counted_append_keeps_its_key_when_the_field_fills(self):
+        for old in ("", "Draft "):
+            for count, word in ((1, "once"), (2, "twice")):
+                with self.subTest(old=old, count=count):
+                    w, progress = self.native_notes("Summary")
+                    w.rows[1]["value"] = old
+                    goal = f"Append Ada to Summary {word}."
+                    for _ in range(count):
+                        self.assertTrue(self.try_append(w, progress, goal, 1, " Ada"))
+                    self.assertFalse(self.try_append(w, progress, goal, 1, " Ada"))
+                    self.assertFalse(self.try_append(w, progress, goal, 1, "Ada"))
+                    self.assertEqual(w.rows[1]["value"], old + " Ada" * count)
+                    self.assertTrue(progress.verified_edits(w))
+
+    def test_field_as_description_or_part_of_a_label(self):
+        goal = "Append Ada to the Summary field once."
+        w, progress = self.native_notes("Summary", "Notes")
+        self.assertFalse(self.try_append(w, progress, goal, 2, "Ada"))
+        self.assertTrue(self.try_append(w, progress, goal, 1, "Ada"))
+        self.assertFalse(self.try_append(w, progress, goal, 1, "Ada"))
+        self.assertTrue(progress.verified_edits(w))
+        self.assertEqual([r["value"] for r in w.body], ["Draft Ada", "Draft"])
+
+        w, progress = self.native_notes("Summary", "Summary field")
+        self.assertFalse(self.try_append(w, progress, goal, 1, "Ada"))
+        self.assertTrue(self.try_append(w, progress, goal, 2, "Ada"))
+        self.assertTrue(progress.verified_edits(w))
+        self.assertEqual([r["value"] for r in w.body], ["Draft", "Draft Ada"])
+
+    def test_each_visible_native_notes_field_gets_one_append(self):
+        goal = "Append OK to each Notes field once."
+        w, progress = self.native_notes("Notes", "Notes")
+        self.assertNotEqual(w.rows[1]["at"], w.rows[2]["at"])
+        for i in (1, 2):
+            self.assertTrue(self.try_append(w, progress, goal, i, "OK"))
+        for i in (2, 1):
+            self.assertFalse(self.try_append(w, progress, goal, i, "OK"))
+        self.assertEqual([r["value"] for r in w.body], ["Draft OK", "Draft OK"])
+
+    def test_renumbered_duplicate_notes_does_not_get_another_append(self):
+        goal = "Append OK to each Notes field once."
+        w, progress = self.native_notes("Notes", "Notes")
+        self.assertTrue(self.try_append(w, progress, goal, 1, "OK"))
+        # A status line appears and the second edit leaves the viewport.
+        # The first edit now occupies the former second edit's number and bounds.
+        w.children = [(101, "EDIT", w.rows[2]["at"])]
+        w.rows = {1: dict(id=1, element_index=1, role="Text", label="Changes pending"),
+                  2: dict(w.rows[1], id=2, element_index=2, at=w.rows[2]["at"], frame=w.rows[2]["frame"])}
+        self.assertFalse(self.try_append(w, progress, goal, 2, "OK"))
+        self.assertEqual(w.rows[2]["value"], "Draft OK")
+
+    def test_native_notes_require_the_same_distinct_children_for_another_append(self):
+        goal = "Append OK to each Notes field once."
+        for change in ("missing", "overlap", "swapped", "replaced"):
+            with self.subTest(change=change):
+                w, progress = self.native_notes("Notes", "Notes")
+                self.assertTrue(self.try_append(w, progress, goal, 1, "OK"))
+                first, second = w.children
+                replacement = (103, second[1], second[2])
+                if change == "missing":
+                    w.children = []
+                elif change == "overlap":
+                    w.children.append(replacement)
+                elif change == "swapped":
+                    w.children = [(second[0], second[1], first[2]), (first[0], first[1], second[2])]
+                else:
+                    w.children = [first, replacement]
+                self.assertFalse(self.try_append(w, progress, goal, 2, "OK"))
+                self.assertEqual([r["value"] for r in w.body], ["Draft OK", "Draft"])
+
+    def append_readback(self, w, observed):
+        goal = "Append Ada to Summary once."
+        p = horizon.Progress(w)
+        step = dict(do="set", id=1, add=True, value="Ada")
+        prior = p.before(w, step, goal, "")
+        self.assertFalse(p.already_inserted(goal, step, prior, []))
+        w.set(w.rows[1], observed)
+        p.repeated_insertions(w, [(step, prior)])
+        p.extend(horizon.MOST, w, [(step, prior)], goal, "")
+        return p, goal
+
+    def test_native_append_counts_the_separator_but_not_a_retry(self):
+        w = rig.Native(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                            element_index=1, automation_id="summary"), url="", app="practice.exe")
+        p, goal = self.append_readback(w, "Draft Ada")
+        self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (1, 1, horizon.MOST + horizon.PATIENCE))
+        for retry in (dict(do="set", id=1, add=True, value=" Ada"), dict(do="type", text=" Ada")):
+            with self.subTest(retry=retry):
+                self.assertTrue(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []))
+
+    def test_native_append_requires_the_original_prefix(self):
+        for observed in ("Ada", "Other Ada"):
+            with self.subTest(observed=observed):
+                w = rig.Native(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                                    element_index=1, automation_id="summary"), url="", app="practice.exe")
+                p, _ = self.append_readback(w, observed)
+                self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (0, 0, horizon.MOST))
+
+    def test_browser_append_accepts_a_multiline_separator(self):
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                          el=Fake(CurrentAriaProperties="multiline=true")))
+        w.lines = lambda row: True
+        p, _ = self.append_readback(w, "Draft\nAda")
+        self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (1, 1, horizon.MOST + horizon.PATIENCE))
+
+    def test_browser_separator_retry_respects_deliberate_whitespace(self):
+        goal = "Append Ada to Summary once."
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                          el=Fake(CurrentAriaProperties="multiline=true")))
+        # Use Page.add's real whole-field path, without a browser or a keyboard.
+        w.was_stop, w.quit = None, lambda: 0
+        w.fox, w.apart, w.mixed = True, lambda: True, lambda row: False
+        w.exact = w.all_of = w.value_of
+        w.waits = lambda row, text: False
+        w.lines = lambda row: rig.page.Page.lines(w, row)
+        p = horizon.Progress(w)
+        step = dict(do="set", id=1, value="Ada", add=True)
+        before = p.before(w, step, goal, "")
+        self.assertFalse(p.already_inserted(goal, step, before, []))
+        rig.page.Page.add(w, w.rows[1], step["value"])
+        self.assertEqual(w.rows[1]["value"], "Draft\nAda")
+        p.repeated_insertions(w, [(step, before)])
+        for text in ("\nAda", "\n\nAda", "\n Ada", "  Ada", "Ada\n", "Ada "):
+            with self.subTest(text=text):
+                retry = dict(do="type", text=text)
+                self.assertEqual(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []), text == "\nAda")
+
+    def test_tab_identity_loss_never_permits_a_one_time_append(self):
+        goal = "Append Ada to Summary once."
+        step = dict(do="set", id=1, value="Ada", add=True)
+        for first, second, block in ((8, None, True), (None, 8, True), (8, 9, False), (8, 8, True)):
+            with self.subTest(first=first, second=second):
+                w = rig.Page(dict(role="Edit", label="Summary", value="Draft"))
+                p = horizon.Progress(w)
+                w.tabs = [dict(id=first, selected=True)] if first else []
+                prior = p.before(w, step, goal, "")
+                self.assertFalse(p.already_inserted(goal, step, prior, []))
+                w.rows[1]["value"] = "Draft Ada"
+                p.repeated_insertions(w, [(step, prior)])
+                w.tabs = [dict(id=second, selected=True)] if second else []
+                w.title = "Editor — saved"
+                # Two distinct tabs are different insertion keys. Naming a single
+                # field once still prohibits a second dispatch on either tab.
+                at = p.before(w, step, goal, "")
+                self.assertTrue(p.already_inserted(goal, step, at, []))
+                self.assertEqual(p.already_inserted("Append Ada once.", step, at, []), block)
+                if not block:
+                    self.assertFalse(p.verified_edits(w))  # only the second tab is visible
+
+    def test_once_added_during_planning_keeps_the_git_bash_confirmation(self):
+        for allow in (True, False):
+            with self.subTest(allow=allow):
+                w = rig.Native(dict(role="Text", label="$"), app="mintty.exe", title="Git Bash", url="")
+                w.heard, w.look, w.ocr = w.did.append, w.read, "me@pc ~/work (main)\n$"
+                w.busy = lambda: False
+                def plan(_):
+                    if not w.did and len(p.brain.prompts) <= 2:
+                        return [dict(do="type", text="git status\n")]
+                    return [dict(do="ask", say="What next?")]
+                p, d = planner(w, plan)
+                p.approve = Mock(return_value=allow)
+                final = lambda *_: ("Run git status once", True)
+                shell = dict(who=["bash"], raw=True, mute=False, why="")
+                with patch.object(pilot.native, "kind", return_value="mintty"), \
+                        patch.object(pilot.terminal, "inside", return_value=shell), \
+                        patch.object(pilot.terminal, "at_work", return_value=False):
+                    result = p.run("Run git status", w, pilot.LOCAL_TURNS, d, head=final)
+                self.assertEqual(p.approve.call_count, 1, result["say"])
+                self.assertIn("git status", p.approve.call_args.args[0])
+                self.assertEqual(w.did, ["git status\n"] if allow else [], result["say"])
+
+    def test_count_supplied_after_planning_uses_the_field_after_tab(self):
+        final = "Type OK once in each field."
+        for source in ("head", "second", "late"):
+            with self.subTest(source=source):
+                w = rig.Page(dict(role="Edit", label="First", focused=True), dict(role="Edit", label="Second"))
+                def key(name):
+                    self.assertEqual(name.lower(), "tab")
+                    w.advance = True                 # the old snapshot still points at First
+                def read():
+                    if getattr(w, "advance", False):
+                        w.rows[1]["focused"], w.rows[2]["focused"] = False, True
+                    return w
+                def write(text, *args):
+                    row = w.cursor()
+                    w.did.append(row["label"])
+                    row["value"] += text
+                w.key, w.read, w.write = key, read, write
+                def plan(_):
+                    enter = dict(do="type", text="OK")
+                    if len(p.brain.prompts) > 3:
+                        return [dict(do="ask", say="No more actions.")]
+                    return [dict(enter), dict(do="key", keys="Tab"), dict(enter), dict(enter)]
+                p, d = planner(w, plan)
+                reply = lambda *_: (final, True)
+                args = {source: reply if source == "head" else Mock(side_effect=[final] + [None] * 12)}
+                result = p.run("Type OK", w, pilot.LOCAL_TURNS, d, **args)
+                self.assertEqual(w.did, ["First", "Second"], result["say"])
+                self.assertEqual([row["value"] for row in w.body], ["OK", "OK"])
+                self.assertEqual(result["status"], "ask")
+                self.assertIn("Which window and field", result["say"])
+
+    def test_counted_stream_waits_for_the_add_flag(self):
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True))
+        payload = " Add this sentence and keep all the original text in the field." * 2
+        class Streaming(Script):
+            def ask(self, text, on_text=None, picture=None):
+                self.prompts.append(text)
+                if len(self.prompts) > 2:
+                    raise AssertionError("The repeated edit should already have been stopped.")
+                line = json.dumps(dict(do="set", id=1, value=payload, add=True)) + '\n{"do":"look"}\n'
+                split = line.index(payload) + 70
+                on_text(line[:split])
+                on_text(line[split:])
+                return dict(final=line, text=line, first=1, total=1)
+        p, d = planner(w, None)
+        p.brain = Streaming(None)
+        result = p.run("Append this passage to Summary once.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(w.rows[1]["value"], "Draft" + payload)
+        self.assertEqual(result["status"], "ask", result["say"])
+        self.assertEqual(len(p.brain.prompts), 2)
+
+    def test_native_append_keeps_requested_spacing(self):
+        for words, want in (("Ada", "Draft Ada"), (" Ada", "Draft Ada"), ("\nAda", "Draft\nAda"),
+                            (", Ada", "Draft, Ada"), ("  Ada", "Draft  Ada"), ("", "Draft")):
+            self.assertEqual(horizon.append_text("Draft", words), want)
+        self.assertEqual(horizon.append_text("Draft\n", "Ada"), "Draft\nAda")
+
+    def test_renumbering_a_native_edit_does_not_renew_once(self):
+        goal = "Append OK to Résumé once."
+        for identity in (dict(automation_id="docSummary"), {}):
+            with self.subTest(identity=identity):
+                w = rig.Native(dict(role="Edit", label="Résumé", element_index=1, value="Draft ", **identity),
+                               title="Editor", app="practice.exe", url="")
+                progress = horizon.Progress(w)
+                step = dict(do="set", id=1, add=True, value="OK")
+                prior = progress.before(w, step, goal, "")
+                self.assertFalse(progress.already_inserted(goal, step, prior, []))
+                w.set(w.rows[1], "Draft OK")
+                progress.repeated_insertions(w, [(step, prior)])
+                self.assertTrue(progress.insertions)
+                # A status line appeared above the same edit on the next UIA read.
+                w.rows = {1: dict(id=1, element_index=1, role="Text", label="Changes pending"),
+                          2: dict(w.rows[1], id=2, element_index=2)}
+                retry = dict(step, id=2)
+                self.assertTrue(progress.already_inserted(goal, retry, progress.before(w, retry, goal, ""), []))
+
+    def test_two_native_edits_can_share_a_label_and_reuse_a_number(self):
+        goal = "Append OK to each Résumé once."
+        w = rig.Native(*(dict(role="Edit", label="Résumé", value="Draft ", element_index=i, automation_id=key)
+                         for i, key in enumerate(("firstSummary", "secondSummary"), 1)),
+                       title="Editor", app="practice.exe", url="")
+        progress = horizon.Progress(w)
+        step = dict(do="set", id=1, add=True, value="OK")
+        prior = progress.before(w, step, goal, "")
+        self.assertFalse(progress.already_inserted(goal, step, prior, []))
+        w.set(w.rows[1], "Draft OK")
+        progress.repeated_insertions(w, [(step, prior)])
+        # Scroll past the first field. The second takes its number.
+        w.rows = {1: dict(w.rows[2], id=1, element_index=1)}
+        self.assertFalse(progress.already_inserted(goal, step, progress.before(w, step, goal, ""), []))
+
+    def test_changing_native_identity_never_supplies_a_new_allowance(self):
+        goal = "Append OK to Résumé once."
+        for initial, later in (("summary", ""), ("", "summary")):
+            with self.subTest(initial=initial):
+                w = rig.Native(dict(role="Edit", label="Résumé", value="Draft ", element_index=1, automation_id=initial))
+                p = horizon.Progress(w)
+                step = dict(do="set", id=1, add=True, value="OK")
+                prior = p.before(w, step, goal, "")
+                self.assertFalse(p.already_inserted(goal, step, prior, []))
+                w.rows = {2: dict(w.rows[1], id=2, element_index=2, value="Draft OK", automation_id=later)}
+                p.repeated_insertions(w, [(step, prior)])
+                self.assertFalse(p.insertions)
+                retry = dict(step, id=2)
+                self.assertTrue(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []))
+
+    def test_a_renumbered_control_can_earn_one_receipt_but_a_duplicate_cannot(self):
+        goal = "Append OK to Résumé twice."
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                w = rig.Native(dict(role="Edit", label="Résumé", value="Draft ", element_index=1, automation_id="summary"))
+                p = horizon.Progress(w)
+                step = dict(do="set", id=1, add=True, value="OK")
+                prior = p.before(w, step, goal, "")
+                self.assertFalse(p.already_inserted(goal, step, prior, []))
+                old = w.rows[1]
+                w.rows = {2: dict(old, id=2, element_index=2, value="Draft OK")}
+                if duplicate:
+                    w.rows[1] = old
+                p.repeated_insertions(w, [(step, prior)])
+                p.extend(horizon.MOST, w, [(step, prior)], goal, "")
+                self.assertEqual((len(p.insertions), len(p.receipts)), (0, 0) if duplicate else (1, 1))
+                if not duplicate:
+                    retry = dict(step, id=2)
+                    before = p.before(w, retry, goal, "")
+                    self.assertFalse(p.already_inserted(goal, retry, before, []))
+                    w.rows[2]["value"] = "Draft OKOK"
+                    p.extend(horizon.MOST + 1, w, [(retry, before)], goal, "")
+                    self.assertEqual(p.limit, horizon.MOST + horizon.PATIENCE)
+                    self.assertTrue(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []))
+
+    def test_uncertain_selection_or_replacement_does_not_renew_once(self):
+        goal = "Append Ada to row 1 once."
+        for observed in ("Draft", "Draft Ada", "Draft Ada!", "Ada"):
+            with self.subTest(observed=observed):
+                w = rig.Page(dict(role="Edit", label="Row 1", value="Draft", focused=True))
+                progress = horizon.Progress(w)
+                step = dict(do="type", text=" Ada")
+                prior = progress.before(w, step, goal, "")
+                self.assertFalse(progress.already_inserted(goal, step, prior, []))
+                w.rows[1]["value"] = observed
+                progress.repeated_insertions(w, [(step, prior)])
+                self.assertEqual(bool(progress.insertions), observed == "Draft Ada")
+                replace = dict(do="set", id=1, value="Revised")
+                self.assertFalse(progress.already_inserted(goal, replace, progress.before(w, replace, goal, ""), []))
+                w.rows[1]["value"] = "Revised"
+                retry = dict(do="set", id=1, value=" Ada", add=True)
+                self.assertTrue(progress.already_inserted(goal, retry, progress.before(w, retry, goal, ""), []))
+
     def test_noise_does_not_turn_repeated_edits_or_presses_into_progress(self):
         for kind in ("ignored", "toggle", "click"):
             with self.subTest(kind=kind), patch.object(horizon, "MOST", 12):
@@ -669,14 +2285,6 @@ class Turns(unittest.TestCase):
         self.assertTrue(all("Notepad was already opened" in b.prompts[0] for b in made))
 
     def test_until_i_say_stop_is_not_dictation(self):
-        # Stage changes synchronously on every click. Skip only the planner's
-        # fixed pause for a page to update, keeping the real clock for limits.
-        class PageClock:
-            def __getattr__(self, name):
-                return getattr(time, name)
-            def sleep(self, seconds):
-                if seconds != .06:
-                    time.sleep(seconds)
         self.enterContext(patch.object(pilot, "time", PageClock()))
         for goal in ("Play a full game of chess and look for good moves", "Play a full game of chess and think a few moves ahead",
                      "Play chess and take a turn whenever the opponent moves",
@@ -1869,6 +3477,159 @@ class Turns(unittest.TestCase):
                 if change in ("stop", "result"):
                     self.assertEqual(r["status"], "done" if change == "result" else "stopped")
 
+    def test_the_fourth_move_is_checked_after_the_square_is_highlighted(self):
+        for side, change, status in (("White", "White won by checkmate", "done"),
+                                     ("White", "Black won by checkmate", "fail"),
+                                     ("Black", "Black won by checkmate", "done"),
+                                     ("White", "replaced", None), ("White", "stop", "stopped"),
+                                     ("White", "unchanged", "done")):
+            with self.subTest(side=side, change=change), patch.object(pilot, "time", PageClock()):
+                w, highlighted = Stage(True), []
+                w.mark("Your turn")
+                def outline(row, **kw):
+                    if len(w.did) != 6 or kw.get("hold"):
+                        return
+                    highlighted.append(row["label"])
+                    if change == "stop":
+                        p.halted = True
+                    elif change == "replaced":
+                        row["label"] = "Square h8"     # same page, same control number
+                    elif change != "unchanged":
+                        w.mark(change)
+                def plan(text):
+                    if change == "replaced" and highlighted:
+                        return [dict(do="ask", say="Which square?")]
+                    return play(w)
+                p, d = planner(w, plan)
+                p.touch = outline
+                p.brain.max_calls = len(PLAY)
+                result = p.run(GAME.replace("White", side), w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(highlighted, ["Square b1"])
+                expected = PLAY if change == "unchanged" else PLAY[:6]
+                self.assertEqual(w.did, ["Square " + square for square in expected])
+                if change == "replaced":
+                    self.assertIn(result["status"], ("ask", "unverified", "unproven", "stopped"))
+                else:
+                    self.assertEqual(result["status"], status)
+                if change in ("replaced", "stop"):
+                    self.assertNotIn("proof", result)
+                else:
+                    score = "White won by checkmate" if change == "unchanged" else change
+                    self.assertEqual(result.get("proof"), [dict(shows=score)])
+                    self.assertEqual(len(p.brain.prompts), len(PLAY) if change == "unchanged" else 7)
+
+    def test_square_highlight_rechecks_turn_but_ignores_a_clock_tick(self):
+        mate = "White won by checkmate"
+        for role, label, after in (("Button", "Square b1", "Your turn: 09:30"),
+                                   ("Button", "Square b1", "09:31"),
+                                   ("Button", "b1", mate),
+                                   ("Hyperlink", "Square b1", mate)):
+            with self.subTest(role=role, label=label, after=after), patch.object(pilot, "time", PageClock()):
+                w, highlighted = Stage(True), []
+                w.mark("Your turn")
+                w.rows[w.buttons.index("b1") + 1].update(role=role, label=label)
+                status = w.rows[len(w.rows)]
+                def plan(text):
+                    # Stage replaces the move list on each click. Keep the clock
+                    # beside the same six moves throughout the highlight.
+                    status["value"] = "Your turn: 09:31" if len(w.did) == 6 else ""
+                    return play(w)
+                def outline(row, **kw):
+                    if len(w.did) == 6 and not kw.get("hold"):
+                        highlighted.append(row["label"])
+                        status["value"] = after
+                p, d = planner(w, plan)
+                p.touch = outline
+                p.brain.max_calls = len(PLAY)
+                result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(highlighted, [label])
+                expected = PLAY if after.startswith("Your turn") else PLAY[:6]
+                self.assertEqual(w.did, ["Square " + square for square in expected])
+                if after == "09:31":
+                    self.assertEqual(result["status"], "unverified")
+                    self.assertNotIn("proof", result)
+                else:
+                    self.assertEqual(result["status"], "done")
+                    self.assertEqual(result.get("proof"), [dict(shows=mate)])
+
+    def test_chess_drag_rechecks_both_squares_after_preparation(self):
+        import strokes
+        mate = "White won by checkmate"
+        for change in ("unchanged", "mate", "source", "target", "stop", "dialog", "overlap",
+                       "window during prep", "window during planning", "control during planning"):
+            with self.subTest(change=change), patch.object(pilot, "time", PageClock()):
+                w = rig.Native(*(dict(label="Square " + x) for x in PLAY[:4]),
+                               dict(role="Text", label="Your turn"), title="Chess", app="practice.exe", url="")
+                w.rows[4]["runtime_id"] = (1, 4)
+                if change == "overlap":
+                    # Both reads agree, but the second move has two possible sources.
+                    w.rows[6] = dict(w.rows[3], id=6, label="Square h8")
+                def replace_window():
+                    # Even the visible controls, PID and window number look the same.
+                    p.window = rig.Native(*w.body, title=w.title, app=w.app, url=w.url, at=dict(w.at))
+                    p.window.hands = w.hands
+                moves = iter(((1, 2), (3, 4)))
+                def plan(text):
+                    if pair := next(moves, None):
+                        if pair == (3, 4):
+                            if change == "window during planning":
+                                replace_window()
+                            elif change == "control during planning":
+                                w.rows[4]["runtime_id"] = (1, 9)
+                        return [{"do": "drag", "from": pair[0], "to": pair[1]}, dict(do="look")]
+                    return [dict(do="ask", say="Which move?")]
+                p, d = planner(w, plan)
+                prepared, sent = [], []
+                def prepare(window, start, end):
+                    prepared.append((start, end))
+                    if len(prepared) == 2:
+                        if change == "stop":
+                            p.halted = True
+                        elif change == "mate":
+                            w.rows[5]["label"] = mate
+                        elif change == "dialog":
+                            w.rows[6] = dict(w.rows[3], id=6, role="Window", label="Confirm", at=(0, 110, 200, 200))
+                            w.rows[7] = dict(w.rows[4], id=7, label="OK", runtime_id=(1, 7))
+                        elif change == "window during prep":
+                            replace_window()
+                        elif change in ("source", "target"):
+                            i = 3 if change == "source" else 4
+                            w.rows[i]["label"], w.rows[1]["label"] = w.rows[1]["label"], w.rows[i]["label"]
+                def dispatch(action, **kw):
+                    sent.append((action, (kw["from_x"], kw["from_y"]), (kw["to_x"], kw["to_y"])))
+                    w.rows[5]["label"] = "Move e2 e4\nYour turn" if len(sent) == 1 else mate
+                    return dict(ok=True)
+                # Exercise the real host step and drag resolution. No warmup,
+                # window queries, screenshots, held keys or native driver.
+                part = object.__new__(strokes.Strokes)
+                part.host = p.host = Fake(addons={"strokes": part}, owner=lambda do: part if do == "drag" else None,
+                                          terppilot=p, stop=Mock())
+                part.asked, part.unchanged = prepare, lambda window: lambda: False
+                part.rect = lambda window: Fake(left=0, top=0)
+                w.hands = Fake(call=dispatch)
+                p.brain.max_calls = 3
+                with patch.object(strokes, "kind", return_value=""), patch.object(strokes, "k", Mock()), \
+                     patch.object(strokes.gaming, "closed", return_value=None), patch.object(strokes.held, "let_go"):
+                    result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                pairs = [(w.point(w.rows[i]), w.point(w.rows[i + 1])) for i in (1, 3)]
+                if change.endswith("during planning") or change == "overlap":
+                    # The planner can reject these before asking Strokes to prepare.
+                    self.assertIn(prepared, (pairs[:1], pairs), result)
+                    self.assertGreaterEqual(len(p.brain.prompts), 2)
+                else:
+                    self.assertEqual(prepared, pairs, result)
+                self.assertEqual(sent, [("drag", *pair) for pair in (pairs if change == "unchanged" else pairs[:1])])
+                self.assertFalse(w.did)
+                if change in ("unchanged", "mate"):
+                    self.assertEqual(result["status"], "done", result)
+                    self.assertEqual(result.get("proof"), [dict(shows=mate)])
+                else:
+                    if change.startswith("window during"):
+                        self.assertIn(result["status"], ("stopped", "unverified"))
+                    else:
+                        self.assertIn(result["status"], ("stopped",) if change == "stop" else ("unverified", "ask"))
+                    self.assertNotIn("proof", result)
+
     def test_stop_on_result_confirmation_cancels_the_queued_square(self):
         for goal in (GAME, GAME + " Tell me who won."):
             with self.subTest(goal=goal):
@@ -2633,21 +4394,25 @@ class Turns(unittest.TestCase):
 
 
 class ChessSidebar(unittest.TestCase):
-    def rapid_board(self, sidebar=""):
+    def rapid_board(self, sidebar="", *, drag=False, black=False):
         # The local practice board replies immediately. Neither the square
         # names nor "Your turn" changes when a pair of moves is complete.
         moves = ("e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 "
                  "Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#").split()
-        white = ("e2 e4 g1 f3 d2 d4 d4 e5 d1 f3 f1 c4 f3 b3 b1 c3 c1 g5 c3 b5 "
+        ours = ("e2 e4 g1 f3 d2 d4 d4 e5 d1 f3 f1 c4 f3 b3 b1 c3 c1 g5 c3 b5 "
                  "c4 b5 e1 c1 d1 d7 h1 d1 b5 d7 b3 b8 d1 d8").split()
+        if black:
+            moves = "Nf3 f5 Nd4 Na6 h4 Rb8 Rh2 Kf7 Nc6 Ke8 Nc3 Nf6 Nd5 Nc5 Ne3 b6 Rh1 Na6 c3 Rg8 Qc2 Nd5 Rh2 Nf6 Qa4 Nb4 Qb3 e6 Nd1 e5 Qc2 Nxc2#".split()
+            ours = "f7 f5 b8 a6 a8 b8 e8 f7 f7 e8 g8 f6 a6 c5 b7 b6 c5 a6 h8 g8 f6 d5 d5 f6 a6 b4 e7 e6 e6 e5 b4 c2".split()
+        winner = "Black" if black else "White"
         w = rig.Page(title="Offline chess", url="https://practice.invalid/board")
-        squares = [dict(role="Button", label=f"Square {file}{8-rank}",
+        squares = [dict(role="Button", label=f"Square {file}{rank+1 if black else 8-rank}",
                         at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
-                   for rank in range(8) for i, file in enumerate("abcdefgh")]
+                   for rank in range(8) for i, file in enumerate("hgfedcba" if black else "abcdefgh")]
         def render():
             n = len(w.did) // 2
-            mate = not sidebar and len(w.did) == len(white)
-            rows = [dict(role="Text", label="White won by checkmate" if mate else "Your turn",
+            mate = not sidebar and len(w.did) == len(ours)
+            rows = [dict(role="Text", label=winner + " won by checkmate" if mate else "Your turn",
                          at=(0, 8, 216 if mate else 92, 32))]
             if sidebar and sidebar not in ("wrong move", "replaced"):
                 rows.append(dict(role="Text", label=sidebar, at=(544, 36, 740, 62)))
@@ -2655,10 +4420,12 @@ class ChessSidebar(unittest.TestCase):
                 rows.append(dict(role="Text", label=f"White wins: {12 + n}", at=(544, 62, 740, 88)))
                 rows.append(dict(role="Text", label="Black wins: 9", at=(544, 88, 740, 114)))
             else:
-                for j in range(n):
+                # When playing Black the list already contains White's first move.
+                plies = 2 * n + int(black and not mate)
+                for j in range((plies + 1) // 2):
                     y = 36 + 26 * (j + bool(sidebar))
                     rows.append(dict(role="Text", label=f"{j + 1}.", at=(544, y, 584, y + 26)))
-                    for k, move in enumerate(moves[2*j:2*j+2]):
+                    for k, move in enumerate(moves[2*j:min(2*j+2, plies)]):
                         if sidebar == "wrong move" or sidebar == "replaced" and n >= 2 and j == k == 0:
                             move = "a6"
                         x = 584 + 78*k
@@ -2672,17 +4439,30 @@ class ChessSidebar(unittest.TestCase):
             if len(w.did) == 6 and not early:
                 early.append(True)
                 return [dict(do="done", say="Done.", expect=[dict(shows="Your turn")])]
-            if len(w.did) == len(white):
-                return [dict(do="done", say="White won.", expect=[dict(shows="White won by checkmate")])]
-            square = "Square " + white[len(w.did)]
-            target = next(i for i, row in w.rows.items() if row["label"] == square)
-            return [dict(do="click", id=target), dict(do="look")]
+            if len(w.did) == len(ours):
+                return [dict(do="done", say=winner + " won.", expect=[dict(shows=winner + " won by checkmate")])]
+            def target(square):
+                return next(i for i, row in w.rows.items() if row["label"] == "Square " + square)
+            n = len(w.did)
+            if drag:
+                return [{"do": "drag", "from": target(ours[n]), "to": target(ours[n + 1])}, dict(do="look")]
+            return [dict(do="click", id=target(ours[n])), dict(do="look")]
         render()
         w.click = click
         p, d = planner(w, plan)
+        if drag:
+            def serve(step, window):
+                # Simulate one completed drag. The board redraws only after
+                # both points have passed the planner's dispatch check.
+                pair = [window.rows[step[key]] for key in ("from", "to")]
+                step.before_drag(*(window.point(row) for row in pair))
+                window.did.extend(row["label"] for row in pair)
+                render()
+            part = Fake(DO={"drag"}, serve=serve)
+            p.host = Fake(addons={"strokes": part}, owner=lambda do: part if do == "drag" else None)
         with patch.object(pilot.native.u, "IsWindow", return_value=True):
             result = p.run("Play a full game of chess for me and don't stop after three moves", w, pilot.LOCAL_TURNS, d)
-        return result, w.did, ["Square " + x for x in white], early
+        return result, w.did, ["Square " + x for x in ours], early
 
     def test_adjacent_split_moves_keep_the_live_board_playing_after_move_three(self):
         result, clicks, expected, early = self.rapid_board()
@@ -2690,6 +4470,30 @@ class ChessSidebar(unittest.TestCase):
         self.assertEqual(clicks, expected)
         self.assertEqual(result["status"], "done")
         self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_adjacent_split_moves_renew_play_after_verified_drags(self):
+        result, endpoints, expected, early = self.rapid_board(drag=True)
+        self.assertEqual(early, [True])
+        self.assertEqual(endpoints, expected)
+        self.assertGreater(result["calls"], horizon.PATIENCE)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_black_drags_start_after_white_and_follow_the_rotated_board(self):
+        result, endpoints, expected, early = self.rapid_board(drag=True, black=True)
+        self.assertEqual(early, [True])
+        self.assertEqual(endpoints, expected)
+        self.assertGreater(result["calls"], horizon.PATIENCE)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["proof"], [dict(shows="Black won by checkmate")])
+
+    def test_adjacent_moves_to_another_square_cannot_renew_drags(self):
+        result, endpoints, expected, early = self.rapid_board("wrong move", drag=True)
+        self.assertEqual(early, [True])
+        self.assertEqual(endpoints, expected[:len(endpoints)])
+        self.assertLessEqual(result["calls"], horizon.PATIENCE)
+        self.assertNotEqual(result["status"], "done")
+        self.assertNotIn("proof", result)
 
     def test_changing_an_accepted_move_stops_before_the_next_click(self):
         result, clicks, expected, _ = self.rapid_board("replaced")
@@ -2755,6 +4559,70 @@ class ChessSidebar(unittest.TestCase):
         self.assertTrue(45 <= clock.now < 48)
         self.assertEqual(w.did, ["Square " + x for x in squares])
         self.assertEqual((result["status"], result["proof"]), ("done", [dict(shows="White won")]))
+
+    def test_wait_on_the_opposite_color_and_resume_on_our_color(self):
+        for side, other, squares, start, played, reply, last in (
+                ("White", "Black", "f1 b5 b5 a4", "2. Nf3 Nc6", "3. Bb5", "3. Bb5 a6", "4. Ba4"),
+                ("Black", "White", "a7 a6 g8 f6", "3. Bb5", "3. Bb5 a6", "4. Ba4", "4. Ba4 Nf6")):
+            for lingering in (False, True):
+                with self.subTest(side=side, lingering=lingering):
+                    w = self.board(side + " to move", start, "1-0")
+                    for i, square in enumerate(squares.split(), 6):
+                        w.rows[i] = dict(w.rows[1], id=i, role="Button", label="Square " + square,
+                                         at=(40*i, 240, 40*i+35, 275))
+                    tick, waits = Fake(now=0), []
+                    def click(row):
+                        w.did.append(row["label"])
+                        if len(w.did) == 2:
+                            w.rows[1]["label"] = "Opponent is thinking" if lingering else other + " to move"
+                            w.rows[2]["label"] = played
+                        if len(w.did) == 4:
+                            w.rows[1]["label"], w.rows[2]["label"] = side + " won", last
+                    def read():
+                        if len(w.did) == 2 and tick.now >= 65:
+                            w.rows[1]["label"] = "Opponent is thinking" if lingering else ""
+                            w.rows[2]["label"] = reply + "\n" + side + " to move"
+                        return w
+                    def plan(text):
+                        if len(w.did) == 2 and tick.now < 65:
+                            waits.append(tick.now)
+                            return [dict(do="look", wait=True)]
+                        return [dict(do="click", id=6 + len(w.did)), dict(do="look")]
+                    w.click, w.read = click, read
+                    p, d = planner(w, plan)
+                    def sleep(seconds):
+                        tick.now += seconds
+                        if tick.now > 75:
+                            p.halted = True
+                    with patch.object(horizon, "time", Fake(monotonic=lambda: tick.now, sleep=sleep)):
+                        result = p.run(GAME.replace("White", side), w, pilot.LOCAL_TURNS, d)
+                    self.assertEqual(len(waits), 1)
+                    self.assertTrue(65 <= tick.now < 68)
+                    self.assertEqual(w.did, ["Square " + x for x in squares.split()])
+                    self.assertEqual((result["status"], result["proof"]), ("done", [dict(shows=side + " won")]))
+
+    def test_color_wait_needs_an_assigned_side_and_a_live_status(self):
+        w = self.board("Black to move", "3. Bb5")
+        self.assertIsNone(horizon.waiting(w, horizon.Match(w)))
+        self.assertFalse(horizon.board_ready(w, horizon.Match(w)))
+        game = horizon.match(GAME, w, [])
+        w.rows[3] = dict(w.rows[1], id=3, label="White to move", at=(950, 80, 1090, 102))
+        self.assertEqual(horizon.waiting(w, game), "the other player")
+        self.assertFalse(horizon.board_ready(w, game))
+        tick = Fake(now=0)
+        with patch.object(horizon, "time", Fake(monotonic=lambda: tick.now, sleep=lambda n: setattr(tick, "now", tick.now+n))):
+            self.assertIsNone(horizon.Progress(w).still(w, lambda: tick.now >= 2, lambda: w, True, game))
+        self.assertLess(tick.now, 2.1)
+        w.rows[2]["label"] = "3. Bb5\nWhite to move"
+        self.assertIsNone(horizon.waiting(w, game))
+        self.assertFalse(game.advance(w, True, True))  # contradictory turns are not progress
+        self.assertFalse(game.verified)
+        w.rows[2]["label"] = "3. Bb5\nWhite won"
+        self.assertTrue(horizon.board_ready(w, game))
+        self.assertEqual(game.terminal(w, True, reread=w.read), "")
+        w.rows[2]["label"] = "3. Bb5"
+        w.url += "/other"
+        self.assertIsNone(horizon.waiting(w, game))
 
     def test_previous_score_does_not_wake_a_wait_but_a_live_change_does(self):
         for after, fresh in ((0, "Your turn"), (45, "Your turn"), (45, "White won"), (45, "White won\nBlack won"),
@@ -3149,6 +5017,163 @@ class ChessSidebar(unittest.TestCase):
         self.assertEqual(game.terminal(first, True), "White won")
         self.assertFalse(game.terminal(reread, False))
         self.assertFalse(game.result(dict(proof=[dict(shows="White won")]), reread))
+
+
+class WindowEdits(unittest.TestCase):
+    def test_two_verified_histories_cannot_prove_a_single_named_destination(self):
+        goal = "Append Ada to Summary once."
+        step = dict(do="set", id=1, value=" Ada", add=True)
+        def action(hwnd):
+            w = rig.Page(dict(role="Edit", label="Summary", value="Draft"), at=dict(window_id=hwnd, pid=25))
+            p = horizon.Progress(w)
+            prior = p.before(w, step, goal, "")
+            self.assertFalse(p.already_inserted(goal, step, prior, []))
+            w.rows[1]["value"] = "Draft Ada"
+            self.assertTrue(p.verified_edits(w))
+            return w, p
+        one, left = action(7)
+        two, right = action(9)
+        left.field_edits.update(right.field_edits)
+        self.assertFalse(left.verified_edits(one, lambda where: two))
+
+    def test_one_named_destination_does_not_move_to_a_different_window(self):
+        for mode in ("visited", "beside", "duplicate", "literal", "unique"):
+            with self.subTest(mode=mode):
+                def make(n, label):
+                    w = rig.Page(dict(role="Edit", label=label, value="Draft"), title="Editor",
+                                 url=f"https://practice.invalid/{n}", at=dict(window_id=n, pid=25))
+                    def write(row, value):
+                        w.did.append(value)
+                        w.rows = {1: dict(row, value=value)}
+                    w.set = write
+                    return w
+                other = make(9, "Summary" if mode in ("duplicate", "literal") else "Summary field")
+                selected = make(7, "Summary field" if mode == "literal" else "Summary")
+                goal = "Append Ada to the Summary field once."
+                if mode == "duplicate":
+                    goal = "Append Ada to Summary once."
+                start = other if mode in ("visited", "duplicate") else selected
+                add = dict(do="set", id=1, value=" Ada", add=True)
+                def plan(_):
+                    n = len(p.brain.prompts)
+                    if mode == "duplicate" and n == 1:
+                        return [dict(add), dict(do="look")]
+                    if n == (2 if mode == "duplicate" else 1):
+                        go = [dict(do="window", window=1)] if start is other else []
+                        return go + [dict(add), dict(do="look")]
+                    return [dict(do="done", expect=[dict(id=1, value="Draft Ada")])]
+                p, d = planner(start, plan)
+                d.known = Mock(side_effect=AssertionError("must not probe unrelated windows"))
+                if mode != "unique":
+                    windows = {1: selected} if start is other else {2: other}
+                    beside = lambda *_: ("Window 1 is the editor. Window 2 is the other editor.\n" +
+                                         next(iter(windows.values())).describe(), windows)
+                    p.host = Fake(owner=lambda do: None, across=Fake(beside=beside, more=lambda *a, **kw: ""))
+                result = p.run(goal, start, pilot.LOCAL_TURNS, d)
+                allowed = mode in ("literal", "unique")
+                self.assertEqual(other.did, ["Draft Ada"] if mode == "duplicate" else [])
+                self.assertEqual(selected.did, ["Draft Ada"] if allowed else [])
+                self.assertEqual(result["status"], "done" if allowed else "ask", result["say"])
+                if not allowed:
+                    self.assertIn("Which window and field", result["say"])
+                d.known.assert_not_called()
+
+    def test_counted_additions_are_checked_again_in_their_own_windows(self):
+        for changed in ("", "value", "owner", "closed", "private", "page", "stop"):
+            with self.subTest(changed=changed):
+                def make(n, label):
+                    w = rig.Page(dict(role="Edit", label=label, value="Draft"), title=label,
+                                 url=f"https://practice.invalid/{label}", at=dict(window_id=n, pid=25))
+                    def write(row, value):
+                        w.did.append(value)
+                        w.rows = {1: dict(row, value=value)}
+                    w.set = write
+                    return w
+                one, two = make(7, "Summary"), make(9, "Notes")
+                windows, seen = {1: one, 2: two}, []
+                add = dict(do="set", id=1, value=" Ada", add=True)
+                def plan(_):
+                    turn = len(p.brain.prompts)
+                    if turn == 1:
+                        return [dict(add), dict(do="look")]
+                    if turn in (2, 3):
+                        return [dict(do="window", window=2), dict(add), dict(do="look")]
+                    check = make(7, "Summary")
+                    check.rows = {1: dict(one.rows[1])}
+                    if changed == "owner":
+                        check.at["pid"] = 26
+                    def read():
+                        seen.append("read")
+                        if changed == "private":
+                            raise pilot.Private("private window")
+                        if changed == "value":
+                            check.rows[1]["value"] = "Draft"
+                        if changed == "page":
+                            check.url += "/elsewhere"
+                        if changed == "stop":
+                            p.halted = True
+                        return check
+                    check.read = read
+                    d.known = {7: None if changed == "closed" else check, 9: two}.get
+                    return [dict(do="window", window=2), dict(do="done", expect=[dict(id=1, value="Draft Ada Ada")])]
+                p, d = planner(one, plan)
+                d.known = {7: one, 9: two}.get
+                beside = lambda *args: ("Window 1 is Summary. Window 2 is Notes.\n" + two.describe(), windows)
+                p.host = Fake(owner=lambda do: None, across=Fake(beside=beside, more=lambda *a, **kw: ""))
+                r = p.run("Append Ada once to Summary and twice to Notes.", one, pilot.LOCAL_TURNS, d)
+                self.assertEqual(one.did, ["Draft Ada"])
+                self.assertEqual(two.did, ["Draft Ada", "Draft Ada Ada"])
+                self.assertEqual(r["status"], "stopped" if changed == "stop" else "unproven" if changed else "done", r["say"])
+                self.assertEqual(seen, [] if changed in ("closed", "owner") else ["read"])
+                if changed:
+                    self.assertNotIn("proof", r)
+
+    def test_append_in_editor_then_return_to_transcript(self):
+        lines = [f" Line {i}." for i in range(1, 11)]
+        for changing, ignored in ((False, False), (True, False), (True, True)):
+            with self.subTest(changing=changing, ignored=ignored):
+                source = rig.Page(dict(role="Text", label="Transcript"), text="".join(lines),
+                                  title="Transcript", url="https://practice.invalid/transcript")
+                editor = rig.Page(dict(role="Edit", label="Caption", value="Draft"), title="Editor",
+                                  url="https://practice.invalid/editor", at=dict(window_id=9, pid=1))
+                document = "Draft"
+                def write(row, value):
+                    nonlocal document
+                    editor.did.append(value)
+                    if not ignored:
+                        document = value
+                    if changing:
+                        source.rows[1]["label"] = f"Transcript line {len(editor.did)}"
+                def read():
+                    # Only a fresh look at the editor reveals whether the write landed.
+                    editor.rows = {1: dict(editor.rows[1], value=document)}
+                    return editor
+                editor.set = write
+                editor.read = editor.recent = editor.steady = editor.filled = read
+                expected = "Draft" + "".join(lines)
+                def plan(prompt):
+                    n = len(p.brain.prompts) - 1
+                    if n == len(lines):
+                        return [dict(do="window", window=2), dict(do="done", expect=[dict(id=1, value=expected)])]
+                    return [dict(do="window", window=2), dict(do="set", id=1, add=True, value=lines[n]),
+                            dict(do="window", window=1), dict(do="look")]
+                p, desktop = planner(source, plan)
+                windows = {1: source, 2: editor}
+                desktop.known = {w.at["window_id"]: w for w in windows.values()}.get
+                beside = lambda *args: ("Window 1 is the transcript. Window 2 is the editor.\n" + editor.describe(), windows)
+                p.host = Fake(owner=lambda do: None, across=Fake(beside=beside, more=lambda *a, **kw: ""))
+                with patch.object(horizon, "PATIENCE", 4), patch.object(horizon, "MOST", 7):
+                    r = p.run("Append each transcript line to Caption in the editor.", source, pilot.LOCAL_TURNS, desktop)
+                self.assertFalse(source.did)
+                if ignored:
+                    self.assertEqual(document, "Draft")
+                    self.assertGreater(len(editor.did), 0)
+                    self.assertLessEqual(r["calls"], 7)
+                    self.assertIn(r["status"], ("ask", "unverified"), r["say"])
+                else:
+                    self.assertEqual((r["status"], len(editor.did)), ("done", len(lines)), r["say"])
+                    self.assertEqual(editor.did, ["Draft" + "".join(lines[:i]) for i in range(1, len(lines) + 1)])
+                    self.assertEqual(editor.rows[1]["value"], expected)
 
 
 class Finished(BaseException):
@@ -4411,8 +6436,8 @@ class SessionCoverage(unittest.TestCase):
         self.adapter.send.assert_not_called()
 
     def test_a_partial_question_during_an_outage_is_announced_before_recovery(self):
-        for keep in (False, True):
-            with self.subTest(keep=keep):
+        for keep, back in ((False, False), (True, False), (False, True)):
+            with self.subTest(keep=keep, back=back):
                 self.s.terppilot = Fake(steps=[], written=[])
                 self.start(501)
                 extra = self.rows.pop()
@@ -4427,12 +6452,17 @@ class SessionCoverage(unittest.TestCase):
                 self.rows.append(extra)
                 self.assertIsNone(self.poll())
                 self.rows[0]["_request"] = (1, 2) if keep else (2,)
+                watch.reachable = lambda: back
                 self.assertIsNotNone(self.poll())
                 after = self.after_local_notice()
-                self.assertEqual(bool(after.outage), keep)
-                if keep:
+                # An old question disappearing cancels its retry. It does
+                # not mean that a connection probe succeeded.
+                self.assertEqual(after.alerts, {("t3", ("1", 1))} if keep else set())
+                if back:
+                    self.assertEqual(bool(after.outage), keep)
+                else:
+                    self.assertEqual(after.outage, ("test.invalid", 443))
                     self.assertEqual((after.interval, after.probe_at), (watch.interval, watch.probe_at))
-                    self.assertEqual(after.alerts, {("t3", ("1", 1))})
                 after.reachable = lambda: False
                 self.assertIsNone(self.poll())
                 self.rows.pop()
@@ -4570,6 +6600,44 @@ class ManagementRecovery(unittest.TestCase):
         self.assertEqual(pending_seen, [None, after])
         self.assertEqual(watch.due, {"claude"})
 
+    def test_a_failed_probe_revokes_recovery_while_the_first_app_is_offline(self):
+        for typed in (False, True):
+            with self.subTest(typed=typed), patch.object(horizon.time, "monotonic", return_value=1000.) as clock, \
+                    patch.object(app.line, "reaches", side_effect=[True, False, True]) as probe:
+                self.rows = self.snapshot(codex=0, t3=0)
+                self.p.steps = []
+                watch = self.s.standing = horizon.Watch(1, SESSIONS, "sessions", self.s)
+                self.poll(True, codex=1, t3=0)
+                self.assertTrue(watch.defer(Fake(host="test.invalid", port=443)))
+
+                # The planner answers the probe, but Codex cannot confirm its question yet.
+                clock.return_value = 1010.
+                if typed:
+                    self.rows = self.snapshot(codex=None, t3=0)
+                    order = (1, "What time is it?", [], None)
+                    self.s.jobs = Fake(get=Mock(side_effect=[queue.Empty, order]), empty=lambda: False)
+                    self.assertEqual(watch.next_job(self.s), order)
+                else:
+                    self.poll(False, codex=None, t3=0)
+                clock.return_value = 1020.
+                self.poll(False, codex=None, t3=0)
+                self.assertEqual(probe.call_count, 1)
+                self.assertTrue(watch.reconnected)  # no probe due yet
+
+                # A new T3 question arrives during an actual failed probe.
+                clock.return_value = 1030.
+                self.poll(False, codex=None, t3=("new",))
+                self.assertFalse(watch.reconnected or watch.resumed)
+                clock.return_value = 1040.
+                self.poll(False, codex=1, t3=("new",))
+                self.assertEqual(probe.call_count, 2)
+                clock.return_value = 1070.
+                self.poll(True, codex=1, t3=("new",))
+                self.assertEqual(watch.due, {"codex", "t3"})
+                self.assertEqual(probe.call_count, 3)
+                self.assertTrue(watch.resumed)
+                self.poll(False, codex=1, t3=("new",))
+
     def test_recovery_does_not_retry_after_dispatch_loses_its_receipt(self):
         self.outage(dict(claude=0, codex=0), claude=1, codex=0)
         self.poll(True, claude=1, codex=0)
@@ -4588,6 +6656,54 @@ class ManagementRecovery(unittest.TestCase):
         self.s.standing = horizon.Watch(1, SESSIONS, "sessions", self.s, self.s.standing)
         self.poll(False, claude=1, codex=0)
         self.poll(True, claude=2, codex=0)
+
+
+class SessionAging(unittest.TestCase):
+    """Cross the adapter's actual freshness boundary between two polls."""
+    def setUp(self):
+        from agent_connect import core
+        finished = 1_900_000_000
+        self.before = finished + core.FRESH - 5
+        self.enterContext(patch.object(core, "time", Fake(time=lambda: self.now)))
+        self.other = dict(id="other", state="working", updated=finished)
+        def look(wait):
+            old = dict(id="old", state=core.rest_state(finished), updated=finished)
+            return [dict(app="claude", ok=True, rows=[old, dict(self.other)])]
+        part = Fake(known=[], fresh=0., look=look)
+        self.s = Fake(host=Fake(addons={"agents": part}), epoch=1, pending=False, dictation=Fake(on=False),
+                      terppilot=Fake(steps=[], written=str), push=lambda **kw: None)
+
+    def start(self, goal):
+        self.now = self.before
+        self.other.update(state="working")
+        self.s.standing = horizon.Watch(1, goal, "sessions", self.s)
+        return self.s.standing
+
+    def poll(self):
+        self.now += 10
+        self.s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+        return self.s.standing.next_job(self.s)
+
+    def test_only_aging_then_a_real_question(self):
+        for goal in (SESSIONS, "Watch all my sessions until I say stop"):
+            with self.subTest(goal=goal):
+                watch = self.start(goal)
+                self.assertIsNone(self.poll())
+                self.assertIsNone(self.poll())
+                self.other.update(state="needs_you")
+                self.assertEqual(self.poll(), (1, goal, [], watch))
+                self.assertFalse(watch.error)
+                if watch.local_alerts:
+                    self.assertIn("needs you", watch.announcement)
+
+    def test_aging_does_not_hide_a_simultaneous_change(self):
+        for state in ("needs_you", "idle"):
+            with self.subTest(state=state):
+                watch = self.start(SESSIONS)
+                self.other.update(state=state)
+                self.assertEqual(self.poll(), (1, SESSIONS, [], watch))
+                self.assertFalse(watch.error)
+                self.assertEqual(watch.due, {"claude"} if state == "needs_you" else set())
 
 
 class Calls(unittest.TestCase):
@@ -4948,12 +7064,19 @@ class Calls(unittest.TestCase):
                 self.assertFalse(s.standing)
                 self.assertEqual((len(x.cards), x.sent), (1, []))
 
-    def disconnected_watch(self, action="", lost=False, retry_fails=False):
+    def disconnected_watch(self, action="", lost=False, retry_fails=False, *, completing=False, approval=False):
         """A real returning management job. Only its planner, agent and clock are synthetic."""
         x = Fake(now=1000., up=False, probes=[], waits=[], calls=[], actions=[], local=[], hold=threading.Event())
         x.row = dict(app="codex", id="editor", state="working", updated=0)
+        rows = [x.row]
+        if completing or approval:
+            x.other = dict(x.row, id="reviewer")
+            rows.append(x.other)
+        if approval:
+            x.other.update(state="needs_you", _request=(("waitingOnApproval", "first"),))
+        failure_call = 3 if approval else 2  # let the planner see the initial status first
         part = Fake(known=[], fresh=0., DO={"agent"})
-        part.look = lambda wait: [dict(app="codex", ok=True, rows=[dict(x.row)])]
+        part.look = lambda wait: [dict(app="codex", ok=True, rows=[dict(r) for r in rows])]
         def serve(step, window):
             x.actions.append(step["act"])
             if step["act"] == "status":
@@ -4973,19 +7096,20 @@ class Calls(unittest.TestCase):
         class Planner(Script):
             def ask(self, text, on_text=None, picture=None):
                 x.calls.append(text)
-                if len(x.calls) == 2:
+                if len(x.calls) == failure_call:
                     if not x.hold.wait(4):
                         raise AssertionError("the test never released the planner")
                     if action:
                         on_text(json.dumps(dict(do="agent", act=action, to="Editor", text="Continue")) + "\n")
                     raise Away(("test", "test.invalid", 443))
-                if retry_fails and len(x.calls) > 2:
+                if retry_fails and len(x.calls) > failure_call:
                     raise Away(("test", "test.invalid", 443))
                 return super().ask(text, on_text, picture)
             def kill(self):
                 self.close()
         def brain():
-            return Planner(lambda _: "look wait\n")
+            return Planner(lambda _: [dict(do="agent", act="status"), dict(do="look")]
+                           if approval and len(x.calls) == 1 else "look wait\n")
         self.enterContext(patch.object(app.line, "reaches", probe))
         self.enterContext(patch.object(horizon, "time", Fake(time=time.time, monotonic=lambda: x.now, sleep=time.sleep)))
         s = x.s = self.begin(Stage(), None)
@@ -5007,9 +7131,77 @@ class Calls(unittest.TestCase):
         s.jobs.get = get_after
         s.jobs.put((s.epoch, SESSIONS, [], None))
         self.until(s, lambda: s.standing)
-        x.row.update(state="needs_you", updated=1)
-        self.until(s, lambda: len(x.calls) == 2)
+        x.row.update(state="done" if completing else "needs_you", updated=1)
+        self.until(s, lambda: len(x.calls) == failure_call)
         return x
+
+    def test_completion_outage_with_an_already_reported_approval(self):
+        x = self.disconnected_watch(completing=True, approval=True)
+        s = x.s
+        x.hold.set()
+        self.until(s, lambda: not s.standing or len(x.probes) >= 2)
+        self.assertTrue(s.standing)
+        self.assertIn("One waiting.", x.calls[1])
+        self.assertFalse(s.standing.no_alerts())  # still not an all-clear
+        self.assertFalse(s.standing.alerts or s.standing.due)
+        x.up = True
+        back = x.now
+        self.until(s, lambda: not s.standing or x.now >= back + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 3)
+        x.other.update(_request=(("waitingOnApproval", "second"),))
+        self.until(s, lambda: not s.standing or len(x.calls) >= 4)
+        asked = x.now
+        self.until(s, lambda: not s.standing or x.now >= asked + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 4)
+        self.assertEqual(x.actions, ["status"])
+        s.stop()
+        self.assertFalse(s.standing)
+
+    def test_management_outage_on_completion_keeps_watching_other_sessions(self):
+        x = self.disconnected_watch(completing=True)
+        s = x.s
+        start = x.now
+        x.hold.set()
+        self.until(s, lambda: not s.standing or x.now >= start + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 2)
+        self.assertEqual(s.standing.last["codex"], {("editor", "done", None), ("reviewer", "working", None)})
+
+        # Reconnecting alone must not replay the completed job.
+        x.up = True
+        back = x.now
+        self.until(s, lambda: not s.standing or x.now >= back + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 2)
+        x.other.update(state="needs_you", updated=2)
+        self.until(s, lambda: len(x.calls) >= 3 or not s.standing)
+        asked = x.now
+        self.until(s, lambda: not s.standing or x.now >= asked + 120)
+        self.assertTrue(s.standing)
+        self.assertIn(("reviewer", "needs_you", 2), s.standing.last["codex"])
+        self.assertEqual(len(x.calls), 3)
+        self.assertEqual(x.actions, [])
+
+    def test_another_session_can_ask_while_a_completion_is_offline(self):
+        x = self.disconnected_watch(completing=True)
+        s = x.s
+        x.hold.set()
+        self.until(s, lambda: not s.standing or len(x.probes) >= 2)
+        self.assertTrue(s.standing)
+        x.other.update(state="needs_you", updated=2)
+        question = x.now
+        self.until(s, lambda: not s.standing or x.now >= question + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 2)
+        x.up = True
+        self.until(s, lambda: len(x.calls) >= 3 or not s.standing)
+        back = x.now
+        self.until(s, lambda: not s.standing or x.now >= back + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 3)
+        self.assertEqual(x.actions, [])
 
     def test_management_outage_yields_to_typing_and_resumes_once(self):
         x = self.disconnected_watch()
@@ -5087,6 +7279,33 @@ class Calls(unittest.TestCase):
                 self.assertEqual(x.actions, [action])
                 self.assertEqual(len(x.calls), 2)
                 s.stop()
+
+    def test_aging_does_not_call_an_offline_planner(self):
+        state, reads = "done", []
+        def look(wait):
+            row = dict(app="claude", id="one", state=state, updated=1)
+            reads.append(row["state"])
+            return [dict(app="claude", ok=True, rows=[row])]
+        def plan(text):
+            if state == "idle":
+                raise app.line.Away(("test", "test.invalid", 443))
+            return "look wait\n"
+        self.enterContext(patch.object(app.line, "reaches", return_value=False))
+        s = self.begin(Stage(), plan)
+        s.host.addons["agents"] = Fake(known=[], fresh=0., look=look)
+        prompts = s.terppilot.brain.prompts
+        s.jobs.put((s.epoch, SESSIONS, [], None))
+        self.until(s, lambda: s.standing)
+        watch = s.standing
+        state = "idle"
+        self.until(s, lambda: not s.standing or reads.count("idle") >= 2)
+        self.assertEqual(len(prompts), 1)
+        self.assertIs(s.standing, watch)
+        state = "needs_you"
+        self.until(s, lambda: s.standing is not watch)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("1 waiting", s.standing.line)
 
     def test_completing_one_session_does_not_end_the_watch(self):
         w = Stage()

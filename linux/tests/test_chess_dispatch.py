@@ -72,6 +72,61 @@ def test_side_reply_checks_the_accessibles_at_dispatch(change):
         assert result.status == "done" and "White won" in result.say and cached.pressed == [90]
 
 
+@pytest.mark.parametrize("change", [
+    None, "clock", "label", "identity", "fresh label", "fresh identity", "disabled", "checkmate", "stop",
+])
+def test_normal_turn_rechecks_square_after_highlight(change):
+    cached, fresh = reader(90), reader(42)
+    cached.twin = lambda: fresh
+    # No side question. Row numbers differ even when the accessible is the same.
+    for screen, first in ((cached, 90), (fresh, 42)):
+        screen.swap(first + 1, label="Your turn")
+        if change == "clock":
+            screen.rows.append(row(first + 4, "text", "04:59", frame=Rect(80, 140, 80, 25)))
+            screen.identities[first + 4] = ("bus", "clock")
+
+    def win():
+        cached.swap(91, label="White won by checkmate")
+        fresh.swap(43, label="White won by checkmate")
+
+    cached.on_press = lambda *_: win()
+    p, brain = pilot(cached, dict(do="click", id=90))
+    highlights = []
+
+    def interrupt(what, **more):
+        if what != "touch":
+            return
+        highlights.append(more["frame"])
+        if change in ("label", "fresh label"):
+            fresh.swap(42, label="Square e5")
+            if change == "label":
+                cached.swap(90, label="Square e5")
+        elif change in ("identity", "fresh identity"):
+            fresh.identities[42] = ("bus", "replacement")
+            if change == "identity":
+                cached.identities[90] = ("bus", "replacement")
+        elif change == "disabled":
+            fresh.swap(42, enabled=False)
+        elif change == "clock":
+            fresh.swap(46, label="04:58")
+        elif change == "checkmate":
+            win()
+        elif change == "stop":
+            p.halt()
+
+    p.emit = interrupt
+    result = p.run("Play chess")
+    assert highlights == [cached.row(90).frame] and len(brain.asked) == 1 and not fresh.did
+    if change in (None, "clock"):
+        assert cached.pressed == [90] and result.status == "done" and "White won" in result.say
+    else:
+        assert not cached.did
+        if change == "stop":
+            assert result.status == "stopped"
+        elif change != "checkmate":
+            assert result.status in ("stopped", "unproven")
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_one_frameless_native_turn_uses_accessible_identity(changed):
     cached, fresh = reader(90), reader(42)

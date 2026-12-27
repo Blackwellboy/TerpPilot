@@ -1336,6 +1336,8 @@ _SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
 _SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
 # A named site disambiguates "indexing in databases", never "in my databases".
 _UNSPECIFIED_SCOPE = re.compile(r"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
+_BOXED_SEARCH = re.compile(r"\bsearch (?:box|bar|field)\b")
+_MEDIA_TITLE = re.compile(r"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+")
 _LOCAL_QUERY = re.compile(
     rf"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"
     rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
@@ -1382,7 +1384,11 @@ def hunt(text, page, look, tabs, recent, desktop):
     what, site = next(g for g in (m[2], m[4], m[6], m[9]) if g), next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
     what = re.sub(r"^(?:(?:um|uh|uhm) )+(?=\w)", "", what)
     what = re.sub(r"\b(the|a|an|that|this|some|my) (?:(?:um|uh|uhm) )*(?:\1 |(?<=m |h ))(?=\w)", r"\1 ", what) if tongue.code == "en" else what         # "the, um, the dinosaur song"
-    if not (m[1] or m[8]) and (_LOCAL_QUERY.search(what) or not site and _UNSPECIFIED_SCOPE.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
+    # An explicit box can receive a bare category, never a query scoped to that category.
+    category = _BOXED_SEARCH.search(plain(text)) and re.fullmatch(_LOCAL_SOURCE, what)
+    title = site and _MEDIA_TITLE.fullmatch(what)
+    if not (m[1] or m[8] or category or title) and (
+            _LOCAL_QUERY.search(what) or not site and _UNSPECIFIED_SCOPE.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
         return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
@@ -1423,6 +1429,8 @@ def hunt(text, page, look, tabs, recent, desktop):
         address = here and ENGINES[here] + quote_plus(what)     # an article about GitHub is not GitHub, so its address has to say so too
     if tabs and not site and (at := wiki()):
         box, address = None, f"{at[0]}w/index.php?search={quote_plus(what)}"      # further down an article its search box is out of sight, and it is drawn anew when it is clicked
+    if category and not box:
+        return None
     return Reflex("search", (box, what, address), f"results for {what}") if box or address else None
 
 
