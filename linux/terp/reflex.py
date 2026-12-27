@@ -1323,9 +1323,9 @@ def shaped(text: str) -> bool:
     """Do these words look like a finished short command? Then it can be tried without waiting for a longer pause."""
     said = plain(text)
     w = said.split()
-    if not w or len(said) > 120 or words.stump(text):
+    if not w or len(said) > 120 or text.rstrip().endswith(",") or words.stump(text):
         return False
-    if said == "play a song":
+    if said in ("play a song", "play music"):
         return False                                # "... by Nina Simone" may still follow. Only the final can resume playback.
     if _complete(said) or spelled(text) or rolls(text) or _PACE.fullmatch(said) or _fixed(said) or _NUMBERING.fullmatch(said) or _UNWATCH.fullmatch(said):
         return True

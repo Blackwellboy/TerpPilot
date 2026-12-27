@@ -82,7 +82,7 @@ def is_stop(text: str) -> bool:
     # A pause can leave both sentences in one transcript. "Can you cancel"
     # without a break may still be the beginning of "Can you cancel the timer?".
     if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:stop|cancel|never ?mind)[.!… ]*$", text):
-        if starter(text[:m.start()]):
+        if waiting_for_more(text[:m.start()]):
             return True
     if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
         return False
@@ -196,10 +196,18 @@ _HALF = re.compile(r"(?i)(?:\.\.+|…)\W*$|\b(?:and|or|but|so|because|then|to|th
 _WISH = re.compile(r"(?i)^\W*i(?:['’]d like| want| need| would like)\b")
 _TELLING = re.compile(r"(?i)^\W*(?:(?:so|well|okay|ok|and|hey|um|also|but)\W+)*(?:i|i['’]m|i['’]ve|i['’]ll|we|we['’]re|we['’]ve|my|our|there['’]s|there|it|it['’]s|he|she|they|this|that|the|actually|basically)\b")
 _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
-_FRAME = r"(?:(?:can|could|would|will) you|i (?:want|need) you(?: to)?|how about)"
+_FRAME = r"(?:(?:can|could|would|will) you|are you able to|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
-_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|stop|cancel|type|write)\b")
-_BEGUN = re.compile(rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
+_QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
+_BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
+# Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
+_MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
+_LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
+_NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
+_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
+_REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel", "stop", "type", "write"}
+_BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
 _TINY = frozenset("hi no ok up go on in so do yo ya me we it ai tv pc hm x ja si oui".split())
 _HUMS = re.compile(r"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+")
@@ -219,12 +227,36 @@ def settles(text: str) -> float:
 
 def starter(text: str) -> bool:
     """A lead-in without the request itself. A quote or a longer sentence isn't one."""
-    return bool(_STARTER.fullmatch(clean(text)) and not re.search(r"""['‘’"“”«»「」『』]""", text))
+    return bool(_STARTER.fullmatch(clean(text)) and not _QUOTE.search(text))
+
+
+def search_fragment(text: str) -> bool:
+    """An empty search or a qualifier whose noun is still to come."""
+    line = clean(text)
+    lookup = _LOOKUP.match(line)
+    if _QUOTE.search(text):
+        return False
+    if lookup and line[lookup.end():] in ("", " a", " an", " the"):
+        return True
+    missing = _NEEDS_NOUN.search(line)
+    if not missing or re.search(r"\b(?:named|called|titled) $", line[:missing.start()]):
+        return False
+    # A separate recognition can start mid-comparison. Don't treat the
+    # content of another order (notably typing or reminders) as a search.
+    if lookup or not missing.start():
+        return True
+    comparison = re.search(r"\b(?:instead of|rather than) ", line)
+    return bool(comparison and not (_ANEW.match(line) or _OTHER_ORDER.match(line) or _RESTART.match(line)))
+
+
+def waiting_for_more(text: str) -> bool:
+    """A lead-in or a request still waiting for its subject, even after a full stop."""
+    return starter(text) or search_fragment(text) or bool(_MISSING.fullmatch(clean(text)) and not _QUOTE.search(text))
 
 
 def continuable(text: str) -> bool:
-    """A spoken lead-in or an unfinished verb that whole() can join."""
-    return starter(text) or bool(_BEGUN.fullmatch(clean(text)))
+    """A phrase that whole() can join to the next one."""
+    return waiting_for_more(text) or bool(_BEGUN.fullmatch(clean(text)) and not _QUOTE.match(text.lstrip()))
 
 
 def typing_start(text: str) -> str | None:
@@ -239,7 +271,7 @@ def stump(text: str) -> str | None:
     t = " ".join(w)
     if m := _BEGUN.fullmatch(t):
         return m[1][0].upper() + m[1][1:] + " what?"
-    if starter(text):
+    if waiting_for_more(text):
         return "Go on?"
     if _HALF.search(text) and len(w) < 3 and set(w) <= _LINKS or _HUMS.fullmatch(t):
         return "Say that again?"
@@ -251,10 +283,40 @@ def stump(text: str) -> str | None:
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
     before, after = clean(begun), clean(rest)
-    first = begun.strip(" .,…!?:-–—")
-    if starter(begun):
-        if not after or _RESTART.match(after) or is_stop(rest) or is_goodbye(rest) or verdict(rest):
+    first = begun.strip().strip(" .,…!?:;-–—")
+    if waiting_for_more(begun):
+        lookup = search_fragment(begun)
+        missing = _MISSING.fullmatch(before)
+        if not after or is_stop(rest) or is_goodbye(rest):
             return rest
+        # A future action can sound like an answer ("send it") or a new
+        # command ("please type hello"). Never hand it to the quick path.
+        reminder = bool(missing and missing["reminder"])
+        if reminder:
+            action = re.sub(r"^(?:(?:please|just) )+", "", after)
+            if action.startswith("to "):
+                return first + " " + rest.strip()
+            verb, _, tail = action.partition(" ")
+            if verb in ("stop", "cancel"):
+                # "Stop. Open Files" is separate, "Stop at the next stop." isn't.
+                if not tail or re.match(r"(?i)\s*(?:(?:please|just)\W+)*(?:stop|cancel)\s*[,.;:!?…–—]", rest):
+                    return rest
+            if verb in _REMINDER_ACTIONS:
+                return first + " to " + rest.strip()
+        # Remove only the comparison connector. A separate "no" or
+        # "instead, open Files" still cancels the incomplete search.
+        answer = re.sub(r"(?i)\s+instead\s+of\s+", " ", rest) if lookup else rest
+        if verdict(answer) or _RESTART.match(after):
+            return rest
+        if lookup and (re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
+            return first + " " + rest.strip()
+        modifier = lookup and _NEEDS_NOUN.search(before)
+        # "Doing a basic search on ..." uses search as a noun. An explicit
+        # new instruction such as "Actually, search for ..." already won above.
+        if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
+            return first + " " + rest.strip()
+        if (missing or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
+            return first + " to " + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun
         # Supply a missing "to" only before an action, never before a literal or an answer.

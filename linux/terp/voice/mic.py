@@ -132,6 +132,7 @@ class Mic:
 
     def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = ""):
         self.on_frame, self.on_trouble, self.device = on_frame, on_trouble, device
+        self.frame_end = 0.0             # monotonic time of the last sample, before any queues
         self.lock, self.job, self.trouble, self.used = threading.Lock(), None, "", ""
 
     @property
@@ -214,6 +215,7 @@ class Mic:
                 rest += got
                 while len(rest) >= BYTES and not end.is_set():
                     frame, rest = rest[:BYTES], rest[BYTES:]
+                    self.frame_end = last - len(rest) / (2 * RATE)   # a single read may contain many frames
                     watch.see(frame)
                     self.on_frame(frame)
         finally:
@@ -232,6 +234,8 @@ class Mic:
 
         def take(data, frames, when, status):
             last[0] = time.monotonic()
+            lag = when.currentTime - when.inputBufferAdcTime - frames / RATE if when.inputBufferAdcTime else 0.0
+            self.frame_end = last[0] - max(0.0, lag)
             frame = bytes(data)
             watch.see(frame)
             self.on_frame(frame)

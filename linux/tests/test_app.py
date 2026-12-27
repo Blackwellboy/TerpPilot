@@ -707,6 +707,12 @@ def test_routine_ends_with_what_fails(terp):
     ("Can you?", "open Spotify", "Can you open Spotify"),
     ("I want you…", "open Spotify", "I want you to open Spotify"),
     ("How about", "play a song", "How about play a song"),
+    ("Would you mind?", "pausing that", "Would you mind pausing that"),
+    ("Play a song by.", "Adele", "Play a song by Adele"),
+    ("Can you play music by?", "Nina Simone", "Can you play music by Nina Simone"),
+    ("Remind me tomorrow…", "to call Ada", "Remind me tomorrow to call Ada"),
+    ("Remind me tomorrow.", "send the invoice", "Remind me tomorrow to send the invoice"),
+    ("Remind me tonight", "delete the draft", "Remind me tonight to delete the draft"),
     ("Open", "the browser", "Open the browser"),
     ("Type", "Can you", "Type Can you"),
 ])
@@ -720,6 +726,17 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     say(terp, rest)
     assert until(lambda: terp.pilot.ran) and idle(terp)
     assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
+
+
+@pytest.mark.parametrize("start,rest", [("Play music by", "Actually, pause"), ("Remind me tomorrow", "No, open Notes"),
+                                        ("Are you able to find", "Open Files"), ("Can you find me a specific", "Actually, pause")])
+def test_correction_replaces_an_unfinished_request(terp, start, rest):
+    call(terp)
+    say(terp, start)
+    assert until(lambda: terp.begun) and not terp.pilot.ran
+    say(terp, rest)
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert not terp.begun and terp.pilot.ran == [rest]
 
 
 @pytest.mark.parametrize("change,prefix,final", [
@@ -870,6 +887,50 @@ def _paused_type(change, prefix, final, written):
         assert not original.reads and not twin.reads
 
 
+@pytest.mark.parametrize("change", ["none", "slow final", "cancel", "correct", "expire", "switch brain", "clear", "guest"])
+def test_thinking_pauses_keep_only_this_request(monkeypatch, change):
+    from types import SimpleNamespace
+    from terp import app
+
+    now = 100.
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=Pilot(), routine=lambda _: None,
+                                  later=lambda _: None, hush=lambda: None, clear_history=lambda: None, brains=Brains()))
+    a.open, a.phase = True, "listening"
+    a._do = lambda fn, *args: fn(*args)
+    sent = []
+    a._begin = lambda n, quick=False: sent.append((n.goal, quick))
+    for fragment in ("Are you able to find?", "A specific.", "12 gig GPU instead of just doing a basic."):
+        a._half(fragment)
+        say(a, fragment)
+        now += 7   # longer than the recognizer's silence limit, shorter than the owner's reply window
+        a._tick()
+        assert a.begun and not sent and not a.parts.voice.said and not a.talk_
+    if change == "cancel":
+        say(a, "Cancel")
+    elif change == "expire":
+        now += 6
+        a._tick()
+    elif change == "switch brain":
+        a.changed({"brain"})
+    elif change == "clear":
+        a.clear_history()
+    elif change == "guest":
+        a.request("read the time", source="codex")
+        assert sent.pop() == ("read the time", False)
+    rest = "Actually, open Notes" if change == "correct" else "search online?"
+    if change == "slow final":
+        a.voice_is("hearing")
+        a.heard(rest, False)
+        now += 7
+        a._tick()
+        a.heard(rest, True)
+    else:
+        say(a, rest)
+    expected = "Are you able to find A specific 12 gig GPU instead of just doing a basic search online?"
+    assert sent == [(expected if change in ("none", "slow final") else rest, False)] and not a.begun
+
+
 def test_two_pauses_before_the_app_name(terp):
     call(terp)
     say(terp, "I want you")
@@ -907,6 +968,18 @@ def test_unfinished_speech_stays_in_its_call(terp, change):
     assert terp.pilot.ran == ["play music"]
 
 
+def test_stop_forgets_an_unfinished_search(terp):
+    call(terp)
+    say(terp, "Are you able to find")
+    say(terp, "A specific")
+    assert until(lambda: terp.begun and terp.begun[0].endswith("specific")) and not terp.pilot.ran
+    say(terp, "Stop.")
+    assert until(lambda: not terp.begun)
+    say(terp, "a different question")
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == ["a different question"]
+
+
 def test_half_a_sentence_is_done_early_and_once(terp):
     terp.pilot.does["scroll down"] = Outcome("done", "Scrolled")
     call(terp)
@@ -921,6 +994,8 @@ def test_half_a_sentence_is_done_early_and_once(terp):
 
 @pytest.mark.parametrize("prefix,suffix", [
     ("Play a song", " by Nina Simone"),
+    ("Play music", " by Adele"),
+    ("Could you play music", ""),
     ("Could you play a song", " called Blue Sky"),
     ("Play a song", ""),
 ])
@@ -989,6 +1064,16 @@ def test_dictation(terp):
     assert until(lambda: terp.d.s.row(1).value == "Dear Ada ")
     say(terp, "done")
     assert until(lambda: not terp.state()["dictating"]) and terp.pilot.ran == []
+
+
+def test_unfinished_requests_in_dictation_are_literal(terp):
+    call(terp)
+    say(terp, "start dictation")
+    assert until(lambda: terp.state()["dictating"])
+    say(terp, "Play music by")
+    say(terp, "Remind me tomorrow")
+    assert until(lambda: terp.d.s.row(1).value == "Play music by Remind me tomorrow ")
+    assert not terp.begun and not terp.pilot.ran
 
 
 def test_chinese_dictation_and_scratch_that(terp):

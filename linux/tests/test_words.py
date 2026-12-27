@@ -154,12 +154,104 @@ def test_a_pause_before_the_verb(lead, expected):
     assert words.stump(expected + " open Notes") is None
 
 
+@pytest.mark.parametrize("lead", ["Play a song by", "HEY, Terp, could you play music BY", "Would you mind", "Remind me tomorrow"])
+def test_unfinished_requests_keep_listening(lead):
+    assert words.continuable(lead + "?") and words.stump(lead) and words.settles(lead) > 1.5
+    assert words.is_stop(lead + ". Stop!")
+    for rest in ("Stop!", "never mind", "hang up", "yes", "No, open Files", "Actually, pause", "I meant open Notes", "What time is it?"):
+        assert words.whole(lead, rest) == rest
+    assert words.whole("Type", lead) == "Type " + lead
+    assert words.dictated(lead) == lead and not words.continuable("Type " + lead)
+    assert not words.continuable(f"“{lead}”")
+
+
+@pytest.mark.parametrize("action", ["call Ada", "send the invoice", "delete the draft", "write the report", "lock the PC"])
+def test_a_reminder_does_not_become_an_immediate_command(action):
+    assert words.whole("Remind me tomorrow.", action) == "Remind me tomorrow to " + action
+    assert words.whole("Remind me tomorrow.", "Actually, " + action) == "Actually, " + action
+
+
+@pytest.mark.parametrize("action", [
+    "Please type hello", "Please just write the report", "Type “Stop”", "write don't forget",
+    "Stop the timer", "Please stop the music.", "stop by the store", "Stop at the next stop.", "Cancel the alarm",
+    "send it", "Please delete it",
+])
+def test_reminder_content_takes_precedence_over_command_words(action):
+    assert words.whole("Remind me tomorrow.", action) == "Remind me tomorrow to " + action
+    assert words.whole("Remind me tonight", "to " + action) == "Remind me tonight to " + action
+    assert words.whole("Remind me tomorrow", "Actually, " + action) == "Actually, " + action
+
+
+@pytest.mark.parametrize("rest", [
+    "Stop", "Please stop!", "Stop it.", "Stop listening", "Please cancel that", "Never mind",
+    "Stop. Open Files", "Cancel, open Notes", "No, type hello", "Can you write hello?",
+    "Instead, stop the music", "What time is it?", "yes",
+])
+def test_reminder_still_allows_stop_and_a_fresh_request(rest):
+    assert words.whole("Remind me tomorrow", rest) == rest
+
+
+@pytest.mark.parametrize("start", ["Are you able to find?", "Please find me a specific…", "Could you look up a particular",
+                                   "Can you find a printer instead of just doing a basic"])
+def test_search_missing_a_noun(start):
+    assert words.continuable(start) and words.stump(start)
+    assert words.is_stop(start + ". Stop!")
+    for rest in ("Stop!", "Open Files", "Actually, play music", "What time is it?", "Are you able to find a book?"):
+        assert words.whole(start, rest) == rest
+    assert words.whole("Type", start) == "Type " + start and words.dictated(start) == start
+    assert not words.continuable("Type " + start)
+
+
+@pytest.mark.parametrize("text", ["Are you able to find it?", "Can you find me a specific GPU?", "Find a basic recipe",
+                                 "Look up a particular word", "Find vitamin A", "Play a specific", "Type a basic", "What can you find?"])
+def test_finished_or_unrelated_search(text):
+    assert not words.continuable(text) and not words.stump(text)
+
+
+def test_search_continuations_are_distinct_from_new_orders():
+    for lead in ("Find a specific", "Can you find"):
+        for description in ('“Open Files”', 'Open-source GPU driver', 'GPU instead of a laptop'):
+            assert words.whole(lead, description) == lead + " " + description
+        for order in ("Search for tickets", "Open Files", "Stop", "No, open Notes instead of Files"):
+            assert words.whole(lead, order) == order
+    for title in ("Find a file named The Basic.", "Find a book called A Simple", "Look up the article titled The Specific"):
+        assert not words.continuable(title)
+
+
+def test_a_comparison_in_a_search_is_not_a_correction():
+    before = "Could you find me a particular"
+    assert words.whole(before, "book instead of a magazine") == before + " book instead of a magazine"
+    more = words.whole(before, "book instead of doing a basic")
+    assert words.whole(more, "search on the web") == more + " search on the web"
+    assert words.whole(more, "Actually, search for notes") == "Actually, search for notes"
+    for correction in ("Instead, open Files", "No, open Files instead of Notes", "Wait, don't do that"):
+        assert words.whole(before, correction) == correction
+
+
+def test_by_needs_an_artist_only_in_a_request():
+    assert words.whole("PlAy MUSIC by…", "Björk.") == "PlAy MUSIC by Björk."
+    for order in ("Open Files", "Please send the email", "Lock my PC", "Take a screenshot", "Save this file", "Next"):
+        assert words.whole("Play a song by", order) == order
+    for text in ("Who is this song by?", "Who’s it by?", "When is it due by?", "Play a song by Adele.", "Play As Time Goes By", "Play.", "Remind me tomorrow to call Ada."):
+        assert not words.continuable(text) and not words.stump(text)
+
+
 def test_want_you_to_across_pauses():
     assert words.whole("I want you", "to open Notes") == "I want you to open Notes"
     assert words.whole("I want you", "um") == "I want you"
     more = words.whole("I want you", "to")
     assert words.starter(more) and words.whole(more, "open Notes") == "I want you to open Notes"
     assert words.whole("I want you to open", "don't open Notes") == "don't open Notes"
+
+
+@pytest.mark.parametrize("lead", ["Are you able to find?", "Can you find a specific.", "A particular…",
+                                  "Look for a different", "12 gig GPU instead of just doing a basic"])
+def test_search_lacks_an_object(lead):
+    assert words.continuable(lead) and words.stump(lead)
+    assert words.whole(lead, "graphics card") == lead.rstrip("?.…") + " graphics card"
+    for other in ("Stop", "Cancel", "Actually, open Notes", "Remind me tomorrow to call Ada", "What time is it?", "yes"):
+        assert words.whole(lead, other) == other
+    assert not words.continuable("Type " + lead) and not words.continuable(f"“{lead}”")
 
 
 @pytest.mark.parametrize("rest", ["Stop.", "Cancel!", "never mind", "hang up", "yes", "no", "don't open Notes", "What time is it?", "Could you open Files?", "Type “Stop.”"])

@@ -23,7 +23,7 @@ from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
 from .. import core
-from ..words import starter
+from ..words import is_stop, waiting_for_more
 from . import models
 
 RATE, WINDOW = 16000, 512               # the model that tells voices looks at 32 ms at a time
@@ -71,9 +71,9 @@ def patience(text: str) -> float:
     said = " ".join(words(text))
     if not said:
         return .6
-    if SHORT.fullmatch(said):
+    if SHORT.fullmatch(said) and (not text.rstrip().endswith(",") or is_stop(text)):
         return .3
-    if starter(text):
+    if waiting_for_more(text):
         return 2.0
     if re.search(r"(?:…|\.\.\.|[-–])\s*$", text) and not said.endswith("dot"):
         return 1.6
@@ -511,9 +511,9 @@ class Ears:
         except queue.Full:              # the PC cannot keep up: the newest counts
             pass
 
-    def feed(self, frame: bytes) -> None:
+    def feed(self, frame: bytes, at: float | None = None) -> None:
         if self.up:
-            self._put((time.monotonic(), frame))
+            self._put((time.monotonic() if at is None else at, frame))
 
     def reset(self, what: str | None = "drop") -> None:
         """Forget what is being said right now."""
@@ -586,7 +586,7 @@ class Ears:
             return
         gate, rest, spots, stop = Gate(), np.zeros(0, np.float32), spot(self.settings), False
         before, phrase = collections.deque(maxlen=BEFORE), []
-        loud, quiet, begun = 0, 0, False
+        loud, quiet, begun, buffered_at = 0, 0, False, 0.0
         top, held, turn, kept, text, read_at, asked, last = 0.0, False, 0, "", None, -1, 0, 0.0
         tell = self._tell
         self.detector_failed = broken = getattr(gate, "failed", False)
@@ -602,11 +602,25 @@ class Ears:
             mine = turn
             jobs.put((np.concatenate(sound_), lambda words_: self._put((time.monotonic(), ("read" if final else "part", mine, len(sound_), words_)))), final)
 
+        def preview(said: str) -> None:
+            # A preview can run a quick command. When the keyword model
+            # already heard Stop, wait for the final before doing anything else.
+            if stop and not held and not kept and loud <= STOPS[1] and not is_stop(said):
+                return
+            tell(self.heard, joined((kept, said)), False)
+
+        def lead_in(at: float) -> list:
+            # A soft start can alternate speech and quiet. Date the words from
+            # the first speech still in the sound we are sending to the model.
+            self.began = next((start for _, start in before if start), at)
+            return [window for window, _ in before]
+
         def over(said: str) -> None:
             nonlocal phrase, loud, quiet, top, kept, text, read_at, turn, asked
             said, turn = joined((kept, said)), turn + 1
             before.clear()
-            before.extend(phrase[-4:])
+            if quiet:                   # a released key can end on the word itself
+                before.extend((w, 0.0) for w in phrase[-min(4, quiet):])
             phrase, loud, quiet, top, kept, text, read_at, asked, self.talking = [], 0, 0, 0.0, "", None, -1, 0, False
             self.last.update(told=time.monotonic(), ended=last)
             tell(self.heard, said, True) if said else tell(self.nothing)
@@ -620,7 +634,7 @@ class Ears:
                     continue
                 if kind == "part":
                     if said and text is None:
-                        tell(self.heard, joined((kept, said)), False)
+                        preview(said)
                 elif size < 0:                          # the first part of a long one
                     kept = joined((kept, said))
                 elif size == read_at:
@@ -629,7 +643,7 @@ class Ears:
                         held = False
                         over(text)
                     elif said:
-                        tell(self.heard, joined((kept, said)), False)
+                        preview(said)
                 continue
             if isinstance(got, str):
                 if got == "hold":
@@ -638,11 +652,12 @@ class Ears:
                         # part of a held request, even across a partial window.
                         before.clear()
                         rest = np.zeros(0, np.float32)
-                    held, phrase, loud, quiet, turn, kept, text, asked = True, list(before), 0, 0, turn + 1, "", None, 0
+                    held, phrase, loud, quiet, turn, kept, text, asked = True, lead_in(at), 0, 0, turn + 1, "", None, 0
                     self.talking, top, stop = True, 0.0, False
                 elif got in ("let go", "tap"):
                     if held:
                         held, last = None, at
+                        rest = np.zeros(0, np.float32)   # no fragment of the hold belongs to the next sentence
                         # A tap starts out just like a hold, but opens hands-free listening.
                         if phrase and loud > 2 and not (broken and got == "tap"):
                             read_at = len(phrase)
@@ -653,22 +668,26 @@ class Ears:
                             over("")
                 else:
                     before.clear()
+                    rest, read_at, self.began = np.zeros(0, np.float32), -1, 0.0
                     phrase, loud, quiet, top, kept, text, turn, asked, held, self.talking = [], 0, 0, 0.0, "", None, turn + 1, 0, False, False
                 continue
             if held is None:                            # it is being read
                 continue
+            if not len(rest):
+                buffered_at = at - len(got) / (2 * RATE)
             rest = np.concatenate((rest, np.frombuffer(got, np.int16).astype(np.float32) / 32768))
             while len(rest) >= WINDOW:
                 window, rest = rest[:WINDOW], rest[WINDOW:]
+                start, buffered_at = buffered_at, at - len(rest) / RATE
                 talking, level = gate.talks(window, top)
                 self.level, self.still = level, 0 if talking else self.still + 1
                 if broken and not held and not spots:
                     continue
                 if not phrase and not held:
-                    before.append(window)
+                    before.append((window, start if talking else 0.0))
                     loud = loud + 1 if talking else 0
                     if loud >= 2:
-                        phrase, quiet, self.talking, self.began, last = list(before), 0, True, at, at
+                        phrase, quiet, self.talking, last = lead_in(start), 0, True, at
                         turn, begun, stop = turn + 1, False, False
                         if spots:
                             spots.begin()

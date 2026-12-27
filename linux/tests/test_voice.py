@@ -26,17 +26,28 @@ def test_done_soon(text):
     assert ears.patience(text) <= .7
 
 
+def test_a_comma_after_a_short_command():
+    assert ears.patience("Send it now,") >= 1.1
+    assert ears.patience("Send it now.") == ears.patience("Stop,") == .3
+
+
 @pytest.mark.parametrize("text", ["Send it to the", "Open the mail and", "Remind me", "Search for", "Write a message to Priya that says", "Set a timer", "Tell Omar", "I want to,", "Rename the file"])
 def test_more_to_come(text):
     assert ears.patience(text) >= 1.1
 
 
-@pytest.mark.parametrize("text", ["I want you.", "Can you?", "How about?", "Could you please…"])
+@pytest.mark.parametrize("text", ["I want you.", "Can you?", "How about?", "Could you please…", "Would you mind?",
+                                  "Are you able to find?", "A specific.", "12 gig GPU instead of just doing a basic",
+                                  "Play a song by.", "Can you play music by?", "Remind me tomorrow."])
 def test_pause_before_a_request(text):
     assert 1.5 < ears.patience(text) <= 2
 
 
-@pytest.mark.parametrize("text", ["I want you to open Notes.", "Can you open Notes?", "How about tomorrow?", "Type I want you.", "Cancel!"])
+@pytest.mark.parametrize("text", ["I want you to open Notes.", "Can you open Notes?", "How about tomorrow?", "Type I want you.", "Cancel!",
+                                  "Are you able to find a specific GPU?", "Remind me tomorrow to find a specific GPU.",
+                                  "Remind me tomorrow to learn BASIC.", "Open Basic.", "Type a specific.",
+                                  "Play.", "Play music.", "Play a song by Adele.", "Who is this song by?", "Who’s it by?", "When is it due by?",
+                                  "Would you mind pausing that?", "Remind me tomorrow to call Ada.", "Type play music by."])
 def test_complete_requests_stay_quick(text):
     assert ears.patience(text) <= .7
 
@@ -234,18 +245,67 @@ def test_waits_when_it_trails_off(hearing):
     assert until(lambda: [x for x in got if x[1]]) == [("Send it to the printer.", True)]
 
 
-@pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?")])
-def test_continues_after_a_pause_before_the_verb(hearing, lead, complete):
+@pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?"),
+                                           ("Are you able to find?", "Are you able to find a GPU?"),
+                                           ("Play a song by.", "Play a song by Adele."), ("Remind me tomorrow.", "Remind me tomorrow to call Ada.")])
+def test_continues_after_a_pause(hearing, lead, complete):
     e, got = hearing(lambda s: lead if s < 2 else complete)
     feed(e, sound(1, .0005) + sound(1, .1) + sound(1.1, .0005) + sound(.8, .1) + sound(1.5, .0005))
     assert (lead, False) in got
     assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
 
 
+def test_thinking_pauses_make_four_transcripts_but_one_request(hearing):
+    from terp.app import Assistant
+
+    parts = ("Are you able to find", "A specific", "12 gig GPU instead of just doing a basic", "search?")
+    requests = []
+    a = Assistant(SimpleNamespace(settings={}, pilot=None, services=None, voice=None, routine=lambda t: None))
+    a.open, a.phase, a._request = True, "listening", requests.append
+    part = ""
+    e, got = hearing(lambda seconds: part)
+    feed(e, sound(1, .0005))
+    for part, gap in zip(parts, (5, 3, 4, 2)):
+        feed(e, sound(.8, .1) + sound(gap, .0005))
+        assert until(lambda: [t for t, final in got if final]) == [part]
+        for text, final in got:
+            a._heard(text, final, time.time())
+        got.clear()
+        if part != parts[-1]:
+            assert a.begun and not requests
+    assert not a.begun and [r.goal for r in requests] == [" ".join(parts)]
+
+
 def test_a_lead_in_is_eventually_final(hearing):
     e, got = hearing(lambda s: "Can you?")
     feed(e, sound(.5, .0005) + sound(.8, .1) + sound(2.5, .0005))
     assert until(lambda: [x for x in got if x[1]]) == [("Can you?", True)]
+
+
+def test_search_across_separate_final_reads(hearing):
+    """The recognizer still flushes on silence. Only the app joins the words."""
+    from terp.app import Assistant
+    app = Assistant(SimpleNamespace(settings={}, services=None, voice=None, pilot=None, routine=lambda _: None))
+    app.open, app.phase = True, "listening"
+    dispatched = []
+    app._begin = lambda n, quick=False: dispatched.append(n.goal)
+    phrase = ""
+    e, got = hearing(lambda _: phrase)
+    feed(e, sound(.4, .0005))
+    heard = e.heard
+
+    def deliver(text, final):
+        app._heard(text, final, time.time())
+        heard(text, final)
+
+    e.heard = deliver
+    for phrase in ("Are you able to find?", "A specific.", "12 gig GPU instead of just doing a basic.", "web search?"):
+        got.clear()
+        feed(e, sound(.6, .1) + sound(2.6, .0005))
+        assert until(lambda: (phrase, True) in got)
+        if phrase != "web search?":
+            assert app.begun and not dispatched
+    assert dispatched == ["Are you able to find A specific 12 gig GPU instead of just doing a basic web search?"]
 
 
 def test_only_noise_in_it(hearing):
@@ -377,9 +437,14 @@ def test_old_release_cannot_finish_a_new_hold(monkeypatch, stopped):
 
 def test_a_very_long_one_is_whole(hearing):
     e, got = hearing(lambda s: f"part{round(s)}")
-    feed(e, sound(1, .0005) + (sound(.2, .1) + sound(.1, .001)) * 95 + sound(2.5, .0005))        # with the small gaps that speech has
+    phrase = sound(.2, .1) + sound(.1, .001)
+    feed(e, sound(1, .0005) + phrase)
+    assert until(lambda: e.talking)
+    began = e.began
+    feed(e, phrase * 94 + sound(2.5, .0005))        # with the small gaps that speech has
     final = until(lambda: [x for x in got if x[1]], 8)
     assert len(final) == 1 and len(final[0][0].split()) == 2
+    assert e.began == began > 0
 
 
 def test_chinese_long_phrase_keeps_the_characters_together(hearing, monkeypatch):
@@ -503,6 +568,146 @@ def _dispatch(app):
         do, args, kwargs = app._line.get_nowait()
         do(*args, **kwargs)
     return app.voice_state
+
+
+@pytest.mark.parametrize("when", ["before", "during", "buffered", "after", "manual"])
+def test_short_answer_dates_from_the_first_window(monkeypatch, after_install, when):
+    """Five voiced windows are enough for 'yes', but too few for a hearing notification."""
+    from terp import app as application
+    app, opened = after_install
+    reading, release = threading.Event(), threading.Event()
+    replies = []
+
+    class Local(Reader):
+        def read(self, frames, language=""):
+            if not np.any(frames):  # warm-up
+                return ""
+            reading.set()
+            assert release.wait(3)
+            return "Yes."
+
+        def settle(self):
+            pass
+
+    monkeypatch.setattr(ears, "Local", Local)
+    app._open()
+    assert until(lambda: opened and app.parts.voice.ears.ready.is_set())
+    app.job, app.phase = application.Next("practice"), "working"
+    app.settings["manual_approval"] = when == "manual"
+    now = time.monotonic()
+    epoch = time.time() - now
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: epoch + now))
+
+    def play(frames):
+        nonlocal now
+        for frame in frames:
+            now += .02
+            opened[0].frame_end = now
+            opened[0].feed(frame)
+
+    try:
+        play(sound(.96, .0005))
+        if when in ("after", "manual"):
+            app._ask("Continue the practice?", replies.append)
+            play(sound(.16, .0005))
+        lead = .02 if when == "buffered" else .04
+        play(sound(lead, .01))
+        if when in ("during", "buffered"):
+            app._ask("Continue the practice?", replies.append)
+            now += .2   # the rest of the first window may arrive late
+        play(sound(.16 - lead, .01) + sound(.12, .0005))
+        assert reading.wait(1)
+        if when == "before":
+            app._ask("Continue the practice?", replies.append)
+        now += .2
+        release.set()
+        assert until(lambda: _dispatch(app) and app.partial == "Yes.")
+        play(sound(.6, .0005))
+        assert until(lambda: _dispatch(app) == "listening" and not app.partial)
+        assert replies == ([True] if when == "after" else [])
+        assert (app.phase == "holding") == (when != "after")
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("mode", ["soft", "held", "aged", "reset", "released", "next hold"])
+def test_voice_approval_dates_the_sound_kept_before_a_phrase(monkeypatch, mode):
+    from terp import app as application
+    monkeypatch.setattr(models, "have", lambda name: False)
+    now = time.monotonic()
+    epoch = time.time() - now
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: epoch + now))
+    app = application.Assistant(SimpleNamespace(settings={}, services=None, pilot=None, voice=None))
+    app.open, app.job = True, application.Next("practice")
+    replies, reads, heard = [], [], []
+    e = ears.Ears(lambda text, final: heard.append((text, final, e.began)))
+    # Three isolated peaks fall short of a phrase. The next two voiced
+    # windows will still include them unless they aged out or were dropped.
+    first = ["hold"] + [5000] * 5 + ["let go"] if mode == "released" else [5000, 0] * 3
+    gap = (["drop"] if mode == "reset" else []) + [0] * (16 if mode in ("aged", "next hold") else 2)
+    answer = [1000] * 4
+    if mode in ("held", "next hold"):
+        answer = ["hold", *answer, "let go"]
+    frames = iter([0] * 20 + first + ["ask"] + gap + answer + [0] * 42)
+
+    def get():
+        nonlocal now
+        if not e.sound.empty():
+            return e.sound.get_nowait()
+        x = next(frames, None)
+        if x == "ask":
+            heard.clear()
+            app._ask("Continue the practice?", replies.append)
+            x = next(frames)
+        now += ears.WINDOW / ears.RATE
+        return now, np.full(ears.WINDOW, x, dtype="<i2").tobytes() if isinstance(x, int) else x
+
+    def read(job, final):
+        sound, done = job
+        reads.append(float(sound.max()) > .1)   # only the older peaks
+        done("Yes.")
+
+    e._listen(SimpleNamespace(get=get), SimpleNamespace(idle=False, put=read))
+    old = mode in ("soft", "held")
+    assert reads[-1] == old and heard[-1][1]
+    for result in heard:
+        app._captured(*result)
+    assert replies == ([] if old else [True])
+
+
+def test_stop_discards_queued_speech_but_keeps_listening(monkeypatch, after_install):
+    from terp import app as application
+    app, _ = after_install
+    app.open, app.phase = True, "listening"
+    accepted = []
+    app._half = lambda text: accepted.append((text, False))
+    app._commit = lambda text: accepted.append((text, True))
+    old = now = time.monotonic()
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=time.time))
+    app.stop()
+    app.captured("Old request", False, old)
+    app.captured("Old request", True, old)
+    _dispatch(app)
+    assert app.open and not accepted
+    now += .1
+    fresh = now
+    app.captured("New request", False, fresh)
+    app.captured("New request", True, fresh)
+    _dispatch(app)
+    assert accepted == [("New request", False), ("New request", True)]
+
+
+def test_an_undated_yes_cannot_answer(after_install):
+    from terp.app import Next
+    app, _ = after_install
+    app.open, app.job = True, Next("practice")
+    replies = []
+    app._ask("Continue the practice?", replies.append)
+    app.heard("Yes.", True)
+    app.captured("Yes.", True, 0.0)
+    app.captured("Yes.", True, app.voice_after)
+    _dispatch(app)
+    assert not replies and app.phase == "holding"
 
 
 @pytest.mark.parametrize("mode", ["finish", "stop", "timeout", "silence"])
@@ -938,6 +1143,42 @@ def test_stop_in_a_sentence(hearing, spotting):
     e, got = hearing(lambda s: "The bus stop is closed.")
     feed(e, sound(1, .0005) + sound(1.6, .1) + sound(2, .0005))
     assert until(lambda: [x for x in got if x[1]]) == [("The bus stop is closed.", True)]
+
+
+@pytest.mark.parametrize("windows, decoded, final", [
+    (3, "Go back.", "Stop."), (18, "Go back.", "Stop."), (30, "Go back.", "Stop."),
+    (4, "Stop.", "Stop."), (55, "The bus stop is closed.", "The bus stop is closed."),
+])
+def test_stop_spotted_before_a_fast_decode(monkeypatch, windows, decoded, final):
+    """A guess can start a quick command before the final Stop gets there."""
+    heard, spotted = [], []
+    e = ears.Ears(lambda t, done: heard.append((t, done)), spotted=lambda: spotted.append(True))
+    e.ready.set()
+    e.took = .1  # include mid-phrase guesses as well as reads during a pause
+    monkeypatch.setattr(ears, "Gate", lambda: SimpleNamespace(talks=lambda frame, top: (bool(frame[0]), .1)))
+    keyword = SimpleNamespace(begin=lambda: None, hears=lambda frame: not spotted and len(frame) == ears.WINDOW and bool(frame[0]))
+    monkeypatch.setattr(ears, "spot", lambda settings: keyword)
+    voice = np.full(ears.WINDOW, 2000, dtype="<i2").tobytes()
+    frames = iter([voice] * windows + [bytes(len(voice))] * 80)
+    # Deterministically return each model result before the next audio window.
+    source = SimpleNamespace(get=lambda: e.sound.get_nowait() if not e.sound.empty() else (0., next(frames, None)))
+    jobs = SimpleNamespace(idle=True, put=lambda job, final: job[1](decoded))
+    e._listen(source, jobs)
+    assert spotted and [t for t, done in heard if done] == [final]
+    assert ("Go back.", False) not in heard
+    if decoded == final:
+        assert (decoded, False) in heard
+
+
+def test_a_previous_stop_cannot_finish_held_dictation(hearing, spotting):
+    e, got = hearing(lambda sound: "Some words.")
+    feed(e, sound(1, .0005) + sound(.4, .1) + sound(1, .0005))
+    assert until(lambda: [x for x in got if x[1]]) == [("Stop.", True)]
+    e.hold(True)
+    feed(e, sound(.4, .1) + sound(1, .0005))
+    e.hold(False)
+    assert until(lambda: len([x for x in got if x[1]]) == 2)
+    assert [x for x in got if x[1]][-1] == ("Some words.", True)
 
 
 @pytest.mark.parametrize("own, still, stops", [("I looked through your mail.", 9, True), ("I looked through your mail.", 0, False), ("The next stop is Hamburg.", 9, False)])
