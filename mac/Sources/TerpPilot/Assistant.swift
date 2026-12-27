@@ -367,7 +367,12 @@ struct MCPSession {
         observe(distributed, .init("com.apple.screenIsLocked"), .lock)
         observe(distributed, .init("com.apple.screenIsUnlocked"), .lock, returning: true)
         // The numbers belong to the window they were made for.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } } } }
+        workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.discardHints()
+                if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } }
+            }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.permits.look(); self?.listenForEscape() } }
         retryShortcut(); retryDictation()
         pilot.sight = { [weak self] s in
@@ -432,6 +437,7 @@ struct MCPSession {
     }
     private func speakIn(_ t: Tongue) { ears.tongue = t; waker.tongue = t; pilot.tongue = t; Task.detached(priority: .utility) { t.warm() } }
     func applySpeechServer() {
+        discardHints()
         let config = prefs.speechServer
         let key = config.enabled ? Keychain.get(Keychain.speechServer(config.address)) : ""
         let voiceReady = config.ttsEnabled && (try? SpeechServer.validatedVoiceURL(config.effectiveTTSAddress)) != nil
@@ -477,8 +483,10 @@ struct MCPSession {
         guides = .ready(index.count)
     }
     private func refresh() {
+        if routines != services.routines { discardHints() }
         alarms = services.alarms; notes = services.notes; routines = services.routines
         guard privates != services.closed.all else { return }
+        discardHints()
         // A brain may still have such a window in its conversation. It begins a new one, but not in the middle of a job.
         privates = services.closed.all; talk = []; stale = true; renewIfStale()
     }
@@ -659,19 +667,58 @@ struct MCPSession {
         }
     }
 
-    /// Names that may be said next, so that they are written as they are spelled: apps, routines, and what the buttons in front are called. Never what stands in a field.
+    @ObservationIgnored private var hintRead: Task<Void, Never>?
+    @ObservationIgnored private var hintFocus: (@Sendable () -> Bool)?
+    private func discardHints() {
+        hintRead?.cancel(); hintRead = nil; hintFocus = nil
+        ears.revokeHints()
+    }
+
+    /// A different tab or document need not activate a different application.
+    private func checkHintFocus() {
+        guard let check = hintFocus, hintRead == nil else { return }
+        hintRead = Task.detached { [weak self] in
+            let valid = check()
+            await MainActor.run {
+                guard !Task.isCancelled, let self else { return }
+                self.hintRead = nil
+                if !valid { self.discardHints() }
+            }
+        }
+    }
+
+    /// Local recognition only. A label belongs to the window in which it was read.
     private func names() {
-        let desktop = desktop, ears = ears, own = routines.map(\.name)
-        Task.detached {
-            let s = desktop.current()?.twin(); try? s?.read()          // a job may be reading the same window
-            let there = (s?.rows ?? []).filter { !$0.kind.holdsText && $0.kind != .text }.map { $0.label.flat }.filter { (3...40).contains($0.count) && $0.split(separator: " ").count <= 4 }
-            var seen = Set<String>()
-            ears.expect(Array((own + there.prefix(80) + desktop.names()).filter { seen.insert($0.lowercased()).inserted }.prefix(160)))
+        discardHints()
+        guard let publish = ears.requestHints(), let front = NSWorkspace.shared.frontmostApplication,
+              let bundle = front.bundleIdentifier, !bundle.isEmpty, !MacDesktop.offLimits(bundle),
+              front.processIdentifier != getpid(), let number = self.desktop.frontNumber(front.processIdentifier) else { return }
+        let desktop = desktop, pid = front.processIdentifier, own = routines.map(\.name), closed = services.closed, rules = privates
+        hintRead = Task.detached { [weak self] in
+            guard !Task.isCancelled, Trust.covers(bundle), desktop.frontNumber(pid) == number,
+                  let s = desktop.current()?.twin(), s.bundle == bundle, !s.isClosed, !Task.isCancelled else { return }
+            do { try s.read() } catch { return }
+            guard !Task.isCancelled, !s.isClosed else { return }
+            let key = s.key, title = s.title, page = s.url
+            let check: @Sendable () -> Bool = {
+                guard !Task.isCancelled, closed.all == rules, desktop.frontNumber(pid) == number, Trust.covers(bundle),
+                      let now = desktop.current()?.twin(), now.key == key, now.bundle == bundle,
+                      !now.isClosed, now.title == title else { return false }
+                return (!now.isBrowser || (!page.isEmpty && now.currentPage == page)) && desktop.frontNumber(pid) == number
+            }
+            let names = Ears.localHints(routines: own, rows: s.rows, apps: desktop.names(), closed: closed)
+            guard check() else { return }
+            await MainActor.run {
+                guard !Task.isCancelled, let self, closed.all == rules, desktop.frontNumber(pid) == number else { return }
+                self.hintRead = nil; self.hintFocus = check
+                publish(names)
+            }
         }
     }
 
     /// `keep`: the numbers on the screen, for the next time the key is held down.
     func hangUp(keep: Bool = false, closing: Task<Void, Never>? = nil) {
+        discardHints()
         beginning.clear()
         if woken {
             // A result still being computed must not start speaking in a later call.
@@ -691,7 +738,7 @@ struct MCPSession {
         if !busy { phase = .asleep; put("") }
         pilot.stopRolling(); if !keep { pilot.dropChoice() }
     }
-    func mute() { if pen || liveMic != nil { return hangUp() }; discardCount(); beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(ui(muted ? "Muted" : "Listening")) }
+    func mute() { if pen || liveMic != nil { return hangUp() }; discardHints(); discardCount(); beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(ui(muted ? "Muted" : "Listening")) }
 
     // MARK: "Hey Terp"
 
@@ -948,7 +995,7 @@ struct MCPSession {
         if phase == .asleep, !line.isEmpty, !speaking, Date().timeIntervalSince(shownAt) > max(4, 1.4 + Double(line.count) * 0.06) { put(""); failed = false }
         // A microphone nobody talks to is closed again.
         if open, !busy, !speaking, !pilot.rolling, Date().timeIntervalSince(lastWord) > 180 { hangUp() }
-        if Date().timeIntervalSince(looked) > 1.5 { looked = Date(); permits.look(); listenForEscape() }
+        if Date().timeIntervalSince(looked) > 1.5 { looked = Date(); permits.look(); listenForEscape(); checkHintFocus() }
     }
 
     private func takeHeard(finishing: Bool) -> Ears.Receipt? {
@@ -1631,6 +1678,7 @@ struct MCPSession {
     }
 
     private func interrupt(cancelActions: Bool, keepingSpeech: Bool = false) {
+        discardHints()
         pendingStop = nil
         discardCount()
         cancelMCPStart()
