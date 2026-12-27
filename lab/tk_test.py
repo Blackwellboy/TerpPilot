@@ -82,6 +82,7 @@ class Tool:
         self.p.wait(5); self.file.unlink(missing_ok=True)
         self.file.with_suffix(".menu").unlink(missing_ok=True)
         self.file.with_suffix(".menu.new").unlink(missing_ok=True)
+        self.file.with_suffix(".json.new").unlink(missing_ok=True)
     def leave(self):
         """He works somewhere else: the window's own thread has no focus any more."""
         me, them = native.k.GetCurrentThreadId(), u.GetWindowThreadProcessId(self.hwnd, None)
@@ -200,6 +201,16 @@ def menu_checks(t, L, run, where):
     r = select(yes=False)
     check("the actual choice needs approval and No leaves it closed", r["status"] == "declined"
           and len(r["asked"]) == 1 and "Slow" in r["asked"][0] and unchanged(), r)
+    # A reader holding the state file prevents Windows from replacing it.
+    # Wait for the attempted publish so this really tests the retry.
+    request = t.file.with_suffix(".menu")
+    with t.file.open("rb"):
+        new = t.file.with_suffix(".menu.new")
+        new.write_text("right", "ascii")
+        new.replace(request)
+        check("a blocked update is not acknowledged", until(t.file.with_suffix(".json.new").exists) and request.exists())
+    check("after release the menu changes without a click", until(lambda: not request.exists())
+          and t.state()["menu_case"] == "right" and unchanged())
     for side in ("right", "left"):
         t.menu(side)
         r = select(yes=False)
