@@ -965,13 +965,21 @@ def _search_box(rows: list[Row]) -> Row | None:
     return hits[0] if len(hits) == 1 else None
 
 
-# A location is not a search topic. A trailing site doesn't override it.
-# Leave “great moments in history” alone, and keep whole quoted topics literal.
-_LOCAL_SOURCE = (r"(?:(?:all|of|my|our|the|this|that|these|those|current|local|saved|browser|browsing|chat|search|command|system|terminal|error|server|recent|obsidian) ){0,5}"
-                 r"(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|history|vaults?|chats?|e ?mails?|messages?|"
-                 r"inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase)")
-_LOCAL_QUERY = re.compile(rf"^(?:here for )?(?:(?:in|through|across|inside|on) )?{_LOCAL_SOURCE}(?: for\b|$)|"
-                          rf"\b(?:in|inside|on|from|through|across) (?!history$){_LOCAL_SOURCE}$")
+# A scope like "Project Atlas logs for X" or "X in my logs from yesterday"
+# names a local source even when the subject itself is quoted. By contrast,
+# "lectures on databases" and "great moments in history" are web topics.
+_LOCAL_SOURCE = (r"(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|notebooks?|history|vaults?|chats?|"
+                 r"e ?mails?|messages?|inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase|"
+                 r"obsidian|one ?note|notion|evernote|notepad(?: plus plus)?)")
+_SOURCE_NAME = r"(?:(?!(?:for|in|on|from|to|about|inside|through|across|or|and) )\w+ ){0,10}"
+_SOURCE_FIRST = r"^(?:here for )?(?:(?:in|inside|through|across|on) )?"
+_SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
+_LOCAL_QUERY = re.compile(
+    rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} for\b|"
+    rf"(?:{_SOURCE_FIRST}|{_SOURCE_IN}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    rf"(?:{_SOURCE_FIRST}|{_SOURCE_IN}(?!history$))"
+    r"(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){0,5}"
+    rf"{_LOCAL_SOURCE}(?:$| (?:from|since|before|after|dated|without|yesterday|today|last)\b)")
 _NOT_WHAT = re.compile(r"(?:on|in|by|with|from|to|at|bar|box|field|if|and|through|around|engine|results?|history)\b|the .+ for ")
 
 

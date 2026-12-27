@@ -49,13 +49,39 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
     "Search that log for rent", "Search for rent in my chat history",
     "Search here for logs for rent", "Search here for my notes for rent",
     'Search the log for "Project Canary" on Google',
+    "Search for Project Canary in my logs from yesterday",
+    "Search for Project Canary in my app logs",
+    'Search OneNote notes for "Project Canary" without using Obsidian',
+    'Search my OneNote notes for "Project Canary" on Google',
+    "Search my crash logs for Project Canary",
+    "Search for launch dates in my Atlas project notes",
 ])
-def test_local_search_does_not_launch_a_browser(text):
+@pytest.mark.parametrize("quick", [True, False], ids=["quick", "planner"])
+@pytest.mark.parametrize("destination", ["default", "youtube", "box"])
+def test_local_search_does_not_launch_a_browser(text, quick, destination):
+    url = {"default": "", "youtube": "https://www.youtube.com/", "box": "https://example.invalid/"}[destination]
+    control = row(1, "field", "Search", web=True) if destination == "box" else row(1, "text", "Draft")
+    s = FakeScreen([control], browser=bool(url), url=url)
+    d = FakeDesktop(s)
+    question = "Which local source should I search?"
+    p, b = make(d, {"do": "ask", "say": question}, words=True)
+    result = p.run(text, quick=quick)
+    assert not (d.did or s.did or s.touched or p.asked)
+    if quick:
+        assert result is None and not b.asked
+    else:
+        assert result.status == "ask" and result.say == question and len(b.asked) == 1
+
+
+@needs_reflex
+@pytest.mark.parametrize("quick", [True, False])
+def test_requested_youtube_search_keeps_databases_as_a_topic(quick):
     s = FakeScreen([row(1, "text", "Draft")])
     d = FakeDesktop(s)
     p, b = make(d, words=True)
-    assert p.run(text, quick=True) is None
-    assert not (d.did or s.did or b.asked or p.asked)
+    result = p.run("Search for lectures on databases on YouTube", quick=quick)
+    assert result.status == "done" and d.did == ["go https://www.youtube.com/results?search_query=lectures+on+databases"]
+    assert not (s.did or s.touched or b.asked or p.asked)
 
 
 # ---- the gate and the yes ----
