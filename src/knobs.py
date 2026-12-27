@@ -698,10 +698,40 @@ def menu(window, path, row=None, check=lambda: None):
         return done
     before, shown = tops(window.at["pid"]), []
 
+    def late_popup():
+        """Stop can arrive after a right click, before the menu is visible.
+        Only dismiss a single new, native menu of this exact window."""
+        from chords import Focus
+        pid = w.DWORD()
+        thread = u.GetWindowThreadProcessId(top, c.byref(pid))
+        if not thread or pid.value != window.at["pid"]:
+            return None
+        candidates = [h for h in tops(pid.value) if h not in before and native.kind(h) == POPUP
+                      and u.GetWindowThreadProcessId(h, None) == thread]
+        if len(candidates) != 1:
+            return None
+        info = Focus(c.sizeof(Focus))
+        if not u.GetGUIThreadInfo(thread, c.byref(info)) or not info.flags & 4:  # GUI_INMENUMODE
+            return None
+        if (info.menu or info.active) != top:
+            return None
+        h = candidates[0]
+        if (u.GetWindowThreadProcessId(h, c.byref(pid)) == thread and pid.value == window.at["pid"]
+                and native.kind(h) == POPUP and u.GetWindowThreadProcessId(top, None) == thread):
+            return h
+
     def popped(wait=3):
         """The menu that just came up: its window, and what is in it. On a slow PC that takes a while, and one that came after nobody waited any more would stay open."""
         end = time.perf_counter() + wait
         while time.perf_counter() < end:
+            try:
+                check()
+            except BaseException:
+                if not shown:                   # leave() already owns the open menus
+                    with contextlib.suppress(Exception):   # never mask Stop with a cleanup error
+                        if late := until(late_popup, .25):
+                            shown.append(late)
+                raise
             for h in tops(window.at["pid"]):
                 if h in before:
                     continue
@@ -718,7 +748,6 @@ def menu(window, path, row=None, check=lambda: None):
                     before.append(h)
                     shown.append(h)
                     return h, menu_handle, got
-            check()
             time.sleep(.015)
         return None, None, []
 

@@ -240,6 +240,86 @@ def where(want):
 r = [where(x) for x in ("\u524a\u9664", "\u540d\u524d\u306e\u5909\u66f4", "\u540d\u524d", "\u958b\u304f(O)")]; check("an entry in Japanese is found without the letter behind it", r == [1, 2, 3, 0], r); check("in English what is in brackets belongs to it", why(lambda: knobs.one("Copy", ["Copy (A)", "Cut"])))
 
 
+def stopped_popup():
+    """Stop just after dispatch, before a delayed native menu can be found."""
+    import ctypes as c
+    from unittest.mock import patch
+    from chords import Focus                    # Windows' GUITHREADINFO layout
+
+    class Stopped(Exception):
+        pass
+
+    class Popup(Late):
+        def tops(self, pid):
+            if self.case == "already open":
+                return [1, 2]
+            return [1] if self.case == "no popup" else super().tops(pid)
+
+        def call(self, what, **args):
+            self.actions.append(what)
+            return super().call(what, **args)
+
+        def GetWindowThreadProcessId(self, hwnd, pid):
+            if pid is not None:
+                pid._obj.value = 1
+            return 8 if getattr(hwnd, "value", hwnd) == 2 and self.case == "other thread" else 7
+
+        def GetGUIThreadInfo(self, thread, out):
+            if getattr(thread, "value", thread) not in (7, 8) or self.case == "unknown owner":
+                return False
+            g = c.cast(out, c.POINTER(Focus)).contents
+            g.active = 3 if self.case == "other active window" else 1
+            if 2 in self.tops(1):
+                g.flags = 0 if self.case == "no menu flags" else 0x14   # INMENUMODE | POPUPMENUMODE
+                if self.case not in ("active only", "other active window", "no menu flags"):
+                    g.menu = 3 if self.case == "other owner" else 1
+            return True
+
+        def PostMessageW(self, hwnd, msg, code, flags):
+            self.posted.append((hwnd, msg, code))
+            return super().PostMessageW(hwnd, msg, code, flags)
+
+    def run(case, dismiss):
+        def advance(delay):
+            clock.now += delay
+            assert clock.now < 4, "cleanup must end even without a popup"
+
+        clock = Fake(now=0., perf_counter=lambda: clock.now, monotonic=lambda: clock.now, sleep=advance)
+        m = Popup(["Copy"], comes=.1, lag=.09)
+        m.case, m.actions, m.posted = case, [], []
+        w = Fake(at=dict(window_id=1, pid=1), hands=m, snapshot="s", rows={})
+        row = dict(role="ListItem", element_index=1, label="notes.txt", frame=dict(x=0, y=0, w=9, h=9))
+        api = Fake(kind=lambda h: knobs.POPUP if h == 2 and case != "new window" else "Other", home=lambda h: None)
+
+        def stop():
+            if m.actions:
+                raise Stopped()
+
+        with patch.object(sys.modules[__name__], "time", clock), \
+                patch.multiple(knobs, time=clock, u=m, native=api, tops=m.tops, java=lambda h: None):
+            try:
+                knobs.menu(w, [], row, stop)
+            except Stopped:
+                pass
+            else:
+                raise AssertionError("the menu swallowed Stop")
+            advance(.2)
+            m.turn()
+        expected = [(2, 0x100, knobs.ESCAPE)] if dismiss else []
+        check("menu: Stop before a delayed popup, " + case,
+              m.actions == ["right_click"] and m.posted == expected and not m.keys and
+              m.chose is None and m.open != dismiss, (m.actions, m.posted, m.open))
+
+    for case in ("menu owner", "active only"):
+        run(case, True)
+    for case in ("already open", "new window", "other owner", "other thread", "unknown owner",
+                 "other active window", "no menu flags", "no popup"):
+        run(case, False)
+
+
+stopped_popup()
+
+
 # ---- lists and pages that scroll
 class Part:
     CurrentVerticalViewSize, at, due = 10, 20.0, None
