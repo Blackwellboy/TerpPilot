@@ -661,7 +661,8 @@ class Sight:
         self.window_corner, part = (x, y), window.canvas or native.inside(window.at["window_id"])
         l, t, r, b = (max(0, round((v - (x, y)[i % 2]) / self.k)) for i, v in enumerate(part))
         image, x, y = image[t:b, l:r], x + l * self.k, y + t * self.k
-        if min(image.shape[:2]) < 8 or image[::8, ::8].min() == image[::8, ::8].max():
+        sample = image[::8, ::8]
+        if min(image.shape[:2]) < 8 or sample.min() == sample.max() and image.min() == image.max():
             raise OSError(native.dark() or "Windows gives no picture of it right now")
         self.corner = x, y
         return np.ascontiguousarray(image)
@@ -829,6 +830,16 @@ class Sight:
         if row["id"] is None or not any(r["id"] != row["id"] and (r["role"], r["label"]) == (role, label) and (label or np.array_equal(self.part(self.read, r["box"]), self.part(self.read, b))) for r in self.rows.values()):
             return []
         return [(b[0] - e, b[1] - e, b[2] + e, b[3] + e)] + [r["box"] for r in self.rows.values() if b[1] - 6 * self.size < middle(r["box"])[1] < b[3] + 6 * self.size]
+
+    def unchanged(self, window):
+        """Without a labeled row, recheck the entire frame and its geometry after highlighting."""
+        with self.lock:
+            try:
+                now = self.shot(window)
+            except OSError:
+                return False
+            return (self.place == (self.corner, self.k, self.size)
+                    and self.given is self.read and np.array_equal(now, self.read))
 
     def ready(self, window, row=None):
         """Right before a step: is the thing still there, and what moves by itself? Gives the thing, and (picture, mask of what moves)."""

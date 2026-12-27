@@ -2625,8 +2625,13 @@ def scene(window):
     # A canvas may have no controls at all. Measure the picture itself, never its serial number.
     drawing = None
     if getattr(picture, "ndim", 0) >= 2 and (getattr(window, "painted", None) or getattr(window, "canvas", None) or getattr(window, "blind", False)):
+        import cv2
         h, w = picture.shape[:2]
-        drawing = hash((picture[::max(1, h // 48), ::max(1, w // 64)] // 32).tobytes())
+        # Integrate every pixel. A fixed stride missed thin guides moving
+        # between sample points and mistook real edits for an idle loop.
+        if h and w:
+            small = cv2.resize(picture, (min(w, 192), min(h, 144)), interpolation=cv2.INTER_AREA)
+            drawing = hash((h, w, (small // 16).tobytes()))
     return hash((place, rows, labels, drawing))
 
 
@@ -3155,7 +3160,7 @@ def batch_blocked(view, additional=None, *, pressing=True):
 
 
 class Progress:
-    def __init__(self, window):
+    def __init__(self, window, goal=""):
         self.last = scene(window)
         self.recent = deque((self.last,), RECENT)
         self.results = deque(maxlen=RECENT)
@@ -3164,7 +3169,7 @@ class Progress:
         self.clock_fields = set()
         self.insertions, self.attempts = set(), Counter()
         self.native_labels, self.tab_identity = {}, {}
-        self.requested_edits, self.field_edits = {}, {}
+        self.requested_edits, self.field_edits = self.named_appends(goal), {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
         self.counts, self.edits = {}, set()
@@ -3418,6 +3423,24 @@ class Progress:
                 return {}
             limits[label] = 2 if (before or after) == "twice" else 1
         return limits
+
+    @classmethod
+    def named_appends(cls, goal):
+        """An answer with no actions still owes the explicitly counted fields."""
+        if not goal or "append" not in goal.casefold():
+            return {}
+        request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
+        verb = re.match(r"(?:please )?append ", request)
+        if not verb:
+            return {}
+        body = request[verb.end():]
+        if quoted := QUOTED.match(body):
+            literal = quoted[0][1:-1]
+        elif match := re.match(r"(.+?) (?:(?:once|twice) )?(?:to|into|in|on|at) ", body):
+            literal = match[1]
+        else:
+            return {}
+        return cls.destinations(request, literal)
 
     @classmethod
     def insertion_policy(cls, goal, step, prior):

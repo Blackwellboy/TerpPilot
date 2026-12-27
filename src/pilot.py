@@ -492,11 +492,16 @@ class Window(Fresh):
 
     def look(self):
         """Read it, and where it paints itself, read its picture as well. That takes a fifth of a second, or nothing if it is still the same picture."""
-        self.read()
+        try:
+            self.read()
+        except Exception:
+            self.unmarked = None
+            raise
         return self.see()
 
     def see(self):
         """The second half of look: what its picture shows."""
+        previous, self.unmarked = getattr(self, "unmarked", None), None
         if self.eyes and (self.blind or self.canvas):
             import sight
             try:
@@ -507,6 +512,12 @@ class Window(Fresh):
                 self.painted, self.ocr = {}, ""
             else:
                 self.painted, self.ocr = self.sight.free([b for b, _ in self.covers()]), self.sight.words
+                if not self.painted and not self.sight.rows and not any(r.get("is_password") for r in self.rows.values()):
+                    frame = horizon.target(self), self.eyes, self.sight, self.sight.reads, self.sight.place
+                    # Approval reads the window twice. Sight.look keeps the read number
+                    # only for identical pixels and geometry. A failed read breaks the chain.
+                    same = previous and previous[1] is self.eyes and previous[2] is self.sight and previous == frame
+                    self.unmarked = previous if same else frame
             self.rows = {**{i: r for i, r in self.rows.items() if not r.get("seen")}, **self.painted}       # what was there before is not there any more
         elif self.painted:
             self.painted, self.ocr = {}, ""
@@ -579,9 +590,12 @@ class Window(Fresh):
 
     def about_painted(self):
         """What the brain has to know about rows that were found in a picture."""
-        if not self.painted:
-            return ""
         point = lambda **where: (brief if self.short else json.dumps)(dict(do="point", target="the arrow that sends", **where))
+        if not self.painted:
+            if self.shown and getattr(self, "unmarked", None):
+                example = point(at=[412, 300]).replace("the arrow that sends", "the red tile")
+                return f"\nThe picture has no numbered marks. Point once at a visible target by its center in image pixels, e.g. {example}. Look again before the next point."
+            return ""
         icons = [r for r in self.painted.values() if r["role"] == "Icon" and r.get("guess")]
         same = list(dict.fromkeys(f"{n} icons look like {r['guess']}" for r in icons if (n := self.same_shape(r)) > 1))
         blind = " Icons are not listed, because you cannot see the picture."
@@ -1955,6 +1969,7 @@ class TerpPilot:
         elif do == "menu" and row and row.get("seen") and native.kind(window.at["window_id"]) == tk.KIND:
             raise Stop("click the menu button first so I can read its choices")
         painted = do == "point" or choice is not None or do in ("click", "set") and bool(row.get("seen"))
+        bare_point = do == "point" and not has()
         # React's last check is local to this call. Never store it on a step,
         # replay it against a different control, or fall back to a normal click.
         if colour_point is not None and (do != "click" or not page or painted or not step.get("careful")):
@@ -2184,6 +2199,20 @@ class TerpPilot:
             except Exception:
                 done(None)
                 raise
+        elif bare_point:
+            try:
+                check(final=True)
+                self.check_canvas(window, self.sheet, sent=True)
+                if not watch.unchanged(window):
+                    raise Stop("the canvas changed since the picture was sent; look again")
+                self.check_canvas(window, self.sheet, sent=True)
+                check(final=True)
+            except Exception:
+                done(None)
+                raise
+            # A bare coordinate has no control identity. Spend the frame
+            # before dispatch, even if the driver loses its receipt.
+            self.sheet = self.pictured = window.unmarked = None
         elif colour_point is None:
             check(final=True)
         else:
@@ -2399,11 +2428,33 @@ class TerpPilot:
         since = lambda s: holds if s.alone else [x for x in holds if any(len(t) > 2 and proof.flat(t) in proof.flat(x) for _, t in s.filled)]       # something else was pressed after it: then only what names something that was filled in
         return next((s for s in self.saves.values() if s.state != "yes" and not (s.state != "no" and s.shown(since(s)))), None)
 
+    def check_canvas(self, window, sheet, *, sent=False):
+        """A cached image, a queued prompt or an old planner can't authorize a coordinate."""
+        frame = getattr(window, "unmarked", None)
+        if not (frame and sheet and len(sheet) == 5 and sheet == self.sheet
+                and sheet[0] is self.brain and sheet[1] == getattr(self.brain, "cut", 0)
+                and sheet[4] is frame and getattr(self.brain, "sees", False)
+                and window is self.window and window.sees and window.eyes and window.eyes is frame[1]
+                and window.bare() and not window.painted and not window.sight.rows
+                and window.sight is frame[2] and window.sight.reads == frame[3] and window.sight.place == frame[4]
+                and not any(r.get("is_password") for r in window.rows.values())
+                and horizon.target(window) == frame[0] and horizon.same_page(window, frame[0])
+                and (not sent or sheet == self.pictured and window.sight.given is window.sight.read)):
+            raise Stop("I need a current picture of that canvas before I can point")
+        self.check()
+
     def spot(self, step, window, row):
         """The place in the picture that a step means. Raises when that is not clear."""
         if step["do"] == "point":
             if not window.painted:
-                raise Stop("this window has readable controls, so use click with the number of one" if window.rows else "there is nothing to point at")
+                self.check_canvas(window, self.sheet, sent=True)
+                at = step.get("at")
+                height, width = window.sight.read.shape[:2]
+                if (step.get("id") is not None or not isinstance(at, (list, tuple)) or len(at) != 2
+                        or not isinstance(step.get("target"), str)
+                        or any(type(x) not in (int, float) or not 0 <= x < round(n * window.sight.sent)
+                               for x, n in zip(at, (width, height)))):
+                    raise Stop("give the visible target's center in the picture as two pixel coordinates")
             if not getattr(window, "sees", False):                 # all it knows of an icon is the guess
                 if step.get("id") is None and step.get("at") is None and (icon := reflex.pictured(str(step.get("target") or ""), window.painted.values())):
                     step = dict(step, id=icon["id"])
@@ -3275,8 +3326,11 @@ class TerpPilot:
                 self.pressed.seen(w)
             w.short, w.sees = getattr(self.brain, "short", False), getattr(self.brain, "sees", True)
             w.shown, self.sheet = False, None
-            if eyes and w.painted and w.sees and (peek or w.bare()):       # with enough readable controls the picture waits until it is asked for, because it takes longer to read
+            bare = getattr(w, "unmarked", None) if eyes and not w.painted and getattr(self.brain, "sees", False) else None
+            if eyes and (w.painted or bare) and w.sees and (peek or w.bare()):
                 key = self.brain, getattr(self.brain, "cut", 0), w.sight, w.sight.reads
+                if bare:
+                    key += (bare,)
                 w.shown, self.sheet = "before" if key == self.pictured else "now", key
             if eyes and w.painted and not w.sees:
                 w.sight.told(w.painted)
@@ -3393,7 +3447,7 @@ class TerpPilot:
             if not desktop:
                 raise
             view = f"The window in front cannot be read ({e})."
-        progress = horizon.Progress(self.window) if local else None
+        progress = horizon.Progress(self.window, goal) if local else None
         if turns is LOCAL_TURNS:
             turns = horizon.PATIENCE
         game = horizon.match(goal, self.window, talk) if progress else None
@@ -3559,8 +3613,14 @@ class TerpPilot:
                 status, say, later = horizon.report_match(score, goal, talk, game.mate, evidence=evidence)
                 # A proved loss can miss the win objective and still answer the private question.
                 missed_goal = bool(score) and status == "fail"
-            if status == "done" and progress and progress.requested_edits:
+            if status in ("done", "answer") and progress and progress.requested_edits:
                 try:
+                    # An answer can arrive well after the last look. Verify the
+                    # same destination again before speaking about the edits.
+                    if status == "answer" and any(where == horizon.target(self.window) for _, where in progress.field_edits):
+                        self.check()
+                        self.window.read()
+                        self.check()
                     verified = progress.verified_edits(self.window, earlier_edit)
                 except (Stop, LookupError, OSError):
                     verified = False
@@ -3569,7 +3629,7 @@ class TerpPilot:
                     status, say = "stopped", ""
                 if self.halted or self.gone():
                     status, say = "stopped", ""
-                elif status == "done" and not verified:
+                elif status != "stopped" and not verified:
                     status, say = "unproven", "I couldn't verify all the requested additions. Please check the fields."
                 if status != "done":
                     extra.pop("proof", None)
@@ -5539,6 +5599,8 @@ class TerpPilot:
         try:
             more, sheet = {}, self.sheet
             if sheet and sheet != self.pictured:        # never the same picture twice
+                if len(sheet) == 5:
+                    self.check_canvas(self.window, sheet)
                 more = dict(picture=sheet[2].drawn(self.window.painted))
             with self.busy:             # one answer after the other: the old one ends first, and with some brains it runs on to its end
                 if getattr(lines, "reading", False) and not getattr(self.brain, "reads_ahead", False):        # the planner may have changed since it was asked to read ahead
@@ -5554,6 +5616,8 @@ class TerpPilot:
                 with self.posing:
                     if getattr(lines, "unwanted", False):
                         return lines.put(("end", 0))
+                    if sheet and len(sheet) == 5:
+                        self.check_canvas(self.window, sheet)
                     self.sent += len(prompt) + 6000 * bool(more)        # how much the brain has been told so far; long memories are slow. Only now: a question that is never put makes none longer
                     self.posed, self.pictured = lines, sheet if more else self.pictured
                     self.shown = told and told[:5] + (getattr(self.brain, "place", None) if told[5] is None else told[5],)       # only now: one that is never put tells the brain nothing
