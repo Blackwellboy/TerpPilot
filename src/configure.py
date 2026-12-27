@@ -786,6 +786,10 @@ def asked_at(m):
     return (m.get("address") or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
 
 
+def same_api(old, new):
+    return old["maker"] == new["maker"] and asked_at(old) == asked_at(new)
+
+
 def unlocked(address):
     """Would a key travel there for others on the way to read? What is no address at all is for tried() to say."""
     return address.lower().startswith("http://") and bool(host_of(address)) and outside(address)
@@ -865,7 +869,7 @@ def carried(a, was, model=""):
     if a.key and a.key.upper() != was["key"].upper():
         if a.address or not replacement(a.key, lived):
             return
-    if a.address and urlsplit(far(a.address)).netloc != urlsplit(was.get("address", "")).netloc:
+    if a.address and not same_api(was, dict(maker=a.maker or "openai", address=far(a.address))):
         return
     a.address, a.key, a.maker, a.model = a.address or was.get("address", ""), a.key or was["key"], was["maker"], a.model or model
 
@@ -1082,7 +1086,7 @@ def kept(was, now, table):
     """The new [brain] with what he set in the old one by hand. was: as it stood in the file. now: the same with everything filled in. What is known of one model or service says nothing about another."""
     if table["use"] in ("claude", "chatgpt"):
         return {**was, **table}
-    alike = all(now.get(k) == table.get(k) for k in (("address", "model") if table["use"] == "local" else ("address", "maker")))
+    alike = same_api(now, table) if table["use"] == "api" else all(now.get(k) == table.get(k) for k in ("address", "model"))
     keep = ("extra",) if table["use"] == "local" else ("effort", "extra")     # local() has already checked effort against this server
     out = {**{k: was[k] for k in ("rules", *(keep if alike else ())) if k in was}, **table}
     if alike and not table.get("model", "").startswith(OWN):          # of its own copies in Ollama this program knows both better
@@ -1227,7 +1231,10 @@ def setup(a):
         hears = dict(hears, use="small")
     previous = had.get("thinker", {})
     thinker = chosen or previous
-    if brain != source and not chosen:
+    # An inherited route must not carry an old key to the new API.
+    moved = now and not same and brain == "api" and not same_api(now, table)
+    reset = not chosen and (brain != source or moved and not previous.get("use"))
+    if reset:
         # The link follows the planner even through a non-API setup. No model,
         # key, endpoint or other provider settings should travel with it.
         linked = previous.get("same_api_model") and not previous.get("use")
@@ -1249,8 +1256,8 @@ def setup(a):
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
     if vision and table.get("sees") is False:
         print("    " + vision_note("brain"))
-    if brain != source and previous and previous != thinker:
-        print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
+    if reset and previous and previous != thinker:
+        print("    The thinker now uses the new brain's provider. The old settings are in data/setup.before.toml")
     told = routes()
     print(f"\n    Brain: {told['brain']}\n    Hard questions: {told['thinker']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
 

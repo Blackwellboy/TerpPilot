@@ -1,6 +1,6 @@
 """The second model that takes over: when it does, when it must not, and that nothing is done twice. Stand-ins only: no model, no window, no sound, no internet.
 
-    python lab/spare_test.py [part ...]         parts: file words table away limit never think back between rounds leaves broken both small start
+    python lab/spare_test.py [part ...]         parts: file words table away limit never think back between rounds leaves broken both small start pictures
 """
 import itertools, json, os, sys, threading, time, tomllib, traceback
 from pathlib import Path
@@ -28,6 +28,7 @@ class Model(brain.Warm):
         time.sleep(HOW.get(self.use, {}).get("loads", 0)); ALIVE.append(self)
 
     def ask(self, text, on_text=None, picture=None):
+        self.received = picture
         how = HOW.get(self.use, {}); ASKED.append((self.use, text, self)); steps, ran = how.get("steps") or [dict(do="answer", say=f"From {self.use}.")], "already ran" in text
         if self.dead: raise RuntimeError("claude exited: ")
         if "Warm up" in text and not how.get("wrong"): return dict(text="ok", final="ok", first=0, total=0)
@@ -207,6 +208,44 @@ def start():
     check("without a spare it does not start, and says why, as before", "resets 3pm" in said, said)
 
 
+def pictures():
+    """The model sees exactly what the role permits, even if an add-on supplies a picture anyway."""
+    from unittest.mock import patch
+    book = brain.sent.Book()
+    def ask(role, allowed, why):
+        b = brain.make(role, "test", setup=spare.setup(role))
+        b.ask("Warm up.", picture="dummy")
+        warm = b.received
+        b.ask("Look", picture="dummy")
+        got = getattr(b, "sees", True), warm, b.received, book.list[-1].calls[-1].picture
+        expected = "dummy" if allowed else None
+        check(why, got == (allowed, expected, expected, expected), got)
+        return b
+
+    HOW.clear()
+    with patch.object(brain.sent, "BOOK", book), patch.object(parts, "NOW", None), patch.object(spare, "OUT", {}):
+        for provider in (dict(use="claude"), dict(use="chatgpt"), dict(use="api", maker="anthropic")):
+            parts.NOW = setup(brain=dict(provider, sees=False))
+            for role in ("brain", "thinker"):
+                ask(role, False, f"{provider['use']} keeps the refusal on {role} at startup").close()
+        parts.NOW = setup(brain=dict(use="local", model="text"), thinker=dict(use="chatgpt", sees=True), said=dict(use="claude", sees=True))
+        s = spare.Spare(Fake(log=lambda *a, **k: None, push=lambda **k: None))
+        away = line.Away(parts.where(parts.NOW["brain"]))
+        for role in ("brain", "thinker"):
+            spare.OUT[role] = spare.Out(role, away, "away")
+        b = ask("brain", False, "automatic retry keeps a local planner's text-only default")
+        ask("thinker", True, "the same spare can still see for the other role").close()
+        check("a failed spare with restricted pictures is still recognized", s.gave_up("brain", RuntimeError(LIMIT), b) is away and b.dead and "brain" not in spare.OUT)
+        b.close()
+        parts.NOW = setup(brain=dict(use="api", maker="openai", model="first", sees=False), said=dict(use="api", maker="anthropic"))
+        spare.OUT["thinker"] = spare.Out("thinker", RuntimeError(LIMIT), "limit")
+        ask("thinker", False, "a second API after a limit respects the inherited refusal").close()
+        parts.NOW = setup(brain=dict(use="chatgpt", sees=True), said=dict(use="claude", sees=False))
+        ask("brain", True, "choosing a model with pictures on still works").close()
+        spare.OUT["brain"] = spare.Out("brain", away, "away")
+        ask("brain", False, "the spare can also refuse pictures").close()
+
+
 def table():
     """What is said about where his words go, for every mix of models, held against where they can go."""
     at = dict(home=dict(use="local", model="m"), pc=dict(use="local", model="m", address="http://192.0.2.7:1234/v1"), claude=dict(use="claude"), chatgpt=dict(use="chatgpt"), mart=dict(use="api", model="m", address="https://api.martllm.com/v1", key="K"))
@@ -228,7 +267,7 @@ def table():
 
 
 
-ALL = dict(file=file_, words=words, table=table, away=away, limit=limit, never=never, think=think, back=back, between=between, rounds=rounds, leaves=leaves, broken=broken, both=both, small=small_, start=start)
+ALL = dict(file=file_, words=words, table=table, away=away, limit=limit, never=never, think=think, back=back, between=between, rounds=rounds, leaves=leaves, broken=broken, both=both, small=small_, start=start, pictures=pictures)
 if __name__ == "__main__":
     for name in sys.argv[1:] or ALL:
         print("==", name, flush=True); s = None
