@@ -930,9 +930,12 @@ class Turns(unittest.TestCase):
                 p.repeated_insertions(w, [(step, prior)])
                 w.tabs = [dict(id=second, selected=True)] if second else []
                 w.title = "Editor — saved"
-                self.assertEqual(p.already_inserted(goal, step, p.before(w, step, goal, ""), []), block)
+                # Two distinct tabs are different insertion keys. Naming a single
+                # field once still prohibits a second dispatch on either tab.
+                at = p.before(w, step, goal, "")
+                self.assertTrue(p.already_inserted(goal, step, at, []))
+                self.assertEqual(p.already_inserted("Append Ada once.", step, at, []), block)
                 if not block:
-                    w.rows[1]["value"] = "Draft Ada Ada"
                     self.assertFalse(p.verified_edits(w))  # only the second tab is visible
 
     def test_counted_stream_waits_for_the_add_flag(self):
@@ -3582,6 +3585,64 @@ class ChessSidebar(unittest.TestCase):
 
 
 class WindowEdits(unittest.TestCase):
+    def test_two_verified_histories_cannot_prove_a_single_named_destination(self):
+        goal = "Append Ada to Summary once."
+        step = dict(do="set", id=1, value=" Ada", add=True)
+        def action(hwnd):
+            w = rig.Page(dict(role="Edit", label="Summary", value="Draft"), at=dict(window_id=hwnd, pid=25))
+            p = horizon.Progress(w)
+            prior = p.before(w, step, goal, "")
+            self.assertFalse(p.already_inserted(goal, step, prior, []))
+            w.rows[1]["value"] = "Draft Ada"
+            self.assertTrue(p.verified_edits(w))
+            return w, p
+        one, left = action(7)
+        two, right = action(9)
+        left.field_edits.update(right.field_edits)
+        self.assertFalse(left.verified_edits(one, lambda where: two))
+
+    def test_one_named_destination_does_not_move_to_a_different_window(self):
+        for mode in ("visited", "beside", "duplicate", "literal", "unique"):
+            with self.subTest(mode=mode):
+                def make(n, label):
+                    w = rig.Page(dict(role="Edit", label=label, value="Draft"), title="Editor",
+                                 url=f"https://practice.invalid/{n}", at=dict(window_id=n, pid=25))
+                    def write(row, value):
+                        w.did.append(value)
+                        w.rows = {1: dict(row, value=value)}
+                    w.set = write
+                    return w
+                other = make(9, "Summary" if mode in ("duplicate", "literal") else "Summary field")
+                selected = make(7, "Summary field" if mode == "literal" else "Summary")
+                goal = "Append Ada to the Summary field once."
+                if mode == "duplicate":
+                    goal = "Append Ada to Summary once."
+                start = other if mode in ("visited", "duplicate") else selected
+                add = dict(do="set", id=1, value=" Ada", add=True)
+                def plan(_):
+                    n = len(p.brain.prompts)
+                    if mode == "duplicate" and n == 1:
+                        return [dict(add), dict(do="look")]
+                    if n == (2 if mode == "duplicate" else 1):
+                        go = [dict(do="window", window=1)] if start is other else []
+                        return go + [dict(add), dict(do="look")]
+                    return [dict(do="done", expect=[dict(id=1, value="Draft Ada")])]
+                p, d = planner(start, plan)
+                d.known = Mock(side_effect=AssertionError("must not probe unrelated windows"))
+                if mode != "unique":
+                    windows = {1: selected} if start is other else {2: other}
+                    beside = lambda *_: ("Window 1 is the editor. Window 2 is the other editor.\n" +
+                                         next(iter(windows.values())).describe(), windows)
+                    p.host = Fake(owner=lambda do: None, across=Fake(beside=beside, more=lambda *a, **kw: ""))
+                result = p.run(goal, start, pilot.LOCAL_TURNS, d)
+                allowed = mode in ("literal", "unique")
+                self.assertEqual(other.did, ["Draft Ada"] if mode == "duplicate" else [])
+                self.assertEqual(selected.did, ["Draft Ada"] if allowed else [])
+                self.assertEqual(result["status"], "done" if allowed else "ask", result["say"])
+                if not allowed:
+                    self.assertIn("Which window and field", result["say"])
+                d.known.assert_not_called()
+
     def test_counted_additions_are_checked_again_in_their_own_windows(self):
         for changed in ("", "value", "owner", "closed", "private", "page", "stop"):
             with self.subTest(changed=changed):
