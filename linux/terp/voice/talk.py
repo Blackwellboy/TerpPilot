@@ -256,6 +256,11 @@ class Talk:
         """There is something to say, although it may not be heard yet."""
         return bool(self.tongue.waiting)
 
+    @property
+    def can_hear_reply(self) -> bool:
+        """A held command can finish even when the call cannot hear a spoken answer."""
+        return not self.capture_done and not self.ears.detector_failed
+
     def warm(self) -> None:
         """Loads the models. The microphone stays closed."""
         if self.settings["ears"] != "off":
@@ -272,6 +277,8 @@ class Talk:
             return
         self.capture_done = False
         self.live, self.muted, self.trouble, self.doing = True, False, "", ""
+        if self.ears.detector_failed:       # the model may already have warmed up before this call
+            self._note(ears_.DETECTOR_FAILURE + " " + ears_.DETECTOR_HELP)
         self.warm()
         self._show()
         self.line.put(self._open)
@@ -355,7 +362,7 @@ class Talk:
                         self.capture_done = True
                         stream = self.mic
                         self.before.clear()
-                    self.ears.hold(False)
+                    self.ears.hold(False, tapped=not pushed)
             if stream:
                 stream.stop()
         with self.lock:

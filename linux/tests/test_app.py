@@ -458,6 +458,28 @@ def test_yes_by_voice(terp):
     assert idle(terp) and terp.state()["line"] == "Sent"
 
 
+@pytest.mark.parametrize("broken", [True, False])
+def test_detector_failure_uses_this_questions_buttons(broken):
+    from types import SimpleNamespace
+    from terp.app import CLICK, Next
+    from terp.voice.talk import Talk
+
+    spoken, replies = [], []
+    voice = Talk.__new__(Talk)  # use its real reply capability without starting the voice
+    voice.capture_done, voice.ears = False, SimpleNamespace(detector_failed=broken)
+    voice.say, voice.hush = spoken.append, lambda: None
+    app = Assistant(SimpleNamespace(settings={"speaks": True}, voice=voice, services=None))
+    app.open, app.job = True, Next("send it")
+    app._ask("Send the draft?", replies.append)
+    app._said("yes", app.asked_at + 1)
+    if broken:
+        assert "Click Yes" in app.sub and "Click Yes" in spoken[-1] and not replies
+        app._answer(True, app.asked_at, app.asked_at + CLICK + 1)
+    else:
+        assert spoken[-1].endswith("Should I?")
+    assert replies == [True] and not app.settings.get("manual_approval")
+
+
 def test_manual_approval_only_the_current_button(terp, face, monkeypatch):
     monkeypatch.setattr("terp.app.CLICK", 0)                                # exercise the gate after the click delay
     terp.settings.set(manual_approval=True)

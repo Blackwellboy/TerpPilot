@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import io
 import json
+import sys
 import tarfile
 import threading
 import time
@@ -253,6 +254,78 @@ def test_only_noise_in_it(hearing):
     assert until(lambda: ("", None) in got) and not [x for x in got if x[1]]
 
 
+@pytest.mark.parametrize("detector, gesture, windows, expected", [
+    ("broken", "listen", 3, ""),         # three isolated impulses formerly produced a whole command
+    ("broken", "listen", 32, ""),        # no mid-phrase guesses either
+    ("broken", "no keyword", 32, ""),    # installed spotter without a match
+    ("broken", "tap", 16, ""),           # starts as a hold, including the release grace
+    ("broken", "hold", 16, "Scroll down."),
+    ("broken", "stop", 4, "Stop."),      # independent keyword spotter
+    ("absent", "listen", 3, "Scroll down."),
+    ("quiet", "listen", 3, ""),          # working detector says this is noise
+    ("working", "tap", 4, "Yes."),
+    ("working", "listen", 4, "Yes."),
+])
+def test_installed_detector_and_shortcut(monkeypatch, detector, gesture, windows, expected):
+    def create(config):
+        if detector == "broken":
+            raise RuntimeError("private model location")
+        return SimpleNamespace(is_speech=lambda w: detector == "working" and bool(w.any()), reset=lambda: None)
+
+    fake = SimpleNamespace(VadModel=SimpleNamespace(create=create), VadModelConfig=dict, SileroVadModelConfig=dict)
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", fake)
+    monkeypatch.setattr(models, "have", lambda name: name == "vad" and detector != "absent")
+    monkeypatch.setattr(models, "place", lambda name: name)
+    keyword = Spots() if gesture == "stop" else None
+    if gesture in ("no keyword", "hold"):
+        keyword = SimpleNamespace(begin=lambda: None, hears=lambda w: False)
+    monkeypatch.setattr(ears, "spot", lambda settings: keyword)
+    heard, notes = [], []
+    e = ears.Ears(lambda text, final: heard.append((text, final)), note=notes.append)
+    e.model = Reader(lambda _: "Yes." if detector == "working" else "Scroll down.")
+    e.took = .05
+    e.ready.set()
+
+    def frames():
+        # Replay real 20 ms microphone chunks, one nonzero sample per 32 ms detector window.
+        yield from [bytes(640)] * 32
+        if detector == "broken" and gesture == "hold":
+            # The Stop spotter heard this sound before the hold, including half a window.
+            yield from [np.full(320, 25000, dtype="<i2").tobytes()] * 4
+        if gesture in ("tap", "hold"):
+            e.hold(True)
+        sound = np.zeros((ears.WINDOW * windows + 319) // 320 * 320, dtype="<i2")
+        sound[1:windows * ears.WINDOW:ears.WINDOW] = 10000
+        for i in range(0, len(sound), 320):
+            yield sound[i:i + 320].tobytes()
+        if gesture in ("tap", "hold"):
+            t = SimpleNamespace(ears=e, held=True, lock=threading.Lock(), settings={"ears": "local"}, _release=None)
+            monkeypatch.setattr(talk.threading, "Timer", lambda delay, fn: SimpleNamespace(start=fn))
+            talk.Talk.release(t, pushed=gesture == "hold")
+        yield from [bytes(640)] * 120
+
+    def replay():
+        for frame in frames():
+            while not e.sound.empty():
+                yield e.sound.get_nowait()
+            yield time.monotonic(), frame
+        yield 0., None
+
+    source = SimpleNamespace(get=replay().__next__)
+    decoded = []
+    def decode(job, final):
+        decoded.append(job[0])
+        job[1](e._words(job[0]))
+    e._listen(source, SimpleNamespace(idle=True, put=decode))
+    assert [text for text, final in heard if final] == ([expected] if expected else [])
+    if detector == "broken" and gesture == "hold":
+        assert decoded and all(np.max(np.abs(samples)) < .5 for samples in decoded)
+    if not expected or expected == "Stop.":
+        assert not e.model.asked and all(text == "Stop." for text, _ in heard)
+    assert bool(notes) == (detector == "broken")
+    assert not notes or "hands-free" in notes[0].lower() and "private" not in notes[0]
+
+
 def test_held_key_ignores_pauses(hearing):
     e, got = hearing(lambda s: "Open Firefox.")
     e.hold(True)
@@ -276,7 +349,7 @@ def test_old_release_cannot_finish_a_new_hold(monkeypatch, stopped):
     monkeypatch.setattr(talk.threading, "Timer", Timer)
     t = talk.Talk(dict(ears="off", voice="off", echo="off"))
     monkeypatch.setattr(t.ears, "warm", lambda: None)
-    monkeypatch.setattr(t.ears, "hold", edges.append)
+    monkeypatch.setattr(t.ears, "hold", lambda on, *, tapped=False: edges.append((on, tapped)))
     try:
         t.live = True                         # no microphone
         t.press()
@@ -288,10 +361,10 @@ def test_old_release_cannot_finish_a_new_hold(monkeypatch, stopped):
             t.live = True
         t.press()
         alarms[0]()
-        assert t.held and edges == [True, True]
+        assert t.held and edges == [(True, False), (True, False)]
         t.release()
         alarms[-1]()
-        assert not t.held and edges == [True, True, False]
+        assert not t.held and edges == [(True, False), (True, False), (False, True)]
     finally:
         t.close()
 
