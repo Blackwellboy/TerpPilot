@@ -244,7 +244,7 @@ class Mind:
                 put(buffer)
                 self.hear(key, dict(over=True, who=self.kind, first=first, ms=round(1000 * (time.perf_counter() - start)), size=len(text)))
             except Exception as e:
-                self.hear(key, dict(over=True, broken=repr(e)[:200]))
+                self.hear(key, dict(over=True, broken=repr(e)[:200], **(dict(told=str(e)) if hasattr(e, "kept") else {})))       # brain.Unchecked: the same again would not help
             finally:
                 self.busy = False
 
@@ -779,7 +779,9 @@ class Lesson:
         if raw.get("over"):
             self.host.log("guide", do="brain", **{k: v for k, v in raw.items() if k != "over"})
             if key == self.asked and self.step is None:
-                if self.n not in self.ahead:
+                if raw.get("told"):
+                    self.finish(raw["told"], False)
+                elif self.n not in self.ahead:
                     self.no_answer()
                 elif n == self.n:
                     self.vain = n               # a slow page may still bring up what was foreseen, see arrive()
