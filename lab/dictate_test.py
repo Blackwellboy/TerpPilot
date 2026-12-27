@@ -692,6 +692,10 @@ def boxes():
             d.show("I think we"); d.show("I think we should"); d.add("I think we should go."); d.add("New line. Call Ada on Tuesday."); d.add("No, make that Friday."); took = time.perf_counter() - t
             check(f"window, {name}: lines and a correction", later(box, "I think we should go.\nCall Ada on Friday." if many else "I think we should go. Call Ada on Friday."), "I think we should go.\nCall Ada on Friday." if many else "I think we should go. Call Ada on Friday.")
             want = "I think we should go." + ("\n" if many else " "); d.add("Scratch that."); check(f"window, {name}: scratch that, and the new line stays", later(box, want), want); print(f"      {name}: four changes in {1000 * took:.0f} ms")
+            if not many:
+                d.add("Meet Sam at noon.")
+                want = "I think we should go. Meet Sam at noon."
+                check("window, one: exactly one space before the next sentence", later(box, want), want)
         into("secret"); s, d = fresh(window); d.add("Open sesame."); check("window: never into a password box", (later(lambda: k.state()["secret"], ""), d.wrong), ("", "Not into a password box"))
         d.drop()
         s, d = fresh(window)
