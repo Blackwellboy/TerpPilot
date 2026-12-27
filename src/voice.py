@@ -79,7 +79,7 @@ CAN = {
     "draw": "You draw anywhere on the screen: circle or point at things, and explain a topic with diagrams, charts and formulas while you talk.",
     "menuing": "You open a menu by name and read out what is in it, take the third one, right-click a thing by its name, open and close a tree, and go through a list or select the first three in it. Hand all of that over, also just the third one or next item.",
     "strokes": "You drag, move sliders, pan, and draw inside apps such as Excalidraw, with a pointer of your own.",
-    "agents": "You message their agents in Claude, Codex, Antigravity, OMP and T3 Code directly, as another agent would, read and compare what they answer, pass it on, brief one on another's work, have finished work checked and its tests run, and say who is working or waiting for them.",
+    "agents": "You message their agents in Claude, Codex, Antigravity, OMP and T3 Code, and in the terminal Tern, directly, as another agent would, read and compare what they answer, pass it on, brief one on another's work, have finished work checked and its tests run, and say who is working or waiting for them.",
     "workers": "You start agents of your own that research, write, code or sort files in the background while you two keep talking.",
     "system": "You arrange windows and remember layouts by name, find, open and tidy files, take screenshots, handle the clipboard, sound devices and Windows settings, and know what slows the PC down.",
     "meetings": "In their own Zoom, Teams, Meet, Discord or Slack call you mute them, switch the camera, raise the hand and leave it. While they are in a call, live or presenting, you write what comes in instead of saying it.",

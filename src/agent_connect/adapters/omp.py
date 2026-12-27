@@ -153,6 +153,10 @@ class OmpAdapter(Adapter):
                 continue
         return out
 
+    @staticmethod
+    def titled(path: str) -> str:
+        return OmpAdapter()._head(path, 0)[0]
+
     def _head(self, path: str, at: float) -> tuple:
         old = self._heads.get(path)
         if old and old[0] == at:
@@ -275,13 +279,17 @@ class OmpAdapter(Adapter):
         """Up to the next message: what it writes after that one is no answer to this one."""
         busy = self.busy(conv)                      # asked first: then what is read below cannot be older than that
         pos, msgs = self._mine(conv, receipt)
+        return self.reply(msgs, pos, busy, "omp")
+
+    @staticmethod
+    def reply(msgs: List[dict], pos: int, busy: bool, app: str) -> dict:
         if pos < 0:
             return {"seen": False, "done": False, "text": ""}
         end = next((i for i in range(pos + 1, len(msgs)) if msgs[i]["role"] in ("user", "inbox")), len(msgs))
         said = [m for m in msgs[pos + 1:end] if m["role"] in ("agent", "event")]
         done = not busy or end < len(msgs) and bool(said)
         if done and said and said[-1]["role"] == "event":           # also behind half an answer
-            raise ConnectError("omp: " + said[-1]["text"])
+            raise ConnectError(f"{app}: " + said[-1]["text"])
         return {"seen": True, "done": done, "text": next((m["text"] for m in reversed(said) if m["role"] == "agent"), "")}
 
     # ------------------------------------------------------------------ write

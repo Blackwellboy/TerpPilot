@@ -17,6 +17,7 @@
     codex mcp add terppilot -- "C:/path/to/TerpPilot/.venv/Scripts/python.exe" "C:/path/to/TerpPilot/src/terppilot.py" mcp
     python src/terppilot.py connect omp                   OMP, both ways: these five for it, and your messages to its sessions
     python src/terppilot.py disconnect omp
+    python src/terppilot.py connect tern                  the agents in the terminal Tern: your messages to them
 
 The MCP server needs TerpPilot's own Python, the one in .venv. The other verbs work with any.
 
@@ -60,12 +61,13 @@ def connect(who="claude"):
 
 def join(what, remove, p):
     """Connects TerpPilot with a program that wants more than a line in its settings, or takes that back."""
-    if what != ["omp"]:
-        p.error("say which one: connect omp")
+    if what not in (["omp"], ["tern"]):
+        p.error("say which one: connect omp, or connect tern")
     from agent_connect import omp_tools
+    from agent_connect.adapters import tern
     from agent_connect.core import ConnectError
     try:
-        for line in omp_tools.change(str(own()), [str(Path(__file__).resolve()), "mcp"], remove=remove):
+        for line in tern.change(remove=remove) if what == ["tern"] else omp_tools.change(str(own()), [str(Path(__file__).resolve()), "mcp"], remove=remove):
             print(line)
     except ConnectError as e:
         sys.exit(str(e).partition(": ")[2])

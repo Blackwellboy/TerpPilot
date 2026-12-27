@@ -91,7 +91,7 @@ def reads():
 def writes():
     ad, got, off = O.OmpAdapter(), [], threading.Event(); file = session(A, "Fix the login page", ("1", None, "user", "start")); card(A, 71, 1000, title="Fix the login page")
     conv = {r["id"]: r for r in ad.list()}[A]
-    with patch.object(mailbox.hand_over, "__defaults__", (.2,)):
+    with patch.object(mailbox.hand_over, "__defaults__", (.2, False)):
         check("nobody takes it: said, and taken back", "nothing was sent" in refused(lambda: ad.send(conv, "one")) and not list(BOX.glob("*.msg")))
     said = iter((False, False, True)); check("a Stop takes it back while nobody has it", "Stopped" in refused(lambda: ad.send(conv, "one", cancelled=lambda: next(said, True))) and not list(BOX.glob("*.msg")))
     check("and before that it is not even written", "Stopped" in refused(lambda: ad.send(conv, "one", cancelled=lambda: True)))

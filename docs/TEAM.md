@@ -36,7 +36,7 @@ You need a Claude plan and Claude Code, with Claude chosen for the thinking, and
 
 "Ask Codex what broke the build."
 
-It writes into your open **Claude**, **Codex**, **Antigravity**, **OMP** or **T3 Code** app, the way another agent would, and reads you the answer when it comes. No windows jump around.
+It writes into your open **Claude**, **Codex**, **Antigravity**, **OMP** or **T3 Code** app, or to an agent in the terminal **Tern**, the way another agent would, and reads you the answer when it comes. No windows jump around.
 
 In Claude it reaches your Claude Code sessions, not the usual chats. If a session or an app is closed, the message is kept for up to 12 hours and goes out when it is open again. If that takes longer than ten minutes, or TerpPilot was restarted, it asks you once more first.
 
@@ -47,7 +47,7 @@ In Claude it reaches your Claude Code sessions, not the usual chats. If a sessio
 | "Ask Claude and Codex what we should charge, and tell me where they disagree." | Two answers, compared |
 | "Give Codex what Claude just said." | Passes an answer on |
 | "Who is waiting for me?" "Read me the rest." | Who needs you and what for, and how a long answer goes on |
-| "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity, OMP or T3 Code. Name the folder of your project too, or Codex starts in an empty one |
+| "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity, OMP, T3 Code or Tern. Name the folder of your project too, or Codex starts in an empty one |
 | "Brief Codex on what Claude did." | Hands work over. You read the briefing before it goes out |
 | "Check what Codex did." | An agent of its own reads the changes and runs the tests on a copy. It changes nothing in your project |
 | "Let me answer Claude here." | When Claude Code asks for a permission, you can also say yes or no here. You see the lines this adds to its settings file first |
@@ -82,6 +82,26 @@ Sessions that you open from then on can be reached; close and open again those t
 | "What are my agents doing?" | Its sessions are among them, also one that waits for your OK. That OK you give in OMP |
 
 It puts two things into OMP's own folder, `.omp\agent`: the small extension `extensions\terppilot.ts`, and TerpPilot in the list of tools in `mcp.json`, for [the other way round](#the-other-way-round). `disconnect omp` takes both away. Sessions of the last two weeks can be read when they are closed. OMP's named profiles are not looked at.
+
+### Tern
+
+[Tern](https://github.com/stencil-hq/tern) is a terminal that runs agents side by side. Connect it once, in the TerpPilot folder. Agents that are open already join in at once:
+
+```powershell
+.venv\Scripts\python src\terppilot.py connect tern
+```
+
+| Say | |
+|---|---|
+| "Tell the login one in Tern to run the tests." | Whichever agent it is. Tern hands it over, so what you have half typed there stays |
+| "Ask the Claude one in Tern what is left." | By whose it is, when you have one of them |
+| "Go to the login one in Tern." | Brings Tern up with that agent in front |
+| "Start a new Codex in Tern in my website folder: check the links." | In a new tab. Without a name, the agent that you chose in Tern's settings |
+| "What are my agents doing?" | Those in Tern are among them |
+
+An agent that waits for your OK gets no message until you have answered it in Tern. Of OMP it reads the whole session, of the others the last thing they said, if Tern has it.
+
+It adds a small plugin to Tern, with Tern's own `tern plugin install`, and `disconnect tern` takes it away. The plugin types into no shell and closes nothing. It keeps the titles and folders of your agents in Tern's folder for plugins on this PC, and TerpPilot deletes what a closed window left there. What an agent wrote is handed over only when TerpPilot asks for it.
 
 ### T3 Code
 
