@@ -513,7 +513,7 @@ def title_privacy():
         a.private = lambda app, title="": title in hidden
         row = dict(app="claude", title="Pricing", place="Store", id="c1", status="idle")
         a.keep("claude", "Pricing", row, "Draft", False, ask=when != "before approval")
-        a.look = lambda only, **kw: [dict(ok=True, rows=[row])] if only == ["claude"] else []
+        a.look = lambda only, **kw: [dict(app="claude", ok=True, rows=[row])] if only == ["claude"] else []
         a.hub["claude"].send = lambda c, *x, **kw: sent.append(c["id"]) or {}
         a.seen, a.follow = lambda *args: "landed", lambda *args, **kwargs: None
         if when == "before approval":

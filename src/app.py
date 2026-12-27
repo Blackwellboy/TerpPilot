@@ -5322,6 +5322,7 @@ class Server:
             if d["t"] == "check updates":
                 if role == "panel" and (checking is None or checking.done()):
                     checking = asyncio.create_task(self.check_updates(ws))
+                continue
             if d["t"] == "agent link":
                 # Only this authenticated local panel sees the project list or a review token.
                 # The voice planner, MCP clients, companion phone and other windows have no such action.
