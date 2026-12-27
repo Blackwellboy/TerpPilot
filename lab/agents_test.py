@@ -410,7 +410,7 @@ def claude_reopened():
     ad = ClaudeAdapter()
     a = object.__new__(Agents)
     a.hub, a.private = {"claude": ad}, lambda *args: False
-    rec = dict(sessionId="desktop", cliSessionId="c1", cwd=r"C:\work\Shop", title="Pricing",
+    rec = dict(sessionId="desktop", cliSessionId="c1", cwd=r"C:\folder\Shop", title="Pricing",
                lastActivityAt=int(time.time() * 1000))
     reg = dict(_pid=77, _regfile="fixture", sessionId="c1", hostSessionId="desktop",
                procStart=10, status="idle", name="Pricing", cwd=rec["cwd"])
@@ -429,11 +429,11 @@ def claude_reopened():
         assert not check(closed, live, live)
         assert not check(live, ad._conv(dict(reg, procStart=11), rec))
         for change in (dict(hostSessionId="other"), dict(sessionId="c2"), dict(procStart=None),
-                       dict(cwd=r"D:\work\Shop"), dict(cwd="")):
+                       dict(cwd=r"D:\folder\Shop"), dict(cwd="")):
             assert not check(closed, ad._conv(dict(reg, **change), rec)), change
         for field in ("title", "extra", "id"):
             assert not check(dict(closed, **{field: ""}), dict(live, **{field: ""}))
-        for change in (dict(cliSessionId="c2"), dict(cwd=r"D:\work\Shop"), dict(title="Renamed")):
+        for change in (dict(cliSessionId="c2"), dict(cwd=r"D:\folder\Shop"), dict(title="Renamed")):
             records.return_value = {"desktop": dict(rec, **change)}
             assert not check(closed, live), change
         records.return_value = {}
@@ -443,7 +443,7 @@ def claude_reopened():
 
     with patch.object(ad, "_reg", return_value=reg):
         assert ad._send_reg(fresh) is reg
-    for change in (dict(procStart=11), dict(hostSessionId="new"), dict(cwd=r"D:\work\Shop"), dict(status="closed"), None):
+    for change in (dict(procStart=11), dict(hostSessionId="new"), dict(cwd=r"D:\folder\Shop"), dict(status="closed"), None):
         with patch.object(ad, "_reg", side_effect=[reg, dict(reg, **change) if change else NotOpen("closed")]):
             assert ad._send_reg(fresh) is reg
             try:
