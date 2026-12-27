@@ -3745,6 +3745,63 @@ def test_routines_by_name():
     assert p.run("work mode", guest=True).status != "done" and len(p.emit.of("routine")) == 3
 
 
+def two_kims(*more):
+    """It has just asked which one is meant, and the next answers of the brain are `more`."""
+    s = FakeScreen([row(1, "row", "Kim Adler, Monday"), row(2, "row", "Kim Osei, Wednesday"), row(3, "button", "Save")])
+    p, b = make(s, {"do": "ask", "say": "Which Kim?"}, *more, words=True)
+    assert p.run("Change Kim's seats to three.").status == "ask" and not s.pressed
+    return s, p, b, ["user: Change Kim's seats to three.", "terp: Which Kim?"]
+
+
+@needs_reflex
+def test_a_name_after_a_question_is_the_answer():
+    s, p, b, talk = two_kims({"do": "answer", "say": "Three seats."})
+    assert p.run("Kim Osei.", talk=talk, quick=True) is None and not s.pressed         # half heard: it neither presses nor uses the question up
+    assert p.run("Kim Osei.", talk=talk).say == "Three seats." and not s.pressed
+    assert len(b.asked) == 2 and "Which Kim?" in b.asked[1] and "seats to three" in b.asked[1]
+    assert p.run("Kim Adler.", talk=talk).status == "done" and s.pressed == [1] and len(b.asked) == 2           # the question is over
+
+
+@needs_reflex
+@pytest.mark.parametrize("said", ["Kim Osei and press Save", "the Kim Osei row", "Save"])
+def test_an_answer_with_more_in_it_presses_nothing_by_itself(said):
+    s, p, b, talk = two_kims({"do": "answer", "say": "Fine."})
+    assert p.run(said, talk=talk).say == "Fine." and not s.pressed and len(b.asked) == 2
+
+
+@needs_reflex
+@pytest.mark.parametrize("said, talked", [("click Kim Osei", True), ("press the Kim Osei button", True), ("Kim Osei", False)])
+def test_an_order_after_a_question_needs_no_model(said, talked):
+    """Nor does a name, once the talk was forgotten: a brain would not know what it answers."""
+    s, p, b, talk = two_kims()
+    assert p.run(said, talk=talk if talked else ()).status == "done" and s.pressed == [2] and len(b.asked) == 1
+
+
+@needs_reflex
+def test_another_program_does_not_use_the_question_up():
+    s, p, b, talk = two_kims({"do": "answer", "say": "Theirs."}, {"do": "answer", "say": "Mine."})
+    p.run("what is in this window?", guest=True)
+    assert p.run("Kim Osei", talk=talk).say == "Mine." and not s.pressed
+
+
+@needs_reflex
+def test_a_preview_that_was_cut_off_does_not_use_the_question_up():
+    s, p, b, talk = two_kims({"do": "answer", "say": "Fine."})
+    p.halt()
+    assert p.run("Kim", talk=talk, quick=True, armed=True).status == "stopped"
+    assert p.run("Kim Osei", talk=talk).say == "Fine." and not s.pressed
+
+
+@needs_reflex
+def test_an_answer_that_was_stopped_can_be_given_again():
+    s, p, b, talk = two_kims()
+    b.answers = [lambda _: p.halt() or "", '{"do":"answer","say":"Fine."}']
+    assert p.run("Kim Osei", talk=talk).status == "stopped"
+    talk += ["user: Kim Osei", "terp: Stopped"]
+    assert p.run("Kim Adler", talk=talk).say == "Fine." and not s.pressed
+    assert p.run("Kim Adler", talk=talk).status == "done" and s.pressed == [1]           # now it was answered
+
+
 @needs_reflex
 def test_the_language_of_the_user_reaches_the_short_way():
     got = {}
