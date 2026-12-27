@@ -2982,6 +2982,35 @@ class Turns(unittest.TestCase):
                 if expected == "done":
                     self.assertEqual(result["proof"], [dict(shows=score)])
 
+    def test_bot_challenge_is_play_not_advice(self):
+        for goal in ("Beat this chess bot.", "Can you play against the computer for me?",
+                     "Alright, without cheating, crush this bot. In chess.", "Please take on the bot fair and square."):
+            w = Stage(True)
+            w.title = "Play Chess Against the Computer"
+            calls = []
+            def plan(text):
+                calls.append(text)
+                if len(calls) == 1:
+                    return [dict(do="answer", say="Try e4.")]
+                return play(w)
+            p, d = planner(w, plan)
+            result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+            self.assertIn("Play this game to the end.", calls[0], goal)
+            self.assertEqual(w.did, ["Square " + x for x in PLAY], goal)
+            self.assertEqual(result["status"], "done", goal)
+            self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_challenge_must_be_direct_and_on_the_current_board(self):
+        w = Stage(True)
+        self.assertFalse(horizon.chess("Beat this bot.", w, ["user: Open chess.com"]))
+        w.title = "Chess against the computer"
+        for goal in ("How can I beat this bot?", "Don't beat the bot.", "Type 'beat the bot'.",
+                     "Can you tell me how to beat this chess bot?", "I want to beat the bot.",
+                     "Play against this bot for two moves.", "Beat this bot, then send the score.",
+                     "Beat this chess bot but stop after the opening.", "Beat this bot, ask before moving."):
+            self.assertFalse(horizon.chess(goal, w, ()), goal)
+        self.assertTrue(horizon.requires_approval("Beat this chess bot, ask me before every move.", w))
+
     def test_move_is_not_the_game(self):
         w = Stage(True)
         calls = []

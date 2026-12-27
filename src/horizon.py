@@ -1164,6 +1164,23 @@ class Watch:
         return s.jobs.get()
 
 
+# An opponent can be the object of the command instead of "a game".
+# Match the owner's whole instruction, never a fragment from a longer question.
+BOT_GAME = re.compile(
+    r"(?:(?:all right|alright|ok(?:ay)?|now|please|without cheating|fair and square)[,.!]* )*"
+    r"(?:(?:can|could|will|would) you |i (?:want|need) you to )?(?:please )?"
+    r"(?:play(?: (?:against|versus|vs\.?))?|win against|beat|defeat|take on|crush|destroy|wipe the floor with|shit on) "
+    r"(?:(?:this|that|the|my) )?(?:chess )?(?:bot|computer|ai opponent)\b", re.I)
+BOT_END = re.compile(r"(?:[,.!]* (?:at chess|in chess|for me|please|without cheating|fair and square|no hints|no engine))*[.!?]*", re.I)
+
+
+def bot_game(goal, window):
+    """Only the current chess window supplies context. A previous request never does."""
+    line = " ".join(goal.split())
+    request = BOT_GAME.match(line)
+    return bool(request and BOT_END.fullmatch(line, request.end()) and chess_window(window))
+
+
 def chess(goal, window, talk):
     """A whole game, including 'win the game' after the owner named chess."""
     if requires_approval(goal, window, talk):
@@ -1177,6 +1194,8 @@ def chess(goal, window, talk):
         return False
     # "Say" in the owner's stop condition is not a request to dictate.
     command = UNTIL.sub(" ", command)
+    if bot_game(goal, window):
+        return True
     request = MATCH.search(command) or WIN_OR_DRAW.fullmatch(command)
     if not request or LITERAL.search(command, 0, request.end()) or COACHING.search(command) or NO_GAME.search(command):
         return False
@@ -1488,6 +1507,8 @@ def requires_approval(goal, window=None, talk=()):
             or re.search(r"\b(?:do not|don't|never|without) (?:play(?:ing)?|mov(?:e|ing)|mak(?:e|ing) (?:the|a) move)\b", line))):
         return False
     board = chess_window(window)
+    if board and BOT_GAME.match(line):
+        return True
     if re.fullmatch(rf"(?:please )?(?:ask(?: me)? first|wait for (?:my )?{PERMISSION})[.!?]*", line):
         return bool(board)
     if not re.search(r"\b(?:play(?:ing)?|moves?|moving|(?:each|every) turn|continue|finish|win|start(?:ing)?|(?:click|press) square)\b", line):
