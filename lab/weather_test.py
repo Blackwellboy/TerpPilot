@@ -380,7 +380,7 @@ def research():
     for topic in ("stop", "stop now", "stop the search", "stop the web lookup", "stop the current task", "stop the service stop",
                   "stop the spooler mute Discord", "stop the service actually wait", "stop the service cancel", "stop the service then restart", "stop the service and print",
                   "stop the service without going online", "stop the service using my notes", "stop the service from this screen",
-                  "stop the service with credentials", "stop the private service", "stop the service sk-fake123456789012"):
+                  "stop the service with credentials", "stop the private service", "stop the service sk-" + "test" * 4):
         check("keep an ambiguous or private stop out of web search: " + topic, not app.words.web_question("Use web search to explain how to " + topic))
     for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
                   "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",

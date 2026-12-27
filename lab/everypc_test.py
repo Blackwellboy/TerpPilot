@@ -1086,7 +1086,7 @@ def refresh_vault():
     """Saving a file elsewhere must not strand a working vault search."""
     files = object.__new__(system.Files)
     files.lock, files.halt, files.stopped = contextlib.nullcontext(), False, False
-    docs, downloads = Path("C:/Documents"), Path("D:/Local/Downloads")
+    docs, downloads = Path("C:/Documents"), Path("D:/folder/Downloads")
     work, changed = docs / "Work", str(downloads)
     files.places, files.dirs = {"documents": [docs], "downloads": [downloads]}, {str(work): [], changed: []}
     files.rest, files.dirty = {}, set()
