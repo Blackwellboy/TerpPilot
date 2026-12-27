@@ -824,9 +824,15 @@ def ways(address):
     return "" if parts.beside(u.hostname) else urllib.request.getproxies() or parts.scripted(u.hostname, u.port or (443 if u.scheme == "https" else 80))
 
 
+REDIRECTS = (301, 302, 303, 307, 308)
+DIRECT_URL = "The model server redirected the request. I stopped there. Check the provider's API base URL and use the direct address."
+
+
 def outward(lib, address, way):
     """The way out for a service with a key. The libraries know the proxy in Windows' settings, but not the one that a script names there."""
-    return kept_open(lib, verify=parts.trusted(), proxy=way if way and isinstance(way, str) else None, trust_env=not parts.beside(urlsplit(address).hostname))
+    # A 307 or 308 could resend the whole prompt and screenshot elsewhere.
+    return kept_open(lib, verify=parts.trusted(), proxy=way if way and isinstance(way, str) else None,
+                     trust_env=not parts.beside(urlsplit(address).hostname), follow_redirects=False)
 
 
 class AnthropicBrain(Web):
@@ -887,6 +893,8 @@ class AnthropicBrain(Web):
             final = "".join(b.text for b in m.content[at + 1:] if b.type == "text")
             return t.done(final, search=search.receipt(m.stop_reason == "end_turn" and not self.dropped) if search else None)
         except Exception as e:
+            if busy.status(e) in REDIRECTS:
+                raise Down(DIRECT_URL) from None
             known = self.trouble(e)
             raise known from (e if known is not e else None)
         finally:
@@ -1114,6 +1122,8 @@ class OpenBrain(Web):
     def trouble(self, e, t, wrote):
         """It did not work, and the same again would not help. Raises why, for him, or says like read() that it can be asked in another way."""
         o, n, begun = self.lib, busy.status(e), self.stream is not None
+        if n in REDIRECTS:
+            raise Down(DIRECT_URL) from None
         if not t.out and n in (400, 422) and self.counts and re.search(r"stream_options|include_usage", busy.said(e)):
             self.counts = False
             return True

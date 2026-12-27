@@ -4,7 +4,7 @@ Pretend model servers on this PC, so it costs nothing, and no real sign-in, key 
     python lab/choices_test.py
     python lab/choices_test.py window     the page itself, clicked through in a Chrome without a window
 """
-import json, os, psutil, socket, subprocess, sys, tempfile, threading, time, types
+import json, os, psutil, socket, subprocess, sys, tempfile, threading, time, tomllib, types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 os.environ.setdefault("TERPPILOT_LAB", "choices")
@@ -120,7 +120,6 @@ def write(text):
 def told():
     """Everything the file can say comes back as it was, and his own notes stay."""
     text = '# mine\n[brain]   # plans\nuse = "claude"\n# a note\n\n[voice]\nuse = "local"   # he likes this one\n\n[addons]\nleave_out = ["media"]\n'
-    import tomllib
     said = dict(tomllib.loads(text), brain=dict(use="local", model='odd "name" \\ ö', context=9, sees=False, extra=dict(temperature=.3, stop=["a", "b"])))
     out = choices.edited(text, said)
     check("another brain: the file says so", tomllib.loads(out) == said, out)
@@ -406,6 +405,67 @@ def key_routes():
             check("focus sends nothing and Try and Use keep the custom key and typed models",
                   calls == [("brain", custom, "test-model"), ("thinker", custom, "chosen-model")] and saved[-1]["brain"] == said["brain"]
                   and saved[-1]["thinker"] == dict(api, model="chosen-model"), calls)
+
+        said.clear()
+        said["brain"] = dict(a, sees=False, extra=dict(temperature=0.4))
+        trials = []
+        with patch.object(choices, "trial", lambda role, m, halt: trials.append(m) or dict(said="ok")):
+            for role, row in (("brain", first), ("brain", "key " + router), ("thinker", "key " + router)):
+                request = dict(what=role, id=row, model="custom/selected")
+                page.to_mind(request, True)
+                page.to_mind(request, False)
+                kept = parts.read(said=tomllib.loads(choices.edited("", saved[-1])))[role]
+                check(f"{role} stays text-only through Try, Use and reload with {row.split()[1]}",
+                      all(m["sees"] is False and m["model"] == "custom/selected" and choices.source(m) == row
+                          and "extra" not in m for m in [*trials[-2:], kept]))
+            page.to_mind(dict(what="brain", id="claude"), False)
+            check("a plan inherits the opt-out without carrying over the API key or address",
+                  trials[-1]["sees"] is False and saved[-1]["brain"] == dict(use="claude", sees=False))
+            said["thinker"] = dict(b, key="OTHER_KEY", sees=True)
+            page.to_mind(dict(what="thinker", id=first, model="chosen"), False)
+            check("choosing a text-only destination still respects its restriction",
+                  trials[-1]["sees"] is False and saved[-1]["thinker"]["sees"] is False)
+            page.to_mind(dict(what="thinker", id="key " + router, model="chosen"), False)
+            check("an independent role keeps normal image support", trials[-1]["sees"] is True and saved[-1]["brain"] == said["brain"])
+            said.update(brain=a, thinker=dict(b, sees=False))
+            page.to_mind(dict(what="thinker", id="same"), False)
+            same = parts.read(said=saved[-1])
+            check("Same as planning changes the source without dropping the thinker's opt-out",
+                  same["brain"]["sees"] and not same["thinker"]["sees"] and same["thinker"]["model"] == a["model"])
+            check("the thinker's explicit override survives leaving Same as planning",
+                  page.table("thinker", "key " + router, "chosen", saved[-1])["sees"] is False)
+
+            address = "http://192.0.2.12:11434/v1"
+            at = dict(what="brain", id="at " + address, model="camera")
+            routed = dict(what="brain", id="key " + router, model="custom/chosen")
+
+            def discovery(url, body, wait):
+                if url.endswith("/api/show"):
+                    return dict(capabilities=[] if body["model"] == "text" else ["vision"])
+                return {"/api/version": dict(version="1"), "/api/create": {}}[url.removeprefix(address.removesuffix("/v1"))]
+
+            with patch.object(choices, "get", discovery):
+                said.clear()
+                said["brain"] = dict(a, sees=False)
+                page.known[at["id"]] = dict(use="local", address=address, model="camera", sees=True)
+                page.to_mind(at, True)
+                page.to_mind(at, False)
+                said.update(tomllib.loads(choices.edited("", saved[-1])))
+                check("a remembered network model and its vision probe cannot override an API opt-out",
+                      all(m["sees"] is False and m["address"] == address and "key" not in m
+                          for m in [*trials[-2:], said["brain"], parts.read(said=said)["brain"]]))
+                page.to_mind(routed, False)
+                check("the opt-out survives a return from a network PC to a routed service",
+                      not trials[-1]["sees"] and saved[-1]["brain"]["sees"] is False and trials[-1]["model"] == routed["model"])
+                said["brain"] = a
+                page.to_mind(at, False)
+                check("without an opt-out a vision-capable server still works", trials[-1]["sees"] and saved[-1]["brain"]["sees"])
+                page.to_mind(dict(at, model="text"), False)
+                said.update(tomllib.loads(choices.edited("", saved[-1])))
+                check("a text model gets no pictures without turning a detected limitation into a lasting opt-out",
+                      "sees" not in said["brain"] and not trials[-1]["sees"] and not parts.read(said=said)["brain"]["sees"])
+                page.to_mind(routed, False)
+                check("a local model's capabilities do not change a new API model's defaults", trials[-1]["sees"] is True)
 
 
 def rules():

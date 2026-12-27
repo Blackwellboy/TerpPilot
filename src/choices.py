@@ -410,7 +410,11 @@ def fitted(m, plans=True, halt=None):
     root, m = m["address"].removesuffix("/v1"), dict(m)
     try:
         if "version" in ask(root + "/api/version"):
-            m["sees"] = "vision" in (ask(root + "/api/show", dict(model=m["model"])).get("capabilities") or [])
+            if m.get("sees") is not False:
+                if "vision" in (ask(root + "/api/show", dict(model=m["model"])).get("capabilities") or []):
+                    m["sees"] = True
+                else:
+                    m.pop("sees", None)          # local defaults to off. Only an explicit false should follow him to another model
             if not m["model"].startswith(OWN):
                 ask(root + "/api/create", dict(model=copy_of(m["model"]), **{"from": m["model"]}, parameters=dict(num_ctx=ROOM), stream=False), wait=120)
                 m["model"] = copy_of(m["model"])
@@ -744,6 +748,14 @@ def providers(s, role):
         if m["use"] == "api":
             by_key[m["key"].upper()] = m
     return {source(m): m for m in by_key.values()}
+
+
+def image_opt_out(said, role):
+    """Read the explicit choice before defaults. A local model's detected capabilities belong to that model."""
+    current = said.get(role, {})
+    if role == "thinker" and not current.get("use") and "sees" not in current:
+        current = said.get("brain", {})
+    return current.get("sees") is False
 
 
 def keyed(text, address=False):
@@ -1139,10 +1151,14 @@ class Choices:
         else:
             out = dict(self.known.get(id) or next((dict(t) for n, t in said.items() if n in ("brain", "thinker") and t.get("use") in parts.BRAINS and source(parts.mind(dict(t), 0, parts.FILE)) == id), {}))
             out.pop("key", None)                # a remembered local server never gets a key
+        # Neither changing the model nor choosing another provider grants permission to send images.
+        text_only = image_opt_out(said, role) or out.get("sees") is False
         if role == "thinker":                   # its own usual model for hard questions, and it may think
             out = {k: v for k, v in out.items() if (k, v) != ("effort", "none") and (k != "model" or kind == "at" or out.get("maker") == "openai")}
         if model and model != out.get("model") and copy_of(model) != out.get("model"):
             out = {k: v for k, v in out.items() if k in ("address", "key", "maker", "context")} | dict(model=model)
+        if text_only:
+            out["sees"] = False
         if kind in ("claude", "chatgpt"):
             return dict(out, use=kind)
         if kind == "at":
@@ -1271,7 +1287,10 @@ class Choices:
         if said is None:
             raise No("Check data/setup.toml before trying a key.")
         if role == "thinker" and id == "same":
-            said.pop("thinker", None)
+            if image_opt_out(said, role):
+                said["thinker"] = dict(sees=False)
+            else:
+                said.pop("thinker", None)
             return self.put(said)
         m = self.table(role, id, str(d.get("model") or "").strip()[:200], said)
         if m["use"] == "local" and not only_try:

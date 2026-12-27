@@ -544,7 +544,9 @@ def local(a, previous=None):
               (f"\n      lms unload {it}" if has else "") + f"\n      lms load {it} --context-length {ROOM} --gpu max\n    So that it stays that way: My Models in LM Studio, the gear beside the model, Context Length {ROOM}")
         if not a.yes:
             input("    Press Enter when it is loaded, or to go on as it is: ")
-    out = dict(use="local", address=address, model=model, context=ROOM, sees="vision" in look)
+    out = dict(use="local", address=address, model=model, context=ROOM)
+    if "vision" in look:     # False is already the local default. Reserve a written false for an opt-out.
+        out["sees"] = True
     if previous and previous["address"] == address and previous["model"] == model:
         out["effort"] = previous["effort"]
         print(f"    How much it thinks first stays as you set it: {previous['effort'] or 'its usual amount'}")
@@ -1192,13 +1194,20 @@ def setup(a):
             a = argparse.Namespace(**named)
     if now and not same:
         table = kept(was, now, table)
+    if was.get("sees") is False:
+        table["sees"] = False
     hears = had.get("ears") or (dict(use="small") if voice == "local" else {})
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
-    thinker = chosen or (had.get("thinker", {}) if brain == source else {})
+    previous = had.get("thinker", {})
+    thinker = chosen or previous
+    # Without its own source the thinker would apply the old key and options to the new API.
+    moved = now and not same and brain == "api" and any(now.get(k) != table.get(k) for k in ("address", "maker"))
+    if previous and (brain != source or moved and not previous.get("use")):
+        thinker = dict(sees=False) if previous.get("sees") is False else {}
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
-    if had.get("thinker") and brain != source:
-        print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
+    if previous and thinker != previous:
+        print("    The thinker now uses the new brain's provider. The old settings are in data/setup.before.toml")
     told = parts.told(parts.read())
     print(f"\n    Brain: {told['brain']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
 

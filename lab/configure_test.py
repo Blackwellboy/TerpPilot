@@ -18,7 +18,9 @@ def check(name, ok, seen=""):
 def run(had, *args):
     """What it says, and the file afterwards."""
     FILE.write_text(had, "utf-8")
-    r = subprocess.run([sys.executable, str(SRC / "configure.py"), *args], env=dict(os.environ, TERPPILOT_SETUP=str(FILE)), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
+    # Never discover real keys or check them against the example services.
+    env = {k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ}
+    r = subprocess.run([sys.executable, str(SRC / "configure.py"), *args], env=dict(env, TERPPILOT_LAB="configure", TERPPILOT_SETUP=str(FILE)), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
     return r.stdout + r.stderr, tomllib.loads(FILE.read_text("utf-8"))
 
 
@@ -47,7 +49,7 @@ said, now = run('[brain]\nuse = "api"\nmodel = "claude-opus-5-6"\n', "--address"
 check("  another service: its model has to be said", "Say which model" in said and now["brain"]["model"] == "claude-opus-5-6", (said, now))
 had = '[brain]\nuse = "api"\nmaker = "openai"\nkey = "SOME_KEY"\nmodel = "a/b"\naddress = "https://openrouter.ai/api/v1"\nrules = "full"\nsees = false\nextra = { plugins = [{ id = "web" }] }\n'
 said, now = run(had, "--address", "https://api.openai.com/v1", "--key", "OPENAI_API_KEY", "--model", "gpt-5", "--yes")
-check("  another service: his rules stay, but it is not sent what only the old one understands", now["brain"] == dict(use="api", maker="openai", key="OPENAI_API_KEY", address="https://api.openai.com/v1", model="gpt-5", rules="full"), (said, now))
+check("  another service: keep the rules and screenshot opt-out without the old provider's options", now["brain"] == dict(use="api", maker="openai", key="OPENAI_API_KEY", address="https://api.openai.com/v1", model="gpt-5", rules="full", sees=False), (said, now))
 said, now = run(had, "--address", "https://openrouter.ai/api/v1", "--model", "c/d", "--yes")
 check("  the same service named again: all of it stays", now["brain"] == {**tomllib.loads(had)["brain"], "model": "c/d"}, (said, now))
 said, now = run('[brain]\nuse = "claude"\n', "--maker", "openai", "--yes")
@@ -69,5 +71,27 @@ said, now = run(had, "--key", "OPENROUTER_API_KEY_2", "--yes")
 check("  a second key for the same service: all the rest stays", now["brain"]["address"] == "https://openrouter.ai/api/v1" and now["brain"]["model"] == "a/b" and "extra" in now["brain"], (said, now))
 said, now = run('[brain]\nuse = "claude"\neffort = "high"\n', "--brain", "chatgpt", "--yes")
 check("  another brain begins anew", now["brain"] == dict(use="chatgpt"), (said, now))
+
+# ---- Changing the provider does not grant permission to send screenshots.
+old = '[thinker]\nkey = "OLD_THINKER_KEY"\nmodel = "old"\nextra = { temperature = 1 }\nsees = false\n'
+said, now = run(had.replace("sees = false", "sees = true") + old, "--address", "https://new.example/v1", "--key", "NEW_KEY", "--model", "new", "--yes")
+check("an inherited thinker keeps its own opt-out without forwarding old credentials or options",
+      now["brain"] == dict(use="api", maker="openai", address="https://new.example/v1", key="NEW_KEY", model="new", rules="full")
+      and now["thinker"] == dict(sees=False), (said, now))
+separate = old.replace('[thinker]', '[thinker]\nuse = "api"\nmaker = "openai"\naddress = "https://old.example/v1"')
+said, now = run(had + separate, "--key", "ANTHROPIC_API_KEY", "--yes")
+check("a change of API keeps an independent thinker at its own destination",
+      now["brain"] == dict(use="api", maker="anthropic", key="ANTHROPIC_API_KEY", rules="full", sees=False)
+      and now["thinker"] == tomllib.loads(separate)["thinker"], (said, now))
+said, now = run(had + separate, "--brain", "chatgpt", "--yes")
+check("only the two screenshot opt-outs cross from an API to a plan",
+      now["brain"] == dict(use="chatgpt", sees=False) and now["thinker"] == dict(sees=False), (said, now))
+said, now = run('[brain]\nuse = "claude"\nsees = false\n', "--brain", "api", "--key", "ANTHROPIC_API_KEY", "--yes")
+check("from a plan to an API both jobs still inherit text only",
+      now["brain"] == dict(use="api", maker="anthropic", key="ANTHROPIC_API_KEY", sees=False) and "thinker" not in now, (said, now))
+said, now = run('[brain]\nuse = "local"\nmodel = "text"\nsees = false\n', "--brain", "chatgpt", "--yes")
+check("an existing local opt-out is still respected", now["brain"] == dict(use="chatgpt", sees=False), (said, now))
+said, now = run('[brain]\nuse = "local"\nmodel = "text"\n', "--brain", "chatgpt", "--yes")
+check("automatic local capability detection stays with that model", now["brain"] == dict(use="chatgpt"), (said, now))
 
 print(f"\n{good} of {good + bad}"); sys.exit(bool(bad))

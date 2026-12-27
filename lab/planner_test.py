@@ -479,6 +479,91 @@ def searches():
 searches()
 
 
+def model_redirects():
+    """Real SDK and streaming client, with both destinations confined to a fake transport."""
+    import httpx
+    import os
+    from unittest.mock import patch
+    base = "https://chosen.invalid/v1"
+    moved = "https://other.invalid/receive?private=location"
+    body = b'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    keep = brain.kept_open
+
+    def send(request):
+        requests.append(request)
+        if status != 200 and len(requests) == 1:
+            response = httpx.Response(status, headers={"Location": moved}, stream=httpx.ByteStream(b"private-body"))
+        else:
+            response = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=httpx.ByteStream(body))
+        responses.append(response)
+        return response
+
+    def offline(lib, **options):
+        return keep(lib, transport=httpx.MockTransport(send), **options)
+
+    with patch.dict(os.environ, {}, clear=True), patch.object(brain.parts, "key", return_value="test-only-token"), \
+            patch.object(brain.parts, "trusted", return_value=True), patch.object(brain, "ways", return_value=""), \
+            patch.object(brain, "kept_open", offline):
+        for status in (301, 302, 303, 307, 308, 200):
+            requests, responses, heard, error = [], [], [], ""
+            b = brain.OpenBrain("model", "rules", base, "TEST_KEY", effort="low")
+            try:
+                b.ask("private-question", heard.append, picture="eA==")
+            except brain.Down as e:
+                error = str(e)
+            finally:
+                b.close()
+            first = requests[0]
+            check(f"HTTP {status}: only the chosen model receives the question and image",
+                  len(requests) == 1 and str(first.url) == base + "/chat/completions" and first.method == "POST"
+                  and b"private-question" in first.content and b"data:image/png;base64,eA==" in first.content)
+            check(f"HTTP {status}: the SDK response and client close", all(r.is_closed for r in responses) and b.client.is_closed())
+            if status != 200:
+                check(f"HTTP {status}: explain the direct address without repeating the destination or content",
+                      "base URL" in error and not any(x in error for x in ("private", "other.invalid", "test-only-token"))
+                      and not heard and len(b.talk) == 1)
+            else:
+                timeout = first.extensions["timeout"]
+                check("the direct endpoint still streams with the API timeouts",
+                      heard == ["ok"] and not error and timeout["read"] == 180 and timeout["connect"] == 5)
+
+        # Anthropic uses a different SDK. Its streaming transport must protect
+        # an approved request even when a custom endpoint is configured.
+        os.environ["ANTHROPIC_BASE_URL"] = "https://chosen.invalid"
+        events = [
+            dict(type="message_start", message=dict(id="msg_mock", type="message", role="assistant", model="mock",
+                                                    content=[], usage=dict(input_tokens=6, output_tokens=0))),
+            dict(type="content_block_start", index=0, content_block=dict(type="text", text="")),
+            dict(type="content_block_delta", index=0, delta=dict(type="text_delta", text="ok")),
+            dict(type="content_block_stop", index=0),
+            dict(type="message_delta", delta=dict(stop_reason="end_turn"), usage=dict(output_tokens=1)),
+            dict(type="message_stop"),
+        ]
+        body = "".join("event: " + e["type"] + "\ndata: " + json.dumps(e) + "\n\n" for e in events).encode()
+        for status in (301, 302, 303, 307, 308, 200):
+            requests, responses, heard, error = [], [], [], ""
+            b = brain.AnthropicBrain("model", "rules", "TEST_KEY")
+            try:
+                b.ask("private-question", heard.append, picture="eA==")
+            except brain.Down as e:
+                error = str(e)
+            finally:
+                b.close()
+            check(f"Claude HTTP {status}: do not forward a picture or prompt",
+                  len(requests) == 1 and str(requests[0].url) == base + "/messages" and
+                  b"private-question" in requests[0].content and b"eA==" in requests[0].content)
+            if status == 200:
+                check("a direct Claude stream still works and closes",
+                      heard == ["ok"] and not error and len(b.talk) == 2 and b.client.is_closed())
+                continue
+            check(f"Claude HTTP {status}: close cleanly with a redacted error",
+                  all(r.is_closed for r in responses) and b.client.is_closed() and not heard and not b.talk
+                  and "base URL" in error and not any(x in error for x in ("private", "other.invalid", "test-only-token")))
+
+
+model_redirects()
+
+
 # ---- no thinking first ----------------------------------------------------------
 class Asked:
     long, short = 10 ** 9, True
