@@ -205,6 +205,7 @@ _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)(?: to)?))")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
+_POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel", "stop", "type", "write"}
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
@@ -286,6 +287,18 @@ def stump(text: str) -> str | None:
     return None
 
 
+def _scheduled_subject(lead: str) -> bool:
+    """A search subject with its own hours, not a time to do the search."""
+    first = lead.partition(" ")[0].partition("'")[0]
+    if first in _ANSWERS or first in {"we", "they", "he", "she", "let", "maybe"}:
+        return False
+    schedule = re.search(r" (?:open|closed|available|showing|running|leaving|arriving) ", lead)
+    if not schedule:
+        return False
+    from . import when
+    return bool(when.read(lead[schedule.end():]))
+
+
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
     before, after = clean(begun), clean(rest)
@@ -313,10 +326,11 @@ def whole(begun: str, rest: str) -> str:
         # Keep a quoted title intact even if it starts like a reply or a command.
         if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
             return first + " " + rest.strip()
-        # "But not now" postpones the search, even after an affirmative
-        # or a long lead-in. "But not a tablet" narrows the search instead.
-        if lookup and re.search(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$", after):
-            return rest
+        # "But not now" postpones the search unless it qualifies a schedule
+        # like "restaurant open tomorrow". New orders and refusals still win below.
+        if lookup and (delay := _POSTPONE.search(after)):
+            if re.search(r"[.!?;]\s+", rest.strip()) or not _scheduled_subject(after[:delay.start()].rstrip()):
+                return rest
         answer = verdict(rest)
         if lookup and answer == "no":
             # "GPU with no fan" qualifies a subject. "Thanks, but not now"

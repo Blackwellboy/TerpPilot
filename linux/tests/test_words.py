@@ -277,6 +277,25 @@ def test_a_polite_answer_still_ends_the_search(tail):
     assert words.whole("Find a specific", tail) == tail
 
 
+@pytest.mark.parametrize("tail", [
+    "restaurant open tomorrow but not tonight", "hotel with rooms available on Friday, but not today.",
+    "movie showing tomorrow afternoon but not right now", "store that's open today but not tonight",
+])
+def test_a_time_exclusion_can_narrow_a_search(tail):
+    goal = words.whole("Find a specific", tail)
+    assert goal == "Find a specific " + tail and not words.continuable(goal)
+
+
+@pytest.mark.parametrize("tail", [
+    "Maybe tomorrow but not tonight", "Do it tomorrow but not today", "Let's search tomorrow but not now",
+    "I'll be available tomorrow but not tonight", "Let's open tomorrow but not tonight",
+    "Open Notes tomorrow but not tonight", "Restaurant. Open tomorrow but not tonight",
+    "Actually, find a restaurant open tomorrow but not tonight", "Cancel that", "Stop!",
+])
+def test_a_postponement_or_new_order_is_not_a_time_qualifier(tail):
+    assert words.whole("Find a specific", tail) == tail
+
+
 def test_a_comparison_in_a_search_is_not_a_correction():
     before = "Could you find me a particular"
     assert words.whole(before, "book instead of a magazine") == before + " book instead of a magazine"
