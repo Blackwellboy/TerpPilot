@@ -7,7 +7,6 @@ from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT)
 from app import Session
 from host import Host
-from speech import LocalVoice
 from voice import Voice
 import words
 
