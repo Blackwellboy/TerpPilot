@@ -45,6 +45,6 @@ class VaultsTest {
         for (url in listOf("https://example.org/a?token=sample", "https://example.org/#access_token=sample", "https://mia:example@example.org/",
             "mia:example@example.org/", "https://example.org/?%74oken=sample", "https://vault.bitwarden.com@example.org"))
             assertTrue(url, Vaults.credentials(url))
-        for (url in listOf("", "https://example.org/a?city=Brisbane")) assertFalse(url, Vaults.credentials(url))
+        for (url in listOf("", "https://example.org/a?city=Leeds")) assertFalse(url, Vaults.credentials(url))
     }
 }
