@@ -2175,7 +2175,7 @@ public final class Pilot: @unchecked Sendable {
             }
             struct PositionChanged: Error {}
             struct UnverifiedBoard: Error {}
-            func changed(_ view: Sight, _ current: ChessMatch.Board) -> Bool {
+            func positionChangedBeforeMove(_ view: Sight, _ current: ChessMatch.Board) -> Bool {
                 now.frame != view.frame || current.waiting || current.lostTurn ||
                     current.advanced(from: board) || current.changedHistory(from: board) || !current.localResults(replacing: lastStatus).isEmpty
             }
@@ -2192,7 +2192,7 @@ public final class Pilot: @unchecked Sendable {
                     throw UnverifiedBoard()
                 }
                 let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
-                if changed(view, current) {
+                if positionChangedBeforeMove(view, current) {
                     handoff = (view, current)
                     throw PositionChanged()
                 }
@@ -2261,7 +2261,7 @@ public final class Pilot: @unchecked Sendable {
                         let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
                         // A verified resize preserves the game, not the places
                         // chosen by the old plan. Start again on this capture.
-                        if changed(view, current) {
+                        if positionChangedBeforeMove(view, current) {
                             handoff = (view, current)
                             brain.stop()
                             break
