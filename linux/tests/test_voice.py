@@ -342,6 +342,25 @@ def test_sound_check_preserves_silent_channels_and_exact_undo(sound_server):
     assert sound_server.raw == [65367, 0] and not source.changed
 
 
+@pytest.mark.parametrize("readback", ["manual", "unreadable", "partial"])
+def test_sound_check_undo_distinguishes_a_new_level_from_a_failed_read(sound_server, monkeypatch, readback):
+    sound_server.now = ["95%", "95%"]
+    source = check.Source()
+    source.set(55)
+    sound_server.now = ["95%", "95%"]
+    if readback == "unreadable":
+        sound_server.fixed = True
+    elif readback == "partial":
+        monkeypatch.setattr(check, "_volumes", lambda kind, name: (sound_server.raw[0],))
+    with pytest.raises(core.Down) as failure:
+        source.back()
+    if readback == "manual":
+        assert str(failure.value) == "The microphone level changed, so I left it alone."
+    else:
+        assert "couldn't check" in str(failure.value)
+    assert sound_server.now == ["95%", "95%"] and len(sound_server.set) == 1
+
+
 @pytest.mark.parametrize("change", ["user", "replacement", "denied"])
 def test_sound_check_requires_its_own_verified_levels(sound_server, change):
     source = check.Source()
