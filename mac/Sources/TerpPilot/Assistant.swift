@@ -44,7 +44,9 @@ struct MCPSession {
     private(set) var took = ""
     private(set) var question = ""
     private(set) var questionID = UUID()
-    private(set) var speaking = false
+    private var macSpeaking = false
+    private var liveSpeaking = false
+    var speaking: Bool { macSpeaking || liveSpeaking }
     private(set) var muted = false
     private(set) var quiet = false
     private(set) var dictating = false {
@@ -65,6 +67,7 @@ struct MCPSession {
     private(set) var failed = false
     typealias Next = Turn
     private(set) var waiting: [Next] = []
+    private var replyOwner: Next.Reply { Next.Reply(voice.replyID, enabled: prefs.speaks && !quiet) }
     private(set) var undoable = false                            // for a few seconds after something that can be taken back
     private(set) var watches: [Watch] = []
     var typing = false
@@ -367,7 +370,7 @@ struct MCPSession {
     }
 
     private var canStop: Bool {
-        overlay.readout != nil || job != nil || pilot.rolling || speaking || pen || dictating || writer?.sheet == sheet || phase == .holding || mcpDialog != nil ||
+        liveMic != nil || overlay.readout != nil || job != nil || pilot.rolling || speaking || pen || dictating || writer?.sheet == sheet || phase == .holding || mcpDialog != nil ||
             watches.contains(where: \.canAct) || waiting.contains { $0.after != nil }
     }
 
@@ -387,7 +390,8 @@ struct MCPSession {
     @ObservationIgnored private var trusted = false
 
     private func applied(_ old: Preferences) {
-        if liveMic != nil && (prefs.liveVoice != old.liveVoice || prefs.speaks != old.speaks || !prefs.sameBrain(as: old)) { hangUp() }
+        if liveMic != nil && (prefs.liveVoice != old.liveVoice || prefs.speaks != old.speaks || !prefs.sameBrain(as: old)
+            || prefs.speechServer.enabled || prefs.speechServer.ttsEnabled) { hangUp() }
         // A pending prompt can become stricter, never looser. A yes may
         // already be waiting for a pause when the switch changes.
         if phase == .holding, prefs.buttonApprovals, !old.buttonApprovals {
@@ -567,11 +571,15 @@ struct MCPSession {
 
     private func liveCall() {
         guard permits.mic else { permits.askMic(); return }
-        guard !busy, !pen, !dictating, !speaking, phase != .holding else { discardTalkPress(); return }
+        guard !busy, waiting.isEmpty, !pen, !dictating, !speaking, phase != .holding else { discardTalkPress(); return }
         endAfter = false; woken = false; settling = false; failed = false; typing = false
         voice.wakeReplies.clear()
         let mic = LiveMicrophone(), before = waker.close()
         liveMic = mic
+        mic.sounding = { [weak self, weak mic] on in
+            guard let self, let mic, self.liveMic === mic else { return }
+            self.liveSpeaking = on
+        }
         opening = true; phase = .opening; round += 1
         let mine = round
         put("Connecting to ChatGPT…")
@@ -591,12 +599,18 @@ struct MCPSession {
                     self.opening = false; self.open = true; self.phase = .listening
                     self.lastWord = Date(); self.put("Listening", "ChatGPT live voice")
                 case .words(let text):
-                    guard self.open, !self.muted, !self.speaking, self.phase != .holding else { return }
-                    if self.tongue.isStop(text) { return self.stop() }
-                    guard !self.halting else { return }
-                    self.said(text, spoken: true)
-                case .audio(let data):
-                    if self.open && self.prefs.speaks && !self.quiet && !self.speaking && self.phase != .holding { mic.play(data) }
+                    guard self.open, !self.muted, self.phase != .holding else { return }
+                    switch LiveVoice.hearing(text, tongue: self.tongue, rolling: self.pilot.rolling, speaking: self.speaking) {
+                    case .stop: self.stop()
+                    case .ignore: break
+                    case .request:
+                        guard !self.halting else { return }
+                        self.said(text, spoken: true)
+                    }
+                case .audio(let data, let item):
+                    if self.open && !self.muted && self.prefs.speaks && !self.quiet && !self.macSpeaking && self.phase != .holding {
+                        mic.play(data, item: item)
+                    }
                 case .ended:
                     self.hangUp()
                     self.tell("ChatGPT voice disconnected. Check your plan and update Codex, or choose Mac voice in Settings.", bad: true, aloud: false)
@@ -609,7 +623,8 @@ struct MCPSession {
         guard !locked, !open, !opening, checkingPen == nil else { return }
         cancelMCPStart()
         guard prefs.ready else { discardTalkPress(); return show("home") }
-        if allowLive && prefs.liveVoice && !pen { return liveCall() }
+        if allowLive && LiveVoice.useLive(enabled: prefs.liveVoice, shortcut: isDown, dictating: pen || dictating,
+                                          customSpeech: prefs.speechServer.enabled || prefs.speechServer.ttsEnabled) { return liveCall() }
         opening = true; endAfter = false; woken = false; settling = false; failed = false; typing = false
         voice.wakeReplies.clear()
         round += 1
@@ -653,15 +668,15 @@ struct MCPSession {
     /// `keep`: the numbers on the screen, for the next time the key is held down.
     func hangUp(keep: Bool = false, closing: Task<Void, Never>? = nil) {
         beginning.clear()
-        if woken {
+        if woken || liveMic != nil {
             // A result still being computed must not start speaking in a later call.
-            stopReading()
+            voice.stopReplies()
         }
         // Automatic end of a push-to-talk or wake-word turn keeps the offer.
         // An explicit hang-up still clears it.
         if !keep { discardCount() }
         pilot.forgetOpenedApp(keepPlan: keep)
-        if let mic = liveMic { liveMic = nil; mic.close() }
+        if let mic = liveMic { liveMic = nil; liveSpeaking = false; mic.close() }
         else if open || opening { waker.before = closing ?? ears.close() }
         woken = false
         if !keep, job != nil { sheet += 1 }                 // what should be written after this job is not any more: nobody knows where the cursor is then
@@ -786,7 +801,8 @@ struct MCPSession {
     }
 
     private func sounding(_ on: Bool) {
-        speaking = on
+        macSpeaking = on
+        if on, liveMic?.interruptReply() == true { jobVoice = nil }
         guard !on, !pen else { return }
         deaf = Date().addingTimeInterval(0.35); lastWord = Date(); receipt = nil; ears.cut()
         let mine = round, age = ears.age
@@ -988,12 +1004,13 @@ struct MCPSession {
         lastWord = Date()
         let known = tongue.command(t)                          // the English for it, if it is a short command in the user's language
         if tongue.isStop(t) { return stop() }
+        if liveMic?.interruptReply() == true { jobVoice = nil }
         if phase == .holding {
             beginning.clear()
             let yes = tongue.verdict(t, to: wants), own = job != nil && guest == nil          // a question for another program is not about what the user asked for
-            if yes != true, own, let m = Slips.merged(t, into: doing) { asked = m.goal; fixing = m; instead = true; waiting = [Next(goal: m.goal, accepted: accepted)] + waiting.filter(\.alone); return reply(false) }          // "make that four": a no, and what is meant
+            if yes != true, own, let m = Slips.merged(t, into: doing) { asked = m.goal; fixing = m; instead = true; waiting = [Next(goal: m.goal, accepted: accepted, reply: replyOwner)] + waiting.filter(\.alone); return reply(false) }          // "make that four": a no, and what is meant
             guard let yes else { return put(line, answerHint) }
-            if !yes, !tongue.onlyAnswer(t) { instead = true; asked = t; waiting = [Next(goal: t, accepted: accepted)] + waiting.filter(\.alone) }        // "no, send it to Ada instead"
+            if !yes, !tongue.onlyAnswer(t) { instead = true; asked = t; waiting = [Next(goal: t, accepted: accepted, reply: replyOwner)] + waiting.filter(\.alone) }        // "no, send it to Ada instead"
             return reply(yes)
         }
         if dictating {
@@ -1043,7 +1060,7 @@ struct MCPSession {
         case nil: break
         }
         asked = t
-        if busy || job != nil || !waiting.isEmpty { waiting.append(Next(goal: t, accepted: accepted)); sub = "Next: \(t.cut(44))"; return }
+        if busy || job != nil || !waiting.isEmpty { waiting.append(Next(goal: t, accepted: accepted, reply: replyOwner)); sub = "Next: \(t.cut(44))"; return }
         if !pilot.continuesPlan(t), let r = services.routine(for: t) { asked = ""; return run(r, accepted: accepted) }
         begin(t, quick: false, accepted: accepted)
     }
@@ -1059,7 +1076,7 @@ struct MCPSession {
         if job != nil, guest == nil {
             guard doing == asked, !halting else { return false }
             guard let m = Slips.merged(t, into: doing) else { return false }
-            asked = m.goal; fixing = m; instead = true; waiting.insert(Next(goal: m.goal, accepted: accepted), at: 0)
+            asked = m.goal; fixing = m; instead = true; waiting.insert(Next(goal: m.goal, accepted: accepted, reply: replyOwner), at: 0)
             voice.hush(); pilot.halt(); line = m.goal; sub = "Changing it"; yours = true
             return true
         }
@@ -1067,7 +1084,7 @@ struct MCPSession {
         voice.wakeReplies.withdraw(p.speech)
         asked = m.goal
         let fix = Slips.fix(p.goal, steps: p.out.steps, granted: p.out.granted, over: isOver(p.out), exact: m.exact, before: p.fix)
-        if job != nil { waiting.insert(Next(goal: m.goal, fix: fix, accepted: accepted), at: 0); sub = "Next: \(m.goal.cut(44))" } else { begin(m.goal, quick: false, fix: fix, accepted: accepted) }          // another program's goal is just being stopped
+        if job != nil { waiting.insert(Next(goal: m.goal, fix: fix, accepted: accepted, reply: replyOwner), at: 0); sub = "Next: \(m.goal.cut(44))" } else { begin(m.goal, quick: false, fix: fix, accepted: accepted) }          // another program's goal is just being stopped
         return true
     }
 
@@ -1323,16 +1340,18 @@ struct MCPSession {
     // MARK: a job
 
     /// `marked`: the goal says how to change this selected text.
-    private func begin(_ goal: String, quick: Bool, of: Int? = nil, after: Watch? = nil, fix: Slips.Fix? = nil, more: Bool = false, marked: String? = nil, markedTarget: Dictation.Target? = nil, alone: Bool = false, accepted: ContinuousClock.Instant = .now) {
+    private func begin(_ goal: String, quick: Bool, of: Int? = nil, after: Watch? = nil, fix: Slips.Fix? = nil, more: Bool = false, marked: String? = nil, markedTarget: Dictation.Target? = nil, alone: Bool = false, accepted: ContinuousClock.Instant = .now, reply: Next.Reply? = nil) {
         cancelMCPStart()
-        jobVoice = prefs.speaks && !quiet ? voice.replyID : nil
+        liveMic?.interruptReply()
+        let owner = reply ?? replyOwner
+        jobVoice = owner.token(current: voice.replyID)
         unasked = alone
         if !quick { discardCount(); rewrote = .distantPast }
         let countStart = countVersion
         let direct = !alone && of == nil && after == nil && fix == nil && marked == nil
         if marked == nil, !(direct && pilot.continuesPlan(goal)), let o = helpers.asked(goal) {
             pilot.forgetPlan()
-            chain = of; return help(o, goal)
+            chain = of; return help(o, goal, from: owner)
         }
         let more = more || of != nil && of == chain; chain = of; doing = goal; mending = fix
         voice.hush(); pilot.arm(); halting = false; trying = quick; streamed = ""
@@ -1355,7 +1374,7 @@ struct MCPSession {
             let shown = trial?.shown == true
             job = nil; trying = false; trial = nil; renewIfStale()
             guard let o else {                              // not a short command after all; the pause decides
-                if halting { halting = false; rested(); overlay.clear(); put(open ? ui("Stopped") : ""); finishPush() } else if shown || busy { begin(goal, quick: false, fix: fix, accepted: accepted) }
+                if halting { halting = false; rested(); overlay.clear(); put(open ? ui("Stopped") : ""); finishPush() } else if shown || busy { begin(goal, quick: false, fix: fix, accepted: accepted, reply: owner) }
                 return
             }
             if quick { discardCount(); asked = goal }
@@ -1369,9 +1388,8 @@ struct MCPSession {
     }
 
     /// For the helpers. They work beside everything else, so nothing waits for them.
-    private func help(_ o: Helpers.Order, _ goal: String) {
+    private func help(_ o: Helpers.Order, _ goal: String, from captured: Next.Reply) {
         voice.hush(); trying = false; trial = nil; failed = false; undoable = false; rested()
-        let captured = voice.replyID
         guard Helpers.points(o) else { return helped(goal, helpers.obey(o, searches: prefs.brain.searches), from: captured) }
         put(ui("One moment"))
         let desktop = desktop
@@ -1380,11 +1398,11 @@ struct MCPSession {
                 guard let s = desktop.current()?.twin(), (try? s.read()) != nil else { return nil }
                 return "\(s.title) in \(s.app)\n\(s.text.flat)"
             }.value
-            guard let window else { return tell("I can't read the window in front, so I don't know what you mean. Name it, and I'll have a helper look.", bad: true, aloud: captured == voice.replyID) }
+            guard let window else { return tell("I can't read the window in front, so I don't know what you mean. Name it, and I'll have a helper look.", bad: true, aloud: captured.token(current: voice.replyID) != nil) }
             helped(goal, helpers.obey(o, window: window, searches: prefs.brain.searches), from: captured)
         }
     }
-    private func helped(_ goal: String, _ r: Helpers.Reply, from captured: UUID) {
+    private func helped(_ goal: String, _ r: Helpers.Reply, from captured: Next.Reply) {
         var say = r.say, out: String?
         switch r.deed {
         case .none: break
@@ -1399,12 +1417,12 @@ struct MCPSession {
         if history.count > 500 { history.removeLast(history.count - 500) }
         store.save("history", history)
         put(say)
-        if captured == voice.replyID {
+        if captured.token(current: voice.replyID, explicit: out != nil) != nil {
             if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say) }          // explicitly requested even when the voice is off
         }
         if !speaking { finishPush() }
     }
-    func stopReading() { voice.stopReplies() }
+    func stopReading() { liveMic?.cancelPlayback(); voice.stopReplies() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -1480,26 +1498,26 @@ struct MCPSession {
         guard let i = turn else { return finishPush() }
         // The owner may have returned while we were still playing.
         if let result = returned(waiting[i]) {
-            waiting.remove(at: i)
-            tell(result)
+            let n = waiting.remove(at: i)
+            tell(result, aloud: n.reply.token(current: voice.replyID) != nil)
             if waiting.isEmpty && !speaking { finishPush() }
             return
         }
         let resume = !waiting[i].alone && waiting[i].after == nil && waiting[i].fix == nil && pilot.continuesPlan(waiting[i].goal)
         if !resume, waiting[i].of == nil, let r = services.routine(for: waiting[i].goal) {
-            let expanded = steps(of: r, due: waiting[i].alone, accepted: waiting[i].accepted)
+            let expanded = steps(of: r, from: waiting[i])
             waiting.replaceSubrange(i...i, with: expanded)
             return next()
         }
         let n = waiting.remove(at: i)
-        begin(n.goal, quick: false, of: n.of, after: n.after, fix: n.fix, more: n.fix?.isOne == true, alone: n.alone, accepted: n.accepted ?? .now)
+        begin(n.goal, quick: false, of: n.of, after: n.after, fix: n.fix, more: n.fix?.isOne == true, alone: n.alone, accepted: n.accepted ?? .now, reply: n.reply)
     }
     /// The one whose turn it is. What is due by itself waits until nobody dictates or speaks.
     private var turn: Int? { Turns.next(waiting, writing: dictating || talking) }
     @ObservationIgnored private var unasked = false              // the job that runs began by itself, so what is dictated meanwhile still goes where it was said
-    private func steps(of r: Routine, due: Bool = false, accepted: ContinuousClock.Instant? = nil) -> [Next] {
+    private func steps(of r: Routine, from request: Next) -> [Next] {
         runs += 1
-        return r.goals.enumerated().map { i, goal in Next(goal: goal, of: runs, due: due, accepted: i == 0 ? accepted : nil) }
+        return request.expanded(r.goals, run: runs)
     }
 
     func awayFromKeyboard() {
@@ -1717,7 +1735,7 @@ struct MCPSession {
     /// counts from here, not from when the watch or schedule was created.
     func enqueueDue(_ goal: String, after watch: Watch? = nil) {
         guard !locked else { late.append(("I did not do this, because the Mac was locked: \(goal.cut(80))", voice.replyID)); return }
-        waiting.append(Next(goal: goal, after: watch, due: watch == nil, accepted: .now))
+        waiting.append(Next(goal: goal, after: watch, due: watch == nil, accepted: .now, reply: replyOwner))
     }
 
     private func lookOut() {
@@ -1753,8 +1771,10 @@ struct MCPSession {
     private func speakResult(_ text: String, by who: Tongue, localOnly: Bool = false) -> UUID? {
         guard !text.isEmpty, !halting, !locked, prefs.speaks, !quiet else { return nil }
         if let mic = liveMic, !localOnly, jobVoice == voice.replyID, open, !muted, !woken {
-            mic.say(text)
-            return nil
+            if mic.say(text) { return nil }
+            sub = "Mac voice. End the call and click the mic to restart ChatGPT voice."
+            return voice.result(text, from: jobVoice, voice: prefs.voice, who, speed: prefs.voiceSpeed,
+                                wakeCall: nil, listening: false, localOnly: true)
         }
         return voice.result(text, from: jobVoice, voice: prefs.voice, who, speed: prefs.voiceSpeed,
                             wakeCall: woken ? round : nil, listening: woken && wakeInput, localOnly: localOnly)
@@ -1810,7 +1830,12 @@ struct MCPSession {
         plans = AgendaKnack.shown(store)
     }
     func keep(_ r: Routine) { services.put(r) }
-    func run(_ r: Routine, accepted: ContinuousClock.Instant = .now) { guard !busy, job == nil else { return }; if waiting.isEmpty { voice.hush(); put(r.name.capital) }; waiting += steps(of: r, accepted: accepted); next() }          // after what is still to be done
+    func run(_ r: Routine, accepted: ContinuousClock.Instant = .now) {
+        guard !busy, job == nil else { return }
+        if waiting.isEmpty { voice.hush(); put(r.name.capital) }
+        waiting += steps(of: r, from: Next(goal: r.name, accepted: accepted, reply: replyOwner))
+        next()
+    }
     /// The files are changed already. This is what the app still has of it.
     private func forgot(_ since: Date?) {
         history = store.load("history", []); talk = []; written = [:]; stale = true; renewIfStale()

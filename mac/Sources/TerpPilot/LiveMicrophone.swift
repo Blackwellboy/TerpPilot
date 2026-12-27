@@ -10,8 +10,8 @@ import TerpCore
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
     private var reader: Task<Void, Never>?
     private var tapped = false
-    private var queued = 0
-    private var deadline = Date.distantPast
+    private var playback = LiveVoice.Playback()
+    var sounding: (Bool) -> Void = { _ in }
 
     func connect(_ event: @escaping @MainActor @Sendable (CodexCall.Event) -> Void) {
         reader = Task { [call] in
@@ -49,27 +49,44 @@ import TerpCore
         player.play()
     }
 
-    func say(_ text: String) {
-        deadline = Date().addingTimeInterval(12)
+    func say(_ text: String) -> Bool {
+        guard playback.request(at: Date()) else { cancelPlayback(); return false }
         call.say(text)
+        return true
     }
 
-    func play(_ data: Data) {
-        guard Date() <= deadline, engine.isRunning else { return }
+    @discardableResult func interruptReply() -> Bool {
+        guard playback.active(at: Date()) else { return false }
+        cancelPlayback()
+        return true
+    }
+
+    func cancelPlayback() {
+        playback.cancel()
+        call.cancelSpeech()
+        if player.engine != nil { player.stop() }
+        sounding(false)
+    }
+
+    func play(_ data: Data, item: String?) {
         let count = data.count / 2
-        guard count > 0, queued + count <= 24_000 * 30,
-              let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+        if count > 24_000 * 30 - playback.queued { return call.close() }
+        guard engine.isRunning, playback.enqueue(count, item: item, at: Date()) else { return }
+        guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
               let dest = b.floatChannelData?[0] else { return call.close() }
         data.withUnsafeBytes { bytes in
             for i in 0..<count {
                 dest[i] = Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32768
             }
         }
-        deadline = Date().addingTimeInterval(2)
         b.frameLength = AVAudioFrameCount(count)
-        queued += count
+        if playback.queued == count { sounding(true) }
         player.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.queued -= count }
+            Task { @MainActor in
+                guard let self, !self.playback.cancelled else { return }
+                self.playback.played(count, item: item)
+                if self.playback.queued == 0 { self.sounding(false) }
+            }
         }
     }
 
@@ -77,7 +94,7 @@ import TerpCore
         reader?.cancel(); reader = nil
         call.close()
         if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
-        if player.engine != nil { player.stop() }
+        cancelPlayback()
         engine.stop()
     }
 }

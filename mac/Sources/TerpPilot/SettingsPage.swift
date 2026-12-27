@@ -53,13 +53,14 @@ struct SettingsPage: View {
     @Bindable var terp: Assistant
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var voices: [AVSpeechSynthesisVoice] = []
+    @State private var live = LiveReadiness()
     @State private var deaf = false                 // this Mac cannot hear the chosen language
     var body: some View {
         Page(title: "Settings") {
             Heading(text: "Brain").padding(.top, -26)
             BrainPicker(terp: terp)
             Heading(text: "Talking")
-            Block { CallChoice(terp: terp) }
+            Block { CallChoice(terp: terp, live: $live) }
             Block {
                 Line(title: "Shortcut", about: shortcutHelp) {
                     Button("Retry") { terp.retryShortcut() }.accessibilityLabel("Retry selected shortcut")
@@ -632,7 +633,8 @@ struct Permissions: View {
                 HandsRecovery(recovery: terp.permits.recovery)
             }
             let capture = terp.prefs.wake ? "Open while you talk to Terp, and to wait for “\(Wake.phrase)”. The wake phrase stays on this Mac." : "Open only while you talk to Terp."
-            row("Microphone", capture + " Apple transcribes locally unless you choose a speech server.", terp.permits.mic) { terp.permits.askMic() }
+            let recognition = terp.prefs.liveVoice ? "Clicking the mic sends call audio to OpenAI. The shortcut uses Apple on this Mac." : "Apple transcribes locally unless you choose a speech server."
+            row("Microphone", capture + " " + recognition, terp.permits.mic) { terp.permits.askMic() }
             if all {
                 Line(title: "Pictures of windows", about: terp.prefs.brain == .apple ? "For games, drawings and apps without readable buttons. The brain on this Mac gets only the words in them." : "For games, drawings and apps without readable buttons. The picture goes to the brain you chose.") {
                     if terp.prefs.pictures && !terp.permits.picture { Button("Allow") { terp.permits.askPicture() }.buttonStyle(Pill()) }
@@ -1000,11 +1002,8 @@ struct BrainPicker: View {
 
 private struct CallChoice: View {
     @Bindable var terp: Assistant
-    var checked: (Bool) -> Void = { _ in }
-    @State private var request: DoctorMac.AccountCheck?
-    @State private var status: Doctor.Sign?
-    @State private var probe: CodexCall?
-    @State private var outcome: String?
+    @Binding var live: LiveReadiness
+    private var planner: String { terp.prefs.brain.rawValue }
     private var grok: Bool { terp.prefs.speechServer.ttsAddress == SpeechServer.grok }
     private var selection: String {
         if terp.prefs.liveVoice { return "live" }
@@ -1013,8 +1012,7 @@ private struct CallChoice: View {
     }
 
     private func choose(_ id: String) {
-        cancelProbe()
-        request = nil; status = nil; checked(false)
+        live.reset()
         terp.prefs.liveVoice = id == "live"
         terp.prefs.speechServer.ttsEnabled = false
         terp.prefs.speechServer.enabled = false
@@ -1024,7 +1022,7 @@ private struct CallChoice: View {
             terp.prefs.speechServer.ttsModel = ""
         }
         if id != "mac" { terp.prefs.speaks = true }
-        if id == "live" { request = .init(.chatgpt) }
+        if id == "live" { live.check(for: planner) }
     }
 
     var body: some View {
@@ -1035,24 +1033,27 @@ private struct CallChoice: View {
                 Text("Grok replies").tag("grok")
             }.pickerStyle(.segmented)
             if terp.prefs.liveVoice {
-                Text("Tap the mic to send call audio and spoken replies to OpenAI through Codex. Your chosen model handles tasks. Live voice requires a supported ChatGPT plan.")
+                Text("Click the mic to send call audio and spoken replies to OpenAI through Codex. The keyboard shortcut uses Mac speech recognition, including when you hold it to talk. Your chosen model handles tasks. Live voice requires a supported ChatGPT plan.")
                 if let reason = BrainKind.chatgpt.missing {
                     Text(reason)
                     Link("Get Codex", destination: URL(string: "https://developers.openai.com/codex/cli/")!)
                 }
-                if let status { Text(DoctorMac.AccountCheck.Provider.chatgpt.message(status)) }
-                else { Text(request?.signing == true ? "Finish signing in through your browser." : "Checking ChatGPT sign-in…") }
-                if let outcome { Text(outcome) }
-                HStack {
-                    if status == .yes {
-                        Button(probe == nil ? "Test voice connection" : "Testing…") { testVoice() }
-                            .buttonStyle(Pill(kind: .main)).disabled(probe != nil)
-                    } else if status != nil && BrainKind.chatgpt.missing == nil {
-                        Button("Sign in to ChatGPT") { check(true) }.buttonStyle(Pill(kind: .main))
-                    }
-                    Button("Check again") { check(false) }.buttonStyle(Pill())
+                if let status = live.status { Text(DoctorMac.AccountCheck.Provider.chatgpt.message(status)) }
+                else { Text(live.request?.signing == true ? "Finish signing in through your browser." : "Checking ChatGPT sign-in…") }
+                if let passed = live.passed {
+                    Text(passed ? "ChatGPT accepted the live connection. No audio was sent." :
+                            "Couldn’t start live voice. Update Codex and check your plan, or choose Mac.")
                 }
-                if status == .yes { Text("Testing opens a brief voice session with your microphone off. Plan limits may apply.").foregroundStyle(Look.dim) }
+                HStack {
+                    if live.status == .yes {
+                        Button(live.probe == nil ? "Test voice connection" : "Testing…") { testVoice() }
+                            .buttonStyle(Pill(kind: .main)).disabled(live.probe != nil)
+                    } else if live.status != nil && BrainKind.chatgpt.missing == nil {
+                        Button("Sign in to ChatGPT") { live.check(for: planner, signIn: true) }.buttonStyle(Pill(kind: .main))
+                    }
+                    Button("Check again") { live.check(for: planner) }.buttonStyle(Pill())
+                }
+                if live.status == .yes { Text("Testing opens a brief voice session with your microphone off. Plan limits may apply.").foregroundStyle(Look.dim) }
             } else if grok {
                 Text("Mac listens. Grok reads reply text aloud using a separately billed API key. Save the key and turn on spoken replies below.")
                 ReplyServerSettings(terp: terp, address: SpeechServer.grok)
@@ -1060,41 +1061,33 @@ private struct CallChoice: View {
                 Text(terp.prefs.speechServer.enabled || terp.prefs.speechServer.ttsEnabled ? "Custom speech servers are configured below." : "Your Mac handles speech. No extra account needed.")
             }
         }.font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
-        .onAppear { if terp.prefs.liveVoice { check(false) } }
-        .onDisappear { cancelProbe() }
-        .task(id: request) {
-            guard let active = request, let result = await active.read(current: { request }),
-                  active == request, !Task.isCancelled, terp.prefs.liveVoice else { return }
-            status = result; checked(result == .yes)
+        .onAppear { if terp.prefs.liveVoice { live.check(for: planner) } }
+        .onChange(of: planner) { if terp.prefs.liveVoice { live.check(for: planner) } }
+        .onChange(of: terp.prefs.liveVoice) {
+            if !terp.prefs.liveVoice { live.reset() }
+            else if live.request == nil { live.check(for: planner) }
         }
-    }
-
-    private func cancelProbe() {
-        probe?.close(); probe = nil; outcome = nil
+        // A completed check travels to the setup summary. No work does.
+        .onDisappear { if !live.ready(for: planner) { live.reset() } }
+        .task(id: live.request) { [active = live.request] in
+            guard let active, let result = await active.read(current: { live.request }),
+                  !Task.isCancelled, terp.prefs.liveVoice else { return }
+            live.receive(result, from: active)
+        }
     }
 
     private func testVoice() {
-        guard probe == nil, terp.prefs.liveVoice, status == .yes else { return }
-        checked(false)
-        let call = CodexCall()
-        probe = call; outcome = nil
+        guard terp.prefs.liveVoice, let call = live.beginProbe(for: planner) else { return }
+        let selected = planner
         Task { @MainActor in
-            defer { if probe === call { probe = nil } }
+            guard live.probe === call, terp.prefs.liveVoice, selected == planner else { return }
             do {
                 try await call.verify()
-                guard probe === call, terp.prefs.liveVoice else { return }
-                outcome = "ChatGPT accepted the live connection. No audio was sent."
-                checked(true)
+                live.finish(call, connected: !Task.isCancelled && terp.prefs.liveVoice && selected == planner)
             } catch {
-                guard probe === call else { return }
-                outcome = "Couldn’t start live voice. Update Codex and check your plan, or choose Mac."
+                live.finish(call, connected: false)
             }
         }
-    }
-
-    private func check(_ login: Bool) {
-        cancelProbe()
-        checked(false); status = nil; request = .init(.chatgpt, signIn: login)
     }
 }
 
@@ -1109,9 +1102,9 @@ struct Welcome: View {
     @Bindable var terp: Assistant
     @State var step = 0
     @State private var confirmed: BrainKind?
-    @State private var voiceConfirmed = false
+    @State private var live = LiveReadiness()
     private var voiceReady: Bool {
-        if terp.prefs.liveVoice { return voiceConfirmed && terp.permits.mic }
+        if terp.prefs.liveVoice { return live.ready(for: kind.rawValue) && terp.permits.mic }
         return terp.prefs.speechServer.ttsAddress != SpeechServer.grok || terp.prefs.speechServer.ttsEnabled
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1132,6 +1125,7 @@ struct Welcome: View {
 
     private func go(_ next: Int) {
         if next == 1 { confirmed = nil }
+        if next < 3 { live.reset() }
         withAnimation(reduceMotion ? nil : Look.ease) { step = next }
     }
 
@@ -1178,7 +1172,7 @@ struct Welcome: View {
                     case 2:
                         title("How do you want to talk?", "You can always type. Allow the microphone to speak and Accessibility to control apps.")
                         Block {
-                            CallChoice(terp: terp, checked: { voiceConfirmed = $0 })
+                            CallChoice(terp: terp, live: $live)
                             Line(title: "Speak replies", about: "You can always read the answer.") {
                                 Toggle("Speak replies", isOn: $terp.prefs.speaks).labelsHidden().toggleStyle(Switch())
                             }
@@ -1218,12 +1212,15 @@ struct Welcome: View {
                     }
                     if step >= 2 && !voiceReady {
                         if step == 3 { Button("Review voice") { go(2) }.buttonStyle(Pill()) }
+                        else if terp.prefs.liveVoice && !live.ready(for: kind.rawValue) {
+                            Text(live.status == .yes ? "Test the voice connection or choose Mac." : "Check ChatGPT sign-in or choose Mac.").foregroundStyle(Look.dim)
+                        }
                         else { Text(terp.prefs.liveVoice && !terp.permits.mic ? "Allow the mic or choose Mac." : "Finish voice setup or choose Mac.").foregroundStyle(Look.dim) }
                     } else if step > 1 && !available {
                         Button("Review account") { go(1) }.buttonStyle(Pill(kind: .main, tall: 42))
                     } else {
                         Button(step == 3 ? "Open TerpPilot" : step == 2 && !terp.permits.enough ? "Continue with limited access" : "Continue") {
-                            guard available else { return }
+                            guard available, step < 2 || voiceReady else { return }
                             if step == 3 { terp.prefs.ready = true } else { go(step + 1) }
                         }.buttonStyle(Pill(kind: .main, tall: 42)).disabled(!available)
                     }
@@ -1232,6 +1229,8 @@ struct Welcome: View {
         }.frame(width: 580).padding(.top, 44).padding(.bottom, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: scene) { if scene == .active { terp.permits.look() } }
+        .onChange(of: kind) { if step == 3 { live.reset() } }
+        .onChange(of: terp.prefs.liveVoice) { if step == 3 { live.reset() } }
         .onChange(of: step) { if step >= 2 { terp.permits.look() } }
     }
 
