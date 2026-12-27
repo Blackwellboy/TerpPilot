@@ -269,7 +269,7 @@ enum ChessMatch {
     }
     private static let nextApp = Rule(#"(.+?)[.!?;,]? (?:and )?then (?:please )?(?:open|launch) (.+?)\.?"#)
     private static let appName = Rule(#"[\p{L}][\p{L}\d-]*(?: [\p{L}\d-]+){0,4}"#)
-    private static let qualified = Rule(#"["“”‘’]|[']|\b(?:only|if|unless|except|otherwise|instead|before|when|once|not|never|provided)\b"#)
+    private static let qualified = Rule(#"["“”‘’]|[']|\b(?:only|if|unless|except|otherwise|instead|before|when|once|as soon as|the (?:very |exact )?(?:moment|second|instant)|not|never|provided)\b"#)
     private static let extra = Rule(#"\b(?:at|in|after|then|but|and|or|until|with|tomorrow|tonight|later|wait|open|play|start|chess|game|move|rematch|launch|send|delete|click|close|it|that)\b"#)
 
     /// The next app comes from a direct request, never the model's remaining steps.
@@ -291,9 +291,10 @@ enum ChessMatch {
         return r.now.score || r.later.score
     }
     static func reportOnReturnRequested(_ goal: String) -> Bool { !reports(goal).later.isEmpty }
-    static func missingWinner(_ goal: String, _ line: String) -> Bool {
+    static func missingWinner(_ goal: String, _ line: String, beforeOpeningApp: Bool = false) -> Bool {
         let r = reports(goal)
-        return ["game over", "checkmate"].contains(resultKey(line)) && (r.now.winner || r.later.winner)
+        let needsOutcome = r.now.winner || r.later.winner || beforeOpeningApp && r.now.result
+        return needsOutcome && ["game over", "checkmate"].contains(resultKey(line))
     }
     // Timing attached directly to a tactic never erases a separate stop.
     private static let tacticTiming = Rule(#"\b(castle|(?:develop|move|trade|exchange|sacrifice|advance|push|promote|capture) (?:(?:the|my|your|our|their|a) )?(?:white |black )?(?:pieces?|knights?|bishops?|pawns?|queens?|rooks?|king)) (?:earlier|sooner) (?:if|when|once)\b"#, .caseInsensitive)
@@ -1251,20 +1252,28 @@ enum ChessMatch {
             let finish = endingSource(for: b, replacing: prior)?.positions ?? []
             var matched = ending != .unknown && candidateEnding(now, replacing: prior) == ending
             var same = resultKey(held) == b
+            var scoresSeen = Set(numbers.map(\.value))
+            if requirePosition {
+                // A later cropped move list cannot erase a disagreement
+                // between the first two readings of a fading turn.
+                var seen: [Int: String] = [:]
+                var table: AdjacentTable?
+                for reading in [first, middle, self].compactMap({ $0 }) {
+                    guard reading.recordedPly == recordedPly, let moves = reading.movesByPly() else { return nil }
+                    for (ply, move) in moves {
+                        if let old = seen[ply], old != move { return nil }
+                        seen[ply] = move
+                    }
+                    if let current = reading.adjacent {
+                        if let table, !current.continues(table) { return nil }
+                        table = current
+                    }
+                }
+            }
             // A fading turn can require a third look. The reduced quote
             // omits one-off winners, but they still rule out a contrary one.
             for previous in [first, middle].compactMap({ $0 }) {
                 guard let before = previous.localResults(replacing: prior).first else { return nil }
-                // A contradictory move invalidates that move's recap, not a
-                // separately corroborated winner. Taking a subsequent action
-                // requires stronger evidence that the position stayed put.
-                if requirePosition {
-                    if let table = previous.adjacent, let current = adjacent,
-                       !current.continues(table) { return nil }
-                    guard previous.recordedPly == recordedPly,
-                          let old = previous.movesByPly(), let fresh = movesByPly(),
-                          old.allSatisfy({ fresh[$0.key] == nil || fresh[$0.key] == $0.value }) else { return nil }
-                }
                 let a = resultKey(before)
                 if a == b {
                     guard candidate(now, replacing: prior, pending: previous) else { return nil }
@@ -1272,15 +1281,14 @@ enum ChessMatch {
                     guard a == "checkmate" || b == "checkmate" else { return nil }
                     same = false
                 }
-                // Even an unrequested score can contradict a named winner.
-                // A generic "Game over" asserts neither a side nor a method.
-                if a != "game over" {
-                    let evidence = numbers + previous.resultScores(for: a, replacing: prior)
-                    guard Set(evidence.map(\.value)).count <= 1 else { return nil }
-                    for score in evidence {
-                        if besideResult(score.slot, key: b, replacing: prior), !consistent(b, with: score.value) { return nil }
-                        if previous.besideResult(score.slot, key: a, replacing: prior), !consistent(a, with: score.value) { return nil }
-                    }
+                // Contradictory scores invalidate even two matching
+                // "Game over" banners. Keep evidence from the middle read.
+                let previousNumbers = previous.resultScores(for: a, replacing: prior)
+                scoresSeen.formUnion(previousNumbers.map(\.value))
+                guard scoresSeen.count <= 1 else { return nil }
+                for score in numbers + previousNumbers {
+                    if besideResult(score.slot, key: b, replacing: prior), !consistent(b, with: score.value) { return nil }
+                    if previous.besideResult(score.slot, key: a, replacing: prior), !consistent(a, with: score.value) { return nil }
                 }
                 let start = previous.endingSource(for: a, replacing: prior)?.positions ?? []
                 matched = matched && previous.candidateEnding(before, replacing: prior) == ending &&

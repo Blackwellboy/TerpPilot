@@ -445,13 +445,6 @@ public final class Pilot: @unchecked Sendable {
             }
             return finish(.ask, "I haven't moved any pieces. To play, give the exact move.")
         }
-        if interactive, Self.followTarget == nil, let after = ChessMatch.afterReport(goal, in: screen) {
-            if quick { return nil }
-            guard !after.app.isEmpty else { return finish(.ask, "Which one app should I open after the chess result?") }
-            dropNumbers(); endGuide(); stopRolling(); sought = nil
-            spoken = after.game; words = after.game
-            return await planned(after.game, talk, [], version: version, nextApp: after.app)
-        }
         if quick && Reflexes.wantsSong(goal) { return nil }     // a title or an artist might follow
         let pair = Reflexes.openThenQuit(goal)
         if pair != nil || (!guest && fix == nil && Self.quitsOpenedApp(goal)) {
@@ -570,6 +563,15 @@ public final class Pilot: @unchecked Sendable {
                 if quick { return nil }
             default: return quick ? nil : await react(r, talk)
             }
+        }
+        // Give a separate trigger the same wait as every other command.
+        // Only a request that is ready to run can enter the game now.
+        if interactive, Self.followTarget == nil, let after = ChessMatch.afterReport(goal, in: screen) {
+            if quick { return nil }
+            guard !after.app.isEmpty else { return finish(.ask, "Which one app should I open after the chess result?") }
+            dropNumbers(); endGuide(); stopRolling(); sought = nil
+            spoken = after.game; words = after.game
+            return await planned(after.game, talk, [], version: version, nextApp: after.app)
         }
         // What comes after waiting would run now, not then.
         if parts.dropLast().contains(where: tongue.isLater) { return finish(.fail, "I did not understand what to wait for. Say it like this: as soon as it says Uploaded, open Twitch.") }
@@ -1877,7 +1879,7 @@ public final class Pilot: @unchecked Sendable {
             // A suppressed quote cannot supply a winner behind the scenes.
             let quote = missingEnding == ChessMatch.Ending(line: line) ? nil : line
             let claim = quote ?? "Game over"
-            let needsWinner = ChessMatch.missingWinner(goal, claim)
+            let needsWinner = ChessMatch.missingWinner(goal, claim, beforeOpeningApp: nextApp != nil)
             let missingWinner = needsWinner && score == nil
             let missingScore = wantsScore && score == nil
             let unproven = !missingWinner && !ChessMatch.winShown(goal, claim, score: score, side: side, ending: ending)
@@ -1894,7 +1896,7 @@ public final class Pilot: @unchecked Sendable {
                     if let score { sentences.append("The final score is \(score).") }
                     else { sentences.append("I couldn't verify the final score.") }
                 }
-                if parts.winner && needsWinner {
+                if needsWinner && (parts.winner || nextApp != nil && parts.result) {
                     switch score {
                     case "1-0": sentences.append("White won.")
                     case "0-1": sentences.append("Black won.")
@@ -2026,7 +2028,7 @@ public final class Pilot: @unchecked Sendable {
                     if board.confirmAtAnchor && s.partial { return finish(.unproven, "I couldn't read the whole result.") }
                     let ending: ChessMatch.Ending = s.partial ? .unknown : board.candidateEnding(result, replacing: lastStatus)
                     let mate = recap && !s.partial && ChessMatch.winShown(goal, result, side: side, ending: ending) ? board.matingMove(result, replacing: lastStatus, after: earlierPly) : nil
-                    let score: String? = wantsScore && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
+                    let score: String? = (wantsScore || nextApp != nil) && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
                         earlierScores?.contains($0) == false ? $0 : nil
                     } : nil
                     if nextApp == nil, !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
