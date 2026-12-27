@@ -188,6 +188,59 @@ def test_only_the_owners_next_answer_can_continue_a_chess_report(terp, before):
         assert not s.pressed and not brain.freshened and not terp.chess_report
 
 
+@pytest.mark.parametrize("mode", ["browser", "multiple windows", "stop", "unknown result", "no proof"])
+def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
+    from fake import FakeBrain
+    from terp.pilot import Pilot as RealPilot
+
+    s = FakeScreen([row(1, "button", "Square e4"), row(2, "text", "Your turn"),
+                    row(3, "text", "Move 2"), row(4, "text", "00:59")], app="Chess")
+    s.on_press = lambda screen, _: screen.swap(2, label="Game over" if mode == "unknown result" else "White won")
+    app = "Firefox" if mode == "browser" else "Notes"
+    dest = FakeScreen(app=app, bundle=app.lower(), key=7, pid=76)
+    dest.is_browser = mode == "browser"
+    d = FakeDesktop(s, apps=(app,), **{app.lower(): dest})
+    brain, seen, opened = FakeBrain(dict(do="click", id=1)), [], []
+
+    def focused(name):
+        opened.append((name, terp.state()["line"], tuple(terp.v.said)))
+        if mode == "no proof":
+            from terp.core import Trouble
+            raise Trouble("I couldn't verify the window that opened")
+        return d.open(name)
+
+    def emit(what, **more):
+        ok = terp.tell(what, **more)
+        if what == "said":
+            seen.append(terp.state()["line"])
+            if mode == "stop":
+                p.halt()
+        return ok
+
+    d.open_focused = focused
+    p = RealPilot(d, None, lambda: brain, lambda web: brain, emit=emit)
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    terp.parts.desktop, terp.parts.pilot = d, p
+    terp.said(f"Play chess, tell me the result, then open {app}.")
+    assert until(lambda: s.pressed) and idle(terp)
+    assert s.pressed == [1]
+    if mode == "unknown result":
+        assert not opened and not seen and "verify" in terp.state()["line"]
+        return
+    assert len(seen) == 1 and "White won" in seen[0]
+    assert sum("White won" in line for line in terp.v.said) == 1
+    if mode == "stop":
+        assert not opened and not d.did
+        return
+    assert len(opened) == 1 and opened[0][0] == app and "White won" in opened[0][1]
+    assert any("White won" in line for line in opened[0][2])
+    assert p._last_open is None
+    if mode == "no proof":
+        assert not d.did and "verify" in terp.state()["line"]
+    else:
+        assert d.did == [f"open {app}"] and f"Opened {app}" in terp.state()["line"]
+
+
 def test_chess_report_is_private_until_the_owner_returns_once(terp, caplog):
     caplog.set_level("DEBUG", logger="terp")
     events, done = [], []

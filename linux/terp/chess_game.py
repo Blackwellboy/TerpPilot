@@ -325,7 +325,7 @@ class Request:
 
     def missing(self, result: str) -> bool:
         return (self.wants("score") and result not in SCORES
-                or self.wants("winner") and result in ("game over", "checkmate"))
+                or (self.wants("winner") or self.wants("result")) and not _shows_outcome(result))
 
 
 def analyze(goal: str) -> Request:
@@ -537,6 +537,11 @@ RESULT = re.compile(r"(?:(?:white|black|you|your opponent|opponent) (?:has |have
                     rf"|checkmate|stalemate|game over|game drawn|draw by {DRAW_REASON}|1-0|0-1|½-½|1/2-1/2)")
 SCORES = {"1-0", "0-1", "½-½", "1/2-1/2"}
 MATE_RESULT = re.compile(r"(?:(?:white|black|you|your opponent|opponent) (?:has |have )?(?:won|wins?|lost|loses)(?: by checkmate)?|1-0|0-1)")
+
+
+def _shows_outcome(line: str) -> bool:
+    """A terminal header proves play ended, but doesn't say who won or drew."""
+    return line not in ("game over", "checkmate") and bool(RESULT.fullmatch(line))
 
 
 def _shows_end(line: str, groups: list[tuple[str, ...]]) -> bool:
@@ -1256,7 +1261,7 @@ class Match:
         now, later = self.request.now, self.request.later
         split = bool(now and later)
         scored = line in SCORES
-        generic = line in ("game over", "checkmate")
+        generic = not _shows_outcome(line)
         achieved = _objective_met(self.request.play, line, side=self.side)
 
         def describe(parts: frozenset[str]) -> str:
@@ -1270,6 +1275,8 @@ class Match:
                     out.append("I couldn't verify the final score.")
                 elif split:
                     out.append(f"The final score is {line}.")
+            if generic and "result" in parts and "winner" not in parts and achieved:
+                out.append("I couldn't verify the result.")
             if generic and ("winner" in parts or not achieved):
                 out.append("I couldn't verify who won.")
             elif not achieved:
