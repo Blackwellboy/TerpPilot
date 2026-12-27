@@ -2819,6 +2819,7 @@ class TerpPilot:
                 return ""
             reason = door.ask(self.host, "across", "note_question", text, self.window,
                               named=dict(source=source), other=across.NOTE_QUESTION, right=door.text)
+            scope.sources = source.get("windows", ())
             source["question"] = across.NOTE_QUESTION  # only a successful read can clear it
             return reason or ("" if source.get("windows") else across.NOTE_QUESTION)
 

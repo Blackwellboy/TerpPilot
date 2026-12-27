@@ -85,8 +85,9 @@ EXCLUDED = "I left the excluded notes alone. Please bring a window I can use to 
 class NoteScope:
     """A named exclusion applies to the foreground and later planner steps, too."""
     def __init__(self, goal, desktop):
-        self.desktop = desktop
+        self.goal, self.desktop = goal, desktop
         self.omitted = omitted_notes(goal) if goal else set()
+        self.sources, self.reads = (), {}
 
     def excludes(self, app, title=""):
         name = app.casefold().removesuffix(".exe")
@@ -114,6 +115,25 @@ class NoteScope:
         except (Stop, RuntimeError, OSError, KeyError):
             return False
         return len(choices) == 1
+
+    def remember(self, window, report):
+        """Only the result of a native peek in the app selected for this request."""
+        key = window.app.casefold(), window.at["window_id"], window.at.get("pid")
+        if key in self.sources:
+            self.reads[key] = window.title, report[:6000]
+
+    def for_thinker(self):
+        if not self.reads:
+            return []
+        # Recheck ownership even if the cached window still reports the old PID.
+        try:
+            live = {(x["app_name"].casefold(), x["window_id"], x["pid"]): x.get("title", "") for x in self.windows()}
+            for key, (title, _) in self.reads.items():
+                if key not in live or live[key] != title or self.desktop.shy(key[1]):
+                    return None
+        except (Stop, RuntimeError, OSError, KeyError):
+            return None
+        return [report for _, report in self.reads.values()]
 
     def describe(self):
         # Don't send a private window's title or enumerate its tabs in the prompt.
@@ -468,7 +488,12 @@ class Across:
                 raise Trouble(f"there is no tab {step['tab']} there")
             return self.glimpse(other, tab, f"tab {tab['id']} of {where}")
         other.read()
-        return self.whole(other, where) if hasattr(other, "tap") else f"{where}: {other.describe()[:3000]}{self.more(other, where, most=2600)}"
+        report = self.whole(other, where) if hasattr(other, "tap") else f"{where}: {other.describe()[:3000]}{self.more(other, where, most=2600)}"
+        if scope.omitted:
+            context = getattr(self.host.terppilot, "project_context", None)
+            if isinstance(context, NoteScope) and context.goal == scope.goal and context.desktop is d:
+                context.remember(other, report)
+        return report
 
     # ---- what his words are about ---------------------------------------------
     def note_windows(self, apps, windows, here):

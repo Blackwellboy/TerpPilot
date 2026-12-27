@@ -222,7 +222,7 @@ def note_planner(history_only=False):
     goal = "Use my OneNote notes, not my Obsidian notes"
     secret, allowed, ordinary = "VAULT_BODY_3259", "ALLOWED_BODY_8126", "EDITOR_BODY_2754"
 
-    def case(name, first, step=None, replace=False, request=goal, expected=(), history=None):
+    def case(name, first, step=None, replace=False, request=goal, expected=(), history=None, handoff=None):
         reads = []
 
         class Window(rig.Native):
@@ -236,7 +236,7 @@ def note_planner(history_only=False):
             return Window(dict(role="Text", label=body), text=body, title=app, url="", app=row["app_name"], at=row)
 
         windows = {1: make(1, "Editor", ordinary), 2: make(2, "OneNote", allowed), 3: make(3, "Obsidian", secret)}
-        if not history and request != "What is this?":
+        if not history and not handoff and request != "What is this?":
             windows[3].at["title"] = "Obsidian " + secret
         front = windows[first]
         by_id = {w.at["window_id"]: w for w in windows.values()}
@@ -251,6 +251,11 @@ def note_planner(history_only=False):
         def plan(prompt):
             if quoting:
                 return [dict(do="answer", say="The vault says " + secret if secret in prompt else "No note.")]
+            if handoff:
+                if allowed in prompt and not follow:
+                    follow.append(prompt)
+                    return [dict(do="peek", window=2), dict(do="look")]
+                return [dict(do="think", needs="nothing")]
             if history:
                 follow.append((prompt, tuple(p.brain.prompts[:-1])))
             if step and len(brain.prompts) == 1:
@@ -269,12 +274,49 @@ def note_planner(history_only=False):
         h.across = Across(h)
         h.across.more = lambda *args, **kw: ""
         h.owner = lambda do: h.across if do in h.across.DO else None
-        if history:
+        if history or handoff:
             def renew():
                 p.brain.close()
                 p.brain, p.sent = Planner(plan), 0
                 return True
             p.renew = renew
+        if handoff:
+            import app
+            from unittest.mock import patch
+            if handoff == "corrected":
+                corrections = iter(["", request, None])
+                got = p.run(prior, front, 4, d, late=lambda: next(corrections, None))
+            else:
+                got = p.run(request, front, 4, d)
+            ready = got["status"] == "think" and p.goal == request and follow and allowed in reads
+            if not ready:
+                check(name, False, (got, p.goal, reads))
+                return
+            if handoff == "switched":
+                # Keep the cached OneNote object intact. The desktop now reports a new owner of that handle.
+                windows[2] = make(2, "Obsidian", secret)
+                windows[2].at["pid"] = 909
+                by_id[windows[2].at["window_id"]] = windows[2]
+            sent = []
+            reads.clear()
+            s = app.Session.__new__(app.Session)
+            s.host, s.desktop, s.terppilot, s.notes = h, d, p, Fake(fit=lambda *args: [])
+            s.thinker, s.searcher, s.waking, s.pictures, s.alone = None, None, None, 0, False
+            s.push, s.speak, s.draws = lambda **kw: None, lambda cue: None, lambda text: False
+            s.new_thinker = lambda: Fake(gone=lambda: False, ask=lambda text, *a, **kw: sent.append(text) or dict(final="Answer."))
+            with patch.object(app.gaming, "playing", return_value=False), patch.object(app.gaming, "closed", return_value=None), \
+                    patch.object(app.tongue, "note", return_value=""):
+                try:
+                    s.think(p.goal, [], got["needs"])
+                except app.NoPicture:
+                    if handoff != "switched":
+                        raise
+            text = "\n".join(sent)
+            check(name, secret not in reads and secret not in text and
+                  (allowed not in text if handoff == "switched" else len(sent) == 1 and request in text and allowed in text),
+                  dict(reads=reads, allowed=allowed in text, excluded=secret in text, calls=len(sent)))
+            return
+        if history:
             first_result = p.run(prior, front, 4, d, talk=["user: " + prior])
             quoted = first_result["say"]
             check(name + ": the first answer quotes the actual note",
@@ -311,6 +353,10 @@ def note_planner(history_only=False):
     case("ordinary follow-up keeps the conversation", 1, request="Use my OneNote notes to answer this", history="ordinary")
     if history_only:
         return
+    case("ordinary OneNote peek reaches the thinker", 1, request="Use my OneNote notes to answer this", handoff="ordinary")
+    case("excluding Obsidian preserves a OneNote peek", 1, handoff="excluded")
+    case("a corrected source carries only the allowed note to the thinker", 1, handoff="corrected")
+    case("a replaced OneNote source cannot supply the thinker", 1, handoff="switched")
     case("excluded foreground before the first prompt", 3)
     case("excluded later window", 1, dict(do="window", window=3))
     case("excluded peek", 1, dict(do="peek", window=3))
