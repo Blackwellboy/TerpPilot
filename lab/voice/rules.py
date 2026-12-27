@@ -1532,14 +1532,25 @@ def pace_and_a_constraint_in_one_breath():
         if s.steer(text, time.perf_counter()) or task.fast or any(task.hints): return False
     # The pause is meaningful even though words.clean removes its punctuation.
     for punctuation in ("…", "..."):
-        for confirmed in (False, True):
+        for offline in (False, True):
             s = steer_game()
             task = s.terppilot.live_task
             unfinished = "Play faster without cheating" + punctuation
-            if s.steer(unfinished, time.perf_counter(), confirmed=confirmed): return False
+            if s.steer(unfinished, time.perf_counter()): return False
+            if offline:
+                s.alone, s.onset = True, time.perf_counter()
+                s.deliver_turn(unfinished, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                part(s, unfinished); hand(s, unfinished); hear(s, unfinished)
             if task.switched or task.fast or any(task.hints) or not s.jobs.empty(): return False
-            if not s.steer("Play faster without cheating.", time.perf_counter(), confirmed=True): return False
+            complete = "Play faster without cheating."
+            if offline:
+                s.onset = time.perf_counter()
+                s.deliver_turn(complete, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                hear(s, complete); hand(s, complete)
             if not task.fast or not all(task.hints) or task.switched: return False
+            if not s.jobs.empty(): return False
     for text, fair in (("Play fair and square.", True), ("Play fairly.", True),
                        ("Keep playing, but do it faster.", False), ("You can go faster.", False)):
         s = steer_game()

@@ -228,20 +228,25 @@ class LiveTask:
         r"|(?P<slow>slower|go slower|slow down|slow it down|take your time|play slower))"
         r"(?: (?:please|bro|man|dude|buddy|thanks|now))*(?= |$)")
 
-    def adjust(self, text):
+    def directions(self, text):
         first = self._direction.match(text)
         if not first:
-            return ""
+            return set()
         directions = {first.lastgroup}
         if first.end() < len(text):
             rest = re.sub(r"^(?:and|but) ", "", text[first.end() + 1:])
             second = self._direction.fullmatch(rest)
             if not second:
-                return ""
+                return set()
             directions.add(second.lastgroup)
             if len(directions) != 2 or "fair" not in directions:
-                return ""
+                return set()
+        return directions
 
+    def adjust(self, text):
+        directions = self.directions(text)
+        if not directions:
+            return ""
         rule, pace = self.hints
         if "fair" in directions:
             rule = "Play fairly. No engines, hints, move suggestions or outside assistance. Use only the visible board."
@@ -2132,14 +2137,17 @@ class Session:
             if (not task or task.epoch != self.epoch or task.switched or not self.active
                     or self.terppilot.halted or self.pending or self.mode or self.dictation.on
                     or self.state != "live" or began < self.answered or self.quoting(began)
-                    or self.far() or self.terppilot.gone() or self.in_video(text)
-                    or words.trails(text)):
+                    or self.far() or self.terppilot.gone() or self.in_video(text)):
                 return False
             line = " ".join(words.clean(text))
             active = " ".join(words.clean(self.active))
             # Some services repeat the entire task before the follow-up.
             # Strip it only to recognize a direction, never to authorize an action.
             tail = line.removeprefix(active + " ") if active else line
+            if words.trails(text):
+                # A backend can hand off an unfinished direction. Don't make
+                # it a new job or claim the listener's still-changing preview.
+                return confirmed and bool(task.directions(tail))
             before = task.hints
             if note := task.adjust(tail):
                 if task.hints != before:
