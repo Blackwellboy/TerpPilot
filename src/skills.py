@@ -48,10 +48,13 @@ LIST = re.compile(r"(?:so |and )?(?:(?:what|which) skills (?:do i have|have i go
 TELL = re.compile(r"(?:what does|what is|what's|explain) (?:my |the )?(.+?) skill(?: do| for| about)?")
 DROP = re.compile(r"(?:please )?(?:forget|stop using|don't use) (?:my |the )?(.+?) skill(?: any ?more)?(?: please)?")
 SWITCH = re.compile(r"(?:(?:switch|turn) (?P<a>on|off) |(?P<b>enable|disable) |(?:switch|turn) (?=.* (?P<c>on|off)$))(?:my |the )?(?P<name>.+?) skill(?: (?:on|off))?")
-IT = (r"(?:(?:all (?:of )?)?(?:that|this|it|(?:these|those) steps)|(?:what|everything|the thing|the way) (?:we|i|you) (?:have |had )?(?:just |all )?(?:did|done|do|made|showed(?: you)?|shown(?: you)?|worked on)(?: (?:this|that|it|there))?(?: (?:just now|here|today))?|"
+IT = (r"(?:(?:all (?:of )?)?(?:that|this|it|(?:these|those) steps)|"
+      r"(?:only )?(?:what|everything|the thing|the way|(?:the|these|those) steps|the (?:demo|demonstration|workflow)) (?P<who>we|i|you)(?: have| had|'ve|'d)? (?:just |all )?"
+      r"(?:did|done|do|made|(?P<shown>(?:showed|shown)(?: you)?|demonstrated(?: to you)?)|worked on)(?: (?:this|that|it|there))?(?: (?:just now|here|today))?(?: only)?|"
+      r"(?P<demo>(?:only )?(?:my|the) (?:last |recent )?(?:demo|demonstration)(?: only)?)|"
       r"(?:the|my|our) last (?:request|thing|one|job|task))")
 MORE = r"(?P<more> (?:called|named|call|name|leave|and|but|for|that|which|with|without|so|only|to) .+)?"
-MAKE = [re.compile(x) for x in (rf"(?:make|create|write|build) (?:me )?(?:a |another )?(?:new )?skill (?:out )?(?:of|from) (?P<it>{IT}){MORE}", rf"(?:turn|make|save|keep|remember|store|write down) (?P<it>{IT}) (?:into |to |as )?(?:a |another )?(?:new )?skill{MORE}")]
+MAKE = [re.compile(x) for x in (rf"(?:make|create|write|build) (?:me )?(?:a |another )?(?:new )?skill (?:out of|of|from|based on) (?P<it>{IT}){MORE}", rf"(?:turn|make|save|keep|remember|store|write down) (?P<it>{IT}) (?:into |to |as )?(?:a |another )?(?:new )?skill{MORE}")]
 CALLED = re.compile(r"(?:^| )(?:and )?(?:called|named|(?:call|name) (?:it|that|this)) (?P<name>.+?)(?= (?:but|and|with|without|so|only|that|which) |$)")
 ANEW = re.compile(rf"(?i)\b(?:an?|another|eine?n?|noch eine?n?|una?|une|uma|um)\W+(?:(?:brand )?new\W+|neue\w*\W+|nuev\w+\W+|nouvel\w*\W+|nuov\w+\W+|nov\w+\W+)?{WORD}\b")          # "write a skill for release notes" is not about the one he has
 MAKING = re.compile(r"(?i)\b(?:make|making|create|write|turn|build|save|mach\w*|erstell\w*|schreib\w*|speicher\w*|crea\w*|haz|guarda\w*|convierte|cr[eé]e\w*|fais|transform\w*|fa[iz]|cria\w*|salva\w*|scrivi)\b")
@@ -633,7 +636,14 @@ class Skills:
         if getattr(L, "guest", None) or not SKILL.search(said):
             raise pc.Trouble("he did not ask for a skill himself")
         goal = str(getattr(L, "goal", "") or said)
-        did, shown, last = self.lately(), self.taught(), made_of(reflex.plain(goal))
+        last = made_of(reflex.plain(reflex.LITERAL.sub(reflex.HELD, goal)))
+        shown = self.taught()
+        if last and (last["demo"] or last["who"] == "i" and last["shown"]):       # his demonstration alone, even when the planner asked for the draft
+            if not shown or not shown["he_showed_by_hand"]:
+                return "I have no recent demonstration. Say watch me do this and show me again."
+            did = []
+        else:
+            did = self.lately()
         if last and not did and not shown:
             return "There is nothing from the last half hour to make a skill of. Do it once with me, or say watch me do this."
         self.host.push(t="step", text="Writing the skill", ok=True)

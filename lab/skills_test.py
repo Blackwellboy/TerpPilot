@@ -385,8 +385,31 @@ def made(soak, app, one, page):
     was, skills.sent.veiled, skills.sent.BOOK.veiled[7] = skills.sent.veiled, lambda hwnd: True, True; one("write velvet lamp", write("velvet lamp")); lost = json.dumps(s.lately()); skills.sent.veiled, skills.sent.BOOK.veiled[7] = was, False
     check("what he asked for at a private window of a browser does not get into a skill", "velvet lamp" not in lost, lost)
     one("write private lamp", write("private lamp")); had = json.dumps(s.lately()); app.hush = True; s.noted("x", {}); check("what is not to be kept does not get into a skill", "private lamp" in had and "private lamp" not in json.dumps(s.lately()), (had, s.lately()))
-    app.host.addons["teach"] = Fake(draft=None, shown=lambda: dict(blanks=["name"]), lines=lambda r: ["Click Reply", "Type Hello <name>"]); r, asked, told = one("make a skill from what I showed you", [], False); del app.host.addons["teach"]
-    check("what he showed by hand is in it, with the parts that change", "Type Hello <name>" in told[0] and '"changes_each_time": ["name"]' in told[0], told)
+    app.hush = False
+    one("write unrelated postcard", write("unrelated postcard"))
+    demo = "make a skill from what I showed you"
+    r, asked, told = one(demo, [], False)
+    check("without a demonstration it asks him to show it again, even with other recent work", "watch me do this" in r["say"] and not told and not asked, (r, len(told), asked))
+    app.host.addons["teach"] = Fake(draft=dict(blanks=[]), lines=lambda r: [])
+    r, asked, told = one("make a skill from only what I've just shown you", [], False)
+    check("an empty draft is not a demonstration either", "watch me do this" in r["say"] and not told and not asked, (r, len(told), asked))
+    app.host.addons["teach"] = Fake(draft=None, shown=lambda: dict(blanks=["name"]), lines=lambda r: ["Click Reply", "Type Hello <name>"])
+    r, asked, told = one(demo, [], False)
+    check("only what he showed by hand goes to the writer, with the parts that change", len(told) == 1 and "Type Hello <name>" in told[0] and '"changes_each_time": ["name"]' in told[0] and '"he_said"' not in told[0] and "unrelated postcard" not in told[0] and len(asked) == 1 and r["status"] == "declined", (r, told))
+    for source in ["create a skill based on the steps I showed you", "make a skill from my last demonstration"]:
+        r, asked, told = one(source, [], False)
+        check("a named demonstration also stands alone: " + source, len(told) == 1 and "Type Hello <name>" in told[0] and "unrelated postcard" not in told[0] and len(asked) == 1, (r, told))
+    r, asked, told = one('make a skill out of what we just did, call it "what I showed you"', [], False)
+    check("a name is not a source: recent work and the demonstration still go together", len(told) == 1 and "unrelated postcard" in told[0] and "Type Hello <name>" in told[0], told)
+    from unittest.mock import patch
+    with patch.object(s, "quick", return_value=None):       # the planner can also ask for the skill to be written
+        r, asked, told = one("turn what I just showed you into a skill", [dict(do="skill", act="make")], False)
+        check("the planner cannot widen what goes to the writer", len(told) == 2 and "Type Hello <name>" in told[1] and '"he_said"' not in told[1] and len(asked) == 1, (r, told))
+        del app.host.addons["teach"]
+        r, asked, told = one(demo, [dict(do="skill", act="make")], False)
+        check("the planner hears that the demonstration is missing, with no call to the writer", len(told) == 2 and "watch me do this" in told[1] and "<work>" not in told[1] and not asked, (r, told[1:]))
+    r, asked, told = one('write a skill that teaches the phrase "what I showed you"', [dict(do="skill", act="make")], False)
+    check("a quoted example in a description needs no demonstration", len(told) == 2 and "If he describes what it should do" in told[1] and len(asked) == 1, (r, told))
     soak.seen.clear(); app.host.clicked(dict(t="skills", do="list")); check("the settings page gets the list from the app", any(m["t"] == "skills" and any(x["name"] == "lamp note" for x in m["rows"]) for m in soak.seen), soak.seen)
     for x in skills.sent.BOOK.list: x.wall -= 2000
     check("what was an hour ago is not what he just did", s.lately() == [], s.lately())
