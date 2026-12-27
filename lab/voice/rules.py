@@ -743,6 +743,115 @@ def a_half_heard_stop_holds_up_nothing_later():
 def frozen_then_stopped():
     s = fresh(); s.active = "job"; s.on_voice("heard", dict(text="Stop", final=False)); settle(.6); return s.terppilot.halted and s.terppilot.clear.is_set()
 
+def partial_timer(s, text, *, sooner=False):
+    """Keep the callback so we can deliver it after cancel() lost the race with its timer."""
+    from unittest.mock import patch
+    here, start, timers = threading.current_thread(), threading.Timer.start, []
+    with patch.object(threading.Timer, "start", lambda timer: timers.append(timer) if threading.current_thread() is here else start(timer)):
+        part(s, text)
+    if sooner:  # A busy first part has its own Stop timer besides the ordinary pause.
+        return next((t for t in timers if t is not s.quiet and t.interval == .35), None)
+    return s.quiet
+
+def longer_words_replace_a_possible_stop():
+    for prefix, full in (("Cancel", "Cancel the order for Priya."), ("Never mind,", "Never mind, keep going.")):
+        s = fresh(); s.active = FORM
+        epoch, old = s.epoch, partial_timer(s, prefix)
+        partial_timer(s, full)
+        old.function(*old.args, **old.kwargs)
+        hand(s, full)
+        if (s.epoch != epoch or s.terppilot.halted or not s.terppilot.clear.is_set()
+                or s.jobs.qsize() != 1 or s.jobs.get_nowait()[:2] != (epoch, full)):
+            return False
+    return True
+
+def only_the_latest_stop_timer_counts():
+    s = fresh(); s.active = FORM
+    epoch, old = s.epoch, partial_timer(s, "Stop")
+    partial_timer(s, "Stop the music")
+    current = partial_timer(s, "Stop")
+    old.function(*old.args, **old.kwargs)
+    held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
+    current.function(*current.args, **current.kwargs)
+    return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set() and s.jobs.empty()
+
+def dictation_and_a_withheld_final_retire_an_early_stop():
+    import begun
+    s = fresh()
+    s.begun = begun.Begun((s.turns, s.taken))
+    s.begun.next = "Open Notepad"
+    s.begun.begins()
+    epoch, text = s.epoch, "Open Notepad and stop"
+    old = partial_timer(s, text, sooner=True)
+    if not old or s.terppilot.clear.is_set():
+        return False
+    # The correction belongs to dictation. Its final arrives after leaving
+    # that mode. Neither event should let a pending command fire.
+    s.mode = "dictate"
+    partial_timer(s, text + " the music")
+    s.mode = ""
+    s.on_voice("heard", dict(text=text + " the music", final=True))
+    old.function(*old.args, **old.kwargs)
+    return s.epoch == epoch and not s.terppilot.halted and s.terppilot.clear.is_set() and not s.recent
+
+def only_the_latest_stop_timer_counts_during_a_first_part():
+    import begun
+    s = fresh()
+    s.begun = begun.Begun((s.turns, s.taken))
+    s.begun.next = "Open Notepad"
+    s.begun.begins()  # leave the first part busy without running it
+    epoch, text = s.epoch, "Open Notepad and stop"
+    old = partial_timer(s, text, sooner=True)
+    if not old or s.terppilot.clear.is_set():
+        return False
+    partial_timer(s, text + " the music")
+    if not s.terppilot.clear.is_set():
+        return False
+    current = partial_timer(s, text, sooner=True)
+    if not current or s.terppilot.clear.is_set():
+        return False
+    old.function(*old.args, **old.kwargs)  # same words again, but the new pause has only just begun
+    held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
+    current.function(*current.args, **current.kwargs)
+    return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set()
+
+def a_replacement_during_playback_check_retires_stop():
+    for replace in (False, True):
+        s = fresh(); s.active = FORM
+        old, seen = partial_timer(s, "Cancel"), []
+        def video(text):
+            seen.append(text)
+            if replace: partial_timer(s, "Cancel the order for Priya.")
+            return False
+        s.in_video = video
+        epoch = s.epoch
+        old.function(*old.args, **old.kwargs)
+        if not seen or s.epoch != epoch + (not replace) or s.terppilot.halted == replace:
+            return False
+    return True
+
+def a_replacement_during_speaker_check_retires_yes():
+    for replace in (False, True):
+        s, checked = fresh(), []
+        def doubt(asked, began):
+            checked.append(True)
+            if replace: partial_timer(s, "Yes, but don't do it yet")
+            return ""
+        s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+        s.whose = Fake(doubt=doubt)
+        s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+        s.live = lambda p: False
+        s.played = lambda *a: False
+        s.captured_answer("Yes.", time.perf_counter() - .01)
+        old = partial_timer(s, "Yes.")
+        old.function(*old.args, **old.kwargs)
+        if p["done"].is_set() or p.get("yes"):
+            return False  # A recognizer preview and a PC vote are still not a final answer.
+        s.on_voice("heard", dict(text="Yes.", final=True))
+        if not checked or p["done"].is_set() == replace or bool(p.get("yes")) == replace:
+            return False
+    return True
+
 def terminal_needs_a_yes():
     import native, terminal; from pilot import TerpPilot
     real, native.kind = native.kind, lambda window_id: window_id        # the fake windows below carry their class as their id
@@ -2017,6 +2126,8 @@ TESTS += (replace_only_the_file_he_agreed_to,)
 TESTS += (a_close_follows_only_his_verified_opening, closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
 TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_in_no_language, keys_ask_under_any_name, a_click_counts_for_its_own_card,)
 TESTS += (voice_new_documents_need_a_new_yes,)
+TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_counts)
+TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
 TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
@@ -2027,6 +2138,7 @@ TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (words_for_omp_and_tern_go_out_unasked_only_when_they_are_his, a_guest_cannot_answer_in_a_terminal_agent)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (only_the_latest_stop_timer_counts_during_a_first_part, dictation_and_a_withheld_final_retire_an_early_stop)
 TESTS += (a_pause_is_not_a_final_yes,)
 TESTS += (the_whole_answer_survives_a_pause,)
 TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a_clear_yes)

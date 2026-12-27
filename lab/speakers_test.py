@@ -141,7 +141,7 @@ def rules():
             check(f"{who}: even in a quiet room a spoken yes cannot approve in Buttons or keys", not p["done"].is_set() and p["card"].get("manual"))
             say(s, "No, leave it."); t.join(2); check("     a spoken no still closes the question", out == [False])
             s = session(alone, Speakers()); t, out = asked(s); put(s); s.active = "Delete order"
-            s.stop = lambda quiet=False, everybody=False: s.answer(False, "stop")
+            s.stop = lambda quiet=False, everybody=False, *, revision=None: s.answer(False, "stop")
             p = s.pending; say(s, "Stop."); t.join(2); check("     Stop reaches the stop handler", out == [False] and p["how"] == "stop")
         finally:
             access.wants["answer"] = old
@@ -153,7 +153,7 @@ def rules():
         g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); t, out = asked(s); put(s); say(s, "Yes, do it."); t.join(.2); check("     a yes that came out of the loudspeaker, though nobody was noticed", not out); s.answer(False, "test"); t.join(2)
         g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); t, out = asked(s); put(s); say(s, "No, leave it."); t.join(2); check("     a no is never drowned out by a loud video", out == [False])
         s = session(alone, g); t, out = asked(s); put(s); s.pending["no"] = "Keep it"; say(s, "Keep it."); t.join(2); check("     nor are the words on the other button", out == [False])
-        s = session(alone, g); s.active, s.stopped = "x", []; s.stop = lambda quiet=False, everybody=False: s.stopped.append(1); say(s, "Stop."); check("     and neither is a stop", s.stopped)
+        s = session(alone, g); s.active, s.stopped = "x", []; s.stop = lambda quiet=False, everybody=False, *, revision=None: s.stopped.append(1); say(s, "Stop."); check("     and neither is a stop", s.stopped)
     for theirs in (True, False):
         g = Speakers(); g.theirs = lambda a, b: theirs; s = session(False, g); heard(s, "Delete the lamp"); s.on_voice("handoff", dict(id="x", text="Delete the lamp", talk=[])); jobs = [j for j in s.jobs.queue if j[3] is None]
         s2 = session(False, g); heard(s2, "Go back", False); s2.wrote -= 1; s2.ear = P() - .5; s2.early()
@@ -166,7 +166,7 @@ def rules():
             g.theirs = lambda a, b: False; s.pending, s.ear = None, P() - 30; s.wrote = s.closed = P() - 20; late = s.overdue() or any(j[3] is None for j in s.jobs.queue)
             check("a question was open " + ("when the video gave an order: it stays undone afterwards" if theirs else "when he gave one: it is not lost"), bool(late) == (not theirs), (final, late))
     for alone in (False, True):
-        g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); s.active, s.stopped = "Open the shop", []; s.stop = lambda quiet=False, everybody=False: s.stopped.append(1); f = s.turn_here if alone else s.here; f("Cancel that and open the calculator.", P() - 1, P())
+        g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); s.active, s.stopped = "Open the shop", []; s.stop = lambda quiet=False, everybody=False, *, revision=None: s.stopped.append(1); f = s.turn_here if alone else s.here; f("Cancel that and open the calculator.", P() - 1, P())
         check("drowned out by a video, \"cancel that and open the calculator\" stops, and opens nothing", s.stopped == [1] and s.jobs.empty() and not s.head and not s.trying, (s.stopped, s.trying))
 
 
