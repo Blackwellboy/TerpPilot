@@ -4644,6 +4644,30 @@ class Calls(unittest.TestCase):
         self.assertEqual(s.pushed[-1]["status"], "done")
         self.assertEqual(len(w.did), 14)
 
+    def test_speaking_during_a_move_keeps_the_board_and_drops_the_outdated_action(self):
+        w = Stage(True)
+        prompts = []
+        def plan(prompt):
+            prompts.append(prompt)
+            if len(prompts) == 2:
+                # Only the source has been clicked. A delayed old answer
+                # cannot press the wrong square or start another match.
+                for text in ("Without cheating.", "Faster, bro."):
+                    s.onset = time.perf_counter()
+                    s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+                return [dict(do="click", id=w.buttons.index("d5") + 1)]
+            return play(w)
+        s = self.begin(w, plan)
+        s.ears.level, s.near, s.outcome = .08, .08, None
+        s.jobs.put((s.epoch, GAME, [("user", GAME)], None))
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        self.assertEqual(s.pushed[-1]["status"], "done", s.records[-4:])
+        self.assertEqual(w.did, ["Square " + x for x in PLAY])
+        self.assertIn("No engines", prompts[2])
+        self.assertIn("Act promptly", prompts[2])
+        self.assertIsNone(s.terppilot.live_task)
+        self.assertTrue(s.jobs.empty())
+
     def report_call(self, now=horizon.REPORT_READY, hold=False, status="done"):
         """Use the live request queue and scripted board evidence, without a speaker or a planner."""
         book = self.enterContext(patch.object(app.sent, "BOOK", app.sent.Book()))

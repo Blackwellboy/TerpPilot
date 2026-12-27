@@ -2876,6 +2876,7 @@ class TerpPilot:
             return bool(pending_words())
         self.said_more = said_more
         local = turns is LOCAL_TURNS and not self.guest
+        live = getattr(self, "live_task", None) if local else None
         self.first_sessions = self.session_reads = self.session_report = self.session_live = None
         self.session_action = False
         self.session_incomplete = getattr(returning, "incomplete", frozenset())
@@ -3442,6 +3443,11 @@ class TerpPilot:
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
             put = time.perf_counter()
+            # Pace feedback changes the next planner turn without discarding a
+            # useful answer or re-parsing the goal and losing the active board.
+            rule, pace = live.hints if live else ("", "")
+            if rule or pace:
+                prompt += "\nLive direction for this task only: " + " ".join(x for x in (rule, pace) if x)
             threading.Thread(target=self.think, args=(prompt, lines), daemon=True).start()
             if head:                        # it thinks while he may still be talking
                 real, sure = head(goal)
@@ -3509,6 +3515,12 @@ class TerpPilot:
                     self.emit("fault", error=item)
                     return finish("error", brains.plainly(item), why=(repr(item) + " " + getattr(item, "why", ""))[:500], broke=item, untouched=calls == 1 and not self.steps and not receipts and not trouble)
                 if trouble or ending or misheard or more or stale:       # drain: nothing runs after a problem or an ending
+                    continue
+                if live and live.hints[0] != rule:
+                    # The answer predates a new restriction. Reread in place,
+                    # never execute its remaining steps or reset match state.
+                    stale, kept = True, self.drop()
+                    self.emit("repair", why="The user changed the instructions. Checking the next step again.")
                     continue
                 if second or late:
                     ask, second, fresh = second, None, True
@@ -4062,7 +4074,12 @@ class TerpPilot:
             self.lap("wait")
             while kind == "look" and len(self.steps) == had and time.perf_counter() < put + .5 and not self.halted and hasattr(self.window, "gist"):
                 time.sleep(.02)                 # it did nothing and only wants to look again, so it waits for something. A quick brain would see the same page at once
-            if self.window is not None and hasattr(self.window, "tap") and kind not in GOING:
+            # A chess look without input already waits and rereads in still().
+            # Keep the normal settling check after EVERY action and navigation.
+            observing = (live and live.fast and game and not game.launching and progress and kind == "look"
+                         and not (trouble or opened or more or self.told) and len(self.steps) == had
+                         and not self.pressed and not getattr(self.window, "coming", lambda: False)())
+            if self.window is not None and hasattr(self.window, "tap") and kind not in GOING and not observing:
                 self.window.settle()
             elif (getattr(self.window, "term", None) or getattr(self.window, "ran", "")) and self.steps and self.steps[-1]["do"] not in GOING:         # bringing one up runs nothing in it
                 terminal.settle(self.window, lambda: self.halted)

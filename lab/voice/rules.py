@@ -1451,6 +1451,65 @@ def spoken(s, *phrases, ears=True, lag=.9, closes=True):
     t0 = time.perf_counter()
     for t, what in sorted(events, key=lambda x: x[0]): time.sleep(max(0, t0 + t - time.perf_counter())); what()
     return t0 + at
+def steer_game():
+    from app import LiveTask, Head
+    s = fresh()
+    s.active = "All right. I want you to win this game of chess."
+    s.going = Head(s.active)
+    s.going.begun, s.going.ended = True, time.perf_counter() - 38
+    s.terppilot.live_task, s.terppilot.gone = LiveTask(s.epoch), lambda: False
+    return s
+
+def live_feedback_is_not_a_job():
+    s = steer_game()
+    now = time.perf_counter()
+    s.here("Without cheating.", now - .6, now)
+    fair = s.terppilot.live_task.hints[0]
+    # The service passes back the original goal plus the new words.
+    whole = s.active + " Without cheating."
+    part(s, whole); hand(s, whole); hear(s, whole)
+    s.here("Faster, bro.", now + .1, now + .5)
+    hear(s, "Faster, bro."); hand(s, "Faster, bro.")
+    rule, pace = s.terppilot.live_task.hints
+    return bool(fair and rule == fair and pace and s.jobs.empty() and not s.going.added and not s.terppilot.halted)
+
+def live_feedback_without_a_local_preview():
+    service = steer_game()
+    hear(service, "Faster, bro.")
+    if not service.terppilot.live_task.fast or not service.jobs.empty(): return False
+    hear(service, "Slow down.")
+    if service.terppilot.live_task.fast: return False
+    s = steer_game()
+    for text in ("Without cheating.", "Faster, bro."):
+        part(s, text); hand(s, text); hear(s, text)
+    return all(s.terppilot.live_task.hints) and s.jobs.empty() and not s.going.added
+
+def offline_steering_does_not_widen_consent():
+    s = steer_game()
+    s.alone = True
+    for text in ("Without cheating.", "Go faster, please."):
+        s.onset = time.perf_counter()
+        s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+    if not all(s.terppilot.live_task.hints) or not s.jobs.empty(): return False
+    s = steer_game()
+    for text in ("Type faster, bro", "After this open Notes", "Next, go to the store", "Stop", "Yes", "Don't go faster"):
+        if s.steer(text, time.perf_counter(), confirmed=True): return False
+    if s.steer("Play faster by someone", time.perf_counter()) or any(s.terppilot.live_task.hints): return False
+    for change in (dict(mode="dictate"), dict(mode="hold"), dict(pending=dict(what="Create")), dict(epoch=2)):
+        s = steer_game()
+        vars(s).update(change)
+        if s.steer("Open Notepad", time.perf_counter(), confirmed=True) or s.steer("Faster", time.perf_counter()): return False
+    return True
+
+def new_command_takes_the_hands():
+    s, did = working(long="chess", takes=15, think=.01)
+    game = "Win this game of chess."
+    part(s, game); hand(s, game); hear(s, game)
+    if not waits(lambda: did, 3): return False
+    for text in ("Without cheating.", "Faster, bro.", "Open Calculator."):
+        part(s, text); hand(s, text); hear(s, text)
+    return waits(lambda: len(did) >= 3, 2) and [words.clean(t) for t, _ in did] == [words.clean(game), ["stopped"], ["open", "calculator"]] and s.jobs.empty()
+
 def working(long="form", takes=6.0, think=.3):
     """A call whose stand-in for the planner compares the words as the real one does, and is at the request with `long` in it until it is stopped. Gives what began and what was stopped, and when."""
     s = watched(); s.voice.sure, s.desktop, s.goals, s.thinker = True, Fake(current=lambda: None), 0, None; s.tell = s.speak = lambda t: None; s.done_quietly = lambda *a: None; did = []
@@ -2250,6 +2309,7 @@ TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a
 TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
 TESTS += (a_spent_turn_without_a_final_does_not_take_the_next_request, a_spent_turn_keeps_a_real_continuation, a_visible_result_retires_the_earlier_answer)
 TESTS += (a_spent_command_can_be_spoken_again,)
+TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 # Each correction test already starts a group of calls against a real clock.
