@@ -716,6 +716,9 @@ def test_search_on_a_site_with_no_words():
     "Search for Project Canary in File Explorer",
     "Search for Project Canary in my OneDrive folder",
     "Search for rent in my notes on Google",
+    "Search in the search box for Project Canary in my notebooks",
+    "Search for songs from my notebook on YouTube",
+    "Search for songs from the Project Canary notebook on YouTube",
     "Search for 'Project Canary' in my notes",
     "Search for ‘Project Canary’ in Finder on Google",
     "Search for rent in our databases on YouTube",
@@ -755,12 +758,19 @@ def test_local_search_scope_never_uses_the_ambient_search(text, destination):
     assert do(text, screen) is None
 
 
+def test_named_search_box_can_receive_a_bare_category():
+    text = "Search in the search box for notebooks"
+    assert do(text, web())[0]["words"] == "notebooks"
+    assert do(text, web("https://www.youtube.com/", rows(("text", "Draft")))) is None
+
+
 @pytest.mark.parametrize("text, query, engine", [
     ("Search Google for notes for project alpha", "notes for project alpha", "google"),
     ("Search YouTube for local logs for beginners", "local logs for beginners", "youtube"),
     ("Search for lectures on databases on YouTube", "lectures on databases", "youtube"),
     ("Search for piano notes for beginners on YouTube", "piano notes for beginners", "youtube"),
     ("Search for tips on Apple Notes on YouTube", "tips on Apple Notes", "youtube"),
+    ("Search for songs from The Notebook on YouTube", "songs from The Notebook", "youtube"),
     ("Search for indexing in databases on YouTube", "indexing in databases", "youtube"),
     ("Search for 'indexing in databases'", "indexing in databases", "google"),
     ("Search for ‘rent in saved notes’", "rent in saved notes", "google"),
