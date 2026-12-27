@@ -1,6 +1,11 @@
 <p align="center"><img src="docs/media/banner.png" alt="TerpPilot. Talk to your PC. It does the rest." width="860"></p>
 
 <p align="center">
+  <a href="https://buymeacoffee.com/onlyterp"><img src="docs/media/buy-me-a-coffee.png" alt="Buy me a coffee to support TerpPilot" width="218"></a><br>
+  If TerpPilot saves you time, a coffee helps me keep building it.
+</p>
+
+<p align="center">
 <a href="#set-it-up">Windows setup</a> ·
 <a href="mac/README.md#install">Mac app</a> ·
 <a href="https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install">Linux preview</a> ·
