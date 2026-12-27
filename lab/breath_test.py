@@ -35,6 +35,7 @@ def listener():
     s = turns_test.session()
     s.voice = Fake(kind="local", hush=lambda: None, go_on=lambda: None)
     s.ears = Fake(talking=True, level=.08, peak=.08, sure=.99)
+    s.ringing = False
     s.push = s.log = lambda *a, **k: None
     s.waits = []
     s.later = s.waits.append
@@ -100,6 +101,48 @@ for lead, last in (("And shut it.", "Down."), ("I want you.", "To shut it down."
     job = s.jobs.get_nowait() if not s.jobs.empty() else None
     check(lead + " " + last + " uses the verified close path once", job and words.SHUT_IT.fullmatch(job[1]) and job[3] is None and s.jobs.empty(), job)
 check("extra words do not ask for a close", not words.SHUT_IT.fullmatch(words.continued("And shut it.", "Down the street.")))
+
+
+def typed_stop():
+    for first in ("And shut it.", "And shut it down.", "Open Notes."):
+        s, now = listener(), time.perf_counter()
+        s.voice_app = object()                     # the previous verified opening
+        s.turn_here(first, now - .6, now - .1)
+        timer = (*s.piece, s.epoch)
+        check(first + " can still be stopped before its timer fires", s.waiting() and s.jobs.empty(), s.piece)
+        s.written("Stop")
+        s.ears.talking = False
+        s.turn_over(*timer)
+        check("typed Stop discards " + first, s.state == "live" and not s.waiting() and not s.piece[0] and s.voice_app is None and s.jobs.empty(), s.piece)
+        if first == "And shut it.":
+            s.turn_here("Down.", now + 1, now + 1.5)
+            check("the next words cannot complete a cancelled close", s.piece[0] == "Down.", s.piece)
+
+    s, now = listener(), time.perf_counter()
+    s.turn_here("And shut it down.", now - .6, now)
+    s.ears.talking = False
+    s.beside = lambda text: s.written("Stop")       # the timer has just handed off the words
+    s.turn_over(*s.piece, s.epoch)
+    check("typed Stop in the handoff still wins", s.jobs.empty() and not s.waiting())
+
+    s, now = listener(), time.perf_counter()
+    s.voice_app, epoch = object(), s.epoch
+    s.turn_here("Can you?", now - 9, now - 8)
+    s.ears.talking = False
+    s.turn_over(*s.piece, epoch)
+    check("an expired lead is no work", not s.at_work() and s.jobs.empty())
+    s.written("Stop")
+    check("idle Stop forgets the opening without interrupting the call", s.voice_app is None and s.epoch == epoch and s.state == "live" and not s.terppilot.halted)
+    s.turn_here("Open Notes.", now - .6, now)
+    s.turn_over(*s.piece, s.epoch)
+    check("a fresh request still reaches the queue once", s.jobs.qsize() == 1 and s.jobs.get_nowait()[1] == "Open Notes." and not s.waiting())
+
+    s = listener()
+    s.alone, s.piece = False, ("And shut it.", now)
+    check("a service transcript alone is not a pending local timer", not s.waiting() and not s.at_work())
+
+
+typed_stop()
 
 
 for first, lead, last in (("Message Sam that", "I want you", "to shut it down"), ("Message Sam that", "I want you.", "To shut it down."),
@@ -237,10 +280,10 @@ def hung_up(late=False):
 timed("he hangs up in the middle of a sentence: it is not the beginning of the next call", hung_up)
 timed("the next call opens before his last words come back: only the new words count", lambda: hung_up(True))
 
-def stopped():
-    """The Stop button interrupts a read, without closing this call. Only the next breath gets through."""
+def stopped(typed=False):
+    """Stop interrupts a read even before the first transcript. Only the next breath gets through."""
     reading, back, fresh = threading.Event(), threading.Event(), threading.Event()
-    was, heard, s = ears.read, [], call().s
+    was, heard, s = ears.read, [], listener() if typed else call().s
     def read(*a):
         if reading.is_set():
             return "fresh"
@@ -252,21 +295,29 @@ def stopped():
         if text == "fresh":
             fresh.set()
     ears.read = read
-    s.ears = e = ears.Ears(deliver, Fake(), whole=True)
+    s.ears = e = ears.Ears(deliver, Fake(), whole=True, want=dict(use="auto", device="auto"))
     try:
         chunk = (sound * 32767).clip(-32768, 32767).astype(np.int16).tobytes()
         e.up.wait(3)
         e.feed(chunk)
         blocked = reading.wait(3)
-        s.stop()
+        epoch = s.epoch
+        if typed:
+            s.written("Stop")
+        else:
+            s.stop()
         e.feed(chunk)
         back.set()
-        check("Stop while reading: only the new request reaches this same call", blocked and fresh.wait(3) and s.state == "live" and heard == ["fresh"], heard)
+        check(("Typed " if typed else "") + "Stop while reading: only the new request reaches this same call",
+              blocked and fresh.wait(3) and s.state == "live" and heard == ["fresh"], heard)
+        if typed:
+            check("a typed Stop before the first transcript keeps the idle call", s.epoch == epoch and not s.terppilot.halted and s.jobs.empty(), s.epoch)
     finally:
         back.set()
         e.close()
         s.state, ears.read = "over", was
 stopped()
+stopped(typed=True)
 
 def delivering(stage):
     """Stop after recognition but before local playback checks or the final handoff to the planner return."""

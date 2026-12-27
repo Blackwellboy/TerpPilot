@@ -38,6 +38,10 @@ class Declined(Trouble):
     """He was asked and said no. That ends the request: the brain does not get to try the same thing again."""
 
 
+class ReplyExpired(Declined):
+    """This particular reply timed out before dispatch. Its approval cannot be reused."""
+
+
 def patient(do, wait=1.0):
     """File Explorer or a virus scanner can have a file open for a moment, above all one that was written or moved just now. Then it is tried again."""
     end = time.monotonic() + wait

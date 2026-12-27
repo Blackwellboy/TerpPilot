@@ -599,6 +599,7 @@ class Watch:
         self.review_pending = bool(self.agents and not previous and not first and MANAGE.search(order(goal))
                                    and not any(step.get("do") == "agent" for step in s.terppilot.steps)
                                    and any(state == "needs_you" for rows in self.last.values() for _, state, _ in rows))
+        self.poll_at = time.monotonic() + self.delay
 
     @property
     def line(self):
@@ -715,8 +716,14 @@ class Watch:
         """Wait on the real queue. A new order has priority, even if the
         watched state changed while we read it. No planner calls while idle."""
         while self.epoch == s.epoch and s.standing is self:
+            # Only a check starts another interval. A steady trickle of
+            # short jobs must not postpone it forever. Even when overdue,
+            # take any queued order first. Never spin while he is talking.
+            left = max(0., self.poll_at - time.monotonic())
+            if not left and (s.pending or s.dictation.on or getattr(s, "head", None)):
+                left = .25
             try:
-                return s.jobs.get(timeout=self.delay)
+                return s.jobs.get(timeout=left)
             except queue.Empty:
                 pass
             if self.epoch != s.epoch or s.standing is not self:
@@ -741,6 +748,7 @@ class Watch:
                 if self.agents and isinstance(e, (ConnectionError, TimeoutError)):
                     again = self.delay == 10
                     self.delay = min(60, self.delay * 2)
+                    self.poll_at = time.monotonic() + self.delay
                     if again:
                         s.push(t="working", text=self.line + ". Say Stop to finish.")
                     continue
@@ -753,6 +761,7 @@ class Watch:
             if not self.error:
                 if self.agents and self.delay > 10:
                     self.delay = 10
+                self.poll_at = time.monotonic() + self.delay
                 if self.managing:
                     self.alerts = self.pending_alerts(now)
                     self.retry.intersection_update({name for name, _ in self.alerts})
@@ -1282,6 +1291,24 @@ def ply(line):
     return 0
 
 
+def numbered_moves(line):
+    for pair in PAIR.finditer(line):
+        first = 2 * int(pair[1]) - (0 if pair[2] else 1)
+        for offset, move in enumerate(pair[0].rsplit(".", 1)[1].split()):
+            yield first + offset, move.rstrip("+#!?")
+
+
+def move_marks(lines):
+    """Compare the same moves across a whole list, a pair or a single half move."""
+    marks = set()
+    for line in lines:
+        if line[:1].isdigit() and len(line) < 8192 and HISTORY.fullmatch(line):
+            marks.update(numbered_moves(line))
+        elif MOVE_NUMBER.match(line) or MOVE_LIST.fullmatch(line):
+            marks.add((0, line.lower()))
+    return marks
+
+
 # A move table can expose a number, White and Black as distinct controls.
 # These cells count only as progress. They cannot supply an outcome or a turn.
 MOVE_CELL = re.compile(SAN)
@@ -1331,6 +1358,75 @@ def table_ply(window, positions=()):
             best = max(best, 2 * number - (0 if black or moves == 2 else 1))
         previous, last = i + 1 + moves, number
     return best
+
+
+SQUARE_BUTTON = re.compile(r"square ([a-h][1-8])", re.I)
+OTHER_BOARD = re.compile(r"(?:(?:other|spectator|another|archived|recent) (?:game|match)s?|analysis|replay|scoreboard)[:.]?", re.I)
+
+
+def square_button(row):
+    if row.get("role") == "Button" and not row.get("is_password"):
+        if square := SQUARE_BUTTON.fullmatch((row.get("label") or "").strip()):
+            return square[1].lower()
+    return ""
+
+
+def grid_bounds(window, positions):
+    if not positions or getattr(window, "partial", False):
+        return None
+    rows = getattr(window, "body", None) or ()
+    squares = [(square, r.get("at")) for r in rows if (square := square_button(r))]
+    if len(squares) != 64 or len(dict(squares)) != 64 or any(not at for _, at in squares):
+        return None
+    # A second set of square controls, or a list of suggestions, is not a grid.
+    xs = {at[0] for _, at in squares}
+    ys = {at[1] for _, at in squares}
+    if len(xs) != 8 or len(ys) != 8 or len({tuple(at[:2]) for _, at in squares}) != 64:
+        return None
+    left, top = min(xs), min(ys)
+    right, bottom = max(at[2] for _, at in squares), max(at[3] for _, at in squares)
+    gap = (right - left) / 4
+    if not all(pos[0] < right and pos[2] > left and top - gap <= pos[1] <= bottom + gap for pos in positions):
+        return None
+    return left, top, right, bottom, gap
+
+
+def side_moves(window, positions):
+    """One split move list just beside a complete board. Never a result or a turn."""
+    if not (bounds := grid_bounds(window, positions)):
+        return None
+    left, top, right, bottom, gap = bounds
+    if any(PREVIOUS_GAME.fullmatch(s) or OTHER_BOARD.fullmatch(s) or ply(s) for s in board_text(window)):
+        return None
+    # Require a single list from move one, with no omitted or unrelated rows.
+    rows = window.body
+    values = [str(r.get("label") or r.get("value") or "").strip()
+              if r.get("role") in ("Text", "Button") and not r.get("is_password") else "" for r in rows]
+    numbers = [i for i, v in enumerate(values) if MOVE_INDEX.fullmatch(v) and i + 1 < len(rows) and MOVE_CELL.fullmatch(values[i + 1])]
+    if not numbers:
+        return ()
+    moves, start = [], numbers[0]
+    first = rows[start].get("at")
+    if not first or not (right <= first[0] <= right + gap or left - gap <= first[2] <= left) or not top - gap <= first[1] <= bottom:
+        return None
+    for i in numbers:
+        at = rows[i].get("at")
+        if not at or not same_column(first, at) or i != start + len(moves) // 2 * 3 or values[i] != f"{len(moves) // 2 + 1}.":
+            return None
+        for j in range(i + 1, min(i + 3, len(rows))):
+            if not MOVE_CELL.fullmatch(values[j]):
+                break
+            spot = rows[j].get("at")
+            if not spot or spot[0] < at[2] or spot[1] >= at[3] or spot[3] <= at[1]:
+                return None
+            moves.append(values[j].rstrip("+#?!"))
+    return tuple(moves) if table_ply(window) == len(moves) else None
+
+
+def confirms_press(move, source, destination):
+    if move in ("O-O", "O-O-O"):
+        return source in ("e1", "e8") and destination == ("g" if move == "O-O" else "c") + source[1]
+    return source != destination and move.split("=")[0].endswith(destination)
 
 
 NEW_GAME = re.compile(
@@ -1402,7 +1498,10 @@ def board_positions(window):
     return turns or counts or {at for line, at in lines if ply(line)}
 
 
-def board_evidence(window, positions, *, previous=None):
+PREVIOUS_GAME = re.compile(r"(?:previous|prior|last|past|completed|finished) (?:game|match)s?[:.]?|(?:game|match) history[:.]?", re.I)
+
+
+def board_evidence(window, positions, outside=None, *, previous=None):
     """Bind freshness, progress and proof to one panel. A previous game's
     score cannot make an identical score on this board look old. A result
     seen elsewhere without its own move list remains ambiguous."""
@@ -1416,6 +1515,8 @@ def board_evidence(window, positions, *, previous=None):
                 continue
         elif ply(line) or MOVE_NUMBER.match(line) or MOVE_LIST.fullmatch(line):
             history.append(at)
+            if outside is not None:
+                outside.add(line)
         if FINISH.fullmatch(line) and outcome(line):
             other.append((line, at))
     if previous is not None:
@@ -1423,6 +1524,44 @@ def board_evidence(window, positions, *, previous=None):
                         and not any(same_column(at, pos) for pos in positions))
     ambiguous = any(line not in local and not any(same_column(at, pos) for pos in history) for line, at in other)
     return local, ambiguous
+
+
+def anchored_turn(window, positions):
+    if getattr(window, "partial", False):
+        return ""
+    turns = [(line.casefold(), at) for line, at in positioned_lines(window) if current_turn(line)]
+    if len(positions) == len(turns) == 1 and turns[0][1] in positions:
+        return turns[0][0]
+    return ""
+
+
+def compact_moves(lines):
+    """One uninterrupted printed record, starting at move one."""
+    lists = [line for line in lines if ply(line)]
+    if len(lists) != 1:
+        return ()
+    moves = []
+    for number, move in numbered_moves(lists[0]):
+        if number != len(moves) + 1:
+            return ()
+        moves.append(move)
+    return tuple(moves) if len(moves) == ply(lists[0]) else ()
+
+
+def sole_record(window, lines, turn):
+    # Changing layouts needs stronger evidence than a normal progress read.
+    # Reject a second (even unpositioned) record, split list or other game.
+    if getattr(window, "partial", False):
+        return False
+    texts = board_text(window)
+    texts.extend(str(r.get(field) or "").strip() for r in window.body
+                 if r.get("role") == "Button" and not r.get("is_password") for field in ("label", "value"))
+    if any(PREVIOUS_GAME.fullmatch(s) or OTHER_BOARD.fullmatch(s) or MOVE_INDEX.fullmatch(s)
+           or MOVE_CELL.fullmatch(s) or MOVE_NUMBER.match(s) or MOVE_LIST.fullmatch(s) for s in texts):
+        return False
+    return ([s for s in texts if ply(s)] == [s for s in lines if ply(s)]
+            and [s.casefold() for s in texts if current_turn(s)] == ([turn] if turn else [])
+            and decisions(texts) == decisions(lines))
 
 
 class Match:
@@ -1438,8 +1577,14 @@ class Match:
         self.where, self.played = target(window), False
         self.mate = ""
         self.positions = board_positions(window)
-        lines, _ = board_evidence(window, self.positions)
+        self.history = set()
+        self.live_pair = {}
+        self.printed, self.joined = (), 0
+        self.turn = ""
+        self.unclear = self.side_bound = False
+        lines, _, _ = self._panel(window)
         self.earlier = decisions(lines)
+        self.beside, self.taps = side_moves(window, self.positions), ()
         self.high, self.ply, self.ours, self.theirs, self.cues = self.status(lines)
         self.ply = max(self.ply, table_ply(window, self.positions))
         self.bound = bool(self.high or self.ply or self.ours or self.theirs or self.cues or any(map(current_turn, lines)))
@@ -1503,14 +1648,105 @@ class Match:
     def away(self, window):
         return self.lost or self.bound and self.where != target(window)
 
+    def _continuous(self, window, lines, printed, turn, joining):
+        """Keep checking the entire record before subsequent inputs too."""
+        known = self.beside if joining else self.printed
+        if not known or printed[:len(known)] != known:
+            return False
+        if self.side_bound and not grid_bounds(window, self.positions):
+            return False
+        # A layout change cannot supply a new move. Only the presses
+        # corroborated by adjacent() can establish the initial record.
+        if joining and (printed != known or len(known) != self.ply):
+            return False
+        if not sole_record(window, lines, turn):
+            return False
+        if decisions(lines):
+            # The very line shared with a closed history panel is still
+            # ambiguous as a source of its score. Wait for another move.
+            return self.joined > 0 and not turn and (self.side_bound or len(printed) > self.joined)
+        return bool(turn and (turn == self.turn or self.joined and len(printed) > len(known)))
+
+    def _panel(self, window):
+        """A history panel can slide into the live column while a board redraws.
+        Remember only the other panel's move rows, never its result strings."""
+        outside = set()
+        lines, ambiguous = board_evidence(window, self.positions, outside)
+        if not self.positions:
+            return lines, ambiguous, False
+        # Two boards can occupy the same tab. Compare overlapping plies,
+        # keeping both halves of our most recent pair across partial reads.
+        moves, elsewhere = move_marks(lines), move_marks(outside)
+        number = max((n for n, _ in moves), default=0)
+        latest = {m for m in moves if number and (m[0] + 1) // 2 == (number + 1) // 2}
+        prior = max(self.live_pair.items(), default=None)
+        replaced = bool(prior and number and (number < prior[0] or any(
+            n in self.live_pair and self.live_pair[n] != move for n, move in moves)))
+        # Do not break play over stale OCR in an older row. A contradiction
+        # in the current pair does matter. The result and recap have separate
+        # checks, so conflicting mating notation cannot invent a final move.
+        conflict = len(dict(latest)) != len(latest) and (any(map(current_turn, lines)) or not decisions(lines))
+        shifted = moves & (self.history - elsewhere)
+        printed = compact_moves(lines) if number else ()
+        turn = anchored_turn(window, self.positions) if printed else ""
+        # A whole new pair can coincide with a disappearing history panel.
+        # Require our actual press and reply on the very same live line.
+        pair = bool(shifted and prior and prior[0] == len(self.printed) and prior[0] % 2 == 0
+                    and number == len(printed) == prior[0] + 2 and all(n > prior[0] for n, _ in shifted)
+                    and self.side != "black" and (OUR_TURN.search(turn) or turn.startswith("white"))
+                    and len(self.taps) == 2 and confirms_press(printed[-2], *self.taps))
+        joining = self.side_bound and number > 0 and not self.joined
+        changed = bool(self.joined or pair or joining) and not self._continuous(window, lines, printed, turn, joining)
+        if pair and not changed:
+            shifted.clear()
+        if shifted and prior and len(shifted) == 1 and number == prior[0] + 1 and next(iter(shifted))[0] == number:
+            # A common opening can repeat the last move in the old game.
+            # It must actually extend our own move on the same printed line.
+            if any(prior in (row := move_marks([line])) and shifted <= row for line in lines):
+                shifted.clear()
+        displaced = (changed or replaced or conflict or bool(shifted)
+                     or self.tracking and any(PREVIOUS_GAME.fullmatch(s) for s in lines)
+                     or bool(self.history and not outside and not moves and decisions(lines)
+                             and not table_ply(window, self.positions)))
+        # Once an adjacent list has corroborated our own move, never
+        # keep clicking on a replacement position in the same tab.
+        if self.side_bound and not (joining or self.joined):
+            latest_side = side_moves(window, self.positions)
+            if latest_side or not decisions(lines):
+                displaced |= latest_side is None or latest_side[:len(self.beside)] != self.beside
+        elif self.unclear and not moves:
+            # A blank animation between two layouts is not recovery.
+            displaced = True
+        self.unclear = displaced
+        if not displaced:
+            if latest and not decisions(lines):
+                if pair or joining:
+                    self.joined = number
+                if not prior or number > prior[0]:
+                    self.taps = ()
+                self.printed, self.turn = printed, turn
+                self.live_pair.update(latest)
+                self.live_pair = {n: san for n, san in self.live_pair.items() if (n + 1) // 2 == (number + 1) // 2}
+                self.history.difference_update(moves)
+            if elsewhere:
+                self.history = set(sorted(elsewhere - moves)[-16:])
+        return lines, ambiguous, displaced
+
+    @property
+    def tracking(self):
+        return self.unclear or self.side_bound or bool(self.live_pair or self.history)
+
+    def displaced(self, window):
+        return self._panel(window)[2]
+
     def result(self, ending, window):
-        if not self.played or window is None or self.where != target(window):
+        if not self.played or window is None or self.where != target(window) or self.displaced(window):
             return ""
         return result(ending, window, self.earlier, self.side, self.positions)
 
     def evidence(self, window):
-        lines, ambiguous = board_evidence(window, self.positions)
-        return set() if ambiguous else fresh_decisions(decisions(lines), self.earlier)
+        lines, ambiguous, displaced = self._panel(window)
+        return set() if ambiguous or displaced else fresh_decisions(decisions(lines), self.earlier)
 
     def terminal(self, window, acted, *, reread=None):
         """For a recap, stop locally at a new full result line. None means
@@ -1518,7 +1754,9 @@ class Match:
         if not window or self.where != target(window):
             return None
         self.played |= acted
-        lines, ambiguous = board_evidence(window, self.positions)
+        lines, ambiguous, displaced = self._panel(window)
+        if displaced:
+            return ""
         visible = decisions(lines)
         fresh = fresh_decisions(visible, self.earlier)
         turn = any(current_turn(line) for line in lines)
@@ -1566,8 +1804,8 @@ class Match:
         color, points = ("white", "1-0") if n % 2 else ("black", "0-1")
         if not re.fullmatch(rf"(?:checkmate|{points}|{color} (?:has )?(?:won|wins?)(?: by checkmate)?)[.!]?", score, re.I):
             return None
-        lines, ambiguous = board_evidence(window, self.positions)
-        if ambiguous or sum(ply(line) >= n for line in lines) != 1 or table_ply(window, self.positions) >= n:
+        lines, ambiguous, displaced = self._panel(window)
+        if ambiguous or displaced or sum(ply(line) >= n for line in lines) != 1 or table_ply(window, self.positions) >= n:
             return None
         marks, moves = [], []
         for text, at in positioned_lines(window):
@@ -1584,6 +1822,32 @@ class Match:
             if nearby(marks[0], at):
                 return f"{(n + 1) // 2}{'.' if n % 2 else '...'}{move}", at
         return None
+
+    def square(self, square):
+        """Use only the controls actually pressed, never a planner's target text."""
+        self.taps = (*self.taps[-1:], square) if square else ()
+
+    def adjacent(self, window):
+        # An instant reply can leave “Your turn” unchanged. The first new
+        # move must match our own destination, with at most one reply.
+        before = self.beside
+        if before is None:
+            return 0
+        now = side_moves(window, self.positions)
+        if now is None or now[:len(before)] != before:
+            if not self.side_bound:
+                self.beside = None
+            self.taps = ()
+            return 0
+        if now == before:
+            return 0
+        taps, self.taps = self.taps, ()
+        self.beside = now
+        if len(taps) == 2 and len(now) <= len(before) + 2 and confirms_press(now[len(before)], *taps):
+            self.side_bound = True
+            self.turn = anchored_turn(window, self.positions)
+            return len(now)
+        return 0
 
     def advance(self, window, acted, changed):
         if self.launching:
@@ -1605,9 +1869,14 @@ class Match:
         self.played |= acted
         if not self.positions:
             self.positions = board_positions(window)
-        lines, _ = board_evidence(window, self.positions)
+        lines, _, displaced = self._panel(window)
+        if displaced:
+            self.verified = False
+            return False
         number, count, ours, theirs, cues = self.status(lines)
         count = max(count, table_ply(window, self.positions))
+        if not (number or count or self.history) and self.beside is not None:
+            count = self.adjacent(window)
         handoff = self.ours and not self.theirs and theirs and not ours
         if number or self.high or count or self.ply:
             self.verified = number > self.high or count > self.ply

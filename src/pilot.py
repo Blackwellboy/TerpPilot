@@ -3236,7 +3236,7 @@ class TerpPilot:
             return dict(status=status, say=say, steps=self.steps, calls=calls, repairs=repairs,
                         first_action_ms=self.first, total_ms=round(1000 * total), focus_ms=round(self.focus_ms), **extra)
 
-        def board_ending(queued=False):
+        def board_ending():
             # A recap needs no further action or call. Recheck a result on
             # this board even if another click was already in the answer.
             if not self.window or left_target():
@@ -3246,8 +3246,6 @@ class TerpPilot:
                     self.check()
                     self.window.read()
                     self.check()
-                if queued:
-                    reread()
                 score = game.terminal(self.window, len(self.steps) > had, reread=reread)
                 if score is None:
                     return None
@@ -3391,8 +3389,22 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
-                    if game and game.recap and len(self.steps) > had and step.get("do") != "look":
-                        if final := board_ending(queued=True):
+                    if game and (game.tracking or game.recap and len(self.steps) > had) and step.get("do") != "look":
+                        if not self.window or left_target():
+                            return finish("stopped", "")
+                        self.check()
+                        try:
+                            self.window.read()
+                        except Stop:
+                            return finish("unverified", "I couldn't read the final position.")
+                        if left_target():
+                            return finish("stopped", "")
+                        if game.displaced(self.window):
+                            # Drain the rest of the answer. Even after recovery
+                            # these control numbers could belong to a replay.
+                            ending = dict(do="look")
+                            continue
+                        if game.recap and len(self.steps) > had and (final := board_ending()):
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
@@ -3465,6 +3477,7 @@ class TerpPilot:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
                         prior = progress.before(self.window, step, goal, mode) if progress and not game else None
+                        tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
@@ -3473,6 +3486,7 @@ class TerpPilot:
                             self.act(step, self.window, meant, **pin)
                         except Changed as e:
                             prior = None
+                            tapped = None
                             self.goes_on = None         # he has just answered about it
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
@@ -3484,6 +3498,8 @@ class TerpPilot:
                             continue
                         finally:
                             self.goes_on = None
+                        if game and len(self.steps) == recorded + 1:
+                            game.square(tapped)
                         self.form.after(step)
                         if prior and len(self.steps) == recorded + 1:
                             actions.append((self.steps[-1], prior))
@@ -3528,6 +3544,15 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 except PermissionError as e:
+                    if (isinstance(e.__cause__, pc.ReplyExpired) and mode == "sessions"
+                            and step.get("do") == "agent" and step.get("act") in ("ask", "send")
+                            and (returning or self.session_report)):
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        # End the pass before any further steps run. The watch
+                        # retains its observed baseline, never this proposal.
+                        self.first_sessions = self.session_report
+                        return finish("waiting", "The reply timed out. I didn't send it. I'm still watching your sessions.", expired_reply=True)
                     ending = dict(zip(("do", "say"), self.sorry(e)))
                 except small.Which as e:
                     ending = dict(do="ask", say=str(e))
@@ -3852,8 +3877,25 @@ class TerpPilot:
                         view = game.wait_for_board(self.window, view, lambda: self.halted or self.gone(), look)
                         if view is None:
                             return finish("stopped", "")
-                if game and not game.launching and game.recap and (final := board_ending()):
-                    return final
+                if game and not game.launching:
+                    # A narrow layout can briefly put a history panel where
+                    # the board was. Wait locally, never play on that panel.
+                    if game.tracking and game.displaced(self.window):
+                        for _ in range(10):
+                            if self.halted or self.gone() or left_target():
+                                return finish("stopped", "")
+                            time.sleep(.08)
+                            if self.halted or self.gone() or left_target():
+                                return finish("stopped", "")
+                            view = look()
+                            if self.halted or self.gone() or left_target():
+                                return finish("stopped", "")
+                            if not game.displaced(self.window):
+                                break
+                        else:
+                            return finish("unverified", "I can't tell the live board from a previous game.")
+                    if game.recap and (final := board_ending()):
+                        return final
             except Stop as e:
                 if not desktop:
                     raise
