@@ -104,6 +104,198 @@ check("keys that lie in the folder go nowhere", list(s.hand("secrets")[0]) == ["
 def broken(*a): raise pc.Trouble("the disk is full")
 
 
+def lamp_skill():
+    folder = HOME / "switch-test"
+    x = Fake(folder=folder, place=str(folder), name="lamp-note", called="lamp note", key="lampnote", by="", of=lambda: "", about="Write a note", alone=False,
+             mark="same", texts={"SKILL.md": "Only after review."}, others=[], programs=lambda: [], odd=lambda: [], read=lambda: x)
+    return x
+
+
+def switch_failures():
+    """A saved yes, then a disk that cannot save a switch. The disk and the skill both live in memory."""
+    from unittest.mock import patch
+    x = lamp_skill()
+    goal = "use my lamp note skill"
+    def start():
+        s = skills.Skills(host)
+        s.there = lambda: [x]
+        return s
+    def change(on):
+        if voice:
+            return s.serve(s.quick("switch my lamp note skill " + ("on" if on else "off")))
+        s.clicked(dict(t="skills", do="switch", id=x.place, on=on))
+        return sent[-1]["rows"][0]
+    for voice in (True, False):
+        route = "voice" if voice else "settings"
+        disk, sent, asked = {}, [], []
+        host = Fake(data=x.folder, terppilot=Fake(guest=None, open=False, goal=goal), push=lambda **m: sent.append(m), log=lambda *a, **k: None, approve=lambda *a, **k: asked.append(a) or True)
+        with patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})), patch.object(parts, "asked", return_value=""):
+            s = start()
+            s.serve(dict(do="skill", name=x.name))
+            with patch.object(pc, "keep", broken):
+                error = why(lambda: change(True)) if voice else change(True).get("wrong", "")
+                check(f"{route}: failed redundant on preserves the original approval", error and s.known(x) and start().known(x) and not s.off, error)
+                error = why(lambda: change(False)) if voice else change(False).get("wrong", "")
+                check(f"{route}: failed off warns that the old yes can return", "restart" in error and len(asked) == 1 and start().known(x), error)
+                s.clicked(dict(t="skills", do="list"))
+                row = sent[-1]["rows"][0]
+                check(f"{route}: off now, no cached text, and a retry without enabling", not row["on"] and not row["known"] and row.get("retry") and not s.page and "Only after review." not in s.guide(goal) and "off" in why(lambda: s.hand(x.name)), row)
+            change(False)
+            s.clicked(dict(t="skills", do="list"))
+            check(f"{route}: a successful write clears the warning and retry", not {"wrong", "retry"} & sent[-1]["rows"][0].keys())
+            s = start()
+            check(f"{route}: retry survives restart", x.place in s.off and not s.known(x) and "switched off" in s.guide(goal))
+            with patch.object(pc, "keep", broken):
+                error = why(lambda: change(True)) if voice else change(True).get("wrong", "")
+                check(f"{route}: failed on leaves it off, with no new yes", error and x.place in s.off and x.place in start().off and not s.known(x) and len(asked) == 1 and (voice or not sent[-1]["rows"][0]["on"]), error)
+            change(True)
+            s = start()
+            check(f"{route}: enabling after retry still needs a new yes", x.place not in s.off and "Only after review." not in s.guide(goal) and "Only after review." in s.hand(x.name)[0]["SKILL.md"] and len(asked) == 2)
+
+
+def reload_after_failed_off():
+    """Switch the whole add-on off and on in one running session, with the old grant still on disk."""
+    import choices
+    from host import Host
+    from unittest.mock import patch
+    x, disk, asked = lamp_skill(), {}, []
+    h = Host.__new__(Host)
+    h.data, h.addons, h.failed = x.folder, {}, {}
+    h.push = h.log = lambda *a, **k: None
+    h.approve = lambda what, *a, **k: asked.append(what) or True
+    # With the planner waiting offline, refit only builds the requested add-on.
+    h.s = Fake(host=h, terppilot=Fake(guest=None, open=False, goal="use my lamp note skill"), active=False,
+               limited=True, introduce=lambda: None, refresh=lambda: None, log=h.log)
+    def setup(on):
+        return dict(brain=dict(use="none"), thinker=dict(use="none"), ears=dict(use="off"), voice=dict(use="none"),
+                    addons=dict(use=["skills"], leave_out=["privacy"] + ([] if on else ["skills"])))
+    def toggle(on):
+        with patch.object(parts, "now", return_value=setup(not on)):
+            swap, _ = choices.refit(h.s, setup(on), lambda: False)
+            swap()
+    with patch.object(choices.extras, "switched", return_value={}), patch.object(parts, "asked", return_value=""), \
+            patch.object(skills, "data", side_effect=lambda path: json.loads(disk.get(path, "{}"))), \
+            patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: text})):
+        toggle(True)
+        before = h.skills
+        before.there = lambda: [x]
+        old = before.hand(x.name)[2]
+        with patch.object(pc, "keep", broken):
+            before.clicked(dict(t="skills", do="switch", id=x.place, on=False))
+            check("failed Off leaves a stale grant on disk but blocks it now", json.loads(disk[before.path])[x.place]["grant"] == old and why(lambda: before.check_hand(old)))
+            toggle(False)
+            check("Your skills was removed from the running host", "skills" not in h.addons)
+            toggle(True)
+        after = h.skills
+        after.there = lambda: [x]
+        check("reloading Your skills cannot restore a revoked worker grant", why(lambda: after.check_hand(old)) and x.place in after.off
+              and not after.known(x) and "Only after review." not in after.guide(h.goal) and len(asked) == 1)
+        after.clicked(dict(t="skills", do="switch", id=x.place, on=True))
+        check("turning the skill itself on still needs a fresh yes", not after.known(x) and why(lambda: after.check_hand(old)) and len(asked) == 1)
+        fresh = after.hand(x.name)[2]
+        check("a fresh yes after reloading authorizes only the new job", len(asked) == 2 and fresh != old
+              and not why(lambda: after.check_hand(fresh)) and why(lambda: after.check_hand(old)))
+
+
+def late_skill_answers():
+    """Change Settings while the approval card is open. Return its old Yes only after the switch has finished."""
+    from unittest.mock import patch
+    x, goal = lamp_skill(), "use my lamp note skill"
+    def switch(on):
+        s.clicked(dict(t="skills", do="switch", id=x.place, on=on))
+    def approve(what, item="", many=()):
+        asked.append(what)
+        if len(asked) == 1:
+            if mode == "unsaved off":
+                with patch.object(pc, "keep", broken):
+                    switch(False)
+            else:
+                switch(False)
+                if mode == "off then on":
+                    switch(True)                 # the folder, text and mark are unchanged
+        return True
+    def use():
+        if worker:
+            team.serve(dict(do="work", act="start", name="notes", ask="Write a lamp note with my skill", skill=x.name))
+        else:
+            s.serve(dict(do="skill", name=x.name))
+    for worker in (False, True):
+        for mode in ("saved off", "unsaved off", "off then on"):
+            label = ("worker" if worker else "planner") + ", " + mode
+            disk, asked, jobs = {}, [], []
+            host = Fake(data=x.folder, terppilot=Fake(guest=None, open=False, goal=goal), said="have an agent write a lamp note with my skill", push=lambda **k: None, log=lambda *a, **k: None, approve=approve)
+            with patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})), patch.object(parts, "asked", return_value=""):
+                s = host.skills = skills.Skills(host)
+                s.there = lambda: [x]
+                team = workers.Workers.__new__(workers.Workers)
+                team.host, team.todo = host, Fake(put=jobs.append)
+                team.add = lambda name, ask, **more: Fake(name=name, **more)   # only the handoff, never a live job
+                error = why(use)
+                check(f"{label}: late yes cannot restore approval or disclose the skill", error and asked == ["Use your skill lamp note"]
+                      and not s.known(x) and x.place not in s.yes and not skills.Skills(host).known(x) and not s.page and not s.followed(goal)
+                      and "Only after review." not in s.guide(goal) and not jobs, (error, asked, s.yes, s.page, jobs))
+                check(f"{label}: the switch and retry state survive the late answer", (x.place in s.off) == (mode != "off then on")
+                      and (x.place in s.unsaved_off) == (mode == "unsaved off") and (x.place in skills.Skills(host).off) == (mode == "saved off"))
+                if mode != "off then on":
+                    switch(True)
+                error = why(use)
+                delivered = len(jobs) == 1 and jobs[0].guide[0] == x.texts if worker else "Only after review." in s.page and s.followed(goal) == s.page
+                check(f"{label}: a fresh yes allows the same skill", not error and len(asked) == 2 and delivered and skills.Skills(host).known(x), (error, asked, jobs))
+
+
+def switch_during_use():
+    """Settings changes before the planner gets the suggestion, the approval comes back, or the second copy is saved."""
+    from unittest.mock import patch
+    root = HOME / "during-use"
+    a, b = root / "first", root / "second"
+    draft = "NAME: Lamp note\nDESCRIPTION: Write a lamp note.\nTEXT:\nKeep this private."
+    host = Fake(data=root, said="make a skill for writing lamp notes", terppilot=Fake(guest=None, open=False, goal="", check=lambda: None),
+                push=lambda **k: None, log=lambda *a, **k: None, approve=lambda *a, **k: True, brain=lambda role: Fake(ask=lambda prompt: dict(final=draft)))
+    with patch.object(skills, "PLACES", [a, b]), patch.object(skills, "NEW", [(root, a, "First"), (root, b, "Second")]), patch.object(parts, "asked", return_value=""):
+        put("release-notes", NOTES, a)
+        s = skills.Skills(host)
+        x = s.agree("release-notes")
+        goal = "write the release notes for this version"
+        check("an unchanged skill is still suggested", x.about[:160] in s.guide(goal))
+        def during_lookup(at):
+            s.switch(x, False)
+            return True
+        with patch.object(os.path, "isdir", during_lookup):
+            hint = s.guide(goal)
+        check("off during suggestion lookup withholds the name and description", x.place in s.off and x.name not in hint and x.about[:160] not in hint, hint)
+
+        put("twin", "Private instructions.", b)
+        s.looked = 0
+        def forget_twin(*args, **kwargs):
+            put("twin", "Private instructions.", a)       # the other copy now comes first
+            s.looked = 0
+            s.serve(s.quick("forget my twin skill"))
+            return True
+        with patch.object(host, "approve", forget_twin):
+            error = why(lambda: s.serve(dict(do="skill", name="twin")))
+        check("forgetting the other copy retires the pending yes", error and not s.page and not s.followed("") and str(b / "twin") not in skills.Skills(host).yes, (error, s.page))
+
+        s.lately = lambda: []
+        s.make("lamp-note")
+        lamp = s.like("lamp-note")[0]
+        keep = pc.keep
+        def during_write(path, data):
+            if path == b / "lamp-note/SKILL.md":
+                s.switch(lamp, False)
+            return keep(path, data)
+        draft = draft.replace("Keep this private.", "Replacement text.")
+        with patch.object(pc, "keep", during_write):
+            why(lambda: s.make("lamp-note"))
+        fresh = skills.Skills(host)
+        copies = {str(at / "lamp-note") for at in (a, b)}
+        check("off during replacement stays off for both copies after restart", copies <= s.off and copies <= fresh.off and not copies.intersection(fresh.yes)
+              and "Replacement text." not in fresh.guide("use my lamp note skill"), (s.off, fresh.off, fresh.yes))
+
+
+switch_failures()
+reload_after_failed_off()
+late_skill_answers()
+switch_during_use()
 keep, pc.keep = pc.keep, broken; put("late", "---\nname: late\n---\nHi."); s.looked = 0; check("a full disk: it works all the same", "Hi." in opened("late")); pc.keep = keep
 s.path.write_text("[1", "utf-8"); check("a broken list means that he is asked again", skills.Skills(h).yes == {})
 
@@ -321,7 +513,82 @@ def ask(soak, app, goal, steps, page, yes=True, **write):
     return out[0], [(p["what"], p["item"]) for p in held], [m["what"] for m in soak.got("claude")[n:] if "Warm up" not in m["what"]]
 
 
+def pending_skill_pages():
+    """Change a skill after the planner opened it, while the window settles before the next question."""
+    from unittest.mock import patch
+    from horizon_script import Script
+    from injection_test import Driver, Page
+    goal, old, new = "use my lamp note skill", "LAMP_REVIEWED_BODY", "LAMP_REPLACEMENT_BODY"
+    secondary = "LAMP_FORMAT_BODY"
+    for mode in ("unchanged", "format.md", "off", "replaced", "reapproved", "preapproved off", "preapproved removed"):
+        x, disk, asked, settled = lamp_skill(), {}, [], []
+        x.texts["SKILL.md"] = old
+        if mode == "format.md":
+            x.texts["SKILL.md"] += "\nSee format.md."
+            x.texts["format.md"] = secondary
+        # Each read gives a snapshot. Replacing the source must not change the approved copy in memory.
+        def snapshot():
+            # A prior snapshot has its own reader, but the same backing files.
+            if "SKILL.md" not in x.texts:
+                raise FileNotFoundError()
+            return Fake(**dict(vars(x), texts=x.texts.copy()))
+        x.read = snapshot
+        page = Page(dict(role="Text", label="Draft"), title="Notes")
+        desk = Fake(describe=lambda w: "", current=lambda: page, known=lambda n: page, windows=list, rolling=lambda: False)
+        def plan(text):
+            if len(brain.prompts) == 1:
+                return [dict(do="skill", name=x.name)]
+            if mode == "format.md" and len(brain.prompts) == 2:
+                return [dict(do="skill", name=x.name, file="format.md")]
+            return [dict(do="ask", say="What else?")]
+        brain = Script(plan)
+        def settle():
+            if not settled and x.place in s.yes:
+                settled.append(len(brain.prompts))
+                if mode in ("off", "reapproved"):
+                    first = s.yes[x.place]
+                    s.clicked(dict(t="skills", do="switch", id=x.place, on=False))
+                    if mode == "reapproved":
+                        s.clicked(dict(t="skills", do="switch", id=x.place, on=True))
+                        fresh = s.agree(x.name)  # a new yes for identical files, without opening another planner page
+                        check("the new yes is current and distinct from the pending page's yes",
+                              s.current(fresh) and fresh.approval is not first and fresh.mark == first["mark"] and fresh.texts == x.texts)
+                elif mode == "replaced":
+                    x.mark, x.texts["SKILL.md"] = "changed", new
+            return page
+        page.settle = settle
+        with patch.object(parts, "NOW", parts.read(said={})), patch.object(parts, "asked", return_value=""), \
+                patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})):
+            p = pilot.TerpPilot(Driver(page), brain, lambda *a, **k: False)
+            host = p.host = Fake(data=x.folder, desktop=desk, terppilot=p, said=goal, quick=lambda *a: None, system=Fake(selected=lambda w: ""),
+                                 push=lambda **k: None, log=lambda *a, **k: None, approve=lambda what, *a, **k: asked.append(what) or True)
+            s = host.skills = skills.Skills(host)
+            s.there = lambda: [x]
+            host.owner = lambda do: s if do == "skill" else None
+            if mode.startswith("preapproved"):
+                s.agree(x.name)
+                think = p.think
+                def delayed(prompt, lines):
+                    if old in prompt:
+                        settled.append(len(brain.prompts))
+                        if mode == "preapproved off":
+                            s.clicked(dict(t="skills", do="switch", id=x.place, on=False))
+                        else:
+                            del x.texts["SKILL.md"]
+                    think(prompt, lines)
+                p.think = delayed
+            result = p.run(goal, page, 4, desk)
+        seen = [i for i, prompt in enumerate(brain.prompts, 1) if old in prompt]
+        formats = [i for i, prompt in enumerate(brain.prompts, 1) if secondary in prompt]
+        check(f"pending skill page, {mode}: only the still-approved text reaches the next planner question",
+              settled == ([0] if mode.startswith("preapproved") else [1]) and asked == ["Use your skill lamp note"] * (2 if mode == "reapproved" else 1) and not page.did
+              and seen == ([2] if mode in ("unchanged", "format.md") else []) and formats == ([3] if mode == "format.md" else [])
+              and not any(new in prompt for prompt in brain.prompts),
+              (settled, asked, seen, formats, page.did, result))
+
+
 def whole():
+    pending_skill_pages()
     import app as lib, soak_test as soak
     from injection_test import Page, box, button
     shutil.rmtree(A); shutil.rmtree(B)
@@ -683,6 +950,23 @@ def panel():
             js(f"{it('open skills')}.click();1"); T.until(lambda: on(key)); check("each with its switch, and whose it is", on(key) == "true" and "From the project vase" in text() and "Turns a list of changes" in text(), text()[:3000])
             js(f"{it(key)}.click();1"); T.until(lambda: "2 of 3 on" in text()); check("switched off: in the file, on the page, and his yes is gone", kept() == {key[6:]: dict(off=True)} and on(key) == "false", (kept(), on(key)))
             js(f"{it(key)}.click();1"); T.until(lambda: "3 of 3 on" in text()); check("and on again, without a yes", kept() == {} and on(key) == "true", kept())
+            from unittest.mock import patch
+            save = pc.keep
+            def full(path, *args, **kwargs):
+                if Path(path).name == "skills.json":
+                    raise pc.Trouble("the disk is full")
+                return save(path, *args, **kwargs)
+            # The warning and retry need to stay usable after the switch itself turns off.
+            retry = "retry " + key
+            with patch.object(pc, "keep", full):
+                js(f"{it(key)}.click();1")
+                T.until(lambda: "Try saving again" in text())
+                check("a failed save warns before restart", on(key) == "false" and kept() == {} and "A restart" in text(), text()[:1800])
+                check("retry is in the affected skill's alert", js(f"{it(retry)}?.closest('[role=alert]')?.contains({it(retry)})"))
+                check("the warning fits the panel", js("$('main').scrollWidth<=$('main').clientWidth"))
+            js(f"{it(retry)}.click();1")
+            T.until(lambda: "Try saving again" not in text())
+            check("retry saves off without turning the skill on", kept() == {key[6:]: dict(off=True)} and on(key) == "false", (kept(), on(key)))
             check("nothing sticks out", js("$('main').scrollWidth<=$('main').clientWidth")); trouble = [m for _, m in list(server.seen.queue) if m.get("t") in ("shell trouble", "shell crash")]; check("no trouble in the window", not trouble, trouble)
         except Exception:
             import traceback; traceback.print_exc(); check("the page test ran to its end", False)
