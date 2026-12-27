@@ -599,6 +599,70 @@ import Testing
         #expect(!p.continuesPlan("Continue"))
     }
 
+    @Test(arguments: [false, true])
+    func aDelayedSelectionIsCheckedOnceEvenAcrossContinue(_ afterPause: Bool) async {
+        let s = instanceForm()
+        var reads = 0
+        s.onPress = { page, row in page.at = row.id }
+        s.onRead = { page in
+            guard page.pressed == [2] else { return }
+            reads += 1
+            if reads == 2 { page.rows[1].selected = true }
+        }
+        let look = #"{"do":"look"}"#
+        let name = #"{"do":"set","id":1,"value":"demo"}"# + "\n" + look
+        let choose = #"{"do":"click","id":2,"on":"Ubuntu"}"# + "\n"
+        let imageAndDisk = choose + #"{"do":"set","id":4,"value":"32"}"# + "\n" + look
+        let project = #"{"do":"set","id":5,"value":"test"}"# + "\n" + look
+        let finish = #"{"do":"done","say":"Draft prepared.","expect":[{"id":5,"value":"test"}]}"#
+        let pause = (afterPause ? [name] : [name, imageAndDisk]) + Array(repeating: look, count: 7)
+        let rest = afterPause ? [imageAndDisk, project, finish] : [project, finish]
+        let (p, b) = pilot(Desk(s), pause + rest)
+        let request = "Prepare a draft instance with name demo, Ubuntu, disk size 32 and project test. Do not submit."
+        let first = await p.run(request, direct: true)
+        #expect(first?.status == .unproven && p.continuesPlan("Continue"))
+        #expect(b.asked.count == pause.count && s.did.count == (afterPause ? 1 : 3))
+        let next = await p.run("Continue", direct: true)
+        #expect(next?.status == .done && s.pressed == [2] && s.rows[1].selected == true)
+        #expect(s.did == ["set Name=demo", "press Ubuntu", "set Disk size=32", "set Project=test"])
+    }
+
+    @Test(arguments: ["button", "disabled", "tab", "form", "timeout", "stop"])
+    func anUnverifiedImageNeverRunsTheQueuedEditOrRetriesThePress(_ mode: String) async {
+        let s = instanceForm()
+        s.rows.append(Row(id: 6, kind: .button, label: "Continue", enabled: false, web: true))
+        s.rows.append(Row(id: 7, kind: .tab, label: "New instance", selected: true))
+        s.rows.append(Row(id: 8, kind: .tab, label: "New instance", selected: false))
+        let image = #"{"do":"click","id":2,"on":"Ubuntu"}"#
+        let disk = #"{"do":"set","id":4,"value":"32"}"#
+        let (p, b) = pilot(Desk(s), [image + "\n" + disk, image])
+        var reads = 0
+        s.onPress = { _, _ in }
+        s.onRead = { page in
+            guard !page.pressed.isEmpty else { return }
+            reads += 1
+            // A later good-looking snapshot cannot repair a contradictory first read.
+            let first = reads == 1
+            page.rows[1].selected = mode == "button" || (!first && mode != "timeout")
+            switch mode {
+            case "button": page.rows[5].enabled = true
+            case "disabled": page.rows[1].enabled = !first
+            case "tab": page.rows[6].selected = !first; page.rows[7].selected = first
+            case "form": page.rows[0].value = first ? "another draft" : ""
+            case "stop": p.halt()
+            default: break
+            }
+        }
+        let result = await p.run("Prepare a draft instance with Ubuntu and disk size 32. Do not submit.", direct: true)
+        #expect(s.did == ["press Ubuntu"] && s.pressed == [2] && s.rows[3].value.isEmpty)
+        #expect(!p.continuesPlan("Continue"))
+        switch mode {
+        case "timeout": #expect(result?.status == .unproven && b.asked.count == 1 && reads == 4)
+        case "stop": #expect(result?.status == .stopped && b.asked.count == 1)
+        default: #expect(result?.status == .ask && b.asked.count == 2)
+        }
+    }
+
     @Test(arguments: ["sibling", "unknown group", "different group", "two peers",
                       "other field", "replaced peer", "replaced group", "still selected", "peer value", "unnamed"])
     func onlyOneKnownSiblingMayClearWhenAnImageIsChosen(_ mode: String) throws {
@@ -820,6 +884,23 @@ import Testing
         let count = b.asked.count
         let repeated = await p.run("keep going", direct: true)
         #expect(repeated?.status == .ask && b.asked.count == count)
+    }
+
+    @Test(arguments: [false, true])
+    func aFinishedDirectShortcutRetiresOnlyTheEarlierOffer(_ discarded: Bool) async {
+        let s = form(), (p, b) = pilot(Desk(s), stalled)
+        let first = await p.run(goal, direct: true)
+        #expect(first?.say.contains("keep going") == true)
+        if discarded { p.forgetOpenedApp() }
+        let count = b.asked.count
+        #expect(p.continuesPlan("Continue"))
+        let probe = await p.run("play a song", quick: true, direct: true)
+        #expect(probe == nil && p.continuesPlan("Continue"))
+        _ = await p.run("scroll down", quick: true, guest: true)
+        #expect(p.continuesPlan("Continue"))
+        let shortcut = await p.run("scroll down", quick: true, direct: true)
+        #expect(shortcut?.status == .done && !p.continuesPlan("Continue"))
+        #expect(b.asked.count == count)
     }
 
     @Test(arguments: ["stop", "hang up", "privacy", "window", "url", "edit", "focus", "dialog", "title", "partial", "bundle"])

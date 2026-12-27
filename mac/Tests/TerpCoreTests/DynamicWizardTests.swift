@@ -89,17 +89,21 @@ import Testing
         }
     }
 
-    @Test(arguments: ["user value", "same id", "different project", "ambiguous disk", "reselect", "submit"])
+    @Test(arguments: ["user value", "same id", "different project", "ambiguous disk", "reselect", "submit",
+                      "new destination", "button enabled"])
     func aRedrawCannotAuthorizeAnOverwriteOrSubmission(_ mode: String) async {
         let edited = ["same id", "user value", "reselect", "submit"].contains(mode)
         let s = wizard { page in
             if mode != "same id" { page.rows[3].id = 14 }
             if edited { page.rows[3].value = "64" }
             if mode == "different project" { page.rows[4].value = "another project" }
+            if mode == "new destination" { page.rows[5].url = "https://example.org/change-project" }
+            if mode == "button enabled" { page.rows[5].enabled = true }
             if mode == "ambiguous disk" {
                 page.rows.append(Row(id: 15, kind: .field, label: "Disk size", web: true))
             }
         }
+        if mode == "button enabled" { s.rows[5].enabled = false }
         let next: String
         switch mode {
         case "same id": next = #"{"do":"set","id":4,"value":"32"}"#

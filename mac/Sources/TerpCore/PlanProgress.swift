@@ -38,7 +38,7 @@ struct PlanProgress {
                     // field changing with it could mean the form was replaced.
                     guard s.isBrowser, r.web, !s.url.isEmpty, !r.label.flat.isEmpty,
                           r.selected == false, s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
-                          let before = Form(s) else { return nil }
+                          let before = Form(s, checkingRadio: true) else { return nil }
                     radioBefore = before
                     selected = true
                 } else {
@@ -83,6 +83,15 @@ struct PlanProgress {
             key == s.key && bundle == s.bundle && page == s.url && !s.isClosed
         }
 
+        // A click may move focus before the browser publishes its selection.
+        // Only that unchanged, still-unselected form is safe to read again.
+        func awaitingRadio(_ s: Screen) -> Bool {
+            guard let before = radioBefore, s.isBrowser, s.url == page,
+                  s.row(id)?.selected == false, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  let now = Form(s, checkingRadio: true) else { return false }
+            return before.sameWindow(now) && before.fields == now.fields
+        }
+
         func matches(_ s: Screen) -> Bool {
             guard samePage(s),
                   let row = s.row(id), row.kind == kind, row.label == label,
@@ -91,7 +100,7 @@ struct PlanProgress {
             if let before = radioBefore {
                 guard s.isBrowser, row.web, row.enabled, row.selected == true,
                       s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
-                      let next = Form(s) else { return false }
+                      let next = Form(s, checkingRadio: true) else { return false }
                 return before.agrees(with: next, except: id)
             }
             if let selected { return row.selected == selected }
@@ -152,13 +161,16 @@ struct PlanProgress {
         let focus: Int?, selection: Int?, range: NSRange?
         private(set) var fields: [Int: Field]
 
-        init?(_ s: Screen, readingFill: Bool = false) {
+        init?(_ s: Screen, readingFill: Bool = false, checkingRadio: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
             key = s.key; bundle = s.bundle; page = s.url.hashValue; title = s.title.hashValue
             area = s.scrollAnchor
             focus = s.focused()?.id; selection = s.selection?.hashValue; range = s.textRange
             var visible: [Int: Field] = [:]
-            for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind) {
+            // A choice can enable Continue or change a link's destination. These
+            // actions must not count as fields or overlapping rows after a scroll.
+            for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind)
+                || (checkingRadio && r.web && r.kind.pressable) {
                 // Browser chrome and its address field aren't page inputs.
                 // Keep the full snapshot for continuation and pause checks.
                 if readingFill && (!r.kind.holdsText || (s.isBrowser && !r.web)) { continue }
@@ -166,6 +178,7 @@ struct PlanProgress {
                 var shape = Hasher(), value = Hasher()
                 shape.combine(r.kind.rawValue); shape.combine(r.hint)
                 shape.combine(r.web)
+                if checkingRadio { shape.combine(r.url) }
                 if r.kind == .radio {
                     shape.combine(r.radioGroup)
                     shape.combine(r.value) // only the selection may change
@@ -246,7 +259,7 @@ struct PlanProgress {
         private let id: Int
 
         init?(_ edit: inout Edit, on s: Screen) {
-            guard let before = edit.radioBefore, let now = Form(s) else { return nil }
+            guard s.currentPage == s.url, let before = edit.radioBefore, let now = Form(s, checkingRadio: true) else { return nil }
             form = now
             id = edit.mark.control
             if edit.matches(s) {
@@ -266,20 +279,22 @@ struct PlanProgress {
         }
 
         func unchanged(_ s: Screen) -> Bool {
-            s.isBrowser && Form(s) == form && s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1
+            s.isBrowser && s.currentPage == s.url && Form(s, checkingRadio: true) == form && s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1
         }
 
         func repeats(_ step: Step) -> Bool { step.act == "click" && step.id == id }
 
         func afterRedraw(_ s: Screen) -> Choice? {
-            guard !rebound, s.isBrowser, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
-                  let now = Form(s), form.rebindingBlank(to: now) == now else { return nil }
+            guard !rebound, s.isBrowser, s.currentPage == s.url, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  let now = Form(s, checkingRadio: true), form.rebindingBlank(to: now) == now else { return nil }
             return Choice(now, id: id)
         }
     }
 
-    mutating func redrawn(_ choice: Choice) {
-        if lastForm != nil { lastForm = choice.form }
+    mutating func redrawn(on screen: Screen) {
+        // Pause uses the normal form snapshot, not the transient radio
+        // comparison that also includes buttons and link destinations.
+        if lastForm != nil { lastForm = Form(screen) }
     }
 
     /// The next viewport may no longer contain the field. Keep its exact
