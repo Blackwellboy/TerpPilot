@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TerpCore
 
@@ -25,6 +26,103 @@ import Testing
         }
         s.onPress = { s, _ in s.rows[3].label = "Clock 12:01" }
         return s
+    }
+
+    // Each launch gets new browser identifiers and reopens the same private store.
+    private func launch(_ store: Store, window: Int, receipt: Bool = false) -> (Fake, Pilot) {
+        let s = wizard()
+        s.key = window
+        s.rows.append(Row(id: window + 10, kind: .tab, label: "Console", selected: true))
+        if receipt { s.onPress = { page, _ in page.rows[3].label = "Instance created" } }
+        let (p, _) = pilot(Desk(s), [click + "\n" + (receipt ? confirmed : changed)])
+        p.creationJournal = CreationJournal(store: Store(folder: store.folder))
+        p.approve = { _ in true }
+        return (s, p)
+    }
+
+    @Test(arguments: [false, true])
+    func anUncertainPressSurvivesRestartEvenAfterStop(_ stop: Bool) async {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (s, p) = launch(store, window: 1)
+        if stop { s.onPress = { [weak p] _, _ in p?.halt() } }
+        let first = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        if stop { #expect(first?.status == .stopped) }
+        else { #expect(first?.status == .unproven || first?.status == .ask) }
+
+        let (other, restarted) = launch(store, window: 2, receipt: true)
+        var asked = false
+        restarted.approve = { _ in asked = true; return true }
+        let retry = await restarted.run(goal, direct: true)
+        #expect(retry != nil && retry?.status != .done)
+        #expect(!asked && other.did.isEmpty)
+    }
+
+    @Test func aChangedReviewTabCannotClearTheEarlierWarning() async {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (_, p) = launch(store, window: 1)
+        _ = await p.run(goal, direct: true)
+        let (page, review) = launch(store, window: 2)
+        var asked = false
+        review.reviewCreation = { _ in
+            asked = true
+            page.rows[4].id = 88
+            return true
+        }
+        _ = await review.run(goal, direct: true)
+        let (other, retry) = launch(store, window: 3, receipt: true)
+        _ = await retry.run(goal, direct: true)
+        #expect(asked && page.pressed.isEmpty && other.pressed.isEmpty)
+    }
+
+    @Test func reviewingAnEarlierSubmissionNeverApprovesANewOne() async {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (s, p) = launch(store, window: 1)
+        _ = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+
+        let (page, review) = launch(store, window: 2, receipt: true)
+        var reviews = 0, approvals = 0
+        review.reviewCreation = { site in
+            #expect(site == "https://console.example.test:443")
+            reviews += 1
+            return true
+        }
+        review.approve = { _ in approvals += 1; return true }
+        _ = await review.run(goal, direct: true)
+        #expect(reviews == 1 && approvals == 0 && page.did.isEmpty)
+
+        let (next, fresh) = launch(store, window: 3, receipt: true)
+        fresh.approve = { _ in approvals += 1; return false }
+        let declined = await fresh.run(goal, direct: true)
+        #expect(approvals == 1 && declined?.status == .declined && next.did.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func onlyUnresolvedSubmissionsOnTheSameOriginBlockCreate(_ otherOrigin: Bool) async {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (s, p) = launch(store, window: 1, receipt: !otherOrigin)
+        let first = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        if otherOrigin { #expect(first?.status == .unproven || first?.status == .ask) }
+        else { #expect(first?.status == .done) }
+
+        let (page, fresh) = launch(store, window: 2, receipt: true)
+        if otherOrigin { page.url = "https://other.example.test/instances/new" }
+        var approvals = 0
+        fresh.approve = { _ in approvals += 1; return true }
+        let result = await fresh.run(goal, direct: true)
+        #expect(result?.status == .done && approvals == 1 && page.pressed == [3])
+        if otherOrigin {
+            let (original, retry) = launch(store, window: 3, receipt: true)
+            retry.approve = { _ in approvals += 1; return true }
+            _ = await retry.run(goal, direct: true)
+            #expect(original.did.isEmpty && approvals == 1)
+        }
     }
 
     @Test func decliningPlainCreateLeavesTheFormAlone() async {
@@ -159,6 +257,20 @@ import Testing
         s.onPress = { s, _ in s.rows[3].label = label }
         p.approve = { _ in true }
         let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: ["browser chrome", "no identified resource"])
+    func receiptMustComeFromThePageForTheRequestedResource(_ mode: String) async {
+        let s = wizard()
+        s.title = "New item"
+        s.onPress = { page, _ in
+            page.rows[3] = Row(id: 4, kind: .text, label: "Instance created", web: mode != "browser chrome")
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed])
+        p.approve = { _ in true }
+        let result = await p.run(mode == "browser chrome" ? goal : "Submit this form.", direct: true)
         #expect(s.pressed == [3])
         #expect(result?.status == .unproven || result?.status == .ask)
     }

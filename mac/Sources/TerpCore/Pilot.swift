@@ -168,6 +168,9 @@ public final class Pilot: @unchecked Sendable {
     }
     /// Asks the user. A yes counts only if it came after the question.
     public var approve: (String) async -> Bool = { _ in false }
+    public var creationJournal: CreationJournal?
+    /// A separate local click can clear a warning. It can never approve a submission.
+    public var reviewCreation: (String) async -> Bool = { _ in false }
     public var emit: (Event) -> Void = { _ in }
     /// Is there room for one more thing to wait for?
     public var room: (Watch) async -> Bool = { _ in true }
@@ -343,6 +346,9 @@ public final class Pilot: @unchecked Sendable {
         guard let pending = webCreation, !pending.verified else { return true }
         guard let s = screen, desktop.current()?.key == s.key, (try? s.read()) != nil,
               (try? pending.confirmed(on: s)) == true, desktop.current()?.key == s.key, !halted else { return false }
+        if let entry = pending.entry {
+            guard let journal = creationJournal, (try? journal.resolve(entry)) == true else { return false }
+        }
         webCreation?.verified = true
         return true
     }
@@ -1419,8 +1425,27 @@ public final class Pilot: @unchecked Sendable {
         } else if step.act == "menu" { try? s.read() }
         if !playing, ["click", "key", "menu"].contains(step.act) { try await notice(step, row, s) }
         if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
-        if webCreation != nil, Gate.webCreation(step, s) != nil {
-            throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
+        if let button = Gate.webCreation(step, s) {
+            guard webCreation == nil else {
+                throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
+            }
+            if let journal = creationJournal {
+                guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
+                if let earlier = try journal.pending(on: site, resource: WebCreation.resourceKind(button)) {
+                    try check()
+                    guard !guest, desktop.current()?.key == s.key, !s.partial,
+                          let tab = try? WebCreation.selectedTab(s), tab != .unavailable,
+                          WebCreation.site(s) == site, desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
+                    let reviewed = await reviewCreation(site)
+                    try check()
+                    guard reviewed, desktop.current()?.key == s.key, (try? s.read()) != nil, !s.partial,
+                          (try? WebCreation.selectedTab(s)) == tab, WebCreation.site(s) == site,
+                          desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
+                    try check()
+                    guard try journal.resolve(earlier) else { throw Unsure(WebCreation.uncertain) }
+                    throw Unsure("I cleared the earlier warning. I didn't press Create. Ask again if you need another resource")
+                }
+            }
         }
         var approved: String?
         var submission: (state: ApprovalState, tab: WebCreation.Tab)?
@@ -1460,6 +1485,8 @@ public final class Pilot: @unchecked Sendable {
         try stillHere()
         try checkFollowTarget()
         try check()
+        var reservation: CreationJournal.Hold?
+        defer { reservation?.close() }
         if submission != nil || Gate.webCreation(step, s) != nil {
             // The approval display and highlight may themselves outlive the form.
             try s.readAll()
@@ -1478,7 +1505,21 @@ public final class Pilot: @unchecked Sendable {
             try stillHere()
             try checkFollowTarget()
             try check()
-            webCreation = WebCreation(s, button: button, goal: spoken, tab: submission.tab)
+            var creation = WebCreation(s, button: button, goal: spoken, tab: submission.tab)
+            if let journal = creationJournal {
+                guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
+                let hold = try journal.reserve(on: site, resource: WebCreation.resourceKind(button))
+                reservation = hold
+                creation.entry = hold.entry
+                do { try check() } catch {
+                    // A local Stop before dispatch is the one certain non-submission.
+                    hold.close()
+                    reservation = nil
+                    _ = try? journal.resolve(hold.entry)
+                    throw error
+                }
+            }
+            webCreation = creation
         }
         do {
             switch step.act {

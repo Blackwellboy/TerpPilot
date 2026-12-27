@@ -92,7 +92,20 @@ struct WebCreation {
     private let tab: Tab
     private let expected: String?
     private let earlier: Set<String>
+    var entry: CreationJournal.Entry?
     var verified = false
+
+    // Only a specific button can separate two kinds of resources. A generic
+    // Create, or a different name for a VM, cannot bypass an earlier warning.
+    static func resourceKind(_ button: String) -> CreationJournal.Resource? {
+        switch subject(button) {
+        case "instance", "server", "virtual machine": return .compute
+        case "database": return .database
+        case "cluster": return .cluster
+        case "deployment": return .deployment
+        default: return nil
+        }
+    }
 
     private static func subject(_ text: String) -> String? {
         guard let word = noun.find(Words.joined(text))?[0] else { return nil }
@@ -101,13 +114,13 @@ struct WebCreation {
 
     private static func confirmations(_ s: Screen) -> Set<String> {
         Set(s.rows.compactMap { row in
-            guard row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }
+            guard row.web, row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }
             let label = Words.joined(row.label)
             return created.full(label) != nil ? label : nil
         })
     }
 
-    private static func site(_ s: Screen) -> String? {
+    static func site(_ s: Screen) -> String? {
         guard s.currentPage == s.url, let url = URL(string: s.url),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host?.lowercased(), !host.isEmpty else { return nil }
@@ -141,9 +154,8 @@ struct WebCreation {
         guard !s.partial, s.isBrowser, s.key == key, let origin,
               try Self.selectedTab(s) == tab, tab != .unavailable,
               !s.partial, Self.site(s) == origin else { return false }
-        return Self.confirmations(s).subtracting(earlier).contains {
-            expected == nil || Self.subject($0) == expected
-        }
+        guard let expected else { return false }
+        return Self.confirmations(s).subtracting(earlier).contains { Self.subject($0) == expected }
     }
 }
 
