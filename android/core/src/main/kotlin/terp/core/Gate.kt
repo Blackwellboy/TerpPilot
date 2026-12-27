@@ -647,6 +647,8 @@ object Gate {
     fun ruledOut(step: Step, s: Screen, goal: String): String? {
         val refusals = hold.findAll(plain(goal)).map { it.groupValues[1] }.toList()
         if (refusals.isEmpty()) return null
+        // Only the exact, fully quoted draft can contain a refusal as its text. Sending it is a separate action.
+        if (step.act == "message" && Reflexes.read(goal, null, emptyList()) == Move.Do(listOf(step))) return null
         val enter = step.act == "key" && PhoneKey.of(step.string("keys").orEmpty()) == PhoneKey.ENTER
         val row = when {
             enter -> s.focused()

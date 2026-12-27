@@ -5,6 +5,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PilotDestinationTest {
+    @Test fun `direct settings names and right now still respect an app control`() = runBlocking {
+        for ((goal, label) in listOf("Open Battery Saver" to "Battery saver", "Open the Wi-Fi settings right now" to "Wi-Fi settings")) {
+            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, label)))
+            assertNotEquals(goal, Status.DONE, pilot(phone).run(goal).status)
+            assertTrue(phone.served.isEmpty() && phone.did.isEmpty())
+        }
+    }
+
+    @Test fun `a quoted refusal belongs only to the exact draft`() {
+        val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send")))
+        val goal = "Draft a text to 2025550111 saying “Never send it”"
+        val step = Step("do" to "message", "to" to "2025550111", "text" to "Never send it")
+        assertNotNull(Gate.ruledOut(Step("do" to "click", "id" to 1), phone, goal))
+        assertNotNull(Gate.ruledOut(Step("do" to "message", "to" to "2025550112", "text" to "Never send it"), phone, goal))
+        assertNotNull(Gate.ruledOut(step, phone, "$goal . Don't text"))
+        assertNull(Gate.ruledOut(step, phone, goal))
+    }
+
+    @Test fun `a refusal stops every consequential press`() = runBlocking {
+        for ((label, detail) in listOf("Send" to "To: Mia", "Buy" to "Total $12", "Delete" to "Report.pdf", "Call" to "2025550111")) {
+            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, label), Row(2, Kind.TEXT, detail), Row(3, Kind.AREA, "Message", "Hello")))
+            val holds = mutableListOf<Event.Hold>()
+            val result = Pilot(phone, phone, { null }, { null }, { holds += it; false }).run("Tap $label")
+            assertEquals(label, Status.DECLINED, result.status)
+            assertEquals(1, holds.size)
+            assertTrue(phone.did.isEmpty() && phone.served.isEmpty())
+        }
+    }
+
+    @Test fun `dropping the article must not pick between two switches`() {
+        val phone = FakePhone(listOf(Row(1, Kind.CHECKBOX, "Dark theme", selected = false), Row(2, Kind.CHECKBOX, "The dark theme", selected = false)))
+        assertNull(Reflexes.read("Turn on the dark theme", phone, emptyList()))
+    }
+
     private fun pilot(phone: FakePhone) = Pilot(phone, phone, { null }, { null }, { false })
     private fun items(first: Int) = (0..2).map { Row(it + 1, Kind.BUTTON, "Item " + (first + it)) }
     private val find = "Find item 7 in this list and select it."
