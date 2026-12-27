@@ -1,7 +1,7 @@
 """A fresh counter can show progress without proving that the whole batch finished."""
 import pytest
 
-from fake import FakeBrain, FakeDesktop, FakeScreen, FakeSight, row
+from fake import FakeBrain, FakeDesktop, FakeScreen, FakeSight, Rect, row
 from terp.pilot import Pilot
 
 
@@ -48,6 +48,50 @@ def run(plan, label, goal=GOAL, stop_at=None, button="Adjust", controls=None, on
 def test_true_partial_check_cannot_finish_the_batch(initial, partial):
     result, presses, _ = run([[CLICK, LOOK], done(partial)], lambda n: partial if n else initial)
     assert presses == 1 and result.status != "done" and "Finished." not in result.say
+
+
+@pytest.mark.parametrize("initial, report, status", [
+    ("Ready", "Rendered 4 of 12 layers", "unproven"),
+    ("Rendered layer 2", "Rendered 12 of 12 layers", "done"),
+])
+def test_layer_count_before_unit_uses_the_visible_total(initial, report, status):
+    result, presses, _ = run([[CLICK, done(report)]], lambda n: report if n else initial)
+    assert presses == 1 and result.status == status
+    if status == "unproven":
+        assert "Finished." not in result.say
+
+
+@pytest.mark.parametrize("source", ["rendering", "chat", "reused"])
+def test_batch_completion_must_come_from_the_original_counter(source):
+    final = "Rendered layer 12"
+    screen = FakeScreen([
+        row(1, "button", "Adjust"),
+        row(2, "text", "Rendered layer 11", hint="Rendering", frame=Rect(10, 70, 180, 24)),
+        row(3, "text", "Hello", hint="Chat", frame=Rect(580, 510, 180, 24)),
+    ], title="Rendering")
+    identities = {1: ("bus", "adjust"), 2: ("bus", "counter"), 3: ("bus", "chat")}
+    screen.row_identity = identities.get
+
+    def update(s, button):
+        if source == "chat":
+            s.rows = [r for r in s.rows if r.id != 2]
+            del identities[2]
+            s.swap(3, label=final)
+        else:
+            if source == "reused":
+                identities[2] = identities[3]
+            s.swap(2, label=final)
+
+    screen.on_press = update
+    brain = FakeBrain([CLICK, done(final)])
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert screen.pressed == [1]
+    if source != "rendering":
+        assert result.status == "unproven" and "Finished." not in result.say
+    else:
+        assert result.status == "done"
 
 
 @pytest.mark.parametrize("label", ["Rendered layers 3/12", "Rendered layers 13/12"])
@@ -107,6 +151,25 @@ def test_point_after_final_click_cannot_press_adjust_again(mode):
         screen.on_touch = lambda s, _: s.swap(2, label=final)
         result = pilot.run("Press Adjust")
         assert result.status == "done" and not screen.pressed and len(screen.touched) == 1
+
+
+@pytest.mark.parametrize("goal", [GOAL, "Press Adjust and choose Next Layer from the Render menu"])
+def test_menu_after_final_click_cannot_advance_the_batch(goal):
+    final = "Rendered layers 12/12"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layers 11/12")])
+    path = ["Render", "Next Layer"]
+    screen.menus = [path]
+    screen.on_press = lambda s, _: s.swap(2, label=final)
+    screen.on_menu = lambda s, _: s.swap(2, label="Next layer selected")
+    brain = FakeBrain([CLICK, {"do": "menu", "path": path}, LOOK],
+                      done(final if goal == GOAL else "Next layer selected"))
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None, approve=lambda _: True)
+    pilot._settle = lambda: None
+    result = pilot.run(goal)
+    if goal == GOAL:
+        assert screen.did == ["press Adjust"]
+    else:
+        assert screen.did == ["press Adjust", "menu Render/Next Layer"] and result.status == "done"
 
 
 @pytest.mark.parametrize("mode", ["stable", "before-press", "before-proof", "missing", "two-selected"])

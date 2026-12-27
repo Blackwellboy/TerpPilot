@@ -1632,6 +1632,12 @@ class Pilot:
                     raise Unsure("you asked for this text once, so I stopped before inserting it again")
                 self._insertions.add(key)
                 self._check()
+        if batch and act == "menu":
+            self._require_front(batch.window)
+            if (not batch.same(s) or not self._reads(s) or not batch.same(s)
+                    or batch.read(s) != batch.current or s.menu_commands().count(path_of(step)) != 1):
+                raise Unsure("I couldn't verify the menu command and the current count")
+            self._require_front(batch.window)
         if batch and (act == "click" or activation):
             # Approval, highlighting and a slow planner can all outlast this step.
             self._require_front(batch.window)
@@ -2916,7 +2922,7 @@ class Pilot:
                             proof.before_scroll(self.screen, self._check)
                             self._form_front(proof)
                         press = a in ("click", "drag") or a == "point" and step.get("how") != "hover"
-                        if batch and self.screen and (press or a in ("key", "hold") and activates(str(step.get("keys", "")))):
+                        if batch and self.screen and (press or a == "menu" or a in ("key", "hold") and activates(str(step.get("keys", "")))):
                             if len(self.ran) > had:
                                 ending = Step(do="look")  # Even a first press can reveal the total.
                                 continue

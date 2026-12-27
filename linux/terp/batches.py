@@ -25,6 +25,8 @@ class Batch:
         self.browser, self.tab = screen.is_browser, self.selected_tab(screen)
         self.unit, self.total = unit, int(number)
         self.report = re.compile(rf"{_RESULT[action]} {unit}s? #?([0-9]{{1,8}})(?:(?: of | */ *)([0-9]{{1,8}}))?[.!]?")
+        self.amount_first = re.compile(rf"{_RESULT[action]} ([0-9]{{1,8}})(?: of | */ *)([0-9]{{1,8}}) {unit}s?[.!]?")
+        self.source = None
         self.controls = {"adjust", "next", "advance", f"next {unit}", f"{action} next {unit}"}
         # A relative request has one starting point. Neither a later redraw
         # nor a second press can establish a different baseline or capacity.
@@ -63,15 +65,28 @@ class Batch:
         """None for no matching report. A conflicting report must never earn a turn."""
         if not self.same(screen):
             return None
-        seen = set()
+        # A chat message elsewhere can say exactly "Rendered layer 12".
+        # Keep the accessible that reported progress, not its changing text.
+        seen = []
+        identify = getattr(screen, "row_identity", None)
         for row in screen.rows:
-            if row.kind in ("text", "status") and (m := self.report.fullmatch(" ".join(row.label.casefold().split()))):
-                seen.add((int(m[1]), int(m[2]) if m[2] else None))
+            if row.kind not in ("text", "status"):
+                continue
+            label = " ".join(row.label.casefold().split())
+            if m := self.report.fullmatch(label) or self.amount_first.fullmatch(label):
+                identity = identify(row.id) if identify else row.id
+                if identity is None:
+                    return -1, None
+                seen.append(((identity, row.kind, row.hint), int(m[1]), int(m[2]) if m[2] else None))
         if not seen:
             return None
         # An incomplete view can expose a counter but may hide a conflicting one.
         if len(seen) == 1 and not screen.partial and screen.dialog is None:
-            return seen.pop()
+            source, n, capacity = seen[0]
+            if self.source is None:
+                self.source = source
+            if self.source == source:
+                return n, capacity
         return -1, None
 
     def _checked(self, report):
