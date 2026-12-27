@@ -1109,6 +1109,87 @@ def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, 
     assert sent == [expected] and not a.begun
 
 
+@pytest.mark.parametrize("final", [False, True], ids=["preview", "final"])
+@pytest.mark.parametrize("entry,after", [(141.995, 141.995), (141.995, 142.005), (142.005, 142.005)])
+def test_reminder_expiring_during_capture_never_runs_its_tail(paused_call, monkeypatch, final, entry, after):
+    from terp import app
+
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    tail, onset = "delete the text", 111.96
+    if final:
+        clock.now = 113.
+        a.captured(tail, False, onset)
+        assert not sent
+
+    def monotonic():
+        # A scheduling delay immediately after the callback samples its clock.
+        now = clock.now
+        clock.now = after
+        return now
+
+    clock.now = entry
+    monkeypatch.setattr(app.time, "monotonic", monotonic)
+    a.captured(tail, final, onset)
+    if not final:
+        assert not sent  # the quick path must never erase anything
+        a.captured(tail, True, onset)
+    joined = ["Remind me tomorrow to delete the text"]
+    if after < 142.:
+        assert sent == joined
+    elif final and entry < 142.:
+        assert sent in ([], joined)  # either expire it or honor the on-time final
+    else:
+        assert not sent
+
+
+@pytest.mark.parametrize("change", ["deadline", "type", "guest"])
+def test_reply_starting_at_the_exact_cutoff(paused_call, change):
+    from terp.app import CONTINUE
+
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    clock.now += CONTINUE if change == "deadline" else 3
+    onset = clock.now
+    a.captured("Open", False, onset)
+    assert not sent
+    # The preview and the interrupt can share a clock reading. Only the
+    # natural deadline lets a new phrase start at that exact instant.
+    if change == "type":
+        a._said("What time is it?", typed=True)
+        assert sent.pop() == "What time is it?"
+    elif change == "guest":
+        a.request("read the time", source="codex")
+        assert sent.pop() == "read the time"
+    clock.now += .25
+    a.captured("Open Files", True, onset)
+    assert sent == (["Open Files"] if change == "deadline" else [])
+    assert not a.partial and not a.begun
+
+
+@pytest.mark.parametrize("tail", ["Stop.", "stop the timer"])
+def test_stop_preview_during_playback_never_releases_a_reminder_tail(paused_call, tail):
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    clock.now = 105.
+    a.voice_is("speaking")
+    a.captured("Stop.", False, 104.)
+    assert "hush" in a.parts.voice.did and not sent
+    a.voice_is("listening")
+    clock.now += .25
+    a.captured(tail, True, 104.)
+    # A corrected read can complete the reminder or be discarded with Stop.
+    # It must never cancel the timer now.
+    assert not sent or tail != "Stop." and sent == ["Remind me tomorrow to stop the timer"]
+    assert not a.begun and not a.partial
+    clock.now += 1
+    a.captured("What time is it?", True, clock.now)
+    assert sent[-1] == "What time is it?"
+
+
 @pytest.mark.parametrize("change", ["clear", "type", "brain", "recognizer"])
 def test_a_late_reminder_tail_cannot_turn_into_a_fresh_command(paused_call, change):
     a, clock, sent = paused_call
