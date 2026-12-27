@@ -68,7 +68,7 @@ import Testing
     let output = try await SpeechServer.synthesize(text: "Test", config: config, apiKey: "test", send: { request in
         #expect(request.url?.absoluteString == "https://api.grok.com/v1/tts")
         let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: String]
-        #expect(body == ["voice_id":"eve", "text":"Test"])
+        #expect(body == ["voice_id":"eve", "text":"Test", "language":"auto"])
         return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     })
     #expect(output == bytes)
