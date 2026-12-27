@@ -285,13 +285,13 @@ class OmpAdapter(Adapter):
 
     # ------------------------------------------------------------------ write
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, title: str = "") -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, title: str = "", cancelled=None) -> dict:
         if conv.get("status") == "not connected":
             raise ConnectError("omp: " + (SETUP if self.connected() else MISSING))
         card = self._card(conv)
         receipt = receipt_for(text, size=self._size(conv))
         mailbox.hand_over(self._folder, f"{conv['id']}.{card['pid']}", dict(id=conv["id"], pid=card["pid"], began=card["began"],
-                                                                          text=frame_text(text, sender, note), now=bool(conv.get("_targeted_stop")), title=title), "omp")
+                                                                          text=frame_text(text, sender, note), now=bool(conv.get("_targeted_stop")), title=title), "omp", cancelled=cancelled)
         return receipt
 
     def _start(self, argv: List[str], folder: str) -> None:
@@ -299,7 +299,7 @@ class OmpAdapter(Adapter):
         subprocess.Popen(argv, cwd=folder, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None, sender: Optional[str] = None,
-            note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
         """The words go through the bridge, never onto a command line, where every program could read them."""
         exe = program()
         if not exe:
@@ -308,6 +308,8 @@ class OmpAdapter(Adapter):
             raise ConnectError("omp: " + MISSING)
         if not cwd or not os.path.isdir(cwd):
             raise ConnectError("omp: which folder should it work in?")
+        if cancelled and cancelled():
+            raise ConnectError(mailbox.STOPPED)
         ident = str(uuid.uuid4())
         try:
             self._start([exe, "--session-id", ident, *(["--model", model] if model else [])], cwd)
@@ -315,9 +317,11 @@ class OmpAdapter(Adapter):
             raise ConnectError(f"omp: it did not start ({e.__class__.__name__})") from e
         end = time.monotonic() + 40
         while not (card := self._cards().get(ident)):
+            if cancelled and cancelled():
+                raise ConnectError(mailbox.STOPPED)
             if time.monotonic() > end:
                 raise ConnectError("omp: it opened, but did not get ready in time. Your message was not sent")
             time.sleep(.2)
         conv = self._live(card, 0)
-        receipt = self.send(conv, text, sender, note, title=title or "")
+        receipt = self.send(conv, text, sender, note, title=title or "", cancelled=cancelled)
         return {**conv, "title": title or conv["title"], "state": WORKING, "receipt": receipt}

@@ -93,6 +93,8 @@ def writes():
     conv = {r["id"]: r for r in ad.list()}[A]
     with patch.object(mailbox.hand_over, "__defaults__", (.2,)):
         check("nobody takes it: said, and taken back", "nothing was sent" in refused(lambda: ad.send(conv, "one")) and not list(BOX.glob("*.msg")))
+    said = iter((False, False, True)); check("a Stop takes it back while nobody has it", "Stopped" in refused(lambda: ad.send(conv, "one", cancelled=lambda: next(said, True))) and not list(BOX.glob("*.msg")))
+    check("and before that it is not even written", "Stopped" in refused(lambda: ad.send(conv, "one", cancelled=lambda: True)))
     t = bridge(lambda m: got.append(m) or ("it was meant for another session" if m["text"].endswith("no") else ""), off)
     r = ad.send(conv, 'say "hi" & /help', sender="TerpPilot", note="for him"); m = got[-1]
     check("it goes to that session and that process, with who it is from", (m["id"], m["pid"], m["began"]) == (A, 71, 1000) and m["text"].startswith("[From TerpPilot, for him]") and m["text"].endswith('say "hi" & /help'), m)
@@ -117,6 +119,7 @@ def starts():
         check("not connected: said before anything opens", "connect omp" in refused(lambda: ad.new("hi", cwd=str(HOME))))
         (HOME / "extensions/terppilot.ts").write_text("x", "utf-8")
         ad._start = lambda argv, folder: (ran.append((argv, folder)), card(argv[2], 72, 2000))
+        check("stopped before it began: nothing opens", "Stopped" in refused(lambda: ad.new("hi", cwd=str(HOME), cancelled=lambda: True)) and not ran)
         t = bridge(lambda m: got.append(m), off); conv = ad.new("a secret", title="Tests", cwd=str(HOME))
     check("the words are on no command line", "secret" not in str(ran) and got[0]["text"] == "a secret" and got[0]["title"] == conv["title"] == "Tests", ran)
     check("and it is the session that was opened", conv["id"] == ran[0][0][2] == got[0]["id"]); off.set(); t.join()

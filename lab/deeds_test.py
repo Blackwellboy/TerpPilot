@@ -12,7 +12,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.path.appe
 import page                                                         # noqa: F401  first, as in app.py
 import deeds, pc, privacy, workers as W
 from agents import Agents
-from agent_connect.core import IDLE, WORKING, Adapter, NotOpen, receipt_for
+from agent_connect.core import IDLE, WORKING, Adapter, ConnectError, NotOpen, receipt_for
 from agent_connect.hub import Hub
 
 HOME = Path(SCRATCH + "/deeds") / (sys.argv[1] if len(sys.argv) > 1 else "all")
@@ -63,7 +63,8 @@ class App(Adapter):
     def list(self, limit=20):
         if self.down: raise self.down
         return [dict(app=self.name, id=self.name[0], title=self.title, state=self.state, status="", updated=time.time() - 60, extra=self.folder, steps=0)]
-    def send(self, conv, text, sender=None, note="", wait=True):
+    def send(self, conv, text, sender=None, note="", wait=True, *, cancelled=None):
+        if cancelled and cancelled(): raise ConnectError("Stopped before delivery.")
         self.sent.append(text); self.talk.append(dict(role="inbox", text=text, at=time.time())); return receipt_for(text)
     def new(self, text, title=None, cwd=None, **k): self.sent.append(("new", title, cwd, text)); return dict(self.list()[0], id="n", title=title, receipt=receipt_for(text))
     def read(self, conv, last=20, full=False): return self.talk[-last:]

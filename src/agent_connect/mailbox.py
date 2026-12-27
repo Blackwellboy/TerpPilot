@@ -14,6 +14,7 @@ from typing import Optional
 from .core import ConnectError
 
 LIMIT = 200_000     # letters
+STOPPED = "Stopped, so nothing was sent."
 
 
 def load(path: str) -> Optional[dict]:
@@ -38,19 +39,22 @@ def write(path: str, text: str) -> None:
             os.remove(tmp)
 
 
-def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0) -> None:
+def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0, *, cancelled=None) -> None:
     """Returns once the bridge has it. Raises when it certainly did not take it."""
     if len(message["text"]) > LIMIT:
         raise ConnectError(f"{app}: that message is too long")
     base = os.path.join(folder, f"{name}.{secrets.token_hex(8)}")
     letter, refused = base + ".msg", base + ".no"
+    if cancelled and cancelled():
+        raise ConnectError(STOPPED)
     try:
         write(letter, json.dumps(dict(message, v=1, at=int(time.time() * 1000)), ensure_ascii=False))
     except OSError as e:
         raise ConnectError(f"{app}: I could not hand the message over ({e.__class__.__name__})") from e
     end = time.monotonic() + wait
     while os.path.exists(letter):
-        if time.monotonic() > end:
+        stopped = cancelled and cancelled()         # it can still be taken back until the other side has it
+        if stopped or time.monotonic() > end:
             try:
                 os.remove(letter)
             except FileNotFoundError:
@@ -58,7 +62,7 @@ def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0
             except OSError:                         # being read right now: it decides within moments
                 end += .5
                 continue
-            raise ConnectError(f"{app}: it did not take the message, so nothing was sent. It may be busy or stuck")
+            raise ConnectError(STOPPED if stopped else f"{app}: it did not take the message, so nothing was sent. It may be busy or stuck")
         time.sleep(.03)
     end = time.monotonic() + .3                     # a refusal is written right behind it
     while time.monotonic() < end:
