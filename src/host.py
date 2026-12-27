@@ -156,10 +156,15 @@ class Mind:
                 raise RuntimeError("this conversation has ended")
         return self.real
 
-    def ask(self, text, on_text=None, picture=None, over="", *, before=None):
+    def ask(self, text, on_text=None, picture=None, over="", *, before=None, prepare=None):
         """over: the long text that the question is about, such as a transcript. It goes in front, and is not sent a second time while this conversation still has it."""
         with self.lock:
             brain = self.ready()
+            if prepare:                         # a guide must know which model is actually going to receive its window
+                request = prepare(brain)
+                if request is None:
+                    return
+                text, picture = request
             if before:
                 before()                        # the wait for a turn or for the model to start may have outlasted permission to send this
             self.who, self.dropped = door.me(), False

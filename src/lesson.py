@@ -539,7 +539,7 @@ class Played(guide.Lesson):
         self.turn, self.tells = self.turn + 1, True
         self.think(what)
 
-    def hear(self, key, raw):
+    def reply(self, key, raw):
         if not self.open or key and key[0] != self.turn:
             return
         if raw.get("over"):
@@ -557,10 +557,11 @@ class Played(guide.Lesson):
         if raw.get("end") and self.had and not self.after():
             return self.finish("That was the last step.", True)
         if {"on", "at"} & set(raw):
-            self.take(raw, None)
+            self.take(raw, None, key[-2] == "image")
 
-    def take(self, raw, shown):
+    def take(self, raw, shown, pictured=False):
         s = guide.Step(raw)
+        s.pictured = pictured and (self.sight.blind or bool(s.at))
         s.way_there, s.text, s.line, s.pick = True, None, s.say.rstrip("."), None
         self.stamp(s)
         row = self.find(s)

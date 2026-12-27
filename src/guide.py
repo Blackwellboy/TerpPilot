@@ -52,7 +52,6 @@ Line 1, the step he does now:
  "warn":"deletes" | "buys" | "sends" | "security": add it if this press deletes, spends money, sends or publishes, or changes sign-in, access or protection. Then the line starts with a plain warning, such as "Careful, this deletes it for good."
 or {"end":"..."}: the goal is reached and the window shows it. One short friendly line.
 or {"stuck":"..."}: it cannot be done here. One line on what to do instead.
-or {"look":true}: the control he needs is not listed, such as an icon without a name or a drawing. You then get a picture and answer with "at":[x,y,w,h] instead of on, in thousandths of the picture.
 Line 2, about that step:
 {"seen":[...],"hint":"...","why":"..."}
  seen: 1 or 2 checks that hold only once he did exactly this, and do not hold now: {"shows":"short text"} {"gone":"short text"} {"address":"/part"} {"id":13,"selected":true} {"id":8,"value":"text"}. Leave it empty rather than guess.
@@ -164,6 +163,10 @@ class Bell:
             u.PostThreadMessageW(self.tid, 0x12, 0, 0)
 
 
+TEXT_ONLY = "This guide is text-only. Open a view with named controls, or choose a model that can see pictures in Settings."
+NO_PICTURE = "I couldn't place a pointer from this window. Try a view with named controls."
+
+
 class Mind:
     """A brain on a thread of its own: one question at a time, and of those waiting only the newest."""
     one = dict(deep=threading.Lock(), fast=threading.Lock())        # a new guide waits until the brain has finished its answer to the last one
@@ -180,6 +183,7 @@ class Mind:
             self.more.notify()
 
     def work(self):
+        from host import Mind as Conversation
         page.client()
         while True:
             with self.more:
@@ -188,7 +192,16 @@ class Mind:
                 make, self.waiting = self.waiting, None
             if make == "home":
                 return
-            buffer, key, start, first = "", None, 0, None
+            buffer, key, start, first, text = "", None, 0, None, None
+
+            def prepare(brain):
+                nonlocal key, text, start
+                if self.waiting:
+                    return
+                self.target = brain
+                (key, text, picture), start = make(self), time.perf_counter()
+                if text is not None:
+                    return text, picture
 
             def feed(text):
                 nonlocal buffer, first
@@ -213,8 +226,13 @@ class Mind:
                     if self.waiting:        # something newer came while the brain was busy
                         continue
                     self.busy = True
-                    (key, text, picture), start = make(self), time.perf_counter()
-                    self.host.brain(self.kind).ask(text, feed, **(dict(picture=picture) if picture else {}))
+                    client = self.host.brain(self.kind)
+                    if isinstance(client, Conversation):
+                        client.ask("", feed, prepare=prepare)
+                    elif request := prepare(client):
+                        client.ask(text, feed, **(dict(picture=request[1]) if request[1] else {}))
+                    if text is None:
+                        continue
                 put(buffer)
                 self.hear(key, dict(over=True, who=self.kind, first=first, ms=round(1000 * (time.perf_counter() - start)), size=len(text)))
             except Exception as e:
@@ -305,6 +323,7 @@ class Sight(page.Page):
 class Step:
     def __init__(self, raw):
         get = raw.get
+        self.pictured = False                   # only a step from an actual picture needs a thumbnail to follow it
         self.on, self.at, self.role = get("on"), get("at"), str(get("role") or "")
         self.act = get("act") if get("act") in ACTS else "click" if self.on is not None or self.at else "do"
         self.say, self.text, self.keys, self.way = line_of(get("say")), get("text"), get("keys"), get("way") or "down"
@@ -323,6 +342,7 @@ class Step:
 class Lesson:
     """One guide, from "show me" to the end, on its own thread."""
     rules = RULES                           # with the keyboard there are some more, see bykeys.py
+    pictures = True
     of = 0                                  # how many steps there are, if that is known: a lesson from a file, see lesson.py
 
     def __init__(self, host, goal, window, one=False, video=None):
@@ -439,7 +459,7 @@ class Lesson:
             self.hidden = False
             if s:
                 self.draw(s)
-        if self.sight.blind or s and s.at:
+        if (not s and self.sight.blind) or (s and s.pictured):
             return self.watch_picture(s, now)
         due = self.hot and now - self.looked > (self.took / 2 if self.dull < 5 else max(.3, 2 * self.took)) or self.noise and now - self.looked > max(.6, 4 * self.took) or now - self.looked > 3
         if not s:
@@ -686,28 +706,59 @@ class Lesson:
 
     def question(self, mind, what, picture, at):
         """Made when the brain is free, about the window and the step as they are then."""
-        shot = self.shot(1500) if picture or self.sight.blind else None
         with self.busy:
+            if not self.open:
+                return None, None, None
             if self.looked < self.since:        # the control itself told that he did it, so the window as last read is from before that
                 self.look()
             v, s = self.sight, self.step
+            brain = mind.target
+            sees = self.pictures and mind is self.mind and getattr(brain, "sees", False)
+            shot = self.shot(1500) if sees and (picture or v.blind) else None
+            if not self.open:
+                return None, None, None
+            mode = "image" if shot else "controls" if sees else "text"
+            key, self.wanted = (self.turn, self.n, self.asks, mind.kind, mode, s), self.n
+            if mind is self.mind:
+                self.asked = key
+            if not shot and (picture or v.blind and not any(
+                    r.get("label") and r["label"] not in CAPTION and r["label"] != v.title and r["role"] != "Text"
+                    for r in v.rows.values())):
+                self.post("line", (key, None))
+                return key, None, None
             what = what if at == self.n else self.what
             now = f" I am already pointing at {self.words(s)}." if s and "pointing at" not in what else ""
             told = json.dumps([p.say for p in self.past][-12:], ensure_ascii=False)
             skip = f"\nHe does not want these: {json.dumps(self.skipped, ensure_ascii=False)}" if self.skipped else ""
-            brain = self.host.brain(mind.kind)
-            brain = getattr(brain, "real", brain)
             rules, mind.briefed = "" if brain and brain is mind.briefed else self.rules + "\n\n", brain
-            key, self.wanted = (self.turn, self.n, self.asks, mind.kind, s), self.n
-            if mind is self.mind:
-                self.asked = key
+            how = ('The picture is the whole window. Use "at":[x,y,w,h] in thousandths of it instead of on.\n' if shot else
+                   'If the control is not listed, answer {"look":true} to request a picture.\n' if sees else
+                   'Use listed controls by id. If a control is missing, answer with stuck.\n')
             return key, (rules + f"Goal: {json.dumps(self.goal, ensure_ascii=False)}{self.video.get('note', '')}\nSteps he did: {told}{skip}\n{what}{now}\n\n" +
-                                ("The picture is the whole window. Use at, in thousandths of it.\n" if shot else "") + v.describe() + "\n\nAnswer in the JSON lines."), shot
+                                how + v.describe() + "\n\nAnswer in the JSON lines."), shot
 
     def shot(self, size):
         return native.photo(self.host.hands, self.sight.at, size)
 
     def hear(self, key, raw):
+        """Coordinates belong only to this answer's picture, never to a predicted future step."""
+        if not self.open or key and key[0] != self.turn:
+            return
+        mode = key[-2] if key and len(key) == 6 else "text"
+        if raw is None or raw.get("at") or raw.get("look"):
+            if key != self.asked or not key or key[1] != self.n:
+                return
+            if raw is None or (raw.get("at") and mode != "image") or (raw.get("look") and mode != "controls"):
+                if raw and raw.get("on") is not None:
+                    raw = dict(raw, at=None, look=False)
+                else:
+                    return self.finish(TEXT_ONLY if mode == "text" else NO_PICTURE, False)
+        if isinstance(raw.get("then"), dict) and raw["then"].get("at"):
+            later = raw["then"]
+            raw = dict(raw, then=None if later.get("on") is None else dict(later, at=None))
+        self.reply(key, raw)
+
+    def reply(self, key, raw):
         """One line of the brain. Lines count up from the step the question was about, so an answer that comes late still helps."""
         if key is None:                         # the question could not even be put together
             key = self.asked = (self.turn, self.n, self.asks, "", None)
@@ -753,7 +804,7 @@ class Lesson:
             return self.finish(line_of(raw["end"]), True)
         if not {"on", "at", "say", "act"} & set(raw):       # nothing but the answer to what he said
             return self.tell(raw)
-        self.take(raw, shown)
+        self.take(raw, shown, key[-2] == "image")
 
     def no_answer(self):
         """There is no step to show. It is asked once more, and then he is told."""
@@ -775,9 +826,10 @@ class Lesson:
             self.speak(line, False)
             self.host.log("guide", do="tell", n=self.n)
 
-    def take(self, raw, shown):
+    def take(self, raw, shown, pictured=False):
         """The step the brain gives now: new, or the one that is showing already. shown: what was pointed at when it was asked."""
         s, did = Step(raw), bool(raw.get("did"))
+        s.pictured = pictured and (self.sight.blind or bool(s.at))
         old = self.step
         self.stamp(s)
         row = self.find(s)
@@ -851,7 +903,7 @@ class Lesson:
         if s.say and not (self.video and old and old.row and row and old.row["id"] == row["id"] and not aside):      # the brain only knew it better, and the place is the same
             self.speak(f"{aside} {s.say}".strip())
         self.host.log("guide", do="show", n=self.n, act=s.act, role=row and row["role"], asks=self.asks)
-        if self.sight.blind or s.at:
+        if s.pictured:
             self.thumb = self.last = self.glimpse()
         if self.wish:
             self.wish = False
@@ -919,6 +971,9 @@ class Lesson:
 
     # ---- windows that can only be looked at --------------------------------------------
     def glimpse(self):
+        client = self.host.brain("deep")
+        if not getattr(getattr(client, "real", client), "sees", False):
+            return
         from PIL import Image
         shot = self.shot(320)
         return shot and Image.open(io.BytesIO(base64.b64decode(shot))).convert("L")
