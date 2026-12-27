@@ -3168,10 +3168,16 @@ public final class Pilot: @unchecked Sendable {
         defer { lock.withLock { asking = nil } }
         if needs == "window", let t = screen?.selection { q += "\nSelected in it: " + String(t.prefix(brain.room / 4)).json }
         let (question, seen) = (q + tongue.note, shot), told = Told()
+        // Approval retires the live call. Its stream can no longer speak
+        // any part of the answer. Keep it whole for the local receipt.
+        let streamSpeech = !held && granted.isEmpty && hushed.isEmpty
         let answer: String
         do {
             answer = try await patient(240) { [weak self, requests] in
-                try await requests.ask(brain, question, picture: seen, planning: false) { [weak self] t in for s in told.add(t) where self?.halted == false { self?.emit(.said(s)) } }
+                try await requests.ask(brain, question, picture: seen, planning: false) { [weak self] t in
+                    guard streamSpeech else { return }
+                    for s in told.add(t) where self?.halted == false { self?.emit(.said(s)) }
+                }
             }
         } catch { brain.stop(); throw error }              // or it would go on, and the next question would wait for it
         try check()
