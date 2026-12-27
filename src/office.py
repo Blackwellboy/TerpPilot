@@ -836,6 +836,20 @@ class Excel:
                            dict(left=-4131, center=-4108, right=-4152)[v])
 
     def sort(self, box, col, down):
+        area = self.cells(box)
+
+        def require_visible():
+            # Hidden is null for mixed rows. FilterMode alone is sheet-wide
+            # and misses rows hidden by hand.
+            try:
+                visible = area.EntireRow.Hidden is False
+            except (AttributeError, pythoncom.com_error):
+                visible = False
+            if not visible:
+                raise Trouble(f"I couldn't verify that every row in {called(box)} is visible. "
+                              "Clear any filters on those rows, unhide them and try again")
+
+        require_visible()
         # Sort moves the formats too. Keep uniform columns cheap even in a long
         # table, and refuse before changing anything if a snapshot is incomplete.
         sheet, formats = self.title(), []
@@ -850,15 +864,19 @@ class Excel:
                 if len(old) > 1:
                     remaining -= len(old)
                 formats.append((k, sheet, column, old))
-        self.saved.append(("cells", sheet, box, self.formulas(box)))
-        self.saved.extend(formats)
+        before = self.formulas(box)
         s = self.sheet.Sort
         s.SortFields.Clear()
-        s.SortFields.Add(self.cells((box[0], col, box[2], col)), 0, 2 if down else 1)
-        s.SetRange(self.cells(box))
-        s.Header = 2                                # there is none in it
-        s.Apply()
-        s.SortFields.Clear()
+        try:
+            s.SortFields.Add(self.cells((box[0], col, box[2], col)), 0, 2 if down else 1)
+            s.SetRange(area)
+            s.Header = 2                            # there is none in it
+            require_visible()                       # a filter could change during the snapshot or setup
+            self.saved.append(("cells", sheet, box, before))
+            self.saved.extend(formats)
+            s.Apply()
+        finally:
+            s.SortFields.Clear()
 
     def lines(self, act, box):
         self.saved.append(("lines", self.title(), box, None) if act == "insert" else None)
