@@ -175,13 +175,14 @@ class AppendCounts:
 
 
 class AssignmentProof:
-    """Read-only proof for a named update outside the blank-form workflow.
-    This never grants additional turns or writes to a control."""
+    """Track requested replacements without bypassing normal writes or approvals.
+    Each changed field can earn one planning turn after a native readback."""
     def __init__(self, s, controls, values, shell):
         self.window, self.controls = target(s), controls
         self.values, self.shell = values, shell
         self.visible = controls
         self.confirmed = set()
+        self.written: set[int] = set()
 
     @classmethod
     def start(cls, goal, s, shell):

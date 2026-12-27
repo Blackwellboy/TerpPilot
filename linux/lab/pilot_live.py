@@ -242,7 +242,10 @@ def captions(child=False, long_draft=False) -> int:
     os.environ["ACCESSIBILITY_ENABLED"] = "1"
     os.environ.pop("NO_AT_BRIDGE", None)
     title = "Practice captions"
-    names = ["Caption 1", "Caption 2", "Caption 3"]
+    def fields(extended):
+        names = [f"Caption {i + 1}" for i in range(13 if extended else 3)]
+        return names, ["draft" * 302 if extended and i == 8 else "Draft" for i in range(len(names))]
+
     if child:
         import gi
         gi.require_version("Gtk", "3.0")
@@ -255,9 +258,10 @@ def captions(child=False, long_draft=False) -> int:
             with (root / f"captions-{os.getpid()}").open("a") as log:
                 print(json.dumps([index, entry.get_text()]), file=log)
 
+        names, original = fields(long_draft)
         for i, name in enumerate(names):
             entry = Gtk.Entry()
-            entry.set_text("draft" * 302 if long_draft and i == 0 else "Draft")
+            entry.set_text(original[i])
             entry.get_accessible().set_name(name)
             entry.connect("changed", record, i)
             grid.attach(Gtk.Label(label=name), 0, i, 1, 1)
@@ -275,6 +279,7 @@ def captions(child=False, long_draft=False) -> int:
                  "subset", "complete", "already correct", "switch early", "long draft"):
         brain = FakeBrain(name="scripted")
         long_draft = case == "long draft"
+        names, original = fields(long_draft)
         approvals = []
         pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain, approve=lambda q: approvals.append(q) or long_draft)
         app = subprocess.Popen([sys.executable, "-B", str(HERE), "--captions-window", *(["long"] if long_draft else [])])
@@ -289,16 +294,24 @@ def captions(child=False, long_draft=False) -> int:
                         break
                 time.sleep(.05)
             else:
-                raise AssertionError("GTK did not expose three captions with the first focused")
-            first, second, third = [boxes[name].id for name in names]
-            original = ["draft" * 302 if long_draft else "Draft", "Draft", "Draft"]
+                raise AssertionError("GTK did not expose the captions with the first focused")
+            ids = [boxes[name].id for name in names]
+            first, second, third = ids[:3]
             assert [s.field_text(boxes[name]) for name in names] == original
             expected = list(original)
             goal = "Append Intro to Caption 1 once."
             intro = dict(do="set", id=first, value="Intro", add=True)
             done = dict(do="done", expect=[{"changed": first}], say="I added Intro once.")
             expected[0] = "Draft Intro"
-            if case == "mixed counts":
+            if long_draft:
+                # Cross the old seven-turn cutoff before asking to replace a long draft.
+                # The unrequested thirteenth field must survive both the edits and Undo.
+                values = ["Blue", 15, "Red"] + [f"Line {i}" for i in range(4, 13)]
+                expected[:12] = list(map(str, values))
+                goal = "Update fields: " + "; ".join(f"{n} = {v}" for n, v in zip(names, values))
+                brain.answers = [[dict(do="set", id=i, value=v), dict(do="look")] for i, v in zip(ids, values)]
+                brain.answers.append(dict(do="done", expect=[dict(id=ids[11], value=expected[11])]))
+            elif case == "mixed counts":
                 goal = "Append Intro once to Caption 1 and append Intro twice to Caption 2."
                 expected[1] = "Draft Intro Intro"
                 other = dict(intro, id=second)
@@ -325,9 +338,6 @@ def captions(child=False, long_draft=False) -> int:
                     goal = "Update fields: Caption 1 = Blue; Caption 2 = Green; Caption 3 = Draft"
                     expected[2] = "Draft"
                 writes = [dict(do="set", id=i, value=v) for i, v in zip((first, second, third), expected) if v != "Draft"]
-                if long_draft:
-                    goal = "Update fields: Caption 1 = Blue; Caption 2 = 15; Caption 3 = Red"
-                    expected[1], writes[1]["value"] = "15", 15
                 finish = dict(do="done", expect=[dict(id=third, value=expected[2])], say="All updated and sent.")
                 if case == "switch early":
                     finish = dict(do="window", window=2, say="All updated and sent.")
@@ -335,7 +345,7 @@ def captions(child=False, long_draft=False) -> int:
             result = pilot.run(goal)
             assert desk.current().pid == app.pid
             s.read()
-            actual = [s.field_text(next(r for r in s.rows if r.id == i)) for i in (first, second, third)]
+            actual = [s.field_text(next(r for r in s.rows if r.id == i)) for i in ids]
             changes = [json.loads(line) for line in (root / f"captions-{app.pid}").read_text().splitlines()]
             shown = list(original)
             for i, value in changes:
@@ -348,10 +358,12 @@ def captions(child=False, long_draft=False) -> int:
             else:
                 assert result.status == ("unproven" if case in ("subset", "switch early") else "done")
             if long_draft:
-                assert len(approvals) == 1 and pilot.undo().status == "done"
+                assert len(approvals) == 1 and len(brain.asked) == 13
+                assert changes == [[i, value] for i, value in enumerate(expected[:12])]
+                assert pilot.undo().status == "done"
                 s.read()
-                assert [s.field_text(next(r for r in s.rows if r.id == i)) for i in (first, second, third)] == original
-                print("Undo restored all three fields, including the 1510-character draft", flush=True)
+                assert [s.field_text(next(r for r in s.rows if r.id == i)) for i in ids] == original
+                print("Undo restored all 12 edits, including the 1510-character draft", flush=True)
         finally:
             pilot.halt()
             app.terminate()

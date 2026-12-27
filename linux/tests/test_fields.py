@@ -165,6 +165,56 @@ def test_named_update_requires_the_exact_numeric_text(number, expected, accepted
         assert out.status == "unproven" and not s.did
 
 
+@pytest.mark.parametrize("approve", [True, False])
+def test_populated_assignments_continue_to_a_late_replacement_approval(approve):
+    s = screen(13, "old")
+    s.swap(9, value="draft" * 302)  # replacing over 1500 characters still needs a yes
+    originals = [r.value for r in s.rows]
+    p, b = pilot(s, *([write(i), {"do": "look"}] for i in range(1, 13)), done(12))
+    asked = []
+    p.approve = lambda question: asked.append(len(s.did)) or approve
+    out = p.run(goal(12))
+    assert out.status == ("done" if approve else "declined")
+    assert "sent" not in out.say if approve else "Nothing was sent" in out.say
+    assert "All fields updated and sent" not in out.say
+    assert asked == [8] and len(b.asked) == (13 if approve else 9)
+    count = 12 if approve else 8
+    assert len(s.did) == count
+    assert [r.value for r in s.rows] == [f"v{i}" for i in range(1, count + 1)] + originals[count:]
+    assert out.undo and p.undo().status == "done" and [r.value for r in s.rows] == originals
+
+
+@pytest.mark.parametrize("mode", ["already correct", "ignored", "stale readback", "repeat"])
+def test_populated_assignments_only_distinct_verified_changes_buy_turns(mode):
+    s = screen(12, "old")
+    if mode == "already correct":
+        for i in range(1, 12):
+            s.swap(i, value=f"v{i}")
+    elif mode == "ignored":
+        s.set = lambda *args: None
+    elif mode == "stale readback":
+        s.field_text = lambda r: "old"  # row changed but the native read did not confirm it
+    steps = ([write(1 if mode == "repeat" else i), {"do": "look"}] for i in range(1, 13))
+    p, b = pilot(s, *steps, done(12))
+    out = p.run(goal(12))
+    assert out.status == "unproven" and s.row(12).value == "old"
+    assert 0 < len(b.asked) <= (8 if mode == "repeat" else 7)
+    if mode == "already correct":
+        assert not s.did
+    if mode == "repeat":
+        assert s.did == ["set Address 1=v1"]
+
+
+def test_repeated_assignment_leaves_a_newer_manual_edit_alone():
+    s = screen(3, "old")
+    def retry(_):
+        s.swap(1, value="changed by hand")
+        return [write(1), write(2), done(2)]
+    p, _ = pilot(s, [write(1), {"do": "look"}], retry)
+    assert p.run(goal(3)).status == "unproven"
+    assert s.did == ["set Address 1=v1"] and s.row(1).value == "changed by hand"
+
+
 def test_a_verified_long_original_is_restored_after_the_replacement():
     s = screen(2, "old")
     original = "draft" * 302

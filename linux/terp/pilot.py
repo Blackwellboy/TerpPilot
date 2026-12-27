@@ -2698,8 +2698,15 @@ class Pilot:
         one = lambda: len(already) + len(self.ran) == 1
         only_watching = lambda: not already and bool(self.ran) and all(s.act == "watch" for s in self.ran)
 
+        def turn_limit():
+            if form:
+                return 6 + len(form.written)
+            if checklist:
+                return 6 + checklist.progress
+            return (30 if self.eyes else 6) + (len(proof.written) if proof else 0)
+
         turn = -1
-        while game or turn < (6 + len(form.written) if form else 6 + checklist.progress if checklist else 30 if self.eyes else 6):
+        while game or turn < turn_limit():
             turn += 1
             self._check()
             if turn:
@@ -2743,6 +2750,10 @@ class Pilot:
                             if r is None or s.field_text(r) != r.value:
                                 raise Unsure(fields.CHANGED)
                             self._form_front(proof)
+                            if r.value == proof.values[r.id]:
+                                continue  # already correct, including a planner retry
+                            if r.id in proof.written:
+                                raise Unsure(fields.CHANGED)  # somebody edited it after us
                         elif a not in ("scroll", "wait") and a not in GOING and a not in ENDINGS:
                             raise Unsure("I stayed on the requested fields and left other controls alone")
                     if checklist:
@@ -2782,6 +2793,15 @@ class Pilot:
                             proof.before_scroll(self.screen, self._check)
                             self._form_front(proof)
                         self._run_step(step, waits)
+                        if proof and a == "set":
+                            # The ordinary set has already checked approval and kept Undo.
+                            # Only a full read of the same native field buys another turn.
+                            s = self._assignment_screen(proof)
+                            now = row_of(s, step.id)
+                            if now is None or now.value != proof.values[step.id] or s.field_text(now) != now.value:
+                                raise Unsure("I couldn't verify the requested replacement")
+                            self._form_front(proof)
+                            proof.written.add(step.id)
                         if proof and a == "scroll":
                             self._form_front(proof)
                             self._read(self.screen)
