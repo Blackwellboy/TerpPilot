@@ -250,6 +250,27 @@ def test_continues_after_a_pause(hearing, lead, complete):
     assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
 
 
+def test_thinking_pauses_make_four_transcripts_but_one_request(hearing):
+    from terp.app import Assistant
+
+    parts = ("Are you able to find", "A specific", "12 gig GPU instead of just doing a basic", "search?")
+    requests = []
+    a = Assistant(SimpleNamespace(settings={}, pilot=None, services=None, voice=None, routine=lambda t: None))
+    a.open, a.phase, a._request = True, "listening", requests.append
+    part = ""
+    e, got = hearing(lambda seconds: part)
+    feed(e, sound(1, .0005))
+    for part, gap in zip(parts, (5, 3, 4, 2)):
+        feed(e, sound(.8, .1) + sound(gap, .0005))
+        assert until(lambda: [t for t, final in got if final]) == [part]
+        for text, final in got:
+            a._heard(text, final, time.time())
+        got.clear()
+        if part != parts[-1]:
+            assert a.begun and not requests
+    assert not a.begun and [r.goal for r in requests] == [" ".join(parts)]
+
+
 def test_a_lead_in_is_eventually_final(hearing):
     e, got = hearing(lambda s: "Can you?")
     feed(e, sound(.5, .0005) + sound(.8, .1) + sound(2.5, .0005))
@@ -868,6 +889,42 @@ def test_stop_in_a_sentence(hearing, spotting):
     e, got = hearing(lambda s: "The bus stop is closed.")
     feed(e, sound(1, .0005) + sound(1.6, .1) + sound(2, .0005))
     assert until(lambda: [x for x in got if x[1]]) == [("The bus stop is closed.", True)]
+
+
+@pytest.mark.parametrize("windows, decoded, final", [
+    (3, "Go back.", "Stop."), (18, "Go back.", "Stop."), (30, "Go back.", "Stop."),
+    (4, "Stop.", "Stop."), (55, "The bus stop is closed.", "The bus stop is closed."),
+])
+def test_stop_spotted_before_a_fast_decode(monkeypatch, windows, decoded, final):
+    """A guess can start a quick command before the final Stop gets there."""
+    heard, spotted = [], []
+    e = ears.Ears(lambda t, done: heard.append((t, done)), spotted=lambda: spotted.append(True))
+    e.ready.set()
+    e.took = .1  # include mid-phrase guesses as well as reads during a pause
+    monkeypatch.setattr(ears, "Gate", lambda: SimpleNamespace(talks=lambda frame, top: (bool(frame[0]), .1)))
+    keyword = SimpleNamespace(begin=lambda: None, hears=lambda frame: not spotted and len(frame) == ears.WINDOW and bool(frame[0]))
+    monkeypatch.setattr(ears, "spot", lambda settings: keyword)
+    voice = np.full(ears.WINDOW, 2000, dtype="<i2").tobytes()
+    frames = iter([voice] * windows + [bytes(len(voice))] * 80)
+    # Deterministically return each model result before the next audio window.
+    source = SimpleNamespace(get=lambda: e.sound.get_nowait() if not e.sound.empty() else (0., next(frames, None)))
+    jobs = SimpleNamespace(idle=True, put=lambda job, final: job[1](decoded))
+    e._listen(source, jobs)
+    assert spotted and [t for t, done in heard if done] == [final]
+    assert ("Go back.", False) not in heard
+    if decoded == final:
+        assert (decoded, False) in heard
+
+
+def test_a_previous_stop_cannot_finish_held_dictation(hearing, spotting):
+    e, got = hearing(lambda sound: "Some words.")
+    feed(e, sound(1, .0005) + sound(.4, .1) + sound(1, .0005))
+    assert until(lambda: [x for x in got if x[1]]) == [("Stop.", True)]
+    e.hold(True)
+    feed(e, sound(.4, .1) + sound(1, .0005))
+    e.hold(False)
+    assert until(lambda: len([x for x in got if x[1]]) == 2)
+    assert [x for x in got if x[1]][-1] == ("Some words.", True)
 
 
 @pytest.mark.parametrize("own, still, stops", [("I looked through your mail.", 9, True), ("I looked through your mail.", 0, False), ("The next stop is Hamburg.", 9, False)])

@@ -199,10 +199,13 @@ _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
 _FRAME = r"(?:(?:can|could|would|will) you|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
 _QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
-_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|are you able to|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
-# Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
-_MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
+# A search verb without its object, or a description without the noun. Match the
+# accumulated request so a second thinking pause can still leave it unfinished.
+_LOOKUP = (r"(?:are you able to )?(?:find(?: me| us)?|look (?:for|up)|search for)"
+           r"(?: (?:a|an|the)|(?: .+)? (?:a|an|the) (?P<modifier>specific|particular|basic|simple|different))?")
+_MISSING = re.compile(_BEFORE_VERB + rf"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight))|{_LOOKUP})")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
@@ -263,14 +266,22 @@ def whole(begun: str, rest: str) -> str:
     before, after = clean(begun), clean(rest)
     first = begun.strip().strip(" .,…!?:;-–—")
     if waiting_for_more(begun):
-        if not after or is_stop(rest) or is_goodbye(rest) or verdict(rest):
-            return rest
         missing = _MISSING.fullmatch(before)
+        # "A specific" / "GPU instead of a laptop" compares two things.
+        # Only here, ignore that connective when checking for a separate answer.
+        modifier = bool(missing and missing["modifier"])
+        answer = re.sub(r"(?i)\s+instead\s+of\s+", " ", rest) if modifier else rest
+        if not after or is_stop(rest) or is_goodbye(rest) or verdict(answer):
+            return rest
         # A verb after "Remind me tomorrow" is normally the reminder,
         # not permission to call, send, or delete something right now.
         reminder = bool(missing and missing["reminder"])
         if _RESTART.match(after) and not (reminder and re.match(r"^(?:type|write)\b", after)):
             return rest
+        # "Doing a basic search on ..." uses search as a noun. An explicit
+        # new instruction such as "Actually, search for ..." already won above.
+        if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
+            return first + " " + rest.strip()
         if missing and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
             return first + " to " + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
