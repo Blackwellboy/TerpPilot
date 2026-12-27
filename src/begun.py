@@ -78,6 +78,11 @@ def fits(part):
 
 def stops(text):
     """Is one of the things he said a stop, and is it the last one?"""
+    return _stop_checks(text)[:2]
+
+
+def _stop_checks(text):
+    """Also tell doubt whether any words remained between the connectors."""
     joint = r"and|then" if tongue.code == "en" else tongue.known(tongue.code).join.pattern
     checked, last = {}, False         # only this transcript: the next may be in a different language
     for part in re.split(rf"[,.;!]+\s+|\b(?:{joint})\b", text.rstrip(" .,;!"), flags=re.I):
@@ -86,15 +91,20 @@ def stops(text):
         if part not in checked:
             checked[part] = words.is_stop(part)
         last = checked[part]         # a repeated part can still be the last one
-    return any(checked.values()), last
+    return any(checked.values()), last, bool(checked)
 
 
 def doubt(text):
     """Is there anything in his words so far that can change what stands in front of it: a correction, a condition, a time, a quote, a question? In doubt there is."""
-    if QUOTE.search(text) or stops(text)[0]:
+    if QUOTE.search(text):
+        return True
+    stop, _, spoken = _stop_checks(text)
+    if stop:
         return True
     if tongue.code == "en":
-        return any(rule.search(text) for rule in (split.NO, split.WONDERS, UNSURE, reflex.TAKEN, reflex.ALL_LATER)) or words.called_off(text) is not None
+        if any(rule.search(text) for rule in (split.NO, split.WONDERS, UNSURE, reflex.TAKEN, reflex.ALL_LATER)):
+            return True
+        return spoken and words.called_off(text) is not None
     w, said = tongue.known(tongue.code), tongue.plain(text)
     return bool(w.no.search(said) or w.doubts.search(said) or w.back_out.match(said))
 

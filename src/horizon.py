@@ -875,6 +875,10 @@ WIN_OR_DRAW = re.compile(r"^(?:(?:please|now|can you|could you|would you|will yo
                          r"(?:and |to |(?:until|till) (?:we |you |i )?|(?:chess|game|match)[.;] ))?(?:either )?" + DRAW_CHOICE +
                          r"(?: (?:this |the |a |our |my )?(?:(?:chess |lichess )?(?:game|match)|chess|lichess))?"
                          r"(?: (?:playing )?as (?:white|black))?[.!?]?", re.I)
+# An opponent can qualify the requested outcome. Keep this separate from
+# WIN_OR_DRAW so it cannot grant permission to play a whole game.
+DRAW_OPPONENT = re.compile(r" (?:against|versus|vs\.?) (?:me|us|(?:the |a )?(?:computer|bot)|(?:the |an )?ai)"
+                           r"(?=(?: (?:playing )?as (?:white|black))?[.!?]?$)", re.I)
 
 
 def playing_side(goal, talk):
@@ -1086,6 +1090,9 @@ CHESS = re.compile(r"\b(?:li)?chess\b", re.I)
 PERMISSION = r"(?:permission|approval|confirmation|consent|go[- ]ahead|okay|ok)"
 APPROVAL = re.compile(
     r"\b(?:ask(?:ing)? (?:me|first|before|(?:on )?(?:each|every) (?:turn|move))|(?:check|confirm|clear it) with me|wait for me"
+    r"|(?:let me|have me|allow me to|i (?:want|need) to) (?:approve|confirm) (?:or reject )?"
+    r"(?:(?:each|every|any)(?: single)?|(?:each|all) of (?:the|your)|(?:all )?(?:the|your)|all|this|that) "
+    r"(?:(?:next|proposed|suggested|chess) )?(?:moves?|turns?)"
     rf"|(?:ask(?:ing)? for|wait for|without|my) {PERMISSION}|without asking|(?:once|until|when|after|if|unless) i "
     r"(?:approve|confirm|agree|give (?:you )?(?:permission|the go[- ]ahead)|say (?:so|yes|go|ok|okay)))\b", re.I)
 SUGGEST_NOW = re.compile(r"(?:^|" + FOLLOW_UP + r"| but )(?:(?:can|could|would) you )?(?:please )?(?:(?:show|tell|give) me|"
@@ -1212,6 +1219,40 @@ def game_reports(goal):
     """Fields to deliver immediately and on return, respectively."""
     _, now, later = after_game(game_line(goal))
     return now, later
+
+
+class AfterReport:
+    """A separate instruction awaiting verified completion of this game."""
+    def __init__(self, game, request):
+        self.game, self.request = game, request
+        self.board = None
+
+
+def after_report(goal, window, talk):
+    """Only an explicit new command after a report, in the owner's own words."""
+    if not goal or len(goal) > 1200 or not CHESS.search(goal):
+        return None
+    last = next(reversed(list(REPORT.finditer(goal))), None)
+    if not last or last["later"] or QUOTED.search(goal[:last.end()]):
+        return None
+    from words import THEN
+    tail = goal[last.end():].lstrip()
+    if tail.startswith((".", ";", "!", "?")):
+        tail = tail[1:].lstrip()
+    if not (action := THEN.match(tail)):
+        return None
+    match, rest = goal[:last.end()], tail[action.start(1):].strip()
+    if (requires_approval(goal, window, talk) or not chess(match, window, talk)
+            or game_reports(match)[1] or FollowUp(match).timed
+            or re.match(r"(?i)(?:tell|show|give|report|play|move|click|press|start|resume)\b", rest)
+            or re.search(r"(?i)\b(?:chess|game|move|rematch|alarm|remind|timer|schedule)\b", rest)):
+        return None
+    # Don't turn "if I win, then open ..." into unconditional permission.
+    if (re.search(r"(?i)\b(?:if|unless|only|when|once|before|whether|except|otherwise|depending|provided|"
+                  r"never|not|don['’]t|wait|should|instead)\b", goal)
+            or re.search(r"(?i)\b(?:until|after|back|return|later|tomorrow|tonight|at \d|in \d)\b", rest)):
+        return AfterReport(match, "")
+    return AfterReport(match, rest)
 
 
 def game_request(goal):
@@ -1760,7 +1801,7 @@ def score_result(outcome, goal, talk, *, evidence=()):
     if problem := ending_mismatch(goal, evidence or [outcome]):
         return problem[0], saw + " " + problem[1]
     request = _play_terms(game_request(goal))
-    either = WIN_OR_DRAW.fullmatch(request)
+    either = WIN_OR_DRAW.fullmatch(DRAW_OPPONENT.sub("", request))
     if not either and not re.search(r"(?<!lose or )\bwin\b(?! or lose\b)", request, re.I):
         return "done", saw
     winner = outcome.lower().split()[0]

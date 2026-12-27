@@ -66,7 +66,7 @@ def base(address):
     return address.rstrip("/") if urlsplit(address).path.strip("/") else address.rstrip("/") + "/v1"
 
 
-def model_problem(status):
+def model_problem(status, port=None):
     """Only the HTTP status is safe to show. Even the reason can contain a key."""
     if status == 401:
         fix = "It requires authentication. For an API key, run install.cmd with -Brain api, -Address for this server and -Key for the Windows variable name."
@@ -80,7 +80,8 @@ def model_problem(status):
         fix = "Check the server's status, then try again in a few minutes."
     else:
         fix = "Check the address and that the server supports OpenAI's list of models."
-    return f"The server answered but could not list its models (HTTP {status}). {fix}"
+    where = f" on port {port}" if port else ""
+    return f"The server{where} answered but could not list its models (HTTP {status}). {fix}"
 
 
 def private_address(address):
@@ -414,6 +415,13 @@ def step(seen, a):
             (f" Then: ollama pull {a.model}" if a.model else f" For that, docs/LOCAL.md recommends {best[1]}, {best[2]} GB to download" + (f": ollama pull {best[1]}" if a.yes else ". I ask about it once Ollama is here.") if best else ""))
 
 
+class PortProblem(urllib.error.HTTPError):
+    """Keep only the port we tried and the status, never the redirect URL, headers or response."""
+    def __init__(self, port, status):
+        super().__init__("", status, "", {}, None)
+        self.port = port
+
+
 def reach(said):
     """What he typed, as an address, and the models there: None if nothing answers. People know the name of their other PC, not the port, so without one the usual ones are tried."""
     address, refused = base(said), None
@@ -426,9 +434,21 @@ def reach(said):
     if refused and refused.code not in (404, 405, 410):
         raise refused
     if have is None and re.fullmatch(r"[\w.-]+", said):
+        problem = None
         for _, port in SERVERS:
-            if (more := models(at := base(f"{said}:{port}"))) is not None:
+            at = base(f"{said}:{port}")
+            try:
+                more = models(at, explicit=True)
+            except urllib.error.HTTPError as e:
+                # A different service may own a usual port. Prefer any successful list,
+                # then the first actionable reply over a missing path on the PC's home page.
+                if problem is None and (e.code in (401, 403, 429) or 500 <= e.code < 600):
+                    problem = PortProblem(port, e.code)
+                continue
+            if more is not None:
                 return at, more
+        if problem is not None:
+            raise problem
     if refused:
         raise refused
     return address, have
@@ -450,7 +470,7 @@ def found_at(a):
             try:
                 address, have = reach(a.address)
             except urllib.error.HTTPError as e:
-                text = model_problem(e.code)
+                text = model_problem(e.code, e.port if isinstance(e, PortProblem) else None)
             else:
                 if have:
                     return address, have

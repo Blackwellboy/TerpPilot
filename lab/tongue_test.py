@@ -66,6 +66,22 @@ def does(command):
     tongue.use("en")
     try: return known(command) or any(None not in own.asked(EVERY, command, going) for going in ("", "ringing", "waiting", "obs"))
     finally: tongue.use(c)
+
+
+def command_candidates(text, want, finished, fewer=False):
+    """Keep every matching rule in its original order, even if the first ends in a variable."""
+    w = tongue.known(tongue.code)
+    said = w.peel(tongue.plain(w.shorter(text)))[0]
+    candidates = list(w.candidates(said))
+    kept = set(candidates)
+    ok(f"{text!r}: candidates out of order", candidates == [pair for pair in w.open if pair in kept])
+    ok(f"{text!r}: a matching rule was dropped", all(pair in kept for pair in w.open if pair[0].fullmatch(said)))
+    got = tongue.en(text), tongue.finished(text)
+    ok(f"{text!r}: got {got!r} instead of {(want, finished)!r}", got == (want, finished))
+    if fewer:
+        ok(f"{text!r}: still trying {len(candidates)} of {len(w.open)} rules", len(candidates) * 3 < len(w.open))
+
+
 ONLY = set(sys.argv[1:])
 if unknown := ONLY - tongue.ALL.keys(): sys.exit(f"Unknown languages: {sorted(unknown)}")
 # Split the examples, never the program's vocabulary: English stops and risky buttons use every language.
@@ -109,6 +125,19 @@ for c, d in GROUP.items():
                 ok(f"{c}: {said!r} gives {tongue.en(said)!r} instead of {want!r}", tongue.en(said) == want)
                 ok(f"{c}: {said!r} is a command and a stop", not tongue.stops(said))
                 ok(f"{c}: {said!r} is a command and a yes", tongue.verdict(said) is not True)
+    if c == "es":
+        command_candidates("abre X", "open X", False)
+        # A scene can have "en Spotify" in its name. The music rule also matches, but comes later.
+        command_candidates("pon la escena Jazz en Spotify", "switch to the Jazz en Spotify scene", True)
+        command_candidates("pon Jazz en Spotify", "play Jazz on spotify", True)
+    if c == "ko":
+        command_candidates("", "", False)
+        command_candidates("빼", "빼", False)
+        command_candidates("유튜브를 좀 열어 주세요", "open YouTube", True)
+        command_candidates("장보기 목록에서 우유를 빼", "take 우유 off my shopping list", True, fewer=True)
+        command_candidates("the rain stopped outside", "the rain stopped outside", False, fewer=True)
+        command_candidates("멈춰!", "멈춰!", False)
+        ok("ko: stop is still distinct from pausing music", words.is_stop("멈춰!") and not words.is_stop("음악 멈춰"))
     for x in d["yes"]: ok(f"{c}: {x!r} is no yes", words.verdict(x + ".") is True and not tongue.stops(x))
     for x in d["no"]: ok(f"{c}: {x!r} is no no", words.verdict(x + "!") is False)
     for x in d["stop"]: ok(f"{c}: {x!r} does not stop", words.is_stop(x.capitalize() + "."))

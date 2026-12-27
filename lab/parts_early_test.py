@@ -328,6 +328,14 @@ def bounded():
         tongue.use(code)
         ok(f"{code}: seis is six in Spanish and a Stop in Finnish", begun.stops("seis") == (stop, stop))
 
+    with patch.object(words, "called_off", wraps=words.called_off) as cancel:
+        b = begun.Begun()
+        b.hears("and then " * 35)
+        ok("connectors alone need no cancellation scan or early action", b.held and not b.next and not cancel.called, cancel.call_count)
+        ok("a correction still gets checked", begun.doubt("drop that and open Spotify") and cancel.called)
+    ok("an interruption still counts without a clause", begun.doubt("and then ..."))
+    ok("a Stop after connectors still counts", begun.stops("and then Stop") == (True, True))
+
     b = begun.Begun()
     for text in grown("open Notepad and open Spotify and write my list"):
         if b.hears(text) and not b.busy:
