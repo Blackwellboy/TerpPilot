@@ -112,6 +112,18 @@ struct WebCreation {
         return word == "vm" ? "virtual machine" : word
     }
 
+    private static let review = Rule(#"\b(?:review|confirmation|confirm|summary|configuration)\b"#, .caseInsensitive)
+    private static let setting = Rule(#"\b(?:boot disk|machine type|os image|monthly cost|estimated cost|hourly rate|billing|instance shape)\b"#, .caseInsensitive)
+
+    /// Some last steps contain only a summary and one plain Create button.
+    /// A launcher on a search page or in a document chooser is still ordinary.
+    static func isReview(_ s: Screen) -> Bool {
+        let words = [s.title] + s.rows.filter { $0.web && $0.kind == .text }.map(\.label)
+        let reviewStep = words.contains { review.has($0) }
+        let configured = words.contains { setting.has($0) }
+        return reviewStep && configured || (reviewStep || configured) && words.contains { subject($0) != nil }
+    }
+
     private static func confirmations(_ s: Screen) -> Set<String> {
         Set(s.rows.compactMap { row in
             guard row.web, row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }

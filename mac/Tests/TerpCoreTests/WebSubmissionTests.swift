@@ -441,6 +441,35 @@ import Testing
         #expect(approved && s.pressed.isEmpty)
     }
 
+    @Test(arguments: ["deny", "changed", "confirmed"])
+    func aFinalReviewCanSubmitWithoutEditableFields(_ mode: String) async {
+        let s = wizard()
+        s.title = "Review instance"
+        s.rows[0] = Row(id: 1, kind: .text, label: "Image: Debian", web: true)
+        s.rows[1] = Row(id: 2, kind: .text, label: "Boot disk: 20 GB", web: true)
+        s.onPress = { page, _ in page.rows[3].label = "Instance created" }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed])
+        var questions = 0
+        p.approve = { _ in
+            questions += 1
+            if mode == "changed" { s.rows[0].label = "Image: Fedora" }
+            return mode != "deny"
+        }
+        let result = await p.run(goal, direct: true)
+        #expect(questions == 1 && s.pressed == (mode == "confirmed" ? [3] : []))
+        if mode == "confirmed" { #expect(result?.status == .done) }
+        else { #expect(result?.status != .done) }
+    }
+
+    @Test(arguments: ["Instances", "Blank document"])
+    func aCreateLauncherWithoutAReviewOrFormStaysOrdinary(_ title: String) {
+        let s = wizard()
+        s.title = title
+        s.rows.removeFirst(2)
+        if title == "Instances" { s.rows.append(Row(id: 5, kind: .field, label: "Search", web: true)) }
+        #expect(Gate.webCreation(Step(["do": "click", "id": 3]), s) == nil)
+    }
+
     @Test func anIndirectPressNeedsANumberedButton() {
         let s = wizard()
         s.at = 1
