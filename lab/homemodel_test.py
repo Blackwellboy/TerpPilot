@@ -182,6 +182,30 @@ def denied():
     with patch.object(configure, "SERVERS", (("Lab", 8080),)), patch.object(configure, "get", side_effect=[HTTPError(at, 404, "", {}, None), dict(data=[dict(id="mine")])]):
         check("a PC name alone still looks on the usual ports even if its web page answers", configure.reach("lab") == ("http://lab:8080/v1", ["mine"]))
 
+    from io import BytesIO
+    def rejected(code):
+        return HTTPError("https://private-user:private-pass@lab.invalid/?token=private-query", code, "private-reason",
+                         {"Authorization": "private-token"}, BytesIO(b"private-body"))
+
+    with patch.object(configure, "SERVERS", (("First", 11434), ("Second", 1234), ("Third", 8080))):
+        for code, advice in ((401, "-Brain api"), (403, "permission"), (429, "Wait"), (503, "server's status")):
+            replies = [OSError() if code == 401 else rejected(404), rejected(405), rejected(code), TimeoutError()]
+            with patch.object(configure.DIRECT, "open", side_effect=replies) as request:
+                r = go(address="lab", yes=True)
+                check(f"bare PC name: HTTP {code} on a usual port is an answer, without any secrets",
+                      isinstance(r, SystemExit) and heard("port 1234", f"HTTP {code}", advice)
+                      and not heard("No model answers") and "private-" not in str(said) and not asked, said)
+                check("  same ports, same timeout, no credential sent",
+                      [c.args[0].host for c in request.call_args_list] == ["lab", "lab:11434", "lab:1234", "lab:8080"]
+                      and all(c.kwargs["timeout"] == 2 and c.args[0].header_items() == [("Content-type", "application/json")]
+                              for c in request.call_args_list))
+        with patch.object(configure, "get", side_effect=[OSError(), rejected(401), dict(data=[dict(id="mine")])]) as request:
+            check("a model list on a later usual port wins over a rejection",
+                  configure.reach("lab") == ("http://lab:1234/v1", ["mine"]) and request.call_count == 3)
+        with patch.object(configure, "get", side_effect=[OSError(), TimeoutError(), OSError(), OSError()]):
+            check("no reply on any port still reports the connection problem",
+                  isinstance(go(address="lab", yes=True), SystemExit) and heard("No model answers at http://lab"), said)
+
 
 def studio():
     """LM Studio with just-in-time loading: a model on its list need not be loaded, nor have enough room."""

@@ -341,6 +341,25 @@ def key_routes():
         at = choices.KEYS[router][1]["address"]
         check("a built-in service still works after the custom key is removed", calls == [("list", at, router), ("brain", at, router)], calls)
 
+        custom, standard = "TEAM_CLAUDE_KEY", "ANTHROPIC_API_KEY"
+        api = dict(use="api", maker="anthropic", key=custom)
+        said.update(brain=dict(api, model="small"), thinker=dict(api, model="large"))
+        own, direct = choices.source(api), choices.source(dict(api, key=standard))
+        calls.clear()
+        with patch.object(parts, "has", lambda k: k in (custom, standard)), \
+                patch.object(choices, "trial", lambda role, m, halt: calls.append((role, m["key"], m["model"])) or dict(said="ok")):
+            seen = rows()
+            check("a custom Anthropic key without a list allows typing either model",
+                  seen[own]["types"] and seen[own]["models"] == [] and seen[own]["model"] == dict(brain="small", thinker="large"))
+            check("the built-in Anthropic key still offers the usual models",
+                  not seen[direct]["types"] and seen[direct]["usual"] == {r: parts.called(m) for r, m in zip(("brain", "thinker"), parts.MODELS["anthropic"])})
+            page.list("brain", own)
+            page.to_mind(dict(what="brain", id=own, model="test-model"), True)
+            page.to_mind(dict(what="thinker", id=own, model="chosen-model"), False)
+            check("focus sends nothing and Try and Use keep the custom key and typed models",
+                  calls == [("brain", custom, "test-model"), ("thinker", custom, "chosen-model")] and saved[-1]["brain"] == said["brain"]
+                  and saved[-1]["thinker"] == dict(api, model="chosen-model"), calls)
+
 
 def rules():
     A, a = serve("Anna", "small-one", "big-one", "text-embed"); B, b = serve("Bert", "only-one"); C, c = serve("Cloud", "maker/model-x")

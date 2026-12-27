@@ -875,7 +875,10 @@ class Choices:
                             fix="" if have else "Not running" if have is None else "Has no model yet"))
         available = {r: providers(s, r) for r in ("brain", "thinker")}
         for id, m in (available["brain"] | available["thinker"]).items():
-            key, types = m["key"], m["maker"] == "openai"
+            key = m["key"]
+            # Only the built-in Anthropic key relies on the usual models.
+            # A custom variable needs a text box even without a model list.
+            types = m["maker"] == "openai" or key.upper() != "ANTHROPIC_API_KEY"
             there = parts.has(key)
             if there or m.get("model"):          # the others are named in one line below, see `keys`
                 name = KEYS[key][0] if id == "key " + key else key
