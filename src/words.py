@@ -836,7 +836,13 @@ def _another_order(before, join, tail):
         for _ in range(4):
             # For recognition only, "for two days" has the same units as "in two days".
             phrase = "in " + rest[4:] if rest.startswith("for ") else re.sub(r"^(?:by|until) ", "at ", rest)
-            part = (when.SPAN.match(phrase) or when.TIME.match(phrase) or when.DAY.match(phrase) or when.EVERY.match(phrase)
+            # "For at most ten minutes" and "for ten minutes at most"
+            # describe the same duration. Keep any following symptom visible.
+            duration = re.sub(r"^in (?:at (?:least|most)|no more than|just|roughly|approximately) ", "in ", phrase)
+            span = when.SPAN.match(duration)
+            if span:
+                phrase = duration
+            part = (span or when.TIME.match(phrase) or when.DAY.match(phrase) or when.EVERY.match(phrase)
                     or split.SCHEDULE.match(phrase) or reflex.ON_CLOCK.match(phrase)
                     or re.match(r"at (?:night|dawn|dusk|sunrise|sunset|bedtime)\b", phrase)
                     or re.match(r"in (?:[a-z0-9]+ ){1,3}(?:player|app)\b", phrase)
@@ -844,7 +850,11 @@ def _another_order(before, join, tail):
             if not part:
                 break
             qualified = True
-            rest = re.sub(r"^[ap] ?m(?: |$)", "", phrase[part.end():].strip())
+            rest = phrase[part.end():].strip()
+            if span:
+                rest = re.sub(r"^(?:or so|at (?:most|least)|max(?:imum)?|minimum|or (?:less|more))(?: |$)", "", rest)
+            else:
+                rest = re.sub(r"^[ap] ?m(?: |$)", "", rest)
             if not rest or rest in ("morning", "afternoon", "evening", "night", "from now"):
                 return True
         if qualified:
