@@ -22,12 +22,20 @@ bad = [(t, words.patience(t)) for t, s in AS_EVER.items() if abs(words.patience(
 # ---- cut off or kept waiting: he stops in the middle of a sentence that sounds whole, or his whole sentence ends with a word like "on" ----
 CUT_OFF = "Tell Bob I'm|Check whether|Open the file that I|Open the document I was|Close everything except|Show me the emails from last|Open the, you know,|Send it to, hmm|Remind me tomorrow to call|Make the text a bit more|Text mom that I'll be|Write down that the meeting is|What I want is|Can you|Could you please|What should I|Why does it|How do I|Let me know when|Can you tell me why|Tell Ann I'm in|What are you going to|What is the capital of|Put it on the"
 KEPT_WAITING = "Close the tab I'm on.|Open the project we talked about.|Show me what you're working on.|Open the page I was looking at.|What is this for|What are you looking for|What's the weather like|What does it look like|Who are they talking to|What is it made of|Fill it in.|Click on About.|Tell me why.|Make it a bit bigger.|Remind me to call Tom.|What did he say?|Can you help me?|Let me know when it's done.|Scroll down until you find it.|Play World War I|Take me to the ER"
-soonest = lambda t: .05 if reflex.shaped(reflex.gist(t)) and not words.trails(t) else words.patience(t)      # as app.py does it: a short command does not wait at all
+soonest = lambda t: .05 if reflex.shaped(reflex.gist(t)) and not words.trails(t) and not words.unfinished(t) else words.patience(t)
 bad = [(t, soonest(t)) for t in CUT_OFF.split("|") if soonest(t) < 1.1]; check("he is not cut off", not bad, bad)
 bad = [(t, soonest(t)) for t in KEPT_WAITING.split("|") if soonest(t) > .5]; check("he is not kept waiting", not bad, bad)
 bad = [(t[:12], round(s, 2)) for t in ("you know ", "the my ", "what i ", "the file i ", "fill it ", "until you ", "why do i ") for a in [time.perf_counter()] for _ in [words.patience(t * (3000 // len(t)))] for s in [time.perf_counter() - a] if s > .5]; check("a very long text costs little", not bad, bad)
 tongue.use("de"); check("another language as ever", words.patience("Schick Karen die Rechnung") == words.settles("Schick Karen die Rechnung"), ""); tongue.use("en")
 check("a model for the sound", (words.patience("The mats arrived", .9), words.patience("Send it to Karen.", .1), words.patience("Set the arm to", .99)) == (.1, 1.4, 3.0))
+unfinished = LACK.split("|") + ["Move this file", "Actually, move this file.", "Would you mind", "Open Notes, ", "Play a song by", "Play music by",
+                                "Can you play music by?", "Who is listening to music by", "What if I sort by?"]
+bad = [(t, score, words.patience(t, score)) for t in unfinished for score in (.1, .5, .9) if words.patience(t, score) < max(1.1, words.patience(t))]
+check("even a confident end cannot shorten an unfinished request", not bad, bad)
+check("a doubtful end can still extend the pause", words.patience("Send the invoice", .1) == 1.4)
+for t in ("Who is this song by?", "Who’s it by?", "Who was this written by?", "When is it due by?", "When do you need it by?",
+          "What should I sort by?", "Play a song by Adele.", "Actually, make it blue."):
+    check(t + " is complete", words.patience(t) <= .5 and words.patience(t, .9) == .1)
 
 
 def listener():
@@ -40,6 +48,26 @@ def listener():
     s.waits = []
     s.later = s.waits.append
     return s
+
+
+for text, score in (("Send the invoice", .9), ("Move this file", .5), ("Post it with the caption,", .9), ("The total looks wrong,", None)):
+    s, now = listener(), time.perf_counter()
+    s.ears.sure = score
+    s.turn_here(text, now - 1, now)
+    s.ears.talking = False
+    s.terppilot.coming = lambda: {"do": "click"}
+    due = s.rested(s.head)
+    check(text + " waits on both the timer and a ready first step", s.waits[-1] >= 1.1 and due and due >= now + .25 + 1.1, (s.waits, due and due - now))
+
+for text, wait in (("Open Notes,", 1.1), ("Click Send,", 1.1), ("Open Notes.", .05), ("Next tab", .05)):
+    s, now = listener(), time.perf_counter()
+    s.turn_here(text, now - 1, now)
+    check(text + " has the right short-command timer", s.waits == [wait + words.extra()] and s.jobs.empty(), s.waits)
+
+s, now, lines = listener(), time.perf_counter(), []
+s.mode, s.dictation = "dictate", Fake(on=True, model=None, add=lines.append)
+s.turn_here("Play a song by", now - 1, now)
+check("dictation goes straight to the writer", lines == ["Play a song by"] and not s.waits and s.jobs.empty(), lines)
 
 
 desk = Fake(has=lambda name: name == "notes", seen={}, elsewhere=lambda *a: None)
@@ -189,6 +217,12 @@ for think, least, most in ((.05, .05, .35), (2.0, .4, .7)):       # the brain is
 def once():
     c = call(); says(c, "Send the invoice."); says(c, "To Karen.", .8); time.sleep(.9); c.s.state = "over"; return [k["text"] for _, kind, k in c.log if kind == "heard"] == ["Send the invoice. To Karen."], c.log
 timed("waits for the rest", once)
+def once():
+    c = pauses_test.Call(("Send the invoice.", "To Karen."), "local", think=.07, pace=.03)
+    c.s.ears.sure = .9
+    c.play(.8, long=.3)
+    return [(step, goal) for _, step, goal in c.did] == [(2, "Send the invoice. To Karen.")], c.did
+timed("a confident ending and a ready planner still act only once on both halves", once)
 c = call(think=3.0); says(c, "Look for the invoice in"); c.s.stop(); says(c, "Open the calculator.")
 check("Stop during a pause: the next request begins with its own words", c.s.piece[0] == "Open the calculator.", c.s.piece); c.s.state = "over"
 

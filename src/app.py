@@ -2085,7 +2085,7 @@ class Session:
         step = text and text == head.text and self.head is head and not self.ears.talking and not self.pending and self.terppilot.coming()
         if step and step.get("do") != "ask":        # it asks back when something is missing, and that may be on its way
             own, sure = self.slowly(), getattr(self.ears, "sure", None); wait = words.patience(text, sure)
-            told = sure is None and wait == 1.4 and not own and not words.lacks(text)       # "the total looks wrong" could be the start of a story, but the brain knows what to do about it
+            told = sure is None and wait == 1.4 and not own and not words.unfinished(text)       # "the total looks wrong" could be the start of a story, but the brain knows what to do about it
             due = ended + .25 + (.7 if told and self.acts() else max(own, wait)) + words.extra()
             if time.perf_counter() <= due:
                 return due
@@ -2217,7 +2217,8 @@ class Session:
         if words.lead_only(text):
             self.later((.45 if self.quoting(self.onset) else 8) + words.extra())
             return True
-        quick = literal or reflex.shaped(reflex.gist(text)) or words.is_complaint(text) or words.SHUT_IT.fullmatch(text)
+        short = reflex.shaped(reflex.gist(text))
+        quick = literal or short or words.is_complaint(text) or words.SHUT_IT.fullmatch(text)
         if epoch != self.epoch or self.piece != (text, ended):
             return True
         if self.head and (quick and not self.head.text or self.head.more(text)):
@@ -2226,7 +2227,9 @@ class Session:
             self.head = Head(text)              # it can think while it waits to see whether that was all of it
             self.asked = (ended, time.perf_counter())
             self.jobs.put((epoch, text, self.recent[-7:] + self.onto(text, ended) + [("user", text)], self.head))
-        self.later(words.extra() + .05 if reflex.shaped(reflex.gist(text)) and not words.trails(text) else max(words.patience(text, getattr(self.ears, "sure", None)), words.settles(text), self.slowly()) + words.extra())       # at the latest: see rested()
+        immediate = short and not words.trails(text) and not words.unfinished(text)
+        wait = .05 if immediate else max(words.patience(text, getattr(self.ears, "sure", None)), words.settles(text), self.slowly())
+        self.later(wait + words.extra())        # at the latest: see rested()
         return True
 
     def slowly(self):
