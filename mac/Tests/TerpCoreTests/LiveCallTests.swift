@@ -37,7 +37,18 @@ import Testing
     case "$reply" in *appendSpeech*) ;; *) exit 1;; esac
     echo '{"method":"thread/realtime/outputAudio/delta","params":{"threadId":"a","audio":{"data":"AAA=","numChannels":1,"sampleRate":24000}}}'
     """#
-    let call = CodexCall { try Program(URL(fileURLWithPath: "/bin/sh"), ["-c", script]) }
+    func fixture(_ input: String) -> CodexCall {
+        CodexCall { try Program(URL(fileURLWithPath: "/bin/sh"), ["-c", input]) }
+    }
+    let head = script.components(separatedBy: "read -r audio")[0]
+    try await fixture(head).verify()
+    await #expect(throws: Down.self) {
+        try await fixture(head.replacingOccurrences(of: "chatgpt", with: "apiKey")).verify()
+    }
+    await #expect(throws: Down.self) {
+        try await fixture(head.replacingOccurrences(of: "v3", with: "v2")).verify()
+    }
+    let call = fixture(script)
     var events = [CodexCall.Event]()
     let timer = Task { try await Task.sleep(for: .seconds(5)); call.close() }
     defer { timer.cancel(); call.close() }

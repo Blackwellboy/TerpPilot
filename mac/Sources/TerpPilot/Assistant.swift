@@ -567,7 +567,9 @@ struct MCPSession {
 
     private func liveCall() {
         guard permits.mic else { permits.askMic(); return }
-        guard !busy, !pen, !dictating, !speaking else { return }
+        guard !busy, !pen, !dictating, !speaking, phase != .holding else { discardTalkPress(); return }
+        endAfter = false; woken = false; settling = false; failed = false; typing = false
+        voice.wakeReplies.clear()
         let mic = LiveMicrophone(), before = waker.close()
         liveMic = mic
         opening = true; phase = .opening; round += 1

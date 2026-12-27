@@ -48,7 +48,16 @@ public final class CodexCall: @unchecked Sendable {
         }
     }
 
+    /// Prove voice availability before asking the user to open a microphone.
+    public func verify() async throws {
+        try await connect(probe: true) { _ in }
+    }
+
     public func run(_ deliver: @escaping @MainActor @Sendable (Event) -> Void) async throws {
+        try await connect(probe: false, deliver)
+    }
+
+    private func connect(probe: Bool, _ deliver: @escaping @MainActor @Sendable (Event) -> Void) async throws {
         let p = try launch()
         guard lock.withLock({ if stopped || process != nil { return false }; process = p; return true })
         else { p.kill(); throw CancellationError() }
@@ -91,7 +100,7 @@ public final class CodexCall: @unchecked Sendable {
         var started = false, accepted = false, listening = false
         while true {
             let m = try await receive()
-            if m["id"] as? Int == 5 { accepted = true }
+            if m["id"] as? Int == 5, m["result"] != nil { accepted = true }
             if let event = Self.decode(m, thread: id) {
                 if event == .ended { throw Down("ChatGPT live voice ended.") }
                 if event == .ready { started = true }
@@ -99,6 +108,8 @@ public final class CodexCall: @unchecked Sendable {
             }
             if started && accepted && !listening {
                 timeout.cancel()
+                try Task.checkCancellation()
+                if probe { return }
                 lock.withLock { thread = id }
                 listening = true
                 await deliver(.ready)
