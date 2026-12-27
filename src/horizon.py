@@ -2497,6 +2497,8 @@ class EditTarget(NamedTuple):
     old: int
     control: tuple
     unique: bool
+    separator: str
+    namesakes: int
 
     @staticmethod
     def identity(i, row):
@@ -2509,12 +2511,59 @@ class EditTarget(NamedTuple):
             return "uia", code
         return "label", row.get("label")
 
+    @staticmethod
+    def siblings(window, peers):
+        """UIA can number two identically named edits but has no durable
+        index for either one. Require a one-to-one visible Win32 mapping.
+        Remember the entire mapping so a rebuilt or renumbered form cannot
+        make an old edit look new."""
+        if len(peers) < 2 or getattr(window, "partial", False) or getattr(window, "old", False):
+            return None
+        import native
+        boxes = {}
+        for handle, kind, box in native.parts(window.at["window_id"]):
+            if "EDIT" in kind:
+                boxes.setdefault(box, []).append(handle)
+        matched = []
+        for j, row in peers:
+            box = row.get("frame")
+            if not box or box["w"] <= 0 or box["h"] <= 0 or row.get("is_password"):
+                return None
+            rect = box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"]
+            handles = boxes.get(rect, ())
+            if len(handles) != 1:
+                return None
+            matched.append((j, row["element_index"], handles[0]))
+        if len({h for _, _, h in matched}) == len(peers):
+            return tuple(sorted(matched))
+
     @classmethod
     def read(cls, window, i, row):
         role, control = row.get("role"), cls.identity(i, row)
-        unique = control[0] == "row" or sum(
-            r.get("role") == role and cls.identity(j, r) == control for j, r in window.rows.items()) == 1
-        return cls(i, role, row.get("label"), hash(str(row.get("value") or "")), control, unique)
+        name = row.get("label")
+        peers = [(j, r) for j, r in window.rows.items()
+                 if r.get("role") == role and cls.identity(j, r) == control]
+        unique = control[0] == "row" or len(peers) == 1
+        if control[0] == "label" and role == "Edit" and not unique:
+            group = cls.siblings(window, peers)
+            if group:
+                control, unique = ("siblings", group, i), True
+        old = str(row.get("value") or "")
+        separator = ""
+        if old and not old[-1].isspace():
+            separator = " "
+            if control[0] == "row" and role == "Edit" and hasattr(window, "lines") and window.lines(row):
+                separator = "\n"
+        namesakes = sum(r.get("role") == role and r.get("label") == name for r in window.rows.values())
+        return cls(i, role, name, hash(old), control, unique, separator, namesakes)
+
+    def content(self, text):
+        """Fold just the separator this control would supply on append."""
+        gap = "\r\n" if self.separator == "\n" and text.startswith("\r\n") else self.separator
+        rest = text[len(gap):]
+        if gap and text.startswith(gap) and rest and not rest[0].isspace() and rest[0] not in ",.;:!?":
+            return rest
+        return text
 
     def appended(self, got, text, typed):
         """Verify the original prefix as well as the new text. Appending can
@@ -2541,6 +2590,10 @@ class EditTarget(NamedTuple):
             row = window.rows.get(self.index)
             if not row or self.identity(self.index, row) != self.control:
                 return None
+        elif self.control[0] == "siblings":
+            row = window.rows.get(self.index)
+            if not row or self.read(window, self.index, row).control != self.control:
+                return None
         else:
             matches = [r for j, r in window.rows.items()
                        if r.get("role") == self.role and self.identity(j, r) == self.control]
@@ -2561,6 +2614,7 @@ class Progress:
         self.clock_fields = set()
         self.insertions, self.attempts = set(), Counter()
         self.native_labels, self.tab_identity = {}, {}
+        self.requested_edits, self.field_edits = {}, {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
@@ -2607,7 +2661,7 @@ class Progress:
                     # Ordinary typing may replace a selection in full. An
                     # append must also preserve what was there before.
                     if not before.appended(got, wanted, action == "type") and not (
-                            action == "type" and got == wanted and not self.insertion_limit(goal, step, (where, action, before))):
+                            action == "type" and got == wanted and self.insertion_policy(goal, step, (where, action, before))[0] is None):
                         continue
                     receipt = self.insertion(step, (where, action, before))
                 elif got == wanted:
@@ -2629,41 +2683,84 @@ class Progress:
             return None
         text = step.get("text" if action == "type" else "value")
         if isinstance(text, str) and text and (action == "type" or step.get("id") == field.index):
-            # A planner retry may spell out the single space supplied by
-            # add. Keep actual output and its verification byte-for-byte.
-            content = text[1:] if text.startswith(" ") and len(text) > 1 and not text[1].isspace() else text
-            return hash((where, field.role, field.control)), hash(content)
+            return hash((where, field.role, field.control)), hash(field.content(text))
 
     @staticmethod
-    def insertion_limit(goal, step, prior):
-        """Bind a count to its field on either side of the destination.
-        A count in quoted material is text, never an instruction."""
+    def destinations(request, text):
+        """Explicit counts for one literal, before or after each named field."""
+        verb = re.match(r"(?:please )?(?:append|add|insert|type|write|paste) ", request)
+        if not verb or not text:
+            return {}
+        body = request[verb.end():]
+        if quoted := QUOTED.match(body):
+            if quoted[0][1:-1] != text:
+                return {}
+            body = body[quoted.end():]
+        elif body.startswith(text + " "):
+            body = body[len(text):]
+        else:
+            return {}
+        limits = {}
+        for phrase in re.split(r"(?:,? (?:and|then) |, )(?=(?:(?:once|twice) )?(?:to|into|in|on|at) )", body.strip()):
+            part = re.fullmatch(r"(?:(once|twice) )?(?:to|into|in|on|at) (?:the )?(.+?)(?: (once|twice))?", phrase)
+            if not part:
+                return {}
+            before, label, after = part.groups()
+            if bool(before) == bool(after) or label in limits or re.match(r"(?:each|both|all|every|my|this|that) ", label):
+                return {}
+            limits[label] = 2 if (before or after) == "twice" else 1
+        return limits
+
+    @classmethod
+    def insertion_policy(cls, goal, step, prior):
+        """None means no count. Zero means the specified field isn't this one."""
         request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
+        literal = prior[2].content(step["text" if prior[1] == "type" else "value"])
+        if literal == " ".join(literal.split()) and (limits := cls.destinations(request, batch_name(literal))):
+            field = prior[2]
+            limit = limits.get(batch_name(field.name or ""), 0) if field.namesakes == 1 else 0
+            return limit, limits if re.match(r"(?:please )?append ", request) else {}
         counts = QUOTED.sub("text", request)
         verb = re.search(r"\b(?:append|add|insert|type|write|paste)\b", counts)
-        default = 1 if re.search(r"\bonce$", counts) or (
-            verb and re.search(r"(?<=\S )once (?:to|into|in|on|at)\b", counts[verb.end():])) else None
-        if " twice" in counts:
-            request = re.sub(r" (once|twice) (to|into|in) ((?:the )?[\w-]+ \d+)(?=,? (?:and|then) |$)",
-                             r" \2 \3 \1", request)
-        field = batch_name(prior[2].name or "")
-        if field and " twice" in request and (verb := re.match(r"(?:please )?(?:append|add|insert|type) ", request)):
-            text = batch_name(step["text" if prior[1] == "type" else "value"])
-            body, *targets = re.split(r",? (?:and |then )?(?:to|into|in) (?:the )?", request[verb.end():])
-            if text and (body == text or QUOTED.fullmatch(body) and body[1:-1] == text):
-                if field + " once" in targets:
-                    return 1
-                if field + " twice" in targets:
-                    return 2
-        return default
+        if re.search(r"\bonce$", counts) or (
+                verb and re.search(r"(?<=\S )once (?:to|into|in|on|at)\b", counts[verb.end():])):
+            return 1, {}
+        return None, {}
+
+    def verified_edits(self, window):
+        """A planner can prove one field while skipping another. Match the
+        full history of additions against each field's original prefix. Only
+        the hashes and lengths of the additions survive dispatch."""
+        for name, needed in self.requested_edits.items():
+            if name not in self.field_edits:
+                return False
+            where, field, writes = self.field_edits[name]
+            if len(writes) != needed or target(window) != where or not (row := field.verified_row(window)):
+                return False
+            current = row.get("value")
+            if not isinstance(current, str):
+                return False
+            for length, digest, separator in reversed(writes):
+                if len(current) < length or hash(current[-length:]) != digest:
+                    return False
+                current = current[:-length]
+                if separator == "\n" and current.endswith("\r\n"):
+                    current = current[:-2]
+                elif separator and current.endswith(separator):
+                    current = current[:-len(separator)]
+            if hash(current) != field.old:
+                return False
+        return True
 
     def already_inserted(self, goal, step, prior, pending):
         key = self.insertion(step, prior)
         if key is None or not re.search(r"\b(?:once|twice)\b", goal, re.I):
             return False
-        limit = self.insertion_limit(goal, step, prior)
-        if not limit:
+        limit, expected = self.insertion_policy(goal, step, prior)
+        if limit is None:
             return False
+        if limit == 0:
+            return True
         # Reserve before dispatch. A selection, an intervening edit or a
         # missed readback must not grant a retry or earn progress.
         field = prior[2]
@@ -2678,12 +2775,23 @@ class Progress:
             # A provider can drop or gain AutomationId on refresh. A switch
             # to or from a label alone cannot identify a new destination.
             label = hash((prior[0], field.role, field.name, key[-1]))
-            if self.native_labels.setdefault(label, field.control[0]) != field.control[0]:
+            identity = field.control[:2] if field.control[0] == "siblings" else field.control[0]
+            if self.native_labels.setdefault(label, identity) != identity:
                 return True
         count = max(self.attempts[key], int(key in self.insertions),
                     sum(self.insertion(action, at) == key for action, at in pending))
         if count >= limit:
             return True
+        if expected:
+            self.requested_edits = expected
+            name = batch_name(field.name)
+            where, original, writes = self.field_edits.setdefault(name, (prior[0], field, []))
+            if where == prior[0]:
+                if original.control != field.control or len(writes) >= limit:
+                    return True
+                text = step["text" if prior[1] == "type" else "value"]
+                gap = field.separator if prior[1] == "set" and not text[0].isspace() and text[0] not in ",.;:!?" else ""
+                writes.append((len(text), hash(text), gap))
         self.attempts[key] = count + 1
         return False
 

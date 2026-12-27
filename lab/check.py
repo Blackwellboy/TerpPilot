@@ -567,7 +567,7 @@ TESTS += ["been_test.py", "scribe_test.py", "truth_test.py"]
 TESTS.append("plaintalk_test.py")
 TESTS.append("formboxes_test.py")
 TESTS.append("joins_test.py")
-TESTS += ["horizon_test.py", "chess_history_test.py", "chess_consent_test.py"]
+TESTS += ["horizon_test.py", "queued_typing_test.py", "chess_history_test.py", "chess_consent_test.py"]
 ELSEWHERE["horizon_page"] = "Chrome and a hidden desktop"
 ELSEWHERE["horizon_schedule"] = "WinForms and a hidden desktop"
 TESTS.append("agentlog_test.py"); STRICT.add("agentlog")

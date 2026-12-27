@@ -1708,7 +1708,7 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, before_typing=None):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1920,6 +1920,8 @@ class TerpPilot:
             self.prior = {i: looks(r) for i, r in window.rows.items()}
         if page and do == "type" and not window.blind:
             row = window.read().cursor()
+        elif before_typing and not page:
+            window.read()   # a queued Tab can leave the old UIA row marked focused
         watch = window.sight if painted or do == "type" and has() and not (page and row) else None
         if watch:
             try:
@@ -1940,7 +1942,7 @@ class TerpPilot:
             check()
             if time.perf_counter() - t > .2:    # he said something that was no part of it, and the window had time to change
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
-                return self.act(given, window, meant, bound=bound)
+                return self.act(given, window, meant, bound=bound, before_typing=before_typing)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
         done = undo.about(self, step, window, row, bool(what))
@@ -1955,7 +1957,20 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
-        if colour_point is None:
+        if before_typing:
+            try:
+                check(final=True)
+                current = cursor(window)     # a browser can refresh its rows while resolving focus
+                focused = [(i, r) for i, r in window.rows.items() if r.get("focused")]
+                if (not now or current != now or len(focused) != 1 or focused[0][1].get("is_password")
+                        or page and focused[0][1] is not row):
+                    raise small.Which("I couldn't verify where the text would go. Which field should I use?")
+                check()
+                before_typing(*focused[0])
+            except Exception:
+                done(None)
+                raise
+        elif colour_point is None:
             check(final=True)
         else:
             try:
@@ -3184,6 +3199,9 @@ class TerpPilot:
                 status, say, later = horizon.report_match(score, goal, talk, game.mate, evidence=evidence)
                 # A proved loss can miss the win objective and still answer the private question.
                 missed_goal = bool(score) and status == "fail"
+            if status == "done" and progress and not progress.verified_edits(self.window):
+                status, say = "unproven", "I couldn't verify all the requested additions. Please check the fields."
+                extra.pop("proof", None)
             if status == "stopped":
                 self.drop()
             self.open = status == "ask"
@@ -3516,7 +3534,9 @@ class TerpPilot:
                         if guard:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
-                        prior = progress.before(self.window, step, goal, mode) if progress and not game else None
+                        counted_type = (progress and not game and step["do"] == "type"
+                                        and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I))
+                        prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_type else None
                         if prior and progress.already_inserted(goal, step, prior, actions):
                             self.drop()
                             return finish("ask", "I stopped before repeating that edit. Should I add the text again?")
@@ -3527,6 +3547,15 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        if counted_type:
+                            # Tab and clicks can change focus after the planner's view.
+                            # Use the same field for the attempt and its eventual readback.
+                            def reserve(i, focused):
+                                nonlocal prior
+                                prior = horizon.target(self.window), "type", horizon.EditTarget.read(self.window, i, focused)
+                                if progress.already_inserted(goal, step, prior, actions):
+                                    raise small.Which("I stopped before repeating that edit. Should I add the text again?")
+                            pin["before_typing"] = reserve
                         try:
                             self.act(step, self.window, meant, **pin)
                         except Changed as e:

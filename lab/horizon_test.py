@@ -703,6 +703,15 @@ class Turns(unittest.TestCase):
         r, w, _ = self.append_run('Append "once" to Caption 1 twice.', [(1, " once")] * 2)
         self.assertEqual((r["status"], w.rows[1]["value"]), ("done", "Draft once once"))
 
+    def test_a_partial_proof_cannot_complete_two_counted_destinations(self):
+        goal = "Append Ada once to Row 1 and twice to Row 2."
+        for edits in ([(1, " Ada"), (2, " Ada")], [(2, " Ada"), (2, " Ada")]):
+            with self.subTest(edits=edits):
+                r, w, _ = self.append_run(goal, edits, label="Row")
+                self.assertNotEqual(r["status"], "done", r)
+                self.assertNotIn("proof", r)
+                self.assertEqual(len(w.did), 2)
+
     def test_an_explicit_repeat_belongs_only_to_its_own_row(self):
         edits = [(1, " Ada"), (1, " Ada"), (2, " Ada")]
         for goal in ("Append Ada to row 1 twice and to row 2 once.",
@@ -715,6 +724,85 @@ class Turns(unittest.TestCase):
                     self.assertEqual((w.rows[1]["value"], w.rows[2]["value"]), ("Draft Ada Ada", "Draft Ada"))
                     self.assertEqual(len(w.did), 3)
                     self.assertEqual(r["status"], "ask" if extra else "done", r["say"])
+
+    def native_notes(self, *labels):
+        w = rig.Native(*(dict(role="Edit", label=name, value="Draft", element_index=i)
+                         for i, name in enumerate(labels, 1)), title="Editor", app="practice.exe", url="")
+        w.children = []
+        for i, row in w.rows.items():
+            left, top, right, bottom = row["at"]
+            row["frame"] = dict(x=left, y=top, w=right - left, h=bottom - top)
+            w.children.append((100 + i, "EDIT" if i == 1 else "RICHEDIT50W", row["at"]))
+        def visible(hwnd):
+            self.assertEqual(hwnd, w.at["window_id"])
+            return list(w.children)
+        self.enterContext(patch.object(rig.native, "parts", side_effect=visible))
+        return w, horizon.Progress(w)
+
+    def try_append(self, w, progress, goal, i, text):
+        step = dict(do="set", id=i, add=True, value=text)
+        before = progress.before(w, step, goal, "")
+        self.assertIsNotNone(before)
+        if progress.already_inserted(goal, step, before, []):
+            return False
+        row = w.rows[i]
+        w.set(row, horizon.append_text(row["value"], text))
+        progress.repeated_insertions(w, [(step, before)])
+        return True
+
+    def test_repeat_counts_belong_to_named_fields(self):
+        for goal in ("Append Ada once to Summary and twice to Notes.",
+                     "Append Ada twice to Notes and once to Summary.",
+                     "Append Ada to Summary once and to Notes twice.",
+                     "Append Ada to Notes twice and to Summary once."):
+            with self.subTest(goal=goal):
+                w, progress = self.native_notes("Summary", "Notes")
+                for i in (1, 2, 2):
+                    self.assertTrue(self.try_append(w, progress, goal, i, "Ada"))
+                for i in (1, 2):
+                    self.assertFalse(self.try_append(w, progress, goal, i, "Ada"))
+                self.assertEqual([r["value"] for r in w.body], ["Draft Ada", "Draft Ada Ada"])
+
+    def test_each_visible_native_notes_field_gets_one_append(self):
+        goal = "Append OK to each Notes field once."
+        w, progress = self.native_notes("Notes", "Notes")
+        self.assertNotEqual(w.rows[1]["at"], w.rows[2]["at"])
+        for i in (1, 2):
+            self.assertTrue(self.try_append(w, progress, goal, i, "OK"))
+        for i in (2, 1):
+            self.assertFalse(self.try_append(w, progress, goal, i, "OK"))
+        self.assertEqual([r["value"] for r in w.body], ["Draft OK", "Draft OK"])
+
+    def test_renumbered_duplicate_notes_does_not_get_another_append(self):
+        goal = "Append OK to each Notes field once."
+        w, progress = self.native_notes("Notes", "Notes")
+        self.assertTrue(self.try_append(w, progress, goal, 1, "OK"))
+        # A status line appears and the second edit leaves the viewport.
+        # The first edit now occupies the former second edit's number and bounds.
+        w.children = [(101, "EDIT", w.rows[2]["at"])]
+        w.rows = {1: dict(id=1, element_index=1, role="Text", label="Changes pending"),
+                  2: dict(w.rows[1], id=2, element_index=2, at=w.rows[2]["at"], frame=w.rows[2]["frame"])}
+        self.assertFalse(self.try_append(w, progress, goal, 2, "OK"))
+        self.assertEqual(w.rows[2]["value"], "Draft OK")
+
+    def test_native_notes_require_the_same_distinct_children_for_another_append(self):
+        goal = "Append OK to each Notes field once."
+        for change in ("missing", "overlap", "swapped", "replaced"):
+            with self.subTest(change=change):
+                w, progress = self.native_notes("Notes", "Notes")
+                self.assertTrue(self.try_append(w, progress, goal, 1, "OK"))
+                first, second = w.children
+                replacement = (103, second[1], second[2])
+                if change == "missing":
+                    w.children = []
+                elif change == "overlap":
+                    w.children.append(replacement)
+                elif change == "swapped":
+                    w.children = [(second[0], second[1], first[2]), (first[0], first[1], second[2])]
+                else:
+                    w.children = [first, replacement]
+                self.assertFalse(self.try_append(w, progress, goal, 2, "OK"))
+                self.assertEqual([r["value"] for r in w.body], ["Draft OK", "Draft"])
 
     def append_readback(self, w, observed):
         goal = "Append Ada to Summary once."
@@ -750,6 +838,28 @@ class Turns(unittest.TestCase):
         w.lines = lambda row: True
         p, _ = self.append_readback(w, "Draft\nAda")
         self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (1, 1, horizon.MOST + horizon.PATIENCE))
+
+    def test_browser_separator_retry_respects_deliberate_whitespace(self):
+        goal = "Append Ada to Summary once."
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                          el=Fake(CurrentAriaProperties="multiline=true")))
+        # Use Page.add's real whole-field path, without a browser or a keyboard.
+        w.was_stop, w.quit = None, lambda: 0
+        w.fox, w.apart, w.mixed = True, lambda: True, lambda row: False
+        w.exact = w.all_of = w.value_of
+        w.waits = lambda row, text: False
+        w.lines = lambda row: rig.page.Page.lines(w, row)
+        p = horizon.Progress(w)
+        step = dict(do="set", id=1, value="Ada", add=True)
+        before = p.before(w, step, goal, "")
+        self.assertFalse(p.already_inserted(goal, step, before, []))
+        rig.page.Page.add(w, w.rows[1], step["value"])
+        self.assertEqual(w.rows[1]["value"], "Draft\nAda")
+        p.repeated_insertions(w, [(step, before)])
+        for text in ("\nAda", "\n\nAda", "\n Ada", "  Ada", "Ada\n", "Ada "):
+            with self.subTest(text=text):
+                retry = dict(do="type", text=text)
+                self.assertEqual(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []), text == "\nAda")
 
     def test_tab_identity_loss_never_permits_a_one_time_append(self):
         goal = "Append Ada to Summary once."
