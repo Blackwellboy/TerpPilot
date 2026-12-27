@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlsplit
 
 from .core import Halt, Rect, Row, Trouble, TruncatedField, Unsure, cut, flat, quote
+from .hands.combo import activates
 
 # ---- the wire ----
 
@@ -1471,19 +1472,37 @@ class AtspiScreen:
             time.sleep(.02)
         raise Trouble(f"I could not bring the window of {self.app} to the front")
 
-    def _never_secret(self) -> Acc | None:
+    def _never_secret(self, *, activation: bool = False, target: Acc | None = None) -> Acc | None:
         """The cursor may be in a password box without anybody having said so. Nothing is ever typed there."""
-        if self._cells:                         # a spreadsheet has none, and looking for the cursor takes it half a second. Its password questions are windows of their own
+        # Cell typing can skip the expensive search. A key sent in place of
+        # a click must always prove which control took focus, even on a sheet.
+        if target is None and self._cells and not (activation and any(r.kind == "checkbox" for r in self.rows)):
             return None
         f = self._focused()
+        if target is not None and f != target:
+            raise Unsure("the requested control didn't take focus, so I left it alone")
         if not f:
+            if activation and any(r.kind == "checkbox" and (r.selected is None or r.node == self._focus) for r in self.rows):
+                raise Unsure("I couldn't tell which checkbox would receive the key")
             return None
-        if self._role(f) == SECRET or self.gtk4 and self._masks(ask_all([(f, TEXT, "GetStringAtOffset", "iu", at, 0) for at in (0, 1)], .5)):
+        role = self._role(f)
+        if role == SECRET or self.gtk4 and self._masks(ask_all([(f, TEXT, "GetStringAtOffset", "iu", at, 0) for at in (0, 1)], .5)):
             raise Trouble(NO_SECRET)
         with self._lock:
             i = self._ids.get(f)
             if any(r.id == i and r.secret for r in self.rows):
                 raise Trouble(NO_SECRET)
+            if not activation:
+                return f
+            row = next((r for r in self.rows if r.id == i), None)
+        # Bringing the window forward can give a different control the keys.
+        # focused() alone would return the last snapshot of its check mark.
+        if KIND.get(role) == "checkbox" or row and row.kind == "checkbox":
+            st = self._state(f)
+            if (not row or row.kind != "checkbox" or row.node != f or KIND.get(role) != "checkbox"
+                    or not row.enabled or st & DEFUNCT or not st & FOCUSED or not st & (SENSITIVE | ENABLED)
+                    or row.selected is None or _checked(role, st) != row.selected):
+                raise Unsure("the focused checkbox changed or has a mixed check mark, so I left it alone")
         return f
 
     def _acts(self, a: Acc) -> list[str]:
@@ -1646,6 +1665,7 @@ class AtspiScreen:
                 self._front()
                 if before:
                     before()
+                self._never_secret(activation=True, target=n.acc)
                 return self.hands.key("space" if row.kind in ("checkbox", "radio", "button") else "enter")
         raise Trouble(f"{quote(row.name)} could not be pressed. It offers no way to do it from outside" + ("" if self.hands else ", and there is no mouse I can use here"))
 
@@ -2126,7 +2146,7 @@ class AtspiScreen:
         self._check()
         if self.hands:
             self._front()
-            f = self._never_secret()
+            f = self._never_secret(activation=True)
             single = bool(f) and "\n" in text and not self._state(f) & MULTI_LINE
             return self._typed(re.sub(r"[ \t]*[\r\n]\s*", " ", text) if single else text)
         f = self._never_secret()
@@ -2148,8 +2168,9 @@ class AtspiScreen:
         hands = self._front("there are no keys I can use on this desktop")
         last = combo.lower().replace(" ", "").split("+")[-1]
         mods = combo.lower().split("+")[:-1]
-        if last in ("space", "backspace", "delete") or len(last) == 1 and (not {"ctrl", "alt", "super", "control", "meta"} & set(mods) or last == "v"):
-            self._never_secret()
+        activation = activates(combo)
+        if activation or last in ("backspace", "delete") or len(last) == 1 and (not {"ctrl", "alt", "super", "control", "meta"} & set(mods) or last == "v"):
+            self._never_secret(activation=activation)
         hands.key(combo)
 
     # ---- what is selected ----
@@ -2728,8 +2749,9 @@ class AtspiScreen:
             x, y = at(place) if place else f.middle if f else (None, None)
             hands.wheel(x, y, str(act.get("way") or act.get("to") or "down"), max(1, min(50, int(act.get("clicks") or 3))))
         elif do == "hold":
-            self._never_secret()
-            hands.hold(str(act.get("keys") or act.get("key") or ""), max(.05, min(10.0, float(act.get("seconds") or 1))))
+            keys = str(act.get("keys") or act.get("key") or "")
+            self._never_secret(activation=activates(keys))
+            hands.hold(keys, max(.05, min(10.0, float(act.get("seconds") or 1))))
         else:
             raise Trouble(f"I can't do {quote(do)} with the mouse")
 

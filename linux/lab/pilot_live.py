@@ -129,12 +129,13 @@ def checklist(child=False) -> int:
     if not (root.is_absolute() and root / "run" == Path(os.environ.get("XDG_RUNTIME_DIR", "")) and __debug__):
         sys.exit("Run python3 lab/pilot_live.py checklist on the private lab desktop")
     state = root / "checks"
+    sample, reading = root / "sample-box", root / "box-state"
     os.environ["ACCESSIBILITY_ENABLED"] = "1"
     os.environ.pop("NO_AT_BRIDGE", None)
     if child:
         import gi
         gi.require_version("Gtk", "3.0")
-        from gi.repository import Gtk
+        from gi.repository import GLib, Gtk
         window = Gtk.Window(title="Practice checklist")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         window.add(box)
@@ -147,6 +148,20 @@ def checklist(child=False) -> int:
             button = Gtk.CheckButton(label=f"Item {i}")
             button.connect("toggled", record)
             box.add(button)
+        first = box.get_children()[0]
+
+        def inspect():
+            if sample.exists():
+                # Arm once, after the twelve successful toggles. Never restore
+                # either bit when sampling the effects of a later action.
+                if not reading.exists():
+                    first.set_inconsistent(True)
+                    first.grab_focus()
+                reading.write_text(json.dumps([first.get_active(), first.get_inconsistent(),
+                                               first.get_sensitive(), first.has_focus()]))
+                sample.unlink()  # acknowledge only after GTK has written both bits
+            return True
+        GLib.timeout_add(50, inspect)
         window.show_all()
         Gtk.main()
         return 0
@@ -180,6 +195,38 @@ def checklist(child=False) -> int:
         assert clicks == [f"Item {i} True" for i in range(1, 13)]
         s.read()
         assert {r.id for r in s.rows if r.kind == "checkbox" and r.selected} == set(ids.values())
+
+        def unchanged():
+            # A mixed glyph can hide a toggle. Check the widget on GTK's main
+            # loop, and the event log too, so a second toggle cannot hide it.
+            sample.touch()
+            end = time.monotonic() + 3
+            while sample.exists():
+                assert app.poll() is None and time.monotonic() < end, "GTK did not report the checkbox state"
+                time.sleep(.02)
+            assert json.loads(reading.read_text()) == [True, True, True, True], reading.read_text()
+            assert state.read_text().splitlines() == clicks
+            assert desk.current().pid == app.pid
+            s.read()
+            at = s.focused()
+            assert at and at.id == ids["Item 1"] and at.kind == "checkbox" and at.selected is None, at
+
+        unchanged()
+        brain.asked.clear()
+        result = pilot.run("Check all 12 items on this checklist.")
+        assert result.status == "ask" and not brain.asked, result
+        unchanged()
+        result = pilot.run("Press space")
+        assert result.status == "unproven" and not brain.asked, result
+        unchanged()
+        for step in ({"do": "key", "keys": "SpaceBar"}, {"do": "hold", "keys": "space"},
+                     {"do": "click", "id": ids["Item 1"]}):
+            brain.asked.clear()
+            brain.answers[:] = [[step, {"do": "answer", "say": "Changed."}]]
+            result = pilot.run("Click Item 1\n(Corrected by the user: No, Item 1?)", final_correction=True)
+            assert result.status == "unproven" and len(brain.asked) == 1, (step, result)
+            unchanged()
+        print("ok  mixed GTK checkbox stayed active and inconsistent through shortcuts and planner fallback", flush=True)
         return 0
     finally:
         pilot.halt()

@@ -743,6 +743,42 @@ def test_explicit_click_of_a_mixed_checkbox(monkeypatch, case):
             assert not brain.asked
 
 
+@pytest.mark.parametrize("step", [
+    {"do": "key", "keys": "SpaceBar"}, {"do": "key", "keys": "shift+space"},
+    {"do": "key", "keys": "Return"}, {"do": "key", "keys": "KP_Enter"},
+    {"do": "hold", "keys": "space"}, {"do": "type", "text": "two words"},
+])
+def test_mixed_checkbox_gets_no_keyboard_activation_after_focus_changes(step):
+    s = FakeScreen([row(1, "field", "Message"), row(2, "checkbox", "Notifications", selected=None)])
+    s.at = 1
+    p, b = make(s, [step, {"do": "answer", "say": "Done."}], CLICK(2), yes=True)
+    clear = p._cleared
+    def moved(*args, **kwargs):
+        approved = clear(*args, **kwargs)
+        s.at = 2
+        return approved
+    p._cleared = moved
+    out = p.run("What is the status?")
+    assert s.at == 2 and out.status == "unproven" and len(b.asked) == 1
+    assert not s.did and not s.touched
+
+
+@pytest.mark.parametrize("focus,step,expected", [
+    (1, {"do": "type", "text": "two words"}, "type two words"),
+    (1, {"do": "key", "keys": "space"}, "key space"),
+    (2, {"do": "key", "keys": "ctrl+s"}, "key ctrl+s"),
+    (2, {"do": "key", "keys": "tab"}, "key tab"),
+    (3, {"do": "key", "keys": "space"}, "key space"),
+])
+def test_mixed_checkbox_does_not_block_unrelated_keys(focus, step, expected):
+    s = FakeScreen([row(1, "field", "Message"), row(2, "checkbox", "Notifications", selected=None),
+                    row(3, "checkbox", "Sounds", selected=False)])
+    s.at = focus
+    p, _ = make(s, [step, {"do": "answer", "say": "Okay."}], yes=True)
+    p.run("Edit this form")
+    assert s.did == [expected]
+
+
 def test_mixed_checkbox_is_not_proof_of_either_state():
     box = row(1, "checkbox", "Select all", selected=None)
     for claim in ({"selected": False}, {"selected": True}, {"value": "off"}, {"value": "on"}):

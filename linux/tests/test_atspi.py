@@ -862,10 +862,13 @@ def test_firefox_menu(monkeypatch):
 
 def test_spreadsheet(monkeypatch):
     """A sheet has more than a thousand million cells. Only those in sight are asked for, and nobody looks through all of them for the cursor."""
+    from types import SimpleNamespace
+
     cells = {(y, x): Thing(56, f"{'ABCDEF'[x]}{y + 1}", (x * 50, 100 + y * 20, 50, 20), text="") for y in range(10) for x in range(6)}
     cells[1, 2].text = "Lamp"
     table = Thing(55, "Sheet1", (0, 100, 300, 200), states=ON | S.EDITABLE | S.MANAGES)
-    w = window(table, title="Prices — LibreOffice Calc")
+    button = Thing(43, "Sort", states=ON | S.FOCUSABLE)
+    w = window(button, table, title="Prices — LibreOffice Calc")
     bus = Bus(monkeypatch, w, name="soffice")
     for c in cells.values():
         c.up = table
@@ -873,6 +876,8 @@ def test_spreadsheet(monkeypatch):
     usual = bus.answer
 
     def answer(a, iface, method, sig="", *args):
+        if a == button.acc and method == "GrabFocus":
+            return True  # acknowledgement alone doesn't say which control has focus
         if bus.all.get(a) is table:
             if method == "Get" and args[1] == "ChildCount":
                 return 2 ** 31 - 1
@@ -894,6 +899,25 @@ def test_spreadsheet(monkeypatch):
     with pytest.raises(Trouble, match="real keys"):
         s.set(got["A1"], "5")
 
+    assert s._cells and not any(r.kind == "checkbox" for r in s.rows)
+    sent = []
+    s.hands = SimpleNamespace(type=sent.append, key=sent.append)
+    monkeypatch.setattr(s, "_ahead", lambda: True)
+    monkeypatch.setattr(s, "_focused", lambda: pytest.fail("ordinary cell typing searched for focus"))
+    s.type("Lamp shade")
+    assert sent == ["Lamp shade"]
+
+    s.frame = None  # toolbar button without an AT-SPI action or pointer fallback
+    for wrong in (None, cells[0, 0].acc):
+        monkeypatch.setattr(s, "_focused", lambda: wrong)
+        with pytest.raises(Unsure):
+            s.press(got["Sort"])
+    assert sent == ["Lamp shade"]
+    button.states |= S.FOCUSED
+    monkeypatch.setattr(s, "_focused", lambda: button.acc)
+    s.press(got["Sort"])
+    assert sent == ["Lamp shade", "space"]
+
 
 def test_a_program_that_terp_started_is_not_terp_itself(monkeypatch):
     """Both run in Python then, and one is the parent of the other."""
@@ -902,6 +926,83 @@ def test_a_program_that_terp_started_is_not_terp_itself(monkeypatch):
     monkeypatch.setattr(S, "windows", lambda wait=.6: [(mine, os.getpid(), "TerpPilot", "TerpPilot marks", False)])
     monkeypatch.setattr(S, "_relatives", lambda pid: {os.getpid()})
     assert S.find(999, "Practice paint", "Python") is None and S.find(os.getpid(), "TerpPilot marks") == mine
+
+
+@pytest.mark.parametrize("change", ["mixed", "lost", "disabled", "unreadable", "changed", "hold", "type", "same", "shortcut", "field"])
+def test_keys_check_the_live_checkbox_after_raising_the_window(monkeypatch, change):
+    from types import SimpleNamespace
+
+    box = Thing(7, "Notifications", states=ON | S.FOCUSED, acts=["click"])
+    field = Thing(61, "Message", (0, 45, 120, 30), text="Hi", states=ON | S.EDITABLE)
+    w = window(box, field)
+    Bus(monkeypatch, w, version="4.10")
+    sent = []
+    hands = SimpleNamespace(key=sent.append, hold=lambda k, _: sent.append(k), type=sent.append)
+    s = S.AtspiScreen(w.acc, hands=hands)
+    s.pid = 42
+    assert rows(s)["Notifications"].selected is False
+
+    def front(*_):
+        if change != "same":
+            box.states = {"lost": ON, "disabled": S.FOCUSED, "unreadable": 0, "changed": ON | S.FOCUSED | S.CHECKED}.get(
+                change, ON | S.FOCUSED | S.CHECKED | S.INDETERMINATE)
+        if change == "field":
+            field.states |= S.FOCUSED
+            box.states &= ~S.FOCUSED
+        return hands
+    monkeypatch.setattr(s, "_front", front)
+    monkeypatch.setattr(s, "_focused", lambda: field.acc if change == "field" else box.acc)
+    monkeypatch.setattr(s, "_place", lambda: s.frame)
+    if change in ("same", "shortcut", "field"):
+        if change == "field":
+            s.type("Hi there")
+            assert sent == ["Hi there"]
+        else:
+            key = "ctrl+s" if change == "shortcut" else "space"
+            s.key_press(key)
+            assert sent == [key]
+        return
+    with pytest.raises(Unsure, match="checkbox"):
+        if change == "hold":
+            s.touch({"do": "hold", "keys": "Shift+SpaceBar"})
+        elif change == "type":
+            s.type("Hi there")
+        else:
+            s.key_press("SpaceBar")
+    assert not sent
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_press_by_key_checks_where_focus_landed(monkeypatch, moved):
+    from types import SimpleNamespace
+
+    box = Thing(7, "Notifications", states=ON | S.FOCUSED | S.INDETERMINATE)
+    button = Thing(43, "Next", (0, 45, 120, 30), states=ON | S.FOCUSABLE)
+    w = window(box, button)
+    bus = Bus(monkeypatch, w, version="4.10")
+    sent = []
+    s = S.AtspiScreen(w.acc, hands=SimpleNamespace(key=sent.append))
+    s.pid = 42
+    target = rows(s)["Next"]
+    s.frame = None  # no pointer fallback
+    answer = bus.answer
+    def reply(a, iface, method, *args):
+        if a == button.acc and method == "GrabFocus":
+            if moved:
+                button.states |= S.FOCUSED
+                box.states &= ~S.FOCUSED
+            return True
+        return answer(a, iface, method, *args)
+    bus.answer = reply
+    monkeypatch.setattr(s, "_ahead", lambda: True)
+    monkeypatch.setattr(s, "_focused", lambda: button.acc if button.states & S.FOCUSED else box.acc)
+    if moved:
+        s.press(target)
+        assert sent == ["space"]
+    else:
+        with pytest.raises(Unsure):
+            s.press(target)
+        assert not sent
 
 
 @pytest.mark.parametrize("extra", [0, S.CHECKED, S.PRESSED])
