@@ -6,7 +6,17 @@ struct BatchProgress {
     private static let job = Rule(#"(?i)(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:(?:finish|continue|keep) )?(render(?:ing)?|review(?:ing)?|scan(?:ning)?) (?:all (?:of )?)?(?:the )?([1-9][0-9]{0,7}) (layer|frame|page|row|file|document)s?[.!]?"#)
     private enum Count: Equatable { case absent, conflict, amount(Int) }
 
-    private enum Tab: Equatable { case native, standalone, selected(Int) }
+    fileprivate enum Tab: Equatable { case native, standalone, selected(Int) }
+
+    // The in-memory form pause already checks the window, document and expiry.
+    // Retain no page text or prior press, and start with a fresh turn budget.
+    struct Checkpoint {
+        fileprivate let tab: Tab?
+        fileprivate let high: Int
+        fileprivate let known: Bool
+    }
+    var checkpoint: Checkpoint { Checkpoint(tab: tab, high: high, known: known) }
+
     private let tab: Tab?
     private let key: Int, bundle: String, url: String, title: String
     private let total: Int, unit: String, report: Rule, controls: Set<String>
@@ -15,12 +25,12 @@ struct BatchProgress {
     private(set) var known = false
     private(set) var last = 0
 
-    init?(_ goal: String, on screen: Screen?) {
+    init?(_ goal: String, on screen: Screen?, resuming prior: Checkpoint? = nil) {
         guard goal.count <= 300, let s = screen, !s.isClosed,
               let m = Self.job.full(goal.flat.lowercased()), let action = m[1],
               let number = m[2], let total = Int(number), let unit = m[3] else { return nil }
         key = s.key
-        tab = Self.selectedTab(s)
+        tab = prior == nil ? Self.selectedTab(s) : prior?.tab
         bundle = s.bundle
         url = s.url
         title = s.title
@@ -31,8 +41,9 @@ struct BatchProgress {
         report = Rule(#"\#(result) \#(unit)s? #?([0-9]{1,8})(?:(?: of | */ *)([0-9]{1,8}))?[.!]?"#)
         controls = ["adjust", "advance", "next", "next \(unit)", "\(verb) next \(unit)"]
         current = read(s)
-        known = current != .absent
-        if case let .amount(n) = current { high = n }
+        known = prior?.known == true || current != .absent
+        high = prior?.high ?? 0
+        if case let .amount(n) = current { high = max(high, n) }
     }
 
     /// A tab's title and even its URL may match the one next to it.

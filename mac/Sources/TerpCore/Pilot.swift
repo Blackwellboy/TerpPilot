@@ -2769,8 +2769,14 @@ public final class Pilot: @unchecked Sendable {
         let insertion = guest || waits ? nil : PlanProgress.InsertionLimit(goal)
         let append = guest || waits ? nil : PlanProgress.CountedAppend(goal)
         let fill = guest || waits ? nil : PlanProgress.NumberedFill(goal)
-        var batch = guest || waits || !already.isEmpty || previous != nil || fix != nil || after != nil
-            ? nil : BatchProgress(goal, on: screen)
+        var batch = guest || waits || !already.isEmpty || fix != nil || after != nil
+            ? nil : BatchProgress(goal, on: screen, resuming: previous?.batch)
+        if previous?.batch != nil {
+            guard let s = screen, batch?.same(s) == true else {
+                stalePlan()
+                return finish(.ask, "I couldn't verify the original job. Please show me the right window.")
+            }
+        }
         if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
         func matchesForm(read: Bool = false) -> Bool {
@@ -2995,7 +3001,17 @@ public final class Pilot: @unchecked Sendable {
                                 }
                             } else { edits.append(edit) }
                         }
-                    } else if step.act == "each" { try await each(step) }
+                    } else if step.act == "each" {
+                        if batch != nil {
+                            if ran.count > start {
+                                ending = Step(["do": "look"])
+                                continue
+                            }
+                            brain.stop()
+                            return finish(.unproven, "I need one numbered press at a time to check the count.")
+                        }
+                        try await each(step)
+                    }
                     else if Self.reaching.contains(step.act) {
                         if let batch, gesture {
                             guard !batch.known else {
@@ -3267,8 +3283,12 @@ public final class Pilot: @unchecked Sendable {
                 + "Steps that already ran (do not repeat them blindly): [\(history.joined(separator: ","))]\nThe goal is still: \(goal.json)\nThe window now:\n\(shown)\(places(offered))\nContinue with the same goal."
         }
         if resumable, !hadRepair, !failed, !held, granted.isEmpty, let version,
-           let pause = progress.pause(goal, ran, on: screen, prior: previous),
+           var pause = progress.pause(goal, ran, on: screen, prior: previous),
            desktop.current()?.key == screen?.key {
+            if let batch {
+                guard let s = screen, batch.same(s) else { return changedForm() }
+                pause.batch = batch.checkpoint
+            }
             let kept = lock.withLock {
                 guard !self._halted, version == pauseVersion else { return false }
                 paused = pause

@@ -141,6 +141,7 @@ struct PlanProgress {
         let goal: String
         let checked: Int
         let expires: Date
+        var batch: BatchProgress.Checkpoint? = nil
         fileprivate let form: Form
         fileprivate let marks: [Mark]
         fileprivate let credits: Set<Mark>

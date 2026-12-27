@@ -81,6 +81,69 @@ import Testing
         #expect(result?.status == .done && s.pressed == [1])
     }
 
+    @Test(arguments: [3, 12])
+    func continuingAfterAFieldEditStillChecksTheRenderCount(_ count: Int) async throws {
+        let s = renderer { _ in "Rendered layer 3 of 12" }
+        s.rows.append(Row(id: 5, kind: .field, label: "Output name"))
+        let look = #"{"do":"look"}"#
+        let edit = #"{"do":"set","id":5,"value":"Preview"}"# + "\n" + look
+        let pause = [edit] + Array(repeating: look, count: 7)
+        let status = "Rendered layer \(count) of 12"
+        let (p, brain) = pilot(Desk(s), pause + [done(status)])
+        let first = await p.run("Render 12 layers", direct: true)
+        #expect(first?.status == .unproven && brain.asked.count == pause.count)
+        #expect(s.did == ["set Output name=Preview"] && s.rows[4].value == "Preview")
+        try #require(p.continuesPlan("Continue"))
+
+        // The render may finish while paused. A verified output name alone proves no layers.
+        s.rows[1].label = status
+        let next = await p.run("Continue", direct: true)
+        #expect(brain.asked.count == pause.count + 1 && brain.asked.last?.contains("Render 12 layers") == true)
+        #expect(s.did == ["set Output name=Preview"])
+        if count == 12 {
+            #expect(next?.status == .done)
+        } else {
+            #expect(next?.status == .unproven && next?.say.contains("3 of 12") == true)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aBulkPressCannotCrossTheRenderTarget(_ afterClick: Bool) async {
+        let start = afterClick ? 11 : 12
+        let s = renderer { "Rendered layer \(start + $0) of 12" }
+        let bulkStep = #"{"do":"each","ids":[1],"press":"Adjust"}"#
+        let proof = done("Rendered layer 12 of 12")
+        let reply = (afterClick ? click + "\n" : "") + bulkStep + "\n" + proof
+        let (p, brain) = pilot(Desk(s), [reply, proof])
+        _ = await p.run("Render 12 layers")
+        #expect(!brain.asked.isEmpty)
+        #expect(s.pressed == (afterClick ? [1] : []))
+        #expect(s.rows[1].label == "Rendered layer 12 of 12")
+    }
+
+    @Test(arguments: [false, true])
+    func aBulkPressHonorsStopDuringTheHighlight(_ stop: Bool) async {
+        let s = renderer { "Rendered layer \(11 + $0) of 12" }
+        let bulkStep = #"{"do":"each","ids":[1],"press":"Adjust"}"#
+        let (p, _) = pilot(Desk(s), [bulkStep + "\n" + done("Rendered layer 12 of 12")])
+        var highlighted = false
+        p.emit = { [weak p] event in
+            guard case .touch(_, false) = event else { return }
+            highlighted = true
+            if stop { p?.halt() }
+        }
+        // Exercise Bulk.run even if a numbered job disallows whole-list actions.
+        let result = await p.run("Adjust the scene preview once")
+        #expect(highlighted)
+        if stop {
+            #expect(result?.status == .stopped && s.did.isEmpty)
+            #expect(s.rows[1].label == "Rendered layer 11 of 12")
+        } else {
+            #expect(result?.status == .done && s.pressed == [1])
+            #expect(s.rows[1].label == "Rendered layer 12 of 12")
+        }
+    }
+
     @Test func aConflictingStartingTotalAllowsNoPress() async {
         let s = renderer { "Rendered layer \($0) of 20" }
         let (p, _) = pilot(Desk(s), [advance, done("Rendered layer 1 of 20")])
