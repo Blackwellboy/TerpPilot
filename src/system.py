@@ -1824,11 +1824,6 @@ TURN = re.compile(r"(?:turn|bring(?! .*\bup(?! to\b))) (.+?) (up|down)(?: (?:a (
 USES = re.compile(r"what(?:'s| is) (?:using|eating|hogging|taking(?: up)?)(?: up)?(?: all)?(?: of)?(?: (?:my|the|so much|that much))? (cpu|processor|memory|ram|gpu|graphics card|graphics|disk)(?: (?:usage|power|space))?|"
                   r"(?:what(?:'s| is)|how(?:'s| is|'s)) (?:my|the) (cpu|processor|memory|ram|gpu)(?: (?:usage|use|load|doing|at|temperature|temp))*|how much (memory|ram|cpu|gpu)(?: (?:am i|is|do i|are we))?(?: (?:using|used|in use|being used|have left|left|free))?")
 OUTPUT = re.compile(r"(?:switch|change|set|move|put|send) (?:the |my )?(?:sound|audio|output|speakers?)(?: output| device)? (?:over )?(?:to|through|on) (?:the |my )?(.+)|(?:use|switch to) (?:the |my )?((?:\w+ )?(?:headphones|headset|speakers|earbuds|airpods))")
-LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
-SOME = rf"(?: {reflex.LITTLE})?"
-BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten) (?:the |my )?(?:screens?|monitors?|brightness){SOME}|"
-                    rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
-BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
 # "Set the sound to thirty" is how loud it is, and "to something nicer" no loudspeaker either
 NO_SPEAKER = re.compile(r"(?:mute|pause|hold|silent|silence|off|on|normal|(?:a )?(?:bit |little |lot )*(?:low|high|loud|soft|quiet|lower|higher|louder|softer|quieter|medium|minimum|maximum|max)(?: (?:level|volume))?|(?:some|any)thing.*|a (?:third|quarter)|three quarters)")
 SETTING = re.compile(r"(?:(?:open|go to|show me|show|take me to|bring up|pull up) )?(?:up )?(?:the |my )?(windows )?(.+?) settings?(?: (?:page|menu))?")
@@ -3515,14 +3510,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return dict(do="sys", act="pc", about={"processor": "cpu", "ram": "memory", "graphics card": "gpu", "graphics": "gpu"}.get(x := m[1] or m[2] or m[3], x))
         if (m := OUTPUT.fullmatch(t)) and not (NO_SPEAKER.fullmatch(to := m[1] or m[2]) or reflex.loudness(t) or reflex.number(to.removesuffix(" percent")) is not None):
             return dict(do="sys", act="output", to=to)
-        ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
-        if m := BRIGHT.fullmatch(t):
-            way, exact = ways.get(m[1] or m[3] or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
-            by, to = reflex.number(m["by"] or ""), reflex.number(exact) if exact else way
-            if to is not None and (by or not m["by"]):
-                return dict(do="sys", act="brightness", to=to, **(dict(by=by) if by else {}))
-        if (m := BRIGHTER.fullmatch(t)) and (by := reflex.number(m["by"])) and m["by"] not in ("half", "halfway") and (by <= 30 or " by " in t):       # "down seventy" would be nearly black
-            return dict(do="sys", act="brightness", to=m["way"], by=by)
+        if level := reflex.brightness(t):
+            return dict(do="sys", **level)
         if (m := SETTING.fullmatch(t)) and (name := next((x for x in (m[2], m[2].removesuffix("s")) if x in PAGES), None)) and (m[1] or name in PLAIN):
             return dict(do="sys", act="settings", to=m[2])
         if t in ("open windows settings", "windows settings"):

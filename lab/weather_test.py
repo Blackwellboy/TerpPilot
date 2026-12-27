@@ -293,6 +293,11 @@ def research():
                      "Use web search to explain how to finally fix Bluetooth audio delay",
                      "Use web search to explain how to stop the Windows Update service",
                      "Use web search to explain how to fix audio dropouts after volume changes",
+                     "Use web search to explain how to schedule a disk check for the next restart",
+                     "Use web search to explain how to queue a scan on the next reboot please",
+                     "Use web search to explain how to fix flickering after brightness changes",
+                     "Use web search to explain how to increase brightness",
+                     "Use web search to explain how to turn volume all the way down",
                      "Look up on the web how to place a window next to another",
                      "Use web search to learn how to stop a nosebleed.", "Look up on the web how to make a paper plane?",
                      "hey terp pilot can you use web uh search to explain how to update Windows please"):
@@ -302,7 +307,11 @@ def research():
     for topic in ("stop the spooler", "reset the Windows print queue"):
         for tail in ("next mute Discord", "then mute Discord", "next restart Chrome", "afterwards mute Discord",
                      "followed by mute Discord", "finally mute Discord", "please mute Discord", "now switch tabs",
-                     "next send a message", "after volume up", "next volume fifty"):
+                     "next send a message", "after volume up", "next volume fifty", "next restart",
+                     "next increase brightness", "next decrease brightness", "next brighten the monitor",
+                     "next brightness up ten", "next volume all the way down", "next volume all the way up",
+                     "next volume down thirty five", "next brightness down thirty five", "next brightness to 120",
+                     "next skip ahead ten seconds", "next take a screenshot"):
             mixed = f"Use web search to explain how to {topic} {tail}"
             check("leave a second instruction to the planner: " + mixed, not app.words.web_question(mixed))
     for topic in ("stop", "stop now", "stop the search", "stop the web lookup", "stop the current task", "stop the service stop",

@@ -793,6 +793,30 @@ WEB_START = re.compile(r"(?i)^(?:(?:hey|hi|terp ?pilot|terp|ok|okay|um|uh|please
                        r"(?:use web (?:uh |um )?search|look up (?:uh |um )?on the web)\b")
 
 
+def _another_order(before, join, tail):
+    # Both parsers depend on words. Use only their language rules, never
+    # ask the desktop, an add-on or a running session to try a command.
+    import reflex
+    import split
+    said = reflex.END.sub("", reflex.START.sub("", tail))
+    if join == "next" and " " not in said:
+        if before.split()[-1] in split.GLUED:    # "for the next restart", "to the next tab"
+            return False
+        if any(rule.fullmatch("next " + said) for rule, *_ in reflex.FIXED):
+            return True
+    if reflex.brightness(said) or reflex.loudness(said) or reflex.moves(said) or any(rule.fullmatch(said) for rule, *_ in reflex.FIXED):
+        return True
+    # A direction or number still signals a control if the level is
+    # ambiguous or out of range. ORDER alone accepts "volume changes".
+    if reflex.BY.fullmatch(said) or reflex.BRIGHTER.fullmatch(said):
+        return True
+    if (m := reflex.BRIGHT.fullmatch(said)) and re.match(reflex.FIGURE, m[2] or ""):
+        return True
+    if said.startswith("volume ") and (m := reflex.LEVEL.fullmatch(said)):
+        return bool(re.match(reflex.FIGURE, m[1]))
+    return wants_it_done(said) or bool(split.VERBS.match(said) and not split.NOUNS.match(said) and split.whole(said))
+
+
 def web_question(text):
     if not text or len(text) > 240 or not (lead := WEB_START.match(text)):
         return False
@@ -802,16 +826,11 @@ def web_question(text):
     match = re.fullmatch(r"(?:to (?:explain|find out|learn) )?how to ([a-z][a-z0-9 -]* [a-z0-9-]+)[.?!]?", rest)
     if not match or wants_drawing(text):
         return False
-    topic = match[1]
+    topic = " ".join(match[1].split())
     # A sequence needs an action on both sides. "Finally fix ..." starts
     # the topic, and "next year" supplies a date, not another command.
     for join in re.finditer(r"(?<= )(?:next|afterwards?|finally|lastly|meanwhile|followed by|please|now|plus|before|after|later|while) +", topic):
-        tail = topic[join.end():]
-        # ORDER accepts bare 'volume'. With more words, look for a control
-        # or a level before treating a timing clause as a volume command.
-        if tail.startswith("volume ") and not re.match(r"volume (?:up|down|to|at|on|\d+)\b", " ".join(numbers(tail))):
-            continue
-        if wants_it_done(tail) or re.match(r"(?:restart|reboot|shut down|log off)\b", tail):
+        if _another_order(topic[:join.start()].rstrip(), join[0].rstrip(), topic[join.end():]):
             return False
     if topic.startswith("stop "):
         # "How to stop a service" names a topic. Keep a bare Stop, a request
