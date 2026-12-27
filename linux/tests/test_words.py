@@ -171,6 +171,26 @@ def test_a_reminder_does_not_become_an_immediate_command(action):
     assert words.whole("Remind me tomorrow.", "Actually, " + action) == "Actually, " + action
 
 
+@pytest.mark.parametrize("action", [
+    "Please type hello", "Please just write the report", "Type “Stop”", "write don't forget",
+    "Stop the timer", "Please stop the music.", "stop by the store", "Stop at the next stop.", "Cancel the alarm",
+    "send it", "Please delete it",
+])
+def test_reminder_content_takes_precedence_over_command_words(action):
+    assert words.whole("Remind me tomorrow.", action) == "Remind me tomorrow to " + action
+    assert words.whole("Remind me tonight", "to " + action) == "Remind me tonight to " + action
+    assert words.whole("Remind me tomorrow", "Actually, " + action) == "Actually, " + action
+
+
+@pytest.mark.parametrize("rest", [
+    "Stop", "Please stop!", "Stop it.", "Stop listening", "Please cancel that", "Never mind",
+    "Stop. Open Files", "Cancel, open Notes", "No, type hello", "Can you write hello?",
+    "Instead, stop the music", "What time is it?", "yes",
+])
+def test_reminder_still_allows_stop_and_a_fresh_request(rest):
+    assert words.whole("Remind me tomorrow", rest) == rest
+
+
 @pytest.mark.parametrize("start", ["Are you able to find?", "Please find me a specific…", "Could you look up a particular",
                                    "Can you find a printer instead of just doing a basic"])
 def test_search_missing_a_noun(start):
