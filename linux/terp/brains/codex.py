@@ -72,7 +72,8 @@ def down(why: str, model: str = "", kind: str = "") -> core.Down:
         return core.Down("ChatGPT says that is too much right now. Try again in a minute.")
     if re.search(r"contextWindow", kind, re.I):
         return core.Down("That was too much for ChatGPT to read at once.")
-    if has(r"waiting for network|lookup address|error sending request|connection failed|dns"):
+    # The CLI may include a workspace path. A folder containing "dns" isn't an outage.
+    if has(r"waiting for network|lookup address|error sending request|connection failed|(?<![\w./\\-])dns(?![\w/\\-]|\.\w)"):
         return core.Down(AWAY)
     return core.Down("ChatGPT had a problem. Ask me once more. If it happens again, run terppilot doctor to check Codex.")
 

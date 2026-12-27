@@ -359,6 +359,18 @@ def test_codex_trouble(cx, home, mode, said):
     assert "odd" not in str(got.value) and "invalid.test" not in str(got.value)
 
 
+@pytest.mark.parametrize("folder", ("tc-adnsbcde", "dns", "fresh-dns-project", "project.dns"))
+def test_codex_does_not_diagnose_a_workspace_name_as_a_network_outage(folder):
+    path = f"/tmp/{folder}/private-workspace"
+    message = str(codex.down(f"token {path}"))
+    assert "terppilot doctor" in message and path not in message
+
+
+@pytest.mark.parametrize("failure", ("DNS error", "dns lookup failed", "could not resolve DNS.", "DNS: timed out"))
+def test_codex_still_explains_real_dns_errors(failure):
+    assert str(codex.down(failure)) == codex.AWAY
+
+
 @pytest.mark.parametrize("cli, name", [(claude, "Claude Code"), (codex, "Codex")])
 def test_provider_recovery_does_not_repeat_command_output(cli, name, tmp_path):
     workspace = tmp_path / "private-workspace"
