@@ -1,4 +1,5 @@
 """install.sh, remove.sh, update.sh and the launcher, with a home of their own. No package manager and no download is ever really started: stand-ins write down what they were told."""
+import errno
 import json
 import os
 import re
@@ -626,6 +627,94 @@ def test_login_first_enable_can_retry(plain_login, monkeypatch, failure):
     login.set_on(True)
     assert login.is_on() and list(dest.parent.iterdir()) == [dest]
     assert dest.read_text() == menu.read_text().replace("terppilot", "terppilot --quiet")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses the real Linux renameat2")
+@pytest.mark.parametrize("competing", [False, True])
+def test_login_without_hardlinks(plain_login, monkeypatch, competing):
+    from terp import core, login
+    menu, dest = plain_login
+    prepared = []
+
+    def unsupported(src, dst, *, src_dir_fd, dst_dir_fd, follow_symlinks):
+        assert src_dir_fd == dst_dir_fd and src_dir_fd is not None and not follow_symlinks
+        prepared.append(os.stat(src, dir_fd=src_dir_fd, follow_symlinks=False))
+        if competing:
+            dest.write_text("another app")
+        raise OSError(errno.EPERM, "no hard links")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    if competing:
+        with pytest.raises(core.Trouble) as failure:
+            login.set_on(True)
+        assert os.strerror(errno.EEXIST) in str(failure.value)
+        assert dest.read_text() == "another app"
+    else:
+        login.set_on(True)
+        assert login.is_on() and dest.read_text() == menu.read_text().replace("terppilot", "terppilot --quiet")
+        assert os.path.samestat(dest.stat(), prepared[0]) and stat.S_IMODE(dest.stat().st_mode) == 0o644
+    assert len(prepared) == 1 and list(dest.parent.iterdir()) == [dest]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux publication fallback")
+@pytest.mark.parametrize("change", ["menu", "pending", "directory"])
+def test_login_rechecks_after_unsupported_link(plain_login, monkeypatch, change):
+    from terp import core, login
+    menu, dest = plain_login
+    moved = dest.parent.with_name("moved")
+
+    def swap(src, *args, **kwargs):
+        at = {"menu": menu, "pending": dest.parent / src, "directory": dest.parent}[change]
+        at.rename(moved)
+        if change == "directory":
+            at.mkdir()
+        else:
+            at.write_text("someone else's file")
+        raise OSError(errno.EOPNOTSUPP, "no hard links")
+
+    monkeypatch.setattr(os, "link", swap)
+    with pytest.raises(core.Trouble, match="changed"):
+        login.set_on(True)
+    assert not dest.exists()
+    if change == "pending":
+        other, = dest.parent.iterdir()
+        assert other.read_text() == "someone else's file"
+    else:
+        assert not list(dest.parent.iterdir())
+        if change == "directory":
+            assert not list(moved.iterdir())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux publication fallback")
+@pytest.mark.parametrize("case", ["denied", "unbound", "missing libc symbol", "unsupported filesystem"])
+def test_login_requires_atomic_publication(plain_login, monkeypatch, case):
+    from types import SimpleNamespace
+    from terp import core, login
+    _, dest = plain_login
+    error = errno.EACCES if case == "denied" else errno.EOPNOTSUPP
+
+    def fail(*args, **kwargs):
+        raise OSError(error, os.strerror(error))
+
+    def refused(src_fd, src, dst_fd, dst, flags):
+        assert src_fd == dst_fd and os.path.samestat(os.fstat(src_fd), dest.parent.stat())
+        assert src.startswith(b".terppilot-") and dst == os.fsencode(dest.name) and flags == 1
+        return -1
+
+    def library(name, *, use_errno):
+        assert name is None and use_errno and case not in ("denied", "unbound")
+        return object() if case == "missing libc symbol" else SimpleNamespace(renameat2=refused)
+
+    if case == "unbound":
+        monkeypatch.setattr(login, "_DIR_FD", False)
+    monkeypatch.setattr(os, "link", fail)
+    monkeypatch.setattr(login.ctypes, "CDLL", library)
+    monkeypatch.setattr(login.ctypes, "get_errno", lambda: errno.EINVAL)
+    with pytest.raises(core.Trouble) as failure:
+        login.set_on(True)
+    expected = {"missing libc symbol": "renameat2", "unsupported filesystem": os.strerror(errno.EINVAL)}
+    assert expected.get(case, os.strerror(error)) in str(failure.value)
+    assert not list(dest.parent.iterdir())
 
 
 def test_login_can_disable_a_backed_up_entry_without_changing_the_backup(plain_login, tmp_path):

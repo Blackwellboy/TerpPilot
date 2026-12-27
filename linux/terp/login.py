@@ -1,11 +1,14 @@
 """Starting TerpPilot when the user signs in: the entry of the menu once more, in ~/.config/autostart. Every desktop here knows that folder; Sway and Hyprland do not, see hint()."""
 from __future__ import annotations
 
+import ctypes
+import errno
 import json
 import os
 import re
 import shlex
 import stat
+import sys
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -142,6 +145,7 @@ def _publish(dest: _Location, text: str, origin: _Location, source: os.stat_resu
     pending = replace(dest, path=dest.path.with_name(".terppilot-" + os.urandom(12).hex()))
     fd = _open_entry(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
     created = os.fstat(fd)
+    moved = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             pending.verify(created)
@@ -152,16 +156,34 @@ def _publish(dest: _Location, text: str, origin: _Location, source: os.stat_resu
             ready = os.fstat(fd)
         origin.verify(source)
         pending.verify(ready)
-        os.link(pending.name, dest.name, src_dir_fd=dest.fd, dst_dir_fd=dest.fd, follow_symlinks=False)
+        try:
+            os.link(pending.name, dest.name, src_dir_fd=dest.fd, dst_dir_fd=dest.fd, follow_symlinks=False)
+        except OSError as exc:
+            # Linux can report EPERM for a filesystem without hard links (e.g. VFAT).
+            if sys.platform != "linux" or dest.fd is None or exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+            try:
+                rename = ctypes.CDLL(None, use_errno=True).renameat2
+            except AttributeError:
+                raise OSError(errno.ENOSYS, "renameat2 is unavailable") from None
+            rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+            rename.restype = ctypes.c_int
+            origin.verify(source)
+            pending.verify(ready)
+            if rename(dest.fd, os.fsencode(pending.name), dest.fd, os.fsencode(dest.name), 1):  # RENAME_NOREPLACE
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error))
+            moved = True
     finally:
         # The directory link might have moved. Clean only the exact file
         # created in the pinned directory, never a replacement at its name.
-        try:
-            now = os.stat(pending.name, dir_fd=dest.fd, follow_symlinks=False)
-            if os.path.samestat(created, now):
-                os.unlink(pending.name, dir_fd=dest.fd)
-        except FileNotFoundError:
-            pass
+        if not moved:
+            try:
+                now = os.stat(pending.name, dir_fd=dest.fd, follow_symlinks=False)
+                if os.path.samestat(created, now):
+                    os.unlink(pending.name, dir_fd=dest.fd)
+            except FileNotFoundError:
+                pass
 
 
 def set_on(on: bool) -> None:
