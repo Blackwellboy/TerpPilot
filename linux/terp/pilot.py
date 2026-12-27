@@ -483,7 +483,7 @@ class Pilot:
     def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple[tuple, str, str] | None = None,
             final_correction: bool = False) -> Told | None:
         """Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and None comes back.
-        `final_correction`: trying the user's completed correction locally, not previewing partial speech.
+        `final_correction`: a completed correction. Only the quick attempt contains the correction alone.
         `guest`: another program asked, not the user. `armed`: arm() was called when the job was given. `more`: it belongs to the request before, as the steps of a routine do.
         `work`: done instead of the goal, with the same care about stop, private windows and a yes (guests.py)."""
         if not armed:
@@ -600,14 +600,14 @@ class Pilot:
             if found is not None and quick and any(s.act in ("remember", "routine", "private", "forget", "chrome tab") or
                                                    s.act == "pc" and s.get("act") == "new tab" for s in found):
                 return None                                         # half a sentence is not kept
-            if quick and found and self.screen and any(
-                    step.act == "click" and (box := row_of(self.screen, step.id)) is not None
-                    and box.kind == "checkbox" and box.selected is None for step in found):
-                if not (final_correction and self._direct and len(found) == 1):
-                    return None  # only the final transcript can explicitly activate a mixed checkbox
+            mixed = self._mixed_click(found) if quick or final_correction else None
+            if quick and mixed and not (final_correction and self._direct and len(found) == 1 and self._explicit_click(mixed)):
+                return None
             if not (found and found[0].act == "erase"):
                 self._draft = draft if quick else None
-            if found is not None:
+            # The combined request includes superseded words. A mixed click
+            # inferred from it is not a new command, even in a compound match.
+            if found is not None and (quick or not mixed):
                 if not quick or not (len(found) == 1 and found[0].act == "onward"):
                     self._sought = self._sought if found and found[0].act == "onward" else None
                 done = self._short(found, already, quick)
@@ -624,6 +624,8 @@ class Pilot:
                     if i < len(parts) - 1 and self.reflex.rolls(part):
                         break
                     steps = self._match(part)
+                    if final_correction and self._mixed_click(steps):
+                        break
                     if steps and steps[-1].act == "run routine" and i < len(parts) - 1:
                         steps[-1]["then"] = " and then ".join(parts[i + 1:])
                         return self._short(steps, [])
@@ -843,6 +845,19 @@ class Pilot:
             except Exception:
                 break
         return self._finish("unproven", "I asked the window to close but couldn't confirm it closed.")
+
+    def _mixed_click(self, steps: list[Step] | None) -> Row | None:
+        if self.screen and steps:
+            for step in steps:
+                if (step.act == "click" and (row := row_of(self.screen, step.id)) is not None
+                        and row.kind == "checkbox" and row.selected is None):
+                    return row
+        return None
+
+    def _explicit_click(self, row: Row) -> bool:
+        label = flat(row.label).casefold()
+        return bool(label and re.fullmatch(r"(?:please,? )?(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
+                                           flat(self.spoken).casefold()))
 
     def _match(self, text: str) -> list[Step] | None:
         def look() -> list[Row]:
@@ -1422,10 +1437,9 @@ class Pilot:
                 raise Trouble("that is a password box, and only the user types there")
             if row.kind == "checkbox" and row.selected is None and act != "mark":
                 label = flat(row.label).casefold()
-                if (not direct_click or act != "click" or self._checklist or not label or s.partial or row.secret
+                if (not direct_click or act != "click" or self._checklist or s.partial or row.secret
                         or not callable(getattr(s, "press_mixed", None))
-                        or not re.fullmatch(r"(?:please,? )?(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
-                                            flat(self.spoken).casefold())):
+                        or not self._explicit_click(row)):
                     raise Unsure("that box has a mixed check mark, so I left it alone")
                 mixed = fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)
         if act in ("click", "key", "type"):                         # windows change by themselves: judge the control as it is now, not as the brain last saw it

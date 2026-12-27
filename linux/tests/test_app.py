@@ -324,22 +324,22 @@ def test_correction(terp):
     assert "Opened the page" not in terp.pilot.ran[2]
 
 
-def test_final_correction_clicks_mixed_box_once():
+def _correct_mixed_box(goal, label, correction, *answers):
     from types import SimpleNamespace
     from fake import FakeBrain, FakeServices
     from terp.app import Next
     from terp.pilot import Pilot as RealPilot
 
-    screen = FakeScreen([row(1, "checkbox", "Select all", selected=None)])
+    screen = FakeScreen([row(1, "checkbox", label, selected=None)])
     screen.row_identity = lambda i: ("box", i)
     screen.press_mixed = screen.press
-    desk, brain = FakeDesktop(screen), FakeBrain()
+    desk, brain = FakeDesktop(screen), FakeBrain(*answers)
     pilot = RealPilot(desk, FakeServices(), lambda: brain, lambda web: brain)
     pilot._settle = lambda: None
     a = Assistant(SimpleNamespace(settings={}, voice=None, services=None, pilot=pilot, desktop=desk,
                                   wait_pilot=lambda _: pilot, routine=lambda _: None, shut=lambda _: False,
                                   later=lambda *_: None, remember=None, hush=lambda: None))
-    original = Next("Check the first two items", direct=True)
+    original = Next(goal, direct=True)
     a.job, a.phase, a.open = original, "working", True
     a.did = ["Opened the page"]
     results = []
@@ -351,16 +351,41 @@ def test_final_correction_clicks_mixed_box_once():
 
     a._begin = begin
     a._do = lambda fn, n, o, *_: results.append(o)
-    correction = "No, click Select all"
     a._heard(correction, False, time.time())
     a._half(correction)
     assert not a.amend and not pilot.halted and not screen.did
     a._heard(correction, True, time.time())
     assert a.amend and pilot.halted and not screen.did
     a._ended(original, Outcome("stopped"), False, "Notes", False)
-    assert screen.pressed == [1] and not brain.asked
-    assert len(results) == 1 and results[0].status == "done" and not results[0].undo
+    assert len(results) == 1
     assert original.goal in pilot.words and "Opened the page" not in pilot.words
+    return screen, brain, results[0]
+
+
+def test_final_correction_clicks_mixed_box_once():
+    screen, brain, result = _correct_mixed_box("Check the first two items", "Select all", "No, click Select all")
+    assert screen.pressed == [1] and not brain.asked
+    assert result.status == "done" and not result.undo
+
+
+@pytest.mark.parametrize("correction", [
+    "No, Notifications", 'No, "click Notifications"', "No, click Notifications?",
+    "No, click Notifications and scroll down", "No, click Notifications and press Enter",
+])
+def test_mixed_correction_keeps_the_question(correction):
+    from terp.core import quote
+
+    goal = "What is the status of Email Alerts?"
+    screen, brain, result = _correct_mixed_box(goal, "Notifications", correction,
+                                               '{"do":"answer","say":"Notifications are mixed."}')
+    assert not screen.did and result.status == "answer"
+    assert len(brain.asked) == 1 and quote(f"{goal}\n(Corrected by the user: {correction})") in brain.asked[0]
+
+
+def test_old_command_cannot_authorize_a_planned_mixed_click():
+    screen, brain, result = _correct_mixed_box("Click Notifications", "Notifications", "No, Notifications?",
+                                               '{"do":"click","id":1}')
+    assert brain.asked and not screen.did and result.status == "unproven"
 
 
 def test_quick_mixed_box_needs_a_direct_final_correction():
