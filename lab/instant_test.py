@@ -5,10 +5,12 @@
 import sys, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
+from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "lab")]; sys.stdout.reconfigure(encoding="utf-8")
 import threading
 import byname, draw, effects, pilot, reflex, words
+from horizon_script import Script
 good = bad = 0
 
 
@@ -81,11 +83,13 @@ for text in ("search for a timeout in the logs", "search for retry tokens in the
              "search my bank statements for rent", "search my medical records for allergies", "search for my saved passwords", "search for my passport number", "search for my credit card number", "search for my account number", "search for our routing number", "look for rent in my statements",
              "look for my tax return", "look for my lease in my documents", "search for the photo from Rome in my pictures", "search for a file called lease", "search for emails from Ana", "search for my favorite band", "search my name"):
     check("his own things are not put into the search box of a website: " + text, at_once(text) == [None], at_once(text))
-for topic in ("Tax in my Downloads folder", "my Obsidian vault for Plan", "my Work vault for Budget", "my local files for Rent"):
+for topic in ("Tax in my Downloads folder", "my Obsidian vault for Plan", "my Work vault for Budget", "my local files for Rent",
+              "saved notes for Project Canary", "the log for Project Canary"):
     got = at_once(f'Search for "{topic}" on Google')
     check("a quoted web topic is not a local request: " + topic, got == [("site", "google results for " + topic)], got)
 check("history can be a topic", at_once("Search for great moments in history") == [("search", "results for great moments in history")])
 check("Google is the named destination", at_once("Search Google for folder for receipts") == [("site", "google results for folder for receipts")])
+check("history on Google", at_once("Search Google for history of Rome") == [("site", "google results for history of rome")])
 import tongue
 for code, text, want in (("de", "Such nach meinem Mietvertrag", None), ("de", "Suche nach einer Datei namens Mietvertrag", None), ("de", "Suche nach Flügen nach Oslo", "results for flügen nach oslo"), ("es", "Busca en mis archivos el contrato", None),
                          ("de", "Such nach Mails von der Hausverwaltung", None), ("de", "Such nach E-Mails vom Steuerbüro", None), ("de", "Such nach Nachrichten von der Kita", None),
@@ -256,6 +260,51 @@ for text in ("You can look at Chase again", "you should run my morning routine",
 class Shop(Page):
     url, tabs = "https://shop.example/", [tab(20, "Lamps - Shop", True), tab(22, "Home / X")]
     body = [row(1, "Edit", "Search"), row(2, "Hyperlink", "New", "https://shop.example/new"), row(3, "Button", "Like"), row(4, "Button", "Save"), row(5, "Hyperlink", "Orders", "https://shop.example/orders")]
+for page_, name in ((Results, "Google"), (Page, "YouTube"), (Shop, "Shop")):
+    for text in ("Search the log", "Search saved notes", "Search history", "Search the log for how to render all 12 layers",
+                 "Search that log for rent", "Search for rent in my chat history",
+                 "Search here for logs for rent", "Search here for my notes for rent",
+                 "Search logs for Project Canary", 'Search saved notes for "Project Canary"', "Search history for Project Canary",
+                 "Search for rent in saved notes", "Search for Project Canary in browser history",
+                 'Search the log for "Project Canary" on Google', "Search my saved notes for Project Canary on Google", "Search the log for X on YouTube"):
+        got = at_once(text, page_)
+        check(f"local search stays off {name}: {text}", got == [None], got)
+    check(f"a topic on {name}", at_once("Search for log cabins", page_) == [("search", "results for log cabins")])
+
+
+def search_run(text):
+    """Exercise both the page's search box and direct navigation before the scripted planner."""
+    sent = []
+    class Browser(Shop):
+        app, title, text, blind, snapshot = "chrome.exe", "Shop", "Search", False, True
+        at, rows = dict(pid=1, window_id=7), {r["id"]: r.copy() for r in Shop.body}
+        def read(self): return self
+        steady = glance = filled = read
+        def describe(self): return "[1] Edit Search"
+        def cursor(self): return None
+        def links(self): return []
+        def which(self): return 20
+        def arrived(self, before): pass
+        def seek(self, box, query):
+            sent.append(query)
+            self.title = "Results"
+            return True
+        def visit(self, address): return sent.append(address) or True
+    w, desk = Browser(), Desktop()
+    desk.current, desk.describe, desk.windows = lambda: w, lambda _: "", list
+    desk.go = lambda address, *a: sent.append(address) or w
+    brain = Script(lambda _: [dict(do="ask", say="Where should I look?")])
+    with patch.object(pilot.gaming, "closed", return_value=None), patch.object(pilot.native, "kind", return_value=""), patch.object(pilot.sent, "veiled", return_value=False):
+        result = pilot.TerpPilot(None, brain, lambda *a: False).run(text, w, 2, desk)
+    return result["status"], sent, len(brain.prompts)
+
+
+for text in ('Search saved notes for "Project Canary"', 'Search the log for "Project Canary" on Google'):
+    got = search_run(text)
+    check("asks before any web search: " + text, got == ("ask", [], 1), got)
+check("the box receives a web topic", search_run("Search for log cabins") == ("done", ["log cabins"], 0))
+check("the named site receives a web topic", search_run("Search Google for history of Rome") == ("done", ["https://www.google.com/search?q=history+of+rome"], 0))
+
 for text in ("Volume up 10.", "turn the volume down 10", "turn volume up ten percent", "volume down 20"): check("ten more is not ten: " + text, len(at_once(text)) == 1 and at_once(text)[0] and at_once(text)[0][1].split()[1:] in (["louder"], ["quieter"]), at_once(text))
 for text, to in {"turn the volume up to 40": 40, "volume down to ten": 10, "volume up max": 100, "volume 25": 25, "turn the volume back to 30": 30}.items(): check("a volume he names: " + text, at_once(text) == [("pc", f"volume {to}")], at_once(text))
 for text in ("Open Discord, open Calculator.", "Can you open Discord, can you open the calculator?", "Click like, click save.", "Search for cats, search for dogs.", "Go to X, go to orders."):

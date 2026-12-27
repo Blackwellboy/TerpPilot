@@ -1318,6 +1318,13 @@ def _scope(places):
 _STORE = r"(?:local files?|obsidian|(?:obsidian|markdown) notes?)"
 STORE_SCOPE = _scope(_STORE)
 PRIVATE_SCOPE = _scope(rf"(?:{_KEPT}|{_STORE})")
+# A location is not a search topic. A trailing site doesn't override it.
+# Leave “great moments in history” alone, and keep whole quoted topics literal.
+_LOCAL_SOURCE = (r"(?:(?:all|of|my|our|the|this|that|these|those|current|local|saved|browser|browsing|chat|search|command|system|terminal|error|server|recent|obsidian) ){0,5}"
+                 r"(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|history|vaults?|chats?|e ?mails?|messages?|"
+                 r"inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase)")
+_LOCAL_QUERY = re.compile(rf"^(?:here for )?(?:(?:in|through|across|inside|on) )?{_LOCAL_SOURCE}(?: for\b|$)|"
+                          rf"\b(?:in|inside|on|from|through|across) (?!history$){_LOCAL_SOURCE}$")
 # More places to look in, but "the man in the window" and "food on the table" are none
 _SPOT = rf"(?:(?!the (?:windows?|table|net)\b){_MINE} (?:\w+ )?(?:{_KEPT}|web|internet|net|site|website|phone|channel|server|notepad|windows?|app|list|table|settings))"
 # What is his, or here on this PC, and any other place that is not the box in front. In the search box of the site he happens to be on, his words would only be shown to strangers
@@ -1358,6 +1365,8 @@ def hunt(text, page, look, tabs, recent, desktop):
     what, site = next(g for g in (m[2], m[4], m[6], m[9]) if g), next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
     what = re.sub(r"^(?:(?:um|uh|uhm) )+(?=\w)", "", what)
     what = re.sub(r"\b(the|a|an|that|this|some|my) (?:(?:um|uh|uhm) )*(?:\1 |(?<=m |h ))(?=\w)", r"\1 ", what) if tongue.code == "en" else what         # "the, um, the dinosaur song"
+    if not (m[1] or m[8]) and _LOCAL_QUERY.search(what):
+        return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
     if TAKEN.search(text) or MEANT.search(text) or POINTED.fullmatch(what) or what in POINTED_TOO or MORE.search(what) or ELSEWHERE.fullmatch(what) or re.search(r"\b(?:search for|(?:can|could|would) you|(?<= )(?:please (?:don'?t|do not)|only (?:if|when)|(?:if|when|unless) i (?:say|ask|tell|nod)))\b", what):
