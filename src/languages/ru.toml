@@ -447,6 +447,10 @@ snooze = ["(отложи|отложите|отложить) [будильник|
 "leave the call" = ["(покинь|выйди из) (звонок|звонка|встречу|встречи)"]
 
 [ru.says]
+"I asked Hermes to stop. Work already done may remain." = "Агенту Hermes отправлен запрос на остановку. Уже сделанное может сохраниться."
+"Hermes is still working." = "Hermes ещё работает."
+"Hermes had already finished." = "Hermes уже закончил работу."
+"There is no active Hermes turn here to stop." = "Здесь нет активной задачи Hermes, которую можно остановить."
 "You have a reminder." = "У тебя есть напоминание."
 "While others saw your screen: {}" = "Пока другие видели твой экран: {}"
 "This comes from your phone." = "Это пришло с твоего телефона."
@@ -805,6 +809,11 @@ blank = "пропуск"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Живой голос твоего тарифа пока израсходован, поэтому этот разговор идёт собственным голосом этого компьютера."
 
 [ru.cards]
+"Send to Hermes in T3 Code" = "Отправить агенту Hermes в T3 Code"
+"Send to Hermes Agent" = "Отправить в Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Начать ветку обсуждения с Hermes в T3 Code"
+"Start a chat in Hermes Agent" = "Начать чат в Hermes Agent"
+"Stop Hermes in {}" = "Остановить Hermes в {}"
 "Send excerpts from {} to your model for a summary" = "Отправить твоей модели фрагменты из {} для краткой сводки"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Отправить твоей модели фрагменты из {} с момента твоего последнего сообщения в каждом чате для краткой сводки"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Отправить твоей модели фрагменты из всех чатов твоих агентов {} для краткой сводки"
@@ -1032,6 +1041,8 @@ blank = "пропуск"
 "Copy a table with the formula \"{}\" in it" = "Скопировать таблицу с формулой \"{}\""
 
 [ru.about]
+"Hermes can use its own tools in this folder." = "Hermes может использовать свои инструменты в этой папке."
+"Work already done will remain" = "Уже сделанное сохранится"
 "Corrections: {}" = "Исправления: {}"
 "Quick ways: {}" = "Быстрые способы: {}"
 "What you told me to remember stays" = "То, что нужно помнить по твоей просьбе, останется"

@@ -162,6 +162,23 @@ def destinations():
         add("T3 Code", "billing", "Billing", "changed provider", "codex")
         reply = agentlog.told(selected)
         check("a provider change cannot replace the selected answer", "hosted" in reply and "changed provider" not in reply, reply)
+
+        BOOK.forget()
+        key, cutoff = "T3 Code/one", time.time()
+        BOOK.add(key, "T3 Code", "Inventory", agentlog.Turn(short="old", at=cutoff - 60, windows=({}, {})),
+                 call="Inventory in T3 Code", called="t3 code", provider="hermes").end()
+        original = ask("hermes in t3 code")
+        BOOK.add(key, "T3 Code", "New title", agentlog.Turn(short="later", at=cutoff, windows=({}, {})),
+                 call="New title in T3 Code", called="t3 code", provider="codex").end()
+        heard = agentlog.told(original)
+        check("a different provider's new title cannot label the original message",
+              "Inventory in T3 Code" in heard and "New title" not in heard, heard)
+        BOOK.forget(cutoff)
+        remaining = BOOK.snapshot(key)
+        summary = agentlog.day()
+        check("forgetting the rename restores the older title even in the daily summary",
+              remaining["name"] == "Inventory" and remaining["call"] == "Inventory in T3 Code"
+              and "New title" not in summary and "Inventory" in summary, summary)
     finally:
         BOOK.forget()
 

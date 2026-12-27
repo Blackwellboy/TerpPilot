@@ -32,6 +32,8 @@ _FOR = rf"(?=\s*[.!?](?!\w)|\s*$|\s+(?:to(?! be\b)|that|about|if|whether|what|wh
 _HEY = r"(?=\s*[,.!?]|\s*$|\s+(?:can|could|would|will|what|how|why|are|is|do|did|please|check|open|write|make|look|help)\b)"
 _DID = r"(?= (?:say|said|think|want|know|answer|answered|finish|finished|done|stuck|asking|waiting)\b)"
 _CLOUD = r"(?:cloud|clod|clawed|clawd)"
+_T3_HEARD = r"\b(?:tea|tee|t)[ -]?(?:3|three|tree)[ -]?(?:code|coat|chord)\b"
+_PILOT_HEARD = r"\b(?:terp|turp|turb|terb|tirp|tirb|tarp|terra|tera|tara|terror|derp|twerp|chirp)[ -]?pilot\b|\b(?:ter|tur|tir) ?pilot\b"
 
 
 def _app(wrong, right):
@@ -46,14 +48,14 @@ NAMES = [(re.compile(p, re.I), n) for p, n in (
     (r"\bgrock\b", "Grok"), *_app("grog", "Grok"),
     (r"\bco[ -]?dex\b|\bco(?:decks|dacks| decks)\b|\bkode(?:x|cs)\b", "Codex"), (_OPEN + r"(?:codecs|code ?x)\b" + _OVER, r"\1Codex"), *_app(r"(?:codecs|code x)\b", "Codex"), (r"(\b(?:in|into|with|from|switch to|back to) )code x\b" + _OVER, r"\1Codex"),
     (r"(?<!which )(?<!what )(?<!with )(?<!of )(?<!about )(?<!audio )(?<!video )\bcodecs(?= (?:is|says|said|has|was|wants|thinks|agent|session|chat|app|window|thread)\b)|(?<=\bdid )codecs(?= (?:do|find|change|write)\b)", "Codex"),
-    (r"\b(?:tea|tee|t)[ -]?(?:3|three|tree)[ -]?(?:code|coat|chord)\b", "T3 Code"), *_app("anti[ -]gravity", "Antigravity"), (_OPEN + "anti[ -]gravity" + _OVER, r"\1Antigravity"), (r"\banti[ -]gravity(?= (?:session|chat|app|window|agent|says|said)\b)", "Antigravity"),
+    (_T3_HEARD, "T3 Code"), *_app("anti[ -]gravity", "Antigravity"), (_OPEN + "anti[ -]gravity" + _OVER, r"\1Antigravity"), (r"\banti[ -]gravity(?= (?:session|chat|app|window|agent|says|said)\b)", "Antigravity"),
     (r"(\b(?:(?:claude|codex|omp)(?: one| agent| session)?|(?:the|my|that|new) (?:agent|session|pane|terminal)) (?:in|on|from) )turn(?=\s*[.!?,:]|\s*$|\s+(?:to|that|about|if|whether|what|why|how)\b)", r"\1Tern"),       # not "the agents in turn"
     (r"\b(?:chat|chad|chap|jack)[ -]?g[. ]?(?:p[. ]?t|b[. ]?t|t[. ]?p)\b\.?(?!\w)(?<!\.)|\bchat[ -]?g\.p\.t\b|\bchat[ -]?jpt\b", "ChatGPT"),
     (r"\b(?:clod|clawed|clawd|claud|klaud|cloude) code\b", "Claude Code"), (r"\b(?:cloud|clod|clawed) (opus|sonnet|haiku)\b", r"Claude \1"), (r"\b(?:claud|cloude|klaud)\b", "Claude"),
     (r"(\b(?:open(?: up)?|launch|start|close|quit|ask|tell|message|use|using|hey|let|have|run|restart|update|install|in|into|inside|(?:switch|go|over|back) to) |^\W*)cloud code\b(?! (?:reviews?|bases?|quality|that (?:runs|we|i)|we|i|for (?:aws|azure|gcp)|examples?|samples?|formation)\b)", r"\1Claude Code"),
     (r"\bcloud code(?= (?:session|window|terminal|chat|agent)\b)", "Claude Code"), (r"(\b(?:open(?: up)?|go to|on|visit) )cloud(?:\.| dot )ai\b", r"\1claude.ai"),
     *_app("cloud code", "Claude Code"), *_app(_CLOUD, "Claude"), (rf"(?<!the )\bcloud(?=(?:,? (?:and|or|versus|vs\.?)) {_AI}\b)", "Claude"), (rf"(\b{_AI},? (?:and|or) )codecs\b", r"\1Codex"), (rf"(\b{_AI},? (?:and|or|versus|vs\.?) )cloud\b{_OVER}", r"\1Claude"),
-    (r"\b(?:terp|turp|turb|terb|tirp|tirb|tarp|terra|tera|tara|terror|derp|twerp|chirp)[ -]?pilot\b|\b(?:ter|tur|tir) ?pilot\b", "TerpPilot"),
+    (_PILOT_HEARD, "TerpPilot"),
     (r"\bhey,? (?:tarp|derp|derb|turf|twerp|chirp)\b(?! (?:wars?|is|was|needs?|looks|toe|covers?|guys?)\b)", "Hey Terp"), (r"\b(?!(?-i:TURP\b))(?:turp|turb|terb|tirp|tirb)\b", "Terp"),       # TURP is an operation
     (r"\bdis+ cord\b", "Discord"), (_OPEN + r"(?:this|disc) cord\b" + _OVER, r"\1Discord"), (_OPEN + "discard" + _SHUT, r"\1Discord"),
     (r"\b(?:spott?i ?fy|spotify|spott?ifi|spotti?fly|spotifly|sportify)\b", "Spotify"), (rf"(\b(?:open|launch|on) )(?<!the )spot (?:a fly|if i|of fly)\b{_OVER}", r"\1Spotify"),
@@ -70,7 +72,55 @@ NAMES = [(re.compile(p, re.I), n) for p, n in (
 DOTTED = r"\.(?:NET|Net|PDF|DOCX?|XLSX?|PPTX?|TXT|CSV|JSON|XML|HTML|CSS|EXE|ZIP|PNG|JPE?G|GIF|SVG|MP[34]|WAV|ENV)\b"
 
 
+def _address(heard):
+    """The same address before and after repairing the names of the wake word and host."""
+    pilot = rf"(?:{_PILOT_HEARD})" if heard else r"terp ?pilot"
+    t3 = r"(?:t ?3|(?:t|tea|tee) three)(?![ .-]?chat\b)(?: ?code)?"
+    if heard:
+        t3 = rf"(?:{t3}|{_T3_HEARD})"
+    hermes = r"hermes(?: agent)?"
+    wake = rf"(?:(?:(?:hey|ok|okay),? )?{pilot},? )?"
+    kindly = r"(?:(?:and|then|also|now|just|please|okay|ok|hey|so|(?:can|could|would|will) you),? )*"
+    pause = r"(?:,? (?:uh|um|uhm|erm),?)?"
+    to = rf"(?:{hermes}(?:{pause} in {t3})?|{t3})"
+    start = rf"(?:start|open){pause} (?:an?{pause} )?(?:new{pause} )?(?P<new>{to}) (?:chat|thread|session)"
+    via = rf"(?: (?:with|using) (?P<with>{hermes})| in (?P<via>{t3}))?"
+    where = r"(?: in (?P<article>the )?(?P<project>[\w.-]+(?: [\w.-]+){0,4}) project)?"
+    return re.compile(rf"{wake}{kindly}(?:(?:ask|tell){pause} (?P<to>{to})|{start}{via}{where}){pause} to (?P<msg>.+)", re.I)
+
+
+_HEARD_ADDRESS, _NATIVE_ADDRESS = _address(True), _address(False)
+
+
+def native_address(raw, *, heard=False):
+    """The address, project and literal message of one direct request to Hermes or T3 Code."""
+    if len(raw) > 4000:
+        return None
+    if heard:
+        # A stray leading mark is common on the second phrase. Keep line
+        # breaks out of this rule, as they belong to dictation.
+        raw = raw.lstrip(" \t.,;:!?\u2014-").rstrip(" ")
+        match = _HEARD_ADDRESS.fullmatch(raw)
+        if not match and "at3" in raw.lower():
+            # Whisper joins “a T3” in “Start a T3 Code thread”. Split it
+            # only when the entire utterance is an address after the repair.
+            fixed = re.sub(r"(?i)(\b(?:start|open) )a(?=t3[ -]?code (?:thread|chat|session)\b)", r"\1a ", raw, count=1)
+            if fixed != raw:
+                return _HEARD_ADDRESS.fullmatch(fixed)
+        return match
+    return _NATIVE_ADDRESS.fullmatch(raw.strip())
+
+
 def names(text):
+    # Both ears and the session repair names. On every pass, leave the project
+    # and prompt untouched, including things like "Cloud Code" and t3-code/src.
+    if m := native_address(text, heard=True):
+        cut = m.start("project" if m["project"] else "msg") - 1
+        return _names(m.string[:cut]) + m.string[cut:]
+    return _names(text)
+
+
+def _names(text):
     for wrong, right in NAMES:
         text = wrong.sub(right, text)
     # Tidy a misplaced punctuation mark within a line. A second reading
