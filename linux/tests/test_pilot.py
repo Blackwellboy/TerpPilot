@@ -55,6 +55,14 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
     'Search my OneNote notes for "Project Canary" on Google',
     "Search my crash logs for Project Canary",
     "Search for launch dates in my Atlas project notes",
+    "Search for rent in Chrome history",
+    "Search for rent in Safari history on Google",
+    "Search for budget in the files I downloaded",
+    "Search for rent in the notes I took yesterday",
+    "Search for Apollo in the Project Atlas logs",
+    "Search for rent in Apple Notes",
+    "Search yesterday's logs for Apollo",
+    "Search yesterday’s logs for Apollo",
 ])
 @pytest.mark.parametrize("quick", [True, False], ids=["quick", "planner"])
 @pytest.mark.parametrize("destination", ["default", "youtube", "box"])
@@ -75,12 +83,17 @@ def test_local_search_does_not_launch_a_browser(text, quick, destination):
 
 @needs_reflex
 @pytest.mark.parametrize("quick", [True, False])
-def test_requested_youtube_search_keeps_databases_as_a_topic(quick):
+@pytest.mark.parametrize("text, url", [
+    ("Search for lectures on databases on YouTube", "https://www.youtube.com/results?search_query=lectures+on+databases"),
+    ("Search for piano notes for beginners on YouTube", "https://www.youtube.com/results?search_query=piano+notes+for+beginners"),
+    ("Search for great moments in history", "https://www.google.com/search?q=great+moments+in+history"),
+])
+def test_web_search_preserves_the_topic_and_destination(text, url, quick):
     s = FakeScreen([row(1, "text", "Draft")])
     d = FakeDesktop(s)
     p, b = make(d, words=True)
-    result = p.run("Search for lectures on databases on YouTube", quick=quick)
-    assert result.status == "done" and d.did == ["go https://www.youtube.com/results?search_query=lectures+on+databases"]
+    result = p.run(text, quick=quick)
+    assert result.status == "done" and d.did == ["go " + url]
     assert not (s.did or s.touched or b.asked or p.asked)
 
 
