@@ -42,6 +42,7 @@ import reflex
 import sent
 import terminal
 import tidy
+import tongue
 import undo
 import went
 import words
@@ -897,9 +898,11 @@ class Files:
     def filenames(self, query):
         """A bounded look at names already in memory. No index query, disk refresh or content fallback."""
         terms = tidy.wanted(query)
-        # A requested extension belongs at the end. A version like "v2.0"
-        # or a period inside a phrase is still a partial name.
+        # A dotted number with a release tag (v2.0-beta, 1.2.3rc1) is
+        # still part of a name. A digit alone doesn't rule out .7z or .3gp.
         suffix = ending[0].casefold() if (ending := re.search(r"\.(?!\d+$)[\w-]+$", query)) else ""
+        if suffix and re.search(r"\d\.\d+(?:[-_][\w-]+|[a-z]+\d+|alpha|beta|rc|dev)$", query, re.I):
+            suffix = ""
         with self.lock:
             folders = list(itertools.islice(self.dirs.items(), 10_000))
             partial = len(folders) < len(self.dirs) or bool(self.dirty or self.rest) or any(not e.is_set() for e in self.ready.values())
@@ -2393,12 +2396,10 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         clause = step.clause.strip() if isinstance(step, FilenameSearch) else ""
         if not clause or getattr(job, "guest", False) or (self.host.said or "").partition(" user:")[0].strip() != goal:
             raise Trouble("Ask to search your computer for a filename.")
-        # A prior quick action can leave just the final search. Don't take
-        # an arbitrary substring, a quoted instruction or a model's terms.
-        if clause != goal:
-            parts = reflex.parts(goal)
-            if len(parts) < 2 or clause != parts[-1].strip():
-                raise Trouble("Ask to search your computer for a filename.")
+        # The quick runner removes chatter and splits the owner's request.
+        # Only its final clause can supply the search, never a substring.
+        if clause != tongue.parts(goal)[-1].strip():
+            raise Trouble("Ask to search your computer for a filename.")
         local = reflex.local_files(clause)
         if not local:
             raise Trouble("Ask to search your computer for a filename.")
@@ -2408,11 +2409,11 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         query, web = local
         if web:
             return "I kept that off the web. Ask for a local filename or make a separate web search."
-        if not tidy.wanted(query) or len(query) > 160 or len(query.split()) > 12 or len(reflex.parts(clause)) != 1:
+        if not tidy.wanted(query) or len(query) > 160 or len(query.split()) > 12 or len(tongue.parts(clause)) != 1:
             return 'Give a short filename, like "search my computer for invoice 42".'
         # plain() keeps a quoted extension but turns an unquoted dot into a space.
         stem, _, end = query.rpartition(" ")
-        if stem and re.search(rf"(?<=\w)\.{re.escape(end)}(?=\s|[.!?]*$)", clause, re.I):
+        if stem and re.search(rf"(?<=\S)\.{re.escape(end)}(?=[.,;!?]*(?:\s|$))", clause, re.I):
             query = stem + "." + end
         hits, partial = self.files.filenames(query)
         more = " This list is incomplete." if partial else ""
