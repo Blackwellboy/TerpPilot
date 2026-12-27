@@ -203,6 +203,43 @@ def approval_rows():
     did, asked, said = attempt(same, same, 1)
     check("two indistinguishable Adas: neither is pressed", not did and said, (did, asked, said))
 
+    class Transfers(Shelf):
+        def call(self, tool, **a):
+            if "element_token" in a:
+                i = int(a["element_token"].partition(":")[2])
+                self.did.append((i, self.rows[i]["label"], self.rows[i - 2]["value"], self.rows[i - 1]["label"]))
+            return dict(ok=True, ms=1, text="", data={})
+
+    def transfers(*accounts):
+        return [row for n, account in enumerate(accounts) for row in (
+            ["DataItem", "Transfer", True, None], ["Edit", "Recipient", True, 4 * n, "Ada"],
+            ["Text", account, True, 4 * n], ["Button", "Delete", True, 4 * n])]
+
+    work = ("Delete", ["Work"], "Work")
+    def approve_work(after):
+        w, asked = Transfers(transfers("Work", "Personal")), []
+        def approve(what, chosen):
+            asked.append((what, chosen, L.card.get("line")))
+            if asked[-1] != work: return False   # never say yes to a generic question or the other account
+            w.now = after
+            return True
+        L = pilot.TerpPilot(w, Brain("click 3\nlook", 'fail "stop"'), approve)
+        L.services = dict(pc=lambda step, w: None)
+        L.run("Delete Ada's transfer from Work", w, 5)
+        return w.did, asked
+
+    did, asked = approve_work(transfers("Personal", "Work"))
+    check("Ada in two accounts: ask again about Work after sorting and follow only that transfer", asked == [work, work] and did == [(7, "Delete", "Ada", "Work")], (did, asked))
+    did, asked = approve_work(transfers("Work", "Work"))
+    check("a second Work transfer for Ada appeared during approval: neither is pressed", asked == [work] and not did, (did, asked))
+
+    def numbered(*accounts):
+        return {i: dict(role=r[0], label=r[1], enabled=r[2], parent_index=r[3], value=r[4] if len(r) > 4 else "")
+                for i, r in enumerate(transfers(*accounts))}
+    then, now = numbered("$10", "$20"), numbered("$20", "$10")
+    check("matching amount alone cannot separate two Adas", pilot.line_mate(then, now, 3) is False)
+    check("a missing Work name cannot fall back to place", pilot.line_mate(numbered("Work", "Personal"), numbered("Home", "Personal"), 3) is False)
+
 
 def approval_text():
     """The program calls every row App.Person. A name beside Delete says whose it is."""

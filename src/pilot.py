@@ -916,8 +916,7 @@ def line_mate(then, now, id, before_tree="", after_tree=""):
             if before[id]:
                 was = [i for i in was if before[i] == before[id] and parents(then, i) == mine]
                 hits = [i for i, who in names(now, hits).items() if who == before[id]]
-                # A matching amount cannot settle which of two people of the same name it was.
-                if len(was) != 1 or len(hits) != 1:
+                if not hits:
                     return False
 
             # The driver may call every row App.Person. Bind both numbered
@@ -930,11 +929,16 @@ def line_mate(then, now, id, before_tree="", after_tree=""):
             if linked[id] or any(current.values()):
                 if not linked[id]:
                     return False
+                if before[id] and (len(was) != 1 or len(hits) != 1):
+                    # Two rows can name the same recipient. A single account
+                    # name like "Work" can distinguish them, an amount cannot.
+                    if len(linked[id]) != 1 or not all(w.isalpha() for w in linked[id][0][1].split()):
+                        return False
                 was = [i for i in was if linked[i] == linked[id] and parents(then, i) == mine]
                 hits = [i for i in hits if current[i] == linked[id]]
                 return hits[0] if len(was) == len(hits) == 1 else False
             if before[id]:
-                return hits[0]
+                return hits[0] if len(was) == len(hits) == 1 else False
     if named:
         if not hits:
             return False
