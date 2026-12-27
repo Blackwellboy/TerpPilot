@@ -350,7 +350,7 @@ def lists():
             NumberFormat = "General"; Value = Value2 = property(lambda s: kept.get("v", "")); Formula = property(lambda s: kept["f"].replace("@", ""), lambda s, v: kept.update(f=v.replace("(A2", "(@A2")))
             if new: Formula2 = property(lambda s: kept["f"], lambda s, v: kept.update(f=v))
             def __setattr__(s, k, v): object.__setattr__(s, k, v) if hasattr(type(s), k) else (_ for _ in ()).throw(AttributeError(k))
-        sheet = types.SimpleNamespace(Name="Data", Range=lambda at: Cell()); return office.Excel(types.SimpleNamespace(Parent=types.SimpleNamespace(Worksheets=lambda n: sheet), ActiveSheet=sheet))
+        sheet = types.SimpleNamespace(Name="Data", Visible=-1, Range=lambda at: Cell()); return office.Excel(types.SimpleNamespace(Parent=types.SimpleNamespace(Worksheets=lambda n: sheet), ActiveSheet=sheet))
     kept = dict(f="=SORT(A2:A9)"); x = cell(True, kept); x.write((1, 5, 1, 5), [["=UNIQUE(A2:A50)"]]); wrote = kept["f"]
     check("a formula for a whole list goes in without an @, and undo puts such a one back", lambda: wrote == "=UNIQUE(A2:A50)" and x.back("", x.kept()) and kept["f"] == "=SORT(A2:A9)" or (wrote, kept)); kept["v"] = -2146826243
     check("a list without room is told as what it is", lambda: x.wrong((1, 5, 1, 5)) == "#SPILL!" or x.values((1, 5, 1, 5))); old = dict(f=""); cell(False, old).write((1, 5, 1, 5), [["=SUM(A1:A9)"]])

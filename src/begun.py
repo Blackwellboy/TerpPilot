@@ -78,17 +78,33 @@ def fits(part):
 
 def stops(text):
     """Is one of the things he said a stop, and is it the last one?"""
+    return _stop_checks(text)[:2]
+
+
+def _stop_checks(text):
+    """Also tell doubt whether any words remained between the connectors."""
     joint = r"and|then" if tongue.code == "en" else tongue.known(tongue.code).join.pattern
-    said = [words.is_stop(x) for x in re.split(rf"[,.;!]+\s+|\b(?:{joint})\b", text.rstrip(" .,;!"), flags=re.I) if x and x.strip()]
-    return any(said), said[-1:] == [True]
+    checked, last = {}, False         # only this transcript: the next may be in a different language
+    for part in re.split(rf"[,.;!]+\s+|\b(?:{joint})\b", text.rstrip(" .,;!"), flags=re.I):
+        if not part.strip():
+            continue
+        if part not in checked:
+            checked[part] = words.is_stop(part)
+        last = checked[part]         # a repeated part can still be the last one
+    return any(checked.values()), last, bool(checked)
 
 
 def doubt(text):
     """Is there anything in his words so far that can change what stands in front of it: a correction, a condition, a time, a quote, a question? In doubt there is."""
-    if QUOTE.search(text) or stops(text)[0]:
+    if QUOTE.search(text):
+        return True
+    stop, _, spoken = _stop_checks(text)
+    if stop:
         return True
     if tongue.code == "en":
-        return any(rule.search(text) for rule in (split.NO, split.WONDERS, UNSURE, reflex.TAKEN, reflex.ALL_LATER)) or words.called_off(text) is not None
+        if any(rule.search(text) for rule in (split.NO, split.WONDERS, UNSURE, reflex.TAKEN, reflex.ALL_LATER)):
+            return True
+        return spoken and words.called_off(text) is not None
     w, said = tongue.known(tongue.code), tongue.plain(text)
     return bool(w.no.search(said) or w.doubts.search(said) or w.back_out.match(said))
 
@@ -162,10 +178,13 @@ class Begun:
         if self.held:
             return None
         text = text if tongue.code == "en" else tongue.tidy(text)
+        if len(text) > LONG:
+            self.held = True
+            return None
         pieces, at = cut(text)
         now, before = [words.clean(p) for p in (*(p for p, _ in pieces), text[at:])], self.before
         self.before, n = now[:-1], len(self.parts)
-        if len(text) > LONG or any(words.clean(p.text) != x for p, x in zip(self.parts, now)) or len(now) < n:
+        if any(words.clean(p.text) != x for p, x in zip(self.parts, now)) or len(now) < n:
             self.held = True                    # what has begun reads differently now: from here on it waits for all of it
         elif not pieces:
             return None

@@ -48,7 +48,7 @@ GETS = dict(
     checkout="check this order before I buy|what's in my cart|are there any hidden fees",
     formcheck="what's still missing in this form|scroll to the first missing field|show me the next error|why won't it submit",
     webstate="is this site down|why won't this page load|the page is blank",
-    tabkeeper="how many tabs do I have open|close the other tabs|close everything except my mail and this one|close the tabs to the right",
+    tabkeeper="how many tabs do I have open|close the other tabs|close everything except my mail and this one|close the tabs to the right|open a new tab|new tab",
     surf="find refund policy on this page|zoom in|scroll to the refund policy", react="only press the green ones|press the green ones, not the red ones")
 for part, some in GETS.items():
     wrong = [(t, got) for t in some.split("|") for got in [who(t)] if got[0] != part]
@@ -61,7 +61,7 @@ for part, some in GETS.items():
 NOT = ("only open the new ones|only delete the red ones|only buy the cheap ones|only click on the big ones|narrow it down to three|only show unread mails|sort my downloads|order the first one|order more coffee|cheapest flight to Rome|what's the cheapest way to ship this|open the first three|"
        "open the top two|open the first two mails|next|next one|next video|next slide|next tab|next chapter|back|go back|back to the video|show more|show me more|load more comments|page down|page up|search for shoes|search this page for shoes|find the search box|find the contact page on this site|"
        "search the web for shoes|is YouTube down|is my internet down|is it done|what's wrong|what's wrong with my code|check this|check my spelling|check out|go to checkout|buy it|submit the form|fill in this form|fix the first error|how many errors are there|how many files are here|"
-       "close this|close this tab|close the YouTube tab|close the browser tabs|close all windows|close everything|replace tabs with spaces|open a new tab|compare these two files|which one should I buy|read the first post|clear everything|remove the first one|turn off the lights|4 stars|make it blue|under construction")
+       "close this|close this tab|close the YouTube tab|close the browser tabs|close all windows|close everything|replace tabs with spaces|open the new tab|compare these two files|which one should I buy|read the first post|clear everything|remove the first one|turn off the lights|4 stars|make it blue|under construction")
 wrong = [(t, got) for t in NOT.split("|") for got in [who(t)] if got[0] in NEW]
 check("left alone", not wrong, wrong)
 HALF = ("sort by|sort by price and then|only show|only show the|close the|close all the|close everything except|search this site for|search this site for a|search this site for red shoes and open the first one|next page and then read it|load more and then tell me the top one|close the other tabs and open YouTube|"
@@ -69,7 +69,7 @@ HALF = ("sort by|sort by price and then|only show|only show the|close the|close 
 wrong = [(t, got) for t in HALF.split("|") for got in [who(t)] if got[0] in NEW]
 check("never on half a sentence, nor on two in one", not wrong, wrong)
 # He may only be taking a breath. What such a step would change is not done before his usual pause
-GOES_ON = "open the cheapest one under twenty|open the best rated one under 100|compare the first two|clear all filters|remove the filter|only the blue ones|sort by price|go to page two|close the other tabs|close the YouTube tabs|search this site for red shoes|open the first three results"
+GOES_ON = "open the cheapest one under twenty|open the best rated one under 100|compare the first two|clear all filters|remove the filter|only the blue ones|sort by price|go to page two|close the other tabs|close the YouTube tabs|search this site for red shoes|open the first three results|open a new tab|new tab|new tab in Chrome"
 wrong = [(t, step) for t in GOES_ON.split("|") for _, step in [who(t)] if not (step and step.get("more"))]
 check("the rest of the sentence is waited for", not wrong, wrong)
 

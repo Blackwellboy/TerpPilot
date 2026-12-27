@@ -939,11 +939,202 @@ far = far_away()
 check("  on a slow line he does not wait for all of it when the file is known", lambda: far[1] == ["invoice.png"] and far[0] < .9 or print(far))
 check("  and a new file is found there, at the top and deep down", lambda: far[2:] == (["ticket.png"], ["passport.png"]) or print(far))
 
+def named_markdown():
+    """Use the same quick command and service as a typed request, without starting the file index."""
+    import across
+    docs = Path(tempfile.mkdtemp(dir=HOME))
+    vault = docs / "Work"
+    for sub in ("Projects", ".obsidian", "Archive"):
+        (vault / sub).mkdir(parents=True)
+    (vault / "Projects" / "Roadmap 42.md").write_text("private text")
+    (vault / "Roadmap 142.md").write_text("Roadmap 42")
+    (vault / "Unrelated.md").write_text("Budget")
+    (vault / ".obsidian" / "Budget.md").write_text("hidden")
+    (docs / "Budget.md").write_text("outside")
+    (docs / "Work Vault").mkdir()
+    (docs / "Work Vault" / "Ledger.md").write_text("another vault")
+    files = object.__new__(system.Files)
+    files.places, files.dirs, files.halt = {"documents": [docs]}, {str(vault): []}, False
+    files.lock = contextlib.nullcontext()
+    s = mine(files=files)
+    other = across.Across(Fake())             # a filename must never need a desktop or a matching window
+    def ask(goal):
+        s.host.terppilot.goal, s.host.said = goal, goal + " user: earlier request"
+        assert not other.note_question(goal, None) and other.beside(goal, Fake()) == ("", {})
+        step = s.quick(system.reflex.plain(goal), None)
+        assert step == dict(do="sys", act="find", kind="markdown note")
+        return s.serve(step, None)
+    with patch.object(tidy, "index", side_effect=AssertionError), patch.object(tidy.Reader, "look", side_effect=AssertionError), \
+            patch.object(s, "open", side_effect=AssertionError), patch("builtins.open", side_effect=AssertionError), \
+            patch.object(Path, "open", side_effect=AssertionError):
+        hit = ask('Find my Obsidian note named "Roadmap 42" in my Work vault.')
+        assert r"Projects\Roadmap 42.md" in hit and "142" not in hit and "private text" not in hit
+        assert s.serve(dict(do="sys", act="find", kind="md", words="Budget", open=True), None) == hit
+        assert "Ledger.md" in ask("Find the Markdown note Ledger in Documents/Work Vault")
+        assert "found no" in ask("Find the Markdown note called Budget in Documents/Work")
+        assert not s.found and not s.every
+        assert "one local folder" in said(lambda: ask("Find my Markdown note Budget in Documents/Work/.."))
+        assert "one local folder" in said(lambda: ask("Find my Markdown note Budget in Documents//outside"))
+        assert "one local folder" in said(lambda: ask("Find my Markdown note Budget in Documents/Work/.obsidian"))
+        s.host.said = ""
+        assert "Ask for" in said(lambda: s.serve(dict(do="sys", act="find", kind="markdown note", open=True), None))
+    (vault / "Archive" / "Roadmap 42.markdown").write_text("another")
+    # The test runner keeps TEMP below .check-*, deliberately invalid as a
+    # spoken scope. Map just the absolute fixture name to the real test files.
+    absolute = Path(vault.anchor) / "Local Documents" / "Work"
+    with patch.object(system, "Path", lambda p: vault if Path(p) == absolute else Path(p)):
+        both = ask(f'Find my Markdown note "Roadmap 42" in "{absolute}"')
+    assert "2 notes" in both and "Archive" in both and "Projects" in both and not s.found
+    files.stopped = True
+    return "Stopped" in said(lambda: files.markdown("Budget", "Work"))
+check("an explicitly named Markdown note stays local, scoped and filename-only", named_markdown)
+
+def local_vault_only():
+    """No existence probe on a mapped drive or past a junction, even when a folder is queued."""
+    files = object.__new__(system.Files)
+    files.lock, files.halt, files.stopped = contextlib.nullcontext(), False, False
+    drive = Path("Z:/")
+    files.places = {"documents": [drive / "Docs"]}
+    files.dirs = {str(drive / name): [] for name in ("Work", "Work Folder")}
+    name = system.named_note('Find the Markdown note "Budget" in "Work Folder"')
+    def blocked(path):
+        return "one local folder" in said(lambda: files.markdown("Budget", path))
+    with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 4)), patch.object(os.path, "isdir", side_effect=AssertionError), \
+            patch.object(os, "lstat", side_effect=AssertionError), patch.object(os, "scandir", side_effect=AssertionError):
+        assert all(blocked(path) for path in (r"\\host\Docs", str(drive / "Remote"), "Documents/Work", "Work", "Z:relative"))
+    with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 3)), patch.object(os, "lstat", return_value=Fake(st_file_attributes=0)) as inspect, \
+            patch.object(os, "scandir") as scan:
+        assert files.markdown(*name) == []
+        scan.assert_called_once_with(drive / "Work Folder")
+        inspect.reset_mock()
+        inspect.return_value = Fake(st_file_attributes=0x410)
+        assert blocked("Documents/Private")
+        inspect.assert_called_once_with(drive / "Docs")
+        scan.assert_called_once()
+        inspect.side_effect = [Fake(st_file_attributes=n) for n in (0, 0, 0x410)]
+        scan.return_value.__enter__.return_value = [Fake(name="Archive", path=str(drive / "Work" / "Archive"), stat=lambda **k: Fake(st_file_attributes=0), is_dir=lambda **k: True)]
+        assert blocked("Work") and scan.call_count == 2
+        files.dirs = {str(i): [] for i in range(20_001)}
+        assert "smaller folder" in said(lambda: files.markdown("Budget", "Unknown"))
+    return True
+check("a vault lookup checks drive, ancestor, queued links and exact folder names", local_vault_only)
+
 def folder_of(name):
     f = object.__new__(system.Files); f.places, f.dirs = {}, {}
     with instead((system.os.path, "isdir", lambda p: str(p).casefold() == "d:\\")): return [str(x).upper() for x in f.where(name)]
 check("his D drive, however it is said", lambda: all(folder_of(x) == [str(Path("D:\\"))] for x in ("D:", "D drive", "my D: drive", "drive D", "d:\\")))
 check("  a drive that is not there, and a letter alone, are no folder", lambda: all("do not know a folder" in said(lambda: folder_of(x)) for x in ("E:", "D", "drive")))
+
+def local_filenames():
+    """A computer search still works with no planner, without sending terms anywhere or reading files."""
+    import host, pilot, threading
+    from unittest.mock import Mock
+    unavailable = Mock(side_effect=AssertionError("no model or external action"))
+    job = pilot.TerpPilot(None, Fake(ask=unavailable), unavailable)
+    job.host = owner = object.__new__(host.Host)
+    owner.s = Fake(terppilot=job)
+    files = object.__new__(system.Files)
+    files.lock, files.dirty, files.rest, files.ready, files.halt = threading.RLock(), set(), {}, {}, False
+    rows = [(n, "xlsx", 300, 1, 1) for n in ("Budget 42.xlsx", "Budget 142.xlsx", ".Budget 42.xlsx", "Private.xlsx")]
+    files.dirs = {str(HOME / "Accounts"): rows + [("Budget 42", "folder", 0, 1, 1)]}
+    app = mine(host=owner, files=files, found=["stale"], every=["stale"])
+    owner.addons = {"system": app}
+    def ask(text):
+        r = job.run(text, None, desktop=Fake(), talk=("user: previous request",))
+        assert r["status"] == "done" and r["calls"] == 0 and len(r["steps"]) == 1 and r["steps"][0]["act"] == "filenames"
+        assert "budget" not in str(r["steps"]).casefold()
+        return r["say"]
+    with patch.object(files, "find", unavailable), patch.object(files, "fresh", unavailable), patch.object(app, "open", unavailable), \
+            patch.object(tidy, "index", unavailable), patch.object(tidy.Reader, "look", unavailable), patch.object(os, "scandir", unavailable):
+        hit = ask("Search my computer for Budget 42.xlsx.")
+        assert hit.count("Budget") == 1 and "Budget 42.xlsx in Accounts" in hit and not app.found and not app.every
+        assert "Budget 42.xlsx in Accounts" in ask("Okay. Search my computer for Budget.xlsx.")
+        assert "Budget 42.xlsx in Accounts" in ask('Thanks. Look for "Budget 42.xlsx" on my computer.')
+        assert "off the web" in ask('Search my computer for "Budget" on Google')
+        assert "off the web" in ask('Search all of my files for "Budget" on YouTube')
+        assert "off the web" in ask('Search for "Budget" on my computer on Google')
+        assert "off the web" in ask('Search through my downloads for "Budget" on Google')
+        with patch.object(files, "filenames", unavailable):
+            assert "off the web" in ask('Okay. Search my computer for "Budget 42.xlsx" on Google.')
+            for request in ('Search my Documents folder for "Budget" on Google', 'Search for "Budget" in my Downloads folder on YouTube',
+                            'Search my Obsidian vault for "Budget" on Google', 'Search my local files for "Budget" on Google'):
+                assert "off the web" in ask(request)
+        assert "Budget 42.xlsx" in ask('Search for "Budget 42.xlsx" on my computer')
+        assert "No matching filename" in ask('Search my computer for "Budget on Google"')
+        # Simulate only the first action. The real splitter, quick service
+        # and cached search must agree on the second clause.
+        run_piece, pieces = job.reflex, []
+        def first(piece, *args):
+            pieces.append(piece)
+            if piece == "Open Notepad":
+                return dict(status="done", quick=True)
+            assert piece.startswith("search ")
+            return run_piece(piece, *args)
+        with patch.object(job, "reflex", first):
+            assert "Budget 42.xlsx in Accounts" in ask("Open Notepad and then search my computer for Budget.xlsx")
+            assert pieces == ["Open Notepad", "search my computer for Budget.xlsx"]
+            with patch.object(files, "filenames", unavailable):
+                assert "off the web" in ask('Open Notepad and then search my computer for "Budget" on Google')
+        backup = ("Budget 42.xlsx.bak", "bak", 300, 1, 1)
+        quoted_stem = ('Search my PC for "Budget 42".xlsx, please.', 'Look for "Budget 42".xlsx on my computer.')
+        with patch.object(files, "dirs", {"Accounts": [backup]}):
+            for request in quoted_stem:
+                assert "No matching filename" in ask(request)
+            assert "No matching filename" in ask('Search for "Budget 42.xlsx" on my computer')
+            assert "No matching filename" in ask("Search my PC for Budget 42.xlsx.")
+            assert "No matching filename" in ask("Search my PC for Budget 42.xlsx, please.")
+            assert "Budget 42.xlsx.bak" in ask("Search my files for Budget 42")
+        with patch.object(files, "dirs", {"Accounts": [backup, rows[0]]}):
+            for request in quoted_stem:
+                hit = ask(request)
+                assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
+            hit = ask('Search my computer for "Budget 42.XLSX"')
+            assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
+        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1", "v1.2.3alpha2", "v2.0b3",
+                        "v1.2post1", "9.9p2", "v1.3preview1", "v1.2rev3"):
+            with patch.object(files, "dirs", {"Accounts": [(f"Budget {version}.xlsx", "xlsx", 300, 1, 1)]}):
+                assert f"Budget {version}.xlsx" in ask(f'Search my computer for "Budget {version}"')
+        for name in ("Budget 42.7z", "Clip 42.3gp", "Clip 42.3g2", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
+            with patch.object(files, "dirs", {"Accounts": [(name + ".bak", "bak", 300, 1, 1)]}):
+                assert "No matching filename" in ask(f'Search my computer for "{name}"')
+                assert "No matching filename" in ask(f"Search my computer for {name}")
+        for title in ("Invoice.pdf, original PDF", "Poster.jpg revised JPG"):
+            actual = title + ".zip"
+            with patch.object(files, "dirs", {"Accounts": [(actual, "zip", 300, 1, 1)]}):
+                assert actual in ask(f'Search my computer for "{title}"')
+                assert actual in ask(f'Search my computer for {title}')
+                assert actual in ask(f'Look for {title} on my computer')
+        with patch.object(files, "filenames", unavailable):
+            clause = "search my computer for Private"
+            job.goal = job.spoken = "Open Notepad and then " + clause
+            step = owner.quick(clause, None)
+            assert "Ask to search" in said(lambda: app.serve(dict(step, words="Private"), None))
+            job.goal = job.spoken = 'Type "' + clause + '"'
+            assert "Ask to search" in said(lambda: app.serve(step, None))
+            for prefix in ("Do not. ", "If I call. ", "The message says. "):
+                job.goal = job.spoken = prefix + clause
+                assert "Ask to search" in said(lambda: app.serve(step, None))
+            job.goal = "Open Notepad and then " + clause
+            job.spoken = "Open Notepad user: " + job.goal
+            assert "Ask to search" in said(lambda: app.serve(step, None))
+        assert not system.reflex.local_files('"Search my computer for Budget"')
+        assert not system.reflex.local_files('Search for "music on my computer" on Google')
+        files.dirty.add("changed")
+        miss = ask("Search my PC for the lease")
+        assert "File Explorer" in miss and "incomplete" in miss
+        files.dirty.clear()
+        files.dirs = {"Desktop": rows[:1] * 6}
+        limited = ask("Search my files for Budget")
+        assert limited.count("Budget") == 5 and "incomplete" in limited
+        files.dirs = {"Desktop": rows[-1:] * 50_000 + rows[:1]}
+        assert files.filenames("budget") == ([], True)
+        files.stopped = True
+        assert "Stopped" in said(lambda: files.filenames("budget"))
+        job.spoken = ""
+        assert "Ask to search" in said(lambda: app.serve(dict(do="sys", act="filenames", words="Private"), None))
+        unavailable.assert_not_called()
+    return True
+check("search my computer stays local and bounded with the planner offline", local_filenames)
 
 def again(title, name="Taxes", program="explorer.exe", app=None):
     """He opens what is open already. Windows brings its window up again, and there is no new one."""

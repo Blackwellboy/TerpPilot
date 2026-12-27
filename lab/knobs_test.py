@@ -5,8 +5,9 @@
 import sys, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
+from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
-import knobs, page, pickers, roll
+import knobs, page, pickers, roll, tk
 good = []
 real = {n: getattr(knobs, n) for n in ("u", "send", "local", "own", "java", "uia", "text_of", "tops", "native", "press")}
 
@@ -143,12 +144,12 @@ class Late:
     def IsWindow(s, h): return 1
 
 
-def pick(m, name):
+def pick(m, name, *rest):
     knobs.u, knobs.tops, knobs.java, knobs.native = m, m.tops, lambda h: None, Fake(kind=lambda h: knobs.POPUP if h == 2 else "tip")
     def look(*a): raise knobs.COMError(-2147220991, "gone", None)
     knobs.uia = lambda: (Fake(ElementFromHandle=look), None)
     w = Fake(at=dict(window_id=1, pid=1), hands=m, snapshot="s", rows={})
-    try: r = why(lambda: knobs.menu(w, [name], dict(role="ListItem", element_index=1, label="notes.txt", frame=dict(x=0, y=0, w=9, h=9))))
+    try: r = why(lambda: knobs.menu(w, [name, *rest], dict(role="ListItem", element_index=1, label="notes.txt", frame=dict(x=0, y=0, w=9, h=9))))
     except knobs.COMError: r = "the window changed"
     finally: back()
     end = time.perf_counter() + 1.5
@@ -164,6 +165,74 @@ r = pick(Late(names, lag=.05), "Properties"); check("menu: the last entry", r ==
 r = pick(Late(names, comes=1.3), "Copy"); check("menu: one that takes over a second to come up is waited for", r == ("", 1), r)
 r = pick(Late(names, tip=True), "Copy"); check("menu: a tip that goes away while it is looked at ends nothing", r == ("", 1), r)
 r = pick(Late(names, gone=True), "Open"); check("menu: one that closed by itself was not chosen from", "could not be picked" in r[0] and r[1] is None, r)
+
+
+class Changing(Late):
+    def SendMessageTimeoutW(s, h, message, a, b, how, wait, out):
+        if message == 0x1E5: s.names = ["Delete", "Copy"]
+        return super().SendMessageTimeoutW(h, message, a, b, how, wait, out)
+
+
+class SlowEscape(Late):
+    escapes = 0
+    def PostMessageW(s, h, message, a, b):
+        s.escapes += a == knobs.ESCAPE
+        return super().PostMessageW(h, message, a, b)
+
+
+r = pick(Changing(["Copy", "Delete"]), "Copy")
+check("menu: Copy moved, never press Delete in its place", "changed" in r[0] and r[1] is None, r)
+m = SlowEscape(names, lag=.09)
+r = pick(m, "Copy", "Details")
+check("menu: a command is not pressed on the way to a missing submenu", "has no menu" in r[0] and r[1] is None, r)
+check("menu: one Escape even when the menu closes late", not m.open and m.escapes == 1, m.escapes)
+r = pick(Late(["Copy", "Copy"]), "Copy")
+check("menu: ambiguous commands stay untouched", "2 entries fit" in r[0] and r[1] is None, r)
+
+
+def tk_input():
+    attached, keys, sent = [], [], []
+    def read(state):
+        state[17] = 128
+        return True
+    def write(state):
+        keys.append((state[1], state[17]))
+        return True
+    api = Fake(GetWindowThreadProcessId=lambda h, p: 3 if h == 3 else 1,
+               AttachThreadInput=lambda me, them, flag: attached.append(flag) or True,
+               GetKeyboardState=lambda state: False, SetKeyboardState=write)
+    with patch.object(tk, "u", api), patch.object(tk, "tell", lambda h, msg, *a: sent.append(msg)):
+        press = lambda: tk.held(1, 2, 99)
+        check("Tk: no click or blank restoration when keys cannot be read",
+              why(press) and not sent and not keys and attached == [True, False])
+        api.GetKeyboardState = read
+        api.SetKeyboardState = lambda state: write(state) and bool(state[17])
+        check("Tk: a failed key change still restores and detaches",
+              why(press) and not sent and keys == [(0, 0), (0, 128)] and attached[-2:] == [True, False])
+        api.SetKeyboardState = write
+        press()
+        check("Tk: the click runs once without Ctrl, then puts it back",
+              sent == [0x200, 0x201, 0x202] and keys[-4:] == [(0, 0), (128, 0), (0, 0), (0, 128)] and attached[-2:] == [True, False])
+        sent.clear(); keys.clear()
+        api.SetKeyboardState = lambda state: write(state) and len(keys) != 3
+        check("Tk: failure after button-down still delivers the release",
+              why(press) and sent == [0x200, 0x201, 0x202] and keys[-1] == (0, 128) and attached[-2:] == [True, False])
+        windows = [1, 3]
+        with patch.object(tk, "owner", lambda h: 1), patch.object(knobs, "tops", lambda pid: windows), \
+             patch.object(tk.native, "kind", lambda h: knobs.POPUP), patch.object(tk.chords, "focus", lambda h: 1):
+            escapes = []
+            api.PostMessageW = lambda h, msg, code, extra: escapes.append((h.value, code)) or False
+            api.IsWindowVisible = lambda h: True
+            tk.opened(1, {1})
+            check("Tk: no Escape to another thread of that program", not escapes)
+            windows.append(2)
+            r = why(lambda: tk.opened(1, {1}))
+            check("Tk: no false closure", "still open" in r and escapes == [(2, knobs.ESCAPE)], r)
+            api.IsWindowVisible = lambda h: False
+            check("Tk: confirmed closure", "I closed it" in why(lambda: tk.opened(1, {1})))
+
+
+tk_input()
 asia = ["\u958b\u304f(O)", "\u524a\u9664(D)", "\u540d\u524d\u306e\u5909\u66f4(M)...", "\u540d\u524d"]
 def where(want):
     try: return knobs.one(want, asia)

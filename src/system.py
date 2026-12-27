@@ -13,6 +13,7 @@ import hashlib
 import heapq
 import html
 import io
+import itertools
 import json
 import os
 import re
@@ -42,6 +43,7 @@ import reflex
 import sent
 import terminal
 import tidy
+import tongue
 import undo
 import went
 import words
@@ -728,6 +730,31 @@ def under(path, folder):
     return (path + "\\").startswith(folder.rstrip("\\") + "\\")
 
 
+NOTE_LOOKUP = re.compile(r"(?:please )?(?:find|locate|look for|where is) (?:the |my |a )?(?:obsidian|markdown) note\b", re.I)
+
+
+def named_note(text):
+    """Only a request to locate a named Markdown file, never to read or act on it."""
+    if not isinstance(text, str) or len(text) > 600:
+        return None
+    m = re.fullmatch(NOTE_LOOKUP.pattern + ' '
+                     r'(?:(?:named|called|titled) )?("[^"]+"|[^"\\/]+?) in (?:the |my )?(?:(?:obsidian )?(?:vault|folder) )?'
+                     r'("[^"]+"|[^"]+?)(?: (vault|folder))?[?.!]?', text.strip().replace("“", '"').replace("”", '"'), re.I)
+    if m:
+        title, folder = (x.strip().strip('"') for x in (m[1], m[2]))
+        if m[3] and not m[2].startswith('"') and re.search(r"[\\/]", folder):
+            folder += " " + m[3]                # Documents/Work Vault is a path, not the Work folder
+        if title and folder and not title.startswith(".") and not re.search(r'[\\/:*?<>|]', title):
+            return title, folder
+
+
+class FilenameSearch(dict):
+    """Only quick can supply the spoken clause. Keep it out of the recorded step."""
+    def __init__(self, clause):
+        super().__init__(do="sys", act="filenames")
+        self.clause = clause
+
+
 class Files:
     """What is in his usual folders, kept in memory. Windows says which folder changed, and only that one is looked at again."""
     ask = None                                  # a test can put a stand-in here for the question to the Windows index
@@ -868,6 +895,32 @@ class Files:
         self.fresh()
         with self.lock:
             return list(self.dirs.items()), bool(late or self.rest)
+
+    def filenames(self, query):
+        """A bounded look at names already in memory. No index query, disk refresh or content fallback."""
+        terms = tidy.wanted(query)
+        # A dotted number with a release tag (v2.0-beta, 1.2.3rc1) is
+        # still part of a name. A digit alone doesn't rule out .7z or .3gp.
+        suffix = ending[0].casefold() if (ending := re.search(r"\.(?!\d+$)[\w-]+$", query)) else ""
+        if suffix and re.search(r"\d\.\d+(?:[-_][\w-]+|(?:alpha|beta|rc|dev|pre|preview)\d*|(?:post|rev|[abcrp])\d+)$", query, re.I):
+            suffix = ""
+        with self.lock:
+            folders = list(itertools.islice(self.dirs.items(), 10_000))
+            partial = len(folders) < len(self.dirs) or bool(self.dirty or self.rest) or any(not e.is_set() for e in self.ready.values())
+        hits, left, end = [], 50_000, time.perf_counter() + .25
+        for folder, rows in folders:
+            for name, ext, *_ in rows:
+                if self.stopped or self.halt:
+                    raise Trouble("Stopped looking for files.")
+                if not left or len(hits) == 5 or time.perf_counter() >= end:
+                    return hits, True
+                left -= 1
+                if ext == "folder" or name.startswith(".") or name == "Thumbs.db":
+                    continue
+                low = name.casefold()
+                if terms and low.endswith(suffix) and all(t in low for t in terms) and words.same_numbers(query, name):
+                    hits.append(f"{name} in {os.path.basename(folder)}")
+        return hits, partial
 
     def find(self, words="", kind="", where=None, when=None, deep=False, *, names_only=False):
         """The best matches first, [(path, bytes, time)], how many there are, and the folders that were still being looked through.
@@ -1013,6 +1066,77 @@ class Files:
             out.append((d, self.scan(d)))
             todo += [os.path.join(d, r[0]) for r in out[-1][1] if self.inside(r[0], r[1])]
         return out
+
+    def markdown(self, title, where):
+        """A named note in one local folder. Never ask the content index, recent files or Reader."""
+        todo, found, left, end = collections.deque(), [], 20_000, time.perf_counter() + 1.5
+
+        def check():
+            if self.stopped or self.halt:
+                raise Trouble("Stopped looking for the note.")
+            if left < 0 or time.perf_counter() >= end:
+                raise Trouble("I could not check the whole vault in time. Name a smaller folder.")
+
+        check()
+        scope = where.replace("\\", "/")
+        if not scope or scope.startswith("/") or "//" in scope or any(x.startswith(".") for x in scope.split("/")) or ":" in scope[2:]:
+            raise Trouble("Name one local folder or vault for the note.")
+        # The general resolver probes drives before returning a path and strips
+        # "my" and "folder" even from a literal folder name. Resolve here first.
+        first, _, rest = scope.partition("/")
+        if re.match(r"^[A-Za-z]:/", scope):
+            roots = [Path(scope)]
+        elif ":" in scope:
+            raise Trouble("Name one local folder or vault for the note.")
+        elif first.casefold() in self.places:
+            roots = [p / rest for p in self.places[first.casefold()]]
+        else:
+            roots = []
+            with self.lock:
+                for d in self.dirs:
+                    left -= 1
+                    check()
+                    if os.path.basename(d).casefold() == scope.casefold():
+                        roots.append(Path(d))
+                        if len(roots) > 1:
+                            break
+        if not roots:
+            raise Trouble("I do not know that vault. Give the full path of one local folder.")
+        if len(roots) != 1:
+            raise Trouble("There is more than one folder with that name. Give the full path of the vault.")
+        root = Path(roots[0])
+        if not re.match(r"^[A-Za-z]:\\", str(root)) or root.parent == root or k.GetDriveTypeW(root.anchor) not in (2, 3):
+            raise Trouble("Name one local folder without links for the note.")
+        title = title.casefold()
+        names = {title} if title.endswith((".md", ".markdown")) else {title + ".md", title + ".markdown"}
+        todo.append(root)
+        while todo:
+            check()
+            folder = todo.popleft()
+            try:
+                # realpath and isdir follow a junction, even one to a server.
+                # Inspect each component before descending, including queued folders.
+                at = Path(folder.anchor)
+                for part in folder.parts[1:]:
+                    check()
+                    at /= part
+                    if os.lstat(at).st_file_attributes & 0x441400:
+                        raise Trouble("Name one local folder without links for the note.")
+                with os.scandir(folder) as entries:
+                    for e in entries:
+                        left -= 1
+                        check()
+                        if e.name.startswith(".") or e.stat(follow_symlinks=False).st_file_attributes & 0x441402:
+                            continue               # hidden, links and online-only files
+                        if e.is_dir(follow_symlinks=False):
+                            if self.inside(e.name, "folder"):
+                                todo.append(Path(e.path))
+                        elif e.name.casefold() in names and e.is_file(follow_symlinks=False):
+                            found.append(str(Path(e.path).relative_to(root)))
+            except OSError:
+                raise Trouble("I could not check the whole folder. Give the path of a readable folder.")
+        check()
+        return found
 
     def where(self, name):
         """The folders a name means: a usual one, a full path, "documents/taxes", or a folder of that name inside the usual ones."""
@@ -2358,6 +2482,21 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
     # ---- files ----------------------------------------------------------------
     def do_find(self, step, window):
         kind, where = str(step.get("kind") or ""), step.get("in")
+        goal = getattr(getattr(self.host, "terppilot", None), "goal", "")
+        note = named_note(goal)
+        if note or kind.casefold() == "markdown note":
+            # Only the user's current request can supply a title and scope, never a planner step.
+            if not note or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
+                raise Trouble("Ask for the Markdown note by name and say which folder to look in.")
+            self.found, self.every, self.files.stopped = [], [], False
+            if getattr(self.host.terppilot, "halted", False):
+                raise Trouble("Stopped looking for the note.")
+            hits = self.files.markdown(*note)
+            if not hits:
+                return "I found no local Markdown note with that exact name in that folder."
+            if len(hits) > 1:
+                return f"I found {len(hits)} notes with that name. Give a more specific folder. " + "; ".join(sorted(hits)[:5])
+            return f"Found {hits[0]} in {note[1]}."
         if not where and re.match(r"(?:screen ?)?recording|screen ?shot", kind) and self.files.places.get(name := "recordings" if "rec" in kind else "screenshots"):
             where = name                        # he means the folder these go to, not every video there is
         terms = tidy.wanted(step.get("words"))
@@ -2388,6 +2527,47 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return self.open(self.found[0]) or f"Opened {os.path.basename(self.found[0])}, from {ago(hits[0][2])}."
         rows = [f"{i}. {os.path.basename(p)}, {'' if os.path.isdir(p) else size(b) + ', '}{ago(t)}, in {os.path.basename(os.path.dirname(p))}" for i, (p, b, t) in enumerate(hits[:5], 1)]
         return (f"Found it: {rows[0][3:]}." if n == 1 else f"Found {n}. " + ". ".join(rows) + ".") + (f" ({how[0].upper() + how[1:]}.)" if how else "") + late
+
+    def do_filenames(self, step, window):
+        """Only the user's current request supplies the terms. The list is informational, never a file selection."""
+        job = self.host.terppilot
+        goal = getattr(job, "goal", "").strip()
+        clause = step.clause.strip() if isinstance(step, FilenameSearch) else ""
+        if not clause or getattr(job, "guest", False) or (self.host.said or "").partition(" user:")[0].strip() != goal:
+            raise Trouble("Ask to search your computer for a filename.")
+        # The quick runner removes chatter and splits the owner's request.
+        # Only its final clause can supply the search, never a substring.
+        if clause != tongue.parts(goal)[-1].strip():
+            raise Trouble("Ask to search your computer for a filename.")
+        local = reflex.local_files(clause)
+        if not local:
+            raise Trouble("Ask to search your computer for a filename.")
+        self.found, self.every, self.files.stopped = [], [], False
+        if getattr(job, "halted", False):
+            raise Trouble("Stopped looking for files.")
+        query, web = local
+        if web:
+            return "I kept that off the web. Ask for a local filename or make a separate web search."
+        if not tidy.wanted(query) or len(query) > 160 or len(query.split()) > 12 or len(tongue.parts(clause)) != 1:
+            return 'Give a short filename, like "search my computer for invoice 42".'
+        # A suffix outside quotes is punctuation to the speech parser, even
+        # with a quoted stem such as "Budget 42".xlsx. Verify the last word
+        # with a marker distinct from the parser's quoted-text slot. A dot
+        # earlier in "Invoice.pdf, original PDF" does not apply to the last PDF.
+        stem, _, end = query.rpartition(" ")
+        if stem:
+            dotted = list(re.finditer(rf"(?<=\S)\.{re.escape(end)}(?=[.,;!?]*(?:\s|$))", clause, re.I))
+            if dotted:
+                dot = dotted[-1]
+                marker = "fileextensionhere"
+                marked = clause[:dot.start()] + " " + marker + clause[dot.end():]
+                if reflex.local_files(marked) == (stem + " " + marker, False):
+                    query = stem + "." + end
+        hits, partial = self.files.filenames(query)
+        more = " This list is incomplete." if partial else ""
+        if hits:
+            return "The file list for your usual folders shows " + ", ".join(hits) + "." + more
+        return "No matching filename in the list for your usual folders." + more + " Try fewer words or search This PC in File Explorer."
 
     def whole(self):
         """All that was found, as long as nothing else took its place."""
@@ -3462,7 +3642,14 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         return fits[0] if fits and (fits[0] == 0 or len(fits) == 1) else None
 
     def quick(self, text, window):
+        if NOTE_LOOKUP.match(text):
+            return dict(do="sys", act="find", kind="markdown note")
         t = " ".join(text.split())
+        if t.startswith(("search ", "look ")):
+            raw = getattr(self.host, "hummed", "")
+            clause = raw if raw and reflex.plain(raw) == t else t
+            if reflex.local_files(clause):
+                return FilenameSearch(clause)
         if not t or len(t) > 110:
             return None
         if done := self.kept["done"]:

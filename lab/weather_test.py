@@ -1,6 +1,7 @@
 """The weather and today's date. No model, no microphone, and a stand-in for the weather service on this PC.
 
     python lab/weather_test.py          what he may say, what is told, what goes out, and what is kept
+    python lab/weather_test.py pictures     only which thinker gets a picture and which answers can be drawn
     python lab/weather_test.py live     asks the real service about London twenty times, and says how long that took and how often it did not answer
 """
 import datetime, json, statistics, sys, tempfile, threading, time
@@ -265,10 +266,95 @@ def thinking():
         brain = Fake(ask=lambda text, flow=None, picture=None: heard.append(text) or dict(final="Fine."))
         s.searcher, s.thinker, s.pictures, s.mode, s.alone = (brain if needs == "web" else None), brain, 0, "", False
         s.host = Fake(addons=dict(weather=Fake(town=lambda: "Oslo, Norway"))); s.terppilot = Fake(window=Fake(at=dict(window_id=1), describe=lambda: "A window."))
-        s.notes, s.draws, s.picture = Fake(fit=lambda *a: []), lambda q: False, lambda: None
+        s.notes, s.draws, s.picture = Fake(fit=lambda *a: []), lambda q: False, lambda: "practice picture"
         s.thought(brain, "Is the bakery open?", [], needs)
         check(f"it knows today's date ({needs})", time.strftime("%A, %B %d, %Y") in heard[0].split("\n")[0], heard)
         check(f"his town goes {'along' if needs == 'web' else 'nowhere'} ({needs})", ("Oslo" in heard[0]) == (needs == "web"), heard)
+
+
+def pictures():
+    """The thinker and the planner can be different. Only a usable answer goes on to the drawing model."""
+    from unittest.mock import patch
+    goal = "Look at this picture and draw me how it works"
+    def run(needs="picture", *, sees=False, game=False, window=True, capture="practice picture", answer="Two teams.", stop="", switched=False, question=goal):
+        s = app.Session.__new__(app.Session)
+        events = []
+        s.host, s.notes = Fake(addons={"draw": True}), Fake(fit=lambda *a: "")
+        s.pictures, s.searcher, s.alone = 0, None, False
+        s.push, s.speak = lambda **k: None, lambda *a: None
+        w = Fake(at=dict(window_id=1), describe=lambda: "Two teams.") if window else None
+        s.terppilot = Fake(window=w, brain=Fake(sees=not sees), halted=False, gone=lambda: False,
+                           serve=lambda step, w: events.append(("draw", step["diagram"])))
+        def ask(text, heard, picture):
+            events.append(("asked", picture))
+            if isinstance(answer, Exception):
+                raise answer
+            s.terppilot.halted = stop == "answer"
+            return dict(final=answer)
+        def read(host, addon, *a, **k):
+            if addon == "reader":
+                events.append("read")
+                s.terppilot.halted = stop == "reader"
+                if switched:
+                    s.terppilot.window = Fake(at=dict(window_id=2))
+            return ""
+        s.thinker = Fake(sees=sees, ask=ask, gone=lambda: False)
+        s.picture = lambda: events.append("capture") or capture
+        with patch.object(app.gaming, "playing", return_value=game), patch.object(app.gaming, "closed", return_value=app.gaming.GAME if game else None), \
+                patch.object(app.door, "ask", read):
+            try:
+                r = s.drawn(question, dict(status="answer", say=s.think(question, [], needs)))
+                return r["say"] if question != goal else r["status"], events
+            except (app.NoPicture, app.brains.Refused) as e:
+                return str(e), events
+
+    for needs, game in (("picture", False), ("window", True)):
+        why, events = run(needs, game=game, answer="I cannot see pictures.")
+        check(f"text-only thinker, {needs}: no reading, capture, question or drawing", "Hard questions" in why and not events, (why, events))
+    why, events = run(sees=True, window=False)
+    check("without a window no picture is invented", "front" in why and not events, (why, events))
+    why, events = run(sees=True, capture=None)
+    check("an empty capture reaches no model", "capture" in why and events == ["read", "capture"], (why, events))
+    why, events = run(sees=True, switched=True)
+    check("the next window is not captured after a slow read", "capture" in why and events == ["read"], (why, events))
+    for answer, why in (("  ", "fail"), ("NO_PICTURE", "clearer"), (app.brains.Refused("no"), "turned")):
+        status, events = run(sees=True, answer=answer)
+        check("no drawing from a missing answer or refusal", why in status and events == ["read", "capture", ("asked", "practice picture")], (status, events))
+    draw = ("draw", goal + "\nWhat it has to show: Two teams.")
+    check("a text-only thinker can still use window text", run("window") == ("done", ["read", ("asked", None), draw]))
+    check("a thinker with vision can draw even if the planner only reads text", run(sees=True) == ("done", ["read", "capture", ("asked", "practice picture"), draw]))
+    check("a game still uses only a picture", run("window", sees=True, game=True) == ("done", ["capture", ("asked", "practice picture"), draw]))
+    check("Stop while reading prevents capture", run(sees=True, stop="reader") == ("stopped", ["read"]))
+    check("Stop during the answer prevents drawing", run(sees=True, stop="answer") == ("stopped", ["read", "capture", ("asked", "practice picture")]))
+    for answer in ("I cannot see the picture you attached", "Sorry, I can’t view images. Please describe it.",
+                   "I don't have access to the uploaded screenshot.", "NO_PICTURE: it is too dark."):
+        status, events = run(sees=True, answer=answer)
+        check("the thinker reports no picture: " + answer, "clearer" in status and events == ["read", "capture", ("asked", "practice picture")], events)
+    for caption in ("I cannot see the price, but the blue bar is twice as high.", "The caption reads 'I cannot see the picture'.",
+                    "I can't see the image clearly, but two teams are visible."):
+        status, events = run(sees=True, answer=caption)
+        check("a useful caption is still drawn", status == "done" and events[-1][1].endswith(caption), events)
+    answer = "I cannot see the picture you attached."
+    check("ordinary answers stay as written", run(sees=True, question="What is in this photo?", answer=answer)[0] == answer)
+    check("a text-only lesson about image access is still drawn", run("window", answer=answer)[0] == "done")
+
+    for end in ("error", "halted", "gone", "error after Stop", "halt", "done"):
+        s = app.Session.__new__(app.Session)
+        reports, steps = [], []
+        def serve(step, window):
+            reports.append(s.covered_up(step, None))
+            s.terppilot.halted = end in ("halted", "error after Stop")
+            s.terppilot.gone = lambda: end == "gone"
+            if end.startswith("error"):
+                raise RuntimeError("private-exception")
+            if end == "halt":
+                raise app.Halt()
+            steps.append(dict(step, ms=1))
+        s.terppilot = Fake(window=None, halted=False, serve=serve)
+        s.host, s.log = Fake(addons={"draw": True}), lambda *a, **k: reports.append((a, k))
+        result = s.drawn(goal, dict(status="answer", say="private-caption", steps=steps))
+        check("drawing ends with " + end, result["status"] == {"error": "fail", "done": "done"}.get(end, "stopped")
+              and "private-" not in str((result, reports)) and ("on your screen" in result["say"]) == (end == "done"))
 
 
 def live():
@@ -288,11 +374,13 @@ def live():
 
 if sys.argv[1:] == ["live"]:
     live()
+elif sys.argv[1:] == ["pictures"]:
+    pictures()
 else:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Service); threading.Thread(target=server.serve_forever, daemon=True).start()
     weather.TOWNS, weather.FORECAST = (f"http://127.0.0.1:{server.server_port}/{x}" for x in ("towns", "forecast"))
     weather.time = Clock()
-    for part in (words_, days, told, town, outside, path, thinking):
+    for part in (words_, days, told, town, outside, path, thinking, pictures):
         print(f"-- {part.__name__.strip('_')}"); part()
     server.shutdown()
 print(f"{good} passed, {bad} failed"); sys.exit(bool(bad))

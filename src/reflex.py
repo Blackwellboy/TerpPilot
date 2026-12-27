@@ -1245,9 +1245,56 @@ def placed(what, said, site, desktop):
 
 
 _MINE = r"(?:my|our|the|this|that|these|those|his|her|their|your)"
+_LOCAL = r"(?:all (?:of )?)?(?:my|this|the) (?:computer|pc|laptop|files)"
+LOCAL_FILES = re.compile(rf"search (?:(?:in|on|through|across) )?{_LOCAL} for\b")
+LOCAL_AFTER = re.compile(rf"(?:search|look) for (.+?) (?:in|on|across) {_LOCAL}")
+WEB_END = re.compile(rf" (?:on|in) (?:(?:{WHERE})(?: (?:dot )?(?:com|tv))?|the web|the internet)$")
+
+
+def local_files(text):
+    """The requested filename and any conflicting web destination. Quoted text is data."""
+    said = plain(text)
+    if not said.startswith(("search ", "look ")):
+        return None
+    literals = LITERAL.findall(text)
+    if literals:
+        said = plain(LITERAL.sub(HELD, text))
+    where = WEB_END.search(said)
+    if where:
+        said = said[:where.start()]
+    if m := LOCAL_FILES.match(said):
+        query = said[m.end():].strip()
+    elif m := LOCAL_AFTER.fullmatch(said):
+        query = m[1]
+    elif where and PRIVATE_SCOPE.fullmatch(said):
+        # A more specific place (e.g. Downloads) isn't the whole filename
+        # cache. Don't broaden that request or type it into the named site.
+        return "", True
+    else:
+        return None
+    query = re.sub(r"^(?:a |the )?file (?:called|named) ", "", query)
+    if literals:
+        query = query.replace(HELD, literals[0][1:-1]) if len(literals) == 1 and query.count(HELD) == 1 else ""
+    return query, bool(where)
+
+
 _KEPT = (r"(?:files?|folders?|documents?|docs?|pdfs?|spreadsheets?|sheets?|downloads|desktop|computer|pc|laptop|(?:hard |usb |external )?(?:drives?|disks?)|e ?mails?|mails?|inbox|messages?|texts|dms?|chats?|conversations?|"
          r"notes?|photos?|pictures?|screenshots?|recordings?|calendar|contacts|history|bookmarks|tabs?|code|repo|repository|project|page|clipboard|"
          r"statements?|tax returns?|medical records?|blood tests?|diary|passports?|passwords?|(?:credit|debit) cards?|insurance details|account numbers?|routing numbers?|social security numbers?)")
+
+
+def _scope(places):
+    # A folder or vault name can span several words. Never cross the "for" in "search Google for ...".
+    named = r"(?:(?!(?:for|in|on|across) )\w+ )*(?:folders?|vaults?)"
+    place = rf"(?:(?:(?:all|of|my|the|our|this) )*{places}|{named})"
+    return re.compile(rf"search (?:(?:through|across|in|on) )?{place} for .+|(?:search|look) for .+ (?:in|on|across) {place}|"
+                      r"(?:search|look) for (?:my|our) (?:obsidian|markdown) note\b.*")
+
+
+# A folder or vault is a location even without "my". Other words can be topics, like "great moments in history".
+_STORE = r"(?:local files?|obsidian|(?:obsidian|markdown) notes?)"
+STORE_SCOPE = _scope(_STORE)
+PRIVATE_SCOPE = _scope(rf"(?:{_KEPT}|{_STORE})")
 # More places to look in, but "the man in the window" and "food on the table" are none
 _SPOT = rf"(?:(?!the (?:windows?|table|net)\b){_MINE} (?:\w+ )?(?:{_KEPT}|web|internet|net|site|website|phone|channel|server|notepad|windows?|app|list|table|settings))"
 # What is his, or here on this PC, and any other place that is not the box in front. In the search box of the site he happens to be on, his words would only be shown to strangers
@@ -1312,7 +1359,7 @@ def hunt(text, page, look, tabs, recent, desktop):
         return None                                 # "busca vuelos en internet": the web, or part of the title. The page in front is no safe guess
     if not site and tongue.code != "en" and (web := re.fullmatch(r"(?:en|por|em|na|no|sur|dans|su|in) (?:la |le |l'|el )?(?:internet|web|red|rede|rete) (.+)", what)):
         site, what = "google", web[1]               # "busca en internet un fontanero"
-    if not site and (PRIVATE.fullmatch(what) or tongue.code != "en" and THEIRS.search(what) or said.startswith("look for my ")):
+    if not site and (STORE_SCOPE.fullmatch(said) or PRIVATE.fullmatch(what) or tongue.code != "en" and THEIRS.search(what) or said.startswith("look for my ")):
         return None                                 # that is for who can look there: "search my files for the lease", "search Discord for the address"
     if not exact and (not site and ELSE_SITE.fullmatch(what) and not re.match(rf"(?:search|look) for (?:{NAMES}) for ", said) or (not site or m[8]) and ADDRESSED.search(text)):
         return None
@@ -1344,6 +1391,8 @@ def find(text, page, look=None, desktop=None):
         # plain() would turn 'Open Disc. "Open Discord."' into "open discord".
         return None
     said = plain(text)
+    if local_files(text) or re.match(r"look for (?:my |the |a )?(?:markdown|obsidian) note\b", said):
+        return None                             # even a trailing "on Google" cannot turn a local request into a web search
     look, tabs, web = look or (lambda: getattr(page, "body", [])), getattr(page, "tabs", ()), hasattr(page, "tap")
     recent, raw = getattr(desktop, "seen", {}), " ".join(words.clean(text))
     if (m := IN_TAB.search(raw)) and not said.endswith(" tab") and not (m[1] in SITES and (t := tab_for(m[1], tabs, recent)) and t["selected"]):

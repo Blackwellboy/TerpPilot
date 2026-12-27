@@ -120,6 +120,7 @@ REVIEWED = {
     "tabkeeper.Tabkeeper.asks": "harmless: when the browser asks whether to leave a page it stays there, so nothing he wrote is lost",
     "tabkeeper.Tabkeeper.bring": "harmless: brings back a tab that it closed, when he says undo that",
     "tabkeeper.Tabkeeper.close_many": "harmless: ends the full screen of a video, so that the tabs can be seen. The closing asks with a card of all their names",
+    "tabkeeper.Tabkeeper.fresh": "harmless: one new tab in the browser he asked for, without sending an address or typing on a page",
     "tabkeeper.Tabkeeper.press": "the cross of a tab that stood on the card he said yes to",
     "tabkeeper.Tabkeeper.remembered": "harmless: goes back to the tab he was on",
     "tabkeeper.Tabkeeper.remembered.back": "harmless: goes back to the tab he was on, after undo",

@@ -280,6 +280,101 @@ class Turns(unittest.TestCase):
         self.assertEqual((result["status"], result["calls"], len(result["steps"])), ("done", 13, 12), result["say"])
         self.assertEqual([r["value"] for r in w.body], [x["value"] for x in expected])
 
+    def test_named_timecode_navigation(self):
+        for button, field, direction, timed, stop in (
+                ("Next cue", "Cue start", 1, True, False),
+                ("Next cue", "Cue start", 1, False, False),
+                ("Previous marker", "Marker time", -1, True, False),
+                ("Next cue", "Cue start", 1, True, True)):
+            with self.subTest(button=button, timed=timed, stop=stop):
+                w = Stage()
+                w.title = "Subtitle editor"
+                def value(n):
+                    seconds = n if direction == 1 else 24 - n
+                    return f"00:00:{seconds:02}" if timed else f"Cue {seconds}"
+                w.rows[1]["label"] = button
+                w.rows[2].update(role="Edit", label=field, value=value(0))
+                def click(row):
+                    w.did.append(row["label"])
+                    w.rows = {**w.rows, 2: dict(w.rows[2], value=value(len(w.did)))}
+                    if stop and len(w.did) == 4:
+                        p.halted = True
+                w.click = click
+                def plan(text):
+                    if len(w.did) < 12:
+                        return [dict(do="click", id=1), dict(do="look")]
+                    return [dict(do="done", expect=[dict(id=2, value=value(12))])]
+                p, d = planner(w, plan)
+                command = "Advance through the cues using Next cue" if direction == 1 else "Press Previous marker"
+                result = p.run(f"{command} until {field} reads {value(12)}.", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, [button] * (4 if stop else 12))
+                self.assertEqual(result["status"], "stopped" if stop else "done", result["say"])
+
+    def test_native_timecode_caption_is_not_a_second_field(self):
+        goal = "Use Next cue until Cue start reads 00:00:12."
+        w = rig.Native(dict(role="Text", label="Cue start"),
+                       dict(role="Edit", label="Cue start", value="00:00:00"),
+                       dict(role="Button", label="Next cue"),
+                       dict(role="Edit", label="Playback clock", value="00:00:00"),
+                       title="Subtitle editor", app="practice.exe", url="")
+        step, progress = dict(do="click", id=3), horizon.Progress(w)
+        for n in range(1, 13):
+            prior = progress.before(w, step, goal, "")
+            self.assertIsNotNone(prior)
+            actions = [(step, prior)]
+            w.rows[4]["value"] = f"00:00:{n:02}"
+            self.assertFalse(progress.checked_clock(w, actions))
+            w.rows[2]["value"] = f"00:00:{n:02}"
+            self.assertFalse(progress.update(w, True, [], 0))
+            if n == 1:
+                with patch.object(w, "read_out", False, create=True):
+                    self.assertIsNone(progress.before(w, step, goal, ""))
+                    self.assertFalse(progress.checked_clock(w, actions))
+                for change in (dict(role="Edit"), dict(value="00:00:03"), dict(role="Button", label="Next cue")):
+                    with patch.dict(w.rows[1], change):
+                        self.assertIsNone(progress.before(w, step, goal, ""), change)
+                        self.assertFalse(progress.checked_clock(w, actions), change)
+            self.assertTrue(progress.checked_clock(w, actions))
+
+    def test_only_a_closer_matching_timecode_counts(self):
+        goal = "Use Next cue until Cue start reads 00:00:12."
+        w, step = Stage(), dict(do="click", id=1)
+        w.rows[1]["label"] = "Next cue"
+        w.rows[2].update(role="Edit", label="Cue start", value="00:00:08")
+        w.rows[3] = dict(w.rows[2], id=3, label="Playback clock")
+        progress = horizon.Progress(w)
+        before = lambda: progress.before(w, step, goal, "")
+        prior = before()
+        self.assertIsNotNone(prior)
+        self.assertIsNone(progress.before(w, step, "Type " + goal, ""))
+        self.assertIsNone(progress.before(w, step, goal.replace("Cue start", "Playback clock"), ""))
+        self.assertIsNone(progress.before(w, step, goal.replace("Next", "Previous"), ""))
+        actions = [(step, prior)]
+        w.rows[3]["value"] = "00:00:09"
+        self.assertFalse(progress.update(w, True, [], 0))
+        self.assertFalse(progress.checked_clock(w, actions))  # only the clock ticked
+        w.rows[2]["value"] = "00:00:09"
+        for row, change in ((1, dict(label="Other")), (2, dict(enabled=False)), (2, dict(is_password=True)),
+                            (2, dict(id=4)), (2, dict(value="00:00:13")), (3, dict(label="Cue start"))):
+            with patch.dict(w.rows[row], change):
+                self.assertFalse(progress.checked_clock(w, actions), change)
+        with patch.object(w, "url", w.url + "/other"):
+            self.assertFalse(progress.checked_clock(w, actions))
+        with patch.object(w, "partial", True, create=True):
+            self.assertIsNone(before())
+            self.assertFalse(progress.checked_clock(w, actions))
+        with patch.object(w, "url", ""), patch.object(w, "old", True, create=True):
+            self.assertIsNone(before())
+        self.assertFalse(progress.checked_clock(w, [(dict(step, id=2), prior)]))
+        self.assertFalse(progress.checked_clock(w, actions * 2))
+        self.assertTrue(progress.checked_clock(w, actions))
+        progress.extend(horizon.MOST, w, actions, goal, "")
+        self.assertEqual(progress.limit, horizon.MOST)
+        for seconds, counts in ((8, False), (9, False), (10, True), (12, True), (13, False)):
+            prior = before()
+            w.rows[2]["value"] = f"00:00:{seconds:02}"
+            self.assertEqual(progress.checked_clock(w, [(step, prior)]), counts)
+
     def test_a_page_that_never_stands_still_ends_in_a_question(self):
         w = Stage()
         p, d = planner(w, lambda text: "click 1\nlook\n")

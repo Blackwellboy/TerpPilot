@@ -2110,6 +2110,49 @@ def counted(window, goal, standing):
             yield (verb, unit, total, batch), n
 
 
+TIMECODE = r"[0-9]{1,2}:[0-5][0-9]:[0-5][0-9](?:[.,][0-9]{1,3})?"
+# The owner names both controls and the same item in each, e.g.
+# "Use Previous marker until Marker time reads 00:01:12".
+TIMED_CLICK = re.compile(
+    r"(?:please )?(?:(?:advance|move|step|go|navigate) (?:[\w-]+ ){0,6}using |(?:keep )?(?:click(?:ing)?|press(?:ing)?|tap(?:ping)?|use) )"
+    r"(?:the )?((next|previous) ([\w-]+(?: [\w-]+){0,3})) until (?:the )?(\3(?: [\w-]+){0,3}) "
+    rf"(?:reads|shows|reaches|is) ({TIMECODE})[.!?]?")
+
+
+def milliseconds(text):
+    whole, _, fraction = text.replace(",", ".").partition(".")
+    hours, minutes, seconds = map(int, whole.split(":"))
+    return ((hours * 60 + minutes) * 60 + seconds) * 1000 + int(fraction.ljust(3, "0"))
+
+
+def timed_position(window, button, field):
+    """Only one visible pair, checked again after the click."""
+    # Native reads clear old. Browser pages refresh their rows separately.
+    if getattr(window, "partial", False) or not getattr(window, "read_out", True):
+        return None
+    if not getattr(window, "url", "") and getattr(window, "old", False):
+        return None
+    controls = {}
+    for i, row in window.rows.items():
+        name = batch_name(str(row.get("label") or ""))
+        if name not in (button, field):
+            continue
+        if row.get("id", i) != i or row.get("is_password"):
+            return None
+        # UIA can expose both the static caption and the Edit it names.
+        if name == field and row.get("role") == "Text" and row.get("value") in (None, ""):
+            continue
+        if name in controls or not row.get("enabled"):
+            return None
+        if row.get("role") != ("Button" if name == button else "Edit"):
+            return None
+        controls[name] = i
+    if len(controls) == 2:
+        value = window.rows[controls[field]].get("value")
+        if isinstance(value, str) and re.fullmatch(TIMECODE, value):
+            return controls[button], controls[field], milliseconds(value)
+
+
 class Progress:
     def __init__(self, window):
         self.last = scene(window)
@@ -2118,6 +2161,7 @@ class Progress:
         self.awaiting, self.repairs, self.idle = False, 0, 0
         self.questioned = -2
         self.clock_fields = set()
+        self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
     @staticmethod
@@ -2130,6 +2174,12 @@ class Progress:
                 field = i, row.get("role"), row.get("label"), hash(str(row.get("value") or ""))
                 return target(window), step["do"], field
         elif step["do"] == "click" and (mode or re.search(r"\d", goal)):
+            if not mode and ":" in goal and (m := TIMED_CLICK.fullmatch(batch_name(goal))):
+                button, direction, _, field, end = m.groups()
+                before = timed_position(window, button, field)
+                if before and before[0] == step.get("id"):
+                    # This may renew patience, never the overall batch limit.
+                    return target(window), "timecode", (button, field, milliseconds(end), direction, before)
             if counts := dict(counted(window, goal, mode)):
                 return target(window), "click", counts
 
@@ -2162,12 +2212,27 @@ class Progress:
                 self.limit = max(self.limit, calls + PATIENCE)
 
     def checked_clock(self, window, actions):
-        """Clock text is masked in scene(). A confirmed change to the
-        requested native field can count once, even when that mask hides it."""
-        if len(actions) != 1 or not window or getattr(window, "url", ""):
+        """Clock text is masked in scene(). Credit a verified navigation
+        toward a named timecode or a single direct edit per native field."""
+        if len(actions) != 1 or not window:
             return False
         step, (where, action, prior) = actions[0]
-        if action != "set" or step.get("do") != "set" or step.get("add") or where != target(window):
+        if where != target(window):
+            return False
+        if action == "timecode":
+            button, field, end, direction, before = prior
+            after = timed_position(window, button, field)
+            if step.get("do") != "click" or step.get("id") != before[0] or not after or after[:2] != before[:2]:
+                return False
+            sign = 1 if direction == "next" else -1
+            gap = (end - after[2]) * sign
+            key = where, button, field, end
+            if not 0 <= gap < (end - before[2]) * sign or gap >= self.timecodes.get(key, float("inf")):
+                return False
+            self.timecodes[key] = gap
+            self.awaiting = False
+            return True
+        if getattr(window, "url", "") or action != "set" or step.get("do") != "set" or step.get("add"):
             return False
         i, role, label, old = prior
         row = window.rows.get(i)

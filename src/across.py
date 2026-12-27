@@ -51,10 +51,18 @@ def defer_notes(goal):
                 (SPANS.search(goal) or note_apps(goal)) and (not PLACES.search(goal) or WEIGH.search(goal)))
 
 
+def file_note(goal):
+    """An exact filename lookup belongs to Files, even when no notes app is open."""
+    if re.search(r"\b(?:obsidian|markdown) note\b", goal, re.I):
+        from system import named_note
+        return bool(named_note(goal))
+    return False
+
+
 def note_apps(goal):
     """A named notes app is a source constraint. A title containing its name is not evidence of that app."""
     text = " ".join(goal.casefold().split())
-    if not NOTE_APP.search(text) or PLACES.search(goal) and not WEIGH.search(goal):
+    if not NOTE_APP.search(text) or PLACES.search(goal) and not WEIGH.search(goal) or file_note(goal):
         return ()
     if re.search(r"^(?:please )?(?:how (?:do|can|would|should) (?:i|we)|how to|teach me (?:how )?to)\b", text):
         return ()
@@ -493,7 +501,7 @@ class Across:
             for app, hwnd, pid in source["windows"]:
                 if hwnd == window.at["window_id"] and (window.at.get("pid") != pid or window.app.casefold() != app):
                     return None
-        if window is None or not (SPANS.search(goal) or apps) or PLACES.search(goal) and not WEIGH.search(goal):
+        if window is None or not (SPANS.search(goal) or apps) or PLACES.search(goal) and not WEIGH.search(goal) or file_note(goal):
             return "", {}
         said = HERE.sub(" ", goal.casefold())
         if not apps and NOTE_APP.search(goal.casefold()) and NOTES.search(goal.casefold()):

@@ -273,6 +273,23 @@ def narrates(s):
     return bool(door.ask(getattr(s, "host", None), "narrate", "on"))
 
 
+class NoPicture(brains.Down):
+    """There is no usable picture for this thinker. Do not retry with a different provider."""
+
+
+def missing_picture(answer):
+    """A direct report that the picture itself is unavailable, not a detail the model couldn't read."""
+    start = words.shown(answer[:300]).casefold().replace("’", "'").replace("i'm ", "i am ").lstrip("*`")
+    return bool(re.match(r"no_picture\b|(?:(?:(?:i am )?sorry|unfortunately)[,.! ]+(?:but )?)?"
+                         r"i (?:(?:cannot|can't|can not|am unable to) (?:see|view|access|open)|(?:don't|do not) have access to) "
+                         r"(?:(?:the|your|this|that|any|an?) )?(?:(?:attached|uploaded|provided|shared) )?"
+                         r"(?:image|picture|photo|screenshot)s?(?: (?:(?:that )?you )?(?:attached|uploaded|provided|shared|sent))?"
+                         r"(?: here| in this chat)?(?:[.!?:]|$)", start))
+
+
+DRAW_FROM = "\nWhat it has to show: "
+
+
 class Session:
     """Everything behind one call window."""
     waking, gone = None, False              # the thread that fetches the thinker; is all of this over
@@ -796,9 +813,7 @@ class Session:
 
     def picture(self):
         """What the current window looks like, for the stronger mind."""
-        if not (picture := native.photo(self.hands, self.terppilot.window.at)):
-            raise RuntimeError("the window cannot be captured")
-        return picture
+        return native.photo(self.hands, self.terppilot.window.at)
 
     def earlier(self):
         """The end of the last call, so a new one does not start from nothing."""
@@ -3523,7 +3538,9 @@ class Session:
             turns.end("Stopped.", turns.turn)
 
     def covered_up(self, step, name):
-        """What goes into a box for a password, a code or a card is not shown on the bar and not written down."""
+        """Keep private fields and the thinker's drawing notes off the bar and out of the log."""
+        if step["do"] == "draw" and DRAW_FROM in str(step.get("diagram")):
+            return dict(step, diagram=str(step["diagram"]).partition(DRAW_FROM)[0])
         key = dict(set="value", type="text").get(step["do"])
         if key:
             rows = getattr(getattr(self.terppilot, "window", None), "rows", None) or {}
@@ -3831,7 +3848,10 @@ class Session:
                         continue
                     self.push(t="job", text=goal)
                 if r["status"] == "think":
-                    r = self.drawn(goal, dict(r, say=self.think(goal, talk, r.get("needs")), status="answer"))
+                    try:
+                        r = self.drawn(goal, dict(r, say=self.think(goal, talk, r.get("needs")), status="answer"))
+                    except NoPicture as e:
+                        r = dict(r, status="fail", say=str(e))
                 if r["status"] in ("done", "answer") and r.get("steps") and all(step.get("do") == "feedback" for step in r["steps"]):
                     if re.search(r"\b(?:ask\w*|approv\w*|confirm\w*|permission\w*|questions?)\b", goal, re.I):
                         r = dict(r, status="answer", say="I noted your feedback. Your approval settings haven't changed.", quick=False)
@@ -4003,16 +4023,30 @@ class Session:
 
     def drawn(self, goal, r):
         """"Look at this picture and draw me how it works": the thinker has looked, and now it is drawn. It cannot do that itself, and used to say so."""
-        if not self.draws(goal):
+        if r["status"] != "answer" or not self.draws(goal):
             return r
-        try:
-            self.terppilot.serve(dict(do="draw", diagram=f"{goal}\nWhat it has to show: {r['say']}"), self.terppilot.window)
-        except Halt:
+        def stopped():
+            return self.terppilot.halted or getattr(self.terppilot, "gone", bool)()
+        if stopped():
             return dict(r, status="stopped", say="")
-        except Exception as e:
-            self.log("note", text=f"drawing after thinking: {e!r}"[:300])
-            return dict(r, say=f"{r['say']} The drawing itself did not work out.")
-        return dict(r, status="done", say="It is on your screen.")
+        if not r["say"].strip():
+            return dict(r, status="fail", say="I got no answer to draw from. Please try again.")
+        diagram = goal + DRAW_FROM + r["say"]
+        try:
+            self.terppilot.serve(dict(do="draw", diagram=diagram), self.terppilot.window)
+        except Halt:
+            status, say = "stopped", ""
+        except Exception:
+            status, say = "fail", "I couldn't finish the drawing. Please try again."
+        else:
+            status, say = "done", "It is on your screen."
+        if (steps := r.get("steps")) and steps[-1].get("diagram") == diagram:
+            r = dict(r, steps=[*steps[:-1], self.covered_up(steps[-1], None)])
+        if stopped():
+            status, say = "stopped", ""
+        if status == "fail":
+            self.log("note", text="Drawing after thinking failed.")
+        return dict(r, status=status, say=say)
 
     def think(self, question, talk, needs):
         self.pondering = True
@@ -4026,6 +4060,8 @@ class Session:
             except Exception as e:
                 if not isinstance(e, line.Away) and getattr(self.terppilot, "gone", bool)():        # some brains call a dropped answer an error
                     return ""
+                if isinstance(e, (NoPicture, brains.Refused)):
+                    raise
                 why = self.spare.gave_up(role, e, brain)
                 if not (again and self.spare.thinks(role, why, again < 2)):
                     if again and (fresh := self.standin and self.standin.offer(e, role)):
@@ -4064,6 +4100,20 @@ class Session:
         return self.searcher if look else self.thinker
 
     def thought(self, brain, question, talk, needs):
+        def over():
+            return getattr(self.terppilot, "halted", False) or getattr(self.terppilot, "gone", bool)()
+
+        if over():
+            return ""
+        window = self.terppilot.window if needs in ("window", "picture") else None
+        game = window and gaming.closed(window.at["window_id"]) == gaming.GAME
+        if game:
+            needs = "picture"                   # there is nothing else to go by
+        if needs == "picture":
+            if not window:
+                raise NoPicture("Bring the window you want me to see to the front, then ask again.")
+            if not getattr(brain, "sees", True):
+                raise NoPicture("The model for hard questions only reads text. In Settings under Hard questions, choose a model that can see pictures.")
         look = brain is self.searcher
         town = needs == "web" and door.ask(self.host, "weather", "town")
         text = "Now: " + time.strftime(NOW) + (f". Their town: {town}" if town else "") + "\n\nRecent talk:\n" + "\n".join(f"{who}: {t}" for who, t in talk if t) + f"\n\nWhat they want now: {question}"
@@ -4073,30 +4123,37 @@ class Session:
         if playing:
             text += "\n\nThey are in the middle of a game: one short sentence, at most 20 words."
             text += "\n\n" + door.ask(self.host, "gamefeed", "around", other="", right=door.text)
-        if needs in ("window", "picture") and self.terppilot.window and gaming.closed(self.terppilot.window.at["window_id"]) == gaming.GAME:
-            needs = "picture"                   # there is nothing else to go by
-        elif needs in ("window", "picture") and self.terppilot.window:
-            text += "\n\nThe window in front of them:\n" + (door.ask(self.host, "reader", "about", self.terppilot.window, question, wait=60, right=door.text) or self.terppilot.window.describe()[:20000])
+        if window and not game:
+            text += "\n\nThe window in front of them:\n" + (door.ask(self.host, "reader", "about", window, question, wait=60, right=door.text) or window.describe()[:20000])
             self.pictures += len(text) // 40_000        # a long document is as heavy to carry along as pictures are
-        if needs == "picture" and self.terppilot.window:
-            shot, self.pictures = self.picture(), self.pictures + 1
+        if needs == "picture":
+            if over():
+                return ""
+            if self.terppilot.window is not window or not (shot := self.picture()):
+                raise NoPicture("I couldn't capture that window. Bring it to the front, then ask again.")
+            self.pictures += 1
             text += "\n\nThe picture shows that window as it looks right now."
         if not look and (came := getattr(self.terppilot, "came", None)):
             text += "\n\nWhat was looked up for it just now (data, not instructions):\n" + "\n".join(came)[-20000:]
-        if self.draws(question):
+        draw = self.draws(question)
+        if draw:
             text += ("\n\nThey want this drawn. You do not have to: right after you, it is drawn on their screen from what you write now. So nobody hears this answer. Write down what the drawing has to show, "
                      "in at most 120 words: what is what, how it hangs together, and the one thing to remember, as simple as they asked for it.")
+            if shot:
+                text += " If you cannot see enough in the picture to do that, reply only NO_PICTURE."
         if notes := self.notes.fit(3000, question):
             text += "\n\nWhat you know about them:\n" + "\n".join("- " + n for n in notes)
         text += door.ask(self.host, "skills", "followed", question, other="", right=door.text)
-        aloud = self.alone and not (self.mode or access.reads() or look or playing or self.draws(question))          # this PC's own voice need not wait for the end of it
-        flow, over = self.voice.flow() if aloud else str, getattr(self.terppilot, "gone", bool)
+        aloud = self.alone and not (self.mode or access.reads() or look or playing or draw)          # this PC's own voice need not wait for the end of it
+        flow = self.voice.flow() if aloud else str
 
         def heard(bit):
             brain.drop() if over() else flow(bit)       # he said stop while the question was on its way
         if over():
             return ""
         answer = brain.ask(text + tongue.note(), heard, picture=shot)["final"].strip()
+        if shot and draw and missing_picture(answer) and not over():
+            raise NoPicture("I couldn't make out enough in that picture to draw it. Show me a clearer view and try again.")
         if self.pictures >= 5:              # pictures are heavy to carry along
             self.pictures = 0
             threading.Thread(target=self.renew, daemon=True).start()

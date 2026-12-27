@@ -323,7 +323,10 @@ class Host:
             return self.minds[kind]
         with OWN:
             if (kind, whose) not in self.minds:         # a new dict each time: others go through the old one meanwhile
-                self.minds = {**self.minds, (kind, whose): Mind(self.minds[kind].role)}
+                base = self.minds[kind]
+                # A post gets the diagram guide but none of the previous charts.
+                own = Mind(base.role, base.limit, base.system) if kind == "chart" else Mind(base.role)
+                self.minds = {**self.minds, (kind, whose): own}
             return self.minds[kind, whose]
 
     def forget(self, whose):
