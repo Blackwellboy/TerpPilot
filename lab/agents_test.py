@@ -45,9 +45,11 @@ class App(Adapter):
             raise self.down
         return [dict(app=self.name, id=i, title=t, state=s, updated=time.time() - age, status=st, extra="", steps=0) for i, t, s, age, st in self.rows]
 
-    def send(self, conv, text, sender=None, note="", wait=True):
+    def send(self, conv, text, sender=None, note="", wait=True, *, cancelled=None):
         if conv["status"] == "closed":
             raise NotOpen(self.name + ": that session is closed")
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         self.sent.append((conv["id"], text, sender, note))
         self.talk[conv["id"]] = [dict(role="inbox", text=text, at=time.time())], time.time()
         return receipt_for(text)
@@ -161,6 +163,76 @@ def older_panel_thread():
         a.close()
 
 
+def stop_before_dispatch(at, restart=False, ordinary=False):
+    """The local Stop leaves background work alone. Even a quick restart cannot revive this send."""
+    from unittest.mock import patch
+    from agent_connect.adapters import codex
+
+    h = Host("Share the report" if ordinary else "Tell the one fixing the login bug to stop.", yes=True)
+    h.terppilot = SimpleNamespace(halted=False, window=None)
+    h.s = SimpleNamespace(epoch=1, terppilot=h.terppilot)
+    rows = App("codex", [("x1", "Fix login bug", WORKING, 10, "active")])
+    ad = codex.CodexAdapter()
+    ad.list = rows.list
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(h, Hub({"codex": ad}))
+    a.private, a.session_rules = lambda *args: False, lambda: ()
+    checked, approve, queued = a.still_open, h.approve, []
+
+    def stop():
+        # Session.stop() cancels this job but Host.KEEPS exempts agent waits.
+        h.s.epoch += 1
+        h.terppilot.halted = True
+        a.letgo()
+        if restart:
+            h.terppilot.halted = False
+
+    def approved(*args):
+        yes = approve(*args)
+        if at == "approval":
+            stop()
+        return yes
+
+    def relist(*args, **kwargs):
+        row = checked(*args, **kwargs)
+        if at == "relist":
+            stop()
+        return row
+
+    def server():
+        if at in ("queue", "background"):
+            stop()
+        return SimpleNamespace(call=lambda method, params, **kw: queued.append((method, params["threadId"])))
+
+    try:
+        with patch.object(h, "approve", approved), patch.object(a, "still_open", relist), \
+                patch.object(ad, "_server", server), patch.object(codex, "_later"), \
+                patch.object(a, "book"), patch.object(a, "follow"), patch.object(a, "seen", return_value="queued"):
+            if at == "background":
+                # A separately approved hand_over still owns its pending message.
+                saved = dict(app="codex", id="x1", text="Report the test results.")
+                a.kept.append(saved)
+                a.deliver(rows.list()[0], saved["text"], False, waiting=lambda: saved in a.kept)
+            else:
+                try:
+                    if ordinary:
+                        with patch.object(a, "find", return_value=rows.list()[0]), patch.object(a, "allow", side_effect=lambda *args: h.approve("Fix login bug in Codex")):
+                            result = a.serve(dict(act="send", to="Fix login bug", text="Share the report"))
+                    else:
+                        result = a.serve(a.quick(h.said))
+                except pc.Trouble:
+                    assert at != "uninterrupted"
+                else:
+                    assert at == "uninterrupted", (at, restart, queued, result)
+                    assert ("gets it next" if ordinary else "cannot confirm") in result
+                assert len(h.asked) == 1 and "Fix login bug in Codex" in h.asked[0]
+            assert h.s.epoch == (1 if at == "uninterrupted" else 2)
+            expected = [("thread/queue/add", "x1")] if at in ("uninterrupted", "background") else []
+            assert queued == expected and not a.kept, (at, restart, queued, a.kept)
+    finally:
+        a.close()
+
+
 def stop_by_task():
     from unittest.mock import patch
     from agent_connect.adapters import claude as adapter
@@ -169,6 +241,12 @@ def stop_by_task():
     import words
 
     raw = "Tell the one fixing the login bug to stop."
+    for ordinary in (False, True):
+        for at in ("approval", "relist", "queue"):
+            for restart in (False, True):
+                stop_before_dispatch(at, restart, ordinary)
+        stop_before_dispatch("uninterrupted", ordinary=ordinary)
+    stop_before_dispatch("background")
     assert not words.is_stop(raw) and not any(begun.stops(raw))
     assert words.is_stop("Stop") and begun.stops("Stop")[1]
     with patch.object(agents.parts, "stays", return_value=True):
@@ -333,6 +411,30 @@ def stop_identity(a, h, claude, codex, send, text):
     with patch.object(ad, "_reg", return_value=desktop):
         assert ad._send_reg(dict(ad._conv(desktop, record), _targeted_stop=True)) is desktop
         assert not ad._conv(desktop, dict(record, cliSessionId="c2"))["_stop_source"]
+    # A local Stop while the adapter is looking up the destination must
+    # prevent a write, including after the connection is established.
+    for interrupt in (1, 2, 3):
+        checks = iter([False] * (interrupt - 1) + [True])
+        with patch.object(ad, "_reg", return_value=reg), patch.object(ad, "_size", return_value=0), \
+                patch.object(adapter, "_sessions_dir", return_value="mock"), \
+                patch.object(adapter, "open", mock_open(read_data='{"peerToken":"fixture"}'), create=True), \
+                patch.object(adapter, "ctypes") as api:
+            pipe = api.windll.kernel32
+            pipe.CreateFileW.return_value = 45
+            def write(handle, data, count, wrote, other):
+                wrote._obj.value = count
+                return True
+            import ctypes
+            api.c_void_p, api.wintypes, api.byref = ctypes.c_void_p, ctypes.wintypes, ctypes.byref
+            pipe.WriteFile.side_effect = write
+            try:
+                ad.send(target, text, cancelled=lambda: next(checks))
+            except ConnectError as e:
+                assert "Stopped" in str(e)
+            else:
+                raise AssertionError("a cancelled request reached the message frame")
+            assert pipe.WriteFile.call_count == (1 if interrupt == 3 else 0)
+            assert pipe.CloseHandle.call_count == (1 if interrupt > 1 else 0)
     # The PID fallback is still valid for ordinary messages, not targeted stops.
     bare = dict(reg, sessionId=None)
     with patch.object(ad, "_reg", return_value=bare):
@@ -637,7 +739,9 @@ class Desk(App):
         super().__init__(name, rows, down)
         self.log, self.at_work = {}, set()
 
-    def send(self, conv, text, sender=None, note="", wait=True):
+    def send(self, conv, text, sender=None, note="", wait=True, *, cancelled=None):
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         row = next(r for r in self.rows if r[0] == conv["id"])
         if self.down or row[4] == "closed":
             raise NotOpen(self.name + ": that session is closed. Open it once, then it can be reached")

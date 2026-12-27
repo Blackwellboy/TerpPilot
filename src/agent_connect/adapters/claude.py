@@ -385,7 +385,7 @@ class ClaudeAdapter(Adapter):
             return ""
         return super().landed(conv, receipt) or ("held" if time.time() - receipt["at"] > 8 else "")
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         if not conv.get("_pid"):
             raise NotOpen("claude: that session is closed. Open it in Claude once, then it can be reached")
         reg = self._send_reg(conv)
@@ -416,6 +416,8 @@ class ClaudeAdapter(Adapter):
         # WriteFile for the frames, then non-blocking PeekNamedPipe to detect the
         # fast close a bad auth frame triggers (~50 ms). No ack bytes ever arrive
         # on success, so absence of a fast close = accepted.
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         k32 = ctypes.windll.kernel32
         INVALID = ctypes.c_void_p(-1).value
         k32.CreateFileW.restype = ctypes.c_void_p
@@ -425,6 +427,9 @@ class ClaudeAdapter(Adapter):
                                f"GetLastError={k32.GetLastError()}")
         try:
             for line in frames:
+                # Opening the connection and sending the first frame can both block.
+                if cancelled and cancelled():
+                    raise ConnectError("Stopped, so nothing was sent.")
                 data = line.encode() + b"\n"
                 off = 0
                 while off < len(data):

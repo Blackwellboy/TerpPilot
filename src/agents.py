@@ -1228,15 +1228,26 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             raise self.unclear(fits)
         return fits[0]
 
+    def local_cancellation(self):
+        """Stop can spare an agent watch and still cancel the current spoken request.
+        The session epoch stays changed even if the next job clears halted."""
+        session = getattr(self.host, "s", None)
+        epoch = getattr(session, "epoch", None)
+
+        def cancelled():
+            return (getattr(self.host, "s", None) is not session or getattr(session, "epoch", None) != epoch
+                    or getattr(getattr(self.host, "terppilot", None), "halted", False))
+        return cancelled
+
     def request_stop(self, task):
         """Both apps accept messages. Neither confirms an interruption."""
+        cancelled = self.local_cancellation()
         turn, hub, said = self.turn, self.hub, agentlog.wish(self.host)
         text = f"Stop {task['work']}."       # still scoped to that task if the app queues it
 
         def target():
             row = self.working_on(task["topic"], fixing=task["work"].startswith("fixing "))
-            if (self.hub is not hub or self.veiled(row) or self.off.is_set() or self.turn != turn
-                    or getattr(getattr(self.host, "terppilot", None), "halted", False)):
+            if self.hub is not hub or self.veiled(row) or self.off.is_set() or self.turn != turn or cancelled():
                 raise pc.Trouble("The session changed or you stopped me. Nothing was sent.")
             return row
 
@@ -1249,7 +1260,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if self.digest_identity(now) != identity or now.get("_stop_source") != conv.get("_stop_source"):
             raise pc.Trouble("The session changed. Nothing was sent.")
         try:
-            got = self.deliver(now, text, False, said=said, asked=asked, targeted_stop=True, dispatch_turn=turn)
+            got = self.deliver(now, text, False, said=said, asked=asked, targeted_stop=True,
+                               dispatch_turn=turn, cancelled=cancelled)
         except ConnectError as e:
             raise pc.Trouble(f"I could not confirm delivery of the stop request: {plain(e)}") from e
         return f"I sent a stop request. {self.name(now)} {got}. I cannot confirm the work stopped."
@@ -1332,6 +1344,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             task = STOP_TASK.fullmatch(str(names[0]).lower())
             if task and text.lower().rstrip(".") in ("stop", "stop " + task["work"]):
                 return self.request_stop(task)
+        cancelled = self.local_cancellation()
         quoted = str(step.get("pack") or "") or (self.quote(step["from"]) if step.get("from") else "")
         text = "\n\n".join(x for x in (text, quoted) if x)
         if not text:
@@ -1364,22 +1377,24 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 his[k] = False if self.by_pull(names, c["title"], text) else None
         self.about_these(list(found.values()))  # also if he says no: "that one" is the one he was asked about
         for k, c in found.items():
-            if self.veiled(c) or self.turn != dispatch_turn:
+            if self.veiled(c) or self.turn != dispatch_turn or cancelled():
                 raise ChangedThread()
             with agentlog.asking() as asks[k]:
                 self.allow(text, c["title"], c["app"], bool(quoted), his[k])
         asked = {n: self.allow(text, n, e.app, bool(quoted), False if e.app == "t3" or self.by_pull([n], text=text) else None) for n, e in shut.items()}
-        if self.turn != dispatch_turn:
+        if self.turn != dispatch_turn or cancelled():
             raise ChangedThread()
         had = self.partly[1] if self.partly and self.partly[0] == text and time.time() - self.partly[2] < 60 else set()
         self.partly = None
         names = {k: self.name(c) for k, c in found.items() if k not in had}
         team = dict(text=text, names=names, convs=found, got={}, lost={}) if act == "compare" and len(names) > 1 else None
         jobs = [(k, c, self.pool.submit(self.deliver, c, text, act != "send", team=team, said=said, asked=asks[k],
-                                        dispatch_turn=dispatch_turn)) for k, c in found.items() if k not in had]
+                                        dispatch_turn=dispatch_turn, cancelled=cancelled)) for k, c in found.items() if k not in had]
         good, bad, failed, there = [f"{self.name(found[k])} has it already" for k in had if k in found], [], [], set(had)
         for n, e in shut.items():
             try:
+                if cancelled() or self.turn != dispatch_turn:
+                    raise ChangedThread()
                 self.keep(e.app, n, None, text, act != "send", ask=asked[n])     # his yes was for the app; which chat it will be shows only when it opens
             except pc.Trouble as why:
                 bad.append(f"{e}. {why}")       # still collect the other receipts so a retry can't send twice
@@ -1605,13 +1620,14 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             return self.host.approve(f"Send this to {place}", many=rows, **options)
         return self.host.approve(f'Send "{text}" to {place}', title, **options)
 
-    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, keep_closed=True, *, targeted_stop=False, dispatch_turn=None, waiting=None):
+    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, keep_closed=True, *, targeted_stop=False, dispatch_turn=None, waiting=None, cancelled=None):
         """Hand it over, then look in the app whether it is there. If that chat is closed, the message is kept for it. said, asked: his words and answers that led to it, for agentlog.py."""
         ad, start = self.hub[conv["app"]], time.time()
         bound = "_pull_target" in conv
         dispatch_turn = self.turn if dispatch_turn is None else dispatch_turn
         def stopped():
-            return self.off.is_set() or self.turn != dispatch_turn or waiting and not waiting()
+            return (self.off.is_set() or self.turn != dispatch_turn or cancelled and cancelled()
+                    or waiting and not waiting())
         try:
             if bound or not waiting:           # hand_over just checked an ordinary open row
                 # Hub only starts one read per app. Serialize those reads, not
@@ -1633,7 +1649,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             if conv.get("status") == "closed":
                 raise NotOpen("that session is closed")
             options = {}
-            if conv["app"] == "codex" and conv.get("_request"):
+            if (conv["app"] == "codex" and conv.get("_request")
+                    or cancelled and conv["app"] in ("codex", "claude")):
                 options["cancelled"] = lambda: stopped() or self.veiled(conv)
             outgoing = dict(conv, _targeted_stop=True) if targeted_stop and conv["app"] == "claude" else conv
             receipt = ad.send(outgoing, text, sender=ME, note=ASKED if answer else NOTE, wait=False, **options)

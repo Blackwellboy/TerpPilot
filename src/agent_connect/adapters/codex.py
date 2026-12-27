@@ -626,11 +626,11 @@ class CodexAdapter(Adapter):
         srv, mid = self._server(), str(uuid.uuid4())
         if conv.get("_request"):
             self._check_question(srv, conv)
+        receipt = receipt_for(text, id=mid)
+        params = {"threadId": conv["id"], "clientUserMessageId": mid, "input": _input(frame_text(text, sender, note))}
         if cancelled and cancelled():
             raise ConnectError("Stopped, so nothing was sent.")
-        receipt = receipt_for(text, id=mid)
-        srv.call("thread/queue/add", {"threadId": conv["id"], "clientUserMessageId": mid,
-                                      "input": _input(frame_text(text, sender, note))}, timeout=30)
+        srv.call("thread/queue/add", params, timeout=30)
         if wait:
             self._drain(srv, conv)
         else:
