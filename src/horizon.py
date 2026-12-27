@@ -303,7 +303,7 @@ INTENT = re.compile(r"\b(?:keep (?:on )?(?:an eye|track|watching|going|monitorin
 LITERAL = re.compile(r"\b(?:type|write|dictate|say the words|insert|paste|translate|search for|look up|remind me|note down|"
                      r"tell (?!you )\w+ (?:to|that)|reads?|send|message|spell|quote|repeat|explain|how (?:do|to|can|would)|what does|why|"
                      r"can i|should i|if i|don't|do not|never)\b", re.I)
-SESSIONS = re.compile(r"\b(?:(?:my|all|the|claude|codex|antigravity|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|claude|codex|antigravity)\b", re.I)
+SESSIONS = re.compile(r"\b(?:(?:my|all|the|claude|codex|antigravity|omp|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|claude|codex|antigravity|omp)\b", re.I)
 
 WATCH = re.compile(r"\b(?:watch(?:ing)?|monitor(?:ing)?|keep (?:an eye|track|checking)|check(?:ing)? on|follow)\b", re.I)
 # A button name or "waiting for a reply" is not a second instruction. Look

@@ -36,7 +36,7 @@ VERBS = {"look", "act", "check", "task"}
 FRAMES = {"back", "forward", "reload", "maximize", "minimize", "restore", "move"}       # of what "pc" can do: only the window's own things
 PRIVATE = re.compile(r"1password|bitwarden|keepass|lastpass|dashlane|proton ?pass|nordpass|enpass|authenticator|credential", re.I)
 # Where another agent asks its own user for permission. An agent must not press that button for itself.
-AGENTS = re.compile(r"claude|codex|cursor|antigravity|chatgpt|copilot|windsurf|grok|devin|terp ?code|^code\.exe|gemini", re.I)
+AGENTS = re.compile(r"claude|codex|cursor|antigravity|chatgpt|copilot|windsurf|grok|devin|terp ?code|^code\.exe|^omp(?:\.exe)?$|gemini", re.I)
 AGENT_SITES = re.compile(r"//(?:[\w-]+\.)*(?:claude\.ai|claude\.com|chatgpt\.com|grok\.com|devin\.ai|gemini\.google\.com|github\.com/settings)\b", re.I)
 FIRM = effects.GIVES
 GUEST = """

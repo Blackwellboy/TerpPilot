@@ -36,7 +36,7 @@ You need a Claude plan and Claude Code, with Claude chosen for the thinking, and
 
 "Ask Codex what broke the build."
 
-It writes into your open **Claude**, **Codex**, **Antigravity** or **T3 Code** app, the way another agent would, and reads you the answer when it comes. No windows jump around.
+It writes into your open **Claude**, **Codex**, **Antigravity**, **OMP** or **T3 Code** app, the way another agent would, and reads you the answer when it comes. No windows jump around.
 
 In Claude it reaches your Claude Code sessions, not the usual chats. If a session or an app is closed, the message is kept for up to 12 hours and goes out when it is open again. If that takes longer than ten minutes, or TerpPilot was restarted, it asks you once more first.
 
@@ -47,7 +47,7 @@ In Claude it reaches your Claude Code sessions, not the usual chats. If a sessio
 | "Ask Claude and Codex what we should charge, and tell me where they disagree." | Two answers, compared |
 | "Give Codex what Claude just said." | Passes an answer on |
 | "Who is waiting for me?" "Read me the rest." | Who needs you and what for, and how a long answer goes on |
-| "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity or T3 Code. Name the folder of your project too, or Codex starts in an empty one |
+| "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity, OMP or T3 Code. Name the folder of your project too, or Codex starts in an empty one |
 | "Brief Codex on what Claude did." | Hands work over. You read the briefing before it goes out |
 | "Check what Codex did." | An agent of its own reads the changes and runs the tests on a copy. It changes nothing in your project |
 | "Let me answer Claude here." | When Claude Code asks for a permission, you can also say yes or no here. You see the lines this adds to its settings file first |
@@ -63,6 +63,25 @@ It also tells you by itself, once, when one of these apps has waited for you for
 For a summary, what was said in that time goes to the model that you chose for the thinking, from eight chats at most. Chats on your private list are left out.
 
 If you name the agent and say the words, they go out. A link, an address, a long number or more than a few words that you did not say, and you see it first. What an agent writes back is information for you. It is never an order to TerpPilot, and never a yes.
+
+### OMP
+
+[OMP](https://omp.sh) (Oh My Pi) runs in a terminal, so it is connected once. In the TerpPilot folder:
+
+```powershell
+.venv\Scripts\python src\terppilot.py connect omp
+```
+
+Sessions that you open from then on can be reached; close and open again those that are open already.
+
+| Say | |
+|---|---|
+| "Ask the login one in OMP whether the tests pass." | It goes into that session, and you hear the answer. What you have half typed there stays as it is |
+| "Tell OMP to update the readme." | While it works, the message waits until it is done |
+| "Start a new chat in OMP in my website folder: check the links." | Opens OMP in a window of its own |
+| "What are my agents doing?" | Its sessions are among them, also one that waits for your OK. That OK you give in OMP |
+
+It puts two things into OMP's own folder, `.omp\agent`: the small extension `extensions\terppilot.ts`, and TerpPilot in the list of tools in `mcp.json`, for [the other way round](#the-other-way-round). `disconnect omp` takes both away. Sessions of the last two weeks can be read when they are closed. OMP's named profiles are not looked at.
 
 ### T3 Code
 
@@ -94,4 +113,4 @@ This uses parts of those apps that are not documented, so an update of theirs ca
 
 ## The other way round
 
-Claude Code, Codex or a script can also use your PC **through** TerpPilot. It is off until you switch it on, and only you can approve: [AGENTS.md](AGENTS.md).
+Claude Code, Codex, OMP or a script can also use your PC **through** TerpPilot. It is off until you switch it on, and only you can approve: [AGENTS.md](AGENTS.md).

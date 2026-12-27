@@ -39,6 +39,7 @@ def rules():
           and not any(o.barred(s) for s in (dict(do="click", id=1), dict(do="go", url="x"), dict(do="drag"), dict(do="pc", act="reload"))))
     w = lambda app, label="Allow once", role="Button", url="": Fake(app=app, url=url, rows={1: dict(label=label, role=role)})
     check("an agent never presses another agent's buttons unasked", o.risk(dict(do="click", id=1), w("Claude.exe", "Next")) and o.risk(dict(do="type", text="yes"), w("WindowsTerminal.exe codex")) and o.risk(dict(do="click", id=1), w("chrome.exe", "Next", url="https://claude.ai/code")))
+    check("OMP is an agent too, and a name that only begins like it is not", o.risk(dict(do="click", id=1), w("omp.exe", "Next")) and not o.risk(dict(do="click", id=1), w("ompare.exe", "Next")))
     o.s.desktop = Fake(numbers={7: 1, 8: 2}, windows=lambda: [dict(window_id=7, app_name="KeePass.exe", title="x"), dict(window_id=8, app_name="notepad.exe", title="y")])
     def private(app):
         try: o.risk(dict(do="click", id=1), w(app, "Next"))
