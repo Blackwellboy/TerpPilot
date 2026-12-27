@@ -126,7 +126,9 @@ def rules():
     def put(s): s.on_voice("said", dict(text="Delete order: Standing mat. Should I?", final=True)); time.sleep(.01)
     def say(s, text):           # through this PC's ears, or as the voice service writes it down
         if s.alone: s.turn_here(text, P() - .005, P())
-        else: heard(s, text)
+        else:
+            s.captured_answer(text, P())
+            heard(s, text)
     press = lambda s: [m for m in s.pushed if m["t"] == "press"]
     for alone in (False, True):
         who = "this PC's voice" if alone else "ChatGPT's voice"

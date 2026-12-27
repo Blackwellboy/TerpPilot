@@ -314,6 +314,7 @@ class Session:
     chess_saved = chess_revision = 0
     wake, idle, soon = None, 0, -99         # see wake.py; the seconds of silence for this call if it is a short one, and when one was begun that is not up yet
     speech_cut = 0                          # Stop or a call ending, also when the work itself goes on
+    transcript_revision = 0                 # every replacement, even another copy of the same words
     lastly, rest = "", None         # the last thing it was given to say, for "say that again"; what he did not hear of it because he cut in
     alone = False                       # is there no voice service, only this PC's own ears and voice?
     unseen = ()                         # what rang while others saw his screen and what it was about, for when that is over
@@ -510,12 +511,27 @@ class Session:
 
     def new_ears(self, setup=None):
         s = setup or parts.now()
-        if s["voice"]["use"] != "local":
-            ears = Ears(self.here, want=s["ears"], tell=self.served, waited=lambda: self.mode == "hold" and words.returns)
+        local = s["voice"]["use"] == "local"
+        def heard(text, began, ended):
+            # A replaced listener can finish after the new microphone takes over.
+            callback = self.turn_here if local else self.here
+            callback(text, began, ended, capture=self.voice_capture(ears))
+        if not local:
+            ears = Ears(heard, want=s["ears"], tell=self.served, waited=lambda: self.mode == "hold" and words.returns)
         else:
-            ears = Ears(self.turn_here, whole=True, begins=self.begins, nothing=self.nothing, watch=lambda: self.speaking and not self.far(), partly=self.partly, want=s["ears"], tell=self.served)
+            ears = Ears(heard, whole=True, begins=self.begins, nothing=self.nothing, watch=lambda: self.speaking and not self.far(), partly=self.partly, want=s["ears"], tell=self.served)
         ears.whose = self.whose
         return ears
+
+    def voice_capture(self, ears=None):
+        """A new phrase, changed model or dropped audio retires a yes. Silence does not."""
+        if ears is None:
+            ears = getattr(self, "ears", None)
+        return ears, getattr(ears, "sound", None), getattr(ears, "since", 0.), getattr(ears, "hung_up", None)
+
+    def same_capture(self, capture):
+        now = self.voice_capture()
+        return bool(capture and now[0] is not None and now[0] is capture[0] and now[1] is capture[1] and now[2:] == capture[2:])
 
     def served(self, text, bad):
         """How his speech server is doing. bad: the one that fails. That is shown, for he may wonder who talks or hears now. Only once when it did both."""
@@ -1470,6 +1486,7 @@ class Session:
         if kind in ("heard", "said", "handoff"):
             self.moved_by = kind
         if kind == "heard":
+            revision = self.new_transcript()
             self.his = time.time()
         away = self.mode == "hold" or self.mode == "count" and not self.alone
         if (away or self.mode == "dictate" and kind == "said") and kind in ("heard", "said", "handoff"):
@@ -1514,7 +1531,7 @@ class Session:
                 if words.is_complaint(data["text"]):
                     self.complaint(data["text"])
                 self.recent = (self.recent + [("user", data["text"])])[-8:]
-            self.hear(words.clean(data["text"]), data["final"])
+            self.hear(words.clean(data["text"]), data["final"], revision)
             try:
                 self.sooner(data["text"], data["final"])
             except Exception as e:              # it is only a head start
@@ -1854,10 +1871,11 @@ class Session:
         if status == "stopped" and self.state == "live":
             self.speak(say)
 
-    def here(self, text, began, ended):
+    def here(self, text, began, ended, *, capture=None):
         """This PC's own ears heard a phrase, about a second before the voice service sends its words. Only a stop and a short, finished
         command are acted on. Anything else waits for the voice, and so does whatever comes right behind an earlier request."""
         cut = self.speech_cut
+        capture = capture or self.voice_capture()
         now, (earlier, until) = time.perf_counter(), self.piece
         if self.state != "live" or self.played(text, began, ended) or cut != self.speech_cut:
             return
@@ -1869,6 +1887,8 @@ class Session:
             return self.rung(text, began) or self.counts(text, began)
         own = self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying))
         if not own and self.rung(text, began):
+            return
+        if not own and self.pending and self.mode not in ("hold", "dictate") and self.captured_answer(text, began, capture):
             return
         if not own and self.moded(text, "here"):
             if not (more := self.besides):
@@ -2121,14 +2141,15 @@ class Session:
         if self.head and not self.head.text:
             self.no_head()
 
-    def turn_here(self, text, began, ended):
+    def turn_here(self, text, began, ended, *, capture=None):
         """What the same ears heard when there is no voice service behind them: that is simply what he said."""
-        if not self.takes_turn(text, began, ended):
+        if not self.takes_turn(text, began, ended, capture=capture):
             self.nothing()
 
-    def takes_turn(self, text, began, ended):
+    def takes_turn(self, text, began, ended, *, capture=None):
         """Says whether these words go on to the brain, or are part of what does."""
         cut = self.speech_cut
+        capture = capture or self.voice_capture()
         if self.state != "live" or self.played(text, began, ended):
             return
         if cut != self.speech_cut:
@@ -2203,7 +2224,7 @@ class Session:
                     self.speak(p["question"])
                 return
             if not (self.wants_else(text) and not self.speaking and began > self.stilled + .3):
-                self.settled(text, began)       # an answer to the question, or nothing at all
+                self.settled(text, began, capture=capture)       # an answer to the question, or nothing at all
                 if (not p["done"].is_set() and words.asks_back(text) and p.get("put") and not p.get("aside") and p.get("back", 0) < 2
                         and not (self.speaking or self.far()) and began > self.stilled + .3):
                     if self.repeating(p, again=True, back=p.get("back", 0) + 1):    # "You sure?": he hears once more what it is about. No third time, in case that was the room
@@ -2699,9 +2720,20 @@ class Session:
         self.asked = (self.ear - .3 if self.ear else now, now)      # when he stopped talking (noticed .3 s later) and when it got here
         self.goes(text, data["talk"] + self.onto(text, self.asked[0]), None, True)
 
-    def hear(self, turn, final):
+    def new_transcript(self):
+        # Even a correction with no new words retires the preceding answer.
+        capture = self.voice_capture()
+        with self.showing:
+            self.transcript_revision += 1
+            self.transcript_capture = capture
+            return self.speech_cut, self.transcript_revision
+
+    def current_transcript(self, revision):
+        return revision == (self.speech_cut, self.transcript_revision)
+
+    def hear(self, turn, final, revision=None):
         """Follow the user's words as they come. A phrase ends at a pause, at a hand-off, or with the turn."""
-        cut = self.speech_cut
+        revision = revision or self.new_transcript()
         self.turn = turn
         with self.lane:
             self.settle_claim()
@@ -2725,12 +2757,21 @@ class Session:
             else:
                 self.terppilot.clear.set()
             if final:
-                self.settled(raw, self.began)
+                self.settled(raw, self.began, revision=revision)
                 self.terppilot.clear.set()
             else:
-                self.quiet = threading.Timer(.35 if stop else .7, self.pause, (raw, self.began, len(turn), cut))
+                self.quiet = threading.Timer(.35 if stop else .7, self.pause, (raw, self.began, len(turn), *revision))
                 self.quiet.daemon = True
                 self.quiet.start()
+        elif final:
+            # An empty correction has no words for settled(), but still
+            # cancels both halves of a tentative answer, including a late PC read.
+            with self.showing:
+                p = self.pending
+                if p and self.current_transcript(revision):
+                    p.pop("captured_yes", None)
+                    p.pop("service_yes", None)
+                    p["retired_capture"] = self.transcript_capture
         if final:
             with self.lane:
                 self.settle_claim(final=True)
@@ -2742,16 +2783,22 @@ class Session:
             self.turn, self.taken, self.phrase, self.began = [], 0, 0, None
             self.turns += 1
 
-    def pause(self, phrase, began, end, cut):
-        if cut != self.speech_cut:
+    def pause(self, phrase, began, end, cut, serial=None):
+        revision = cut, self.transcript_revision if serial is None else serial
+        if not self.current_transcript(revision):
             return
-        self.settled(phrase, began)
-        if cut != self.speech_cut:
-            return
-        if len(self.turn) == end:
-            self.phrase, self.began = end, None
-        if len(self.turn) in (0, end):          # nothing newer, or the turn closed
-            self.terppilot.clear.set()          # decided. The job may have ended by itself meanwhile, or a video said that "stop", and the next steps would wait three seconds each
+        self.settled(phrase, began, revision=revision, preview=True)
+        # The final replaces the whole preview. Advancing over "He said"
+        # would turn "He said yes" into an affirmative answer.
+        p = self.pending
+        waiting = p and not p["done"].is_set()
+        with self.showing:
+            if not self.current_transcript(revision):
+                return
+            if len(self.turn) == end and not waiting:
+                self.phrase, self.began = end, None
+            if len(self.turn) in (0, end):
+                self.terppilot.clear.set()
 
     def unsaid(self):
         """The user's latest words, as written, that no request has covered yet."""
@@ -2855,12 +2902,42 @@ class Session:
                 return False
             now = time.perf_counter()
             p.update(at=now, begun=None, heard=None, put=now if p.get("unread") and p.get("put") else None, **changes)
+            p.pop("service_yes", None)
+            p.pop("captured_yes", None)
             return True
 
-    def settled(self, text, began):
+    def captured_answer(self, text, began, capture=None):
+        """The PC knows when he spoke. The live service only tells when it wrote the words.
+        Either can finish first. Both must hear a yes to this reading, in any supported wording."""
+        capture = capture or self.voice_capture()
+        p = self.pending
+        if not p or not (put := p.get("put")) or began <= put:
+            return False
+        yes = self.verdict(p, text)
+        with self.showing:
+            if self.pending is not p or p["put"] != put or p.get("stopped") or p["done"].is_set():
+                return False
+            if yes and (not self.same_capture(capture) or self.same_capture(p.get("retired_capture"))):
+                return True
+            service, revision, source = p.pop("service_yes", (0, None, None))
+            p.pop("captured_yes", None)
+            if not yes:
+                return False
+            if p.get("timing_click"):
+                return True
+            p["captured_yes"] = began, capture
+            if began > service or not self.current_transcript(revision) or not self.same_capture(source):
+                return True
+        self.settled(text, service, revision=revision)
+        return True
+
+    def settled(self, text, began, *, revision=None, capture=None, preview=False):
         """The user paused. Act on a stop, or on the answer to an open question."""
         cut = self.speech_cut
-        if self.was_played(text):
+        capture = getattr(self, "transcript_capture", None) if revision is not None else capture or self.voice_capture()
+        def stale():
+            return cut != self.speech_cut or revision is not None and not self.current_transcript(revision)
+        if self.was_played(text) or stale():
             return
         if words.is_stop(text):
             self.voice_app = None
@@ -2875,25 +2952,71 @@ class Session:
         if words.is_goodbye(text):
             return self.played(text) or self.goodbye(text)
         p = self.pending
-        if not p or cut != self.speech_cut:
+        if not p or stale():
             return
         asked, put = p.get("at"), p.get("put")
         yes = self.verdict(p, text)
+        # A pause is enough to stop or decline. It is never a final yes,
+        # even when this PC heard "yes" in the same microphone capture.
+        if preview and yes is not False:
+            return
+        if revision is not None and not yes:
+            # A continuation can turn "yes" into "yes, but ...". A later
+            # recognition must not complete the earlier half of that answer.
+            with self.showing:
+                if not stale() and self.pending is p and p.get("put") == put:
+                    p.pop("service_yes", None)
+                    p.pop("captured_yes", None)
         manual = access.manual(p.get("card"))
         # A long question or one requiring a button can be declined while it is being read.
         early_no = yes is False and (p.get("full") or manual and not p.get("aside")) and asked is not None and began > asked
         if yes is not None and (put and began > put or early_no):
             if yes and manual and access.wants["answer"] not in ("key", "rest"):     # the two timed ways have their own spoken instructions below
                 return
+            if yes and revision is not None:
+                with self.showing:
+                    if stale() or self.pending is not p or p["put"] != put or p.get("stopped") or p["done"].is_set() or p.get("timing_click"):
+                        return
+                    if not self.same_capture(capture):
+                        return
+                    onset, source = p.get("captured_yes", (0, None))
+                    if not self.same_capture(source):
+                        onset = 0
+                    if onset > began:
+                        return                      # this transcript predates the newer phrase
+                    if onset <= put:
+                        if self.ears.talking:
+                            p["service_yes"] = began, revision, capture
+                            return
+                        p["timing_click"] = True
+                if onset <= put:
+                    return self.by_hand(p, "timing")
+                began = onset
             if yes and self.too_early(p, began, put):
                 return
             others = yes and (self.speakers.others() or self.live(p) or self.played(text))
             if yes and not others:              # played() may have waited for what the PC was playing
                 others = self.speakers.others()
-            if yes and (why := access.doubt(asked, began, others)):
+            if stale():
+                return
+            doubt = yes and access.doubt(asked, began, others)
+            why = yes and not doubt and not others and self.whose.doubt(asked, began)
+            if yes:
+                # Verification can outlast the phrase, the question or the entire call.
+                with self.showing:
+                    if (stale() or self.pending is not p or p.get("at") != asked or p.get("put") != put
+                            or p.get("stopped") or p["done"].is_set() or not self.same_capture(capture)):
+                        return
+                    if revision is not None:
+                        onset, source = p.get("captured_yes", (0, None))
+                        if onset != began or not self.same_capture(source):
+                            return
+                        p.pop("captured_yes")
+                    if not doubt and (others or why) and (why != "soft" or p.get("soft")):
+                        p.setdefault("card", {})["press"] = "live" if self.live(p) else True
+            if doubt:
                 p["doubts"] = p.get("doubts", 0) + 1
-                return self.speak(why) if p["doubts"] < 4 else None
-            why = yes and not others and self.whose.doubt(asked, began)
+                return self.speak(doubt) if p["doubts"] < 4 else None
             if others or why:
                 return self.by_hand(p, why)
             if yes and p.get("unread") and self.hurried(p, began):       # nobody read it to him, so it is as with a click
@@ -2901,9 +3024,10 @@ class Session:
             # Neither Stop nor a dropped call waits for speaker verification. Even the same card
             # needs a fresh answer if the question was put again while we were listening.
             with self.showing:
-                if cut != self.speech_cut or self.pending is not p or p["done"].is_set() or p.get("stopped"):
+                if stale() or self.pending is not p or p["done"].is_set() or p.get("stopped"):
                     return
-                if yes and (self.state != "live" or p.get("at") != asked or p["put"] != put or access.manual(p.get("card"))):
+                if yes and (self.state != "live" or p.get("at") != asked or p["put"] != put or p.get("timing_click")
+                            or not self.same_capture(capture) or (p.get("card") or {}).get("press") or access.manual(p.get("card"))):
                     return
                 if not yes or not self.live(p):
                     if yes:
@@ -2912,9 +3036,7 @@ class Session:
             self.by_hand(p)
 
     def too_early(self, p, began, put):
-        """Was that yes said before he can have known of this question? began: with the live voice that is when it was written down, up to a second or two after he said it."""
-        if not self.alone and self.ear and self.ear - .3 < put and began - self.ear < 3:        # the microphone has been quiet since before the question. Later than that, it only missed a soft word
-            return True
+        """began is the microphone onset, even when the service answered late."""
         at, turn = self.agreed                  # with the card alone the next question is there at once, and "yes ... do it" was all for the last one
         return bool(p.get("unread")) and (began - at < 1 or not self.alone and turn == self.turns and began - at < 3)
 
@@ -2954,6 +3076,8 @@ class Session:
         self.push(t="press", how=how)
         if not p.get("press"):
             p["press"] = True
+            if why == "timing":
+                return self.speak("I couldn't verify that you said yes after this question. Please click Yes to confirm.")
             self.speak("I am not sure that was you, so this one needs a click." if why else "You are live, so this one needs a click." if live else "Somebody else can be heard on this PC, so this one needs a click.")
 
     def followed(self):
@@ -2993,6 +3117,8 @@ class Session:
             if p := self.pending:
                 # On reconnect even the first syllable must be from the new reading of the question.
                 p.update(put=None, begun=None, heard=None, anew=kept, stopped=not kept)
+                p.pop("service_yes", None)
+                p.pop("captured_yes", None)
         if self.wake:
             self.wake.hang_up()
         if feed := getattr(getattr(self, "ears", None), "feed", None):
