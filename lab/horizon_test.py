@@ -1881,6 +1881,41 @@ class Turns(unittest.TestCase):
                 r = self.report_on_board(task, lines, status)
                 self.assertEqual(r.get("proof"), [dict(shows=proof)] if proof else None)
 
+    def test_numeric_draw_keeps_the_confirmed_reason(self):
+        scores = "Score: ½-½\n1/2-1/2"
+        for wanted, reason, status in (
+                ("stalemate", "Draw by stalemate", "done"),
+                ("repetition", "Draw by repetition", "done"),
+                ("stalemate", "Draw by agreement", "fail"),
+                ("stalemate", "Draw by stalemate\nDraw by agreement", "unverified")):
+            with self.subTest(wanted=wanted, reason=reason):
+                goal = "Play chess and win or draw by " + wanted + ". Tell me the final score."
+                r = self.report_on_board(goal, reason + "\n" + scores, status)
+                if status == "unverified":
+                    self.assertNotIn("proof", r)
+                else:
+                    self.assertEqual(r["proof"], [dict(shows="1/2-1/2")])
+                    self.assertIn("1/2-1/2", r["say"])
+
+    def test_draw_reason_must_survive_the_confirmation_read(self):
+        goal = "Play chess and win or draw by stalemate"
+        for first, second in (("", "Stalemate"), ("Stalemate", ""), ("Draw by agreement", "Stalemate")):
+            with self.subTest(first=first, second=second):
+                w, reads = Stage(True), []
+                w.mark("Your turn")
+                def read():
+                    if w.did:
+                        reads.append(first if not reads else second)
+                        w.mark("1/2-1/2\n" + reads[-1])
+                    return w
+                w.read = read
+                p, d = planner(w, lambda _: [dict(do="click", id=1), dict(do="click", id=2)])
+                p.brain.max_calls = 1
+                r = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((reads, w.did), ([first, second], ["Square b1"]))
+                self.assertEqual(r["status"], "unverified")
+                self.assertNotIn("proof", r)
+
     def test_a_numeric_score_cannot_override_a_loss(self):
         goal = "Win this chess game as White and tell me the final score"
         for label, score in (("You lost", "1-0"), ("You resigned", "1-0"), ("Your opponent won", "1-0"),
@@ -2687,6 +2722,26 @@ class ChessSidebar(unittest.TestCase):
         moved = self.board("", "3. Bb5", "Score: 1-0\n1-0")
         self.assertFalse(game.terminal(moved, False))
         self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), moved))
+
+    def test_a_stale_or_sidebar_draw_reason_cannot_qualify_the_live_score(self):
+        goal = "Play chess and win or draw by stalemate"
+        game = horizon.match(goal, self.board("Your turn", "2. Nf3 Nc6", "Draw by agreement"), [])
+        w = self.board("Draw by stalemate\n1/2-1/2", "3. Bb5", "Draw by agreement")
+        self.assertEqual(game.terminal(w, True), "1/2-1/2")
+        self.assertEqual(game.evidence(w), {"1/2-1/2"})
+        self.assertEqual(game.terminal(w, False), "1/2-1/2")
+        self.assertEqual(game.evidence(w), {"1/2-1/2", "draw by stalemate"})
+        self.assertEqual(horizon.score_result("1/2-1/2", goal, [], evidence=game.evidence(w))[0], "done")
+
+        for start, live, previous in (("Your turn", "", "Draw by stalemate"),
+                                      ("Your turn\nStalemate", "Draw by stalemate", "")):
+            with self.subTest(start=start, previous=previous):
+                game = horizon.match(goal, self.board(start, "2. Nf3 Nc6", previous), [])
+                w = self.board("1/2-1/2\n" + live, "3. Bb5", previous)
+                self.assertEqual(game.terminal(w, True), "1/2-1/2")
+                self.assertEqual(game.terminal(w, False), "1/2-1/2")
+                self.assertEqual(game.evidence(w), {"1/2-1/2"})
+                self.assertNotEqual(horizon.score_result("1/2-1/2", goal, [], evidence=game.evidence(w))[0], "done")
 
     def test_a_previous_game_moving_into_the_board_column_is_not_a_result_or_progress(self):
         goal = GAME + " Tell me who won."

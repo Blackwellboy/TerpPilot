@@ -987,14 +987,26 @@ def point_value(line):
     return "1/2-1/2" if score in DRAW_POINTS else score if POINTS.fullmatch(score) else None
 
 
+def draw_reason(line):
+    # Only a complete result can explain the score, not a prediction or hint.
+    if FINISH.fullmatch(line):
+        score = outcome(line).casefold()
+        if score == "stalemate" or score.startswith(("draw by ", "drawn by ")):
+            return score.split(" by ")[-1]
+
+
 def fresh_decisions(visible, earlier):
-    stale = {point_value(line) or line for line in earlier}
-    return {line for line in visible if (point_value(line) or line) not in stale}
+    def key(line):
+        return point_value(line) or draw_reason(line) or line
+    stale = {key(line) for line in earlier}
+    return {line for line in visible if key(line) not in stale}
 
 
 def conflicting(lines, side=None):
     # A header, an explanation and a score can agree. Two different winners
     # or a decisive result alongside a draw cannot confirm each other.
+    if len({reason for line in lines if (reason := draw_reason(line))}) > 1:
+        return True
     winners, personal, drawn, decided = set(), set(), False, False
     mate, other = False, False
     for line in lines:
@@ -1488,6 +1500,7 @@ class Match:
         # owner's report request or the time it was made.
         self.where, self.played = target(window), False
         self.mate = ""
+        self.draw_read = self.confirmed_draw = None
         self.positions = board_positions(window)
         self.history = set()
         self.live_pair = {}
@@ -1618,9 +1631,15 @@ class Match:
             return ""
         return result(ending, window, self.earlier, self.side, self.positions)
 
-    def evidence(self, window):
+    def _fresh_results(self, window):
         lines, ambiguous, displaced = self._panel(window)
         return set() if ambiguous or displaced else fresh_decisions(decisions(lines), self.earlier)
+
+    def evidence(self, window):
+        fresh = self._fresh_results(window)
+        if any(point_value(line) in DRAW_POINTS for line in fresh):
+            return {line for line in fresh if not (reason := draw_reason(line)) or reason == self.confirmed_draw}
+        return fresh
 
     @property
     def local_finish(self):
@@ -1631,6 +1650,7 @@ class Match:
     def terminal(self, window, acted, *, reread=None):
         """Stop locally at a new full result line. None means
         still playing. An ambiguous result stops play without a claim."""
+        previous, self.draw_read, self.confirmed_draw = self.draw_read, None, None
         if not window or self.where != target(window):
             return None
         self.played |= acted
@@ -1646,7 +1666,7 @@ class Match:
             if ambiguous or not self.bound or getattr(window, "partial", False):
                 return ""
             reread()
-            if self.where != target(window) or getattr(window, "partial", False) or self.evidence(window) != fresh:
+            if self.where != target(window) or getattr(window, "partial", False) or self._fresh_results(window) != fresh:
                 return ""
             # A lingering turn, a conflict or a lost result is inconclusive.
             # A clear result still needs the usual independent confirmation.
@@ -1674,7 +1694,19 @@ class Match:
             # of how it ended. Keep a real, stable witness across row reordering.
             if len(points) > 1 and (len(set(points.values())) != 1 or not all(map(SCORE_LABEL.fullmatch, points))):
                 return ""
-            fresh = {min(points, key=lambda line: (len(line), line))}
+            witness = min(points, key=lambda line: (len(line), line))
+            if points[witness] in DRAW_POINTS:
+                # Pilot confirms the numeric line separately. Its explanation
+                # must survive that same reread, even when the number stays put.
+                reason = next(filter(None, map(draw_reason, fresh)), None)
+                if reason and getattr(window, "partial", False):
+                    return ""
+                self.draw_read = witness, reason
+                if previous is not None:
+                    if previous != self.draw_read:
+                        return ""
+                    self.confirmed_draw = reason
+            fresh = {witness}
         if len(fresh) != 1:
             return ""
         return next(line for line in lines if line.casefold().rstrip(".!") in fresh)
@@ -1964,8 +1996,9 @@ def score_result(outcome, goal, talk, *, evidence=()):
             return "unverified", saw + " I can't tell who won."
         drawn = "draw" in outcome.lower() or outcome.lower() == "stalemate" or outcome in DRAW_POINTS
         if drawn and either and either["reason"]:
-            reason = re.sub(r"^drawn? by ", "", outcome.lower())
-            drawn = reason == either["reason"].lower()
+            reasons = {reason for line in (evidence if outcome in DRAW_POINTS else [outcome])
+                       if (reason := draw_reason(line))}
+            drawn = reasons == {either["reason"].casefold()}
         return ("done" if drawn and either else "fail"), saw
     if winner in ("you", "i", "victory", "opponent", "your"):
         return "done", saw
