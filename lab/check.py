@@ -571,7 +571,7 @@ TESTS += ["been_test.py", "scribe_test.py", "truth_test.py"]
 TESTS.append("plaintalk_test.py")
 TESTS.append("formboxes_test.py")
 TESTS.append("joins_test.py")
-TESTS += ["horizon_test.py", "queued_typing_test.py", "chess_history_test.py", "chess_consent_test.py"]
+TESTS += ["horizon_test.py turns", "horizon_test.py others", "queued_typing_test.py", "chess_history_test.py", "chess_consent_test.py"]
 ELSEWHERE["horizon_page"] = "Chrome and a hidden desktop"
 ELSEWHERE["horizon_schedule"] = "WinForms and a hidden desktop"
 TESTS.append("agentlog_test.py"); STRICT.add("agentlog")
@@ -598,6 +598,7 @@ for practice in "across asks_real attacker_real bulk call controls day drops fol
 # How long the long ones take on GitHub's machines, in seconds. It only decides what starts first and which machine gets it: a test that is not here runs just the same.
 SECONDS = {"soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over": 148, "voice/rules.py talk1": 90, "voice/rules.py talk2": 90,
            "agents_test.py sessions": 62, "agents_test.py on_it": 78,
+           "horizon_test.py turns": 85, "horizon_test.py others": 80,
            "tongue_test.py ko": 132, "gecko_test.py": 113, "hearsay_test.py": 112, "tongue_test.py id vi": 96, "renew_test.py": 95, "mate_test.py": 92,
            "broken_test.py hangs": 85, "tongue_test.py ca he": 82, "longtalk_test.py es de fr pt it": 80, "far_test.py": 74, "tongue_test.py ru uk": 73, "been_test.py": 71, "pauses_test.py": 70, "sheet_test.py startup": 69,
            "tongue_test.py ja zh": 69, "tongue_test.py cs sk hu": 64, "longtalk_test.py ko": 63, "tongue_test.py nl pl sv": 63, "tongue_test.py el bg hr": 61, "narrate_test.py": 60, "tongue_test.py ar hi": 60,

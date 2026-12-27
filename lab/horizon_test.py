@@ -8851,4 +8851,11 @@ class Calls(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] in (["turns"], ["others"]):
+        # Keep the normal, unfiltered discovery path for direct runs. The
+        # two CI groups partition discovery, including future test classes.
+        turns = sys.argv.pop() == "turns"
+        def load_tests(loader, tests, pattern):
+            return unittest.TestSuite(test for group in tests for test in group
+                                      if isinstance(test, Turns) == turns)
     unittest.main(verbosity=2)
