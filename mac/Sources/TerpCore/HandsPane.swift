@@ -11,6 +11,22 @@ public enum HandsPane {
     /// For what is said.
     public static func place(_ pane: String = name) -> String { "System Settings, Privacy & Security, \(pane)" }
 
+    public static func summary(_ reach: Trust.Reach, _ pane: String = name) -> String {
+        switch reach {
+        case .all: "Allowed"
+        case .some: "Allowed in selected apps"
+        case .none: "Needs permission in " + pane
+        }
+    }
+
+    public static func blockedDictation(_ reach: Trust.Reach, _ pane: String = name) -> String {
+        switch reach {
+        case .some: "To dictate here, add this app under “Choose Apps” in " + place(pane)
+        case .none: "Allow TerpPilot in " + place(pane)
+        case .all: "I couldn't confirm access to this app. Click in the text box and try dictating again."
+        }
+    }
+
     public static func help(_ app: String, bundled: Bool, _ reach: Trust.Reach, _ pane: String = name) -> String {
         let what = "To read the buttons and text of the window in front, and press them."
         switch reach {

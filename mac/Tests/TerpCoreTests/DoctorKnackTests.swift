@@ -204,19 +204,74 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
     }
     @Test func fromATerminalItDoesNotGuess() {
         let all = looked { $0.hands = .unknown; $0.mic = .unknown; $0.shortcut = nil }
-        for n in ["Accessibility", "Microphone allowed", "Shortcut"] { #expect(row(n, all)?.ok == false); #expect(row(n, all)?.needed == false) }
+        for n in ["Accessibility", "Microphone allowed", "Shortcut", "Dictation shortcut"] { #expect(row(n, all)?.ok == false); #expect(row(n, all)?.needed == false) }
         #expect(row("Accessibility", all)?.fix == Doctor.elsewhere)
+        let pen = row("Dictation shortcut", all)
+        #expect(pen?.seen.isEmpty == false && pen?.fix.isEmpty == false)
+        #expect(!TalkShortcut.pens.contains { pen?.seen.contains($0.name) == true })
+        #expect(pen?.seen != row("Dictation shortcut", looked { $0.dictation(preferred: nil, active: nil) })?.seen)
         #expect(Doctor.code(all) == 0)
+    }
+    @Test func talkCanRegisterWithoutDictation() throws {
+        for preferred in [nil, 0, -1] as [Int?] {
+            let all = looked { $0.dictation(preferred: preferred, active: nil) }
+            let talk = try #require(row("Shortcut", all))
+            let pen = try #require(row("Dictation shortcut", all))
+            #expect(talk.ok && talk.seen.contains("⌃⌥L"))
+            #expect(pen.mark == "NOTE" && !pen.needed && !pen.seen.isEmpty && !pen.fix.isEmpty)
+            #expect(row("Accessibility", all)?.ok == true && Doctor.code(all) == 0)
+            #expect(Doctor.spoken(all).lowercased().contains("dictation"))
+            #expect(Doctor.report(all, facts: [], names: [], secrets: []).contains("NOTE  Dictation shortcut"))
+        }
+    }
+    @Test func automaticDictationFallbackDoesNotHideSelectedAppAccess() throws {
+        let binding = HotKeyBinding<Int> { _ in true }
+        let bound = binding.selectPen(nil) { i in binding.select(i) { i == 1 ? i : nil } }
+        let all = looked {
+            $0.accessibility(.some)
+            $0.dictation(preferred: nil, active: bound?.index)
+        }
+        let pen = try #require(row("Dictation shortcut", all))
+        #expect(pen.mark == "NOTE" && pen.seen.contains("⌃⌥E"))
+        #expect(row("Shortcut", all)?.ok == true && Doctor.code(all) == 0)
+        let spoken = Doctor.spoken(all), report = Doctor.report(all, facts: [], names: [], secrets: [])
+        #expect(spoken.contains("Control Option E") && spoken.contains("Choose Apps"))
+        #expect(report.contains("⌃⌥E") && report.contains("selected apps"))
+    }
+    @Test func failedDictationSwitchReportsTheRetainedKeyUntilRetry() throws {
+        let binding = HotKeyBinding<Int> { _ in true }
+        func choose(_ preferred: Int, free: Int) -> [Doctor.Check] {
+            let bound = binding.selectPen(preferred) { i in binding.select(i, refresh: true) { i == free ? i : nil } }
+            return looked { $0.dictation(preferred: preferred, active: bound?.index) }
+        }
+        let healthy = choose(1, free: 1)
+        let chosen = try #require(row("Dictation shortcut", healthy))
+        #expect(Doctor.spoken(healthy).contains("Control Option E registered"))
+        #expect(!Doctor.verdict(healthy).contains("Check the dictation shortcut"))
+        #expect(chosen.ok && chosen.seen.contains("⌃⌥E"))
+        let failed = choose(0, free: 1)
+        let held = try #require(row("Dictation shortcut", failed))
+        #expect(held.mark == "NOTE" && held.seen.contains("⌃⌥E") && !held.fix.isEmpty)
+        #expect(Doctor.code(failed) == 0 && Doctor.spoken(failed).contains("Control Option E"))
+        #expect(Doctor.report(failed, facts: [], names: [], secrets: []).contains("⌃⌥E"))
+        let retried = choose(0, free: 0)
+        let restored = try #require(row("Dictation shortcut", retried))
+        #expect(restored.ok && restored.seen.contains("⌃⌥D") && !restored.seen.contains("⌃⌥E"))
+        #expect(!Doctor.spoken(retried).contains("Control Option E"))
+        #expect(Doctor.spoken(retried).contains("Control Option D registered"))
     }
     @Test func selectedAppsAreAChoiceAndTheShortcutStillWorks() throws {
         let limited = Trust.reach(any: true, all: false)
-        let all = looked { $0.accessibility(limited) }
+        let all = looked { $0.accessibility(limited); $0.dictation(preferred: nil, active: 0) }
+        let pen = try #require(row("Dictation shortcut", all))
+        #expect(pen.ok && pen.seen.contains("⌃⌥D") && pen.fix.isEmpty)
         let access = try #require(row("Accessibility", all))
         #expect(access.mark == "NOTE" && !access.ok && !access.needed)
         #expect(access.fix.contains("dictation") && access.fix.contains("Choose Apps"))
         #expect(!access.fix.contains("Override System Protections"))
         #expect(row("Shortcut", all)?.ok == true && Doctor.code(all) == 0)
         #expect(Doctor.verdict(all).contains("selected apps"))
+        #expect(Doctor.spoken(all).contains("Control Option D registered"))
         #expect(Doctor.spoken(all).contains("selected apps") && Doctor.spoken(all).contains("Choose Apps"))
         let report = Doctor.report(all, facts: [], names: [], secrets: [])
         #expect(report.contains("NOTE  Accessibility: access is limited to selected apps"))
@@ -317,7 +372,56 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
             }
         }
     }
-    @Test func picturesOnlyIfWanted() { #expect(row("Pictures of windows", looked { $0.picture = .no }) == nil) }
+    @Test(arguments: [false, true]) func antigravityUsesWordsEvenWithPicturesOn(_ pictures: Bool) throws {
+        let checks = looked {
+            $0.brain = "Gemini, through Antigravity"; $0.windowInput = .antigravity
+            $0.picture = .no; $0.pictures = pictures
+        }
+        let access = try #require(row("Screen Recording", checks))
+        #expect(access.mark == "NOTE" && Doctor.code(checks) == 0)
+        #expect(access.seen.contains("reading drawn text") && access.seen.contains("text only") && access.seen.contains("Google"))
+        #expect(access.fix.contains("Screen & System Audio Recording") && !access.fix.contains("Pictures"))
+        #expect(row("Pictures of windows", checks) == nil)
+    }
+    @Test func screenAccessAndImageSharingAreSeparate() throws {
+        let name = "Screen Recording"
+        let local = try #require(row(name, looked()))
+        #expect(local.ok && local.seen.contains("on this Mac") && !local.seen.contains("send pictures"))
+        let text = looked { $0.picture = .no; $0.pictures = true; $0.windowInput = .textServer }
+        #expect(row(name, text)?.mark == "NOTE" && Doctor.code(text) == 0)
+        let off = looked { $0.picture = .no; $0.windowInput = .images }
+        #expect(row(name, off)?.seen.contains("Pictures off") == true && Doctor.code(off) == 0)
+        let on = looked { $0.picture = .no; $0.pictures = true; $0.windowInput = .images }
+        #expect(row(name, on)?.bad == true && Doctor.code(on) == 1)
+        let allowed = try #require(row(name, looked { $0.pictures = true; $0.windowInput = .images }))
+        #expect(allowed.ok && allowed.seen.contains("send pictures"))
+        let terminal = looked { $0.picture = .unknown; $0.pictures = true; $0.windowInput = .images }
+        #expect(row(name, terminal)?.fix == Doctor.elsewhere && Doctor.code(terminal) == 0)
+    }
+    @Test(arguments: [false, true])
+    func missingSpeechModelCompetesOnlyWithRequiredScreenAccess(_ pictures: Bool) {
+        let all = looked {
+            $0.picture = .no; $0.pictures = pictures; $0.windowInput = .images
+            $0.speech = true; $0.mic = .yes; $0.microphone = true; $0.model = false
+        }
+        let spoken = Doctor.spoken(all)
+        #expect(Doctor.text(all).contains(Doctor.captureFix))
+        if pictures {
+            #expect(Doctor.code(all) == 1 && spoken.hasPrefix("One thing is not right. Screen Recording:"))
+        } else {
+            #expect(Doctor.code(all) == 0 && spoken.contains("Speech recognition:"))
+            #expect(spoken.contains("Talk online to request the Apple speech model") && !spoken.contains("Screen Recording"))
+        }
+    }
+    @Test func optionalScreenAdviceYieldsOnlyToActionableNotes() {
+        let voice = looked { $0.picture = .no; $0.automation = [("Finder", .unknown)]; $0.voice = false }
+        #expect(Doctor.spoken(voice).contains("English voice:"))
+        let screen = looked { $0.picture = .no }
+        #expect(Doctor.spoken(screen).contains("Screen & System Audio Recording"))
+        let terminal = looked { $0.picture = .unknown }
+        #expect(Doctor.spoken(terminal).contains("macOS answers for the program"))
+        #expect(!Doctor.spoken(terminal).contains("Screen & System Audio Recording"))
+    }
     @Test func accessibilityAndLocationAgreeForTemporaryCopies() throws {
         for path in ["/var/folders/x/T/AppTranslocation/1234/d/Renamed.app", "/Volumes/Installer/Renamed.app"] {
             let checks = looked { $0.place = path; $0.readOnly = true; $0.hands = .no }
@@ -350,6 +454,25 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
 }
 
 @Suite struct DoctorsReport {
+    @Test func sameVersionCanIdentifyDifferentMacBuilds() {
+        let base = ["CFBundleShortVersionString": "0.1.1", "CFBundleVersion": "2"]
+        let plain = "TerpPilot for Mac 0.1.1 (2)"
+        #expect(Doctor.buildDescription([:]) == "TerpPilot for Mac from a build folder")
+        #expect(Doctor.buildDescription(base) == plain)
+        for revision in ["123456abcdef", "abcde2345610", "123456abcdef-modified"] {
+            var info = base
+            info["TerpPilotRevision"] = revision
+            let line = Doctor.buildDescription(info)
+            #expect(line == plain + " · " + revision)
+            #expect(Doctor.report([], facts: [line], names: [], secrets: []).hasPrefix(line))
+        }
+        for unexpected in ["private/branch", "123456abcdef /Users/me", "abc", "123456abcdef\nprivate"] {
+            var info = base
+            info["TerpPilotRevision"] = unexpected
+            #expect(Doctor.buildDescription(info) == plain)
+        }
+    }
+
     private func clean(_ t: String) -> String { Doctor.clean(t, names: ["adal", "Ada Lovelace", "Ada’s MacBook Pro", "Adas-MacBook-Pro.local"], secrets: ["hunter2hunter2"]) }
     @Test(arguments: ["/Users/adal/My Secret Plans/tax.pdf", "at ~/Documents/Divorce Papers is", "file:///Users/other/Secret Thing/x", "/Volumes/Secret Disk", "https://secret.example.com/v1?key=abc", "http://me:secret@127.0.0.1:8080/v1", "Bearer secretsecretsecret", "sk-ant-secret0123456789", "token: secret",
                       "api_key=secret", "password = secret", "secret@example.com", "secret-box.local", "ollama at secret.ts.net", "ghp_secret0123456789abcdef", "eyJsecretsecret.abc.def", "\"/private/var/secret/a\"", "ssh://secret/x"])

@@ -43,8 +43,7 @@ import TerpCore
 
     private func open() {
         on = true; round += 1; quiet = false; ears.muted = false; turn = WakeTurn(); sieve.rest()
-        ears.expect([Wake.phrase])
-        let mine = round, start = ears.open(after: before)
+        let mine = round, start = ears.open(after: before, hints: [Wake.phrase])
         Task {
             let got = await start.value
             guard mine == self.round else { return }
