@@ -1902,7 +1902,81 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(o?.status == (stage == "same" ? .done : .stopped) && s.touched.count == (stage == "same" ? 1 : 0))
     }
 
-    @Test(arguments: [#"{"do":"click","id":1}"#, #"{"do":"point","x":500,"y":500,"on":"Knight"}"#])
+    @Test(arguments: ["rank during capture", "partial read", "disabled on read", "duplicate id", "stop during capture"])
+    func aFinalCaptureCannotAuthorizeAStaleChessButton(_ change: String) async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "e2")]
+        let (p, _) = pilot(Desk(s), [go, #"{"do":"click","id":1}"#])
+        var highlighted = false, captured = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { [weak p] _ in
+            if highlighted {
+                captured = true
+                if change == "rank during capture" { s.rows[0].label = "e4" }
+                if change == "stop during capture" { p?.halt() }
+            }
+            return see([("Your turn", 300, 100)])
+        }
+        s.onRead = { win in
+            guard captured else { return }
+            if change == "partial read" { win.partial = true }
+            if change == "disabled on read" { win.rows[0].enabled = false }
+            if change == "duplicate id", win.rows.count == 1 { win.rows.append(Row(id: 1, kind: .button, label: "e5")) }
+        }
+        let o = await p.run("Play a game of chess")
+        #expect(captured && s.pressed.isEmpty && s.touched.isEmpty)
+        #expect(o?.status == (change == "stop during capture" ? .stopped : .unproven))
+    }
+
+    @Test(arguments: ["rank", "removed", "disabled", "new id", "new role"])
+    func aHighlightedChessSquareMustStillBeTheSameControl(_ change: String) async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "e2")]
+        let (p, _) = pilot(Desk(s), [go, #"{"do":"click","id":1}"#])
+        p.sight = { _ in see([("Your turn", 300, 100)]) }
+        var highlighted = false
+        p.emit = { event in
+            guard case .touch(_, false) = event, !highlighted else { return }
+            highlighted = true
+            switch change {
+            case "rank": s.rows[0].label = "e4"  // Generic button wording strips digits.
+            case "removed": s.rows.removeAll()
+            case "disabled": s.rows[0].enabled = false
+            case "new id": s.rows[0].id = 2
+            default: s.rows[0].kind = .link
+            }
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted)
+        #expect(s.pressed.isEmpty && s.touched.isEmpty)
+    }
+
+    @Test(arguments: ["click", "point", "drag"], [false, true])
+    func aResultAtTheFinalCueBlocksTheMoveButATickingClockDoesNot(_ kind: String, _ mate: Bool) async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "e2")]
+        let move: String
+        switch kind {
+        case "click": move = #"{"do":"click","id":1}"#
+        case "point": move = #"{"do":"point","x":350,"y":700,"on":"e2"}"#
+        default: move = #"{"do":"drag","from":[350,700],"to":[350,500],"on":"e2 to e4"}"#
+        }
+        let (p, _) = pilot(Desk(s), [go, move])
+        var highlighted = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            // Only the picture reports the result. App, window and AX square stay the same.
+            let status = highlighted && mate ? "White won by checkmate" : "Your turn"
+            return see([(status, 300, 100), (highlighted ? "03:58" : "03:59", 720, 220)], highlighted ? 100 : 0)
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted)
+        #expect(s.pressed == (!mate && kind == "click" ? [1] : []))
+        #expect(s.touched.count == (!mate && kind != "click" ? 1 : 0))
+    }
+
+    @Test(arguments: [#"{"do":"click","id":1}"#, #"{"do":"point","x":500,"y":500,"on":"Knight"}"#,
+                      #"{"do":"drag","from":[350,700],"to":[350,500],"on":"e2 to e4"}"#])
     func stopAtTheLastCuePreventsTheMove(_ move: String) async {
         let s = blank()
         s.rows = [Row(id: 1, kind: .button, label: "Knight")]
