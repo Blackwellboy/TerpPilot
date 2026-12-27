@@ -1413,7 +1413,7 @@ def hunt(text, page, look, tabs, recent, desktop):
         if not tabs or look() is None or not wiki():
             return None                             # it is not in front, and it is none of the sites that are known here
         what = named[1] or named[2]
-    if placed(what, said, site, desktop) or (more := AGAIN.match(said)) and more[0] != "search for " and re.search(r"(?i)\bsearch\b.*\w(?:\W*[,;.!?]\s*search| search (?:for|up|on))\b", text):
+    if (not lesson and placed(what, said, site, desktop)) or (more := AGAIN.match(said)) and more[0] != "search for " and re.search(r"(?i)\bsearch\b.*\w(?:\W*[,;.!?]\s*search| search (?:for|up|on))\b", text):
         return None                                 # "search for cats, search for dogs" is two, "search for job search sites" is one
     if any(words.is_stop(p) or FIRST.search(p) or CORRECTS.match(" ".join(words.clean(p))) for p in re.split(r"(?<=[.!?\u2026])\s+", text.strip())[1:]):
         return None                                 # "Search for cats. Never mind.", "... Actually, dogs." and "... Copy the link first."
