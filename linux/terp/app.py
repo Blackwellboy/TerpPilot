@@ -253,6 +253,10 @@ class Assistant:
     def busy(self) -> bool:
         return self.phase in ("working", "holding")
 
+    @property
+    def needs_setup(self) -> bool:
+        return not self.settings.get("ready") and not self.parts.tests
+
     def show(self, page: str) -> None:
         """Opens this page of the window, or the box to type in."""
         self._do(self._show, page)
@@ -492,8 +496,8 @@ class Assistant:
     def _open(self) -> None:
         if self.open or self.closing:
             return
-        if not self.settings.get("ready") and self._shows and not self.parts.tests:
-            return self._show("home")                                          # first choose who thinks
+        if self._shows and self.needs_setup:
+            return self._show("home")                                          # resume setup before listening
         if self._nobody():
             return
         deaf = self.parts.deaf()

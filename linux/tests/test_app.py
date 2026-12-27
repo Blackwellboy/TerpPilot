@@ -1408,6 +1408,50 @@ def face(terp):
     return Face(terp, True, Ui())
 
 
+@pytest.mark.parametrize("action", ["talk", "shortcut", "reopen", "tray", "fallback"])
+def test_unfinished_setup_resumes_before_listening(terp, face, action):
+    terp.parts.tests = False                 # exercise first run with the fake desktop and voice
+    terp.settings["ready"] = False
+    if action == "shortcut":
+        terp.key(True)
+        terp.key(False)
+    elif action == "reopen":
+        terp.show("home")
+    elif action == "tray":
+        face.ui.on_open()
+    elif action == "fallback":
+        terp.show("settings")
+    else:
+        face.ui.on_talk()
+    assert until(lambda: face.ui.named("first_start") or face.ui.named("open_settings"))
+    assert face.ui.named("first_start") and not face.ui.named("open_settings")
+    assert not terp.settings["ready"] and not terp.state()["open"] and not terp.v.did
+
+    face.setting("ready", True)
+    if action == "shortcut":
+        terp.key(True)
+        terp.key(False)
+    else:
+        face.ui.on_talk()
+    assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
+def test_setup_keeps_settings_and_typing_available(terp, face):
+    terp.parts.tests = False
+    terp.settings.update(ready=False, ears="off")
+    terp.show("voice")
+    terp.show("type")
+    assert until(lambda: face.ui.named("show"))
+    assert face.ui.named("open_settings") == [(("voice",), {})]
+    assert face.ui.named("show")[-1][0] == ("typing",)
+    face.setting("ready", True)
+    terp.show("home")
+    face.ui.on_talk()
+    assert until(lambda: len(face.ui.named("show")) == 2)
+    assert face.ui.named("open_settings")[-1][0] == ("home",)
+    assert face.ui.named("show")[-1][0] == ("typing",) and "start" not in terp.v.did
+
+
 def test_window_shows_a_job(terp, face):
     terp.pilot.does["long"] = lambda p, g: time.sleep(.15) or Outcome("done", "Over", ms=1500)
     terp.said("long")

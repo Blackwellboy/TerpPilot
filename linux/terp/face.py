@@ -40,6 +40,7 @@ class Face:
         self.now: tuple = ()
         self.loud = self.speaking = False
         ui.on_submit, ui.on_stop, ui.on_talk, ui.on_quit = app.said, app.stop, app.toggle, app.quit
+        ui.on_open = lambda: app.show("home")
         ui.on_setting = self.setting
         ui.on_require_manual = app.require_manual
         app.watch(self.sync)
@@ -50,7 +51,7 @@ class Face:
 
     def run(self) -> None:
         try:
-            if not self.app.settings.get("ready") and not self.app.parts.tests:
+            if self.app.needs_setup:
                 self.ui.first_start()
             elif not self.quiet:
                 self.ui.open_settings("home")
@@ -69,8 +70,12 @@ class Face:
             if self.app.state()["phase"] == "holding" and self.app.manual_approval.is_set():
                 return                                    # keep the approval buttons available
             self.ui.show("typing")
+        elif page in ("brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about"):
+            self.ui.open_settings(page)
+        elif self.app.needs_setup:
+            self.ui.first_start()                       # Talk or a second launch before Done
         else:
-            self.ui.open_settings(page if page in ("home", "brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about") else "home")
+            self.ui.open_settings("home")
 
     def sync(self) -> None:
         s = self.app.state()

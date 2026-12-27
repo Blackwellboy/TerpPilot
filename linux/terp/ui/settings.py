@@ -253,6 +253,9 @@ class Window:
         page = dict(settings="brain", permissions="health", hotkey="screen").get(page, page)
         if page != "welcome" and page not in self.places:
             page = "home"
+        if page == self.page == "welcome":
+            self.win.present()                          # keep the step and any edits in progress
+            return
         again = page == self.page
         self.page = page
         self.draw(again)
@@ -996,10 +999,12 @@ class Window:
             parts += [title("What it needs", "Fix what is amber now or later. The rest works without it."), hold]
         elif s == 2:
             parts += [title("Who does the thinking?", "Short commands never need it. For longer ones, choose where the text of your window may go."), self._brains(True)]
+        elif self.host.get("ears") in ("none", "off"):
+            parts.append(title("Type your first request", "Click Done, then type “open the calculator” on the Home page."))
         else:
             k = classes(label(keys(self.host.get("hotkey", "ctrl+alt+l")), x=.5), "key", "big")
             k.set_halign(G.Align.CENTER)
-            parts += [title("Tap this and talk", "It works in every app. Say “open the calculator”, or “set a timer for ten minutes”. Say “stop” to end anything."), edge(k, 8, 8)]
+            parts += [title("Click Done, then tap this shortcut", "Say “open the calculator” or “set a timer for ten minutes”. Say “stop” to end anything."), edge(k, 8, 8)]
 
         def move(by):
             if s + by > 3:
