@@ -182,6 +182,8 @@ struct MCPSession {
     @ObservationIgnored private var pendingPenRetry = false
     @ObservationIgnored private var woken = false                // this call began with the phrase
     @ObservationIgnored private var jobVoice: UUID?
+    // Only the final receipt can outlive a live call closed for approval.
+    @ObservationIgnored private var approvalVoice: UUID?
     @ObservationIgnored private let desktop: MacDesktop
     @ObservationIgnored private let pilot: Pilot
     @ObservationIgnored private let key = Shortcut()
@@ -220,7 +222,10 @@ struct MCPSession {
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var jobBegan: Ears.CapturePoint?
     @ObservationIgnored private var job: Task<Void, Never>? {
-        didSet { jobBegan = job == nil ? nil : ears.capturePoint }
+        didSet {
+            jobBegan = job == nil ? nil : ears.capturePoint
+            if job != nil { approvalVoice = nil }
+        }
     }
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var pendingRetry = false
@@ -411,7 +416,7 @@ struct MCPSession {
     @ObservationIgnored private var trusted = false
 
     private func applied(_ old: Preferences) {
-        if liveMic != nil && (prefs.liveVoice != old.liveVoice || prefs.speaks != old.speaks || !prefs.sameBrain(as: old)
+        if (liveMic != nil || approvalVoice != nil) && (prefs.liveVoice != old.liveVoice || prefs.speaks != old.speaks || !prefs.sameBrain(as: old)
             || prefs.speechServer.enabled || prefs.speechServer.ttsEnabled) { hangUp() }
         // A pending prompt can become stricter, never looser. A yes may
         // already be waiting for a pause when the switch changes.
@@ -685,10 +690,11 @@ struct MCPSession {
     /// `keep`: the numbers on the screen, for the next time the key is held down.
     func hangUp(keep: Bool = false, closing: Task<Void, Never>? = nil) {
         beginning.clear()
-        if woken || liveMic != nil {
+        if woken || liveMic != nil || approvalVoice == voice.replyID {
             // A result still being computed must not start speaking in a later call.
             voice.stopReplies()
         }
+        approvalVoice = nil
         // Automatic end of a push-to-talk or wake-word turn keeps the offer.
         // An explicit hang-up still clears it.
         if !keep { discardCount() }
@@ -1534,7 +1540,7 @@ struct MCPSession {
         }
         if !speaking { finishPush() }
     }
-    func stopReading() { liveMic?.interruptReply(); voice.stopReplies() }
+    func stopReading() { approvalVoice = nil; liveMic?.interruptReply(); voice.stopReplies() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -1574,10 +1580,7 @@ struct MCPSession {
         if history.count > 500 { history.removeLast(history.count - 500) }
         store.save("history", history)
         overlay.rest()
-        var speech: UUID?
-        if let result = o.resultSpeech(redirected: instead) {
-            speech = speakResult(result, by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
-        }
+        let speech = speakReceipt(o.resultSpeech(redirected: instead), by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
         let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits
         late += left.lost.map { ($0, jobVoice) }
         past = (goal, o, mending, Date(), speech)
@@ -1714,7 +1717,13 @@ struct MCPSession {
         let what = guest.map { german ? "Für \($0): \(body)" : "For \($0): \(body)" } ?? body
         let more = german ? " Auf dem Bildschirm steht noch mehr." : " There is more on the screen."
         let wasLive = liveMic != nil
-        if wasLive { hangUp(keep: true) }
+        if wasLive {
+            // Retire playback, streams and queued replies with the old call.
+            // Never renew a job that was already silenced before the question.
+            let keepReceipt = job != nil && guest == nil && jobVoice == voice.replyID && open && !muted && prefs.speaks && !quiet && !locked
+            hangUp(keep: true)
+            if keepReceipt { approvalVoice = voice.replyID }
+        }
         questionID = UUID(); wants = step; buttonRequired = manual || prefs.buttonApprovals || wasLive
         mcpQuestion = manual && !skill ? questionID : nil
         skillQuestion = skill ? questionID : nil
@@ -1879,6 +1888,14 @@ struct MCPSession {
 
     private func put(_ l: String, _ s: String = "") { line = l; sub = s; yours = false; took = ""; shownAt = Date() }
     private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text) } }
+    private func speakReceipt(_ text: String?, by who: Tongue, localOnly: Bool) -> UUID? {
+        defer { approvalVoice = nil }
+        guard let text else { return nil }
+        guard let owner = approvalVoice else { return speakResult(text, by: who, localOnly: localOnly) }
+        guard !open, !opening, !halting, !locked, prefs.speaks, !quiet else { return nil }
+        return voice.result(text, from: owner, voice: prefs.voice, who, speed: prefs.voiceSpeed,
+                            wakeCall: nil, listening: false, localOnly: true)
+    }
     /// Preserve the spoken result without masking a second request with our echo.
     /// Approval prompts never go through this queue.
     private func speakResult(_ text: String, by who: Tongue, localOnly: Bool = false) -> UUID? {
@@ -2121,6 +2138,19 @@ struct MCPSession {
         settleStop(at: changedAt.addingTimeInterval(delay), quiet: quiet)
     }
     func demoJob(_ task: Task<Void, Never>?) { job = task; halting = false }
+    var demoVoice: Voice { voice }
+    func demoLiveJob() {
+        pretend(.working, open: true, "")
+        demoJob(Task {})
+        jobVoice = replyOwner.token(current: voice.replyID)
+        liveMic = LiveMicrophone() // Never connect or start capture.
+        liveSpeaking = true
+    }
+    func demoLiveReceipt(_ text: String) {
+        on(.said("late stream"))
+        job = nil
+        _ = speakReceipt(text, by: .en, localOnly: false)
+    }
     func demoPlayback(_ text: String) { macSpeaking = !text.isEmpty; spokenText = text }
     func demoHear(_ t: String, from start: Int64, to end: Int64, deliver: Bool = true) {
         let range = CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))

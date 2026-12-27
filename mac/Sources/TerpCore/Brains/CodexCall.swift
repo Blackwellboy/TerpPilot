@@ -1,5 +1,40 @@
 import Foundation
 
+/// A streamed answer can produce several sentences before WebRTC drains
+/// the first. Only the head has a reservation on the shared audio track.
+package struct LiveReplyQueue {
+    package struct Part {
+        package let key = UUID().uuidString
+        package let text: String
+        fileprivate let unheard: () -> Void
+    }
+
+    private var pending: [Part] = []
+    private var retired = false
+    package var current: Part? { pending.first }
+
+    package init() {}
+
+    package mutating func append(_ text: String, unheard: @escaping () -> Void) -> Bool {
+        guard !retired else { return false }
+        pending.append(Part(text: text, unheard: unheard))
+        return true
+    }
+
+    /// A stale event changes nothing. Only an unheard reservation falls
+    /// back to local speech. A deliberate interruption drops all pieces.
+    package mutating func finish(_ key: String, state: String) -> [() -> Void]? {
+        guard current?.key == key else { return nil }
+        if state == "drained" {
+            pending.removeFirst()
+            return []
+        }
+        retired = true
+        defer { pending.removeAll() }
+        return state == "unheard" ? pending.map(\.unheard) : []
+    }
+}
+
 public enum LiveVoice {
     /// At key-down it is too soon to distinguish a tap from a hold. Only the
     /// standard recognizer can drain a held phrase after the key is released.

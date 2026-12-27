@@ -18,8 +18,7 @@ import TerpCore
     private var ready = false
     private var pending = 0
     var sounding: ((Bool) -> Void)?
-    private var reply: (key: String, unheard: () -> Void)?
-    private var retired = false
+    private var replies = LiveReplyQueue()
 
     func verify() async throws {
         try Task.checkCancellation()
@@ -132,38 +131,47 @@ import TerpCore
     }
 
     @discardableResult func interruptReply() -> Bool {
-        guard let reply else { return false }
+        guard let reply = replies.current else { return false }
         finish(reply.key, state: "interrupted")
         return true
     }
 
     private func finish(_ key: String, state: String) {
-        guard let reply, key == reply.key else { return }
-        self.reply = nil
+        guard let local = replies.finish(key, state: state) else { return }
         if state != "drained" {
-            retired = true
             call.cancelSpeech()
             page?.evaluateJavaScript("replies?.cancel()")
         }
+        if replies.current != nil {
+            startReply() // keep the microphone in playback mode between sentences
+            return
+        }
         sounding?(false)
-        if state == "unheard" { reply.unheard() }
+        for speak in local { speak() }
     }
 
     func say(_ text: String, unheard: @escaping () -> Void) -> Bool {
-        guard ready, !retired, let page, !interruptReply() else { return false }
-        let key = UUID().uuidString
-        reply = (key, unheard)
-        sounding?(true)
+        let first = replies.current == nil
+        guard ready, page != nil, replies.append(text, unheard: unheard) else { return false }
+        if first {
+            sounding?(true)
+            startReply()
+        }
+        return true
+    }
+
+    private func startReply() {
+        guard let reply = replies.current, let page, ready else { return }
+        let key = reply.key
         page.callAsyncJavaScript("return replies.reserve(key)", arguments: ["key": key],
                                  in: nil, in: .page) { [weak self] result in
-            guard let self, self.reply?.key == key else { return }
+            guard let self, self.replies.current?.key == key else { return }
             if case .success(let value) = result, value as? Bool == true {
-                self.call.say(text)
+                self.call.say(reply.text)
             } else {
                 self.finish(key, state: "unheard")
             }
         }
-        return true
     }
 
     func close() {

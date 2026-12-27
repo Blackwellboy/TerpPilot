@@ -230,6 +230,52 @@ func liveStartupAlwaysReleasesItsHelper(_ reason: String) async throws {
         await ears.stop()
     }
 
+    @Test @MainActor func streamedSentencesWaitForTheirOwnPlayback() throws {
+        var queue = LiveReplyQueue()
+        var local: [String] = []
+        let answer = ["Mercury is closest to the Sun.", "Venus is next.", "Then Earth."]
+        for line in answer {
+            let added = queue.append(line) { local.append(line) }
+            #expect(added)
+        }
+        var keys = Set<String>()
+        for line in answer {
+            let part = try #require(queue.current)
+            #expect(part.text == line)
+            #expect(!keys.contains(part.key))
+            keys.insert(part.key)
+            let next = queue.finish(part.key, state: "drained")
+            #expect(next?.isEmpty == true)
+            let stale = queue.finish(part.key, state: "unheard")
+            #expect(stale == nil)
+        }
+        #expect(queue.current == nil && local.isEmpty)
+        let again = queue.append("A new answer.") {}
+        #expect(again)
+    }
+
+    @Test(arguments: ["unheard", "interrupted"])
+    @MainActor func onlyUnheardSentencesFallBackInOrder(_ state: String) throws {
+        var queue = LiveReplyQueue()
+        var local: [Int] = []
+        for n in 1...3 {
+            let added = queue.append("Sentence \(n)") { local.append(n) }
+            #expect(added)
+        }
+        let first = try #require(queue.current)
+        _ = queue.finish(first.key, state: "drained")
+        let second = try #require(queue.current)
+        let result = queue.finish(second.key, state: state)
+        let fallback = try #require(result)
+        for speak in fallback { speak() }
+        #expect(local == (state == "unheard" ? [2, 3] : []))
+        #expect(queue.current == nil)
+        let stale = queue.finish(second.key, state: "drained")
+        #expect(stale == nil)
+        let late = queue.append("Late.") {}
+        #expect(!late)
+    }
+
     // The same JS runs in the WebRTC page. Drive events and timers without
     // an account, an audio device or real time.
     @Test @MainActor func playbackCannotReviveAnInterruptedReply() throws {
