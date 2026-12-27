@@ -452,6 +452,27 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         }
     }
 
+    @Test func aQuotedTitleNeverChoosesAnArbitrarySong() throws {
+        for title in [#""A Song""#, "“Some Music”", "‘A Song’", "'Any Song'", "«A Track»", "„A Song“", "`A Song`", "「A Song」"] {
+            var pending = Words.Beginning()
+            let start = pending.take("How about…", listening: true)
+            #expect(start == nil)
+            let paired = pending.take("Playing \(title)?", listening: true)
+            let joined = try #require(paired)
+            #expect(joined.contains(title))
+            for goal in [joined, "Play \(title)", "Play \(title) on Apple Music"] {
+                #expect(!Reflexes.wantsSong(goal))
+                let hit = Reflexes.find(goal, screen: nil, desktop: nil, rows: { [] })
+                if case .step(let step) = hit {
+                    #expect(step["act"] != "play song" && step["act"] != "resume")
+                    if step["act"] == "play" { #expect(step["what"]?.isEmpty == false) }
+                }
+            }
+        }
+        #expect(Reflexes.find("Play “Music”", screen: nil, desktop: nil, rows: { [] }) == nil)
+        #expect(Reflexes.wantsSong("How about playing a song?"))
+    }
+
     @Test func aPausedSongSuggestionUsesMusicOnceAfterTheFinalWords() async throws {
         let d = Desk(Fake([])), services = Requests(), (p, brain) = pilot(d, [], services)
         var pending = Words.Beginning()

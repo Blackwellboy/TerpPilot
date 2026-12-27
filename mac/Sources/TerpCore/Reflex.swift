@@ -520,7 +520,12 @@ public enum Reflexes {
     /// What to do for these words in this window, or nothing. `rows` is only asked for when the words are about something in it.
     static func isErase(_ text: String) -> Bool { fixed.contains { $0.1 == .erase && $0.0.full(plain(text)) != nil } }
     private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to) )*(?:(?:how about )?(?:play|put on)|(?:how|what) about (?:playing|putting on))(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
-    static func wantsSong(_ text: String) -> Bool { anySong.full(Words.joined(text)) != nil }
+    // Preserve titles before normalization turns “A Song” into a request for anything.
+    // An apostrophe within a word is not a quotation mark.
+    static let songQuotes = Rule(#"["“”„‟‘‚‛«»‹›「」『』｢｣《》〈〉〝〞〟`＂]|(?<!\p{L})['’]|['’](?!\p{L})"#)
+    static func wantsSong(_ text: String) -> Bool {
+        anySong.full(Words.joined(text)) != nil && !songQuotes.has(text)
+    }
 
     // plain() drops "in Chrome" and leading "no". Match the complete request before either is lost.
     private static let chromeTab = Rule(#"(?:(?:hey|terp ?pilot|terp|please|can you|could you|would you),?\s+)*(?:open\s+(?:a\s+)?)?new\s+(?:(?:google\s+)?chrome\s+tab|tab\s+(?:in|on)\s+(?:google\s+)?chrome)(?:,?\s+please)?[.!?]?"#, .caseInsensitive)
@@ -770,6 +775,7 @@ public enum Reflexes {
         if w.count > 9 || joinedUp.has(said) { return nil }
         if paces.full(said) != nil { return rolling ? .pace(!said.contains("slow")) : nil }
         for (rule, what) in fixed where rule.full(said) != nil {
+            if what == pc("play"), songQuotes.has(text) { return nil }
             if case .page = what, screen?.isBrowser != true { return screen.flatMap { menuMatch(said, $0) } }
             if case .scroll(let way) = what { return screen == nil ? nil : rolling && ["up", "down"].contains(way) ? .roll(way, false) : what }
             return what

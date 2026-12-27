@@ -44,6 +44,18 @@ private func trouble(_ f: () throws -> Void) -> String { do { try f(); return ""
 @Suite struct MusicKnackTests {
     private func run(_ s: [String: String], _ j: Jukebox, _ m: Moment? = nil) throws -> String { try MusicKnack().serve(Step(s), m ?? Moment(store: temporary(), practice: false), j.box) }
 
+    @Test func aQuotedTitleCannotTurnIntoGenericPlayback() {
+        for title in [#""A Song""#, "“Some Music”", "«A Track»", "„A Song“", "`Some Music`"] {
+            for goal in ["Play \(title)", "Play \(title) on Spotify"] {
+                if let step = heard(goal) {
+                    #expect(step["act"] == "play" && step["what"]?.isEmpty == false)
+                }
+            }
+        }
+        #expect(heard("Play some music")?["act"] == "play")
+        #expect(heard("Play “Silver River” on Spotify")?["what"] == "Silver River")
+    }
+
     @Test(arguments: [("What song is this?", "now", ""), ("what's playing right now", "now", ""), ("who sings this", "now", ""), ("what's the name of this song", "now", ""), ("What's playing on Spotify?", "now", ""),
                       ("shuffle on", "shuffle", "on"), ("turn off shuffle", "shuffle", "off"), ("turn shuffle on on Spotify", "shuffle", "on"), ("repeat this song", "repeat", "one"), ("turn repeat off", "repeat", "off"),
                       ("Like this song", "like", ""), ("add this song to my favorites", "like", ""), ("unlike this song", "unlike", ""),

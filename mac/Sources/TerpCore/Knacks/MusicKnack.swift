@@ -89,6 +89,7 @@ struct MusicKnack: Knack {
         let heard = Words.joined(text)
         if Self.here.all(heard).count > Self.here.all(said).count { return nil }
         guard let s = Self.simple(said) ?? Self.wish(said), !Self.hour.has(s["what"] ?? "") else { return nil }
+        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", Reflexes.songQuotes.has(text) { return nil }
         var out = s
         for k in ["what", "by"] { if let w = s[k], !w.isEmpty { out[k] = Self.rnb.replace(Words.original(w, in: text), "R&B") } }       // with its accents
         out["do"] = "music"
