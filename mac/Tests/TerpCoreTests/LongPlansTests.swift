@@ -610,6 +610,44 @@ import Testing
         return s
     }
 
+    @Test(arguments: ["resume", "replay", "dialog"])
+    func chromeCanPauseImmediatelyAfterChoosingTheImage(_ mode: String) async {
+        let s = instanceForm()
+        s.app = "Google Chrome"; s.bundle = "com.google.Chrome"
+        s.rows[1].radioGroup = 20
+        s.rows[2].radioGroup = 20; s.rows[2].selected = true
+        s.rows.append(Row(id: 6, kind: .button, label: "Continue", web: true))
+        s.rows.append(Row(id: 7, kind: .button, label: "Submit", web: true))
+        s.onPress = { page, row in
+            if row.id == 2 { page.rows[1].selected = true; page.rows[2].selected = false }
+        }
+        let goal = "Prepare a draft instance with Ubuntu and disk size 32. Do not submit."
+        let look = #"{"do":"look"}"#
+        let image = #"{"do":"click","id":2,"on":"Ubuntu"}"# + "\n" + look
+        let disk = #"{"do":"set","id":4,"value":"32"}"# + "\n" + look
+        let done = #"{"do":"done","say":"Draft prepared.","expect":[{"id":4,"value":"32"}]}"#
+        // The image is the only verified edit. No field was filled before the pause.
+        let pause = [image] + Array(repeating: look, count: 7)
+        let (p, b) = pilot(Desk(s), pause + (mode == "replay" ? [image] : [disk, done]))
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .unproven && first?.say.contains("keep going") == true && p.continuesPlan("Continue"))
+        #expect(b.asked.count == pause.count && s.did == ["press Ubuntu"] && s.rows[3].value.isEmpty)
+        #expect(s.rows[1].selected == true && s.rows[2].selected == false)
+
+        if mode == "dialog" { s.dialog = ["Confirm changes?"] }
+        let next = await p.run("Continue", direct: true)
+        #expect(s.pressed == [2])
+        if mode == "resume" {
+            let prompt = b.asked.dropFirst(pause.count).first ?? ""
+            #expect(prompt.contains(goal) && prompt.contains("1 edit"))
+            #expect(next?.status == .done && s.did == ["press Ubuntu", "set Disk size=32"])
+            #expect(s.rows[3].value == "32" && !p.continuesPlan("Continue"))
+        } else {
+            #expect(next?.status == .ask && s.did == ["press Ubuntu"] && s.rows[3].value.isEmpty)
+            #expect(b.asked.count == pause.count + (mode == "dialog" ? 0 : 1))
+        }
+    }
+
     @Test(arguments: ["continue", "replay", "one answer", "voice turn", "app change", "hang up", "stop"])
     func aVerifiedImageChoiceKeepsTheFormGoingAndIsNotReplayed(_ mode: String) async {
         let s = instanceForm()
