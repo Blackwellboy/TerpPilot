@@ -1655,6 +1655,7 @@ struct MCPSession {
     /// `place`: what was said after it, while the job ran, is still to come.
     private func finish(_ goal: String, _ o: Pilot.Outcome, _ app: String, _ place: CMTime?, accepted: ContinuousClock.Instant) {
         rested()
+        let o = o.localizedReply(tongue)
         let timing = Record.Timing(o, since: accepted)
         took = o.status == .ask || timing.elapsedMS < 50 ? "" : String(format: "%.1f s", Double(timing.elapsedMS) / 1000)
         let words = o.say.isEmpty ? o.status == .stopped ? ui("Stopped", "Arrêté") : o.steps.last ?? ui("Done", "Terminé") : o.say
@@ -1968,7 +1969,7 @@ struct MCPSession {
     // MARK: telling
 
     private func put(_ l: String, _ s: String = "") { line = l; sub = s; yours = false; took = ""; shownAt = Date() }
-    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text) } }
+    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text, by: tongue == .fr ? .fr : .en) } }
     private func speakReceipt(_ text: String?, by who: Tongue, localOnly: Bool) -> UUID? {
         defer { approvalVoice = nil }
         guard let text else { return nil }
