@@ -887,6 +887,8 @@ def local_filenames():
             patch.object(tidy, "index", unavailable), patch.object(tidy.Reader, "look", unavailable), patch.object(os, "scandir", unavailable):
         hit = ask("Search my computer for Budget 42.xlsx.")
         assert hit.count("Budget") == 1 and "Budget 42.xlsx in Accounts" in hit and not app.found and not app.every
+        assert "Budget 42.xlsx in Accounts" in ask("Okay. Search my computer for Budget.xlsx.")
+        assert "Budget 42.xlsx in Accounts" in ask('Thanks. Look for "Budget 42.xlsx" on my computer.')
         assert "off the web" in ask('Search my computer for "Budget" on Google')
         assert "off the web" in ask('Search all of my files for "Budget" on YouTube')
         assert "off the web" in ask('Search for "Budget" on my computer on Google')
@@ -903,6 +905,7 @@ def local_filenames():
                     assert not app.found and not app.every
                 assert "off the web" in ask('Search my Work vault for "Budget" on Google')
                 lookup.assert_called_once()
+            assert "off the web" in ask('Okay. Search my computer for "Budget 42.xlsx" on Google.')
             for request in ('Search my Documents folder for "Budget" on Google', 'Search for "Budget" in my Downloads folder on YouTube',
                             'Search my Obsidian vault for "Budget" on Google', 'Search my local files for "Budget" on Google'):
                 assert "off the web" in ask(request)
@@ -926,12 +929,18 @@ def local_filenames():
         with patch.object(files, "dirs", {"Accounts": [backup]}):
             assert "No matching filename" in ask('Search for "Budget 42.xlsx" on my computer')
             assert "No matching filename" in ask("Search my PC for Budget 42.xlsx.")
+            assert "No matching filename" in ask("Search my PC for Budget 42.xlsx, please.")
             assert "Budget 42.xlsx.bak" in ask("Search my files for Budget 42")
         with patch.object(files, "dirs", {"Accounts": [backup, rows[0]]}):
             hit = ask('Search my computer for "Budget 42.XLSX"')
             assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
-        with patch.object(files, "dirs", {"Accounts": [("Budget v2.0.xlsx", "xlsx", 300, 1, 1)]}):
-            assert "Budget v2.0.xlsx" in ask('Search my computer for "Budget v2.0"')
+        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1"):
+            with patch.object(files, "dirs", {"Accounts": [(f"Budget {version}.xlsx", "xlsx", 300, 1, 1)]}):
+                assert f"Budget {version}.xlsx" in ask(f'Search my computer for "Budget {version}"')
+        for name in ("Budget 42.7z", "Clip 42.3gp", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
+            with patch.object(files, "dirs", {"Accounts": [(name + ".bak", "bak", 300, 1, 1)]}):
+                assert "No matching filename" in ask(f'Search my computer for "{name}"')
+                assert "No matching filename" in ask(f"Search my computer for {name}")
         with patch.object(files, "filenames", unavailable):
             clause = "search my computer for Private"
             job.goal = job.spoken = "Open Notepad and then " + clause
@@ -939,6 +948,9 @@ def local_filenames():
             assert "Ask to search" in said(lambda: app.serve(dict(step, words="Private"), None))
             job.goal = job.spoken = 'Type "' + clause + '"'
             assert "Ask to search" in said(lambda: app.serve(step, None))
+            for prefix in ("Do not. ", "If I call. ", "The message says. "):
+                job.goal = job.spoken = prefix + clause
+                assert "Ask to search" in said(lambda: app.serve(step, None))
             job.goal = "Open Notepad and then " + clause
             job.spoken = "Open Notepad user: " + job.goal
             assert "Ask to search" in said(lambda: app.serve(step, None))
