@@ -72,7 +72,9 @@ DOTTED = r"\.(?:NET|Net|PDF|DOCX?|XLSX?|PPTX?|TXT|CSV|JSON|XML|HTML|CSS|EXE|ZIP|
 def names(text):
     for wrong, right in NAMES:
         text = wrong.sub(right, text)
-    return re.sub(rf"\s++(?!{DOTTED})([.,!?])(?=[A-Z](?![A-Z])|\s|$)\s*", r"\1 ", re.sub(rf"^(?:(?!{DOTTED})[\s.,;:!?\u2014-])+(?!\d)", "", text)).rstrip(" ")      # the voice service writes ". And then .So": the marks go where they belong. But " .NET" and " .PDF" are names
+    # Tidy a misplaced punctuation mark within a line. A second reading
+    # must not fold a dictated line break into the preceding shortcut.
+    return re.sub(rf"[^\S\r\n]++(?!{DOTTED})([.,!?])(?=[A-Z](?![A-Z])|[^\S\r\n]|\Z)[^\S\r\n]*+(?![\r\n])", r"\1 ", re.sub(rf"^(?:(?!{DOTTED})[\s.,;:!?\u2014-])+(?!\d)", "", text)).rstrip(" ")      # the voice service writes ". And then .So": the marks go where they belong. But " .NET" and " .PDF" are names
 
 
 # What people say in front of a stop without thinking, and behind it. "Yeah, stop" is one, "yeah, cancel it" can be the answer to a question

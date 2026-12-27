@@ -266,6 +266,8 @@ def rules():
     for heard, want in (("It is a, a cat.", "It is a cat."), ("A, a cat sat there.", "A cat sat there."), ("Yes. A a cat.", "Yes. A cat."), ("Vitamin A, a a good one.", "Vitamin A, a good one.")): check("but a word said twice still is: " + heard, written(heard), want)
     for text in ("Use .NET for it.", ".NET is what I use.", "Save it as a .PDF file."): check("the dot stays with its word: " + text, (written(text), dictate.words.names(text)), (text, text))
     check("and a mark that slipped still goes where it belongs", [dictate.words.names(t) for t in (". And then .So we go", "Hi , Bob", "And .Network is down")], ["And then. So we go", "Hi, Bob", "And. Network is down"])
+    for text in ("Control + .\nNext line.", "Hotkey: Shift + !\r\nNext line.", "Command + . \nNext line.", "First line\n.Second line"):
+        check("spacing a mark doesn't join separate lines", dictate.words.names(text), text)
     check("a word spelled out", [dictate.new_word(t) for t in ("Add Y-A-V-U-Z to my words.", "add Terp Pilot to my word list", "Add milk to the list.")], ["Yavuz", "Terp Pilot", None])
     said, same = "so i think we should not pay the 40 dollars because the lamp is broken", dictate.same_meaning
     for old, new in (("It is -5 degrees.", "It is 5 degrees."), ("The price is $25.", "The price is £25."), ("The fee is 5%.", "The fee is 5."), ("Set it to 2.5.", "Set it to 2/5."),

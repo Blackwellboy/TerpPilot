@@ -6,6 +6,7 @@ from here import ROOT, SCRATCH
 import json, shutil, sys, time
 sys.path.insert(0, ROOT); sys.stdout.reconfigure(encoding="utf-8")
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from habits import Declined, Habits, Trouble
 
@@ -36,6 +37,9 @@ class Host:
 
 class Mine(Habits):
     window = ""
+    def kin(self, child, owner): return False
+    def window_identity(self, hwnd): return hwnd
+    def can_return(self, child, owner): return child not in self.standing()
     def shown(self, hwnd=None):
         if self.window is None: raise Trouble("that window is private")
         return self.window
@@ -73,6 +77,7 @@ host, h = begin("goes", stream_mode=["open OBS", "wait until it says Ready", "op
 h.window = "Loading"; say(h, "stream mode"); time.sleep(.2)
 ok("it waits for the text", host.did == ["open OBS"] and h.running)
 h.window = "OBS Ready"; over(h); ok("and goes on once it is there", host.did == ["open OBS", "open Twitch"], host.did)
+ok("after a wait the same routine is still found", (h.quick("stream mode") or {}).get("name") == "stream mode"); h.close()
 host, h = begin("retry", stream_mode=["open OBS", "if it says Offline, open Twitch, otherwise mute Discord", "say all set"])
 h.window = "you are Offline"; host.answers["open Twitch"] = [FAIL]; say(h, "stream mode"); over(h)
 ok("a condition that is true, and its request fails: it stops there", host.did == ["open OBS", "open Twitch"] and "stopped at step 2 of 3" in host.told[-1], host.told)
@@ -188,7 +193,7 @@ ok("the planner hears that it stopped, while another one runs", h.running and "S
 host, h = begin("planner", stream_mode=FOUR); say(h, "let me teach you a routine called tea"); h.errands.append("what are the steps of stream mode"); say(h, h.errands[0]); h.errands.clear(); say(h, "open Audacity")
 ok("a step after something scheduled is noted", h.lesson.steps() == ["open Audacity"], h.lesson.steps()); h.close()
 host, h = begin("off", stream_mode=["if it says Offline, run tea", "mute Discord"], tea=[HELLO, "open Twitch"]); h.window, seen, do = "Offline", [], host.do
-host.do = lambda text: (seen.append((host.data / "habits.json").read_bytes()), do(text))[1]; say(h, "stream mode"); over(h); h.close()
+host.do = lambda text, **more: (seen.append((host.data / "habits.json").read_bytes()), do(text, **more))[1]; say(h, "stream mode"); over(h); h.close()
 again = Host("off again"); (again.data / "habits.json").write_bytes(seen[1]); g = Mine(again); g.window = "Offline"; say(g, "go on with stream mode"); over(g)
 ok("the PC went off inside an if: what was sent is not sent again", again.did == ["open Twitch", "mute Discord"], again.did); g.close()
 
@@ -245,12 +250,12 @@ host, h = begin("asks_inside", stream_mode=["if it says Offline, ask me before y
 ok("ask me first inside an if: a no pauses it", not host.did and h.state["course"]["how"] == "paused", h.state["course"]); say(h, "go on"); over(h)
 ok("and go on is the answer to it", host.did == ["open Twitch"], (host.did, h.state["course"])); h.close()
 host, h = begin("other_window", stream_mode=["wait until it says Ready", "type hello", "open Twitch"]); h.window, at, inner, told = "Loading", [7], host.do, []
-h.front = lambda: at[0]; host.do = lambda text, **more: (told.append(more), inner(text, **more))[1]; say(h, "stream mode"); time.sleep(.2); at[0] = 9; h.window = "Ready"; over(h)
+h.front, h.standing = lambda: at[0], lambda: {7, 9}; host.do = lambda text, **more: (told.append(more), inner(text, **more))[1]; say(h, "stream mode"); time.sleep(.2); at[0] = 9; h.window = "Ready"; over(h)
 ok("after a wait the steps are for the window he waited for", [x.get("window") for x in told] == [7, 7], told); h.close()
 def waits(name, *steps, does=None, moves=None):
     """Which window each step is told, when he goes to window 9 while it waits. moves: what a step does to (the one in front, those there are)."""
     host, h = begin(name, stream_mode=["wait until it says Ready", *steps]); h.window, at, inner, told = "Loading", [7, {7, 9}], host.do, []
-    h.front, h.standing, h.kin = lambda: at[0], lambda: set(at[1]), lambda a, b: a // 10 == b // 10
+    h.front, h.standing, h.kin = lambda: at[0], lambda: set(at[1]), lambda a, b: (a, b) in {(12, 7), (13, 12)}
     host.answers.update(does or {})
     def do(text, **more):
         told.append(more.get("window")); r = inner(text, **more)
@@ -263,9 +268,22 @@ ok("until one goes somewhere", waits("goes_on", "type hello", "open Twitch", "pr
 ok("also by bringing a program to another monitor, but not by moving this window there", [waits(f"monitor_{len(app)}", "type hello", "open Twitch", "press Enter", does={"open Twitch": dict(status="done", steps=[dict(do="pc", act="move", to="other", **app)])}) for app in (dict(app="Twitch"), {})] == [[7, 7, None], [7, 7, 7]])
 import native; home, native.home = native.home, {12: 11, 11: 7, 13: 0, 9: 0}.get
 ok("a dialog of a dialog belongs to the window, a second window of the program does not", [Habits.kin(n, 7) for n in (11, 12, 13, 9)] == [True, True, False, False]); native.home = home
-ok("a window that a step opened takes its place", waits("opens", "press save", "press Enter", moves={"press save": (12, {7, 9, 12})}) == [7, None])
-ok("and that one is kept when he goes away again", waits("opens_away", "press save", "type a", "type b", moves={"press save": (12, {7, 9, 12}), "type a": (9, {7, 9, 12})}) == [7, None, 12])
-ok("a window that is closed is let go", waits("shuts", "press close", "press Enter", moves={"press close": (9, {9})}) == [7, None])
+ok("the dialog that a step opened is named even while in front", waits("opens", "press save", "press Enter", moves={"press save": (12, {7, 9, 12})}) == [7, 12])
+ok("and that one is kept when he goes away again", waits("opens_away", "press save", "type a", "type b", moves={"press save": (12, {7, 9, 12}), "type a": (9, {7, 9, 12})}) == [7, 12, 12])
+ok("a dismissed dialog returns to its owner", waits("returns", "press save", "press Enter", "type hello", moves={"press save": (12, {7, 9, 12}), "press Enter": (7, {7, 9})}) == [7, 12, 7])
+ok("Save As closed while another app was in front returns to the document", waits("returns_away", "press save", "press Enter", "type hello", moves={"press save": (12, {7, 9, 12}), "press Enter": (9, {7, 9})}) == [7, 12, 7])
+ok("an unrelated new window cannot take over", waits("bystander", "press save", "type hello", moves={"press save": (14, {7, 9, 14})}) == [7, 7])
+ok("closing a window never sends the next key to another one", waits("shuts", "press close", "press Enter", moves={"press close": (9, {9})}) == [7])
+ok("a dialog cannot outlive the window it belonged to", waits("lost_owner", "press save", "type a", "type b", moves={"press save": (12, {7, 9, 12}), "type a": (12, {9, 12})}) == [7, 12])
+rows = [dict(window_id=7, pid=107), dict(window_id=9, pid=109)]
+desk = SimpleNamespace(windows=lambda age: list(rows) if age == 0 else [])
+bound = SimpleNamespace(host=SimpleNamespace(desktop=desk))
+with patch("habits.owner", side_effect={7: 107, 9: 109}.get):
+    ok("the owner's live row can be behind another window", Habits.standing(bound) == {7, 9})
+    rows.append(dict(rows[0]))
+    ok("two reports of the same handle cannot identify the owner", Habits.standing(bound) == {9})
+    rows.pop(); rows[0]["pid"] = 207
+    ok("an old handle belonging to a different process cannot identify the owner", Habits.standing(bound) == {9})
 for words_ in ("stop everything", "exit", "cancel everything", "don't continue"):
     host, h = begin("ends", stream_mode=[f"if it says Offline, {words_}", "open Twitch"]); h.window = "Offline"; say(h, "stream mode"); over(h)
     ok(f"if ..., {words_}: it ends there", not host.did and h.state["course"]["how"] == "finished", (host.did, h.state["course"])); h.close()
