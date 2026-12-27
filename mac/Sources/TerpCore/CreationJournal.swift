@@ -95,8 +95,9 @@ public struct CreationJournal: Sendable {
         if let expected {
             guard expected == context else { throw Unsure(WebCreation.uncertain) }
         } else {
-            // With no reliable resource name, only the original page can clear it.
-            guard !page.isEmpty, entry.page == state.tag("page " + page) else { throw Unsure(WebCreation.uncertain) }
+            // A shared console URL cannot turn an unknown earlier job into a
+            // known new one. Only an equally unspecific review on that page fits.
+            guard context == nil, !page.isEmpty, entry.page == state.tag("page " + page) else { throw Unsure(WebCreation.uncertain) }
         }
         return Review(site: origin, resource: expected)
     }

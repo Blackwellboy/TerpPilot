@@ -113,7 +113,7 @@ struct WebCreation {
     }
 
     private static let review = Rule(#"\b(?:review|confirmation|confirm|summary|configuration)\b"#, .caseInsensitive)
-    private static let setting = Rule(#"\b(?:boot disk|machine type|os image|monthly cost|estimated cost|hourly rate|billing|instance shape)\b"#, .caseInsensitive)
+    private static let setting = Rule(#"\b(?:boot (?:disk|volume|drive)|machine type|os image|monthly cost|estimated cost|hourly rate|billing|instance shape)\b"#, .caseInsensitive)
 
     /// Some last steps contain only a summary and one plain Create button.
     /// A launcher on a search page or in a document chooser is still ordinary.

@@ -59,7 +59,8 @@ import Testing
         #expect(!asked && other.did.isEmpty)
     }
 
-    @Test func aReadOnlySummaryCannotBypassAPendingCreateAfterRestart() async {
+    @Test(arguments: [false, true])
+    func aReadOnlySummaryCannotBypassAPendingCreateAfterRestart(_ volume: Bool) async {
         let store = temporary()
         defer { try? FileManager.default.removeItem(at: store.folder) }
         let (form, first) = launch(store, window: 1)
@@ -68,14 +69,35 @@ import Testing
 
         let (summary, retry) = launch(store, window: 2, receipt: true)
         summary.url = "https://console.example.test/instances/review"
-        summary.title = "Review instance"
+        summary.title = volume ? "Create instance" : "Review instance"
         summary.rows[0] = Row(id: 1, kind: .text, label: "Image: Debian", web: true)
-        summary.rows[1] = Row(id: 2, kind: .text, label: "Boot disk: 20 GB", web: true)
+        summary.rows[1] = Row(id: 2, kind: .text, label: volume ? "Boot volume: 20 GB" : "Boot disk: 20 GB", web: true)
+        #expect(WebCreation.isReview(summary))
         var approved = false
         retry.approve = { _ in approved = true; return true }
         let result = await retry.run(goal, direct: true)
         #expect(!approved && summary.did.isEmpty)
         #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test func aSharedConsoleCannotClearAnUnknownWarningAsADatabase() async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (form, first) = launch(store, window: 1)
+        form.title = "Cloud Console"
+        _ = await first.run(goal, direct: true)
+        #expect(form.pressed == [3])
+        let journal = CreationJournal(store: store), site = "https://console.example.test:443"
+        let warning = try #require(try journal.pending(on: site))
+        let (page, retry) = launch(store, window: 2)
+        page.title = "Create database"
+        page.rows[2].label = "Create database"
+        var asked = false
+        retry.reviewCreation = { _ in asked = true; return true }
+        retry.approve = { _ in asked = true; return true }
+        _ = await retry.run("Create a database.", direct: true)
+        #expect(!asked && page.did.isEmpty)
+        #expect(try journal.pending(on: site) == warning)
     }
 
     @Test(arguments: [false, true])

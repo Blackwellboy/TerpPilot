@@ -59,6 +59,7 @@ import Testing
         let unknown = try journal.reserve(on: a, page: path)
         unknown.close()
         #expect(throws: Unsure.self) { try journal.review(unknown.entry, on: a, context: nil, page: a + "/other") }
+        #expect(throws: Unsure.self) { try journal.review(unknown.entry, on: a, context: .database, page: path) }
         #expect(try journal.review(unknown.entry, on: a, context: nil, page: path).resource == nil)
         let saved = try Data(contentsOf: store.folder.appendingPathComponent("pending-creates.json"))
         #expect(!String(decoding: saved, as: UTF8.self).contains("private-project"))
