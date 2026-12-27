@@ -20,6 +20,7 @@ from .core import Halt, Outcome, Step, Trouble, cut, flat
 log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
 COLD_PUSH = 30              # maximum wait for the first local model and its first result
+MISSED_FINAL = "I couldn't finish hearing that. Please try again or type it."
 CONTINUE = 12               # maximum gap between parts of a request
 ONSET_GRACE = .4            # up to six 32 ms windows plus two quiet ones before "reading" reaches the app
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
@@ -1347,11 +1348,15 @@ class Assistant:
                 if elapsed > COLD_PUSH:
                     self._hang_up()
                     if not self.busy:
-                        self._tell("I couldn't finish hearing that. Please try again or type it.", bad=True, aloud=False)
+                        self._tell(MISSED_FINAL, bad=True, aloud=False)
             elif elapsed > (.38 if still else 6):
                 self.settling = False
-                if self.partial and not self.speaking:
-                    self._commit(self.partial)
+                if self.partial:
+                    # A timeout isn't a final read. Keep an open question available for
+                    # the actual answer, even if the preview already sounded like "yes".
+                    self.partial, self.began, self.voice_onset = "", 0.0, 0.0
+                    if not self.busy and not self.job and not self.tried and not self._talks():
+                        self._tell(MISSED_FINAL, bad=True, aloud=False)
                 self._finish_push()
         elif self.end_after:
             self._finish_push()

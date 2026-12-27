@@ -947,6 +947,53 @@ def paused_call(monkeypatch):
     return a, clock, sent
 
 
+def warm_release(a, clock, preview):
+    """A warm recognizer has a preview on key-up and is still reading the final."""
+    a.parts.voice.cold_hold = a.parts.voice.capture_done = False
+    a.parts.voice.can_hear_reply = True
+    a.pressed, a.pushing, a.is_down = clock.now, True, True
+    onset = clock.now + .1
+    a.parts.voice.current_reply = lambda began: began == onset
+    clock.now += 1
+    a.captured(preview, False, onset)
+    assert a.partial == preview
+    a._key_up(None)
+    a.voice_is("reading")
+    assert a.settling and a.end_after
+    return onset
+
+
+@pytest.mark.parametrize("answer", ["No.", "Stop.", "Yes."])
+def test_release_timeout_cannot_answer_from_a_preview(paused_call, answer):
+    from terp.app import Next
+
+    a, clock, sent = paused_call
+    a.job = Next("send the draft")
+    replies = []
+    a._ask("Send the draft?", replies.append)
+    onset = warm_release(a, clock, "Yes.")
+    clock.now += 6.1
+    a._tick()
+    assert not replies and not sent and a.phase == "holding" and a.open
+    assert not a.settling and not a.partial
+    a.captured(answer, answer != "Stop.", onset)  # even a preview of Stop is enough
+    assert replies == [answer == "Yes."] and not sent
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_release_timeout_cannot_send_an_unfinished_command(paused_call, late):
+    a, clock, sent = paused_call
+    onset = warm_release(a, clock, "Send the draft to Ada")
+    assert not sent
+    clock.now += 6.1 if late else .5
+    a._tick()
+    assert not sent
+    if late:
+        assert not a.open and not a.partial and a.failed and "try again" in a.line.lower()
+    a.captured("Send the draft to Ada tomorrow", True, onset)
+    assert sent == ([] if late else ["Send the draft to Ada tomorrow"])
+
+
 @pytest.mark.parametrize("tail, expected", [
     ("stop talking", "Remind me tomorrow to stop talking"),
     ("Type everything I say.", "Remind me tomorrow to Type everything I say."),
