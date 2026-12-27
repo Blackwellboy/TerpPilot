@@ -24,6 +24,8 @@ public struct Row: Sendable, Equatable {
     var clippedTextHash: Int?
     public var hint: String
     public var selected: Bool?
+    /// Reader-local AX identity for a verified direct radio group, never part of the prompt.
+    var radioGroup: Int? = nil
     public var enabled: Bool
     public var frame: CGRect            // in points, origin at the top left of the main screen
     public var url: String

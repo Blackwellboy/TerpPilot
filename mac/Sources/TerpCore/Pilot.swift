@@ -76,6 +76,9 @@ public final class Pilot: @unchecked Sendable {
     /// Count requests at the Brain boundary, including ones that fail. A
     /// detached worker may outlive Stop, so it holds only its own run's counter.
     private final class Requests: @unchecked Sendable {
+        let quick: Bool
+        init(quick: Bool = false) { self.quick = quick }
+
         private let lock = NSLock()
         private var ended = false, total = 0, plans = 0
 
@@ -236,6 +239,9 @@ public final class Pilot: @unchecked Sendable {
     static func quitsOpenedApp(_ text: String) -> Bool { quitLast.full(Words.joined(text)) != nil }
 
     private var pauseVersion = 0, paused: PlanProgress.Pause?
+    // After discarding an offered checklist, remember only that a bare
+    // “Continue” needs clarification. Never press a button by that name.
+    private var lostOffer = false
 
     /// Only a complete, direct request may pick up a checked task. A partial
     /// recognition, another program or a routine can't spend this opportunity.
@@ -243,13 +249,26 @@ public final class Pilot: @unchecked Sendable {
     private static let pickUp = Rule(#"(?:please )?(?:(?:finish|continue with) (?:the|my|that) (?:task|checklist|plan)|(?:carry on|continue|pick up) (?:from )?where (?:you|we) left off)(?: please)?"#)
     public func continuesPlan(_ request: String) -> Bool {
         let command = Words.joined(request)
-        if Self.pickUp.full(command) != nil { return lock.withLock { paused != nil } }
+        let offered = lock.withLock { paused != nil || lostOffer }
+        if Self.pickUp.full(command) != nil { return offered }
         guard Self.continuation.full(command) != nil else { return false }
         // Keep ordinary "Continue" buttons and spoken answers working.
-        return !["go on", "continue"].contains(command) || lock.withLock { paused != nil }
+        return !["go on", "continue"].contains(command) || offered
     }
 
-    public func forgetPlan() { lock.withLock { paused = nil; pauseVersion += 1 } }
+    public func forgetPlan() {
+        lock.withLock {
+            if paused != nil { lostOffer = true }
+            paused = nil
+            pauseVersion += 1
+        }
+    }
+
+    // A resume consumes the pause before reading the form. If the check
+    // fails, a repeated “Continue” must still not press a page button.
+    private func stalePlan() {
+        lock.withLock { if paused == nil { lostOffer = true } }
+    }
     public func forgetOpenedApp(keepPlan: Bool = false) {
         lock.withLock {
             lastApp = nil; conversation += 1
@@ -340,7 +359,9 @@ public final class Pilot: @unchecked Sendable {
 
     private func finish(_ status: Status, _ say: String, aloud: Bool = true, keepingPlan: Bool = false) -> Outcome {
         lock.withLock {
-            if !keepingPlan { paused = nil }
+            // A quick probe can finish for a guest or return a clarification.
+            // Only run() knows whether a direct shortcut actually replaced the offer.
+            if !requests.quick && !keepingPlan { paused = nil }
             real = job
             lastApp = status == .done && !guest && startedIn == conversation && !self._halted ? openedHere : nil
         }
@@ -356,10 +377,21 @@ public final class Pilot: @unchecked Sendable {
     /// `guest`: it comes from another program. None of its words count as the user's then, see `Guests`.
     public func run(_ goal: String, talk: [String] = [], quick: Bool = false, armed: Bool = false, more: Bool = false, guest: Bool = false, fix: Slips.Fix? = nil, marked: String? = nil, markedTarget: Dictation.Target? = nil, direct: Bool = false) async -> Outcome? {
         if !armed { arm() }
-        let these = Requests()
-        lock.withLock { requests = these }
+        let these = Requests(quick: quick)
+        let before = lock.withLock { requests = these; return pauseVersion }
         let result = await execute(goal, talk: talk, quick: quick, more: more, guest: guest, fix: fix, marked: marked, markedTarget: markedTarget, direct: direct)
-        if quick && result != nil && !guest { lock.withLock { sideQuestion = nil } }
+        if quick, let result, !guest {
+            lock.withLock {
+                sideQuestion = nil
+                // A partial transcript may be a probe. Only a completed new
+                // request retires an earlier offer, never a newer pause.
+                if direct && !more && fix == nil && marked == nil && before == pauseVersion
+                    && (result.status == .done || result.status == .answer) {
+                    paused = nil
+                    lostOffer = false
+                }
+            }
+        }
         return these.finish(result)
     }
     private func execute(_ goal: String, talk: [String], quick: Bool, more: Bool, guest: Bool, fix: Slips.Fix?, marked: String?, markedTarget: Dictation.Target?, direct: Bool) async -> Outcome? {
@@ -413,7 +445,10 @@ public final class Pilot: @unchecked Sendable {
         if continuing && quick { return nil }
         let (version, previous) = lock.withLock {
             let pending = paused
-            if !quick { paused = nil }
+            if !quick {
+                paused = nil
+                if interactive && !continuing { lostOffer = false }
+            }
             return (pauseVersion, pending)
         }
         if continuing {
@@ -421,6 +456,7 @@ public final class Pilot: @unchecked Sendable {
             guard let previous, let s = screen, (try? s.read()) != nil, !halted,
                   previous.stillApplies(s), desktop.current()?.key == s.key,
                   lock.withLock({ version == pauseVersion }) else {
+                if previous != nil { stalePlan() }
                 if halted { return finish(.stopped, "", aloud: false) }
                 return finish(.ask, "I don't have a matching unfinished checklist here. What should I do next?")
             }
@@ -1398,7 +1434,8 @@ public final class Pilot: @unchecked Sendable {
         }
     }
 
-    private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, checkingTab: String? = nil, stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}) async throws {
+    private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, checkingTab: String? = nil,
+                     stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}, willPress: (Screen, Row) -> Void = { _, _ in }) async throws {
         try check()
         guard let s = screen else { throw Trouble("there is no window in front; open an app first") }
         if let need = ["set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"][step.act], need == "path" ? step.strings(need).isEmpty : step.string(need) == nil { throw Trouble("\(step.act) needs \(need.json)") }          // null is no empty text
@@ -1463,6 +1500,7 @@ public final class Pilot: @unchecked Sendable {
         do {
             switch step.act {
             case "click":
+                willPress(s, row!)
                 try s.press(row!)
                 if row!.kind == .checkbox, approved == nil { let r = row!; keep { try s.read(); guard let now = s.row(r.id) else { throw Trouble("that box is not in the window any more") }; if now.selected != r.selected { try s.press(now) } } }
                 if !row!.kind.holdsText && !(typed != nil && row!.web) { typed = nil }
@@ -2700,6 +2738,7 @@ public final class Pilot: @unchecked Sendable {
         let recent = talk.isEmpty ? "" : "\nRecent talk (oldest first): " + talk.suffix(8).map { $0.cut(400).json }.joined(separator: ", ")
         var (window, shot) = await view(goal, brain)
         if let previous, !previous.stillApplies(screen) || desktop.current()?.key != screen?.key || lock.withLock({ pauseVersion != version }) {
+            stalePlan()
             return finish(.ask, "The window changed. Please tell me what to do here.")
         }
         // The job cannot inherit a newly started server between turns.
@@ -2739,6 +2778,7 @@ public final class Pilot: @unchecked Sendable {
         }
         func changedForm() -> Outcome {
             brain.stop()
+            if previous != nil { stalePlan() }
             return halted ? finish(.stopped, "", aloud: false) : finish(.ask, "The form changed. Please tell me what to do here.")
         }
         // Same allowance for a stalled plan. Only a new edit read back in
@@ -2803,7 +2843,15 @@ public final class Pilot: @unchecked Sendable {
                     }
                     if waits, Self.actions.subtracting(["scroll", "mark"]).union(Self.reaching).union(["run", "play", "shortcut", "each"]).contains(step.act) || step.act == "pc" || step.act == "mcp" || step.act == "skill" { throw Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask") }
                     if Self.actions.contains(step.act) {
-                        let edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
+                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen, trackingDefault: live == nil)
+                        // A selected or replaced radio may no longer produce an Edit.
+                        // Never let a fresh look turn an uncertain press into a retry.
+                        if step.act == "click", let s = screen, let id = step.id,
+                           s.rows.contains(where: { $0.id == id && $0.kind == .radio }),
+                           live != nil && edit == nil || !progress.prepareRadio(&edit, id: id, on: s) {
+                            brain.stop()
+                            return finish(.ask, "I can't verify a new choice here. Which option should I select?")
+                        }
                         if step.act == "type", live?.canAppend(screen) == false {
                             brain.stop()
                             return finish(.ask, "I can't verify the cursor is at the end. Where should the text go?")
@@ -2833,7 +2881,14 @@ public final class Pilot: @unchecked Sendable {
                             }
                         }
                         do {
-                            try await act(step, typing: typing, checkingTab: requiredTab, stillValid: { matchesForm() }, stillHere: stillThere)
+                            try await act(step, typing: typing, checkingTab: requiredTab, stillValid: {
+                                guard matchesForm() else { return false }
+                                guard let edit, edit.isRadio else { return true }
+                                guard let s = self.screen else { return false }
+                                return edit.unchangedRadio(s) && s.currentPage == s.url
+                            }, stillHere: stillThere, willPress: { s, row in
+                                if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
+                            })
                         } catch {
                             if step.act == "type" { lostCursor = true }
                             throw error
@@ -2856,10 +2911,21 @@ public final class Pilot: @unchecked Sendable {
                         }
                         if let edit {
                             if live != nil {
-                                guard let s = screen, (try? s.read()) != nil,
+                                guard let s = screen, try await readEdit(edit, on: s),
                                       live?.accept(edit, on: s) == true, let live else { return changedForm() }
                                 // An immediately following scroll can hide the checked field.
                                 progress.accepted(edit, by: live, turn: turn + 1)
+                            } else if edit.isRadio {
+                                // The same reply may edit the next field. Verify the
+                                // radio before that edit changes the snapshot.
+                                guard let s = screen, try await readEdit(edit, on: s) else { return changedForm() }
+                                if edit.matches(s) {
+                                    progress.observe([edit], on: s, turn: turn + 1, resumable: resumable, clickIndex: ran.count - 1)
+                                } else {
+                                    // A choice can reveal a different form. Get a fresh
+                                    // plan before any further action on that page.
+                                    ending = Step(["do": "look"])
+                                }
                             } else { edits.append(edit) }
                         }
                     } else if step.act == "each" { try await each(step) }
@@ -3079,6 +3145,7 @@ public final class Pilot: @unchecked Sendable {
             let kept = lock.withLock {
                 guard !self._halted, version == pauseVersion else { return false }
                 paused = pause
+                lostOffer = false
                 return true
             }
             if kept {
@@ -3118,6 +3185,26 @@ public final class Pilot: @unchecked Sendable {
         let line = e.told(screen?.title)
         steps.append(line); ran.append(e); served += 1          // the host itself saw it come up
         emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(t))))
+    }
+
+    /// Mouse-up can return before the browser exposes the selection. Retry
+    /// only reads, and never look past a changed form to find a later match.
+    private func readEdit(_ edit: PlanProgress.Edit, on s: Screen) async throws -> Bool {
+        guard edit.isRadio else { return (try? s.read()) != nil }
+        for attempt in 0...3 {
+            try check()
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(80)) }
+            if Task.isCancelled { throw Halt() }
+            try check()
+            guard (try? s.read()) != nil else { return false }
+            try check()
+            guard let front = desktop.current(),
+                  front.key == s.key, front.bundle == s.bundle, !front.isClosed,
+                  s.currentPage == s.url else { return false }
+            try check()
+            if edit.alreadySelected || !edit.unchangedRadio(s) { return true }
+        }
+        throw Unsure("I couldn't verify the selection, so I didn't press it again")
     }
 
     /// Wait until the window stops changing, but never long.
