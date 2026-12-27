@@ -1283,9 +1283,13 @@ public final class Ears: @unchecked Sendable {
     }
 
     /// `before`: other ears that have to close first.
-    public func open(after before: Task<Void, Never>? = nil, hints initial: [String] = []) -> Task<Result<Void, Error>, Never> {
+    public func open(after before: Task<Void, Never>? = nil, hints initial: [String] = [],
+                     answering question: Bool = false) -> Task<Result<Void, Error>, Never> {
         lock.withLock {
             closeLocked()
+            // A wake phrase may open the microphone for an existing question.
+            // Set this before a single frame can reach the speech server.
+            answering = question
             hints = initial
             let sid = sessionID
             live = true; failed = false; accepting = true
@@ -1468,7 +1472,9 @@ public final class Ears: @unchecked Sendable {
         watch = nil
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
         let (a, p, r, w) = lock.withLock { () -> (SpeechAnalyzer?, AsyncStream<AnalyzerInput>.Continuation?, Task<Void, Never>?, Task<Void, Never>?) in
-            format = nil; answering = false
+            // closeLocked owns answer mode. Teardown may be for an older
+            // listener while a new question is already waiting for input.
+            format = nil
             warming = false; preRoll = []
             batching = false; invalidateBatch()
             let x = (analyzer, feed, reader, warmTask)

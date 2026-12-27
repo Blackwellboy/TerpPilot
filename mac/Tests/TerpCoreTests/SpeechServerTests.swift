@@ -331,6 +331,34 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func wakingForAnOpenQuestionKeepsItsAnswerLocal(dismissed: Bool) async {
+        let events = Events()
+        let ears = Ears(recognize: { _, _, _ in events.add("remote"); return "no" },
+                        local: { _ in events.add("local"); return "yes" })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        ears.cut(question: true)
+        let previous = ears.age
+        // Keep the physical microphone closed. Exercise the actual open path
+        // and deliver synthetic speech before releasing the old wake listener.
+        let (wait, gate) = AsyncStream<Void>.makeStream()
+        let before = Task { for await _ in wait {} }
+        let start = ears.open(after: before, answering: true)
+        if dismissed { ears.answered() }
+        #expect(ears.beginBatch())
+        let sound = [Float](repeating: 0.2, count: 4000)
+        ears.capture(sound, age: previous)
+        ears.capture(sound, age: ears.age)
+        await ears.flush()
+        let answer = ears.latest.flatMap { ears.consumeApproval($0) }
+        #expect(events.log == (dismissed ? ["remote"] : ["local"]))
+        #expect(answer?.text == (dismissed ? nil : "yes"))
+        let closing = ears.close()
+        gate.finish()
+        _ = await start.value
+        await closing.value
+    }
+
     @Test(arguments: ["answer", "reconfigure", "localFailure"])
     func confirmationCannotComeFromTheServer(_ action: String) async {
         let events = Events()

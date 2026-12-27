@@ -642,7 +642,7 @@ struct MCPSession {
         opening = true; endAfter = false; woken = false; settling = false; failed = false; typing = false
         voice.wakeReplies.clear()
         round += 1
-        let mine = round, start = ears.open(after: waker.close())
+        let mine = round, start = ears.open(after: waker.close(), answering: phase == .holding)
         if phase == .asleep { phase = .opening; put(ui("One moment")) }
         Task {
             let got = await start.value
