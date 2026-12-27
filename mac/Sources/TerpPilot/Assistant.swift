@@ -1013,7 +1013,7 @@ struct MCPSession {
             late = []
             put(notices.map(\.text).joined(separator: ". "))
             let current = voice.currentNotices(notices)
-            if !current.isEmpty { speak(current) }
+            if !current.isEmpty { speak(current, by: noticeVoice) }
         }
         if endingDictation != round, !awaitingStop, !heard.isEmpty, open, !muted, !speaking, !ears.transcribing, receipt === ears.latest {
             let still = Date().timeIntervalSince(changedAt)
@@ -1259,7 +1259,7 @@ struct MCPSession {
         if mode != nil { pilot.forgetOpenedApp() }
         switch mode {
         case .hush: quiet = true; stopReading(); return tell(ui("Quiet mode is on", "Le mode silencieux est activé"), aloud: false)
-        case .loud: quiet = false; return tell(ui("I can talk again", "Je peux de nouveau parler"))
+        case .loud: quiet = false; return tell(ui("I can talk again", "Je peux de nouveau parler"), by: noticeVoice)
         case .dictate where endAfter || isDown && pushing: return tell(ui("Tap the key instead of holding it, then say “dictation”", "Appuyez sur la touche au lieu de la maintenir, puis dites « dictée »"), aloud: false)          // the microphone is only open while the key is held
         case .dictate: dictating = true; book += 1; aiming = nil; written = written.filter { $0.key > book - 4 }; spoiled = spoiled.filter { $0 > book - 20 }; put(ui("Dictating"), ui("Say “done” to end")); return
         case nil: break
@@ -1610,12 +1610,18 @@ struct MCPSession {
         }
     }
     private func helped(_ goal: String, _ r: Helpers.Reply, from captured: Next.Reply) {
-        var say = r.say, out: String?
+        var say = r.say, out: String?, language = Tongue.en
         switch r.deed {
         case .none: break
         case .read: out = r.helper.map { Helpers.spoken($0.answer) }
         case .copy: if let h = r.helper { copy(h) }
-        case .save: if let h = r.helper { do { say = ui("I saved it in Downloads as \(try keep(h).lastPathComponent).", "Je l'ai enregistré dans Téléchargements sous le nom \(try keep(h).lastPathComponent).") } catch { say = "\(error)".capital + "." } }
+        case .save:
+            if let h = r.helper {
+                do {
+                    say = try Helpers.saveReply(language: tongue) { try keep(h) }
+                    language = noticeVoice
+                } catch { say = "\(error)".capital + "." }
+            }
         case .show: show("helpers")
         }
         // What a helper found is from the web. It is read out, and not passed on to the brain that writes steps.
@@ -1625,7 +1631,7 @@ struct MCPSession {
         store.save("history", history)
         put(say)
         if captured.token(current: voice.replyID, explicit: out != nil) != nil {
-            if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say) }          // explicitly requested even when the voice is off
+            if let out { voice.say(out, voice: prefs.voice, tongue, speed: prefs.voiceSpeed) } else { speak(say, by: language) }          // explicitly requested even when the voice is off
         }
         if !speaking { finishPush() }
     }
@@ -1968,7 +1974,11 @@ struct MCPSession {
     // MARK: telling
 
     private func put(_ l: String, _ s: String = "") { line = l; sub = s; yours = false; took = ""; shownAt = Date() }
-    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true) { failed = bad; put(text); if aloud { speak(text) } }
+    private var noticeVoice: Tongue { tongue == .fr ? .fr : .en }
+    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true, by language: Tongue = .en) {
+        failed = bad; put(text)
+        if aloud { speak(text, by: language) }
+    }
     private func speakReceipt(_ text: String?, by who: Tongue, localOnly: Bool) -> UUID? {
         defer { approvalVoice = nil }
         guard let text else { return nil }
@@ -2032,7 +2042,7 @@ struct MCPSession {
     private var talking: Bool { pen || !heard.isEmpty || woken && (wakeInput || !voice.wakeReplies.isEmpty) }
     private func announce(_ what: String, from captured: UUID) {
         if busy || speaking || locked || talking { late.append((what, prefs.speaks && !quiet ? captured : nil)) }
-        else { put(what); if captured == voice.replyID { speak(what) } }
+        else { put(what); if captured == voice.replyID { speak(what, by: noticeVoice) } }
     }
 
     // MARK: from the window
