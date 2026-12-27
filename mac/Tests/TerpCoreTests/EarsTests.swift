@@ -922,6 +922,27 @@ import Testing
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
     }
 
+    @Test(arguments: ["no", "."])
+    func anOverlappingRevisionBeforeTheQuestionWithdrawsTheOldYes(_ revision: String) throws {
+        let ears = Ears()
+        ears.got("open", segment(300, 1000), true)
+        ears.cut(question: true)
+        ears.got("yes", segment(1001, 1400), false)
+        let old = try #require(ears.latest)
+        ears.got("open", segment(300, 1000), true) // Disjoint old audio is harmless.
+        #expect(ears.latest === old)
+        ears.got(revision, segment(999, 1450), true)
+        #expect(ears.consumeApproval(old) == nil)
+        #expect(ears.finish(old) == nil)
+
+        // A valid correction must settle in its own right, even for the same text.
+        ears.got("yes", segment(1000, 1450), true)
+        let corrected = try #require(ears.latest)
+        #expect(!corrected.revises(old))
+        #expect(ears.consumeApproval(old) == nil)
+        #expect(ears.consumeApproval(corrected)?.text == "yes")
+    }
+
     @Test(arguments: [Int64(0), 300, 600, 900])
     func withdrawalKeepsOnlyOverlappingStopRevisions(_ start: Int64) throws {
         let ears = Ears(), first = segment(0, 600)
@@ -1053,6 +1074,28 @@ import Testing
             return false
         }
         #expect(told)
+        await ears.stop()
+    }
+
+    @Test func inputLossCannotSettleAnAnswerOrReviveItAfterRestart() async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        ears.cut(question: true)
+        ears.got("yes", segment(100, 400), false, session: 1)
+        let old = try #require(ears.latest)
+        let (wait, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let work = ears.inputChanged(session: 1) { _ in for await _ in wait {} }
+        let restart = try #require(work)
+        #expect(ears.consumeApproval(old) == nil)
+        #expect(ears.finish(old) == nil)
+        gate.finish()
+        await restart.value
+        ears.got("yes", segment(100, 400), true, session: 1)
+        #expect(ears.latest == nil)
+        ears.got("yes", segment(400, 800), true, session: 1)
+        let fresh = try #require(ears.latest)
+        #expect(ears.consumeApproval(fresh)?.text == "yes")
         await ears.stop()
     }
 

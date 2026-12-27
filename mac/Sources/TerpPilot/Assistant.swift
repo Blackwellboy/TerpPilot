@@ -1032,7 +1032,9 @@ struct MCPSession {
     private func takeHeard(finishing: Bool) -> Ears.Phrase? {
         guard let settled = receipt else { return nil }
         let phrase: Ears.Phrase?
-        if dictating && !pen {
+        if phase == .holding, tongue.verdict(Words.mend(settled.text), to: wants) == true {
+            phrase = ears.consumeApproval(settled)
+        } else if dictating && !pen {
             let old = written[book]
             phrase = ears.consumeDictation(settled, tongue: tongue, unchanged: Date().timeIntervalSince(changedAt),
                                            previous: old?.sheet, many: old?.many ?? true, writing: writer != nil,
