@@ -2482,7 +2482,7 @@ class Progress:
         self.awaiting, self.repairs, self.idle = False, 0, 0
         self.questioned = -2
         self.clock_fields = set()
-        self.insertions = {}
+        self.insertions, self.attempts = set(), Counter()
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
@@ -2545,12 +2545,38 @@ class Progress:
         if isinstance(text, str) and text and (action == "type" or step.get("id") == i):
             return hash((where, i, role, name, text))
 
+    @staticmethod
+    def insertion_limit(goal, step, prior):
+        """A final 'once' is conservative unless a different count belongs
+        to this exact field and these words: 'to row 1 twice and to row 2 once'."""
+        request = batch_name(goal).rstrip(".!?")
+        default = 1 if re.search(r"\bonce$", request) else None
+        field = batch_name(prior[2][2] or "")
+        if field and " twice" in request and (verb := re.match(r"(?:please )?(?:append|add|insert|type) ", request)):
+            text = batch_name(step["text" if prior[1] == "type" else "value"])
+            body, *targets = re.split(r",? (?:and |then )?(?:to|into|in) (?:the )?", request[verb.end():])
+            if text and (body == text or QUOTED.fullmatch(body) and body[1:-1] == text):
+                if field + " once" in targets:
+                    return 1
+                if field + " twice" in targets:
+                    return 2
+        return default
+
     def already_inserted(self, goal, step, prior, pending):
-        if not (self.insertions or pending) or not re.search(r"\bonce[.!?]*\s*$", goal, re.I):
-            return False
         key = self.insertion(step, prior)
-        return key is not None and (self.insertions.get(key) == prior[2][-1]
-                                    or any(self.insertion(action, at) == key for action, at in pending))
+        if key is None or not re.search(r"\b(?:once|twice)\b", goal, re.I):
+            return False
+        limit = self.insertion_limit(goal, step, prior)
+        if not limit:
+            return False
+        # Reserve before dispatch. A selection, an intervening edit or a
+        # missed readback must not grant a retry or earn progress.
+        count = max(self.attempts[key], int(key in self.insertions),
+                    sum(self.insertion(action, at) == key for action, at in pending))
+        if count >= limit:
+            return True
+        self.attempts[key] = count + 1
+        return False
 
     def repeated_insertions(self, window, actions):
         """Only verified edits enter this job's history. Keep hashes, not field text."""
@@ -2572,7 +2598,7 @@ class Progress:
                 continue
             if key in self.insertions:
                 repeats += 1
-            self.insertions[key] = hash(got)
+            self.insertions.add(key)
         return repeats == len(actions)
 
     def checked_clock(self, window, actions):

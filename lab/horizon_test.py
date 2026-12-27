@@ -623,9 +623,9 @@ class Turns(unittest.TestCase):
         w.rows[1]["is_password"] = True
         self.assertIsNone(progress.before(w, step, WORK, ""))
 
-    def append_run(self, goal, edits, typing=False):
+    def append_run(self, goal, edits, typing=False, label="Caption"):
         # Keep the original field snapshots intact for the final checks.
-        w = rig.Page(*(dict(role="Edit", label=f"Caption {i}", value="Draft", focused=i == 1)
+        w = rig.Page(*(dict(role="Edit", label=f"{label} {i}", value="Draft", focused=i == 1)
                        for i in range(1, max(i for i, _ in edits) + 1)), url="https://practice.invalid/notes")
         def write(row, value):
             w.did.append((row["id"], value))
@@ -693,6 +693,35 @@ class Turns(unittest.TestCase):
             self.assertEqual(len(w.did), 1)
             self.assertEqual(r["status"], "ask")
             self.assertNotIn("proof", r)
+
+    def test_an_explicit_repeat_belongs_only_to_its_own_row(self):
+        edits = [(1, " Ada"), (1, " Ada"), (2, " Ada")]
+        for goal in ("Append Ada to row 1 twice and to row 2 once.",
+                     'Append "Ada" to row 2 once and to row 1 twice.'):
+            for extra in ([], [(1, " Ada")], [(2, " Ada")]):
+                with self.subTest(goal=goal, extra=extra):
+                    r, w, _ = self.append_run(goal, edits + extra, label="Row")
+                    self.assertEqual((w.rows[1]["value"], w.rows[2]["value"]), ("Draft Ada Ada", "Draft Ada"))
+                    self.assertEqual(len(w.did), 3)
+                    self.assertEqual(r["status"], "ask" if extra else "done", r["say"])
+
+    def test_uncertain_selection_or_replacement_does_not_renew_once(self):
+        goal = "Append Ada to row 1 once."
+        for observed in ("Draft", "Draft Ada", "Draft Ada!", "Ada"):
+            with self.subTest(observed=observed):
+                w = rig.Page(dict(role="Edit", label="Row 1", value="Draft", focused=True))
+                progress = horizon.Progress(w)
+                step = dict(do="type", text=" Ada")
+                prior = progress.before(w, step, goal, "")
+                self.assertFalse(progress.already_inserted(goal, step, prior, []))
+                w.rows[1]["value"] = observed
+                progress.repeated_insertions(w, [(step, prior)])
+                self.assertEqual(bool(progress.insertions), observed == "Draft Ada")
+                replace = dict(do="set", id=1, value="Revised")
+                self.assertFalse(progress.already_inserted(goal, replace, progress.before(w, replace, goal, ""), []))
+                w.rows[1]["value"] = "Revised"
+                retry = dict(do="set", id=1, value=" Ada", add=True)
+                self.assertTrue(progress.already_inserted(goal, retry, progress.before(w, retry, goal, ""), []))
 
     def test_noise_does_not_turn_repeated_edits_or_presses_into_progress(self):
         for kind in ("ignored", "toggle", "click"):
