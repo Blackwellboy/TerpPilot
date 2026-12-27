@@ -111,16 +111,17 @@ public enum Words {
 
     // MARK: ways of listening
 
-    public enum Mode: Sendable { case hush, loud, dictate }
+    public enum Mode: Sendable { case hush, loud, dictate, dictationShortcut }
     private static let lead = #"(?:(?:okay|ok|alright|all right|hey|yo|bro|dude|man|actually|now|and|so|please|well|terp|terp ?pilot|hang on|can you|could you|just|i need you to|i want you to|for now|oh|wait) )*"#
     private static let hush = Rule("^" + lead + #"(?:(?:be|stay|keep) (?:quiet|silent)|(?:stop|quit|no more) talking|shut up|hush|quiet mode|silent mode|don't (?:talk|say anything)|mute yourself|talk less)\b(?! about)(?! off)"#)
     private static let loud = Rule("^" + lead + #"(?:(?:you can|start) (?:talk|speak|talking|speaking)(?: again)?|unmute yourself|talk to me(?: again)?|quiet mode off|(?:turn off|end|stop|leave) (?:quiet|silent) mode|you can unmute)\b"#)
     private static let dictate = Rule("^" + lead + #"(?:type (?:everything|what|whatever) i say|(?:start|take|begin) (?:a )?dictat\w+|dictation(?: mode)?\b(?! (?:mode )?off)|write down everything i say|let me dictate|i'm (?:gonna|going to) dictate)\b"#)
     private static let done = Rule(#"(?:(?:okay|ok|alright|and|now|yeah|terp|terp ?pilot) )*(?:(?:i'm |we're |that's it |all )?done(?: (?:dictating|typing|with that))?|(?:stop|end|finish) (?:dictating|dictation|typing)|dictation off|that's (?:it|all))"#)
 
-    public static func mode(_ text: String) -> Mode? {
+    public static func mode(_ text: String, live: Bool = false) -> Mode? {
         let said = joined(text)
-        return dictate.has(said) ? .dictate : loud.has(said) ? .loud : hush.has(said) ? .hush : nil
+        if dictate.has(said) { return live ? .dictationShortcut : .dictate }
+        return loud.has(said) ? .loud : hush.has(said) ? .hush : nil
     }
     public static func endsDictation(_ text: String) -> Bool { done.full(joined(text)) != nil }
 

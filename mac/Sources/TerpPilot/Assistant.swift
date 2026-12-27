@@ -1107,6 +1107,9 @@ struct MCPSession {
     private func early(_ t: String) {
         let accepted = ContinuousClock.now
         guard job == nil, !beginning.waiting(), pilot.onGrid(t) || tongue.stump(t) == nil else { return }
+        // A translated example can mean something different from its first verb.
+        // Let the normal commit path check dictation and approvals before resolving it.
+        if Sayings.resolve(t, language: tongue) != t { return }
         if Reflexes.wantsCountOnScreen(t) { return }
         if pilot.continuesPlan(t) { return }       // "keep going … down" may still become a scroll
         if services.routine(for: t) != nil || Words.mode(tongue.command(t)) != nil || Words.voiceSpeed(tongue.command(t), current: prefs.voiceSpeed) != nil { return commit() }
@@ -1223,10 +1226,11 @@ struct MCPSession {
             return
         }
         if Words.isGoodbye(known) && open { voice.hush(); hangUp(); return }
-        if liveMic != nil && Words.mode(known) == .dictate {
+        func useDictationShortcut() {
             hangUp()
             return tell(ui("Use the dictation shortcut to dictate on this Mac.", "Utilisez le raccourci de dictée pour dicter sur ce Mac."), aloud: false)
         }
+        if Words.mode(known, live: liveMic != nil) == .dictationShortcut { return useDictationShortcut() }
         if Words.mode(known) != nil { beginning.clear() }
         if let speed = Words.voiceSpeed(known, current: prefs.voiceSpeed) {
             discardCount(); beginning.clear(); pilot.forgetOpenedApp()
@@ -1256,11 +1260,13 @@ struct MCPSession {
             voice.hush()
             return tell(result)
         }
-        let mode = Words.mode(tongue.command(t))
+        // A correction, paused request or translated example can introduce a mode here.
+        let mode = Words.mode(tongue.command(t), live: liveMic != nil)
         if mode != nil { pilot.forgetOpenedApp() }
         switch mode {
         case .hush: quiet = true; stopReading(); return tell(ui("Quiet mode is on", "Le mode silencieux est activé"), aloud: false)
         case .loud: quiet = false; return tell(ui("I can talk again", "Je peux de nouveau parler"), by: noticeVoice)
+        case .dictationShortcut: return useDictationShortcut()
         case .dictate where endAfter || isDown && pushing: return tell(ui("Tap the key instead of holding it, then say “dictation”", "Appuyez sur la touche au lieu de la maintenir, puis dites « dictée »"), aloud: false)          // the microphone is only open while the key is held
         case .dictate: dictating = true; book += 1; aiming = nil; written = written.filter { $0.key > book - 4 }; spoiled = spoiled.filter { $0 > book - 20 }; put(ui("Dictating"), ui("Say “done” to end")); return
         case nil: break

@@ -137,18 +137,40 @@ extension Sayings {
         "Remember that my mom's birthday is on the 4th of May": "Remember that l’anniversaire de ma mère est le 4 mai",
     ]
 
-    private static func key(_ text: String) -> String {
-        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
-            .components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!:?’'-")))
-            .filter { !$0.isEmpty }.joined(separator: " ")
+    // A recognizer may supply a sentence ending or a different apostrophe.
+    private static func wording(_ text: String) -> String {
+        var line = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "’", with: "'")
+        if line.last == "." || line.last == "?" { line.removeLast() }
+        return line.trimmingCharacters(in: .whitespaces)
     }
 
-    private static let aliases: [String: (command: String, question: Bool)] = {
-        var result: [String: (String, Bool)] = [:]
+    // Allow spoken word breaks, but keep signs and numeric separators. In
+    // particular, neither 2,30 nor 2-30 is the video timestamp 2:30.
+    private static let speechGap = Rule(#"(?<=\p{L})['-](?=\p{L})|,(?=\s)|!$"#)
+    private static func key(_ line: String) -> String {
+        let folded = line.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+        return speechGap.replace(folded, " ").flat
+    }
+
+    private struct Alias {
+        let command: String
+        let question: Bool
+        let literal: String?
+    }
+
+    private static let aliases: [String: Alias] = {
+        var result: [String: Alias] = [:]
+        func register(_ phrase: String, for item: Saying) {
+            guard let label = french[item.text] else { return }
+            let line = wording(phrase)
+            let target = targets[item.text]
+            result[key(line)] = Alias(command: target ?? (item.free ? item.text : label),
+                                      question: label.hasSuffix("?"),
+                                      literal: target != nil || !item.free ? line : nil)
+        }
         for item in groups.flatMap(\.all) {
             guard let phrase = french[item.text] else { continue }
-            let target = targets[item.text] ?? (item.free ? item.text : phrase)
-            result[key(phrase)] = (target, phrase.hasSuffix("?"))
+            register(phrase, for: item)
         }
         let variants: [String: [String]] = [
             "Safari left, Notes right": ["Safari à gauche note à droite"],
@@ -173,17 +195,26 @@ extension Sayings {
             "Zip the selected files and call it Trip Photos": ["Créer une archive zip des fichiers sélectionnés appelés Voyage", "Créer une archive zip des fichiers sélectionnés appelée Voyage"],
             "What's on my clipboard?": ["Lis le contenu du presse-papier"],
         ]
-        for (original, phrases) in variants {
-            guard let label = french[original] else { continue }
-            for spoken in phrases { result[key(spoken)] = result[key(label)] }
+        for item in groups.flatMap(\.all) {
+            for spoken in variants[item.text] ?? [] { register(spoken, for: item) }
         }
         return result
     }()
 
     // Only a complete request, never dictation, approvals, or a substring of a longer command.
     public static func resolve(_ text: String, language: Tongue) -> String {
-        guard language == .fr, text.count < 200, let match = aliases[key(text)],
+        guard language == .fr, text.count < 200 else { return text }
+        let line = wording(text)
+        guard let match = aliases[key(line)],
               match.question || !text.contains("?") && !text.contains("？") else { return text }
+        // An edited example is the user's own request. Never replace its
+        // names or text with the catalogue defaults on a loose match.
+        if let literal = match.literal, line != literal, line != literal.lowercased() {
+            // Speech can omit the example's punctuation (Rappelle-moi →
+            // Rappelle moi). Don't discard punctuation added by the user.
+            let spoken = literal.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: ", ", with: " ")
+            guard line == spoken || line == spoken.lowercased() else { return text }
+        }
         return match.command
     }
 }

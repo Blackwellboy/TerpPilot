@@ -198,6 +198,21 @@ func liveStartupAlwaysReleasesItsHelper(_ reason: String) async throws {
                 == (speaking ? .ignore : .request))
     }
 
+    @Test func aFrenchExampleCannotStartDictationInLiveVoice() {
+        let text = "Démarre la dictée."
+        let tongue = Tongue.fr
+        #expect(LiveVoice.hearing(text, tongue: tongue, rolling: false, speaking: false) == .request)
+        let goal = Sayings.resolve(text, language: tongue)
+        #expect(goal == "Start dictation")
+        let command = tongue.command(goal)
+        #expect(Words.mode(command, live: true) == .dictationShortcut)
+        #expect(Words.mode(command, live: false) == .dictate)
+        #expect(Words.mode("Dictation", live: true) == .dictationShortcut)
+        #expect(LiveVoice.hearing("Active le mode silencieux.", tongue: tongue, rolling: false, speaking: true) == .request)
+        #expect(LiveVoice.hearing("Active le mode sombre.", tongue: tongue, rolling: false, speaking: true) == .ignore)
+        #expect(LiveVoice.hearing(text, tongue: tongue, rolling: false, speaking: true) == .ignore)
+    }
+
     @Test func liveVoiceIsOnlyForAnExplicitEligibleCall() {
         #expect(LiveVoice.useLive(enabled: true, shortcut: false, dictating: false, customSpeech: false))
         #expect(!LiveVoice.useLive(enabled: false, shortcut: false, dictating: false, customSpeech: false))
