@@ -904,6 +904,83 @@ def test_a_program_that_terp_started_is_not_terp_itself(monkeypatch):
     assert S.find(999, "Practice paint", "Python") is None and S.find(os.getpid(), "TerpPilot marks") == mine
 
 
+@pytest.mark.parametrize("change", ["mixed", "lost", "disabled", "unreadable", "changed", "hold", "type", "same", "shortcut", "field"])
+def test_keys_check_the_live_checkbox_after_raising_the_window(monkeypatch, change):
+    from types import SimpleNamespace
+
+    box = Thing(7, "Notifications", states=ON | S.FOCUSED, acts=["click"])
+    field = Thing(61, "Message", (0, 45, 120, 30), text="Hi", states=ON | S.EDITABLE)
+    w = window(box, field)
+    Bus(monkeypatch, w, version="4.10")
+    sent = []
+    hands = SimpleNamespace(key=sent.append, hold=lambda k, _: sent.append(k), type=sent.append)
+    s = S.AtspiScreen(w.acc, hands=hands)
+    s.pid = 42
+    assert rows(s)["Notifications"].selected is False
+
+    def front(*_):
+        if change != "same":
+            box.states = {"lost": ON, "disabled": S.FOCUSED, "unreadable": 0, "changed": ON | S.FOCUSED | S.CHECKED}.get(
+                change, ON | S.FOCUSED | S.CHECKED | S.INDETERMINATE)
+        if change == "field":
+            field.states |= S.FOCUSED
+            box.states &= ~S.FOCUSED
+        return hands
+    monkeypatch.setattr(s, "_front", front)
+    monkeypatch.setattr(s, "_focused", lambda: field.acc if change == "field" else box.acc)
+    monkeypatch.setattr(s, "_place", lambda: s.frame)
+    if change in ("same", "shortcut", "field"):
+        if change == "field":
+            s.type("Hi there")
+            assert sent == ["Hi there"]
+        else:
+            key = "ctrl+s" if change == "shortcut" else "space"
+            s.key_press(key)
+            assert sent == [key]
+        return
+    with pytest.raises(Unsure, match="checkbox"):
+        if change == "hold":
+            s.touch({"do": "hold", "keys": "Shift+SpaceBar"})
+        elif change == "type":
+            s.type("Hi there")
+        else:
+            s.key_press("SpaceBar")
+    assert not sent
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_press_by_key_checks_where_focus_landed(monkeypatch, moved):
+    from types import SimpleNamespace
+
+    box = Thing(7, "Notifications", states=ON | S.FOCUSED | S.INDETERMINATE)
+    button = Thing(43, "Next", (0, 45, 120, 30), states=ON | S.FOCUSABLE)
+    w = window(box, button)
+    bus = Bus(monkeypatch, w, version="4.10")
+    sent = []
+    s = S.AtspiScreen(w.acc, hands=SimpleNamespace(key=sent.append))
+    s.pid = 42
+    target = rows(s)["Next"]
+    s.frame = None  # no pointer fallback
+    answer = bus.answer
+    def reply(a, iface, method, *args):
+        if a == button.acc and method == "GrabFocus":
+            if moved:
+                button.states |= S.FOCUSED
+                box.states &= ~S.FOCUSED
+            return True
+        return answer(a, iface, method, *args)
+    bus.answer = reply
+    monkeypatch.setattr(s, "_ahead", lambda: True)
+    monkeypatch.setattr(s, "_focused", lambda: button.acc if button.states & S.FOCUSED else box.acc)
+    if moved:
+        s.press(target)
+        assert sent == ["space"]
+    else:
+        with pytest.raises(Unsure):
+            s.press(target)
+        assert not sent
+
+
 @pytest.mark.parametrize("extra", [0, S.CHECKED, S.PRESSED])
 def test_checklist_indeterminate_is_neither_on_nor_off(monkeypatch, extra):
     box = Thing(7, "Item", states=ON | S.INDETERMINATE | extra, acts=["click"])

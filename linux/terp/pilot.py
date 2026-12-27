@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from . import chess_game, fields
 from .closed import Heard
 from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, TruncatedField, Unsure, cut, flat, quote, visible
+from .hands.combo import activates
 from .steps import Broken, Flow, Steps
 from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
@@ -1412,6 +1413,24 @@ class Pilot:
 
     # ---- the hands ----
 
+    def _keyboard_target(self, s: Screen) -> None:
+        """A key or typed space can press the focused checkbox without a click."""
+        at = s.focused()
+        if at is None:
+            if any(r.kind == "checkbox" and r.selected is None for r in s.rows):
+                raise Unsure("I couldn't tell if the cursor was on a mixed checkbox")
+        elif at.kind == "checkbox":
+            if not at.enabled or at.selected is None:
+                raise Unsure("the focused checkbox is disabled or mixed, so I left it alone")
+            try:
+                self._read(s)
+                now = s.focused()
+            except Trouble as e:
+                raise Unsure("I couldn't verify the focused checkbox, so I left it alone") from e
+            if not now or now.kind != at.kind or now.id != at.id or not now.enabled or now.selected != at.selected or now.label != at.label:
+                raise Unsure("the focused checkbox changed, so I left it alone")
+        self._check()
+
     def _act(self, step: Step, *, direct_click: bool = False) -> None:
         self._check()
         s, act = self.screen, step.act
@@ -1508,6 +1527,8 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
+        if act == "type" or act == "key" and activates(str(step["keys"])):
+            self._keyboard_target(s)
         try:
             self._do(step, row, s, approved, pour, flow)
         except BaseException as e:
@@ -1949,6 +1970,8 @@ class Pilot:
         self.before, self._draft, self.moved, self.picked = g, None, True, True
         self.prior = looks_of(s)
         self._same_game(dispatch=True)
+        if step.act == "hold" and activates(act["keys"]):
+            self._keyboard_target(s)
         try:
             s.touch(act)
         except BaseException as e:

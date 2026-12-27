@@ -331,6 +331,8 @@ def _correct_mixed_box(goal, label, correction, *answers):
     from terp.pilot import Pilot as RealPilot
 
     screen = FakeScreen([row(1, "checkbox", label, selected=None)])
+    screen.at = 1
+    screen.on_key = lambda s, _: s.swap(1, selected=True)
     screen.row_identity = lambda i: ("box", i)
     screen.press_mixed = screen.press
     desk, brain = FakeDesktop(screen), FakeBrain(*answers)
@@ -382,10 +384,12 @@ def test_mixed_correction_keeps_the_question(correction):
     assert len(brain.asked) == 1 and quote(f"{goal}\n(Corrected by the user: {correction})") in brain.asked[0]
 
 
-def test_old_command_cannot_authorize_a_planned_mixed_click():
+@pytest.mark.parametrize("step", ['{"do":"click","id":1}', '{"do":"key","keys":"space"}'])
+def test_old_command_cannot_authorize_a_planned_mixed_click(step):
     screen, brain, result = _correct_mixed_box("Click Notifications", "Notifications", "No, Notifications?",
-                                               '{"do":"click","id":1}')
-    assert brain.asked and not screen.did and result.status == "unproven"
+                                               step + '\n{"do":"answer","say":"Checked."}')
+    assert len(brain.asked) == 1 and not screen.did and result.status == "unproven"
+    assert screen.row(1).selected is None
 
 
 def test_quick_mixed_box_needs_a_direct_final_correction():
