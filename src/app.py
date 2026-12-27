@@ -207,6 +207,34 @@ def project_words(text):
     return bool(session_words(text) and horizon.project_scope(text))
 
 
+class LiveTask:
+    """Steering belongs to one local request, never to the next queue entry.
+    Session writes under lane. Pilot reads the immutable pair at a planning boundary.
+    These hints cannot add a new action or expand the original permission."""
+    def __init__(self, epoch):
+        self.epoch, self.switched = epoch, False
+        self.hints = ("", "")
+        self.fast = False
+
+    def adjust(self, text):
+        rule, pace = self.hints
+        if text in ("without cheating", "no cheating", "don't cheat", "dont cheat", "play fair", "fair and square", "no engine", "no engine help", "no hints", "don't use an engine"):
+            rule = "Play fairly. No engines, hints, move suggestions or outside assistance. Use only the visible board."
+            note = "Playing fair · no outside help"
+        elif re.fullmatch(r"(?:(?:do (?:that|it)|go|move|work|play|be) )?(?:(?:a bit|a little|much|way) )?(?:faster|quicker|more quickly)|speed (?:it |things )?up|hurry(?: up)?|pick up the pace", text):
+            pace = "Act promptly. Give the next safe action directly. Skip commentary and redundant looks. Keep every approval and verification."
+            self.fast = True
+            note = "Picking up the pace"
+        elif text in ("slower", "go slower", "slow down", "slow it down", "take your time", "play slower"):
+            pace = "Take your time. Work one step at a time."
+            self.fast = False
+            note = "Taking it slower"
+        else:
+            return ""
+        self.hints = rule, pace
+        return note
+
+
 class Head:
     """A request that is being thought about before it is certain that he is done talking. Nothing is done for it until then."""
 
@@ -1963,7 +1991,7 @@ class Session:
             joined = words.continued(earlier, text)
             if words.SHUT_IT.fullmatch(joined):
                 text, earlier = joined, ""
-        if self.adds(text, began, ended):
+        if (not quoted and self.steer(text, began)) or self.adds(text, began, ended):
             return self.spend(text, ended)
         if words.has_order(text):               # that is how loud he is, see far()
             self.near = (self.near + self.ears.level) / 2 if self.near else self.ears.level
@@ -2067,6 +2095,58 @@ class Session:
                 return
             self.going = before
         self.jobs.put((self.epoch, text, talk, upto))
+
+    def steer(self, text, began, *, confirmed=False):
+        """Handle live feedback without making a second job. Only a confirmed,
+        independent command can replace work. A queued request stays queued."""
+        with self.lane:
+            task = getattr(self.terppilot, "live_task", None)
+            if (not task or task.epoch != self.epoch or task.switched or not self.active
+                    or self.terppilot.halted or self.pending or self.mode or self.dictation.on
+                    or self.state != "live" or began < self.answered or self.quoting(began)
+                    or self.far() or self.terppilot.gone() or self.in_video(text)):
+                return False
+            line = " ".join(words.clean(text))
+            active = " ".join(words.clean(self.active))
+            # Some services repeat the entire task before the follow-up.
+            # Strip it only to recognize a direction, never to authorize an action.
+            tail = line.removeprefix(active + " ") if active else line
+            simple = re.sub(r"^(?:(?:hey|please|can you|could you|would you|a little|a bit|much|way|just|bro) )+", "", tail)
+            simple = re.sub(r"(?: (?:please|bro|man|dude|buddy|thanks|now))+$", "", simple)
+            before = task.hints
+            if note := task.adjust(simple):
+                if task.hints != before:
+                    self.log("steer", text=text)
+                    self.push(t="saying", text=note, quiet=True)
+                return True
+            if (not confirmed or not line or words.is_stop(text) or words.only_answer(text)
+                    or words.lead_only(text) or words.trails(text) or words.quotes(self.active)
+                    or re.match(r"^(?:then|next|after|when|once|queue|also|and|later|add to|as soon as)\b", line)
+                    or re.search(r"\b(?:after (?:this|that|you|the)|when you|once you|in the queue|later)\b", line)):
+                return False
+            # A fresh command takes the hands. Never turn a correction like
+            # "no, use the blue one" into an unrelated job with new authority.
+            new = re.sub(r"^(?:(?:actually|instead|now|please|hey|can you|could you|would you|switch gears|real quick) )+", "", line)
+            change = re.match(r"^(?:open|launch|switch to|go to|bring up|show me|look up|search for|find me|start|play|pause|resume|set a timer|set an alarm|scroll|turn (?:up|down)|mute|unmute|take a screenshot|what time is it)\b", new)
+            if (not change or new == active or line == active
+                    or re.match(r"^(?:open|play|start|resume|pause|go to|switch to) (?:it|that|this|the other one|home|the (?:next|previous) (?:page|tab|step))$", new)):
+                return False
+            task.switched = True
+            self.terppilot.halted = True
+            self.going = None
+            self.no_head()
+            self.unasked()
+            self.terppilot.roll.stop()
+            if serving := getattr(self.terppilot, "serving", None):
+                self.host.stop(serving)
+            self.log("switch", text=text)
+            self.push(t="job", text=text)
+            now = time.perf_counter()
+            self.asked = (now, now)
+            job = (self.epoch, text, [("user", text)], None)
+            self.jobs.put(job)
+            self.line.first(job)
+            return True
 
     def adds(self, text, began, ended):
         """He goes on after a pause that was long enough for his request to be passed on. It stays that one request as long as the brain is at it."""
@@ -2443,6 +2523,8 @@ class Session:
         with self.lane:
             if epoch != self.epoch or cut != self.speech_cut or self.state != "live":
                 return head and head.over(None)
+            if self.steer(text, self.onset, confirmed=True):
+                return head and head.over(None)
             on = self.going
             separate = on and words.SHUT_IT.fullmatch(text) and not self.quoting(self.onset)
             if on and not separate and not self.terppilot.halted and (not on.begun or (self.onset - on.ended < within() or words.corrects(text)) and words.goes_on(on.text, text)):       # it still belongs to what the brain is at
@@ -2752,6 +2834,8 @@ class Session:
         self.phrase, self.began = len(self.turn), None      # what comes next is judged on its own
         now = time.perf_counter()
         since, until = self.going.again if self.going else (0.0, 0.0)
+        if self.steer(text, now, confirmed=True):
+            return
         if self.adds(text, since if now - until < within() + 1 else now - within(), self.ear - .3 if self.ear else now):       # about when he said it
             return
         if self.outcome and time.time() - self.outcome[0] < 10 and words.is_remark(text) and not self.host.awaits(text):
@@ -3042,6 +3126,10 @@ class Session:
         if words.is_goodbye(text):
             return self.played(text) or self.goodbye(text)
         p = self.pending
+        if not p and not preview and not stale() and not self.alone:
+            # A realtime backend can finish a transcript without ever emitting
+            # a tool handoff. Only in-place hints can run from that event.
+            self.steer(text, began)
         if not p or stale():
             return
         asked, put = p.get("at"), p.get("put")
@@ -3999,7 +4087,8 @@ class Session:
             previous = getattr(self, "voice_app", None)
             if goal:
                 self.voice_app = None           # even if this attempt fails, do not fall back to an older opening
-            self.terppilot.gone = lambda epoch=epoch, errand=errand: epoch != self.epoch or bool(errand and (errand.late or errand.off))
+            live = LiveTask(epoch)
+            self.terppilot.gone = lambda epoch=epoch, errand=errand, live=live: live.switched or epoch != self.epoch or bool(errand and (errand.late or errand.off))
             ours = None if errand or returning else self.takes(goal, early)          # what of it was done while he was still talking
             sent.BOOK.begin(goal)
             self.active, self.pondering = None if head and not self.alone else goal, False         # with a voice service nobody knows yet whether it is a request
@@ -4026,6 +4115,8 @@ class Session:
                 turns = 8 if early or errand and (errand.waits or getattr(errand, "phone", False)) else LOCAL_TURNS
 
                 local_command = turns is LOCAL_TURNS and not (returning or ours or went or about) and (not errand or getattr(errand, "here", False))
+                if local_command and not (getattr(self.terppilot, "guest", None) or self.from_phone()):
+                    self.terppilot.live_task = live
                 def back_for_game(text):
                     return (local_command and self.chess_report and text and not any(q in text for q in '"“”«»')
                             and (horizon.back_for_game(text) or horizon.back_for_game(tongue.en(text))))
@@ -4121,12 +4212,15 @@ class Session:
                 finally:
                     deck.alone(lambda: self.terppilot.halted)
                     with self.lane:             # what he added is a request of its own if the brain did not take it along
+                        self.terppilot.live_task = None
                         rest = more and more.added
                         if self.going is more:
                             self.going = None
-                        if rest and not self.terppilot.halted:
+                        if rest and not live.switched and not self.terppilot.halted:
                             self.latest = more.text, more.ended
                             self.jobs.put((epoch, rest, self.recent[-8:] + self.onto(rest, more.ended), None))
+                if live.switched:
+                    r = dict(status="stopped", say="", steps=(r or {}).get("steps", []), calls=(r or {}).get("calls", 0))
                 if head:
                     if not r or not (goal or head.text):        # that was nothing to act on, or a stop while it only read the window
                         slow.cancel()

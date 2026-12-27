@@ -1876,7 +1876,7 @@ class TerpPilot:
         return dict(step, path=path)
 
     def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None,
-            before_typing=None, before_setting=None, before_press=None, menu_offer=None, discover=False):
+            before_typing=None, before_setting=None, before_press=None, menu_offer=None, discover=False, pair_ready=None):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1884,6 +1884,8 @@ class TerpPilot:
                 if horizon.target(window) != bound or final and not horizon.same_page(window, bound):
                     raise Halt()
                 if final:
+                    if pair_ready and not pair_ready(step):
+                        raise Halt()
                     self.check()                    # Stop may also arrive during the live address read
 
         do, self.led, self.kept, given = step["do"], False, None, step
@@ -2151,7 +2153,7 @@ class TerpPilot:
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
                 return self.act(given, window, meant, bound=bound, before_typing=before_typing,
                                 before_setting=before_setting, before_press=before_press,
-                                menu_offer=menu_offer, discover=discover)
+                                menu_offer=menu_offer, discover=discover, pair_ready=pair_ready)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
         if menu_offer:
@@ -3107,6 +3109,7 @@ class TerpPilot:
             return bool(pending_words())
         self.said_more = said_more
         local = turns is LOCAL_TURNS and not self.guest
+        live = getattr(self, "live_task", None) if local else None
         self.first_sessions = self.session_reads = self.session_report = self.session_live = None
         self.session_action = False
         self.session_incomplete = getattr(returning, "incomplete", frozenset())
@@ -3785,6 +3788,7 @@ class TerpPilot:
             source_square, before_square = "", None
             drag_window = self.window if game else None
             drag_board = horizon.DragBoard.read(drag_window, game.positions) if game else None
+            source_frame = horizon.square_frame(self.window, game.positions) if game and self.window and not game.launching else None
             actions = []
             batch = progress.view(self.window, goal) if progress and not (game or mode) else None
             departed = None
@@ -3795,6 +3799,11 @@ class TerpPilot:
             # with the page only for requests which still include its text.
             skill_pages[:] = [page for page in skill_pages if page in prompt]
             lines.skill_pages = tuple(skill_pages)
+            # Pace feedback changes the next planner turn without discarding a
+            # useful answer or re-parsing the goal and losing the active board.
+            rule, pace = live.hints if live else ("", "")
+            if rule or pace:
+                prompt += "\nLive direction for this task only: " + " ".join(x for x in (rule, pace) if x)
             threading.Thread(target=self.think, args=(prompt, lines), daemon=True).start()
             if head:                        # it thinks while he may still be talking
                 real, sure = head(goal)
@@ -3865,6 +3874,12 @@ class TerpPilot:
                     return finish("error", brains.plainly(item), why=(repr(item) + " " + getattr(item, "why", ""))[:500], broke=item, untouched=calls == 1 and not self.steps and not receipts and not trouble)
                 if trouble or ending or misheard or more or stale:       # drain: nothing runs after a problem or an ending
                     continue
+                if live and live.hints[0] != rule:
+                    # The answer predates a new restriction. Reread in place,
+                    # never execute its remaining steps or reset match state.
+                    stale, kept = True, self.drop()
+                    self.emit("repair", why="The user changed the instructions. Checking the next step again.")
+                    continue
                 if second or late:
                     ask, second, fresh = second, None, True
                     heard = ask and ask()
@@ -3908,6 +3923,7 @@ class TerpPilot:
                             if getattr(self.brain, "knows", ""):
                                 self.clean(edit_value)
                             step = dict(step, **{field: edit_value})
+                    pair_ready = None
                     played = game and not game.launching and (game.played or len(self.steps) > had)
                     if game and (game.tracking or played) and step.get("do") != "look":
                         if not self.window or left_target():
@@ -3944,10 +3960,20 @@ class TerpPilot:
                         board_labels = horizon.board_text(self.window)
                         if (len(self.steps) != had + 1 or not source_square or not dest or dest == source_square
                                 or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest
-                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)
-                                or any(horizon.current_turn(line) for line in board_labels)):
+                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)):
                             ending = dict(do="look")
                             continue
+                        if any(horizon.current_turn(line) for line in board_labels):
+                            # Some boards keep "Your turn" while a piece is selected.
+                            # Recheck the exact choice through act's final refresh.
+                            dest_id = step["id"]
+                            def pair_ready(action):
+                                return (source_frame is not None and action["do"] == "click" and action.get("id") == dest_id
+                                        and self.window.rows.get(dest_id, {}).get("enabled", True)
+                                        and horizon.square_frame(self.window, game.positions, source_square) == source_frame)
+                            if not pair_ready(step):
+                                ending = dict(do="look")
+                                continue
                         time.sleep(.16)
                         self.check()
                         try:
@@ -3959,6 +3985,7 @@ class TerpPilot:
                             return finish("stopped", "")
                         if (getattr(self.window, "partial", False) or game.displaced(self.window)
                                 or horizon.board_text(self.window) != board_labels
+                                or pair_ready and not pair_ready(step)
                                 or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest):
                             ending = dict(do="look")
                             continue
@@ -4047,6 +4074,9 @@ class TerpPilot:
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         if tapped and len(self.steps) == had:
                             source_square, before_square = tapped, horizon.board_text(self.window)
+                            if source_frame and (self.saw[1].get(step["id"]) != (row.get("role"), row.get("label"))
+                                                 or horizon.square_frame(self.window, game.positions) != source_frame):
+                                source_frame = None
                         recorded, approvals = len(self.steps), self.approval_count
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
@@ -4140,6 +4170,8 @@ class TerpPilot:
                                 if progress.already_inserted(goal, step, prior, actions, observed_fields):
                                     raise small.Which(which_edit)
                             pin["before_typing"] = reserve
+                        if pair_ready:
+                            pin["pair_ready"] = pair_ready
                         if offer and step["do"] == "menu":
                             pin["menu_offer"] = offer[3]
                         elif (step["do"] == "click" and not (game or self.guest or guard or hasattr(self.window, "tap"))
@@ -4173,6 +4205,7 @@ class TerpPilot:
                                 return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
+                            source_frame = None
                             self.goes_on = None         # he has just answered about it
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
@@ -4701,7 +4734,12 @@ class TerpPilot:
             self.lap("wait")
             while kind == "look" and len(self.steps) == had and time.perf_counter() < put + .5 and not self.halted and hasattr(self.window, "gist"):
                 time.sleep(.02)                 # it did nothing and only wants to look again, so it waits for something. A quick brain would see the same page at once
-            if self.window is not None and hasattr(self.window, "tap") and kind not in GOING:
+            # A chess look without input already waits and rereads in still().
+            # Keep the normal settling check after EVERY action and navigation.
+            observing = (live and live.fast and game and not game.launching and progress and kind == "look"
+                         and not (trouble or opened or more or self.told) and len(self.steps) == had
+                         and not self.pressed and not getattr(self.window, "coming", lambda: False)())
+            if self.window is not None and hasattr(self.window, "tap") and kind not in GOING and not observing:
                 self.window.settle()
             elif (getattr(self.window, "term", None) or getattr(self.window, "ran", "")) and self.steps and self.steps[-1]["do"] not in GOING:         # bringing one up runs nothing in it
                 terminal.settle(self.window, lambda: self.halted)

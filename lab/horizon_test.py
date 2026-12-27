@@ -4553,6 +4553,59 @@ class Turns(unittest.TestCase):
 
 
 class ChessSidebar(unittest.TestCase):
+    def test_only_a_fresh_confirmed_selection_can_finish_a_pair_on_your_turn(self):
+        for change in ("none", "wrong", "already selected", "new move", "partial", "late result",
+                       "renumbered", "disabled", "stopped", "address", "last refresh"):
+            with self.subTest(change=change):
+                cells = [dict(role="Button", label=f"Square {file}{8-rank}",
+                              at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
+                         for rank in range(8) for i, file in enumerate("abcdefgh")]
+                w = rig.Page(dict(role="Text", label="Your turn", at=(8, 8, 208, 30)), *cells,
+                             dict(role="Button", label="e5", at=(586, 36, 664, 62)),
+                             title="Practice Chess", url="https://practice.invalid/board/5")
+                ids = {r.get("label"): i for i, r in w.rows.items()}
+                source, dest = ids["Square e2"], ids["Square e4"]
+                if change == "already selected":
+                    w.rows[1]["label"] += "\nSelected d2"
+                def click(row):
+                    w.did.append(row["label"])
+                    if len(w.did) == 2:
+                        w.rows[1]["label"] = "White won"
+                        return
+                    w.rows[1]["label"] = "Your turn\nSelected " + ("d2" if change == "wrong" else "e2")
+                    if change == "new move":
+                        w.rows[ids["e5"]]["label"] = "c5"
+                    if change == "disabled":
+                        w.rows[dest]["enabled"] = False
+                    reads = []
+                    def read():
+                        reads.append(True)
+                        if len(reads) == 2:
+                            if change == "renumbered":
+                                w.rows[dest]["label"] = "Square e5"
+                            elif change == "late result":
+                                w.rows[1]["label"] = "Black won"
+                            elif change == "partial":
+                                w.partial = True
+                            elif change == "stopped":
+                                p.halted = True
+                        return w
+                    w.read = read
+                def same_page(window, bound):
+                    if w.did and change == "last refresh":
+                        w.rows[1]["label"] = "Your turn\nSelected f2"
+                    return not (w.did and change == "address")
+                w.click = click
+                p, d = planner(w, lambda _: [dict(do="fail", say="Board changed")] if w.did else [
+                    dict(do="click", id=source), dict(do="click", id=dest), dict(do="look")])
+                with patch.object(horizon, "same_page", side_effect=same_page):
+                    result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Square e2", "Square e4"] if change == "none" else ["Square e2"])
+                if change == "none":
+                    self.assertEqual((result["calls"], result["status"]), (1, "done"))
+                elif change in ("stopped", "address", "last refresh"):
+                    self.assertEqual(result["status"], "stopped")
+
     def rapid_board(self, sidebar="", *, drag=False, black=False):
         # The local practice board replies immediately. Neither the square
         # names nor "Your turn" changes when a pair of moves is complete.
@@ -6987,6 +7040,30 @@ class Calls(unittest.TestCase):
         self.until(s, lambda: any(m.get("status") for m in s.pushed))
         self.assertEqual(s.pushed[-1]["status"], "done")
         self.assertEqual(len(w.did), 14)
+
+    def test_speaking_during_a_move_keeps_the_board_and_drops_the_outdated_action(self):
+        w = Stage(True)
+        prompts = []
+        def plan(prompt):
+            prompts.append(prompt)
+            if len(prompts) == 2:
+                # Only the source has been clicked. A delayed old answer
+                # cannot press the wrong square or start another match.
+                for text in ("Without cheating.", "Faster, bro."):
+                    s.onset = time.perf_counter()
+                    s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+                return [dict(do="click", id=w.buttons.index("d5") + 1)]
+            return play(w)
+        s = self.begin(w, plan)
+        s.ears.level, s.near, s.outcome = .08, .08, None
+        s.jobs.put((s.epoch, GAME, [("user", GAME)], None))
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        self.assertEqual(s.pushed[-1]["status"], "done", s.records[-4:])
+        self.assertEqual(w.did, ["Square " + x for x in PLAY])
+        self.assertIn("No engines", prompts[2])
+        self.assertIn("Act promptly", prompts[2])
+        self.assertIsNone(s.terppilot.live_task)
+        self.assertTrue(s.jobs.empty())
 
     def report_call(self, now=horizon.REPORT_READY, hold=False, status="done"):
         """Use the live request queue and scripted board evidence, without a speaker or a planner."""

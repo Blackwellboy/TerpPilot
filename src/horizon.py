@@ -1972,6 +1972,40 @@ def anchored_turn(window, positions):
     return ""
 
 
+def square_frame(window, positions, selected=""):
+    """A complete, readable board with exactly one live 'Your turn'.
+
+    Compare the frame before selection to the two reads after it. Only an
+    explicit selection of the pressed source may be new. Include the move
+    buttons beside the grid too, since a fast opponent can move between reads.
+    """
+    turn = anchored_turn(window, positions)
+    if (not OUR_TURN.fullmatch(turn) or not grid_bounds(window, positions)
+            or getattr(window, "ocr", "") or getattr(window, "blind", False)):
+        return None
+    visible = list(positioned_lines(window))
+    if [line for line, _ in visible] != board_text(window):
+        return None
+    if any(r.get("seen") or r.get("selected") for r in window.rows.values() if square_button(r)):
+        return None
+    lines, picked = [], []
+    for line, at in visible:
+        if line.lower().startswith("selected") and (cue := SQUARE_CUE.fullmatch(line)):
+            if not nearby(at, next(iter(positions))):
+                return None
+            picked.append(cue[1].lower())
+        elif SQUARE_CUE.fullmatch(line) or OTHER_BOARD.fullmatch(line) or PREVIOUS_GAME.fullmatch(line):
+            return None
+        else:
+            lines.append((line, at))
+    if picked != ([selected] if selected else []) or decisions([line for line, _ in lines]):
+        return None
+    controls = tuple((i, r.get("role"), r.get("label"), r.get("value"), tuple(r.get("at") or ()),
+                      r.get("enabled"), r.get("selected"))
+                     for i, r in window.rows.items() if r.get("role") not in ("Text", "StatusBar", "ProgressBar"))
+    return target(window), lines, controls
+
+
 def compact_moves(lines):
     """One uninterrupted printed record, starting at move one."""
     lists = [line for line in lines if ply(line)]
@@ -3706,7 +3740,8 @@ class Progress:
                 ((" The owner asked for a new game. Use the New Game button once, then look. Ignore the previous result." if getattr(game, "start", False) else "") +
                  " Play this game to the end. A move is only progress. Check the actual final result. Report a loss or draw honestly. "
                  "If it is your turn, choose a legal move now. Use the current control ids only. They can change when you select a piece. Make one move at a time. End the response at look, with no predictions. "
-                 "For moves, identify the piece and both squares by their coordinates. Include any visible control labels exactly. "
+                 "When both squares are numbered buttons, give the source click and destination click together, then look. "
+                 "For point, name only the square being pressed in each target, not the whole move. Include visible control labels exactly. "
                  "Do not resign, use hints or start a second game." if game else monitoring(watching(goal), goal)) + pattern(deeds, game))
 
     @staticmethod
