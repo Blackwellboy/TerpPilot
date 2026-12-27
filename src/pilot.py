@@ -3791,7 +3791,8 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
-                        if tapped:
+                        square = horizon.square_target(row) if game and step["do"] == "click" else None
+                        if square:
                             position = horizon.play_state(self.window, game.positions)
                             def recheck_square(resolved):
                                 # A result can arrive after the first read. A
@@ -3807,7 +3808,7 @@ class TerpPilot:
                                     raise Halt()
                                 current = self.window.rows.get(resolved["id"])
                                 if (not horizon.current_rows(self.window) or not current or current.get("enabled") is False
-                                        or horizon.square_button(current) != tapped
+                                        or horizon.square_target(current) != square
                                         or horizon.play_state(self.window, game.positions) != position):
                                     raise BoardChanged("The position or highlighted square changed before the move.")
                                 return current

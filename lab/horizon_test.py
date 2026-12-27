@@ -2989,6 +2989,40 @@ class Turns(unittest.TestCase):
                     self.assertEqual(result.get("proof"), [dict(shows=score)])
                     self.assertEqual(len(p.brain.prompts), len(PLAY) if change == "unchanged" else 7)
 
+    def test_square_highlight_rechecks_turn_but_ignores_a_clock_tick(self):
+        mate = "White won by checkmate"
+        for role, label, after in (("Button", "Square b1", "Your turn: 09:30"),
+                                   ("Button", "Square b1", "09:31"),
+                                   ("Button", "b1", mate),
+                                   ("Hyperlink", "Square b1", mate)):
+            with self.subTest(role=role, label=label, after=after), patch.object(pilot, "time", PageClock()):
+                w, highlighted = Stage(True), []
+                w.mark("Your turn")
+                w.rows[w.buttons.index("b1") + 1].update(role=role, label=label)
+                status = w.rows[len(w.rows)]
+                def plan(text):
+                    # Stage replaces the move list on each click. Keep the clock
+                    # beside the same six moves throughout the highlight.
+                    status["value"] = "Your turn: 09:31" if len(w.did) == 6 else ""
+                    return play(w)
+                def outline(row, **kw):
+                    if len(w.did) == 6 and not kw.get("hold"):
+                        highlighted.append(row["label"])
+                        status["value"] = after
+                p, d = planner(w, plan)
+                p.touch = outline
+                p.brain.max_calls = len(PLAY)
+                result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(highlighted, [label])
+                expected = PLAY if after.startswith("Your turn") else PLAY[:6]
+                self.assertEqual(w.did, ["Square " + square for square in expected])
+                if after == "09:31":
+                    self.assertEqual(result["status"], "unverified")
+                    self.assertNotIn("proof", result)
+                else:
+                    self.assertEqual(result["status"], "done")
+                    self.assertEqual(result.get("proof"), [dict(shows=mate)])
+
     def test_stop_on_result_confirmation_cancels_the_queued_square(self):
         for goal in (GAME, GAME + " Tell me who won."):
             with self.subTest(goal=goal):

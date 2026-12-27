@@ -1626,6 +1626,7 @@ def play_state(window, positions):
     """What can invalidate an intended move while its square is highlighted.
     Leave clocks and spectator counts out of it."""
     lines, ambiguous = board_evidence(window, positions)
+    lines = [" ".join(CLOCK.sub("", t).split()) for t in lines]
     turn = tuple(t.casefold() for t in lines if current_turn(t))
     return ambiguous, decisions(lines), move_marks(lines), table_ply(window, positions), turn
 
@@ -1701,6 +1702,13 @@ NEW_GAME = re.compile(
     rf"(?: (?:until|till) (?:{OWNER_STOP}|{GAME_END}))?(?: please)?[.!?]?", re.I)
 START_GAME = re.compile(r"(?:(?:start|play) (?:a )?)?new (?:chess )?(?:game|match)|play again|rematch", re.I)
 BOARD_SQUARE = re.compile(r"(?:square )?(?:[a-h][1-8])", re.I)
+
+
+def square_target(row):
+    """Guard every clickable square without treating loose labels as a verified grid."""
+    role, label = row.get("role"), (row.get("label") or "").strip()
+    if role in ("Button", "Hyperlink") and not row.get("is_password") and BOARD_SQUARE.fullmatch(label):
+        return role, label.casefold(), row.get("url")
 
 
 def same_site(old, new):
@@ -1898,9 +1906,8 @@ class Match:
 
     @staticmethod
     def has_squares(window):
-        return len({row["label"].lower().strip()[-2:] for row in getattr(window, "rows", {}).values()
-                    if row.get("role") in ("Button", "Hyperlink") and not row.get("is_password")
-                    and BOARD_SQUARE.fullmatch((row.get("label") or "").strip())}) >= 2
+        return len({target[1][-2:] for row in getattr(window, "rows", {}).values()
+                    if (target := square_target(row))}) >= 2
 
     @staticmethod
     def status(lines):
