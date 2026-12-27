@@ -705,10 +705,16 @@ class Skills:
         sources = demonstration(last, text)
         if sources == "clarify":
             return "Which steps should I use for the skill?"
-        shown = None if sources == "history" else self.taught()
+        from across import omitted_notes
+        exclude = omitted_notes(reflex.LITERAL.sub(reflex.HELD, goal))
+        if exclude and (last or sources):
+            # Earlier answers, actions and recorded steps can already
+            # contain text from a source he excluded. Never read them.
+            return "I can't separate those notes from the earlier work. Please describe the steps to include."
+        shown = None if exclude or sources == "history" else self.taught()
         if sources in ("demo", "both") and (not shown or not shown["he_showed_by_hand"]):
             return "I have no recent demonstration. Say watch me do this and show me again."
-        did = [] if sources == "demo" else self.lately()
+        did = [] if exclude or sources == "demo" else self.lately()
         if sources == "both" and not did:
             return "I found the demonstration but not the recent task. Please show me both again."
         if (last or sources == "history") and not did and not shown:
@@ -718,7 +724,15 @@ class Skills:
         while len(work) > 1 and sum(map(len, work)) > room:         # the oldest goes first
             work.pop(0)
         wish = f"He asks for it with these words, which can also say what matters to him: {json.dumps(goal, ensure_ascii=False)}"
-        got = self.host.brain("fast").ask(ASK % (wish, "" if last else " If he describes what it should do, that alone is enough.", "\n".join(work)[-room:] or "(nothing)"))["final"]
+        # Each draft owns one conversation. A later source restriction
+        # cannot retract work that a shared writer had already received.
+        writer = object()
+        try:
+            prompt = ASK % (wish, "" if last else " If he describes what it should do, that alone is enough.",
+                            "\n".join(work)[-room:] or "(nothing)")
+            got = self.host.brain("fast", whose=writer).ask(prompt)["final"]
+        finally:
+            self.host.forget(writer, finished=True)
         L.check()
         if re.fullmatch(r"\W*(?:NAME\W+)?CANNOT\W*", got.strip()):
             return "I found no way of doing something in it that could be used again."
@@ -775,8 +789,13 @@ class Skills:
         there = lambda: self.all if getattr(window, "hasty", False) else self.there()          # he is still speaking, and his ears wait for this: no folder is read then
         if LIST.fullmatch(text):
             return dict(do="skill", act="list")
-        if (m := made_of(text)) and (demonstration(m, text) or not re.fullmatch(r"(?:all (?:of )?)?(?:that|this|it|these steps|those steps)", m["it"]) or self.taught() or self.lately(True)):         # "turn this into a skill" can also be about a page he looks at: then the model decides
-            return dict(do="skill", act="make", name=called_in(m["more"]), more=True)
+        if m := made_of(text):
+            # "Turn this into a skill" can refer to a page. Only look for a
+            # demonstration or recent work when he allowed those sources.
+            from across import omitted_notes
+            vague = re.fullmatch(r"(?:all (?:of )?)?(?:that|this|it|these steps|those steps)", m["it"])
+            if not vague or demonstration(m, text) or omitted_notes(text) or self.taught() or self.lately(True):
+                return dict(do="skill", act="make", name=called_in(m["more"]), more=True)
         if (m := SWITCH.fullmatch(text)) and (x := next((x for x in there() if x.key == squash(m["name"])), None)):
             on = "on" in (m["a"], m["c"]) or m["b"] == "enable"
             self.turned = str(x.folder) if on else "", time.monotonic()

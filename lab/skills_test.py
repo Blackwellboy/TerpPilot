@@ -1,6 +1,7 @@
 """Skills he has already: SKILL.md folders, found, named, asked about and followed. Made-up folders only, never his own.
 
     python lab/skills_test.py            the whole app without its windows, with a stand-in for the model
+    python lab/skills_test.py skill-sources          synthetic checks and skill drafts without starting the app
     python lab/aside.py lab/skills_test.py panel     the real settings page with the real app behind it: its switches, with a real press
     python lab/skills_test.py claude     the real planner: does it take the right skill, follow it, and still ask before it sends
 """
@@ -426,8 +427,7 @@ def made(soak, app, one, page):
             r, asked, told = one(source, [dict(do="skill", act="make")], False)
             check("missing demonstration stops before the writer: " + source, len(told) == 2 and "watch me do this" in told[1]
                   and "<work>" not in told[1] and not asked, (r, told[1:]))
-    source_clauses()
-    draft_age()
+    draft_sources()
     r, asked, told = one('write a skill that teaches the phrase "what I showed you"', [dict(do="skill", act="make")], False)
     check("a quoted example in a description needs no demonstration", len(told) == 2 and "If he describes what it should do" in told[1] and len(asked) == 1, (r, told))
     soak.seen.clear(); app.host.clicked(dict(t="skills", do="list")); check("the settings page gets the list from the app", any(m["t"] == "skills" and any(x["name"] == "lamp note" for x in m["rows"]) for m in soak.seen), soak.seen)
@@ -437,11 +437,163 @@ def made(soak, app, one, page):
     check("the name out of his sentence", [skills.called_in(skills.made_of(reflex.plain(x))["more"]) for x in ("save that as a skill called Weekly Report", "make a skill out of what we just did and call it lamp mails but without the greeting", "turn this into a skill")] == ["weekly report", "lamp mails", ""])
 
 
+class DraftHost(Bare):
+    """Like Host.brain, each owner keeps a conversation until forget. No model is started."""
+    def __init__(self):
+        super().__init__()
+        self.terppilot.check, self.yes = lambda: None, False
+        self.writers, self.owners, self.forgot, self.prompts = {}, [], [], []
+        self.answer = "CANNOT"
+
+    def brain(self, kind, whose=None):
+        self.owners.append(whose)
+        talk = self.writers.setdefault((kind, whose), [])
+        def ask(prompt):
+            talk.append(prompt)
+            self.prompts.append("\n".join(talk))  # all the messages the writer sees, not just the last one
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            talk.append(self.answer)
+            return dict(final=self.answer)
+        return Fake(ask=ask)
+
+    def forget(self, whose, *, finished=False):
+        self.forgot.append(whose)
+        self.writers.pop(("fast", whose), None)
+
+
+def excluded_draft():
+    """A task answer can quote the excluded vault even if its raw window was never logged."""
+    for quick in (True, False):
+        host, reads = DraftHost(), []
+        host.said = host.terppilot.goal = "make a skill from my last task, but not my Obsidian notes"
+        maker = skills.Skills(host)
+        maker.lately = lambda *a: reads.append("history") or [dict(told_him="VAULT_BODY_3259")]
+        maker.taught = lambda: reads.append("demo") or dict(he_showed_by_hand=["Click Reply"])
+        try:
+            step = maker.quick(reflex.plain(host.said)) if quick else dict(do="skill", act="make")
+            reply = step and maker.serve(step)
+        except pc.Trouble as e:
+            reply = str(e)
+        check(("quick" if quick else "planner") + " skill with excluded notes stops before reading either source or opening a writer",
+              isinstance(reply, str) and reply.strip() and not reads and not host.owners and not host.asked, (reply, reads, host.owners))
+
+
+def quick_excluded_draft():
+    """Even deciding what 'this' means must not probe a demonstration or the last task."""
+    host, reads = DraftHost(), []
+    host.said = host.terppilot.goal = "Turn this into a skill but not my Obsidian notes"
+    maker = skills.Skills(host)
+    maker.taught = lambda: reads.append("demo")  # absent, so an unsafe shortcut would try history too
+    maker.lately = lambda *a: reads.append("history") or [dict(told_him="VAULT_BODY_3259")]
+    try:
+        step = maker.quick(reflex.plain(host.said))
+        reply = maker.serve(step or dict(do="skill", act="make"))
+    except pc.Trouble as e:
+        reply = str(e)
+    check("turn this into a skill with excluded notes never probes a demonstration or history",
+          isinstance(reply, str) and reply.strip() and not reads and not host.owners and not host.asked,
+          (reads, reply, host.owners))
+
+
+def writer_isolation():
+    host = DraftHost()
+    maker = skills.Skills(host)
+    maker.there = lambda: []
+    maker.lately = lambda: [dict(he_said="Write a postcard", told_him="TASK_MARKER_3827")]
+    maker.taught = lambda: None
+    host.answer = "NAME: Postcard\nDESCRIPTION: Writes a postcard\nTEXT:\nWrite a friendly greeting."
+    def draft(goal):
+        host.said = host.terppilot.goal = goal
+        return maker.serve(dict(do="skill", act="make"))
+    def released(count):
+        return (not host.writers and len(host.owners) == len(set(host.owners)) == count and None not in host.owners
+                and host.owners == host.forgot)
+
+    why(lambda: draft("make a skill from what we just did"))
+    check("an ordinary draft sees the task and releases its writer even when declined",
+          len(host.asked) == len(host.prompts) == 1 and "TASK_MARKER_3827" in host.prompts[0] and released(1), host.prompts)
+    maker.taught = lambda: dict(he_showed_by_hand=["Click DEMO_BUTTON_5416"])
+    demo = "make a skill from only my demonstration"
+    why(lambda: draft(demo))
+    check("a demonstration-only writer cannot replay a previous draft's task",
+          len(host.asked) == len(host.prompts) == 2 and "DEMO_BUTTON_5416" in host.prompts[1]
+          and "TASK_MARKER_3827" not in host.prompts[1] and released(2), host.prompts[1:])
+    host.answer = RuntimeError("synthetic writer failure")
+    try:
+        draft(demo)
+    except RuntimeError as e:
+        failed = e is host.answer
+    else:
+        failed = False
+    check("a writer that raises is still forgotten without proposing a save",
+          failed and len(host.asked) == 2 and len(host.prompts) == 3 and released(3), host.forgot)
+
+
+def draft_messages():
+    """Exercise the real owner registry and OpenBrain message history with an in-memory client."""
+    import brain
+    from host import Host, Mind
+    sent, closed = [], []
+    def create(*, messages, **kw):
+        sent.append(tuple(m["content"] for m in messages))
+        return iter([Fake(choices=[Fake(delta=Fake(content="CANNOT"), finish_reason="stop")])])
+
+    class Fixture(Bare):
+        forget = Host.forget
+        def brain(self, kind, whose=None):
+            mind = Host.brain(self, kind, whose)
+            if mind.real is None:
+                client = Fake(chat=Fake(completions=Fake(create=create)), close=lambda: closed.append(mind))
+                mind.real = brain.OpenBrain("fixture", mind.system, "https://example.invalid/v1", client=client)
+                mind.ready = lambda: mind.real  # never start a provider, even if this mind was closed
+            return mind
+
+    host = Fixture()
+    host.terppilot.check, host.minds = lambda: None, {"fast": Mind()}
+    maker = skills.Skills(host)
+    maker.lately = lambda: [dict(told_him="TASK_MARKER_3827")]
+    maker.taught = lambda: dict(he_showed_by_hand=["Click DEMO_BUTTON_5416"])
+    shared = host.brain("fast")
+    try:
+        shared.ask("SHARED_MARKER_1049")
+        for n, source in enumerate(("only my last task", "only my demonstration"), 1):
+            host.said = host.terppilot.goal = "Make a skill from " + source
+            maker.serve(dict(do="skill", act="make"))
+            check(f"draft {n} releases its own conversation and keeps the shared writer",
+                  host.minds == {"fast": shared} and len(set(closed)) == n and shared not in closed and not shared.real.gone())
+        check("each draft sends only the selected source across the whole message history",
+              len(sent) == 3 and "SHARED_MARKER_1049" in sent[0][-1] and "TASK_MARKER_3827" in sent[1][-1]
+              and "DEMO_BUTTON_5416" not in "".join(sent[1]) and "DEMO_BUTTON_5416" in sent[2][-1]
+              and "TASK_MARKER_3827" not in "".join(sent[2]) and all("SHARED_MARKER_1049" not in "".join(m) for m in sent[1:]),
+              sent)
+    finally:
+        shared.close()
+
+    # A writer that delivered its answer can finish its hooks. Discarding
+    # an unfinished conversation still interrupts it immediately.
+    exits = []
+    for finished in (True, False):
+        owner = object()
+        mind = Host.brain(host, "fast", owner)
+        mind.real = Fake(close=lambda: exits.append("close"), kill=lambda: exits.append("kill"))
+        host.forget(owner, finished=finished)
+    check("only completed writers drain their hooks", exits == ["close", "kill"], exits)
+
+
+def draft_sources():
+    excluded_draft()
+    quick_excluded_draft()
+    writer_isolation()
+    draft_messages()
+    source_clauses()
+    draft_age()
+
+
 def source_clauses():
     """Check what was read and what reached the writer, even if the other source is missing."""
-    host, calls, prompts = Bare(), [], []
-    host.terppilot.check = lambda: None
-    host.brain = lambda kind: Fake(ask=lambda prompt: prompts.append(prompt) or dict(final="CANNOT"))
+    host, calls = DraftHost(), []
+    prompts = host.prompts
     maker = skills.Skills(host)
     history = dict(he_said="Recent postcard")
     demo = dict(he_showed_by_hand=["Click Reply"])
@@ -474,7 +626,7 @@ def source_clauses():
                 payload = "\n".join(json.dumps(item) for key, item in (("history", history), ("demo", demo)) if key in needed)
                 actual = [p.partition("<work>\n")[2].partition("\n</work>")[0] for p in prompts]
                 expected = [payload] if payload and needed <= have else []
-                check(f"{clause}, available {sorted(have)}", set(calls) <= allowed and actual == expected and not host.asked,
+                check(f"{clause}, available {sorted(have)}", set(calls) <= allowed and actual == expected and not host.asked and not host.writers,
                       (calls, actual, reply))
 
 
@@ -482,11 +634,11 @@ def draft_age():
     """The skill step can arrive before Teach.quick has cleared its draft."""
     import teach
     from unittest.mock import patch
-    host, told = Bare(), []
+    host = DraftHost()
+    told = host.prompts
     teacher = teach.Teach(host)
     host.addons, host.said = {"teach": teacher}, "Make a skill from what I showed you"
-    host.terppilot.goal, host.terppilot.check = host.said, lambda: None
-    host.brain = lambda kind: Fake(ask=lambda prompt: told.append(prompt) or dict(final="CANNOT"))
+    host.terppilot.goal = host.said
     maker = skills.Skills(host)
     maker.lately = lambda *a: [dict(he_said="unrelated postcard")]
     clock = Fake(time=lambda: 1000)
@@ -565,7 +717,15 @@ def claude():
     planner.close()
 
 
-try: claude() if "claude" in sys.argv else panel() if "panel" in sys.argv else whole()
+try:
+    if "skill-sources" in sys.argv:
+        draft_sources()
+    elif "claude" in sys.argv:
+        claude()
+    elif "panel" in sys.argv:
+        panel()
+    else:
+        whole()
 except Exception as e: import traceback; traceback.print_exc(); check("it ran to its end", False, repr(e))
 print(f"{sum(good)}/{len(good)}", flush=True)
 import psutil
