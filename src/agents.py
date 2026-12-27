@@ -586,7 +586,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if "tern" in apps:                      # "the Claude one in Tern": whatever works there, however it is reached
             whose = [a for a in apps if a != "tern"]
             inside = [r for a in got for r in a["rows"] if (r["app"] == "tern" or r.get("_tern")) and (not whose or (r.get("by") if r["app"] == "tern" else r["app"]) in whose)]
-            if how := STANDS.fullmatch(self.without(text).replace("agent", "one")):
+            said = self.without(text).replace("agent", "one")
+            if THAT.fullmatch(said):            # the one that was spoken of last, and never the next best one instead
+                r = self.that_one(False)
+                if there := r and next((x for x in inside if (x["app"], x["id"]) == (r["app"], r["id"])), None):
+                    return there
+                raise pc.Trouble("which agent in Tern do you mean?")
+            if THIS.fullmatch(said) or OTHER.fullmatch(said):
+                raise pc.Trouble("I cannot see which agent is open in Tern. What is it called?")
+            if how := STANDS.fullmatch(said):
                 state = state_of(how["how"] or how["how2"])
                 there = sorted((r for r in inside if r["state"] == state), key=lambda r: -when(r.get("updated")))
                 if there and (len(there) == 1 or newest or first):
