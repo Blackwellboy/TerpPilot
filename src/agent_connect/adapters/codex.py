@@ -187,6 +187,7 @@ class CodexAdapter(Adapter):
         self._lock = threading.Lock()
         self._working = set()
         self._pending = {}
+        self._unverified = {}                       # thread -> last turn at clearance, "" for empty, None for unknown
         self._finished = {}
         self._recent = []
         self._resume = None
@@ -369,9 +370,16 @@ class CodexAdapter(Adapter):
             self._resume = resume
         rows = [r for r in rows if r["id"] not in unknown]
         self._pending = {k: v for k, v in self._pending.items() if k in keep}
+        self._unverified = {k: v for k, v in self._unverified.items() if k in keep}
         self._working.intersection_update(keep)
         for r in rows:
             tid = r["id"]
+            # A shorter panel read must not promote the old turn to a new
+            # completion. Publish the baseline only after a successful scan.
+            if "_baseline" in r:
+                self._unverified[tid] = r.pop("_baseline")
+            elif r["state"] != IDLE and not (r["state"] == WORKING and self._unverified.get(tid)):
+                self._unverified.pop(tid, None)
             if r["state"] == NEEDS_YOU:
                 self._pending[tid] = r.pop("_pending")
             else:
@@ -419,6 +427,9 @@ class CodexAdapter(Adapter):
         if turn is None and tid not in self._working and tid not in self._pending:
             return IDLE                            # an empty thread has not finished a job
         status = (turn or {}).get("status")
+        ident = (turn or {}).get("id")
+        if not isinstance(ident, str) or not ident.strip():
+            ident = None
         current = None
         if tid in self._pending:
             # A stale index can still point at the completed turn before
@@ -427,8 +438,30 @@ class CodexAdapter(Adapter):
             if current.get("type") == "active":
                 return self._active_state(current, conv, turn or {})
             expected, _ = self._pending[tid]
-            if current.get("type") not in ("idle", "notLoaded") or not expected or (turn or {}).get("id") != expected:
+            if not expected:
+                # The question came and went before an in-progress ID was
+                # available. Live idle can clear it, never prove it finished.
+                if current.get("type") == "idle" and not current.get("activeFlags") and (
+                        turn is None or status in ("completed", "failed", "interrupted")):
+                    conv["_baseline"] = "" if turn is None else ident
+                    return IDLE
                 return None
+            if current.get("type") not in ("idle", "notLoaded") or ident != expected:
+                return None
+        if tid in self._unverified and status in ("completed", "failed", "interrupted"):
+            # A short turn may finish between two polls. Learning the old
+            # turn's ID late is not proof of a different one.
+            baseline = self._unverified[tid]
+            if baseline is None:
+                conv["_baseline"] = ident
+            if baseline is None or not ident or ident == baseline:
+                return IDLE
+            if status == "completed":
+                current = self._live(srv, tid, remaining())
+                if current.get("type") == "active":
+                    return self._active_state(current, conv, turn)
+                if current.get("type") not in ("idle", "notLoaded") or current.get("activeFlags"):
+                    return None
         if status == "completed":
             return DONE                            # list() applies the freshness window after verifying the stamp
         if status in ("failed", "interrupted"):
@@ -534,6 +567,8 @@ class CodexAdapter(Adapter):
             return tid in self._pending and (not expected or turn.get("id") != expected)
         if turn.get("status") != "inProgress":
             raise ConnectError("codex: incomplete turn status")
+        if tid in self._pending:
+            return True                             # an old file cannot clear a question
         try:                                        # a turn whose program was killed says "inProgress" for ever
             return time.time() - os.path.getmtime(conv.get("_path") or "") < 1800
         except OSError:
