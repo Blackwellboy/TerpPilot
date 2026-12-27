@@ -20,6 +20,8 @@ from .core import Halt, Outcome, Step, Trouble, cut, flat
 log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
 COLD_PUSH = 30              # maximum wait for the first local model and its first result
+CONTINUE = 12               # maximum gap between parts of a request
+ONSET_GRACE = .4            # up to six 32 ms windows plus two quiet ones before "reading" reaches the app
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
 BY_HAND = "Click Yes or run terppilot yes in your terminal."
@@ -112,6 +114,7 @@ class Assistant:
         self.partial, self.began, self.tried, self.held_final = "", 0.0, "", None
         self.begun: tuple[str, float, bool, tuple | None] | None = None  # prefix, time, input, typing target
         self.voice_state, self.quiet_since = "off", 0.0
+        self.discarded = self.voice_after = 0.0       # monotonic capture times, not delivery times
         self.pressed = self.released = 0.0
         self.key_source: object | None = None
         self.is_down = self.pushing = self.end_after = self.settling = False
@@ -351,6 +354,7 @@ class Assistant:
     def clear_history(self) -> None:
         def go() -> None:
             self.talk_ = []
+            self._forget_fragment()
             self.chess_report = ""
             self._report_job = None
             if self.parts.pilot:
@@ -424,6 +428,7 @@ class Assistant:
                 self.sub = BY_HAND
             if any(BRAIN.fullmatch(n) for n in names):
                 self.talk_ = []                             # what was said to one brain is not passed on to another
+                self._forget_fragment()
             if "speaks" in names and not self.settings.get("speaks"):
                 self._voice("hush")
         self._do(go)
@@ -542,6 +547,7 @@ class Assistant:
 
     def _hang_up(self, keep: bool = False) -> None:
         """`keep`: the numbers on the screen, for the next time the key is held down."""
+        self.discarded, self.began = time.monotonic(), 0.0
         if self.open:
             self._voice("stop")
         if not keep and self.job:
@@ -567,6 +573,7 @@ class Assistant:
         if not self.open or on == self.muted:
             return
         self.muted = not self.muted
+        self.discarded, self.began = time.monotonic(), 0.0
         self.begun = None
         self.partial = self.tried = ""
         self._voice("mute", self.muted)
@@ -580,7 +587,25 @@ class Assistant:
     # ---- hearing: these come from the voice's own threads ----
 
     def heard(self, text: str, final: bool = False) -> None:
-        self._do(self._heard, text, final, time.time())
+        self._do(self._heard, text, final, 0.0)     # only an earlier hearing event can date these words
+
+    def captured(self, text: str, final: bool, began: float) -> None:
+        """One microphone phrase. Its first speech window dates every preview and the final read."""
+        self._do(self._captured, text, final, began)
+
+    def _captured(self, text: str, final: bool, began: float) -> None:
+        now = time.monotonic()
+        if not self.open or self.muted or not self.discarded < began <= now:
+            return
+        # Waiting for the recognizer never extends the deadline for starting a reply.
+        if self.begun and not self.begun[2] and began >= self.begun[1] + CONTINUE:
+            self.begun = None
+        # The other inputs use wall time. A clock change still cannot turn old speech into an answer.
+        at = time.time() - (now - began)
+        self.began = min(at, self.asked_at) if self.phase == "holding" and began <= self.voice_after else at
+        self._heard(text, final, self.began)
+        if not final and began > self.discarded:
+            self._half(text)
 
     def level(self, x: float) -> None:
         self.loudness = x                       # no need to wake the loop twenty times a second
@@ -607,7 +632,9 @@ class Assistant:
 
     def _voice_is(self, s: str, at: float) -> None:
         was, self.voice_state = self.voice_state, s
-        if s == "hearing" and was != "hearing":
+        # The previous final can arrive before the voice leaves hearing.
+        # A new onset is valid then, but a repeated update cannot redate an active phrase.
+        if s == "hearing" and (was != "hearing" or not self.began):
             self.began = at
             self.last_word = time.monotonic()
         speaking = s == "speaking"
@@ -638,7 +665,7 @@ class Assistant:
         # "Stop" never waits for a pause.
         monitoring = any(getattr(w, "repeat", False) for w in self.watches)
         if words.is_stop(text) and (self.busy or self.trial or rolling or self.speaking or monitoring) or rolling and words.is_enough(text):
-            self.partial = ""
+            self.partial, self.begun = "", None
             self._voice("hush")
             if self.parts.pilot:
                 self.parts.pilot.drop_side()
@@ -662,6 +689,7 @@ class Assistant:
         if not p or words.mode(text) or words.is_goodbye(text) or self.parts.routine(text):
             return
         if p.chooses(text) or not p.may_choose(text) and reflex.shaped(text):
+            self._forget_fragment()
             self.tried = text
             self._begin(Next(text), quick=True)
 
@@ -688,15 +716,25 @@ class Assistant:
                 return re.sub(r"^\W*(?:(?:and|then|also)\b\W*)*", "", " ".join(now[n:]), flags=re.I)
         return text
 
+    def _forget_fragment(self) -> None:
+        """Don't carry unfinished searches or reminders across a change of context."""
+        from . import words
+        if self.begun and (words.search_fragment(self.begun[0]) or words.reminder_start(self.begun[0])):
+            self.begun = None
+
     def _begun(self, text: str, typed: bool = False, at: float = 0.0) -> str:
         """ "Open", a pause, "the browser": one request."""
         from . import words
         if self.begun and typed == self.begun[2]:
             elapsed = time.monotonic() - self.begun[1]
-            # A long literal can cross the timeout between preview and final.
-            if not typed and (start := at or self.began) and words.typing_start(self.begun[0]):
+            if elapsed >= CONTINUE + COLD_PUSH:
+                return text
+            # Count the pause, not time spent speaking or transcribing the reply.
+            if (not typed and (start := at or self.began)
+                    and (words.typing_start(self.begun[0]) or words.search_fragment(self.begun[0])
+                         or words.reminder_start(self.begun[0]))):
                 elapsed -= max(0, time.time() - start)
-            if elapsed < 12:
+            if elapsed < CONTINUE:
                 return words.whole(self.begun[0], text)
         return text
 
@@ -712,7 +750,7 @@ class Assistant:
             late = at and at <= self.asked_at + (CLICK if typed else 0)         # it must have begun after the question was there
             if v is None and late:
                 return self._wait(Next(t, direct=True))
-            if v is None or v == "yes" and (late or not typed and self._echo(t, at)):
+            if v is None or v == "yes" and (not at or late or not typed and self._echo(t, at)):
                 self.sub = BY_HAND if self.manual_approval.is_set() else "Please say yes or no" if v is None else "Say yes or no"
                 return
             if v == "no" and not words.only_answer(t) and not words.is_stop(t):
@@ -734,6 +772,8 @@ class Assistant:
             self._voice("hush")
             return self._hang_up()
         mode = words.mode(t)
+        if mode and self.begun and words.reminder_start(self.begun[0]) and self._begun(t, typed, at) != t:
+            mode = None  # "Remind me tomorrow" ... "stop talking" names a future action.
         if mode:
             self.begun = None
         if mode and self.parts.pilot:
@@ -760,7 +800,7 @@ class Assistant:
         # Join only the owner's words from the same input. A routine, the
         # private return phrase and other programs each stand on their own.
         if not (self.locked or self.closing or self._returning(n) or self.parts.routine(t)):
-            n.goal = self._begun(t, typed)
+            n.goal = self._begun(t, typed, at)
             pending = words.continuable(n.goal)
             target = None
             if pending and words.typing_start(n.goal):
@@ -783,6 +823,8 @@ class Assistant:
         return (self.speaking or time.time() - self.quiet_since < .4 or 0 < at < self.quiet_since) and set(words.clean(t).split()) <= ours
 
     def _request(self, n: Next) -> None:
+        if not n.direct:
+            self._forget_fragment()
         if self.phase == "holding" and n.source == "you" and not n.done:
             return
         if self.dictating and n.source == "you":
@@ -1132,6 +1174,9 @@ class Assistant:
     def _stop(self, *, end_watches: bool = True) -> None:
         if self.pushing or self.settling:
             self._hang_up()  # discard the held recording, including a queued final read
+        elif self.open:
+            self.discarded, self.began = time.monotonic(), 0.0
+            self._voice("discard")
         self.chess_report = ""
         self._report_job = None
         self._forget()
@@ -1264,6 +1309,7 @@ class Assistant:
     def _ask(self, question: str, reply: Callable[[bool], None]) -> None:
         if self.halting or self.closing or self.locked or not self.job:
             return reply(False)
+        self._forget_fragment()
         if self.job.source != "you":
             question = f"Another program on this PC ({cut(flat(self.job.source), 30)}) asked for this. {question}"
         if self.trial:
@@ -1282,6 +1328,7 @@ class Assistant:
         self.job.tell("hold", question=question)
         self._emit("hold", question=question, asked=self.asked_at)
         self._snap()                                                           # shown before it is spoken
+        self.voice_after = time.monotonic()
         if self.unseen():
             self.parts.later(self.parts.notify, "TerpPilot needs your yes", question + "\nNothing happens until you answer in the bar, or with “terppilot yes” or “terppilot no” in a terminal.", True)
         if self.open and not self.quiet and self.settings.get("speaks"):
@@ -1308,6 +1355,13 @@ class Assistant:
 
     def _tick(self) -> None:
         now, wall = time.monotonic(), time.time()
+        if self.begun and (age := now - self.begun[1]) >= CONTINUE:
+            # A short word can skip "hearing" altogether. Keep the prefix while
+            # its read is pending, but a stalled recognizer must eventually lose it.
+            pending = self.began or self.partial or self.voice_state in ("hearing", "reading")
+            if (self.begun[2] or not self.open or age >= CONTINUE + COLD_PUSH
+                    or not pending and age >= CONTINUE + ONSET_GRACE):
+                self.begun = None
         if self.watches and not self.looking and not self.locked and now - self.looked_at > 2:
             self._look_out()
         if self.undoable and wall - self.undo_at > 9:
