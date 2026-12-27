@@ -2392,30 +2392,38 @@ IN_FLIGHT = re.compile(r"(rendering|exporting|encoding|converting|uploading|down
                        r"(?:\s*(?:\.{2,3}|…)|\s*(?:\.{2,3}|…|:)?\s*\d{1,2}(?:\.\d+)?\s*%)", re.I)
 
 
-def previous_scores(window, game):
-    """A result can be ignored while waiting only if every sighting is
+def wait_evidence(window, game):
+    """Read the live turn and previous scores together. A result can be ignored only if every sighting is
     beside a separate move list. Count the page itself, not its duplicate
     labels. A second copy on our board, in OCR or without a position wakes us."""
     if not getattr(game, "positions", None) or game.where != target(window):
-        return set()
+        return set(), None
     previous = []
     local, _ = board_evidence(window, game.positions, previous=previous)
-    if not previous or not any(map(OPPONENT.fullmatch, local)):
-        return set()
+    turn = None
+    if game.side in ("white", "black") and not getattr(window, "partial", False):
+        colors = {m[1].casefold() for line in local if (m := COLOR_TURN.fullmatch(line.translate(PUNCTUATION)))}
+        # Even if an old status lingers, our color wakes the planner. This
+        # is not proof of a move or result. Only the opposite color can wait.
+        if colors:
+            turn = "wake" if game.side in colors else "wait"
+    if not previous or not (turn == "wait" or any(map(OPPONENT.fullmatch, local))):
+        return set(), turn
     seen = Counter(board_text(window))
-    return {text for text, count in Counter(previous).items() if seen[text] == count}
+    return {text for text, count in Counter(previous).items() if seen[text] == count}, turn
 
 
-def waiting(window, game, *, previous=None):
+def waiting(window, game, *, evidence=None):
     """Observe a live status locally. Only an explicit status is enough to
     wait beyond the normal pause. Do not take a field or button as one."""
     if window is None:
         return None
-    if previous is None:
-        previous = previous_scores(window, game)
+    previous, turn = evidence or wait_evidence(window, game)
+    if turn == "wake":
+        return None
     labels = [r.get("label") for r in window.rows.values() if r.get("role") in ("Text", "StatusBar", "ProgressBar")]
     labels.extend(getattr(window, "labels", ()) or ())
-    signal = None
+    signal = "the other player" if turn == "wait" else None
     for label in labels:
         text = " ".join(str(label or "").replace("’", "'").split())
         if re.search(r"(?i)\b(?:error|failed|cancelled|canceled|sign in required|paused|out of space)\b", text):
@@ -2431,10 +2439,11 @@ def waiting(window, game, *, previous=None):
     return signal
 
 
-def board_ready(window, game=None, *, previous=None):
+def board_ready(window, game=None, *, evidence=None):
     """Only shorten a wait. Reading a turn or a score never proves a win."""
-    if previous is None:
-        previous = previous_scores(window, game)
+    previous, turn = evidence or wait_evidence(window, game)
+    if turn == "wake":
+        return True
     for line in board_text(window):
         if line in previous:
             continue
@@ -3151,9 +3160,9 @@ class Progress:
         for another turn or replaying an action. When the app itself says
         what it is waiting for, let that finish. Empty looks are brief."""
         delay = min(1.5, .1 * 2 ** min(4, self.idle))
-        previous = previous_scores(window, game) if wait else set()
-        signal = waiting(window, game, previous=previous) if wait else None
-        if wait and game and board_ready(window, game, previous=previous):
+        evidence = wait_evidence(window, game) if wait else None
+        signal = waiting(window, game, evidence=evidence) if wait else None
+        if wait and game and board_ready(window, game, evidence=evidence):
             wait, signal = False, None
         where = target(window)
         if signal and notice:
@@ -3175,11 +3184,11 @@ class Progress:
             # A live turn or score may appear before the opponent label is removed.
             # Wake the planner. The normal result checks still decide completion.
             if wait and game:
-                previous = previous_scores(window, game)
-                if board_ready(window, game, previous=previous):
+                evidence = wait_evidence(window, game)
+                if board_ready(window, game, evidence=evidence):
                     return view
             if signal:
-                if target(window) != where or waiting(window, game, previous=previous) != signal:
+                if target(window) != where or waiting(window, game, evidence=evidence) != signal:
                     return view
             elif scene(window) != self.last or time.monotonic() >= end:
                 return view
