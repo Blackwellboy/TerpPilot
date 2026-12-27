@@ -697,6 +697,11 @@ def menu(window, path, row=None, check=lambda: None):
     if row is None and (done := bar(top, path, window, check)) is not None:
         return done
     before, shown = tops(window.at["pid"]), []
+    opened = None
+
+    def state_of(pattern):
+        with contextlib.suppress(COMError):
+            return pattern.CurrentExpandCollapseState
 
     def late_popup():
         """Stop can arrive after a right click, before the menu is visible.
@@ -729,7 +734,11 @@ def menu(window, path, row=None, check=lambda: None):
             except BaseException:
                 if not shown:                   # leave() already owns the open menus
                     with contextlib.suppress(Exception):   # never mask Stop with a cleanup error
-                        if late := until(late_popup, .25):
+                        # A WinForms dropdown and its shadow have no owner HWND.
+                        # Ask only the exact menu we expanded, never scan other windows on Stop.
+                        if opened is not None and state_of(opened) == 1:
+                            opened.Collapse()
+                        elif late := until(late_popup, .25):
                             shown.append(late)
                 raise
             for h in tops(window.at["pid"]):
@@ -768,6 +777,8 @@ def menu(window, path, row=None, check=lambda: None):
         el = element(window, first[0]) if len(first) == 1 else None
         if not el or not (expand := opener(el)):
             return None
+        if state_of(expand) == 0:               # don't close one that was already open
+            opened = expand
         check()
         expand.Expand()
         left, said = path[1:], path[:1]

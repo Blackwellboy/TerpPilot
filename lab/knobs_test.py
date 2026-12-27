@@ -320,6 +320,74 @@ def stopped_popup():
 stopped_popup()
 
 
+def stopped_custom():
+    """WinForms opens an unowned menu and its shadow. Only File knows whether it opened."""
+    class Stopped(Exception):
+        pass
+
+    def run(case):
+        actions, keys, reads = [], [], []
+        clock = Fake(now=0.)
+        clock.perf_counter = lambda: clock.now
+        clock.sleep = lambda n: setattr(clock, "now", clock.now + n)
+        class File:
+            open = case == "already open"
+
+            @property
+            def CurrentExpandCollapseState(self):
+                if case == "gone" and actions:
+                    raise knobs.COMError(-2147220991, "gone", None)
+                return int(self.open)
+
+            def Expand(self):
+                actions.append("File")
+                self.open = case not in ("other window", "late")
+
+            def Collapse(self):
+                actions.append("close")
+                self.open = False
+
+        file = File()
+
+        def tops(pid):
+            if file.open or actions and (case == "other window" or case == "late" and clock.now >= .1):
+                return [1, 2, 3]
+            return [1]
+
+        def thread(h, pid):
+            if pid is not None:
+                pid._obj.value = 1
+            return 7
+
+        def stop():
+            if actions:
+                raise Stopped()
+
+        api = Fake(IsWindowEnabled=lambda h: True, IsWindowVisible=lambda h: True,
+                   GetWindowThreadProcessId=thread, PostMessageW=lambda *a: keys.append(a))
+        native = Fake(kind=lambda h: "SysShadow" if h == 3 else "WindowsForms10.Window", home=lambda h: None)
+        w = Fake(at=dict(window_id=1, pid=1), rows={5: dict(role="MenuItem", label="File")})
+        with patch.multiple(knobs, time=clock, u=api, native=native,
+                            tops=tops, java=lambda h: None, bar=lambda *a: None, element=lambda *a: file,
+                            opener=lambda el: el, uia=lambda: (Fake(ElementFromHandle=reads.append), None)):
+            try:
+                knobs.menu(w, ["File", "Export", "As PDF"], check=stop)
+            except Stopped:
+                pass
+            else:
+                raise AssertionError("the menu swallowed Stop")
+        expected = ["File", "close"] if case == "visible" else ["File"]
+        check("menu: Stop just after File opened, " + case,
+              actions == expected and not keys and not reads and file.open == (case in ("already open", "gone")),
+              (actions, keys, reads, file.open))
+
+    for case in ("visible", "already open", "late", "other window", "gone"):
+        run(case)
+
+
+stopped_custom()
+
+
 # ---- lists and pages that scroll
 class Part:
     CurrentVerticalViewSize, at, due = 10, 20.0, None
