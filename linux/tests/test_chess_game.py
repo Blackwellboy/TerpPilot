@@ -415,6 +415,45 @@ def test_requested_ending_must_survive_both_score_reads(reason, score, first, se
     assert score in report
 
 
+@pytest.mark.parametrize("ending, complete", [
+    ("Game over", False), ("Checkmate", False), ("Game over: Checkmate", False),
+    ("White won by checkmate", True), ("You lost", True), ("Stalemate", True),
+    ("Game drawn", True), ("1-0", True), ("0-1", True), ("½-½", True),
+])
+def test_chess_result_before_open_needs_an_outcome(ending, complete):
+    goal, app = game.after_report("Play chess, tell me the result, then open Notes.")
+    assert app == "Notes" and game.analyze(goal).now == {"result"}
+    for request in (goal, "Play chess"):
+        match = game.Match(request)
+        s = FakeScreen([row(1, "text", "Your turn")], app="Chess")
+        assert match.read(game.Board(s, None))[0] == "play"
+        match.moved = True
+        s.swap(1, label=ending)
+        assert match.read(game.Board(s, None))[0] == "wait"
+        status, report = match.read(game.Board(s, None))
+        missing = not complete and request == goal
+        assert status == ("unproven" if missing else "done")
+        assert match.result_verified and not match.on_return  # the game itself has ended
+        assert ("couldn't verify the result" in report) == missing
+        assert ending.removeprefix("Game over: ") in report
+
+
+def test_missing_result_stays_separate_from_score_and_winner():
+    goal = "Play chess. Report the result. Tell me who won when I return."
+    match = game.Match(goal)
+    s = FakeScreen([row(1, "text", "Your turn")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="Checkmate")
+    assert match.read(game.Board(s, None))[0] == "wait"
+    status, now = match.read(game.Board(s, None))
+    assert status == "unproven" and "couldn't verify the result" in now and "won" not in now
+    assert "couldn't verify who won" in match.on_return and "result" not in match.on_return
+    assert not game.win_shown("Play chess. Report the result when I return.", "checkmate")
+    assert game.win_shown("Play chess. Report the result.", "white won")
+    assert not game.win_shown("Play chess. Report the result and the score.", "white won")
+
+
 @pytest.mark.parametrize("goal, caption, score, immediate, deferred", [
     ("Play chess and tell me who won", "White won by checkmate", "1-0", "White won by checkmate", ""),
     ("Play chess", "Black won", "0-1", "Black won", ""),

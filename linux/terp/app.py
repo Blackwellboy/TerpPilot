@@ -1154,8 +1154,33 @@ class Assistant:
 
     # ---- what the pilot tells while it works ----
 
-    def tell(self, what: str, **more: Any) -> None:
+    def tell(self, what: str, **more: Any) -> bool | None:
         """The pilot's `emit`, from any thread. In this order, and all of it before the job counts as over."""
+        if what == "said" and more.pop("before_open", False):
+            # The worker cannot race ahead of the UI queue and take focus
+            # before the owner sees the result. A withdrawn report stays private.
+            job, done, shown = self.job, threading.Event(), False
+
+            def publish() -> None:
+                nonlocal shown
+                try:
+                    if (job is None or job is not self.job or job is not self._report_job or not job.direct
+                            or self.phase != "working" or self.halting or self.locked or self.closing):
+                        return
+                    self._on(what, more, self._watch_epoch)
+                    self._snap()
+                    shown = True
+                finally:
+                    done.set()
+
+            if threading.current_thread() is self._thread:
+                publish()
+            else:
+                self._do(publish)
+                while not done.wait(.25):
+                    if self.over.is_set() or self.closing or self.halting or self.job is not job:
+                        return False
+            return shown
         self._do(self._on, what, more, self._watch_epoch)
 
     def _on(self, what: str, more: dict[str, Any], watch_epoch: int) -> None:
