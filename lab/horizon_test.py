@@ -670,6 +670,32 @@ class Turns(unittest.TestCase):
                 self.assertEqual((r["status"], r["calls"], len(w.did)), ("done", 16, 15), r["say"])
                 self.assertEqual({i: row["value"] for i, row in w.rows.items()}, wanted)
 
+    def test_once_follows_an_invoice_after_sort(self):
+        def rows(a, b):
+            return rig.Native(*(r for i, n in ((1, a), (3, b)) for r in (
+                dict(role="ListItem", label=f"Invoice {n}", element_index=i),
+                dict(role="Edit", label="Note", value="Draft", parent_index=i,
+                     element_index=i + 1, automation_id=f"note{n}"))),
+                title="Invoices", app="practice.exe", url="")
+
+        for retry, other in ((4, "Draft"), (2, "Draft OK")):
+            with self.subTest(retry=retry):
+                w = rows(1001, 1002)
+                w.tree = ""
+
+                def plan(_):
+                    n = len(p.brain.prompts)
+                    if n == 1:
+                        w.rows = rows(1002, 1001).rows
+                    if n > 2:
+                        return [dict(do="ask", say="What next?")]
+                    return [dict(do="set", id=2 if n == 1 else retry, value="OK", add=True), dict(do="look")]
+
+                p, d = planner(w, plan)
+                result = p.run("Append OK to each invoice note once.", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.rows[4]["value"], w.rows[2]["value"]), ("Draft OK", other), result)
+                self.assertEqual(len(result["steps"]), 1 if retry == 4 else 2)
+
     def test_queued_duplicate_does_not_append_twice(self):
         w = rig.Page(dict(role="Edit", label="Caption", value="Draft", focused=True), url="https://practice.invalid/notes")
         def write(row, value):
