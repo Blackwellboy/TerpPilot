@@ -78,6 +78,43 @@ import Testing
         #expect(result?.status == .unproven || result?.status == .ask)
     }
 
+    @Test(arguments: [false, true])
+    func aBareLauncherCannotClearOrBypassAnEarlierCreate(_ unresolved: Bool) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        if unresolved {
+            let (form, first) = launch(store, window: 1)
+            form.rows[2].label = "Create instance"
+            _ = await first.run(goal, direct: true)
+            #expect(form.pressed == [3])
+        }
+        let journal = CreationJournal(store: Store(folder: store.folder))
+        let site = "https://console.example.test:443"
+        let before = try journal.pending(on: site, resource: .compute)
+        #expect((before != nil) == unresolved)
+
+        let page = wizard()
+        page.key = 2
+        page.url = "https://console.example.test/"
+        page.title = "Home"
+        page.rows = [Row(id: 3, kind: .button, label: "Create", web: true)]
+        page.onPress = { s, _ in s.rows.append(Row(id: 4, kind: .text, label: "Choose a template", web: true)) }
+        let opened = #"{"do":"done","expect":[{"shows":"Choose a template"}]}"#
+        let (p, _) = pilot(Desk(page), [click + "\n" + opened])
+        p.creationJournal = journal
+        var asked = false
+        p.reviewCreation = { _ in asked = true; return true }
+        p.approve = { _ in asked = true; return true }
+        let result = await p.run("Show me the available templates.", direct: true)
+        #expect(!asked)
+        if unresolved {
+            #expect(page.did.isEmpty)
+            #expect(result?.status == .unproven || result?.status == .ask)
+        } else { #expect(page.pressed == [3] && result?.status == .done) }
+        let after = try journal.pending(on: site, resource: .compute)
+        #expect(after == before)
+    }
+
     @Test(arguments: ["database list", "changed URL", "changed image", "same instance"])
     func onlyAnIntactMatchingReviewCanClearAnInstanceWarning(_ mode: String) async throws {
         let store = temporary()

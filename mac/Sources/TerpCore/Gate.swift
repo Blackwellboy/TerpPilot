@@ -190,12 +190,12 @@ public enum Gate {
     // it can submit a configured resource. A focused button also accepts
     // Return or Space, without the model ever writing a click step.
     private static let createButton = Rule(#"create(?: (?:an? )?\#(WebCreation.resource))?"#, .caseInsensitive)
-    static func webCreation(_ step: Step, _ s: Screen, seen: [String] = []) -> String? {
+    static func webCreation(_ step: Step, _ s: Screen, seen: [String] = [], includingLaunchers: Bool = false) -> String? {
         guard s.isBrowser else { return nil }
         func creation(_ name: String) -> Bool {
             let label = Words.joined(name)
             guard createButton.full(label) != nil else { return false }
-            return s.partial || label != "create" || WebCreation.isReview(s) || s.rows.contains {
+            return includingLaunchers || s.partial || label != "create" || WebCreation.isReview(s) || s.rows.contains {
                 [.radio, .popup, .checkbox, .slider].contains($0.kind) || $0.kind.holdsText && !searches($0.name, $0.hint)
             }
         }

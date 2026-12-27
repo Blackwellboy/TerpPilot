@@ -341,6 +341,17 @@ public final class Pilot: @unchecked Sendable {
     private var firstLook: [Int: Seen] = [:], shownIDs: Set<Int> = [], shownAs: [Int: String] = [:]          // and the controls the brain was shown last
     private var shownText: [Int: Row] = [:]
 
+    // A site may return to a plain Create launcher after an uncertain
+    // submission. That page can neither prove success nor clear a warning.
+    private func unresolvedLauncher(_ step: Step, _ s: Screen, seen: [String] = []) -> Bool {
+        guard creationJournal != nil || webCreation != nil,
+              Gate.webCreation(step, s, seen: seen, includingLaunchers: true) != nil,
+              Gate.webCreation(step, s, seen: seen) == nil else { return false }
+        guard webCreation == nil, let journal = creationJournal, let site = WebCreation.site(s) else { return true }
+        do { return try journal.pending(on: site) != nil }
+        catch { return true }
+    }
+
     // Only a fresh read can settle an earlier submission.
     private func creationConfirmed() -> Bool {
         guard let pending = webCreation, !pending.verified else { return true }
@@ -1430,6 +1441,7 @@ public final class Pilot: @unchecked Sendable {
         } else if step.act == "menu" { try? s.read() }
         if !playing, ["click", "key", "menu"].contains(step.act) { try await notice(step, row, s) }
         if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
+        if unresolvedLauncher(step, s) { throw Unsure(WebCreation.uncertain) }
         if let button = Gate.webCreation(step, s) {
             guard webCreation == nil else {
                 throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
@@ -1658,6 +1670,7 @@ public final class Pilot: @unchecked Sendable {
             check: { [self] in try check() },
             risk: { [self] r in Gate.risk(click(r), s, typed: written(s), spoken: words, known: known, picked: picked) },
             ruled: { [self] r in
+                if unresolvedLauncher(click(r), s) { return WebCreation.uncertain }
                 if Gate.webCreation(click(r), s) != nil { return "submit one form at a time so I can check the result" }
                 return Gate.ruledOut(click(r), s, goal: ruling)
             },
@@ -1799,6 +1812,7 @@ public final class Pilot: @unchecked Sendable {
         // The second place of one answer was chosen before the first was pressed. By now something else may be there.
         if case .click = t, !playing, aged, let now = await picture(s), there(now) != seen { throw Trouble("something else is at that place now. Look at the window again") }
         if let why = Gate.ruledOut(step, s, goal: ruling, seen: seen) { throw Trouble(why) }
+        if unresolvedLauncher(step, s, seen: seen) { throw Unsure(WebCreation.uncertain) }
         if pressing, !playing, seen.isEmpty, on.flat.isEmpty { throw Trouble("say in \"on\" what is at that place") }
         var why = careful ?? (pressing ? Gate.reach(seen, on: on, playing: playing, dialog: s.dialog) ?? (step.string("how") == "double" && !playing ? Gate.opening(seen + [on]) : nil) : nil)
         if case .hold(let keys, _) = t { why = try keysNeed(keys, step.string("keys") ?? "", s) }
@@ -1819,6 +1833,7 @@ public final class Pilot: @unchecked Sendable {
             guard desktop.current()?.key == s.key || s is Display else { throw Trouble("another window is in front now, so the yes was dropped") }
             if !(s is Display) { try s.read() }
             if let blocked = Gate.ruledOut(step, s, goal: ruling, seen: seen) { throw Trouble(blocked) }
+            if unresolvedLauncher(step, s, seen: seen) { throw Unsure(WebCreation.uncertain) }
             let same = try was == nil || signature(Step(["do": "key"]), s) == was
             guard same, (s.place ?? s.frame) == room else { throw Trouble("the window changed while waiting for the yes, so the yes was dropped") }
             // Where no words stand, only the whole picture can tell.
