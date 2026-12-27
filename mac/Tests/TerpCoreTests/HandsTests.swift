@@ -369,6 +369,27 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(!next.lostTurn && !next.waiting && next.advanced(from: black))
     }
 
+    @Test(arguments: ["white", "black"])
+    func readingAnOlderPairTwoWaysDoesNotInvalidateThePinnedMove(_ side: String) {
+        let counter = ("Move 3", 300.0, 150.0), turn = ("Opponent’s turn", 300.0, 100.0)
+        let white = side == "white"
+        let ours = white ? "3. Bb5" : "3. Bb5 a6"
+        let reply = white ? "3. Bb5 a6" : "3. Bb5 a6 4. Ba4"
+        let wrong = white ? "3. Bc4 a6" : "3. Bb5 b6 4. Ba4"
+        let old = [("2. Nf3 Nc6", 300.0, 185.0), ("2. Nf3 Na6", 300.0, 185.0)]
+        var anchor = ChessMatch.Board(see([turn, counter, (ours, 300, 220)] + previousGame), [], side: side)
+        func read(_ extra: String) -> ChessMatch.Board {
+            let now = [counter, (reply, 300, 220), (extra, 300, 220)] + old
+            return ChessMatch.Board(see(now + previousGame), [], tracking: anchor)
+        }
+        #expect(read(wrong).lostTurn || read(wrong).waiting)
+        let next = read(reply)
+        #expect(!next.lostTurn && !next.waiting)
+        anchor.rememberHistory(next)
+        let final = read(reply)
+        #expect(!final.lostTurn && !final.waiting && !final.advanced(from: next))
+    }
+
     @Test(arguments: ["white", "black", "black in two reads"])
     func onlyAnUnbrokenScoreCanCatchUpAtHandoff(_ mode: String) {
         let black = mode != "white"

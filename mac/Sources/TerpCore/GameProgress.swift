@@ -617,7 +617,12 @@ enum ChessMatch {
                   prior.map({ follows($0) }) ?? true else { return }
             let last = 2 * counter.number
             guard last > 0 else { return }
-            guard let visible = movesByPly(in: max(1, last - 3)...last) else { lostTurn = true; return }
+            // A jump needs the preceding pair to establish continuity. Once
+            // our move for this number is pinned, only it and the reply count.
+            let ours = player == "white" ? last - 1 : last
+            let established = handoff?.lead?.ply == ours || (prior?.liveMove == nil && lead.ply == ours)
+            let first = established ? ours : max(1, last - 3)
+            guard let visible = movesByPly(in: first...last) else { lostTurn = true; return }
             for (ply, san) in visible {
                 if let known = handoff?.observed[ply], known != san { lostTurn = true; return }
                 handoff?.observed[ply] = san
