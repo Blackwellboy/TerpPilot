@@ -1436,6 +1436,40 @@ def test_unfinished_setup_resumes_before_listening(terp, face, action):
     assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
 
 
+@pytest.mark.parametrize("action", ["talk", "toggle", "shortcut"])
+@pytest.mark.parametrize("before", [True, False])
+def test_setup_must_be_done_when_pressing_talk_and_when_listening(terp, face, action, before):
+    terp.parts.tests = False
+    terp.settings["ready"] = not before
+    release, entered, drained = threading.Event(), threading.Event(), threading.Event()
+    def wait_for_settings():
+        entered.set()
+        release.wait(4)
+    def press():
+        if action == "shortcut":
+            terp.key(True)
+            terp.key(False)
+        elif action == "toggle":
+            face.ui.on_talk()
+        else:
+            terp.talk()
+    terp._do(wait_for_settings)
+    try:
+        assert entered.wait(2)
+        press()
+        # The settings worker can save Done before the assistant handles a press.
+        # Conversely, a reset after a valid press must still prevent capture.
+        terp.settings["ready"] = before
+        terp._do(drained.set)
+    finally:
+        release.set()
+    assert drained.wait(2)
+    assert not terp.state()["open"] and "start" not in terp.v.did and "press" not in terp.v.did
+    terp.settings["ready"] = True
+    press()
+    assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
 def test_setup_keeps_settings_and_typing_available(terp, face):
     terp.parts.tests = False
     terp.settings.update(ready=False, ears="off")

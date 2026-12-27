@@ -266,16 +266,20 @@ class Assistant:
             self._call(fn, page)
 
     def toggle(self) -> None:
-        self._do(lambda: self._end() if self.open else self._open())
+        during_setup = bool(self._shows and self.needs_setup)
+        self._do(lambda: self._end() if self.open else self._open(during_setup))
 
     def talk(self) -> None:
-        self._do(self._open)
+        self._do(self._open, bool(self._shows and self.needs_setup))
 
     def hang_up(self) -> None:
         self._do(self._hang_up)
 
     def key(self, down: bool, source: object | None = None) -> None:
-        self._do(self._key_down if down else self._key_up, source)
+        if down:
+            self._do(self._key_down, source, bool(self._shows and self.needs_setup))
+        else:
+            self._do(self._key_up, source)
 
     def cancel_key(self, source: object) -> None:
         """A shortcut went away while held. Discard only the call that press opened."""
@@ -458,13 +462,13 @@ class Assistant:
                 log.error("voice.%s: %s", what, trace(e))
         return None
 
-    def _key_down(self, source: object | None) -> None:
+    def _key_down(self, source: object | None, during_setup: bool = False) -> None:
         if self.is_down and time.monotonic() - self.pressed < .5:              # the keyboard repeats it
             return
         self.pressed, self.is_down, self.key_source = time.monotonic(), True, source
         if self.open:
             return self._end()
-        self._open()
+        self._open(during_setup)
         if self.open:
             self.pushing = True
             self._voice("press")                                               # as long as it is held, a pause does not end the sentence
@@ -493,11 +497,13 @@ class Assistant:
             self._commit(self.partial)
         self._hang_up()
 
-    def _open(self) -> None:
+    def _open(self, during_setup: bool = False) -> None:
         if self.open or self.closing:
             return
         if self._shows and self.needs_setup:
             return self._show("home")                                          # resume setup before listening
+        if during_setup:                                                       # Done was saved while this press was queued
+            return
         if self._nobody():
             return
         deaf = self.parts.deaf()
