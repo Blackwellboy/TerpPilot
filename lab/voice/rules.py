@@ -1504,6 +1504,60 @@ def cancel_with_the_local_voice():
     s, did = working(); s.alone, s.voice.hush, s.voice.go_on, s.ears.level, s.ears.peak = True, lambda: None, lambda: None, 1.0, 0.0; s.mode, s.speaking = "", False
     def say(text): now = time.perf_counter(); s.takes_turn(text, now - .5, now)
     say(FORM); time.sleep(1.6); say("Cancel that and print the list."); a = time.perf_counter(); settle(1.4); return [words.clean(g) for g, _ in did] == [words.clean(FORM), ["stopped"], ["print", "the", "list"]] and did[1][1] - a < .5
+def hermes_shows_the_folder_and_message_even_for_a_direct_request():
+    import agents, pc
+    a, asked = agents.Agents.__new__(agents.Agents), []
+    def deny(what, *, many, literal_lines):
+        assert literal_lines is True
+        asked.append((what, many))
+        return False
+    root = Path(SCRATCH) / ("long-" * 17) / "review"
+    a.host = Fake(data=root, said="ask hermes to check the build", approve=deny)
+    a.hub, a.turn, a.private = agents.Hub({"hermes": Fake()}), 0, lambda *args: ""
+    a.off = threading.Event()
+    try: a.new(dict(app="Hermes", text="check the build"))
+    except pc.Declined: pass
+    return (len(asked) == 1 and "Hermes" in asked[0][0] and "check the build" in asked[0][1]
+            and str((root / "agents" / "hermes").resolve()) in asked[0][1])
+
+def hosted_hermes_shows_the_project_and_folder():
+    import agents, pc
+    a, asked = agents.Agents.__new__(agents.Agents), []
+    def deny(what, *, many, literal_lines):
+        assert literal_lines is True
+        asked.append((what, many))
+        return False
+    a.host = Fake(data=SCRATCH, said="Start a T3 Code thread with Hermes to check the build", approve=deny)
+    a.hub, a.off, a.turn, a.private = agents.Hub({"t3": Fake()}), threading.Event(), 0, lambda *args: ""
+    folder = Path(SCRATCH) / ("long-" * 17) / "release"
+    a.project = lambda *args: (dict(id="shop", title="Shop", folder=str(folder)), True, ["Hermes"])
+    try: a.new(dict(app="Hermes in T3 Code", text="check the build"))
+    except pc.Declined: pass
+    return (len(asked) == 1 and "T3 Code" in asked[0][0] and "Hermes" in asked[0][0]
+            and "Shop" in asked[0][1][0] and str(folder) in asked[0][1] and "check the build" in asked[0][1])
+
+def a_hermes_follow_up_shows_the_host_and_project():
+    import agents, pc
+    a, asked = agents.Agents.__new__(agents.Agents), []
+    def deny(what, *, many, literal_lines):
+        asked.append((what, many, literal_lines))
+        return False
+    a.host = Fake(data=SCRATCH, said="ask hermes in t3 code to check the build", approve=deny)
+    a.turn = 0
+    thread = dict(app="t3", by="hermes", title="Tests", place="Lamp Shop", extra=str(SCRATCH))
+    try: a.allow("check the build", "Tests", "t3", True, True, thread=thread)
+    except pc.Declined: pass
+    return asked == [("Send to Hermes in T3 Code", ["Tests in Lamp Shop", str(SCRATCH), "check the build"], True)]
+
+def a_guest_cannot_answer_in_hermes_or_t3_code():
+    import outside, pilot
+    planner = Fake(guest=outside.Outside.__new__(outside.Outside))
+    for app in ("Hermes.exe", "T3 Code (Nightly).exe"):
+        window = Fake(app=app, rows={1: dict(label="Next", role="Button")})
+        for step in (dict(do="click", id=1), dict(do="key", keys="enter"), dict(do="type", text="yes")):
+            if app not in (pilot.TerpPilot.risk(planner, step, window) or ""): return False
+    return True
+
 def an_agents_command_is_asked_every_time():    # the same words run what stands in a file, and that can be another one by then. A plain question of his is no wish to be told later either
     import habits, tempfile, tongue, workers as W
     s, tripped = fresh(), []; w = W.Worker.__new__(W.Worker); w.lock, w.state, w.step, w.claude, w.name, w.card, w.save, w.once = threading.RLock(), "working", "", None, "Harbor", lambda: None, lambda: None, lambda what: w.did.append(what)
@@ -1686,8 +1740,9 @@ def a_first_part_never_needs_a_yes():
 def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model may pick any of them, and an agent works in it at once
     import agents, pc
     a, asked, there = agents.Agents.__new__(agents.Agents), [], [dict(id="p1", title="lamp-shop", folder="no/lamp"), dict(id="p2", title="weather notes", folder="no/weather")]
-    a.host, a.hub, a.turn = Fake(approve=lambda what, item="", **k: asked.append(what) and False), {"t3": Fake(projects=lambda: there)}, 0; a.private, a.look, a.been = lambda *x: "", lambda **k: [], lambda *x, **k: (dict(_project="p1"), [])
+    a.host, a.hub, a.turn = Fake(approve=lambda what, item="", **k: asked.append(what) and False), agents.Hub({"t3": Fake(projects=lambda: there)}), 0
     a.off = threading.Event()
+    a.private, a.look, a.been = lambda *x: "", lambda **k: [], lambda *x, **k: (dict(_project="p1"), [])
     def shown(said, folder, **more):
         asked.clear(); a.host.said = said
         try: a.new(dict(app="T3 Code", text="Check the prices", folder=folder, **more))
@@ -1807,6 +1862,8 @@ assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
 TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
+TESTS += (hermes_shows_the_folder_and_message_even_for_a_direct_request, hosted_hermes_shows_the_project_and_folder)
+TESTS += (a_hermes_follow_up_shows_the_host_and_project, a_guest_cannot_answer_in_hermes_or_t3_code)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)

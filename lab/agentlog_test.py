@@ -125,6 +125,97 @@ def words_():
     r = said("what did you tell grok bot"); check("nothing was sent: it says so", "nothing" in str(r) and "Grok Bot" in str(r), r)
 
 
+def destinations():
+    """An app name in a chat title cannot substitute for the app that got a message."""
+    def add(app, id, title, text, provider=None):
+        called = {"Hermes Agent": r"hermes(?: agent)?", "T3 Code": r"t ?3(?: ?code)?|(?:t|tea|tee) three(?: code)?", "Codex": "codex", "": ""}[app]
+        BOOK.add(f"{app}/{id}", app, title, agentlog.Turn(short=text, windows=({}, {})), called=called, provider=provider).tell(text)
+
+    def ask(name):
+        return agentlog.quick("what did you tell " + name)
+
+    BOOK.forget()
+    try:
+        add("T3 Code", "same", "Hermes", "other provider", "codex")
+        check("a title cannot stand in for missing standalone history", not BOOK.find("hermes"))
+        add("Hermes Agent", "title", "Codex", "unrelated")
+        check("no history in Codex cannot redirect to a Hermes title", not BOOK.find("the hermes one in codex"))
+        add("Hermes Agent", "same", "T3 Code", "standalone")
+        check("a standalone title cannot stand in for T3 Code", ask("t3 code")["of"] == "T3 Code/same")
+        check("a title may name T3 when addressed to Hermes", ask("the t3 code one in hermes agent")["of"] == "Hermes Agent/same")
+        check("a title alone cannot prove the T3 provider", not ask("hermes in t3 code")["of"])
+        add("T3 Code", "billing", "Billing", "hosted", "hermes")
+        add("T3 Code", "later", "Hermes Agent", "other provider", "codex")
+        add("", "worker", "Hermes", "worker")
+        add("Codex", "same", "T3 Code", "other app")
+        add("Codex", "named", "Hermes", "named chat")
+        check("an explicit Codex destination keeps its named chat", ask("the hermes one in codex")["of"] == "Codex/named")
+        for name in ("hermes", "hermes agent"):
+            check(f"{name} excludes workers and hosted threads", ask(name)["of"] == "Hermes Agent/same")
+        check("T3 Code excludes a newer Codex title", ask("t3 code")["of"] == "T3 Code/later")
+        for name in ("hermes in t3 code", "hermes agent in tee three code", "the billing one in hermes in t3 code"):
+            check(f"{name} matches the provider and host", ask(name)["of"] == "T3 Code/billing")
+        check("no fallback to a different hosted title", not ask("the sales one in hermes in t3 code")["of"])
+        for name in ("t3 chat", "t3.chat", "t3-chat", "t 3 chat", "hermes in tee three chat"):
+            check(f"{name} is a different product", not BOOK.find(name) and not agentlog.quick("what did you tell " + name, lambda _: "T3 Code"))
+        selected = ask("hermes in t3 code")
+        add("T3 Code", "billing", "Billing", "changed provider", "codex")
+        reply = agentlog.told(selected)
+        check("a provider change cannot replace the selected answer", "hosted" in reply and "changed provider" not in reply, reply)
+    finally:
+        BOOK.forget()
+
+
+def destination_privacy():
+    """Private destinations must hide text even when no private window was involved."""
+    was = agentlog.privacy.names
+    agentlog.privacy.names = rules = agentlog.privacy.Names(HOME / "destination-private.txt")
+    question = [(time.time(), "Sensitive approval", True, "voice", False)]
+
+    def record(key, title, provider, project, text):
+        app = key.split("/")[0]
+        t = BOOK.add(key, app, title, agentlog.Turn(text, text, windows=({}, {})),
+                     call=f"{title} in {app}", called="t3 code" if provider else "hermes(?: agent)?",
+                     provider=provider, project=project)
+        t.tell(text)
+        t.end(text + " reply")
+
+    try:
+        for key, provider, request in (("Hermes Agent/1", None, "hermes"), ("T3 Code/1", "hermes", "hermes in t3 code")):
+            BOOK.forget()
+            record(key, "Mercury", provider, "Shipping", "Sensitive payload")
+            step = agentlog.quick("what did you tell " + request)
+            check(f"{key} starts visible", "Sensitive payload" in agentlog.told(step))
+            for private in dict.fromkeys(("Hermes Agent", "Shipping", "Mercury", key.split("/")[0])):
+                rules.add(private)
+                heard = agentlog.told(step) + agentlog.day()
+                check(f"{key} after hiding {private}", not BOOK.list() and not BOOK.view(key)["turns"]
+                      and not BOOK.find(request) and "Sensitive" not in heard and "Mercury" not in heard, heard)
+                rules.drop(private)
+            check(f"{key} visible again without rewriting the log", "Sensitive payload" in agentlog.told(step))
+
+        key = "T3 Code/1"
+        record(key, "Mercury", "codex", "Shipping", "Public reply")
+        BOOK.questions(key, "T3 Code", "Sensitive title", question, provider="hermes", project="Shipping", called="t3 code")
+        rules.add("Hermes Agent")
+        visible = flat(BOOK.list()) + flat(BOOK.view(key)) + agentlog.told(step) + agentlog.day()
+        check("an older Hermes turn and later Hermes question stay out of the same T3 thread",
+              BOOK.list()[0]["n"] == 1 and "Public reply" in visible and "Sensitive" not in visible
+              and not BOOK.find("hermes in t3 code"), visible)
+        rules.drop("Hermes Agent")
+        record(key, "Venus", "codex", "Other project", "New message")
+        rules.add("Shipping")
+        check("moving a thread cannot uncover its former project", BOOK.list()[0]["n"] == 1
+              and "New message" in flat(BOOK.view(key)) and "Sensitive" not in flat(BOOK.view(key)))
+        rules.drop("Shipping")
+        rules.add("Mercury")
+        check("renaming a thread cannot uncover its former title", BOOK.list()[0]["n"] == 2
+              and "Public reply" not in flat(BOOK.view(key)) and "Sensitive payload" not in flat(BOOK.view(key)))
+    finally:
+        BOOK.forget()
+        agentlog.privacy.names = was
+
+
 def passed():
     """A chat that only asked him something, and one that only got a message."""
     row = lambda key, app_, name, *end: (BOOK.add(key, app_, name, agentlog.Turn("x", "Mend the fence page.", windows=({}, {})), f"{name} in {app_}" if app_ else name, app_.lower()).end(*end), agentlog.day())[1]
@@ -186,7 +277,7 @@ def page():
 
 if __name__ == "__main__":
     want = sys.argv[1:]
-    for part in (apps, team, hidden, words_, passed, hook, offer, page):
+    for part in (apps, team, hidden, words_, destinations, destination_privacy, passed, hook, offer, page):
         if not want or part.__name__.strip("_") in want: print("--", part.__name__.strip("_"))
         else: continue
         try: part()

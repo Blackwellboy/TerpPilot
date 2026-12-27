@@ -869,7 +869,7 @@ class Session:
         """What it gets asked about most, and got wrong. As facts at the start of a call, because at the end of its instructions they are overlooked."""
         out = ""
         if "agents" in self.host.addons:
-            out += "\nYou can message their agents in Claude, Codex, Antigravity and T3 Code directly, in the background, without opening those apps. When they ask for it, hand it over." + door.ask(self.host, "agents", "missed", other="", right=door.text)
+            out += "\nYou can message their agents in Claude, Codex, Antigravity, Hermes Agent and T3 Code directly, in the background, without opening those apps. When they ask for it, hand it over." + door.ask(self.host, "agents", "missed", other="", right=door.text)
         if "listen" in self.host.addons:
             on = door.ask(self.host, "listen", "on")
             out += "\nYou hear their microphone" + (", and through a switch in the settings that is on now, also what the PC plays." if on else ". What the PC plays you do not hear: the switch for that, Hear what the PC plays, is off in the settings.")
@@ -5016,6 +5016,7 @@ class Server:
         self.others[ws] = role
         beats = asyncio.create_task(self.beat(ws)) if role == "shell" else None         # kept in a name, or it might be cleared away while it runs
         hears = None
+        links = None
         if role == "panel":
             await ws.send_json(dict(t="settings", **self.current_settings(), tongues=tongue.choices(), wrong=tongue.WRONG, connect=terppilot.connect()))
             hears = asyncio.create_task(self.tell_ears(ws))
@@ -5030,6 +5031,29 @@ class Server:
                 del m
                 continue
             if not isinstance(d, dict) or not isinstance(d.get("t"), str):
+                del m, d
+                continue
+            if d["t"] == "agent link":
+                # Only this authenticated local panel sees the project list or a review token.
+                # The voice planner, MCP clients, companion phone and other windows have no such action.
+                if role == "panel" and type(d.get("n")) is int and 0 <= d["n"] < 2 ** 53:
+                    staff = getattr(getattr(self.session, "host", None), "addons", {}).get("agents")
+                    if not staff:
+                        response = dict(state="blocked", why="Turn on Agents in Settings first.")
+                    else:
+                        if links is None or links.hub is not staff.hub:
+                            from agent_connect.links import Links
+                            def active(current=staff):
+                                return (not ws.closed and not current.off.is_set() and not self.closed.is_set()
+                                        and current is getattr(getattr(self.session, "host", None), "addons", {}).get("agents"))
+                            links = Links(staff.hub, self.data, staff.private, active=active)
+                        response = await asyncio.to_thread(links.handle, d)
+                    try:
+                        await ws.send_json(dict(t="agent link", n=d["n"], **response))
+                    except (ConnectionError, RuntimeError):
+                        break
+                    finally:
+                        del response
                 del m, d
                 continue
             if d["t"] == "try words":            # only the panel that asked, and keep no copy

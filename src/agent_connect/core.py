@@ -20,6 +20,7 @@ import time
 from typing import Callable, Dict, List, Optional
 
 LATEST = "latest"
+DESKTOP_TOOLS = ("look", "act", "check", "task", "stop")
 
 _FRAME_RE = re.compile(r"^\[(?:from (?P<old>.+?) via agent-connect[^\]\n]*|From (?P<new>[^,\]\n]+), [^\]\n]+)\]\n")
 
@@ -136,6 +137,7 @@ class Adapter:
 
     def landed(self, conv: dict, receipt: dict) -> str:
         """Is the message there, read back from the app: "landed", "queued" (after its current work),
+        "pending" (its own RPC is still in flight without visible output),
         "held" (the app wants the human to let it in) or "" (not seen yet)."""
         pos, _ = self._mine(conv, receipt)
         return "landed" if pos >= 0 else "queued" if self.busy(conv) else ""
@@ -236,8 +238,10 @@ _APPS: Dict[str, str] = {
     "claude": "agent_connect.adapters.claude:ClaudeAdapter",
     "codex": "agent_connect.adapters.codex:CodexAdapter",
     "t3": "agent_connect.adapters.t3:T3Adapter",
+    "hermes": "agent_connect.adapters.hermes:HermesAdapter",
 }
-_ALIASES = {"antigravity": "agy", "t3code": "t3", "t3-code": "t3"}
+_ALIASES = {"antigravity": "agy", "t3code": "t3", "t3-code": "t3",
+            "hermes-agent": "hermes", "hermes agent": "hermes"}
 
 
 def app_names() -> List[str]:

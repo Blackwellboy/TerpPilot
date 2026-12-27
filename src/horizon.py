@@ -303,7 +303,8 @@ INTENT = re.compile(r"\b(?:keep (?:on )?(?:an eye|track|watching|going|monitorin
 LITERAL = re.compile(r"\b(?:type|write|dictate|say the words|insert|paste|translate|search for|look up|remind me|note down|"
                      r"tell (?!you )\w+ (?:to|that)|reads?|send|message|spell|quote|repeat|explain|how (?:do|to|can|would)|what does|why|"
                      r"can i|should i|if i|don't|do not|never)\b", re.I)
-SESSIONS = re.compile(r"\b(?:(?:my|all|the|claude|codex|t3(?: code)?|antigravity|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|claude|codex|antigravity)\b", re.I)
+CONNECTED = r"(?:claude|codex|antigravity|hermes(?: agent)?|(?:t ?3|(?:t|tee|tea) three)(?![ .-]?chat\b)(?: ?code)?)"
+SESSIONS = re.compile(rf"\b(?:(?:my|all|the|{CONNECTED}|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|{CONNECTED})\b", re.I)
 
 WATCH = re.compile(r"\b(?:watch(?:ing)?|monitor(?:ing)?|keep (?:an eye|track|checking)|check(?:ing)? on|follow)\b", re.I)
 # A button name or "waiting for a reply" is not a second instruction. Look
@@ -344,7 +345,7 @@ class ProjectChanged(LookupError):
 SESSION_GAP = r"(?:,? (?:uh|um|uhm|erm),?)? "
 SESSION_VERB = (r"(?:(?:hey )?terp ?pilot,? )?(?:(?:(?:can|could|would) you|i (?:want|need) you to) )?(?:please,? )?"
                 r"(watch|monitor|manage|handle|run|take care of|keep (?:watching|monitoring|an eye on))" + SESSION_GAP)
-SESSION_APP = r"codex|claude(?: code)?|t3(?: code)?"
+SESSION_APP = r"codex|claude(?: code)?|hermes(?: agent)?|t3(?: code)?"
 SESSION_PREFIX = (SESSION_VERB + rf"(?:all{SESSION_GAP}(?:of{SESSION_GAP})?)?(?:(?:the|my){SESSION_GAP})?"
                   rf"(?:({SESSION_APP}){SESSION_GAP})?")
 SESSION_NOUN = r"(?:sessions|threads|chats)\b"
@@ -399,7 +400,7 @@ def project_scope(goal):
                 r"\b(?:and|or|also|except|but|then|only|until|while|for|unless|if)\b", raw, re.I))):
             name = raw[1:-1].strip() if quoted else raw
             scope = ProjectWatch(name, app.lower().split()[0] if app else None, bool(MANAGE.fullmatch(verb)))
-            if scope.path and (not quoted or name not in goal or scope.app not in ("codex", "claude") or scope.manage):
+            if scope.path and (not quoted or name not in goal or scope.app not in ("codex", "claude", "hermes") or scope.manage):
                 return ProjectWatch("", None, False)
             return scope
     return ProjectWatch("", None, False)
@@ -435,7 +436,7 @@ class ProjectWatch:
             key, title = row.get("_project"), row.get("place")
             if isinstance(key, str) and key.strip() and isinstance(title, str) and title.casefold() == self.name.casefold():
                 return "t3", key
-        elif row["app"] in ("claude", "codex"):
+        elif row["app"] in ("claude", "codex", "hermes"):
             path = self.folder(row.get("extra"))
             if path and (path == self.path if self.path else path.rsplit("/", 1)[-1].casefold() == self.name.casefold()):
                 return "folder", path
@@ -444,7 +445,7 @@ class ProjectWatch:
         return None
 
     def read(self, part, **options):
-        apps = [a for a in part.hub.apps if a in ("t3", "claude", "codex") and (not self.app or self.app == a)]
+        apps = [a for a in part.hub.apps if a in ("t3", "claude", "codex", "hermes") and (not self.app or self.app == a)]
         if not self.name or not apps:
             return self.select(part, [])
         return self.select(part, part.look(only=apps, exhaustive=True, **options))
@@ -484,7 +485,7 @@ class ProjectWatch:
             raise ProjectChanged("I can't tell which project you mean. Specify the app and one project.")
         if not self.home:
             if any(a.get("partial") for a in selected) and not self.path:
-                raise ProjectChanged("I could only check some sessions. For a local watch, specify Codex or Claude and the full project folder in quotes.")
+                raise ProjectChanged("I could only check some sessions. For a local watch, specify Codex, Claude or Hermes and the full project folder in quotes.")
             if not homes or part.missing_lists(selected):
                 raise ProjectChanged("I couldn't verify one open project by that name. Check the name and connected apps.")
             self.home = next(iter(homes))

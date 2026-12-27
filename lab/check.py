@@ -352,6 +352,9 @@ def scripts(path, text):
 
 
 TESTS.append("connect_test.py")
+for _native in ("acp", "hermes", "hermes_tools", "t3_tools", "native_agents", "native_panel", "link_files", "links"):
+    TESTS.append(f"{_native}_test.py")
+    STRICT.add(_native)
 TESTS.append("digits_test.py")
 TESTS.append("receipts_test.py"); STRICT.add("receipts")          # what he said yes and no to
 TESTS.append("glyphs_test.py")
