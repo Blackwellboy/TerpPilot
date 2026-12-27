@@ -177,14 +177,14 @@ class TernAdapter(Adapter):
 
     # ------------------------------------------------------------------ write
 
-    def _ask(self, window: str, wait: float = 6.0, **what) -> dict:
-        return mailbox.hand_over(folder(), window, dict(what, window=window), "tern", wait=wait, reply=True)
+    def _ask(self, window: str, wait: float = 6.0, cancelled=None, **what) -> dict:
+        return mailbox.hand_over(folder(), window, dict(what, window=window), "tern", wait=wait, reply=True, cancelled=cancelled)
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         now = self._now(conv)
         before = squash(now["_said"])
         receipt = receipt_for(text, before=before)
-        receipt["status"] = self._ask(now["_window"], op="send", pane=now["_pane"], text=frame_text(text, sender, note)).get("status")
+        receipt["status"] = self._ask(now["_window"], cancelled=cancelled, op="send", pane=now["_pane"], text=frame_text(text, sender, note)).get("status")
         return receipt
 
     def show(self, conv: dict) -> None:
@@ -193,14 +193,14 @@ class TernAdapter(Adapter):
             raise ConnectError("tern: it did not come up")
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None, sender: Optional[str] = None,
-            note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
         """model: the agent to start, as its command. Without it, the one that he chose in Tern's settings."""
         if not cwd or not os.path.isdir(cwd):
             raise ConnectError("tern: which folder should it work in?")
         self.list()                                 # says what is wrong if nothing can be started
         window = max(self._cards(), key=lambda c: c["at"])["window"]
         receipt = receipt_for(text, before="", status="accepted")
-        pane = self._ask(window, op="new", text=frame_text(text, sender, note), cwd=cwd, **({"command": model} if model else {})).get("pane")
+        pane = self._ask(window, cancelled=cancelled, op="new", text=frame_text(text, sender, note), cwd=cwd, **({"command": model} if model else {})).get("pane")
         if type(pane) is not int:
             raise ConnectError("tern: it did not say which agent it started. Look in Tern before you try again")
         end = time.monotonic() + 20

@@ -76,6 +76,7 @@ def writes():
     card(agent(1, "Login", said="All passed")); a = ad.answer(conv, r); check("then its answer", a["done"] and a["text"] == "All passed", a)
     r = ad.send(conv, "again"); card(agent(1, "Login", "working", said="All passed")); ad.answer(conv, r); card(agent(1, "Login", said="All passed"))
     check("the very same words are an answer too, after it was at work", ad.answer(conv, r)["text"] == "All passed")
+    n = len(got); check("a Stop before it is taken", "Stopped" in refused(lambda: ad.send(conv, "x", cancelled=lambda: True)) and len(got) == n)
     r = ad.send(conv, "more"); card(agent(1, "Login", "working")); ad.answer(conv, r); card(agent(1, "Login")); check("done, and Tern does not say with what words: said, and nothing made up", "does not tell me what it wrote" in refused(lambda: ad.answer(conv, r)))
     says.update(why="it waits for you there. Answer that in Tern first"); check("one that waits for his OK takes no message for it", "waits for you" in refused(lambda: ad.send(conv, "yes"))); says.pop("why")
     says.update(shown=True); n = len(got); ad.show(conv); check("brought up", got[-1]["op"] == "show" and len(got) == n + 1); says.update(shown=False); check("or said that it was not", "did not come up" in refused(lambda: ad.show(conv)))
