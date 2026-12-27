@@ -14,10 +14,26 @@ real = subprocess.Popen
 
 def popen(cmd, *a, **k):
     kind = {"fake-claude": "claude", "fake-codex": "codex", str(hands.DRIVER): "driver"}.get(str(cmd[0])) if isinstance(cmd, list) else None
-    return real([sys.executable, str(Path(__file__).with_name("standin.py")), kind, str(MODE)], *a, **{**k, "cwd": os.getcwd()}) if kind else real(cmd, *a, **k)
+    if not kind:
+        return real(cmd, *a, **k)
+    command = [sys.executable, str(Path(__file__).with_name("standin.py")), kind, str(MODE)]
+    k["cwd"] = os.getcwd()
+    if sys.platform != "win32":
+        return real(command, *a, **k)
+    # Give just this stand-in a wait-only handle to this test, even through a venv launcher.
+    import _winapi as win
+    me = win.GetCurrentProcess()
+    owner = win.DuplicateHandle(me, me, me, win.SYNCHRONIZE, True, 0)
+    try:
+        command.insert(2, str(owner))
+        k["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [owner]})
+        return real(command, *a, **k)
+    finally:
+        win.CloseHandle(owner)
 subprocess.Popen = popen
 accounts.program = lambda who: "fake-" + dict(claude="claude", chatgpt="codex")[who]
 chatgpt.shutil = Fake(which=lambda n: "fake-codex"); chatgpt.servers = lambda: []
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 pc.playing, pc.volume = lambda: {}, lambda: None
 LOCKED = [False]; native.locked = lambda: LOCKED[0]
 

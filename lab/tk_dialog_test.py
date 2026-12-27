@@ -20,7 +20,7 @@ class TkDialog(unittest.TestCase):
         offer = tkmenu.Offer((4, "File", 1, 21, 31), (("Save As", True, 9, 0, ()),), time.monotonic() + 45)
         step = offer.bind(dict(do="menu", path=["File", "Save As"]), window)
         job = Fake(goal="Choose Save As in File", window=window, steps=[], guest=False, past=Fake(count=0),
-                   pressed=None, unfolded="", served=0, agreed=set(), waited=0, host=None,
+                   pressed=None, unfolded="", served=0, agreed=set(), waited=0, host=None, approval_count=0,
                    meant=None, goes_on=None, typed=None, approve=Mock(return_value=yes), check=Mock(),
                    emit=Mock(), touch=Mock(), learn=Mock(), follow=Mock(), landed=Mock(), behind=Mock(),
                    risk=lambda *a: None, struck=lambda *a: None, keeps=lambda *a: None, beside=lambda *a: {},

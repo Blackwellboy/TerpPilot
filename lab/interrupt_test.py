@@ -66,7 +66,7 @@ def program(kind, hooks):
                 if turns.get(p["threadId"], dict(on=None))["on"] != p["turnId"]: out(id=m["id"], error=dict(code=-32600, message="no active turn to interrupt")); continue
                 turns[p["threadId"]]["stop"] = True; print("INTERRUPTED", file=open(os.environ["SEEN"], "a"))
             if do != "turn/start":
-                out(id=m["id"], result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{m['id']}")), "hooks/list": dict(data=[dict(hooks=[dict(eventName="stop", enabled=True)] if hooks else [], errors=[])])}.get(do, {})); continue
+                out(id=m["id"], result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{m['id']}")), "hooks/list": dict(data=[dict(hooks=[dict(eventName="stop", enabled=True)] if hooks else [], errors=[])])}.get(do, {})); continue
             if turns.get(p["threadId"], dict(on=None))["on"]: out(id=m["id"], error=dict(code=-32600, message="this conversation is still at work")); continue
             turns[p["threadId"]] = dict(on="soon", stop=False); threading.Thread(target=codex, args=(m["id"], p["threadId"], p["input"][-1]["text"]), daemon=True).start(); continue
         with news: waiting.append(put); news.notify()
@@ -88,6 +88,7 @@ def popen(cmd, *a, **k):
 
 subprocess.Popen, accounts.program = popen, lambda who: "fake-codex" if who == "chatgpt" else "fake-claude"
 chatgpt.servers, chatgpt.HOME = lambda: [], OUT
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 line.reaches = lambda *a, **k: True; pc.playing, pc.volume = lambda: {}, lambda: None
 def check(name, ok, more=""): print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else f"   {more}"[:900]), flush=True); ok or failed.append(name)
 def until(test, wait=10):
@@ -138,7 +139,7 @@ check("whose answers all run to their end, so that his hooks do too", b.hooks an
 threading.Timer(12, lambda: os._exit(3)).start(); open(sys.argv[1], "w").write(str(os.getpid()))
 for line in sys.stdin:
     m = json.loads(line)
-    if "id" in m and m["method"] != "turn/start": print(json.dumps(dict(id=m["id"], result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[])}.get(m["method"], {}))), flush=True)
+    if "id" in m and m["method"] != "turn/start": print(json.dumps(dict(id=m["id"], result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[])}.get(m["method"], {}))), flush=True)
 os._exit(0)
 """); (OUT / "codex.cmd").write_text(f'@"{sys.executable}" "{OUT / "it.py"}" "{OUT / "pid"}"\n')
 had, accounts.program = accounts.program, lambda who: str(OUT / "codex.cmd"); b = brain.CodexBrain("m", "s"); accounts.program = had; behind = psutil.Process(int((OUT / "pid").read_text()))

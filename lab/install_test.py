@@ -964,6 +964,10 @@ def removing():
         p.mkdir(parents=True)
     (root / "src/start.py").chmod(0o444)
     (root / "holiday.jpg").write_text("x")
+    personal = [root / "android/release.jks", root / "linux/my-project.txt"]
+    for path in personal:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("keep me")
     keep = HOME / "elsewhere"
     keep.mkdir()
     (keep / "precious.txt").write_text("x")
@@ -982,6 +986,8 @@ def removing():
         check("remove: another program holds a file. It says so, and can be run again", code == 1 and "README.md could not be deleted" in said and (root / "src/remove.ps1").is_file() and (root / "remove.cmd").is_file(), said)
     said, code, called = run(root / "src/remove.ps1", home="goer", answers="y\nn\ny\ny\n", OneDrive=str(me / "OneDrive"))
     check("remove: the program is gone", not any((root / n).exists() for n in (".venv", "src", "install.cmd")), said)
+    check("  mobile signing files and Linux projects stay without separate consent",
+          all(path.is_file() and path.read_text() == "keep me" for path in personal), said)
     check("  what is yours stays when you say no", (root / "data/calls").is_dir() and (root / "addons/dice").is_dir() and (root / "holiday.jpg").is_file(), said)
     check("  a link is taken away, not what is behind it", not (root / "lab").exists() and (keep / "precious.txt").is_file())
     check("  its speech models go, others stay", [p.name for p in hub.iterdir()] == ["models--someone--else"], [p.name for p in hub.iterdir()])
@@ -1006,8 +1012,8 @@ def removing():
 
 def choosing():
     """configure.py, in this Python, with servers that are not there."""
+    from unittest.mock import patch
     os.environ["TERPPILOT_SETUP"] = str(HOME / "chosen.toml")
-    os.environ.pop("OPENROUTER_API_KEY", None), os.environ.pop("AIMLAPI_API_KEY", None)
     sys.path.insert(0, str(first / "src"))
     import configure
     import parts
@@ -1033,8 +1039,10 @@ def choosing():
             return answer.pop(0)
         builtins.input, sys.argv = ask, ["configure.py", *args]
         try:
-            configure.main()
-            return parts.read()
+            # An unset environment variable can still resolve through the Windows registry.
+            with patch.object(parts, "key", return_value=""), patch.object(parts, "has", return_value=False):
+                configure.main()
+                return parts.read()
         except EOFError:
             return SystemExit(1)                # as the program itself does it
         except (SystemExit, parts.Wrong) as e:
@@ -1093,6 +1101,10 @@ def choosing():
     check("an OpenRouter key goes to OpenRouter", s["brain"].get("address") == "https://openrouter.ai/api/v1" and any("not set on this PC" in x for x in said), (s, said))
     s = go("--brain", "api", "--voice", "none", answer=["AIMLAPI_API_KEY", "a/b"])
     check("an AI/ML API key goes to AI/ML API", (s["brain"].get("address"), s["brain"].get("maker"), s["brain"].get("key")) == ("https://api.aimlapi.com/v1", "openai", "AIMLAPI_API_KEY"), s)
+    s = go("--brain", "api", "--voice", "none", answer=["TRUSTEDROUTER_API_KEY", ""])
+    check("a TrustedRouter key goes to TrustedRouter", (s["brain"].get("address"), s["brain"].get("maker"), s["brain"].get("key")) == ("https://api.trustedrouter.com/v1", "openai", "TRUSTEDROUTER_API_KEY"), s)
+    check("  only its verified route, and Enter keeps pictures here", (s["brain"].get("model"), s["brain"].get("sees")) == ("trustedrouter/verified", False), s)
+    check("  he hears of both who get it before he is asked about pictures", "to TrustedRouter, and from there to a company that runs the model" in " ".join(said) and "Send pictures as well?" in asked[-1], (said, asked))
     s = go("--brain", "api", "--voice", "none", answer=["sk-or-v1-0123"])
     check("a key itself is never taken", isinstance(s, SystemExit) and "sk-or" not in file.read_text("utf-8"), s)
     brain = lambda s: tuple(s["brain"].get(k) for k in ("key", "address", "model")) if isinstance(s, dict) else s
@@ -1114,7 +1126,9 @@ def choosing():
     s = go("--brain", "api", "--voice", "none", "--key", "OTHER_KEY", "--address", "http://api.example.com/v1", "--model", "m", "--yes")
     check("  with http in front it is taken, with a warning", s["brain"]["address"] == "http://api.example.com/v1" and any("Careful with api.example.com" in x for x in said), (s, said))
     s = go("--brain", "api", "--voice", "none", "--key", "OTHER_KEY", "--address", "gateway.lan:4000", "--model", "m", "--yes")
-    check("  a gateway at home stays as it was, without one", s["brain"]["address"] == "http://gateway.lan:4000/v1" and not any("Careful" in x for x in said), (s, said))
+    check("  a dotted gateway name without a scheme also defaults to HTTPS", s["brain"]["address"] == "https://gateway.lan:4000/v1" and not any("Careful" in x for x in said), (s, said))
+    s = go("--brain", "api", "--voice", "none", "--key", "OTHER_KEY", "--address", "http://gateway.lan:4000", "--model", "m", "--yes")
+    check("  explicit HTTP at home keeps its scheme and port without a public address warning", s["brain"]["address"] == "http://gateway.lan:4000/v1" and not any("Careful" in x for x in said), (s, said))
     had, body = file.read_text("utf-8"), "aB3dE5fG7hJ9" * 3
     for named, one in ("Groq", "gs" + "k_" + body), ("Google", "AI" + "za" + body), ("one without a beginning of its own", body[:32]), ("Hugging Face", "h" + "f_" + body):
         s = go("--brain", "api", "--voice", "none", "--key", one, "--address", "https://api.example.com/v1", "--model", "m", "--yes")

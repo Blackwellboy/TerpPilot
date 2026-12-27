@@ -232,6 +232,7 @@ class Brain(Protocol):
     room: int                           # how many characters of window fit in one question
     sees: bool                          # does it take pictures?
     near: bool                          # it runs on this PC or in the user's own network
+    ended: bool                         # the last answer came to its end by itself. False if it ran out of room, or nobody knows
 
     def ask(self, text: str, picture: bytes | None = None, on_text: Callable[[str], None] | None = None) -> str: ...
     # one question in this conversation. on_text gets each new piece as it is written. Raises Down, or Halt after stop()

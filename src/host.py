@@ -156,10 +156,15 @@ class Mind:
                 raise RuntimeError("this conversation has ended")
         return self.real
 
-    def ask(self, text, on_text=None, picture=None, over="", *, before=None):
+    def ask(self, text, on_text=None, picture=None, over="", *, before=None, prepare=None):
         """over: the long text that the question is about, such as a transcript. It goes in front, and is not sent a second time while this conversation still has it."""
         with self.lock:
             brain = self.ready()
+            if prepare:                         # a guide must know which model is actually going to receive its window
+                request = prepare(brain)
+                if request is None:
+                    return
+                text, picture = request
             if before:
                 before()                        # the wait for a turn or for the model to start may have outlasted permission to send this
             self.who, self.dropped = door.me(), False
@@ -329,14 +334,18 @@ class Host:
                 self.minds = {**self.minds, (kind, whose): own}
             return self.minds[kind, whose]
 
-    def forget(self, whose):
+    def forget(self, whose, *, finished=False):
         """This add-on is closed, and its conversations with it."""
         with OWN:
             gone = [m for k, m in self.minds.items() if k[1:] == (whose,)]
             self.minds = {k: m for k, m in self.minds.items() if k[1:] != (whose,)}
         for m in gone:
             m.over = True
-            m.close()
+            if finished and m.real is not None and not m.lock.locked():
+                # A completed answer can still have provider hooks finishing.
+                m.real.close()
+            else:
+                m.close()
 
     def screens(self):
         return screens()

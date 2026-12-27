@@ -1,6 +1,6 @@
 """His plan is used up in the middle of a request: another brain he has goes on with it, after his yes and never without. The real session, with stand-ins for Claude Code and for a model server.
 
-    python lab/fallback_test.py [part ...]        parts: words places yes no resets think key gone back page slept others
+    python lab/fallback_test.py [part ...]        parts: words places pictures yes no resets think key gone back page slept others
 """
 import datetime as dt
 import json, os, sys, tempfile, threading, time
@@ -92,6 +92,78 @@ def places():
                           fallback.answers(candidate) == (status == "in") and probe.call_args.kwargs == {"plan": True})
         with patch("welcome.override", return_value="custom route"), patch.object(accounts, "state") as probe:
             check("separate Claude routing is never offered as a subscription", not fallback.answers(candidate) and not probe.called)
+
+
+def pictures():
+    """A yes to the temporary provider cannot change either role's picture setting."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import Mock
+
+    def model(*args):
+        wire = Mock(return_value=dict(text="ok"))
+        return Fake(ask=wire, wire=wire, close=Mock())
+
+    def attempt(setup, standin, role="brain", change=None, starting=None):
+        parts.NOW = parts.read(said=setup)
+        candidate = parts.mind(dict(standin), 0, parts.FILE)
+        approve = Mock(side_effect=lambda *a, **k: (change() if change else None) or True)
+        built = []
+        def start(new):
+            built.append(brain.make("brain", "test", setup=new))
+            if starting:
+                starting()
+            return built[-1]
+        session = Fake(terppilot=Fake(guest=False, halted=False), wanted=approve, new_brain=start, push=Mock(), log=Mock())
+        spare = fallback.Spare(session)
+        spare.home = {}                         # no timer in this test
+        spare.use = Mock(side_effect=lambda new: setattr(parts, "NOW", new))
+        with patch.object(fallback, "known", return_value=[candidate]):
+            result = spare.offer(RuntimeError(LIMIT), role)
+        return result, approve.call_args, built, spare.use
+
+    book = Mock()
+    book.ask.side_effect = lambda *a: Fake(out=[], first=None)
+    with (patch.object(parts, "NOW", None), patch.object(parts, "where", near),
+          patch.object(parts, "redirected", return_value=("", "")),
+          patch.object(fallback, "answers", return_value=True), patch.object(fallback, "until", return_value=0),
+          patch.object(brain, "made", side_effect=model), patch.object(brain.sent, "BOOK", book),
+          patch.object(brain.line, "guard", lambda b, _: b), patch.object(brain.meter, "watch", lambda b, _: b)):
+        api = dict(use="api", maker="anthropic")
+        for label, plan, hard, other, expected in (
+            ("same provider, paid API", False, {}, api, (False, False)),
+            ("another plan", False, {}, dict(use="chatgpt"), (False, False)),
+            ("thinker separately allowed", False, dict(sees=True), dict(use="chatgpt"), (False, True)),
+            ("thinker separately refused", True, dict(sees=False), api, (True, False)),
+            ("stand-in cannot see", True, {}, dict(use="chatgpt", sees=False), (False, False)),
+        ):
+            setup = dict(brain=dict(use="claude", sees=plan), thinker=hard)
+            planner, question, _, _ = attempt(setup, other)
+            for role, b, enabled in zip(("brain", "thinker"), (planner, brain.make("thinker", "test")), expected):
+                b.ask("Read this", picture="dummy")
+                sent = b.wire.call_args.args[2]
+                check(label + " on " + role, b.sees is enabled and sent == book.ask.call_args.args[2] == ("dummy" if enabled else None))
+            spoken, written = question.kwargs["ask"], question.args[1]
+            check(label + " disclosed on the card and aloud",
+                  all(("picture" in x) == (other != api and any(expected)) for x in (spoken, written)), question)
+            check(label + " leaves the saved setup alone", parts.read(said=setup)["brain"]["sees"] is plan)
+
+        setup = dict(brain=dict(use="chatgpt"), thinker=dict(use="claude", sees=False))
+        result, _, built, _ = attempt(setup, api, "thinker")
+        check("only the exhausted thinker moves", result is True and not built and parts.now()["brain"]["use"] == "chatgpt"
+              and parts.now()["thinker"]["use"] == "api" and not parts.now()["thinker"]["sees"])
+        setup = dict(brain=dict(use="claude"))
+        refuse = lambda: parts.now()["brain"].update(sees=False)
+        result, _, built, switch = attempt(setup, api, change=refuse)
+        check("the picture setting changed on the card", result is None and not built and not switch.called)
+        def reroute():
+            parts.redirected.return_value = ("ANTHROPIC_BASE_URL", "https://other.invalid")
+        result, _, built, switch = attempt(setup, api, change=reroute)
+        check("a new API destination needs its own approval", result is None and not built and not switch.called)
+        parts.redirected.return_value = ("", "")
+        changed = lambda: setattr(parts, "NOW", parts.read(said=dict(brain=dict(use="chatgpt"))))
+        result, _, built, switch = attempt(setup, api, starting=changed)
+        check("a new selection during startup wins", result is None and not switch.called and built[0].close.called
+              and parts.now()["brain"]["use"] == "chatgpt")
 
 
 def yes():
@@ -227,7 +299,7 @@ def others():
     choices.refit = refit; check("the plan is back while he changes the voice: the one that stood in does not come back unseen", parts.now()["brain"]["use"] == "claude" and "Choose it once more" in no and undone and not parts.FILE.exists(), (parts.now()["brain"]["use"], no)); how(); parts.FILE.unlink(missing_ok=True); return s
 
 
-ALL = dict(words=words, places=places, yes=yes, no=no, resets=resets, think=think, key=key, gone=gone, back=back, page=page, slept=slept, others=others)
+ALL = dict(words=words, places=places, pictures=pictures, yes=yes, no=no, resets=resets, think=think, key=key, gone=gone, back=back, page=page, slept=slept, others=others)
 if __name__ == "__main__":
     for part in sys.argv[1:] or ALL:
         print("==", part, flush=True); how(); s = None

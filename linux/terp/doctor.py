@@ -266,10 +266,12 @@ def recognition(config: dict) -> dict:
 
 def speech() -> list[dict]:
     from .wiring import voice_settings
-    from .voice import models
+    from .voice import ears, models
     s = settings()
     config = voice_settings(s)
     out = [recognition(config)]
+    if config["ears"] != "off" and out[0]["ok"] and ears.Gate().failed:
+        out.append(row("Speech detector", False, ears.DETECTOR_FAILURE, ears.DETECTOR_HELP, needed=False))
     if not s.get("speaks", True) or config["voice"] == "off":
         return out
     name = "A voice to answer with"

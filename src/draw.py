@@ -1332,7 +1332,7 @@ class Lesson:
             else:
                 self.host.log("note", text=f"lesson: {e!r}"[:300])
                 if not any(b["shapes"] for b in self.beats):
-                    self.host.say("I could not draw that one.")
+                    self.host.say(str(e) if hasattr(e, "kept") else "I could not draw that one.")      # brain.Unchecked says why
         if self.beats:                      # cut off in the middle of a line: what is there of it is all of it, or the pen would wait for the rest for ever
             self.beats[-1].update(say=self.beats[-1]["say"] or "", done=True)
         self.ended = True

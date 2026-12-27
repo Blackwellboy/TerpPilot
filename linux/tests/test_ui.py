@@ -177,6 +177,43 @@ def test_manual_approval_keeps_the_buttons(tmp_path):
     """, tmp_path)
 
 
+def test_talk_during_setup_keeps_the_current_step_until_done(tmp_path):
+    run("""
+        ui.first_start(); later()
+        w = ui._window
+        for step in (1, 2, 3):
+            ui._soon(w.next.clicked); later()
+            assert w.step == step
+        done = w.next
+        ui.first_start(); later()
+        assert w.page == "welcome" and w.next is done and not ui.get("ready")
+        ui._soon(w.win.close); later()
+        assert not ui.settings_open
+        ui.first_start(); later()
+        assert ui.settings_open and w.page == "welcome" and w.step == 3
+        ui._soon(w.next.clicked); ui.first_start(); later()  # queued before Done was saved
+        assert w.page == "home" and w.step == 0 and ui.get("ready")
+        assert ("ready", True) in told and ("talk",) not in told
+    """, tmp_path)
+
+
+def test_setup_for_typing_skips_the_talk_shortcut(tmp_path):
+    run("""
+        ui.settings["ears"] = "off"
+        ui.first_start(); later()
+        w = ui._window
+        for _ in range(3):
+            ui._soon(w.next.clicked); later()
+        def labels(widget):
+            if hasattr(widget, "get_text"):
+                yield widget.get_text()
+            if hasattr(widget, "get_children"):
+                for child in widget.get_children():
+                    yield from labels(child)
+        assert "Type your first request" in labels(w.scroll)
+    """, tmp_path)
+
+
 def test_from_many_threads_and_all_pages(tmp_path):
     run("""
         DATA.update(history=[dict(at=time.time() - 90000 * i, goal="g<b>%d" % i, say="s", status="done", ms=5, used_model=False, steps=["a"]) for i in range(5)],
@@ -192,6 +229,47 @@ def test_from_many_threads_and_all_pages(tmp_path):
         ui.refresh("history"); later()
         ui.clear(); time.sleep(1); later()
         assert not ui._overlay.panes and not ui._bar.win.get_visible()
+    """, tmp_path)
+
+
+def test_sound_check_button(tmp_path):
+    run("""
+        from terp.ui import look
+        def find(w, name):
+            kind = look.Gtk.ComboBoxText if name == "How loud Terp speaks" else look.Gtk.Button
+            if isinstance(w, kind) and w.get_accessible() and w.get_accessible().get_name() == name: return w
+            for c in (w.get_children() if isinstance(w, look.Gtk.Container) else []):
+                if got := find(c, name): return got
+        def at(name, do=lambda w: None):
+            box = []; ui._soon(lambda: (box.append((lambda w: (do(w), w.get_visible()))(find(ui._window.win, name))))); later(); return box[0][1]
+        real = ui._do
+        def sound(w, **k):
+            real(w, **k)
+            if w in ("sound_check", "sound_back"):
+                # Face has already saved the level. A delayed result may
+                # change the display, never write it again as a user edit.
+                ui.settings["voice_level"] = 80 if w == "sound_check" else 100
+                return dict(say="It was too loud.", back=True, voice=80) if w == "sound_check" else dict(voice=100)
+            return ""
+        ui._do = sound
+        levels = []
+        def level(): at("How loud Terp speaks", lambda w: levels.append(int(w.get_active_id())))
+        ui.open_settings("voice"); later(.1)
+        assert not at("Put the microphone level back")
+        at("Start the sound check", lambda w: w.clicked()); later(.1)
+        level()
+        assert ("sound_check", {}) in went and at("Put the microphone level back") and levels == [80]
+        assert not [x for x in told if x[0] == "voice_level"]
+        at("Put the microphone level back", lambda w: w.clicked()); later(.1)
+        level()
+        assert ("sound_back", {}) in went and not at("Put the microphone level back") and levels == [80, 100]
+        assert not [x for x in told if x[0] == "voice_level"]
+        for value in (80, 100):
+            at("How loud Terp speaks", lambda w: w.set_active_id(str(value))); later(.1)
+            assert told[-1] == ("voice_level", value)
+        DATA["sound_before"] = True
+        ui.open_settings("home"); ui.open_settings("voice"); later(.1)
+        assert at("Put the microphone level back")
     """, tmp_path)
 
 

@@ -327,6 +327,10 @@ snooze = ["[alarmı ](ertele|erteler misin)", "[beni ](biraz sonra|az sonra|bira
 "leave the call" = ["(aramadan|görüşmeden|toplantıdan) (çık|ayrıl)", "aramayı sonlandır"]
 
 [tr.says]
+"I asked Hermes to stop. Work already done may remain." = "Hermes'ten durmasını istedim. Şimdiye kadar yapılanlar kalabilir."
+"Hermes is still working." = "Hermes hâlâ çalışıyor."
+"Hermes had already finished." = "Hermes işini zaten bitirmişti."
+"There is no active Hermes turn here to stop." = "Burada Hermes'in durdurulabilecek bir işi yok."
 "You have a reminder." = "Bir hatırlatman var."
 "While others saw your screen: {}" = "Başkaları ekranını görürken: {}"
 "This comes from your phone." = "Bu, telefonundan geliyor."
@@ -685,6 +689,11 @@ blank = "boşluk"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Planının canlı sesi şimdilik bitti, bu yüzden bu görüşme bilgisayarın kendi sesini kullanıyor."
 
 [tr.cards]
+"Send to Hermes in T3 Code" = "T3 Code'da Hermes'e göndermek"
+"Send to Hermes Agent" = "Hermes Agent'a göndermek"
+"Start a Hermes thread in T3 Code" = "T3 Code'da Hermes ile yeni bir konuşma başlatmak"
+"Start a chat in Hermes Agent" = "Hermes Agent'ta sohbet başlatmak"
+"Stop Hermes in {}" = "{} içinde Hermes'i durdurmak"
 "Send excerpts from {} to your model for a summary" = "{} içinden alıntıları özetlemesi için modeline göndermek"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "{} içinden, her sohbette yazdığın son mesajdan sonraki alıntıları özetlemesi için modeline göndermek"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Ajanlarının tüm sohbetlerinden alıntıları ({}) özetlemesi için modeline göndermek"
@@ -912,6 +921,8 @@ blank = "boşluk"
 "Copy a table with the formula \"{}\" in it" = "İçinde \"{}\" formülü olan bir tabloyu kopyalamak"
 
 [tr.about]
+"Hermes can use its own tools in this folder." = "Hermes bu klasörde kendi araçlarını kullanabilir."
+"Work already done will remain" = "Şimdiye kadar yapılanlar kalır"
 "Corrections: {}" = "Düzeltmeler: {}"
 "Quick ways: {}" = "Hızlı yollar: {}"
 "What you told me to remember stays" = "Hatırlamamı istediklerin kalır"

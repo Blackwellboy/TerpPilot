@@ -37,6 +37,7 @@ final class Bare: Screen, @unchecked Sendable {
         try touch(.hold(all, seconds: 0.06))
     }
     func type(_ text: String) throws {
+        guard Trust.covers(bundle) else { throw no }
         // All of it, or nothing. A new line could send what stands there, so that is a key of its own, and is judged as one.
         let keys = try text.map { c -> [String] in
             let k = c == " " ? "space" : c.lowercased()

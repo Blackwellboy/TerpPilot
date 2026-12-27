@@ -229,11 +229,12 @@ $null = Register-ScheduledTask -Force -TaskName 'real test' -Action $a -Principa
         self.asked, self.at = f"({name})", time.time(); self.row("version", powershell(f"(Get-Item '{there()}').VersionInfo.ProductVersion"), True)
         return there()
 
-    def start(self, what, line, title, high=False):
+    def start(self, what, line, title, high=False, firefox_form=""):
         line = [os.path.expandvars(x) for x in line]
         if high: run(line)
-        self.log("started:", what, got := self.call(do="start", line=[] if high else line, title=title))
+        self.log("started:", what, got := self.call(do="start", line=[] if high else line, title=title, firefox_form=firefox_form))
         self.picture(f"{len(self.rows):02}-{re.sub(r'[^A-Za-z]+', '-', title)}")
+        if firefox_form and not got["window"]: raise Left("Firefox did not open the practice form")
         if not got["window"]: self.row(what, "no window came up", False)
 
     def end(self, title): self.log("closed:", title, powershell(f"Get-Process | Where-Object MainWindowTitle -like '{title}*' | Stop-Process -Force; Start-Sleep 1"))
@@ -301,6 +302,32 @@ class Script(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
+def firefox_ready(desktop, hwnd, pid, url):
+    """Firefox can show the title before it describes the page. Wait only before the first request, never repeat it."""
+    import native, page
+    from fresh import owner
+    def same():
+        if native.u.GetForegroundWindow() != hwnd or owner(hwnd) != pid:
+            raise Left("Firefox's practice window changed before the form was ready")
+    end, last = time.monotonic() + 12, "no page"
+    while time.monotonic() < end:
+        same()
+        current = desktop.current()        # a native Window from a cold provider never becomes a Page in place
+        if current and (current.at["window_id"], current.at["pid"]) != (hwnd, pid):
+            raise Left("TerpPilot selected a different window before the Firefox form was ready")
+        last = type(current).__name__
+        if isinstance(current, page.Page):
+            same()
+            current.read()
+            same()
+            controls = [(r["role"], r["label"].strip()) for r in current.body if r["enabled"]]
+            if current.url == url and controls.count(("Edit", "Name")) == controls.count(("Button", "Send")) == 1 and time.monotonic() < end:
+                return current
+            last = "page without the expected address or controls"
+        time.sleep(.15)
+    raise Left(f"Firefox never described the practice form ({last})")
+
+
 class Hands:
     """What a person does with TerpPilot: says something, and presses the buttons of its card, no sooner than anybody could read it."""
     def __init__(self, server, out): self.server, self.s, self.out, self.n = server, server.session, out, 0
@@ -335,9 +362,11 @@ class Hands:
         if m["line"]: run(m["line"])
         end, u = time.time() + 60, native.u
         while time.time() < end:
-            if hwnd := next((h for h, _, title in native.titles() if m["title"].casefold() in title.casefold()), None):
+            if target := next(((h, pid) for h, pid, title in native.titles() if m["title"].casefold() in title.casefold()), None):
+                hwnd, pid = target
                 time.sleep(4); self.front(hwnd); time.sleep(1)
-                return dict(window=hwnd, front=u.GetForegroundWindow() == hwnd, worked=type(self.s.desktop.current()).__name__)
+                current = firefox_ready(self.s.desktop, hwnd, pid, m["firefox_form"]) if m.get("firefox_form") else self.s.desktop.current()
+                return dict(window=hwnd, front=u.GetForegroundWindow() == hwnd, worked=type(current).__name__)
             time.sleep(.3)
         return dict(window=None)
 

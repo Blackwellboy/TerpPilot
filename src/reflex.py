@@ -1224,9 +1224,13 @@ def far_from(site, page, desktop):
     return far and (far[0], far[1]["id"])
 
 
+# Only search treats single quotes as topic delimiters. Keep apostrophes inside words.
+_SEARCH_LITERAL = re.compile(QUOTED.pattern + r"|(?<!\w)['‘]((?:[^'‘’\r\n]|(?<=\w)['’](?=\w))+)[’'](?!\w)")
+
+
 def held(text):
     """The first words in quotes, taken out and kept as they are: what is to be found is no order, whatever it says. A site named as the place to search is no such thing."""
-    for m in QUOTED.finditer(text):
+    for m in _SEARCH_LITERAL.finditer(text):
         exact, before, after = " ".join(m[0][1:-1].split()), text[:m.start()], text[m.end():]
         if exact and not (re.fullmatch(WHERE, exact.casefold()) and (re.search(r"\bon\s*$", before, re.I) or re.match(r"\s*for\b", after, re.I))):
             return f"{before} {HELD} {after}", exact
@@ -1318,6 +1322,28 @@ def _scope(places):
 _STORE = r"(?:local files?|obsidian|(?:obsidian|markdown) notes?)"
 STORE_SCOPE = _scope(_STORE)
 PRIVATE_SCOPE = _scope(rf"(?:{_KEPT}|{_STORE})")
+# A scope like "Project Atlas logs for X" or "X in my logs from yesterday"
+# names a local source even when the subject itself is quoted. By contrast,
+# "lectures on databases" and "great moments in history" are web topics.
+_LOCAL_SOURCE = (r"(?:logs?|files?|documents?|folders?|downloads|(?:desktop|finder|(?:file|windows) explorer)|bookmarks?|notes?|notebooks?|history|vaults?|chats?|"
+                 r"e ?mails?|messages?|inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase|"
+                 r"obsidian|one ?note|notion|evernote|notepad(?: plus plus)?)")
+_SOURCE_NAME = r"(?:(?!(?:for|in|on|from|to|about|inside|through|across|or|and) )[\w'’]+ ){0,10}"
+_SOURCE_FIRST = r"^(?:here for )?(?:(?:in|inside|through|across|on) )?"
+_SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
+# "Search piano notes for ..." can identify a source. "Search for piano
+# notes for beginners" has already introduced the subject of the search.
+_SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
+# A named site disambiguates "indexing in databases", never "in my databases".
+_UNSPECIFIED_SCOPE = re.compile(r"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
+_BOXED_SEARCH = re.compile(r"\bsearch (?:box|bar|field)\b")
+_MEDIA_TITLE = re.compile(r"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+")
+_LOCAL_QUERY = re.compile(
+    rf"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"
+    rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    rf"{_SOURCE_FIRST}(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){{0,5}}"
+    rf"{_LOCAL_SOURCE}(?:$| (?:for|from|since|before|after|dated|without|yesterday|today|last)\b)")
 # More places to look in, but "the man in the window" and "food on the table" are none
 _SPOT = rf"(?:(?!the (?:windows?|table|net)\b){_MINE} (?:\w+ )?(?:{_KEPT}|web|internet|net|site|website|phone|channel|server|notepad|windows?|app|list|table|settings))"
 # What is his, or here on this PC, and any other place that is not the box in front. In the search box of the site he happens to be on, his words would only be shown to strangers
@@ -1358,6 +1384,12 @@ def hunt(text, page, look, tabs, recent, desktop):
     what, site = next(g for g in (m[2], m[4], m[6], m[9]) if g), next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
     what = re.sub(r"^(?:(?:um|uh|uhm) )+(?=\w)", "", what)
     what = re.sub(r"\b(the|a|an|that|this|some|my) (?:(?:um|uh|uhm) )*(?:\1 |(?<=m |h ))(?=\w)", r"\1 ", what) if tongue.code == "en" else what         # "the, um, the dinosaur song"
+    # An explicit box can receive a bare category, never a query scoped to that category.
+    category = _BOXED_SEARCH.search(plain(text)) and re.fullmatch(_LOCAL_SOURCE, what)
+    title = site and _MEDIA_TITLE.fullmatch(what)
+    if not (m[1] or m[8] or category or title) and (
+            _LOCAL_QUERY.search(what) or not site and _UNSPECIFIED_SCOPE.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
+        return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
     if TAKEN.search(text) or MEANT.search(text) or POINTED.fullmatch(what) or what in POINTED_TOO or MORE.search(what) or ELSEWHERE.fullmatch(what) or re.search(r"\b(?:search for|(?:can|could|would) you|(?<= )(?:please (?:don'?t|do not)|only (?:if|when)|(?:if|when|unless) i (?:say|ask|tell|nod)))\b", what):
@@ -1397,6 +1429,8 @@ def hunt(text, page, look, tabs, recent, desktop):
         address = here and ENGINES[here] + quote_plus(what)     # an article about GitHub is not GitHub, so its address has to say so too
     if tabs and not site and (at := wiki()):
         box, address = None, f"{at[0]}w/index.php?search={quote_plus(what)}"      # further down an article its search box is out of sight, and it is drawn anew when it is clicked
+    if category and not box:
+        return None
     return Reflex("search", (box, what, address), f"results for {what}") if box or address else None
 
 
@@ -1421,7 +1455,7 @@ def find(text, page, look=None, desktop=None):
     if (m := IN_TAB.search(raw)) and not said.endswith(" tab") and not (m[1] in SITES and (t := tab_for(m[1], tabs, recent)) and t["selected"]):
         return None                                 # "go back in the GitHub tab", and another one is in front
     online = bool(ONLINE.search(raw))               # "open Spotify in my browser" is not the app
-    if QUOTED.search(text) and HUNT.fullmatch(plain(held(text)[0])):
+    if _SEARCH_LITERAL.search(text) and HUNT.fullmatch(plain(held(text)[0])):
         return hunt(text, page, look, tabs, recent, desktop)
     if desktop and (address := spelled(text)):
         return Reflex("go", address, address[8:].rstrip("/"))
