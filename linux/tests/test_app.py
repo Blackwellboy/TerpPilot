@@ -3,6 +3,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,6 +65,11 @@ class Brains:
 
 class Settings(dict):
     def set(self, **new): self.update(new)
+
+    def set_if(self, expected, **new):
+        if any(self.get(k, 100 if k == "voice_level" else "") != v for k, v in expected.items()):
+            raise Trouble("Settings changed")
+        self.set(**new)
 
 
 def until(fn, seconds=4):
@@ -587,6 +593,28 @@ def test_yes_by_voice(terp):
     assert idle(terp) and terp.state()["line"] == "Sent"
 
 
+@pytest.mark.parametrize("broken", [True, False])
+def test_detector_failure_uses_this_questions_buttons(broken):
+    from types import SimpleNamespace
+    from terp.app import CLICK, Next
+    from terp.voice.talk import Talk
+
+    spoken, replies = [], []
+    voice = Talk.__new__(Talk)  # use its real reply capability without starting the voice
+    voice.capture_done, voice.ears = False, SimpleNamespace(detector_failed=broken)
+    voice.say, voice.hush = spoken.append, lambda: None
+    app = Assistant(SimpleNamespace(settings={"speaks": True}, voice=voice, services=None))
+    app.open, app.job = True, Next("send it")
+    app._ask("Send the draft?", replies.append)
+    app._said("yes", app.asked_at + 1)
+    if broken:
+        assert "Click Yes" in app.sub and "Click Yes" in spoken[-1] and not replies
+        app._answer(True, app.asked_at, app.asked_at + CLICK + 1)
+    else:
+        assert spoken[-1].endswith("Should I?")
+    assert replies == [True] and not app.settings.get("manual_approval")
+
+
 def test_manual_approval_only_the_current_button(terp, face, monkeypatch):
     monkeypatch.setattr("terp.app.CLICK", 0)                                # exercise the gate after the click delay
     terp.settings.set(manual_approval=True)
@@ -1090,6 +1118,53 @@ def paused_call(monkeypatch):
     sent = []
     a._begin = lambda n, quick=False: sent.append(n.goal)
     return a, clock, sent
+
+
+def warm_release(a, clock, preview):
+    """A warm recognizer has a preview on key-up and is still reading the final."""
+    a.parts.voice.cold_hold = a.parts.voice.capture_done = False
+    a.parts.voice.can_hear_reply = True
+    a.pressed, a.pushing, a.is_down = clock.now, True, True
+    onset = clock.now + .1
+    a.parts.voice.current_reply = lambda began: began == onset
+    clock.now += 1
+    a.captured(preview, False, onset)
+    assert a.partial == preview
+    a._key_up(None)
+    a.voice_is("reading")
+    assert a.settling and a.end_after
+    return onset
+
+
+@pytest.mark.parametrize("answer", ["No.", "Stop.", "Yes."])
+def test_release_timeout_cannot_answer_from_a_preview(paused_call, answer):
+    from terp.app import Next
+
+    a, clock, sent = paused_call
+    a.job = Next("send the draft")
+    replies = []
+    a._ask("Send the draft?", replies.append)
+    onset = warm_release(a, clock, "Yes.")
+    clock.now += 6.1
+    a._tick()
+    assert not replies and not sent and a.phase == "holding" and a.open
+    assert not a.settling and not a.partial
+    a.captured(answer, answer != "Stop.", onset)  # even a preview of Stop is enough
+    assert replies == [answer == "Yes."] and not sent
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_release_timeout_cannot_send_an_unfinished_command(paused_call, late):
+    a, clock, sent = paused_call
+    onset = warm_release(a, clock, "Send the draft to Ada")
+    assert not sent
+    clock.now += 6.1 if late else .5
+    a._tick()
+    assert not sent
+    if late:
+        assert not a.open and not a.partial and a.failed and "try again" in a.line.lower()
+    a.captured("Send the draft to Ada tomorrow", True, onset)
+    assert sent == ([] if late else ["Send the draft to Ada tomorrow"])
 
 
 @pytest.mark.parametrize("tail, expected", [
@@ -2169,6 +2244,161 @@ def test_what_the_window_can_do(terp, face):
     assert face.do("nonsense") and face.do("routine_remove", name="no such").endswith(".")
     assert any(r["name"] == "The key that works now" for r in face.look("health")) and len(face.look("brains")) == 4
     assert {"parakeet", "off"} <= {e["id"].removeprefix("download:") for e in face.look("ears")}
+
+
+def test_sound_check_from_the_window(terp, face, monkeypatch):
+    from terp.voice import check
+    did, level, voice = [], [60], [100]
+
+    class Source:
+        def __init__(self, name): self.name, self.changed = name or "mic", False
+        def back(self): did.append("back")
+
+    def run(engine, source, spoke, stopped):
+        did.append((engine, source.name))
+        assert not stopped()
+        if level[0] is None:
+            raise Halt()
+        return check.Result(100, level[0], True, voice[0], spoke)
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    terp.v.tongue, terp.v.speaking, terp.v.pending = SimpleNamespace(up=threading.Event(), engine="voice"), False, False
+    terp.v.tongue.up.set()
+    assert face.do("sound_check") == dict(say="The microphone was too loud. I turned it down from 100% to 60%.", back=True, voice=100) and face.look("sound_before") is True and did == [("voice", "mic")]
+    assert face.do("sound_back") == dict(voice=100) and face.do("sound_back") == "" and face.look("sound_before") is False and did.count("back") == 1
+    level[0] = 100
+    assert face.do("sound_check")["back"] is False
+    level[0], voice[0] = 20, 80
+    assert "softer, 80%" in face.do("sound_check")["say"] and terp.settings.get("voice_level") == 80
+    assert face.do("sound_back") == dict(voice=100) and terp.settings.get("voice_level") == 100
+    level[0] = None
+    assert "kept no changes" in face.do("sound_check")
+    terp.open = True
+    assert face.do("sound_check").startswith("Hang up first") and len(did) == 6
+
+
+@pytest.mark.parametrize("action", ["stop", "escape", "lock", "brief call", "quit", "level", "mic"])
+def test_sound_check_cancellation_survives_a_short_interruption(terp, face, monkeypatch, action):
+    from terp.voice import check
+    waiting, resume, result, written = threading.Event(), threading.Event(), [], []
+    terp.v.tongue = SimpleNamespace(up=threading.Event(), engine="voice")
+    terp.v.tongue.up.set()
+    terp.v.speaking = terp.v.pending = False
+
+    class Source:
+        def __init__(self, name): self.changed = False
+
+        def back(self):
+            assert self.changed
+            self.changed = False
+            written.append("restored")
+
+    def run(engine, source, spoke, stopped):
+        assert not stopped()
+        source.changed = True
+        written.append("lowered")
+        waiting.set()
+        assert resume.wait(3)
+        # A completed result can arrive after Stop and before the settings write.
+        return check.Result(100, 60, True, 80, spoke)
+
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    t = threading.Thread(target=lambda: result.append(face.do("sound_check")))
+    t.start()
+    try:
+        assert waiting.wait(3)
+        assert "already" in face.do("sound_check") and "wait" in face.do("sound_back")
+        if action == "stop":
+            terp.stop()
+        elif action == "escape":
+            terp.escape()
+            terp.escape()
+        elif action == "lock":
+            terp.away(True)
+            assert until(lambda: terp.locked)
+            terp.away(False)
+            assert until(lambda: not terp.locked)
+        elif action == "brief call":
+            call(terp)
+            terp.hang_up()
+            assert until(lambda: not terp.open)
+        elif action == "quit":
+            terp.quit()
+            assert terp.over.wait(2)
+        elif action == "level":
+            terp.settings.set(voice_level=40)
+        else:
+            terp.settings.set(mic="another microphone")
+        if action not in ("mic", "level"):
+            assert until(lambda: terp._sound_check.is_set())
+    finally:
+        resume.set()
+        t.join(3)
+    assert not t.is_alive() and "stopped" in result[0]
+    assert written == ["lowered", "restored"] and not face.look("sound_before")
+    assert terp.settings.get("voice_level", 100) == (40 if action == "level" else 100)
+    assert terp._sound_check is None and terp._sound_idle.is_set()
+
+
+def test_sound_check_stop_while_voice_is_starting(terp, face, monkeypatch):
+    from terp.voice import check
+    got = []
+    terp.v.speaking = terp.v.pending = False
+    terp.v.tongue = SimpleNamespace(up=threading.Event(), engine="voice")
+    monkeypatch.setattr(check, "Source", lambda name: pytest.fail("touched a device after Stop"))
+    t = threading.Thread(target=lambda: got.append(face.do("sound_check")))
+    t.start()
+    try:
+        assert until(lambda: terp._sound_check is not None)
+        terp.stop()
+        t.join(1)
+        assert not t.is_alive() and "stopped" in got[0]
+    finally:
+        terp.v.tongue.up.set()
+        t.join(1)
+
+
+def test_sound_check_cannot_lose_undo_or_commit_a_cancelled_change(terp, face, monkeypatch):
+    from terp.voice import check
+    from terp.core import Down
+    terp.v.speaking = terp.v.pending = False
+    terp.v.tongue = SimpleNamespace(up=threading.Event(), engine="voice")
+    terp.v.tongue.up.set()
+    changes, denied = [], [True]
+
+    class Source:
+        def __init__(self, name): self.changed = False
+
+        def back(self):
+            if denied[0]:
+                raise Down("The server denied the change.")
+            if self.changed:
+                changes.append(100)
+            self.changed = False
+
+    def run(engine, source, spoke, stopped):
+        source.changed = True
+        changes.append(60)
+        return check.Result(100, 60, True, 80, spoke)
+
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    put = terp.settings.set_if
+
+    def interrupt(when, **values):
+        put(when, **values)
+        if values["voice_level"] == 80:
+            terp.stop()
+    monkeypatch.setattr(terp.settings, "set_if", interrupt)
+    got = face.do("sound_check")
+    assert got["back"] and "couldn’t put" in got["say"] and changes == [60]
+    assert terp.settings["voice_level"] == 100 and face.look("sound_before")
+    assert "denied" in face.do("sound_back") and face.look("sound_before")
+    denied[0] = False
+    terp.settings.set(voice_level=40)
+    assert face.do("sound_back") == dict(voice=40)
+    assert changes == [60, 100] and terp.settings["voice_level"] == 40 and not face.look("sound_before")
 
 
 # ---- two things at once ----

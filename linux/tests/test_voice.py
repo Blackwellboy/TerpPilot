@@ -1,8 +1,10 @@
 """Hearing and talking, without a microphone, a loudspeaker or a model. With real sound: lab/voice.py"""
+import contextlib
 import hashlib
 import http.server
 import io
 import json
+import sys
 import tarfile
 import threading
 import time
@@ -15,7 +17,7 @@ import pytest
 np = pytest.importorskip("numpy")
 
 from terp import core
-from terp.voice import aloud, ears, mic, models, talk, tongue
+from terp.voice import aloud, check, ears, mic, models, talk, tongue
 
 
 # ---- when is a sentence over ----
@@ -132,9 +134,9 @@ def _while_working(language, own, *phrases, barge=False):
         if kind == "heard":
             Assistant._heard(job, *args, 1)
 
-    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False,
+    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False, wary=False,
                         settings=dict(language=language, barge=barge), _own=lambda: own, _send=send,
-                        _go_on=lambda: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
+                        _go_on=lambda nod=False: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
     for text, final in phrases:
         talk.Talk._heard(t, ears.tidy(text), final)
     return events
@@ -177,6 +179,405 @@ def test_echo_or_somebody():
     e.mic.extend((now - 2 + i * .02, float(x)) for i, x in enumerate(np.abs(np.convolve(rng.normal(0, .1, 100), np.ones(4) / 2, "same"))))
     assert e.alike(played) < .6
     assert not talk.Echo().somebody(played)
+
+
+def test_a_noisy_room_is_nobody(monkeypatch):
+    """A fan, and a voice that begins: it takes a moment until it comes back through the microphone."""
+    now = [100.0]
+    monkeypatch.setattr(talk, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    e, rng, played = talk.Echo(), np.random.default_rng(3), []
+    e.gain, e.late = .2, .1
+
+    def moment(level):
+        now[0] += .02
+        e.take(level)
+        return e.somebody(played)
+    fan = lambda: .012 * rng.uniform(.8, 1.2)
+    assert not any([moment(fan()) for _ in range(200)])
+    for i in range(50):
+        played.append((now[0], .1))
+        assert not moment(fan() + (.02 if i > 5 else 0))
+    assert any([moment(.12) for _ in range(6)])                 # and this is somebody
+
+
+def test_fooled_twice_it_talks_on():
+    """Whatever keeps sounding like somebody, an answer is not begun again and again."""
+    t = talk.Talk(dict(ears="off", echo="off"))
+    held = []
+    t.live, t.tongue = True, SimpleNamespace(speaking=True, waiting=[[1, "x", 0]], speaker=SimpleNamespace(played=[]), pause=held.append, recent=lambda seconds: "", warm=lambda: None)
+    t.echo.somebody, t.echo.alike = lambda played: True, lambda played: 0.0
+
+    def answer():
+        held.clear()
+        t._talks()
+        for _ in range(6):
+            t._over_it()
+            t.held_at -= 2                                      # and nobody said anything
+            t._over_it()
+            t._begins()
+            t._nothing()
+        return held.count(True)
+    assert answer() == 2 and not t.paused
+    t._spotted()
+    assert t.paused                                             # "stop" always counts
+    t._go_on()
+    assert t.wary and answer() == 0                             # the third time in a call: from now on only that
+    t._spotted()
+    assert t.paused
+    t.live = t.paused = False                                   # hung up
+    t.start()
+    assert not t.wary and answer() == 2                         # the next call begins anew
+
+
+@pytest.mark.parametrize("text, ended, taken", [("Check out the next one.", 0.0, False), ("Check out the next one.", 101.0, False), ("Stop.", 0.0, True), ("Open the calculator.", 99.0, True)])
+def test_once_wary_only_stop_counts_over_the_voice(monkeypatch, text, ended, taken):
+    """What began while it talked is nobody, also when it is read a moment later. What begins afterwards counts as always."""
+    got = []
+    t = talk.Talk(dict(ears="off", echo="off"))
+    monkeypatch.setattr(t, "_send", lambda what, *more: got.append(more[0]) if what == "heard" else None)
+    t.live, t.wary, t.ears.began = True, True, 100.0
+    t.tongue = SimpleNamespace(speaking=not ended, waiting=[] if ended else [[1, SAID, 0]], spoken=[(ended, SAID)], recent=lambda seconds: SAID, hush=lambda: ("", ""), pause=lambda on: None)
+    t._heard(text, True)
+    assert got == ([text] if taken else [])
+
+
+# ---- the sound check ----
+
+def loud_from(limit):
+    """A microphone that cuts off above this level."""
+    return lambda level: check.Heard(.01 if level > limit else 0, .001)
+
+
+@pytest.mark.parametrize("start, limit, level, tried", [(100, 100, 100, [100]), (100, 55, 50, [100, 80, 60, 40, 50]), (100, 46, 40, [100, 80, 60, 40, 50]), (70, 69, 60, [70, 50, 60]), (35, 30, 30, [35, 20, 30]),
+                                                         (30, 25, 20, [30, 20]), (100, 5, None, [100, 80, 60, 40, 20])])
+def test_the_loudest_clean_level(start, limit, level, tried):
+    got, all_ = check.settle(start, loud_from(limit))
+    assert got == level and [x for x, _ in all_] == tried
+
+
+class Pactl:
+    """A sound server with one microphone, whose two channels differ."""
+
+    def __init__(self, fixed=False):
+        self.now, self.set, self.fixed = ["100%", "90%"], [], fixed
+        self.index, self.denied, self.sink = "42", False, 65536
+
+    @property
+    def now(self):
+        return [f"{round(x * 100 / 65536)}%" for x in self.raw]
+
+    @now.setter
+    def now(self, values):
+        self.raw = [round(int(x[:-1]) * 65536 / 100) if x.endswith("%") else int(x) for x in values]
+
+    def __call__(self, *cmd, wait=2):
+        if cmd[1] == "get-default-source":
+            return "mic\n"
+        if cmd[1:4] == ("list", "short", "sources"):
+            return f"{self.index}\tmic\tmodule-alsa-card.c\n"
+        if cmd[1] == "get-sink-mute":
+            return "Mute: no\n"
+        if cmd[1] == "get-sink-volume":
+            return f"Volume: mono: {self.sink} / {round(self.sink * 100 / 65536)}% / 0.00 dB"
+        if cmd[1] == "get-source-volume" and self.fixed:
+            return ""
+        if cmd[1] == "get-source-volume":
+            return "Volume: front-left: %d / %s / 0.00 dB,   front-right: %d / %s / -2.75 dB\n        balance -0.10\n" % (self.raw[0], self.now[0], self.raw[1], self.now[1])
+        assert cmd[1] == "set-source-volume" and cmd[2] in (self.index, "mic")
+        self.set.append(list(cmd[3:]))
+        if not self.denied:
+            self.now = list(cmd[3:]) * (2 if len(cmd) == 4 else 1)
+        return ""
+
+
+@pytest.mark.parametrize("fixed, limit, now, clean, loud", [(False, 55, ["50%", "45%"], True, 100), (False, 100, ["100%", "90%"], True, 100), (False, 17, ["20%", "18%"], True, 80), (False, 5, ["100%", "90%"], False, 100),
+                                                            (False, "stop", ["100%", "90%"], None, 0), (True, 100, ["100%", "90%"], True, 100), (True, 65, ["100%", "90%"], True, 60), (True, 5, ["100%", "90%"], False, 100)])
+def test_the_microphone_is_left_well(monkeypatch, fixed, limit, now, clean, loud):
+    """At the level that was found, or exactly as it was: when nothing helped, and after a stop. Where the lowest is too loud, or it is fixed, the voice gets softer."""
+    server = Pactl(fixed)
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+
+    class Made:
+        n = 0
+        def __init__(self, *a): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+        def hear(self, voice):
+            self.n += 1
+            if limit == "stop" and self.n == 2:
+                raise core.Halt()
+            return loud_from(0 if limit == "stop" else limit)(int(server.now[0][:-1]) * voice / 100)
+    monkeypatch.setattr(check, "Room", Made)
+    voice = SimpleNamespace(routed=True)
+    if clean is None:
+        with pytest.raises(core.Halt):
+            check.run(voice)
+    else:
+        got = check.run(voice)
+        assert got.clean is clean and got.voice == loud and (got.before, got.level) == ((None, None) if fixed else (100, int(now[0][:-1]))) and got.say.endswith(".")
+    assert server.now == now and not (fixed and server.set)
+
+
+@pytest.fixture
+def sound_server(monkeypatch):
+    server = Pactl()
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+    return server
+
+
+def test_sound_check_preserves_silent_channels_and_exact_undo(sound_server):
+    sound_server.raw = [65367, 0]
+    source = check.Source()
+    source.set(60)
+    assert sound_server.now == ["60%", "0%"]
+    sound_server.denied = True
+    with pytest.raises(core.Down):
+        source.back()
+    assert source.changed
+    sound_server.denied = False
+    source.back()
+    assert sound_server.raw == [65367, 0] and not source.changed
+
+
+@pytest.mark.parametrize("change", ["user", "replacement", "denied"])
+def test_sound_check_requires_its_own_verified_levels(sound_server, change):
+    source = check.Source()
+    source.back()
+    assert not sound_server.set
+    if change == "denied":
+        sound_server.denied = True
+        with pytest.raises(core.Down):
+            source.set(60)
+        assert not source.changed
+        return
+    source.set(60)
+    if change == "user":
+        sound_server.raw[1] -= 1  # The rounded percentage still matches.
+    else:
+        sound_server.index = "43"
+    with pytest.raises(core.Down):
+        source.set(40)
+    with pytest.raises(core.Down):
+        source.back()
+    assert len(sound_server.set) == 1
+
+
+@pytest.mark.parametrize("stop_at", [1, 2])
+def test_sound_check_stop_before_the_next_write(monkeypatch, sound_server, stop_at):
+    samples = []
+    def hear(voice):
+        samples.append(voice)
+        return check.Heard(.01, .01)
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(SimpleNamespace(hear=hear)))
+    source = check.Source()
+    with pytest.raises(core.Halt):
+        check.run(SimpleNamespace(routed=True), source, stopped=lambda: len(samples) >= stop_at)
+    assert len(samples) == stop_at and len(sound_server.set) == 2 * (stop_at - 1)
+    assert sound_server.now == ["100%", "90%"] and not source.changed
+
+
+def test_sound_check_wont_assess_a_silent_speaker(monkeypatch, sound_server):
+    sound_server.sink = 0
+    monkeypatch.setattr(check, "Room", lambda *a: pytest.fail("opened the microphone"))
+    with pytest.raises(core.Down, match="loudspeaker"):
+        check.run(SimpleNamespace(routed=True))
+
+
+def test_sound_check_never_retries_a_different_microphone(monkeypatch):
+    seen = []
+    def fail(end, how, device):
+        seen.append((how, device))
+        return "gone", mic.GONE
+    m = mic.Mic(lambda _: None, device="chosen", pinned=True)
+    monkeypatch.setattr(m, "_program", fail)
+    monkeypatch.setattr(mic, "tool", lambda: "parec")
+    monkeypatch.setattr(mic, "devices", lambda: [])
+    monkeypatch.setattr(mic, "AGAIN", (0,))
+    m._loop(threading.Event())
+    assert seen == [("parec", "chosen")] and m.trouble == "gone"
+
+
+@pytest.mark.parametrize("stage", ["synthesis", "playback"])
+def test_sound_check_stop_closes_both_streams_during_blocked_io(monkeypatch, stage):
+    stopped, release, finished = threading.Event(), threading.Event(), threading.Event()
+    closed, interrupted = [], []
+
+    def sound(*args):
+        stopped.set()
+        interrupted.append(release.wait(2))
+        finished.set()
+        return b"\1\0", 16000
+
+    def play(*args):
+        stopped.set()
+        assert release.wait(2), "Stop did not interrupt the player"
+
+    room = check.Room(SimpleNamespace(sound=sound), "mic", stopped.is_set)
+    monkeypatch.setattr(room.cancel, "start", lambda _: True)
+    monkeypatch.setattr(room.cancel, "stop", lambda: closed.append("echo"))
+    monkeypatch.setattr(mic.Mic, "start", lambda m: m.on_frame(b"\1\0"))
+    monkeypatch.setattr(mic.Mic, "stop", lambda m: closed.append(m.device))
+    monkeypatch.setattr(room.speaker, "quiet", release.set)
+    monkeypatch.setattr(room.speaker, "play", play)
+    try:
+        with pytest.raises(core.Halt), room:
+            assert all(m.pinned for m in room.mics)
+            if stage == "playback":
+                room._say(b"\1\0" * 16000, 16000)
+            else:
+                room.hear(100)
+        assert closed == ["mic", check.Own.EAR, "echo"]
+        if stage == "synthesis":
+            assert finished.wait(1) and interrupted == [True]
+    finally:
+        release.set()
+
+
+def test_sound_check_rejects_silent_voice(monkeypatch):
+    room = check.Room(SimpleNamespace(sound=lambda *a: (bytes(320), 16000)), "mic", lambda: False)
+    monkeypatch.setattr(room, "_say", lambda *a: pytest.fail("played silence"))
+    with pytest.raises(core.Down, match="no sound"):
+        room.hear(100)
+
+
+def test_sound_check_permission_error_ends_capture(monkeypatch):
+    closed = []
+    room = check.Room(None, "mic", lambda: False)
+    monkeypatch.setattr(room.cancel, "start", lambda _: True)
+    monkeypatch.setattr(room.cancel, "stop", lambda: closed.append("echo"))
+    monkeypatch.setattr(mic.Mic, "start", lambda m: m._tell("none", mic.SHUT))
+    monkeypatch.setattr(mic.Mic, "stop", lambda m: closed.append(m.device))
+    with pytest.raises(core.Down, match=mic.SHUT):
+        room.__enter__()
+    assert closed == ["mic", check.Own.EAR, "echo"]
+
+
+@pytest.mark.parametrize("when", ["before", "during", "rollback"])
+def test_sound_check_recovery_never_overwrites_another_adjustment(monkeypatch, sound_server, when):
+    source = check.Source()
+    def hear(voice):
+        if when == "before":
+            sound_server.now = ["15%", "0%"]
+        elif source.changed:
+            if when == "rollback":
+                sound_server.denied = True
+            else:
+                sound_server.now = ["15%", "0%"]
+            raise core.Halt()
+        return check.Heard(.01, .01)
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(SimpleNamespace(hear=hear)))
+    with pytest.raises(core.Down):
+        check.run(SimpleNamespace(routed=True), source)
+    if when == "rollback":
+        assert source.changed and sound_server.now == ["80%", "72%"]
+        sound_server.denied = False
+        source.back()
+        assert sound_server.now == ["100%", "90%"] and not source.changed
+    else:
+        assert sound_server.now == ["15%", "0%"] and len(sound_server.set) == int(when == "during")
+
+
+@pytest.mark.parametrize("now, muted, why", [("0%", False, "muted"), ("100%", True, "muted")])
+def test_a_microphone_that_hears_nothing_is_not_fine(monkeypatch, now, muted, why):
+    server = Pactl()
+    server.now = [now, now]
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": muted)
+    with pytest.raises(core.Down, match=why):
+        check.run(SimpleNamespace(routed=True))
+    assert not server.set
+
+
+@pytest.mark.parametrize("limit, clean, voice", [(9, True, 80), (1, False, 100)])
+def test_a_soft_microphone_is_never_turned_up(monkeypatch, limit, clean, voice):
+    server = Pactl()
+    server.now = ["10%", "10%"]
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+    room = SimpleNamespace(hear=lambda voice: loud_from(limit)(10 * voice / 100))
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(room))
+    got = check.run(SimpleNamespace(routed=True))
+    assert (got.clean, got.voice, got.level) == (clean, voice, 10) and all(x == ["10%", "10%"] for x in server.set)
+
+
+@pytest.mark.parametrize("spoke, limit, clean, voice, level, tried", [
+    (40, 100, True, 40, 100, {40}), (60, 100, True, 60, 100, {60}), (60, 30, True, 60, 50, {60}),
+    (80, 13, True, 60, 20, {80, 60}), (60, 5, False, 60, 100, {60}), (40, 5, False, 40, 100, {40})])
+def test_the_voice_is_never_louder_than_the_user_has_it(monkeypatch, spoke, limit, clean, voice, level, tried):
+    server, went = Pactl(), []
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+
+    def hear(voice):
+        went.append(voice)
+        return loud_from(limit)(int(server.now[0][:-1]) * voice / 100)
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(SimpleNamespace(hear=hear)))
+    got = check.run(SimpleNamespace(routed=True), spoke=spoke)
+    assert (got.clean, got.voice, got.level) == (clean, voice, level) and set(went) == tried
+    assert got.changed is (voice != spoke or level != 100) and "back at" not in got.say
+
+
+@pytest.mark.parametrize("result, said, changed", [
+    (check.Result(100, 60, True), "The microphone was too loud. I turned it down from 100% to 60%.", True),
+    (check.Result(100, 20, True, 60, 80), "The microphone was too loud. I turned it down from 100% to 20% and made my voice softer, 60%.", True),
+    (check.Result(20, 20, True, 80, 80), "The microphone is fine at 20%.", False), (check.Result(None, None, True, 60, 100), "The microphone was too loud. I made my voice softer, 60%.", True)])
+def test_it_tells_what_changed(result, said, changed):
+    assert result.say == said and result.changed is changed
+
+
+def test_sound_check_rejects_a_timed_out_drain_even_if_the_pipe_closes_cleanly(monkeypatch):
+    room = check.Room(None, "mic", lambda: False)
+    interrupted = threading.Event()
+    monkeypatch.setattr(check, "LATE", .03)
+    monkeypatch.setattr(room.speaker, "play", lambda *args: None)
+    monkeypatch.setattr(room.speaker, "quiet", interrupted.set)
+    monkeypatch.setattr(room.speaker, "drain", lambda go: interrupted.wait(2))
+    with pytest.raises(core.Down, match="too long"):
+        room._say(b"\1\0", 16000)
+    assert interrupted.is_set()
+
+
+def test_a_loudspeaker_that_takes_nothing_is_not_waited_for(monkeypatch):
+    monkeypatch.setattr(tongue, "player", lambda rate, sink="": ["sleep", "30"])
+    monkeypatch.setattr(check, "LATE", .3)
+    began = time.monotonic()
+    with pytest.raises(core.Down):
+        check.Room(None, "mic", lambda: False)._say(bytes(800_000), 1_000_000)
+    assert time.monotonic() - began < 3
+
+
+def test_a_stop_ends_the_sound_check_at_once(monkeypatch):
+    monkeypatch.setattr(tongue, "player", lambda rate, sink="": ["cat"])
+    began = time.monotonic()
+    room = check.Room(None, "mic", lambda: time.monotonic() - began > .2)
+    with pytest.raises(core.Halt):
+        room._say(bytes(10 * 2 * 16000), 16000)
+    assert time.monotonic() - began < 1
+    with pytest.raises(core.Halt):                              # and nothing is set up for it any more
+        room.__enter__()
+    assert not room.cancel.module and check.Own.EAR != talk.Cancel.EAR and talk.Cancel.EAR not in check.Own.EAR
+
+
+def test_nods_alone_do_not_make_it_wary():
+    t = talk.Talk(dict(ears="off", echo="off"))
+    t.tongue = SimpleNamespace(speaking=True, pause=lambda on: None)
+
+    def again(nod):
+        t.paused = True
+        t._go_on(nod)
+    for _ in range(4):
+        again(True)
+    assert not t.wary
+    again(False)
+    assert t.wary                                               # its own voice comes back as "Yeah." as well
+
+
+def test_softer():
+    raw = np.array([0, 1000, -20000], "<i2").tobytes()
+    assert tongue.softer(raw, 100) == raw and list(np.frombuffer(tongue.softer(raw, 80), "<i2")) == [0, 512, -10240]
 
 
 # ---- a phrase from beginning to end, with a model that is only pretended ----
@@ -313,6 +714,84 @@ def test_only_noise_in_it(hearing):
     assert until(lambda: ("", None) in got) and not [x for x in got if x[1]]
 
 
+@pytest.mark.parametrize("detector, gesture, windows, expected", [
+    ("broken", "listen", 3, ""),         # three isolated impulses formerly produced a whole command
+    ("broken", "listen", 32, ""),        # no mid-phrase guesses either
+    ("broken", "no keyword", 32, ""),    # installed spotter without a match
+    ("broken", "tap", 16, ""),           # starts as a hold, including the release grace
+    ("broken", "hold", 16, "Scroll down."),
+    ("broken", "stop", 4, "Stop."),      # independent keyword spotter
+    ("broken", "stop", 17, "Stop."),     # slower Stop with no sentence decoder to help
+    ("broken", "late stop", 30, "Stop."),
+    ("broken", "stop", 40, "Stop."),
+    ("broken", "stop", 41, ""),          # a keyword in a longer sentence is not enough
+    ("absent", "listen", 3, "Scroll down."),
+    ("quiet", "listen", 3, ""),          # working detector says this is noise
+    ("working", "tap", 4, "Yes."),
+    ("working", "listen", 4, "Yes."),
+])
+def test_installed_detector_and_shortcut(monkeypatch, detector, gesture, windows, expected):
+    def create(config):
+        if detector == "broken":
+            raise RuntimeError("private model location")
+        return SimpleNamespace(is_speech=lambda w: detector == "working" and bool(w.any()), reset=lambda: None)
+
+    fake = SimpleNamespace(VadModel=SimpleNamespace(create=create), VadModelConfig=dict, SileroVadModelConfig=dict)
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", fake)
+    monkeypatch.setattr(models, "have", lambda name: name == "vad" and detector != "absent")
+    monkeypatch.setattr(models, "place", lambda name: name)
+    keyword = Spots() if gesture == "stop" else None
+    if gesture == "late stop":
+        keyword = SimpleNamespace(begin=lambda: None, hears=lambda w: len(w) == ears.RATE // 2 and not w.any())
+    if gesture in ("no keyword", "hold"):
+        keyword = SimpleNamespace(begin=lambda: None, hears=lambda w: False)
+    monkeypatch.setattr(ears, "spot", lambda settings: keyword)
+    heard, notes = [], []
+    e = ears.Ears(lambda text, final: heard.append((text, final)), note=notes.append)
+    e.model = Reader(lambda _: "Yes." if detector == "working" else "Scroll down.")
+    e.took = .05
+    e.ready.set()
+
+    def frames():
+        # Replay real 20 ms microphone chunks, one nonzero sample per 32 ms detector window.
+        yield from [bytes(640)] * 32
+        if detector == "broken" and gesture == "hold":
+            # The Stop spotter heard this sound before the hold, including half a window.
+            yield from [np.full(320, 25000, dtype="<i2").tobytes()] * 4
+        if gesture in ("tap", "hold"):
+            e.hold(True)
+        sound = np.zeros((ears.WINDOW * windows + 319) // 320 * 320, dtype="<i2")
+        sound[1:windows * ears.WINDOW:ears.WINDOW] = 10000
+        for i in range(0, len(sound), 320):
+            yield sound[i:i + 320].tobytes()
+        if gesture in ("tap", "hold"):
+            t = SimpleNamespace(ears=e, held=True, lock=threading.Lock(), settings={"ears": "local"}, _release=None)
+            monkeypatch.setattr(talk.threading, "Timer", lambda delay, fn: SimpleNamespace(start=fn))
+            talk.Talk.release(t, pushed=gesture == "hold")
+        yield from [bytes(640)] * 120
+
+    def replay():
+        for frame in frames():
+            while not e.sound.empty():
+                yield e.sound.get_nowait()
+            yield time.monotonic(), frame
+        yield 0., None
+
+    source = SimpleNamespace(get=replay().__next__)
+    decoded = []
+    def decode(job, final):
+        decoded.append(job[0])
+        job[1](e._words(job[0]))
+    e._listen(source, SimpleNamespace(idle=True, put=decode))
+    assert [text for text, final in heard if final] == ([expected] if expected else [])
+    if detector == "broken" and gesture == "hold":
+        assert decoded and all(np.max(np.abs(samples)) < .5 for samples in decoded)
+    if not expected or expected == "Stop.":
+        assert not e.model.asked and heard == ([("Stop.", True)] if expected else [])
+    assert bool(notes) == (detector == "broken")
+    assert not notes or "hands-free" in notes[0].lower() and "private" not in notes[0]
+
+
 def test_held_key_ignores_pauses(hearing):
     e, got = hearing(lambda s: "Open Firefox.")
     e.hold(True)
@@ -336,7 +815,7 @@ def test_old_release_cannot_finish_a_new_hold(monkeypatch, stopped):
     monkeypatch.setattr(talk.threading, "Timer", Timer)
     t = talk.Talk(dict(ears="off", voice="off", echo="off"))
     monkeypatch.setattr(t.ears, "warm", lambda: None)
-    monkeypatch.setattr(t.ears, "hold", edges.append)
+    monkeypatch.setattr(t.ears, "hold", lambda on, *, tapped=False: edges.append((on, tapped)))
     try:
         t.live = True                         # no microphone
         t.press()
@@ -348,10 +827,10 @@ def test_old_release_cannot_finish_a_new_hold(monkeypatch, stopped):
             t.live = True
         t.press()
         alarms[0]()
-        assert t.held and edges == [True, True]
+        assert t.held and edges == [(True, False), (True, False)]
         t.release()
         alarms[-1]()
-        assert not t.held and edges == [True, True, False]
+        assert not t.held and edges == [(True, False), (True, False), (False, True)]
     finally:
         t.close()
 
@@ -594,6 +1073,122 @@ def test_voice_approval_dates_the_sound_kept_before_a_phrase(monkeypatch, mode):
     for result in heard:
         app._captured(*result)
     assert replies == ([] if old else [True])
+
+
+@pytest.mark.parametrize("change", ["delay", "muted", "recovered", "speaking", "gone", "retry", "no", "stop", "partial", "at reply"])
+def test_queued_voice_approval_requires_the_same_capture(monkeypatch, change):
+    """A real final is in the app queue. Before the app runs, capture or the answer can change."""
+    from terp import app as application
+    now = 100.
+    clock = SimpleNamespace(monotonic=lambda: now, time=lambda: now + 1000)
+    monkeypatch.setattr(application, "time", clock)
+    monkeypatch.setattr(talk, "time", clock)
+    monkeypatch.setattr(models, "have", lambda name: False)
+    voice = talk.Talk.__new__(talk.Talk)  # no audio or event threads
+    voice.wary = False
+    voice.live, voice.closed, voice.held, voice.paused, voice.muted = True, False, False, False, False
+    voice.capture_done, voice.capture_cutoff, voice.answers, voice.stop_at = False, 0., 0, 0.
+    voice.trouble = voice.shown = voice.doing = ""
+    voice.lock, voice.before, voice.settings = threading.RLock(), [], {"ears": "local"}
+    voice.tongue = SimpleNamespace(speaking=False, waiting=False, recent=lambda _: "")
+    voice.hush = voice.stop = lambda: None
+    voice._new_ears()
+    app = application.Assistant(SimpleNamespace(settings={}, services=None, pilot=None, voice=voice,
+                                                later=lambda *_: None, hush=lambda: None))
+    voice.tell = {"captured": app.captured, "state": app.voice_is}
+    voice._send = lambda event, *args: voice.tell.get(event) and voice.tell[event](*args)
+    app.open, app.job = True, application.Next("practice")
+    replies = []
+    app._ask("Continue the practice?", replies.append)
+
+    def speak(*answers):
+        nonlocal now
+        frames = iter(([0] * 20 + [2000] * 5 + [0] * 28) * len(answers))
+        words = iter(answers)
+        def get():
+            nonlocal now
+            if not voice.ears.sound.empty():
+                return voice.ears.sound.get_nowait()
+            now += .032
+            x = next(frames, None)
+            return now, None if x is None else np.full(ears.WINDOW, x, dtype="<i2").tobytes()
+        jobs = SimpleNamespace(idle=False, put=lambda job, final: job[1](next(words)))
+        voice.ears._listen(SimpleNamespace(get=get), jobs)
+        # A swallowed listener error must not look like a rejected approval.
+        assert not getattr(voice.ears, "failed_to_tell", "")
+
+    if change in ("no", "stop"):
+        speak("Yes.", "No." if change == "no" else "Stop.")
+    else:
+        speak("Yes.")
+    now += 3
+    if change == "at reply":
+        def during_echo(*_):
+            voice._trouble("muted", "")
+            voice._trouble("", "")
+            return False
+        app._echo = during_echo
+    elif change == "partial":
+        # The release timer can commit a slow preview without its final.
+        app._captured("Yes.", False, voice.ears.began)
+        voice._trouble("muted", "")
+        voice._trouble("", "")
+        app._commit(app.partial)
+    elif change == "retry":
+        monkeypatch.setattr(mic, "tool", lambda: "fake")
+        monkeypatch.setattr(mic, "AGAIN", (0,))
+        stream = mic.Mic(lambda _: None, voice._trouble)
+        def capture(end, *_):
+            if stream.frame_end:
+                mic.Zeros(stream, "").see(bytes([1]) * mic.BYTES)
+                end.set()
+            stream.frame_end = now
+            return "gone", mic.GONE
+        stream._program = capture
+        stream._loop(threading.Event())
+    elif change in ("muted", "recovered", "speaking", "gone"):
+        voice.tongue.speaking = change == "speaking"
+        voice._trouble("gone" if change == "gone" else "muted", "")
+        if change in ("recovered", "speaking"):
+            voice._trouble("", "")
+    _dispatch(app)
+    if change == "delay":
+        assert replies == [True]
+    elif change in ("no", "stop"):
+        assert replies == [False]
+    else:
+        assert not replies and app.phase == "holding"
+        if change in ("recovered", "retry"):
+            speak("Yes.")
+            _dispatch(app)
+            assert replies == [True]
+
+
+def test_only_the_current_microphone_can_interrupt_a_reply(monkeypatch):
+    class Stream:
+        open = False
+        def __init__(self, feed, trouble, device): self.report = trouble
+        def start(self): self.open = True
+        def stop(self): self.open = False
+
+    monkeypatch.setattr(mic, "Mic", Stream)
+    voice = talk.Talk(dict(ears="local", voice="off", echo="off"))
+    try:
+        voice.live = True
+        voice._open()
+        old = voice.mic
+        first = voice.capture_cutoff + .01
+        monkeypatch.setattr(talk, "time", SimpleNamespace(monotonic=lambda: first + .1))
+        voice._shut_mic()
+        voice._open()
+        assert voice.mic is not old and not voice.current_reply(first)
+        old.open = True  # stale callback crossing a replacement
+        old.report("gone", "")
+        assert voice.current_reply(first + .2)
+        voice.mic.report("muted", "")
+        assert not voice.current_reply(first + .2)
+    finally:
+        voice.close()
 
 
 def test_stop_discards_queued_speech_but_keeps_listening(monkeypatch, after_install):
