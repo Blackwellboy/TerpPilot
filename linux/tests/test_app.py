@@ -1543,6 +1543,102 @@ def face(terp):
     return Face(terp, True, Ui())
 
 
+@pytest.mark.parametrize("action", ["talk", "shortcut", "reopen", "tray", "fallback"])
+def test_unfinished_setup_resumes_before_listening(terp, face, action):
+    terp.parts.tests = False                 # exercise first run with the fake desktop and voice
+    terp.settings["ready"] = False
+    if action == "shortcut":
+        terp.key(True)
+        terp.key(False)
+    elif action == "reopen":
+        terp.show("home")
+    elif action == "tray":
+        face.ui.on_open()
+    elif action == "fallback":
+        terp.show("unknown-page")
+    else:
+        face.ui.on_talk()
+    assert until(lambda: face.ui.named("first_start") or face.ui.named("open_settings"))
+    assert face.ui.named("first_start") and not face.ui.named("open_settings")
+    assert not terp.settings["ready"] and not terp.state()["open"] and not terp.v.did
+
+    face.setting("ready", True)
+    if action == "shortcut":
+        terp.key(True)
+        terp.key(False)
+    else:
+        face.ui.on_talk()
+    assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
+@pytest.mark.parametrize("action", ["talk", "toggle", "shortcut"])
+@pytest.mark.parametrize("before", [True, False])
+def test_setup_must_be_done_when_pressing_talk_and_when_listening(terp, face, action, before):
+    terp.parts.tests = False
+    terp.settings["ready"] = not before
+    release, entered, drained = threading.Event(), threading.Event(), threading.Event()
+    def wait_for_settings():
+        entered.set()
+        release.wait(4)
+    def press():
+        if action == "shortcut":
+            terp.key(True)
+            terp.key(False)
+        elif action == "toggle":
+            face.ui.on_talk()
+        else:
+            terp.talk()
+    terp._do(wait_for_settings)
+    try:
+        assert entered.wait(2)
+        press()
+        # The settings worker can save Done before the assistant handles a press.
+        # Conversely, a reset after a valid press must still prevent capture.
+        terp.settings["ready"] = before
+        terp._do(drained.set)
+    finally:
+        release.set()
+    assert drained.wait(2)
+    assert not terp.state()["open"] and "start" not in terp.v.did and "press" not in terp.v.did
+    terp.settings["ready"] = True
+    press()
+    assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_settings_command_opens_the_tray_page(terp, face, monkeypatch, ready):
+    from terp import __main__ as cli
+
+    def deliver(message):
+        assert message["cmd"] == "show"
+        terp.show(message["page"])
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "ask", deliver)  # replace only the trip through the socket
+    terp.parts.tests = False
+    terp.settings["ready"] = ready
+    assert cli.main(["settings"]) == 0
+    assert until(lambda: face.ui.named("open_settings") or face.ui.named("first_start"))
+    assert face.ui.named("open_settings") == [(("brain",), {})] and not face.ui.named("first_start")
+    assert terp.settings["ready"] is ready and not terp.state()["open"] and not terp.v.did
+
+
+def test_setup_keeps_settings_and_typing_available(terp, face):
+    terp.parts.tests = False
+    terp.settings.update(ready=False, ears="off")
+    terp.show("voice")
+    terp.show("type")
+    assert until(lambda: face.ui.named("show"))
+    assert face.ui.named("open_settings") == [(("voice",), {})]
+    assert face.ui.named("show")[-1][0] == ("typing",)
+    face.setting("ready", True)
+    terp.show("home")
+    face.ui.on_talk()
+    assert until(lambda: len(face.ui.named("show")) == 2)
+    assert face.ui.named("open_settings")[-1][0] == ("home",)
+    assert face.ui.named("show")[-1][0] == ("typing",) and "start" not in terp.v.did
+
+
 def test_window_shows_a_job(terp, face):
     terp.pilot.does["long"] = lambda p, g: time.sleep(.15) or Outcome("done", "Over", ms=1500)
     terp.said("long")
@@ -1576,6 +1672,16 @@ def test_window_listens(terp, face):
     assert ("level", (.5,), {}) in face.ui.told
     terp.hang_up()
     assert until(lambda: face.ui.named("show")[-1][0] == ("hidden",))
+
+
+def test_find_models_only_offers_an_address_to_the_page(terp, face, monkeypatch):
+    from terp import brains
+    from terp.brains import keys
+    monkeypatch.setattr(keys, "key_where", lambda slot: "")
+    monkeypatch.setattr(brains, "models", lambda address, key: ("https://example.invalid/v1", [dict(id="models/xyz")]))
+    before = terp.settings.get("server_address")
+    assert face.do("find_models", address="example.invalid") == dict(address="https://example.invalid/v1", names=["models/xyz"])
+    assert terp.settings.get("server_address") == before
 
 
 def test_names_of_settings(tmp_path, monkeypatch):
