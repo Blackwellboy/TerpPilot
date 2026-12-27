@@ -2655,7 +2655,7 @@ def counted(window, goal, standing):
             yield key, n
 
 
-def batch_reports(window, goal, standing):
+def batch_reports(window, goal, standing, *, include_conflicts=False):
     """An app reporting 'Processed row 34' for 'process 200 rows'. Only
     a standing job may have no total, and its words must still match."""
     if not current_rows(window):
@@ -2672,12 +2672,12 @@ def batch_reports(window, goal, standing):
             verb, unit, number, of = match.groups()
             n = int(number.replace(",", ""))
             reported = int(of.replace(",", "")) if of else None
-            if reported is not None and n > reported:
+            if not include_conflicts and reported is not None and n > reported:
                 continue
             action = operation(verb)
             total, batch = requested_batch(goal, original, action, unit, title, reported)
             if total is not None:
-                if n > total:
+                if not include_conflicts and n > total:
                     continue
             elif not standing or re.search(rf"\d\s+{unit}s?\b", goal, re.I):
                 continue    # a malformed or unrelated total is not an unlimited job
@@ -2863,6 +2863,37 @@ class EditTarget(NamedTuple):
             return row
 
 
+def batch_view(window, goal):
+    """Keep the evidence shown to the planner, even if the app replaces it mid-reply."""
+    if not window or not re.search(r"\d", goal) or not re.match(rf"{BATCH_START}[a-z]+ {BATCH_AMOUNT}", order(goal), re.I):
+        return None
+    here = batch_name(getattr(window, "title", "") or "")
+    observed = set()
+    for key, n, reported in batch_reports(window, goal, False, include_conflicts=True):
+        verb, unit, total, name = key
+        # Finding, typing or explaining an instruction is not the instruction.
+        if not re.match(rf"{BATCH_START}{operation(verb)}\s+", order(goal), re.I):
+            continue
+        if name and not re.search(r"(?<!\w)" + re.escape(batch_name(name)) + r"(?!\w)", here):
+            continue
+        observed.add((key, n, reported))
+    if observed or re.fullmatch(rf"{BATCH_START}(?:render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
+                                rf"{BATCH_AMOUNT}[a-z]+[.!?]?", order(goal), re.I):
+        return target(window), frozenset(observed)
+
+
+def batch_blocked(view):
+    """A contradictory count or reached target never permits a queued press."""
+    _, observed = view
+    if len(observed) > 1:
+        return "The window shows different counts. I couldn't verify the requested total."
+    for (_, unit, total, _), n, reported in observed:
+        if reported is not None and reported != total:
+            return f"The window reports a total of {reported}. I couldn't verify the requested {total}."
+        if n >= total:
+            return f"The window shows {unit} {n} of {total}. I stopped before pressing again."
+
+
 class Progress:
     def __init__(self, window):
         self.last = scene(window)
@@ -2905,35 +2936,28 @@ class Progress:
         self.batch_target, _, self.initial_counts = prior
         self.last_credit = None
 
-    def incomplete_batch(self, window, goal):
+    def incomplete_batch(self, window, goal, *, cold=False):
         """A short count can disprove completion. Only a verified advance
         on the last click can also invite the planner to continue."""
         self.shown_total = ""
-        if not self.batch_target:
+        if not self.batch_target and not cold:
             return None
         where = target(window)
-        if where != self.batch_target or not current_rows(window):
+        if self.batch_target and (where != self.batch_target or not current_rows(window)):
             if self.initial_counts or any(place == self.batch_target for place, _ in self.counts):
                 return False, "I couldn't check the latest count in the original window."
             return None
-        here = batch_name(getattr(window, "title", "") or "")
-        observed = set()
-        for key, n, reported in batch_reports(window, goal, False):
-            verb, unit, total, name = key
-            # Finding, typing or explaining an instruction is not the instruction.
-            if not re.match(rf"{BATCH_START}{operation(verb)}\s+", order(goal), re.I):
-                continue
-            if name and not re.search(r"(?<!\w)" + re.escape(batch_name(name)) + r"(?!\w)", here):
-                continue
-            observed.add((key, n, reported))
-        if not observed:
+        view = batch_view(window, goal)
+        if not view or not view[1]:
+            if self.initial_counts and view:
+                return False, "I couldn't check the latest count in the original window."
             return None
-        if len(observed) != 1:
-            return False, "The window shows different counts. I couldn't verify the requested total."
-        key, n, reported = observed.pop()
+        if len(view[1]) != 1:
+            return False, batch_blocked(view)
+        (key, n, reported), = view[1]
         verb, unit, total, _ = key
-        if reported is not None and reported != total:
-            return False, f"The window reports a total of {reported}. I couldn't verify the requested {total}."
+        if reported is not None and reported != total or n > total:
+            return False, batch_blocked(view)
         if n == total:
             self.shown_total = f"The window shows {unit} {n} of {total}."
             return None

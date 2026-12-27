@@ -349,6 +349,10 @@ class Unheard(PermissionError):
     """He was asked and nobody answered, so it was left. He may only see that later."""
 
 
+class CountChanged(Stop):
+    """The planner's batch evidence no longer permits this press."""
+
+
 class Unsure(Stop):
     """An add-on looked and it is not that simple. Nothing was done, so the brain takes it."""
 
@@ -1709,7 +1713,8 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, before_typing=None, before_setting=None):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None,
+            before_typing=None, before_setting=None, before_click=None):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1944,7 +1949,7 @@ class TerpPilot:
             if time.perf_counter() - t > .2:    # he said something that was no part of it, and the window had time to change
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
                 return self.act(given, window, meant, bound=bound, before_typing=before_typing,
-                                before_setting=before_setting)
+                                before_setting=before_setting, before_click=before_click)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
         done = undo.about(self, step, window, row, bool(what))
@@ -1959,7 +1964,17 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
-        if before_setting:
+        if before_click:
+            try:
+                check(final=True)
+                if painted:
+                    raise CountChanged("I couldn't verify that control against the current count.")
+                row = before_click(step)
+                check(final=True)
+            except Exception:
+                done(None)
+                raise
+        elif before_setting:
             try:
                 check(final=True)
                 if not row or row.get("is_password") or window.rows.get(step.get("id")) is not row:
@@ -3177,9 +3192,9 @@ class TerpPilot:
             return finish("unverified", (not kept or kept.state == "asks") and self.honest() or self.unsure(missed))
 
         def batch_gap():
-            if not progress or game or mode or not self.steps:
+            if not progress or game or mode:
                 return None
-            if left := progress.incomplete_batch(self.window, goal):
+            if left := progress.incomplete_batch(self.window, goal, cold=True):
                 safe, remaining = left
                 if (not safe or self.waited or any(truth.ONCE.search(d) for d in self.deeds if d)
                         or self.pressed and proof.COMMITS.search(self.pressed.name)
@@ -3429,6 +3444,7 @@ class TerpPilot:
             glance, had, rethink = None, len(self.steps), False
             source_square, before_square = "", None
             actions = []
+            batch = horizon.batch_view(self.window, goal) if progress and not (game or mode) else None
             departed = None
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3660,6 +3676,34 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        if batch and step["do"] == "click":
+                            if len(self.steps) > had:
+                                ending = dict(do="look")  # Read the result of the first press before another.
+                                continue
+                            if reason := horizon.batch_blocked(batch):
+                                return finish("unproven", reason)
+                            pin["bound"] = batch[0]
+                            # The driver may update rows in place. Compare with the copy made before highlighting.
+                            original = row
+                            def recheck(resolved):
+                                # Approval or a highlight can outlive the count and control it referred to.
+                                try:
+                                    self.window.read()
+                                except Stop as e:
+                                    raise CountChanged("I couldn't read the current count.") from e
+                                self.check()
+                                latest = horizon.batch_view(self.window, goal)
+                                if latest and (reason := horizon.batch_blocked(latest)):
+                                    raise CountChanged(reason)
+                                if latest != batch or not horizon.current_rows(self.window):
+                                    raise CountChanged("The count or the target changed while I was planning.")
+                                current = self.window.rows.get(resolved["id"])
+                                keys = ("id", "role", "label", "value", "url", "automation_id", "runtime_id", "selected")
+                                if (not current or current.get("enabled") is False or current.get("is_password")
+                                        or any(current.get(k) != original.get(k) for k in keys)):
+                                    raise CountChanged("The control changed before I could press it.")
+                                return current
+                            pin["before_click"] = recheck
                         if counted_edit and step["do"] == "set":
                             # The planner's row number may now name another record.
                             # Only the resolved step can reserve this insertion.
@@ -3681,6 +3725,8 @@ class TerpPilot:
                         try:
                             self.act(step, self.window, meant, **pin)
                         except Changed as e:
+                            if "before_click" in pin:
+                                return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
                             self.goes_on = None         # he has just answered about it
@@ -3765,6 +3811,8 @@ class TerpPilot:
                         self.first_sessions = self.session_report
                         return finish("waiting", "The reply timed out. I didn't send it. I'm still watching your sessions.", expired_reply=True)
                     ending = dict(zip(("do", "say"), self.sorry(e)))
+                except CountChanged as e:
+                    return finish("unproven", str(e))
                 except small.Which as e:
                     ending = dict(do="ask", say=str(e))
                 except (Stop, KeyError, TypeError, ValueError) as e:
@@ -3959,7 +4007,7 @@ class TerpPilot:
                 asked = trouble
             if kind == "done" and not trouble and (trouble := self.heed.ending(self.window, self.goal)):
                 fault, turns, asked = False, turns + 1, trouble
-            if kind == "done" and not trouble and progress and progress.batch_target and self.window:
+            if kind in ("done", "answer") and not trouble and progress and (progress.batch_target or batch) and self.window:
                 # A click and a completion claim may be in the same reply.
                 # Recheck the application before considering another action.
                 try:
@@ -4034,7 +4082,7 @@ class TerpPilot:
                     fresh = []                  # "Rome" stands in the box where it was typed, and Create is still waiting. That something else moved meanwhile makes no proof of it
                 if expect and not missing and (fresh or right or len(self.steps) == len(self.ahead)) and not no and (right or not idle):
                     return finish("done", ending.get("say", ""), proof=expect)
-                if progress and progress.batch_target and (gap := batch_gap()):
+                if progress and (progress.batch_target or batch) and (gap := batch_gap()):
                     return finish("unproven", gap[1])
                 if progress and progress.shown_total:
                     # The counter reached the target but a separate check

@@ -642,6 +642,115 @@ class Turns(unittest.TestCase):
                 if outcome == "unproven":
                     self.assertIn("12 of 12", result["say"])
 
+    def test_cold_batch_claim_needs_the_requested_total(self):
+        for kind in ("done", "answer"):
+            for label in ("Rendered layer 3", "Rendered layer 12 of 20", "Rendered layers 13/12", "two counters"):
+                with self.subTest(kind=kind, label=label):
+                    w = Stage()
+                    w.mark("Rendered layer 12" if label == "two counters" else label)
+                    if label == "two counters":
+                        w.rows[3] = dict(w.rows[2], id=3, element_index=3, label="Rendered layer 3")
+                    p, d = planner(w, lambda _: [dict(do=kind, say="Finished.", expect=[dict(shows=w.words)])])
+                    p.brain.max_calls = 3
+                    with patch.object(pilot, "time", PageClock()):
+                        result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                    self.assertEqual(w.did, [])
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("Finished", result["say"])
+                    self.assertFalse(result.get("proof"))
+
+    def test_a_finished_batch_discards_the_next_queued_click(self):
+        w = Stage()
+        w.mark("Rendered layer 11")
+
+        def click(row):
+            w.did.append(w.words)
+            w.mark("Rendered layer 12")
+
+        def plan(text):
+            if len(p.brain.prompts) == 1:
+                return "click 1\nclick 1\nlook\n"
+            return [dict(do="done", expect=[dict(shows="Rendered layer 12")])]
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 3
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(w.did, ["Rendered layer 11"])
+        self.assertEqual(w.words, "Rendered layer 12")
+        self.assertIn(result["status"], ("done", "unproven", "unverified"))
+        if result["status"] != "done":
+            self.assertIn("12 of 12", result["say"])
+
+    def test_batch_click_rechecks_the_total_after_planning(self):
+        for change in ("while planning", "on read", "unchanged"):
+            with self.subTest(change=change):
+                w = Stage()
+                w.mark("Rendered layer 11")
+                pending = False
+
+                def read():
+                    nonlocal pending
+                    if pending:
+                        w.mark("Rendered layer 12")
+                        pending = False
+                    return w
+
+                def click(row):
+                    w.did.append(w.words)
+                    w.mark("Rendered layer 12")
+
+                def plan(text):
+                    nonlocal pending
+                    if len(p.brain.prompts) == 1:
+                        if change == "while planning":
+                            w.mark("Rendered layer 12")
+                        pending = change == "on read"
+                        return "click 1\nlook\n"
+                    return [dict(do="done", expect=[dict(shows="Rendered layer 12")])]
+
+                w.read, w.click = read, click
+                p, d = planner(w, plan)
+                p.brain.max_calls = 3
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Rendered layer 11"] if change == "unchanged" else [])
+                self.assertEqual(w.words, "Rendered layer 12")
+                if change == "unchanged":
+                    self.assertEqual(result["status"], "done")
+
+    def test_highlight_cannot_transfer_a_batch_press(self):
+        for change in ("label", "disabled", "target", "counter", "partial", "stop", "same"):
+            with self.subTest(change=change):
+                w = Stage()
+                w.mark("Rendered layer 11")
+                w.click = lambda r: (w.did.append(r["label"]), w.mark("Rendered layer 12"))
+                p, d = planner(w, lambda t: "click 1\nlook\n" if len(p.brain.prompts) == 1 else
+                               [dict(do="done", expect=[dict(shows="Rendered layer 12")])])
+                p.brain.max_calls = 3
+                def highlight(row, **how):
+                    if change == "label":
+                        w.rows[1]["label"] = "Publish"
+                    elif change == "disabled":
+                        w.rows[1]["enabled"] = False
+                    elif change == "target":
+                        w.url = "https://practice.invalid/other"
+                    elif change == "counter":
+                        w.mark("Rendered layer 12")
+                    elif change == "partial":
+                        w.partial = True
+                    elif change == "stop":
+                        p.halted = True
+                p.touch = highlight
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Adjust"] if change == "same" else [])
+                if change == "stop":
+                    self.assertEqual(result["status"], "stopped")
+                elif change == "same":
+                    self.assertEqual(result["status"], "done")
+
     def test_rendering_continues_past_a_short_redraw(self):
         # 1..97, then 95, 96, 97 and on to 600.
         result, w = self.render_layers(lambda n: n if n <= 97 else n - 3, 604)
