@@ -242,20 +242,20 @@ public enum Words {
     /// Keep the last “and” with its punctuation. Never eat a quoted word.
     private static let repeatedAnd = Rule(#"^\s*(?:and"# + joinGap + #"+)+(?=and\b)"#, .caseInsensitive)
     private static let connector = Rule(#"^\W*(?:and|to)\W+"#, .caseInsensitive)
-    private static func once(_ begun: String, _ rest: String) -> String? {
+    private static func once(_ begun: String, _ rest: String, duration: Bool = false) -> String? {
         let trim = begun.trimmingCharacters(in: CharacterSet(charactersIn: " .,;:…!?"))
         let first = joined(begun)
+        guard let word = first.split(separator: " ").last.map(String.init),
+              duration || first.hasSuffix(" and") || first.hasSuffix(" to") else { return nil }
         let next = first.hasSuffix(" and") ? repeatedAnd.replace(rest, "") : rest
         let cleanRest = joined(next)
-        for word in ["to", "and"] where first.hasSuffix(" " + word) {
-            if cleanRest == word { return trim }
-            if cleanRest.hasPrefix(word + " ") {
-                // Keep punctuation inside the new segment for separatedRequest.
-                if startsOver(next, after: first, repeated: true) { return rest }
-                return String(trim.dropLast(word.count)) + next.flat
-            }
-        }
-        return nil
+        if cleanRest == word { return trim }
+        guard cleanRest.hasPrefix(word + " ") else { return nil }
+        if duration {
+            guard Reflexes.startsDuration(String(cleanRest.dropFirst(word.count + 1))) else { return rest }
+        } else if startsOver(next, after: first, repeated: true) { return rest }
+        // Keep punctuation inside the new segment for separatedRequest.
+        return String(trim.dropLast(word.count)) + next.flat
     }
     /// "Open", a pause, "the browser": one request. "I want you to", a pause, "open Excel": one request too. What begins anew stands by itself.
     public static func whole(_ begun: String, _ rest: String) -> String {
@@ -267,7 +267,11 @@ public enum Words {
             switch part {
             case .down: guard word == "down" else { return rest }
             case .song: guard word == "song" || word == "track" else { return rest }
-            case .duration: guard Reflexes.startsDuration(cleanRest) else { return rest }
+            case .duration:
+                // “Ten minute timer for pasta” is already a request, not just a duration.
+                if Reflexes.clock(Reflexes.plain(rest)) != nil { return rest }
+                if let joined = once(begun, rest, duration: true) { return joined }
+                guard Reflexes.startsDuration(cleanRest) else { return rest }
             case .music:
                 let subject = cleanRest.split(separator: " ").prefix(2).joined(separator: " ")
                 if subject == "a" || Reflexes.wantsSong(first + " " + subject) { break }
@@ -276,7 +280,10 @@ public enum Words {
                       music.asked(Reflexes.plain(rest), rest) == nil else { return rest }
                 fallthrough       // a title, like an artist, must not take over a new command
             case .artist:
+                // “Recommend some jazz” can look like a title when prefixed with “play me”.
+                let tail = Reflexes.civil(rest)
                 guard !cleanRest.isEmpty, anew.start(cleanRest) == nil, restartsLeadIn.start(cleanRest) == nil,
+                      asks.start(tail) == nil, advice.start(tail) == nil,
                       verdict(rest) == nil, !isGoodbye(rest), !Pilot.quitsOpenedApp(rest),
                       !Reflexes.wantsSong(rest), !Reflexes.shaped(rest) else { return rest }
             }
@@ -362,6 +369,7 @@ public enum Words {
     // MARK: does it ask for an answer
 
     private static let polite = Rule(#"^\W*(?:(?:hey|terp|ok|okay|and|so)\W+)*(?:can|could|would|will) you\b"#, .caseInsensitive)
+    private static let advice = Rule(#"(?:recommend|suggest|propose)\b"#)
     private static let asks = Rule(#"\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"#, .caseInsensitive)
     /// Is part of the request something to be told, or only something to be done?
     public static func wantsWords(_ text: String) -> Bool { text.contains("?") && !polite.has(text) || asks.has(text) }

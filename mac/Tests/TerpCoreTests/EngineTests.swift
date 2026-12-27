@@ -179,6 +179,41 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         }
     }
 
+    @Test func aRepeatedTimerLinkOrAReplacement() throws {
+        for (head, tail, expected, label) in [
+            ("Set a timer to", "to ten minutes", "Set a timer to ten minutes", ""),
+            ("Set a timer for", "for ten minutes for Minute Rice", "Set a timer for ten minutes for Minute Rice", "minute rice"),
+            ("Start a timer of", "of ten minutes", "Start a timer of ten minutes", ""),
+            ("Make a timer for", "Ten minute timer for pasta", "Ten minute timer for pasta", "pasta"),
+            ("Set a timer to", "A ten minute timer named tea", "A ten minute timer named tea", "tea")
+        ] {
+            var pending = Words.Beginning()
+            let held = pending.take(head, listening: true)
+            let result = pending.take(tail, listening: true)
+            let request = try #require(result)
+            #expect(held == nil && request == expected && !pending.waiting())
+            let timer = try #require(Reflexes.clock(Reflexes.plain(request)))
+            #expect(timer.seconds == 600 && timer.what == label)
+        }
+        let later = Words.whole("Set a timer to", "to ten minutes tomorrow")
+        #expect(later == "Set a timer to ten minutes tomorrow" && Reflexes.clock(Reflexes.plain(later)) == nil)
+        #expect(Words.whole("Set a timer to", "to open Notes") == "to open Notes")
+    }
+
+    @Test func musicAdviceIsNotATitleOrArtist() {
+        for head in ["Can you play me", "Play a song by"] {
+            for rest in ["Recommend some jazz", "Please suggest some blues", "Propose a song", "Explain jazz"] {
+                var pending = Words.Beginning()
+                let held = pending.take(head, listening: true)
+                let result = pending.take(rest, listening: true)
+                #expect(held == nil && result == rest && !pending.waiting(), "\(head) / \(rest)")
+                #expect(reflex(result ?? "") == nil)
+            }
+        }
+        #expect(Words.whole("Can you play me", "some jazz") == "Can you play me some jazz")
+        #expect(Words.whole("Play a song by", "The Who") == "Play a song by The Who")
+    }
+
     @Test func aMissingObjectCannotTakeOverANewIntent() {
         for head in ["Can you play me", "How about a timer for"] {
             for next in ["Stop", "Cancel", "Open Notes", "Play a song", "Set a timer for two minutes", "Type ten minutes"] {
