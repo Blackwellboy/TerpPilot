@@ -352,6 +352,14 @@ class Unheard(PermissionError):
     """He was asked and nobody answered, so it was left. He may only see that later."""
 
 
+class BoardChanged(Stop):
+    """The game or square moved under a pending click. Check for a result first."""
+
+
+class CountChanged(Stop):
+    """The planner's batch evidence no longer permits this press."""
+
+
 class Unsure(Stop):
     """An add-on looked and it is not that simple. Nothing was done, so the brain takes it."""
 
@@ -1269,6 +1277,7 @@ class TerpPilot:
         self.spoken, self.told = "", []     # his own words for this job; what the add-ons have found out for the brain
         self.order = ""                     # of these, what counts as an order now, see words.order
         self.goal, self.card = "", {}       # what the job is about; what the card tells him beside the question
+        self.approval_count = 0
         self.saw = None, {}                 # the controls by the numbers the brain knows them by: which window, and role and name of each
         self.out = ["", ""]                 # what this request has carried out of the window so far, in addresses, searches and messages; and only the values of the addresses
         self.brought = []                   # what add-ons told: (when, text). Not in lately, or a few harmless answers push a mail out of it
@@ -1851,7 +1860,8 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, menu_offer=None, discover=False):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None,
+            before_typing=None, before_setting=None, before_press=None, menu_offer=None, discover=False):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -2044,6 +2054,7 @@ class TerpPilot:
             self.card = dict(told, **(dict(again="yes") if anew else {}), **mark) if told else told
             try:
                 check()
+                self.approval_count += 1
                 yes = self.approve(what, of or chosen)
             finally:
                 self.card = {}              # it belongs to this question only
@@ -2100,6 +2111,8 @@ class TerpPilot:
             self.prior = {i: looks(r) for i, r in window.rows.items()}
         if page and do == "type" and not window.blind:
             row = window.read().cursor()
+        elif before_typing and not page:
+            window.read()   # a queued Tab can leave the old UIA row marked focused
         watch = window.sight if painted or do == "type" and has() and not (page and row) else None
         if watch:
             try:
@@ -2120,7 +2133,9 @@ class TerpPilot:
             check()
             if time.perf_counter() - t > .2:    # he said something that was no part of it, and the window had time to change
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
-                return self.act(given, window, meant, bound=bound, menu_offer=menu_offer, discover=discover)
+                return self.act(given, window, meant, bound=bound, before_typing=before_typing,
+                                before_setting=before_setting, before_press=before_press,
+                                menu_offer=menu_offer, discover=discover)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
         if menu_offer:
@@ -2137,7 +2152,39 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
-        if colour_point is None:
+        if before_press:
+            try:
+                check(final=True)
+                if painted:
+                    raise CountChanged("I couldn't verify that control against the current count.")
+                row = before_press(step)
+                check(final=True)
+            except Exception:
+                done(None)
+                raise
+        elif before_setting:
+            try:
+                check(final=True)
+                if not row or row.get("is_password") or window.rows.get(step.get("id")) is not row:
+                    raise small.Which("I couldn't verify which field to edit. Which one should I use?")
+                before_setting(step)
+            except Exception:
+                done(None)
+                raise
+        elif before_typing:
+            try:
+                check(final=True)
+                current = cursor(window)     # a browser can refresh its rows while resolving focus
+                focused = [(i, r) for i, r in window.rows.items() if r.get("focused")]
+                if (not now or current != now or len(focused) != 1 or focused[0][1].get("is_password")
+                        or page and focused[0][1] is not row):
+                    raise small.Which("I couldn't verify where the text would go. Which field should I use?")
+                check()
+                before_typing(*focused[0])
+            except Exception:
+                done(None)
+                raise
+        elif colour_point is None:
             check(final=True)
         else:
             try:
@@ -2192,7 +2239,7 @@ class TerpPilot:
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
             had = str(row.get("value") or "") if step.get("add") else ""
-            text = had + " " * bool(had and not had[-1].isspace()) + str(step["value"])
+            text = horizon.append_text(had, str(step["value"]))
             r = self.knob(knobs.put, window, row, text)
             if r["ok"] and not r["back"]:
                 r = self.put(step, window, text)
@@ -2495,12 +2542,11 @@ class TerpPilot:
         """Into a normal window: a field gets the text so far a few times a second, a cursor only what is new."""
         start, new, all_, last, r = time.perf_counter(), "", "", 0.0, None           # all_: what was looked at, flow.text may be further already
         had = str((window.rows.get(step.get("id")) or {}).get("value") or "") if step.get("add") else ""
-        had += " " if had and not had[-1].isspace() else ""
         home = step["do"] == "type" and chords.focus(window.at["window_id"])
 
         def write():
             if step["do"] == "set":
-                return self.put(step, window, had + all_)
+                return self.put(step, window, horizon.append_text(had, all_))
             if home and chords.focus(window.at["window_id"]) not in (None, home):        # letters go where the cursor is, and he may have clicked into the search box
                 return dict(ok=False, ms=0, text="the cursor went to another box while I was typing, so I stopped. Look how far the text came")
             return self.send(window, "type_text", **window.at, text=new)
@@ -2652,7 +2698,7 @@ class TerpPilot:
                     self.brought = [x for x in self.brought if x[1] != back[:6000]][-63:] + [(time.time(), back[:6000])]
                 self.unseen = self.unseen or getattr(extra, "UNSEEN", False)
             self.left = " ".join(x for x in (step["do"] == "tweak" and self.left, back) if x) if isinstance(back, str) and (step["do"] in ("pick", "tweak") or step["do"] == "agent" and step.get("act") in ("brief", "check")) else ""
-        except (Halt, No, Unsure):
+        except (Halt, No, Unsure, BoardChanged):
             raise
         except door.Lost:
             raise Halt()
@@ -3249,8 +3295,22 @@ class TerpPilot:
                 lay[:] = len(self.steps), {int(n) for n in re.findall(r"\d+", said.rpartition(" can be: ")[2])}
             return said
 
+        def counted_fields():
+            # The final words may add or remove a count after planning starts.
+            return local and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I)
+
+        remember_fields = local and (head or second or late or counted_fields())
+        observed_fields = set()
+        which_edit = "I left that field alone. Which window and field should I use, and how many times should I add the text?"
+        if remember_fields:
+            for previous in first_look.values():
+                if previous.snapshot is not None:
+                    observed_fields.update(horizon.Progress.field_labels(previous.rows))
+
         def met(window, here=True):
             """This is how the brain knows it now. here: this is the one it works in."""
+            if remember_fields:
+                observed_fields.update(horizon.Progress.field_labels(window.rows))
             seen = first_look.setdefault(window.at["window_id"], Window(None, 0, 0))
             if seen.snapshot is None:
                 seen.rows, seen.text, seen.ocr, seen.snapshot, seen.url = window.rows, window.text, getattr(window, "ocr", ""), True, getattr(window, "url", "")
@@ -3404,6 +3464,18 @@ class TerpPilot:
                 return finish("done", "I scrolled. Say so if you want to go further.")      # it was seen to move, only what he looks for may be further on
             return finish("unverified", (not kept or kept.state == "asks") and self.honest() or self.unsure(missed))
 
+        def batch_gap():
+            if not progress or game or mode:
+                return None
+            if left := progress.incomplete_batch(self.window, goal, cold=True):
+                safe, remaining = left
+                if (not safe or any(truth.ONCE.search(d) for d in self.deeds if d)
+                        or self.pressed and proof.COMMITS.search(self.pressed.name)
+                        or any(s["do"] != "click" for s in self.steps)):
+                    return "", remaining, False
+                return (remaining + " Check whether work is still running. Continue only unfinished work. Do not repeat completed actions.",
+                        remaining, False)
+
         def more_than_done():
             """It says that it is done. Is there a part of his request with nothing to show for it? See truth.py. What the window shows gets a moment to come up."""
             end, fresh = time.perf_counter() + .6, False
@@ -3458,6 +3530,22 @@ class TerpPilot:
 
         scheduled = {}  # An independent alarm needn't wait for the game, even if the planner forgets it.
 
+        def earlier_edit(where):
+            # The owner asked for additions in several windows. Read only
+            # the original process and window, without raising it or changing tabs.
+            known = getattr(desktop, "known", None)
+            if not known or not where or not where[0] or not where[1]:
+                return None
+            self.check()
+            page = known(where[0])
+            if not page or horizon.target(page)[:2] != where[:2]:
+                return None
+            self.check()
+            page.read()
+            self.check()
+            if horizon.target(page) == where and getattr(page, "read_out", True):
+                return page
+
         def finish(status, say, **extra):
             later = score = ""
             missed_goal = False
@@ -3471,6 +3559,20 @@ class TerpPilot:
                 status, say, later = horizon.report_match(score, goal, talk, game.mate, evidence=evidence)
                 # A proved loss can miss the win objective and still answer the private question.
                 missed_goal = bool(score) and status == "fail"
+            if status == "done" and progress and progress.requested_edits:
+                try:
+                    verified = progress.verified_edits(self.window, earlier_edit)
+                except (Stop, LookupError, OSError):
+                    verified = False
+                except Halt:
+                    verified = False
+                    status, say = "stopped", ""
+                if self.halted or self.gone():
+                    status, say = "stopped", ""
+                elif status == "done" and not verified:
+                    status, say = "unproven", "I couldn't verify all the requested additions. Please check the fields."
+                if status != "done":
+                    extra.pop("proof", None)
             if status == "stopped":
                 self.drop()
             self.open = status == "ask"
@@ -3478,6 +3580,11 @@ class TerpPilot:
                 status, say = "unproven", kept.say()        # whatever the brain says: "saved" needs something that shows it
             if status == "done" and not self.guest and (press := self.pressed) and press.unconfirmed(self.window):
                 status, say = "unproven", f"I {press.did} {press.name}, and nothing shows whether it worked."       # ten seconds up is no receipt
+            if status in ("done", "answer", "unverified") and (gap := batch_gap()):
+                # Neither another answer nor a last-minute change on the page
+                # proves that a finite job reached the requested count.
+                status, say = ("unverified" if status == "unverified" else "unproven"), gap[1]
+                extra.pop("proof", None)
             if status == "done" and pending:
                 try:
                     notice = "" if later or getattr(self.window, "partial", False) else save_once(game.followup.reminder(score), score, extra)
@@ -3615,7 +3722,11 @@ class TerpPilot:
             lines, trouble, ending, misheard, more, opened, fault, stale = queue.Queue(), None, None, None, None, "", True, False        # opened: the text of a skill, for the next look; stale: this answer is about a page that is gone
             glance, had, rethink = None, len(self.steps), False
             source_square, before_square = "", None
+            drag_window = self.window if game else None
+            drag_board = horizon.DragBoard.read(drag_window, game.positions) if game else None
             actions = []
+            batch = progress.view(self.window, goal) if progress and not (game or mode) else None
+            departed = None
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
             put = time.perf_counter()
@@ -3721,6 +3832,16 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
+                    if progress and not game and step.get("do") in ("type", "set"):
+                        field = "text" if step["do"] == "type" else "value"
+                        flow = step.get(field)
+                        # A JSON stream can put add=true after the last word.
+                        # Count the complete edit before writing its first part.
+                        if isinstance(flow, Flow) and re.search(r"\b(?:once|twice)\b", goal, re.I):
+                            edit_value = flow.whole(self.check)
+                            if getattr(self.brain, "knows", ""):
+                                self.clean(edit_value)
+                            step = dict(step, **{field: edit_value})
                     played = game and not game.launching and (game.played or len(self.steps) > had)
                     if game and (game.tracking or played) and step.get("do") != "look":
                         if not self.window or left_target():
@@ -3745,7 +3866,7 @@ class TerpPilot:
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
-                    if game and len(self.steps) > had and step["do"] in ACTIONS:
+                    if game and len(self.steps) > had and (step["do"] in ACTIONS or step["do"] == "drag"):
                         # A stale turn can still be painted after mate. Only
                         # complete a source/destination pair on a changed,
                         # stable board. Never carry an old plan into a new turn.
@@ -3845,14 +3966,114 @@ class TerpPilot:
                         if guard:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
-                        prior = progress.before(self.window, step, goal, mode) if progress and not game else None
+                        # A console line goes through terminal approval. Git Bash
+                        # exposes a picture, with no focused field to reserve.
+                        counted_edit = (progress and not game
+                                        and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
+                                        and counted_fields())
+                        if counted_edit and step["do"] == "type":
+                            counted_edit = not (getattr(self.window, "term", None)
+                                                or native.kind(self.window.at["window_id"]) == terminal.MINTTY)
+                        prior = progress.snapshot(self.window, step, goal, mode) if progress and not game and not counted_edit else None
+                        if prior and progress.already_inserted(goal, step, prior, actions, observed_fields):
+                            self.drop()
+                            return finish("ask", which_edit)
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         if tapped and len(self.steps) == had:
                             source_square, before_square = tapped, horizon.board_text(self.window)
-                        recorded = len(self.steps)
+                        recorded, approvals = len(self.steps), self.approval_count
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        square = horizon.square_target(row) if game and step["do"] == "click" else None
+                        if square:
+                            position = horizon.play_state(self.window, game.positions)
+                            def recheck_square(resolved):
+                                # A result can arrive after the first read. A
+                                # refreshed view can also reuse a square's ID.
+                                try:
+                                    self.window.read()
+                                except Halt:
+                                    raise
+                                except Stop as e:
+                                    raise BoardChanged("I couldn't read this board again.") from e
+                                self.check()
+                                if left_target():
+                                    raise Halt()
+                                current = self.window.rows.get(resolved["id"])
+                                if (not horizon.current_rows(self.window) or not current or current.get("enabled") is False
+                                        or horizon.square_target(current) != square
+                                        or horizon.play_state(self.window, game.positions) != position):
+                                    raise BoardChanged("The position or highlighted square changed before the move.")
+                                return current
+                            pin["before_press"] = recheck_square
+                        activation = (batch and step["do"] == "key"
+                                      and key_name(str(step.get("keys", "")), hasattr(self.window, "tap"))
+                                      .casefold().split("+")[-1] in ("enter", "return", "space", "spacebar"))
+                        if batch and (step["do"] in ("click", "point", "menu") or activation):
+                            if len(self.steps) > had:
+                                ending = dict(do="look")  # Read the result of the first press before another.
+                                continue
+                            if reason := progress.blocked(batch):
+                                return finish("unproven", reason)
+                            if step["do"] == "point":
+                                return finish("unproven", "I need a numbered control to verify that press against the count.")
+                            pin["bound"] = batch[0]
+                            # The driver may update rows in place. Compare with the copy made before highlighting.
+                            def focused():
+                                items = [(i, r) for i, r in self.window.rows.items() if r.get("focused")]
+                                if len(items) != 1:
+                                    raise CountChanged("I couldn't verify which control would receive the key.")
+                                return items[0]
+                            if activation:
+                                index, field = focused()
+                                original = dict(field)
+                            else:
+                                index, original = step.get("id"), row
+                            def recheck(resolved):
+                                # Approval or a highlight can outlive the count and control it referred to.
+                                try:
+                                    self.window.read()
+                                except Stop as e:
+                                    raise CountChanged("I couldn't read the current count.") from e
+                                self.check()
+                                latest = progress.view(self.window, goal)
+                                if latest and (reason := progress.blocked(latest)):
+                                    raise CountChanged(reason)
+                                if latest != batch or not horizon.current_rows(self.window):
+                                    raise CountChanged("The count or the target changed while I was planning.")
+                                if resolved["do"] == "menu" and index is None:
+                                    if not resolved.get("path") or resolved["path"] not in self.window.known():
+                                        raise CountChanged("I couldn't verify the menu command against the count.")
+                                    return None
+                                if activation:
+                                    at, current = focused()
+                                else:
+                                    at, current = resolved["id"], self.window.rows.get(resolved["id"])
+                                keys = ("id", "role", "label", "value", "url", "automation_id", "runtime_id", "selected")
+                                if (not current or at != index or current.get("enabled") is False or current.get("is_password")
+                                        or any(current.get(k) != original.get(k) for k in keys)):
+                                    raise CountChanged("The control changed before I could press it.")
+                                return None if activation else current
+                            pin["before_press"] = recheck
+                        if counted_edit and step["do"] == "set":
+                            # The planner's row number may now name another record.
+                            # Only the resolved step can reserve this insertion.
+                            def reserve_set(resolved):
+                                nonlocal prior
+                                prior = progress.snapshot(self.window, resolved, goal, mode)
+                                if not prior or progress.already_inserted(goal, resolved, prior, actions, observed_fields):
+                                    raise small.Which(which_edit)
+                            pin["before_setting"] = reserve_set
+                        elif counted_edit:
+                            # Tab and clicks can change focus after the planner's view.
+                            # Use the same field for the attempt and its eventual readback.
+                            def reserve(i, focused):
+                                nonlocal prior
+                                prior = horizon.target(self.window), "type", horizon.EditTarget.read(self.window, i, focused)
+                                if progress.already_inserted(goal, step, prior, actions, observed_fields):
+                                    raise small.Which(which_edit)
+                            pin["before_typing"] = reserve
                         if offer and step["do"] == "menu":
                             pin["menu_offer"] = offer[3]
                         elif (step["do"] == "click" and not (game or self.guest or guard or hasattr(self.window, "tap"))
@@ -3873,7 +4094,17 @@ class TerpPilot:
                         except tkmenu.Unconfirmed as e:
                             self.drop()
                             return finish("unproven" if isinstance(e, tkmenu.Unproven) else "ask", str(e))
+                        except BoardChanged as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            if played and (final := board_ending()):
+                                if final["status"] != "stopped":
+                                    self.drop()
+                                return final
+                            return finish("unverified", str(e))
                         except Changed as e:
+                            if "before_press" in pin:
+                                return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
                             self.goes_on = None         # he has just answered about it
@@ -3892,6 +4123,8 @@ class TerpPilot:
                         self.form.after(step)
                         if prior and len(self.steps) == recorded + 1:
                             actions.append((self.steps[-1], prior))
+                            if prior[1] == "click" and not mode:
+                                progress.clicked(prior, self.approval_count != approvals)
                         self.heed.after()
                         self.stuck = None
                         self.deeds.append(truth.done(step, row, self.led))
@@ -3910,7 +4143,58 @@ class TerpPilot:
                         acted = True
                         step["do"] == "undo" and step.pop("who", None)       # whose work goes back is his to say, in his own words
                         step = door.Given(step)     # only what the brain wrote: a part knows the steps of its own by which object they are
-                        self.serve(step, self.window)
+                        dragged = [] if game and step["do"] == "drag" else None
+                        if dragged is not None:
+                            game.square("")  # Never pair an earlier tap with this move.
+                            if (not drag_board or step.get("act") or step.get("hold") or "slide" in step
+                                    or step.get("file") or step.get("select") or step.get("edge") or step.get("by")
+                                    or step.get("button", "left") != "left"):
+                                return finish("unverified", "I need a single move between two visible chess squares.")
+                            path = step.get("points") or [step.get("from", step.get("id")), step.get("to")]
+                            if not isinstance(path, (tuple, list)) or len(path) != 2:
+                                return finish("unverified", "I need both ends of the chess move.")
+
+                            def before_drag(start, end, *, board=drag_board, window=drag_window,
+                                            squares=dragged, run=lines, match=game, pair=tuple(path)):
+                                # The add-on may still be preparing a move when Stop
+                                # retires this answer. Never let it act on a new call.
+                                def still_here():
+                                    if self.lines is not run or self.window is not window or match.away(window):
+                                        raise Halt()
+                                    self.check()
+                                still_here()
+                                try:
+                                    window.read()
+                                except Stop as e:
+                                    raise BoardChanged("I couldn't read this board again.") from e
+                                still_here()
+                                if horizon.DragBoard.read(window, match.positions) != board:
+                                    raise BoardChanged("The position or squares changed before the drag.")
+                                a = board.endpoint(window, pair[0], start)
+                                b = board.endpoint(window, pair[1], end)
+                                if a is None or b is None or a == b:
+                                    raise BoardChanged("I couldn't verify both ends of the chess move.")
+                                still_here()
+                                squares[:] = [horizon.square_button(window.rows[i]) for i in (a, b)]
+
+                            # This attribute belongs to the live step only. It
+                            # cannot come from JSON or survive a saved replay.
+                            step.before_drag = before_drag
+                        try:
+                            self.serve(step, self.window)
+                            # Save what was actually dragged, only after dispatch.
+                            # A new move in the adjacent list must still match it.
+                            if dragged and all(dragged):
+                                for square in dragged:
+                                    game.square(square)
+                        except BoardChanged as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            if played and (final := board_ending()):
+                                if final["status"] != "stopped":
+                                    self.drop()
+                                return final
+                            return finish("unverified", str(e))
                         self.stuck = None
                         if way := skills if step["do"] == "skill" and not step.get("act") else getattr(self.host and self.host.owner(step["do"]), "recipe", None):         # that only opened a text to go by, so nothing is done yet
                             self.steps.pop()
@@ -3923,11 +4207,39 @@ class TerpPilot:
                         self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
                     elif step.get("do") == "window" and not step.get("say") and step.get("window") in self.near:      # read already, so the brain goes straight on there
                         self.check()
-                        self.window = self.near[step["window"]]
+                        destination = self.near[step["window"]]
+                        if batch and destination is not self.window:
+                            # Across can switch windows inside one reply, bypassing
+                            # the usual end-of-turn navigation check.
+                            try:
+                                self.window.read()
+                            except Stop:
+                                return finish("unproven", "I couldn't check the count before switching windows.")
+                            self.check()
+                            if gap := batch_gap():
+                                return finish("unproven", gap[1])
+                        if progress and actions and not (game or mode) and destination is not self.window:
+                            # The last window of a turn may be the transcript
+                            # again. Check the actual editor before leaving it.
+                            edits = [pair for pair in actions if pair[1][1] in ("set", "type")]
+                            if edits:
+                                self.window.read()
+                                self.check()
+                                verified = (not getattr(self.window, "partial", False)
+                                            and not progress.repeated_insertions(self.window, edits)
+                                            and progress.extend(calls, self.window, edits, goal, mode))
+                                departed = bool(verified or departed)
+                            actions.clear()
+                        self.window = destination
                         met(self.window)
                         acted = True
                         self.steps.append(dict(step, ms=0))
                         self.served += 1
+                        if progress and not (game or mode):
+                            batch = progress.view(self.window, goal)
+                            if batch:
+                                # The rest of the reply predates this window's count.
+                                ending = dict(do="look")
                     elif step.get("do") in ("look", "done", "ask", "fail") or desktop and (step.get("do") in MOVES or step.get("do") == "more"):
                         ending = step
                     else:
@@ -3945,6 +4257,8 @@ class TerpPilot:
                         self.first_sessions = self.session_report
                         return finish("waiting", "The reply timed out. I didn't send it. I'm still watching your sessions.", expired_reply=True)
                     ending = dict(zip(("do", "say"), self.sorry(e)))
+                except CountChanged as e:
+                    return finish("unproven", str(e))
                 except small.Which as e:
                     ending = dict(do="ask", say=str(e))
                 except (Stop, KeyError, TypeError, ValueError) as e:
@@ -4077,6 +4391,26 @@ class TerpPilot:
                 trouble = "you said this was done and the check failed, so end with done and a check that holds now, or with fail"
             if not trouble and not self.guest and kind in ("ask", "fail") and (what := handover.meant(ending, self.window)):
                 return his(what, ending["say"])
+            opening_job = False
+            if batch and not trouble and (kind in GOING or kind in ("answer", "think")):
+                # A navigation can itself return success, or replace the only
+                # window that disproves it. Read that evidence before leaving.
+                try:
+                    self.window.read()
+                    self.check()
+                except Halt:
+                    return finish("stopped", "")
+                except Stop:
+                    return finish("unproven", "I couldn't check the final count.")
+                current = progress.view(self.window, goal)
+                if batch[1] and (not current or not current[1] or current[0] != batch[0]):
+                    return finish("unproven", "I couldn't check the latest count in the original window.")
+                if kind == "open" and not self.steps and progress.batch_target is None:
+                    opening_job = progress.can_open(self.window, str(ending.get("app") or ""), batch, current)
+                    if not opening_job or horizon.target(desktop.current()) != batch[0]:
+                        return finish("unproven", "I couldn't confirm a fresh start in the requested app.")
+                if not opening_job and (gap := batch_gap()):
+                    return finish("unproven", gap[1])
             if kind in ("declined", "ask", "fail", "answer") and not trouble:
                 if kind == "answer" and self.report != known_report:           # written before the brain knew what came of its step
                     return finish("done", "")
@@ -4113,6 +4447,14 @@ class TerpPilot:
                         if not self.guest and envelope.launches(name, self.order or self.spoken) and not agrees(f"Open {whole(name, 80)}", whole(name, 80)):
                             return finish("declined", "Okay, I left it closed.")
                         self.emit("doing", step=ending, name=name)
+                        if opening_job:
+                            # A count may surface while a launch is being approved.
+                            self.window.read()
+                            self.check()
+                            latest = progress.view(self.window, goal)
+                            if (not progress.can_open(self.window, str(ending.get("app") or ""), batch, latest)
+                                    or horizon.target(desktop.current()) != batch[0]):
+                                return finish("unproven", "The starting window changed before the app opened.")
                         self.window = desktop.open(str(ending.get("app")))
                         self.trail.append(dict(do="open", place="", role="App", name=str(name), on=False, alone=not self.waited))
                     else:
@@ -4128,7 +4470,13 @@ class TerpPilot:
                     self.served += 1            # the host itself saw it come up
                     self.emit("step", step=ending, ok=True, ms=round(1000 * (time.perf_counter() - t)), name=name)
                     self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
-                    if ending.get("say") and not onward and not self.unseen and not game and not (kind == "go" and webstate.wrong(self.window)):        # the host itself saw the tab, page or window come up
+                    if opening_job:
+                        self.window.read()
+                        self.check()
+                        if (horizon.target(desktop.current()) != horizon.target(self.window)
+                                or not progress.opened(self.window, goal)):
+                            return finish("unproven", "I couldn't confirm the starting count in the requested window.")
+                    if not batch and ending.get("say") and not onward and not self.unseen and not game and not (kind == "go" and webstate.wrong(self.window)):        # the host itself saw the tab, page or window come up
                         return finish("done", ending["say"], proof=[kind])
                 except Halt:
                     return finish("stopped", "")
@@ -4146,6 +4494,28 @@ class TerpPilot:
                 asked = trouble
             if kind == "done" and not trouble and (trouble := self.heed.ending(self.window, self.goal)):
                 fault, turns, asked = False, turns + 1, trouble
+            if kind == "done" and not trouble and progress and (progress.batch_target or batch) and self.window:
+                # A click and a completion claim may be in the same reply.
+                # Recheck the application before considering another action.
+                try:
+                    self.window.read()
+                except Stop:
+                    return finish("unproven", "I couldn't check the final count.")
+                except Halt:
+                    return finish("stopped", "")
+                if self.halted or self.gone():
+                    return finish("stopped", "")
+            # A same-reply final click may still be settling. Let the
+            # existing proof wait read the result without another action.
+            settling = (kind == "done" and not trouble and batch and len(batch[1]) == 1
+                        and ending.get("expect") and len(self.steps) == had + 1
+                        and self.steps[-1]["do"] == "click"
+                        and any(n == key[2] - 1 for key, n, _, _ in batch[1]))
+            if kind == "done" and not trouble and not settling and (gap := batch_gap()):
+                if not gap[0] or gap[0] in self.warned or calls >= turns:
+                    return finish("unproven", gap[1])
+                self.warned.add(gap[0])
+                trouble, fault = gap[0], False
             if kind == "done" and not trouble and (gap := more_than_done()):
                 if gap[0] and gap[0] not in self.warned and calls < turns and not (asked and (halves and "says nothing about" in gap[0] or (about := re.findall(r'"[^"]+"', gap[0])) and all(x in asked for x in about))):        # once is enough for one thing, whoever saw it
                     self.warned.add(gap[0])
@@ -4186,6 +4556,8 @@ class TerpPilot:
                     fresh = [x for x in expect if (not closed if before is None else isinstance(x, dict) and "changed" in x or getattr(self.window, "heard", int)() or not before.holds(x))]       # what stands in a window behind it may always have stood there
                     try:
                         missing = self.shows(self.window, expect, before) if expect and self.window else expect
+                        if batch and (self.halted or self.gone()):
+                            return finish("stopped", "")
                     except Halt:
                         return finish("stopped", "")
                     if closed or expect and not missing or not (closed := self.onward(desktop, .5 if not expect and CLOSES.match(tongue.en(goal)) else 0)):
@@ -4205,6 +4577,12 @@ class TerpPilot:
                     fresh = []                  # "Rome" stands in the box where it was typed, and Create is still waiting. That something else moved meanwhile makes no proof of it
                 if expect and not missing and (fresh or right or len(self.steps) == len(self.ahead)) and not no and (right or not idle):
                     return finish("done", ending.get("say", ""), proof=expect)
+                if progress and (progress.batch_target or batch) and (gap := batch_gap()):
+                    return finish("unproven", gap[1])
+                if progress and progress.shown_total:
+                    # The counter reached the target but a separate check
+                    # failed. Another click could repeat the finished work.
+                    return finish("unproven", progress.shown_total + " I couldn't confirm the other checks.")
                 if self.steps and not missing and unproven and not no:      # asked once already; do not pretend
                     if (self.arrived() and (self.only_goes(goal) or self.reads(goal, ending.get("say", ""))) or self.there(goal)) and not self.honest():
                         return finish("done", ending.get("say", ""), proof=["read back"])
@@ -4313,9 +4691,20 @@ class TerpPilot:
             told, self.told, self.unseen = self.told, [], False
             came += told
             if progress:
-                advanced = progress.update(self.window, len(self.steps) > had, told, repairs, game)
+                if game or mode or trouble:
+                    departed = None
+                elif departed is False and (actions or told or any(
+                        s.get("do") not in ("window", "set", "type") for s in self.steps[had:])):
+                    departed = None
+                advanced = progress.update(self.window, len(self.steps) > had, told, repairs, game, departed)
                 if not (advanced or game or mode or trouble or told) and len(self.steps) == had + 1:
                     advanced = progress.checked_clock(self.window, actions)
+                if (advanced and not (game or mode or trouble or told) and len(self.steps) == had + 1
+                        and progress.repeated_count(self.window, actions, goal)):
+                    advanced = False
+                if advanced and actions and not (game or trouble):
+                    if progress.repeated_insertions(self.window, actions) and len(actions) == len(self.steps) - had:
+                        advanced = False
                 if advanced:
                     if actions and not trouble and not game:
                         progress.extend(calls, self.window, actions, goal, mode)
