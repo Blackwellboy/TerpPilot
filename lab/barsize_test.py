@@ -263,6 +263,31 @@ def panel(open_, pictures):
             notices.click()
             check("changing daily notices neither dismisses the requested offer nor answers the update question",
                   page.locator('#update').is_visible() and page.evaluate("()=>sent_.slice(-2)") == [dict(t="set", news=True), dict(t="set", news=False)])
+            for request in (dict(t="checked version", to="0.5.10"), dict(t="news", requested=True, to="0.5.10")):
+                notices.click()
+                page.evaluate("m=>on(m)", request)
+                page.evaluate("()=>on({t:'news',to:'0.5.10'})")
+                notices.click()
+                check(f"the daily copy cannot take ownership of a {request['t']} offer",
+                      page.locator('#update').is_visible() and page.locator('#changes').is_visible()
+                      and "0.5.10" in page.inner_text('#releaseStatus'))
+            notices.click()
+            page.evaluate("()=>{on({t:'checked version',to:'0.5.10',setup:true});on({t:'news',to:'0.5.11'})}")
+            check("a distinct newer daily release can still be shown", "0.5.11" in page.inner_text('#releaseStatus'))
+            page.evaluate("()=>on({t:'ready'})")
+            notices.click()
+            check("the requested offer is still available after sign-in and a different daily notice",
+                  page.locator('#update').is_visible() and page.locator('#updateHelp').is_hidden()
+                  and "0.5.10" in page.inner_text('#releaseStatus'))
+            notices.click()
+            page.evaluate("()=>{on({t:'news',to:''});on({t:'news',to:'0.5.9'})}")
+            check("a cached or empty daily result cannot displace the newer request",
+                  page.locator('#update').is_visible() and "0.5.10" in page.inner_text('#releaseStatus'))
+            page.locator('#check').click()
+            page.evaluate("()=>{on({t:'checked version',to:''});on({t:'news',to:'0.5.11'})}")
+            notices.click()
+            check("an up-to-date reply retires the old request", page.locator('#news').is_hidden()
+                  and "0.5.10" not in page.inner_text('#releaseStatus'))
             page.evaluate("()=>{go('memory')}"); page.wait_for_timeout(50); page.locator("[aria-label='Forget: I live in Utrecht']").focus(); page.evaluate("()=>draw()"); check("the keyboard stays on the button when the page is drawn anew", page.evaluate("()=>document.activeElement.getAttribute('aria-label')") == "Forget: I live in Utrecht")
             page.evaluate("m=>{on(m);draw()}", dict(t="memory", do="list", notes=["My dog is called Biscuit"], meant=[], ways=[])); check("when its button is gone it is on the page, and on no other button", page.evaluate("()=>document.activeElement.tagName!=='BUTTON'&&!!document.activeElement.closest('#main')"), page.evaluate("()=>document.activeElement.outerHTML.slice(0,200)"))
         page.close()

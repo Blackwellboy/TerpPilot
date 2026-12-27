@@ -646,10 +646,24 @@ const inBox=()=>['own','sentence','skip','own-phrase'].includes(document.activeE
 let later;const soon=()=>{clearTimeout(later);later=setTimeout(()=>{if(inBox())later=setTimeout(soon,1000);else if(!writing&&document.activeElement?.id!=='find')draw();else count()},60)};
 function showSettings(){if(page==='settings')inBox()?soon():draw()}
 /* Checking a version never types into an active task. Only Update asks for the usual confirmation. */
-let automaticOffer=false;
-function noticeSetting(on){if(on===false&&automaticOffer)releaseState()}
+let requestedOffer=null,automaticOffer=null;
+function noticeSetting(on){
+ if(on===false&&automaticOffer){automaticOffer=null;drawOffer(requestedOffer)}
+}
 function releaseState(text='',to='',setup=false,automatic=false){
- automaticOffer=automatic;
+ const result={text,to,setup};
+ if(automatic){
+  // The daily check can use a cached version. Never let it take ownership
+  // of the same release, or hide a newer reply the user requested.
+  if(requestedOffer&&(!to||to.localeCompare(requestedOffer.to,'en',{numeric:true})<=0))return;
+  automaticOffer=to?result:null
+ }else{
+  automaticOffer=null;requestedOffer=to?result:null
+ }
+ drawOffer(result)
+}
+function drawOffer(offer){
+ const {text='',to='',setup=false}=offer||{};
  const status=$('releaseStatus');status.textContent=text;status.classList.toggle('available',!!to);
  if(to)status.append(el('span','','v'+to));
  $('updateHelp').hidden=!to||!setup;$('news').hidden=!to||setup;
@@ -663,7 +677,10 @@ $('check').onclick=()=>{
 $('update').onclick=()=>send({t:'type',text:'update yourself'});
 $('changes').onclick=()=>send({t:'type',text:"what's new in the new version"});
 function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'+m.id)==='Sending')$('told').textContent='Delivered'+(m.name?' to '+m.name:'');
- if(m.t==='ready'&&!$('updateHelp').hidden){$('updateHelp').hidden=true;$('news').hidden=false}
+ if(m.t==='ready'){
+  if(requestedOffer)requestedOffer.setup=false;
+  if(!$('updateHelp').hidden){$('updateHelp').hidden=true;$('news').hidden=false}
+ }
  if(m.t==='ready'&&page==='settings'&&(C&&C.health.checks||[]).some(c=>!c.ok&&/^Signed in to /.test(c.name)))send({t:'choose',do:'look'});
  if(m.t==='result'&&page!=='last'){sees=null;back=0}if(m.t==='result'){if(page==='history')ask();else{rows=null;asks=[]}}switch(m.t){
  case'sent':typeof m.agent==='string'?booked(m):came(m);break;
@@ -676,7 +693,7 @@ function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'
   if(m.failed)releaseState('Couldn’t check. Try again.');
   else if(m.unavailable)releaseState('Updater unavailable. Quit and run update.cmd.');
   else if(m.to)releaseState('Update available',m.to,m.setup,!manual&&!m.requested);
-  else releaseState(manual?'Up to date':'');
+  else releaseState(manual?'Up to date':'','',false,!manual&&!m.requested);
   break}
  case'history':rows=m.rows;asks=m.asks||[];preview=m.preview;clearTimeout(previewTimer);if(preview)previewTimer=setTimeout(()=>{preview=null;if(page==='history')draw()},preview.until*1000-Date.now());if(page==='history')draw();break;
  case'settings':{
