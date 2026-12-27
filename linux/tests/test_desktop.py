@@ -322,6 +322,108 @@ def test_open(desk):
     assert desk.window_of("beta").app == "Beta" and desk.comp.list[0].app == "Alpha"
 
 
+@pytest.fixture
+def focusing(monkeypatch):
+    from terp import apps
+    comp = Comp()
+    store = Store(comp)
+    monkeypatch.setattr(apps, "_born", lambda pid: "")
+    monkeypatch.setattr(store, "_defaults_stamp", lambda: ())
+    monkeypatch.setattr(store, "_of_process", lambda pid: None)
+    desk = D.LinuxDesktop(comp, apps=store, closed=Closed(False), spi=False)
+    monkeypatch.setattr(desk, "_talks", lambda pid: False)
+    return desk
+
+
+def test_focused_browser_opens_once_without_a_close_reference(focusing):
+    d = focusing
+    screen = d.open_focused("Fox")
+    assert screen.is_browser and screen is d.current()
+    assert d.open_identified("Fox") == (screen, None)
+    assert d.apps.started == [("fox", None)]
+
+
+def test_focused_default_browser_uses_the_original_app_and_wayland_handle(focusing, monkeypatch):
+    from terp import apps
+    d = focusing
+    monkeypatch.setattr(apps, "_omarchy", lambda: False)
+    browser = d.apps.find("Fox")
+    d.apps.default = lambda mime: browser
+
+    def launch(app, url):
+        d.comp.add(app.name).pid = 0               # the foreign-toplevel protocol has no PID
+        d.apps.default = lambda mime: pytest.fail("resolved the browser again after launch")
+
+    d.apps.then = launch
+    screen = d.open_focused("browser")
+    assert screen.is_browser and screen.pid == 0 and d.apps.started == [("fox", None)]
+
+
+@pytest.mark.parametrize("app", ["Alpha", "Fox"])
+def test_focused_app_may_have_several_windows(focusing, app):
+    d = focusing
+    first = d.comp.add(app, "Same")
+    d.comp.add(app, "Same", pid=first.pid, front=False)
+    d.comp.add("Beta")
+    screen = d.open_focused(app)
+    assert screen is d.current() and screen.app == app
+    assert not d.apps.started and d.comp.did[-1] == ("activate", first.handle)
+
+
+@pytest.mark.parametrize("mode", ["lost focus", "two active", "replaced", "duplicate handle", "class changed", "minimized",
+                                  "no handle", "inferred", "private", "stop"])
+def test_focused_app_rechecks_the_actual_foreground(focusing, monkeypatch, mode):
+    d = focusing
+    opened = d._open
+
+    def change(*args, **kw):
+        screen, app = opened(*args, **kw)
+        w = d.comp.list[0]
+        if mode == "lost focus":
+            w.current = False                 # current() still falls back to this window
+        elif mode == "two active":
+            d.comp.add("Beta", front=False).current = True
+        elif mode == "replaced":
+            d.comp.add("Fox", w.title, pid=w.pid)
+        elif mode == "duplicate handle":
+            d.comp.add("Fox", front=False).handle = w.handle
+        elif mode == "class changed":
+            w.bundle = "unknown"              # same cached screen key and display name
+        elif mode == "minimized":
+            w.minimized = True
+        elif mode == "no handle":
+            w.handle = None
+        elif mode == "inferred":
+            w.behind_terppilot = True
+            monkeypatch.setattr(d.comp, "windows", lambda: [w])
+        elif mode == "private":
+            d.closed.add("Fox")
+        elif mode == "stop":
+            d.until(lambda: True)
+        return screen, app
+
+    monkeypatch.setattr(d, "_open", change)
+    with pytest.raises(Halt if mode == "stop" else Trouble):
+        d.open_focused("Fox")
+    assert d.apps.started == [("fox", None)]
+
+
+@pytest.mark.parametrize("mode", ["learned", "ambiguous", "folder"])
+def test_focused_app_needs_an_installed_identity(focusing, monkeypatch, mode):
+    d = focusing
+    if mode == "folder":
+        monkeypatch.setattr(d.apps, "folder", lambda name: Path("Fox"))
+    elif mode == "learned":
+        d.apps.learn("unknown", d.apps.find("Fox"))
+        d.comp.add("Other", "Fox", bundle="unknown")
+    else:
+        d.apps.list.append(App("another", "Other", wmclass="Fox"))
+        d.comp.add("Fox")
+    with pytest.raises(Trouble):
+        d.open_focused("Fox")
+    assert not d.apps.started
+
+
 @pytest.mark.parametrize("mode", ["launch", "running", "executable", "shared executable", "unrelated", "ambiguous", "class collision",
                                   "settings", "terminal profile", "steam", "steam game", "changed class", "browser", "folder"])
 def test_followup_uses_the_app_resolved_at_open(monkeypatch, mode):

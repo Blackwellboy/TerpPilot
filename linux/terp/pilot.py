@@ -337,7 +337,7 @@ class Pilot:
     PROOF = 1.8, 4.0                    # seconds that a check may take to come true: in an app, in a browser
 
     def __init__(self, desktop: Desktop, services: Services | None, planner: Callable[[], Brain], thinker: Callable[[bool], Brain], *, reflex: Any = OWN, gate: Any = OWN,
-                 sight: Callable[[Screen], Any] | None = None, approve: Callable[[str], bool] | None = None, emit: Callable[..., None] | None = None):
+                 sight: Callable[[Screen], Any] | None = None, approve: Callable[[str], bool] | None = None, emit: Callable[..., bool | None] | None = None):
         self.desktop, self.services, self.planner, self.thinker = desktop, services, planner, thinker
         self.reflex = _part("reflex") if reflex is OWN else reflex  # None: every goal goes to a brain
         self.gate = _part("gate") if gate is OWN else gate          # without a gate nothing runs
@@ -514,7 +514,11 @@ class Pilot:
                 self._guests.add(self._job)
                 self._draft = None                                  # what the user dictated is not for another program to erase
         talk, draft = [] if guest else list(talk), None if guest else self._draft
-        self._reset(goal, talk, more)
+        current = chess_game.current_report(goal) if self._direct and not typing else None
+        after = chess_game.after_report(current or goal) if self._direct and not typing else None
+        if (after or current) and quick:
+            return None
+        self._reset(after[0] if after else goal, talk, more)
         if self.halted:
             return self._finish("stopped")
         if self.gate is None:
@@ -524,30 +528,46 @@ class Pilot:
                 return None if quick else self._paused_type(*typing)
             if shut:
                 return self._close_opened(opened if self._direct else None, epoch)
+            if current:
+                # “This game” grants no permission to find or launch a game.
+                # Bind the native position through the first input or side reply.
+                s = self._front()
+                if (after and s and not isinstance(s, (Whole, Veil)) and not hasattr(s, "bare")
+                        and self._reads(s) and self._in_front(s)):
+                    self._side_board = self._chess_stamp(s, chess_game.Board(s, None))
+                self._check()
+                if not self._side_board:
+                    return self._finish("ask", "Which game do you mean? I couldn't verify a live chess position.")
+                goal = current
             if (not work and (reply := SIDE_REPLY.fullmatch(flat(goal)))
                     and (question or self._side_context or self._chess_advice or not self._direct
                          or not (self._last_goal or talk)
                          or self._chess_in_talk(talk))):
                 if quick:
                     return None
-                if not (self._direct and question and time.monotonic() < question[1] and chess_game.requested(self._last_goal)):
+                after = chess_game.after_report(self._last_goal)
+                match = after[0] if after else self._last_goal
+                if not (self._direct and question and time.monotonic() < question[1] and chess_game.requested(match)):
                     if self._direct:
                         self._side_context = True  # repeating a rejected color cannot revive it
                     return self._finish("ask", "For chess, please ask again with the side you want me to play.")
                 # Only our own question can resume the last goal. Conversation
                 # and a model's question never confer permission to play.
                 goal = self._last_goal
-                self._reset(goal, ())
+                self._reset(match, ())
                 self.screen = self._front()
                 self._side_board = question[2]
-                return self._plan(goal, [], [], None, side=reply[1].lower())
+                result = self._plan(match, [], [], None, side=reply[1].lower())
+                return self._after_report(result, after[1]) if after else result
             if question and not work:
                 answer = self._words("clean", goal)
                 if (self._words("verdict", goal) or chess_game.ADVICE_REPLY.fullmatch(answer)
                         or re.fullmatch(r"(?:either|neither|both)(?: one| side)?|you (?:choose|pick)|"
                                         r"(?:as )?(?:white|black)(?: (?:and|or) (?:white|black))?", answer)):
                     return self._finish("ask", "I didn't get one clear side. Please ask again with the side you want me to play.")
-            result = work() if work else self._run(goal, talk, quick, picture, draft, final_correction)
+            result = work() if work else self._run(after[0] if after else goal, talk, quick, picture, draft, final_correction)
+            if after and result:
+                return self._after_report(result, after[1])
             # A successful microphone preview can be the only execution of
             # "open Spotify". Never use conversation or a model's actions.
             if (result and result.status == "done" and self._opened_app and not self.used_model
@@ -567,6 +587,45 @@ class Pilot:
         finally:
             if not quick and not guest:
                 self._last_goal = goal
+
+    def _after_report(self, result: Told, app: str) -> Told:
+        # Same job and Stop event, but only the owner's final clause goes
+        # through the app gate. No remaining planner input crosses the handoff.
+        if result.status != "done" or result.on_return:
+            return result
+        self._check()
+        if not self._game or not self._game.result_verified or self._game.target is None:
+            return self._finish("unproven", "I couldn't verify the result. I left the next app alone.")
+        # “My notes” can also mean a folder or several apps. has() alone
+        # accepts both, so require a named app before attempting to open it.
+        # The report is part of the requested sequence, not just the last
+        # line after a launch. Wait for the app to publish it before asking
+        # about the next action, then recheck Stop and the board at dispatch.
+        self._same_game(dispatch=True, final=(result.status, result.say))
+        if self.emit("said", text=result.say, before_open=True) is False:
+            raise Halt()
+        self._check()
+        if app.casefold().startswith("my "):
+            named = getattr(self.desktop, "named", None)
+            if not named or not named(app):
+                return self._finish("unproven", result.say + " Which app did you want me to open?")
+        if not app or not self.desktop.has(app):
+            return self._finish("unproven", result.say + " I couldn't verify which app to open.")
+        self._opened_app = None
+        self.words = self.spoken = f"Open {app}"
+        try:
+            focused = self._move(Step({"do": "open", "app": app}), final=(result.status, result.say))
+        except Declined:
+            self._check()
+            return self._finish("declined", result.say + " I left the app alone.")
+        except (Trouble, Unsure) as e:
+            self._check()
+            return self._finish("unproven", result.say + " " + self._plainly(e))
+        active = focused or self._opened_app and self._opened_handle(self._opened_app) is not None
+        self._check()
+        if not active:
+            return self._finish("unproven", result.say + f" I couldn't confirm that {app} opened.")
+        return self._finish("done", result.say + f" Opened {app}.")
 
     def _run(self, goal: str, talk: list[str], quick: bool, picture: bytes | None, draft: Any, final_correction: bool) -> Told | None:
         self.screen = self._front()
@@ -2367,12 +2426,12 @@ class Pilot:
 
     @staticmethod
     def _chess_stamp(s: Screen, board: chess_game.Board) -> bytes | None:
-        """A single visible color turn and the position it belongs to. Keep no window text."""
+        """One live turn and the position it belongs to. Keep no window text."""
         if (s.partial or s.dialog is not None or s.is_browser and not s.url or board.results
-                or board.ours or board.theirs or len(board.colors) != 1
+                or len(board.turns) != 1 or len({n for n, _ in board.counters}) > 1
                 or not chess_game.CHESS.search(f"{s.title} {s.host} {s.app}")):
             return None
-        color, turn = board.colors[0]
+        color, turn = board.colors[0] if board.colors else ("ours" if board.ours else "theirs", board.turns[0])
         if any(not at.near(turn) for _, at in board.counters + board.history + board.table):
             return None
         # The read-only AT-SPI twin allocates its own row numbers. Bind the
@@ -2544,7 +2603,7 @@ class Pilot:
             form.check(s)
         self._form_front()
 
-    def _turn(self, goal: str, brain: Brain) -> tuple[str, bytes | None] | Told:
+    def _turn(self, goal: str, brain: Brain, *, moved=False) -> tuple[str, bytes | None] | Told:
         game = self._game
         if not game:
             if self._form or self._checklist:
@@ -2584,6 +2643,12 @@ class Pilot:
             action, message = game.read(board)
             self._same_game()
             if action == "play":
+                if moved and game.pending:
+                    # A click can finish a game before its turn banner
+                    # disappears. Recheck locally once before another plan.
+                    moved = False
+                    self._rest(.6)
+                    continue
                 self._turn_ids = tuple((at, s.row_identity(at.row)) for at in board.turns
                                        if at.row is not None and hasattr(s, "row_identity"))
                 return view
@@ -2604,6 +2669,7 @@ class Pilot:
             # bounds those readings and never authorizes input while pending.
             if game.candidate is None and time.monotonic() - began >= 3600:
                 return self._finish("unproven", "I waited an hour without seeing our turn or a result.")
+            moved = False                               # the turn has already had time to settle
             self._rest(.6)                            # local readings, no planner calls or inputs
 
     def _assignment_screen(self, proof: fields.AssignmentProof) -> Screen:
@@ -2636,17 +2702,17 @@ class Pilot:
             board = chess_game.Board(s, None) if native and self._reads(s) else None
             self._check()
             stamp = self._chess_stamp(s, board) if board and self._in_front(s) else None
-            if side:
+            if side or self._side_board:
                 if not stamp or stamp != self._side_board:
                     return self._finish("unproven", "I couldn't confirm the same chess position. Please ask again with the side.")
                 game.pin(s)
-            elif stamp:
+            if not side and stamp and board.colors:
                 with self.lock:
                     self._check()
                     self._side_question = time.time(), time.monotonic() + 30, stamp
                 self.screen = None
                 return self._finish("ask", SIDE_PROMPT)
-            elif board and board.colors and not (board.ours or board.theirs):
+            elif not side and board and board.colors and not (board.ours or board.theirs):
                 return self._finish("unproven", "I couldn't verify one live position. Please ask again with the side.")
         count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
         if count is not None:
@@ -2949,7 +3015,7 @@ class Pilot:
             came, self.told, old = self.told, [], window
             if proof:
                 self._form_front(proof)
-            view = self._turn(goal, brain)
+            view = self._turn(goal, brain, moved=moved)
             if proof:
                 self._form_front(proof)
             if isinstance(view, Told):
@@ -3029,7 +3095,8 @@ class Pilot:
             raise Trouble("this desktop gives no picture of the whole screen") from None
         return Whole(frame, getattr(self.desktop, "hands", None))
 
-    def _move(self, e: Step) -> None:
+    def _move(self, e: Step, *, final: tuple[str, str] | None = None) -> bool:
+        verified_focus = False
         self._check()
         t, s = time.monotonic(), self.screen
         front = None if isinstance(s, Whole) else s
@@ -3046,8 +3113,16 @@ class Pilot:
             app = str(e.get("app") or "").strip()
             if not app:
                 raise Trouble("open needs \"app\"")
+            focused = getattr(self.desktop, "open_focused", None) if final else None
             identify = getattr(self.desktop, "open_identified", None)
-            if identify and not self.used_model:
+            if final:
+                self._same_game(dispatch=True, final=final)
+            if focused:
+                # An exact focused browser or one of several app windows is
+                # enough for this launch. Never turn it into a close handle.
+                new, expected = focused(app), None
+                verified_focus = new is not None
+            elif identify and (final or not self.used_model):
                 new, expected = identify(app)
             else:
                 new, expected = self.desktop.open(app), app
@@ -3060,6 +3135,7 @@ class Pilot:
         self.ran.append(e)
         self.served += 1                                            # the desktop itself saw it come up
         self._note(told(e, self.screen.title if self.screen is not None else ""), t)
+        return verified_focus
 
     def _settle(self) -> None:
         """Wait until the window stops changing, but never long."""
