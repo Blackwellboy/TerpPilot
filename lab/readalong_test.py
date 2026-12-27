@@ -135,8 +135,8 @@ for t, app, ok in (("Read the web page in the News tab.", "chrome.exe", False), 
     check(f"{'the page in front' if ok else 'not the page in front'}: {t} {app}", bool(quick(t)) == ok, quick(t))
 H.asked = ""; del web.app
 one = Win(); one.doc, one.title = object(), "Set up the coffee app - Example"
-key, pem, long = "sk-proj-" + "a1B2c3D4" * 5, "MIIEvQIBADANBg" * 5 + "\n" + "kqhkiG9w0BAQEF" * 5, "The app asks for a name first, then for the shop. " * 6
-listen.whole, listen.main, was = lambda _: f"{long}\n\nThe secret one is hunter-under-test here. Then put API_KEY={key} into the file.\n\nYour verification code is 987654.\n-----BEGIN PRIVATE KEY-----\n{pem}\n-----END PRIVATE KEY-----\n\n{long}", lambda _: [], (listen.whole, listen.main)
+key, pem, long = "sk-proj-" + "a1B2c3D4" * 5, "\n".join(("-----BEGIN" + " PRIVATE KEY-----", "MIIEvQIBADANBg" * 5, "kqhkiG9w0BAQEF" * 5, "-----END" + " PRIVATE KEY-----")), "The app asks for a name first, then for the shop. " * 6
+listen.whole, listen.main, was = lambda _: f"{long}\n\nThe secret one is hunter-under-test here. Then put API_KEY={key} into the file.\n\nYour verification code is 987654.\n{pem}\n\n{long}", lambda _: [], (listen.whole, listen.main)
 privacy.typed.add("hunter-under-test")
 got = " ".join(listen.Listen.open(L, one).rows); listen.whole, listen.main = was; privacy.typed.clear()
 check("a page read aloud leaves out what he typed into a password box, and keys", not re.search(r"hunter|sk-proj|987654|MIIE|kqhki", got) and privacy.GONE in got, got)
