@@ -697,6 +697,48 @@ def test_search_on_a_site_with_no_words():
     assert do("Search on YouTube.")[0]["do"] == "go"
 
 
+@pytest.mark.parametrize("text", [
+    "Search the log for how to render all 12 layers",
+    "Search my notes for project alpha",
+    "Search the log",
+    "Search history",
+    "Search for rent in saved notes",
+    'Search the log for "Project Canary" on Google',
+    "Search my saved notes for Project Canary on YouTube",
+    "Search browser history for Project Canary",
+    "Search that log for rent", "Search for rent in my chat history",
+    "Search here for logs for rent", "Search here for my notes for rent",
+    "Search this document for project alpha",
+    "Search logs for how to render all 12 layers",
+    "Search local logs for project alpha",
+    "Search all my notes for project alpha",
+    "Search all files for project alpha",
+    "Search for project alpha in the log",
+    "Search for project alpha in this chat",
+    "Search for project alpha in our database",
+    'Search for "project alpha" in the log',
+    'Search all my notes for "project alpha"',
+])
+@pytest.mark.parametrize("destination", ["default", "youtube", "box"])
+def test_local_search_scope_never_uses_the_ambient_search(text, destination):
+    # No native Find menu, no box on YouTube, and an unrelated site's Search field.
+    draft = rows(("text", "Draft"))
+    screen = {"default": Screen(draft), "youtube": web("https://www.youtube.com/", draft), "box": web()}[destination]
+    assert do(text, screen) is None
+
+
+@pytest.mark.parametrize("text, query, engine", [
+    ("Search Google for notes for project alpha", "notes for project alpha", "google"),
+    ("Search YouTube for local logs for beginners", "local logs for beginners", "youtube"),
+    ('Search for "project alpha in the log"', "project alpha in the log", "google"),
+    ("Search for flights to Miami in July", "flights to Miami in July", "google"),
+    ("Search for great moments in history", "great moments in history", "google"),
+    ("Search for log cabins", "log cabins", "google"),
+])
+def test_named_engine_literal_and_travel_searches_keep_their_query(text, query, engine):
+    assert do(text, Screen()) == [dict(do="search", words=query, url=reflex.ENGINES[engine] + query.replace(" ", "+"))]
+
+
 def test_more_no_than_yes():
     yes = len(SOUND + SYSTEM + WINDOWS + APPS_ + PRESS + SCROLL + PAGES + VIDEO + TIMERS)
     assert len(NOTHING) + 60 > yes > 200

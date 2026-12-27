@@ -965,6 +965,13 @@ def _search_box(rows: list[Row]) -> Row | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# A location is not a search topic. A trailing site doesn't override it.
+# Leave “great moments in history” alone, and keep whole quoted topics literal.
+_LOCAL_SOURCE = (r"(?:(?:all|of|my|our|the|this|that|these|those|current|local|saved|browser|browsing|chat|search|command|system|terminal|error|server|recent|obsidian) ){0,5}"
+                 r"(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|history|vaults?|chats?|e ?mails?|messages?|"
+                 r"inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase)")
+_LOCAL_QUERY = re.compile(rf"^(?:here for )?(?:(?:in|through|across|inside|on) )?{_LOCAL_SOURCE}(?: for\b|$)|"
+                          rf"\b(?:in|inside|on|from|through|across) (?!history$){_LOCAL_SOURCE}$")
 _NOT_WHAT = re.compile(r"(?:on|in|by|with|from|to|at|bar|box|field|if|and|through|around|engine|results?|history)\b|the .+ for ")
 
 
@@ -978,6 +985,8 @@ def _hunting(m: re.Match, text: str, at: _Look, exactly: str | None = None) -> l
         return None                                 # "search for some...": the rest is still to come
     what = exactly or _HUMS.sub("", words.original(_ENTERED.sub("", next(g for g in (m[2], m[4], m[6], m[9]) if g)), text)).strip()
     site = next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
+    if exactly is None and not (m[1] or m[8]) and _LOCAL_QUERY.search(clean(what)):
+        return None
     if not what or exactly is None and (_QUESTION.match(clean(what)) or len(what.split()) > 12 or _NO_SEARCH.fullmatch(clean(what)) or clean(what) in ENGINES and not site or re.match(r"(?:my|our|this|these|those|the (?:page|document|file|web|internet|folder))\b", clean(what)) or re.search(r"\b(?:my|our) (?:files|computer|documents|downloads|mail|emails?|photos|notes|disk|drive)$|\bon (?:my|this) \w+$", clean(what))):
         return None                                 # an answer is wanted, or something of their own, not a page of results
     said = plain(text)

@@ -44,6 +44,20 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
     return p, b
 
 
+@needs_reflex
+@pytest.mark.parametrize("text", [
+    "Search that log for rent", "Search for rent in my chat history",
+    "Search here for logs for rent", "Search here for my notes for rent",
+    'Search the log for "Project Canary" on Google',
+])
+def test_local_search_does_not_launch_a_browser(text):
+    s = FakeScreen([row(1, "text", "Draft")])
+    d = FakeDesktop(s)
+    p, b = make(d, words=True)
+    assert p.run(text, quick=True) is None
+    assert not (d.did or s.did or b.asked or p.asked)
+
+
 # ---- the gate and the yes ----
 
 def test_nothing_runs_without_a_gate():
