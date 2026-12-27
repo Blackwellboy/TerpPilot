@@ -322,8 +322,10 @@ class CodexBrain:
                 self._drop(p)
                 raise core.Down("Codex tried to use a tool of its own, so I stopped it.")
             elif method == "item/completed" and item.get("type") == "agentMessage":
-                last = item.get("text") or last
-                if last and item.get("phase") == "final_answer":
+                last = item.get("text") or ""
+                if item.get("phase") == "final_answer":
+                    if not last:
+                        raise core.Down("ChatGPT gave no final answer. Ask me once more.")
                     self.ended = True
                     return last                         # programs of the user's own that Codex runs at the end may take seconds
             elif method == "turn/completed":

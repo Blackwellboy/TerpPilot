@@ -190,6 +190,11 @@ def test_mend():
 
 
 def test_being_there_is_all_of_it():
+    assert words.only_goes("Could you get Notes up for me?")
+    assert words.only_goes("Show me my calculator.", "Calculator")
+    assert not words.only_goes("Show me the total due", "Invoice")
+    assert words.wants_front("I need my contacts in front", "Contacts")
+    assert not words.wants_front("I need my contacts in front", "Tasks")
     for t in ("switch to my contacts", "Okay, go back to the letter.", "could you bring up the delivery note", "show me the other window", "could you switch over to my contacts", "back to the letter", "return to Contacts", "take me back to Notes"):
         assert words.only_goes(t)
     for t in ("Fill in this claim from the insurance letter and save it.", "take his number from the contacts", "go to the contacts and copy his number", "open the contacts, copy his number",

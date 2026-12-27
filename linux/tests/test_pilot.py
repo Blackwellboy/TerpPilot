@@ -1334,6 +1334,109 @@ def test_a_last_line_without_an_end_counts_only_in_a_whole_answer(ended):
     assert ("view 2" in d.did) is ended and ("could not be read" in b.asked[1]) is not ended
 
 
+@pytest.mark.parametrize("fragment, final, ended, pressed", [
+    ("click 1", "click 12", True, []), ("click 1", "click 1", False, []),
+    ("click 12", "click 12", True, [12]), ("", "click 12", True, [12]),
+    ('open "Notes"', 'open "Notes"', False, []),
+])
+def test_only_a_matching_complete_command_can_omit_the_newline(fragment, final, ended, pressed):
+    s = FakeScreen([row(1, "button", "Sort"), row(12, "button", "Preview")])
+    p, b = make(s)
+    b.ended = ended
+
+    def reply(q, shot, hear):
+        b.asked.append(q)
+        if len(b.asked) > 1:
+            return lines({"do": "fail", "say": "Stop here."})
+        if fragment:
+            hear(fragment)
+        return final
+
+    b.ask = reply
+    out = p.run("Click Preview.")
+    assert s.pressed == pressed and not p.desktop.did
+    if fragment and fragment != final:
+        assert out.status == "unproven" and len(b.asked) == 1
+
+
+@pytest.mark.parametrize("ending", ["repeat", "open", "done", "answer"])
+def test_a_navigation_claim_does_not_finish_a_requested_edit(ending):
+    s, d = two_windows()
+    contacts = to("Contacts", "Here are the contacts.")
+    back = to("Notes", "Back to the note.")
+    plan = {"repeat": [contacts, back, back], "open": [{"do": "open", "app": "Contacts", "say": "Opened."}, back],
+            "done": [contacts, back, DONE(say="Already entered.")],
+            "answer": [contacts, back, {"do": "answer", "say": "Already entered."}]}[ending]
+    p, b = make(d, *plan, [TYPED, SAID])
+    p._settle = lambda: None
+    out = p.run("Fill in Sam's phone number from my contacts.")
+    assert out.status == "done" and out.say == "Typed and saved." and s.did == ["set Message=hello"]
+    assert len(b.asked) == len(plan) + 1
+
+
+def test_a_named_append_cannot_be_finished_by_showing_another_window():
+    s, d = two_windows()
+    p, _ = make(d, to("Contacts", "All three done."))
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    assert out.status == "unproven" and not d.did and not s.did and "All three done" not in out.say
+
+
+@pytest.mark.parametrize("change", ["none", "url", "same url different tab", "unknown tab", "after return", "new front", "window", "source",
+                                    "cached", "no active window", "behind TerpPilot"])
+def test_here_stays_bound_to_the_original_record(change):
+    s = FakeScreen([row(1, "field", "Phone", web=True), row(2, "tab", "Contact card", selected=True)],
+                   browser=True, app="Browser", title="Contact card", url="https://example.org/card/1")
+    tab = object()
+    s.tab_identity = lambda: None if change == "unknown tab" else tab
+    contacts = FakeScreen([row(1, "field", "Phone"), row(2, "text", "Sam: 555-0100")], app="Contacts", key=2)
+    d = FakeDesktop(s, contacts=contacts)
+
+    def back(q):
+        nonlocal tab
+        if change == "url":
+            s.url = "https://example.org/card/2"
+        if change == "same url different tab":
+            tab = object()
+        if change == "window":
+            s.key = 3
+        return to("Browser", "Back to the card.")(q)
+
+    def update(q):
+        if change in ("cached", "no active window", "behind TerpPilot"):
+            from types import SimpleNamespace
+            from terp.desktops import LinuxDesktop
+            # LinuxDesktop.current() can return the same populated screen
+            # even when the compositor no longer calls that window active.
+            desk = LinuxDesktop(apps=SimpleNamespace(), spi=False)
+            win = next(w for w in d.windows() if w.handle is s)
+            desk.stack = d.stack = lambda: [win]
+            desk._made[desk._id(win)] = s, time.monotonic()
+            desk._keys[desk._id(win)] = s.key
+            d.current = desk.current
+            assert d.current() is s
+            win.current = change != "no active window"
+            win.behind_terppilot = change == "behind TerpPilot"
+            assert d.current() is s
+        if change == "after return":
+            s.url = "https://example.org/card/2"
+        if change == "new front":
+            d.front = FakeScreen(s.rows, browser=True, app=s.app, title=s.title, key=s.key, url="https://example.org/card/2")
+            d.front.tab_identity = s.tab_identity
+        return lines(SET(1, "555-0100"), DONE({"id": 1, "value": "555-0100"}, say="Filled in."))
+
+    plan = [to("Contacts", "Here are the contacts.")]
+    if change != "source":
+        plan.append(back)
+    p, _ = make(d, *plan, update)
+    p._settle = lambda: None
+    out = p.run("Fill in the phone field here with Sam's number from my contacts.")
+    assert not contacts.did
+    if change in ("none", "cached"):
+        assert out.status == "done" and s.did == ["set Phone=555-0100"]
+    else:
+        assert out.status in ("stopped", "unproven", "ask") and not s.did
+
+
 # ---- the selection ----
 
 CHANGE = [{"do": "replace", "text": "Good day."}, {"do": "done", "say": "Made it formal"}]

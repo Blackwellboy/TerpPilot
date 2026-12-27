@@ -262,6 +262,8 @@ class ClaudeBrain:
                 if not (text or out[said:]):
                     raise core.Down("Claude gave no answer. Ask me once more.")
                 self.ended = why == "end_turn"
+                if self.ended and text:
+                    return text  # let the planner compare the completed result with the streamed instructions
                 return "".join(out[said:]) or text
 
     def _tokens(self, u: dict | None) -> None:

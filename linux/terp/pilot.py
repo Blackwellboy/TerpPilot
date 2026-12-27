@@ -30,7 +30,7 @@ from . import chess_game, fields
 from .closed import Heard
 from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, TruncatedField, Unsure, cut, flat, quote, visible
 from .hands.combo import activates
-from .steps import Broken, Flow, Steps
+from .steps import HARMLESS, Broken, Flow, Steps
 from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
 PRIVATE = "(private)"
@@ -379,6 +379,7 @@ class Pilot:
         self.screen: Any = None
         self._opened_app = None
         self._typing_target: tuple | None = None
+        self._return_target: tuple | None = None
         self._continuation = more
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
@@ -714,9 +715,9 @@ class Pilot:
         return self._plan(goal, talk, already, picture)
 
     @staticmethod
-    def _words(name: str, text: str) -> Any:
+    def _words(name: str, text: str, *places: str) -> Any:
         from . import words
-        return getattr(words, name)(text)
+        return getattr(words, name)(text, *places)
 
     def _wants_words(self, goal: str) -> bool:
         return bool(self._words("wants_words", goal))
@@ -1592,6 +1593,16 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
+        if self._return_target and (act in ("set", "replace", "type") or act == "key"
+                                    and not (hasattr(self.gate, "_reads") and self.gate._reads(str(step["keys"]), s))):
+            # A model turn or a confirmation may outlast the record that
+            # was visible when we switched back. Re-read before writing.
+            self._check_return(s)
+            if row is not None:
+                current = row_of(s, row.id)
+                if current != row:
+                    raise Unsure(fields.CHANGED)
+                row = current
         if act == "type" or act == "key" and activates(str(step["keys"])):
             self._keyboard_target(s)
         receipt = None
@@ -2247,19 +2258,36 @@ class Pilot:
     def _listen(self, brain: Brain, question: str, shot: bytes | None) -> Iterator[Step]:
         """Asks, and gives the steps as they are being written. Whoever stops listening ends the answer."""
         got: queue.Queue = queue.Queue()
-        beat = [time.monotonic(), False]
-        steps = Steps(lambda s: got.put(("step", s)), pour=True)
+        beat = time.monotonic()
+        pieces = []
+        unconfirmed = False
+
+        def emit(step: Step) -> None:
+            # Complete, delimited steps still stream. An unfinished last line
+            # cannot authorize an action, even if it ends in a closing quote.
+            if unconfirmed and step.act not in HARMLESS:
+                step = Step(do="unreadable unfinished command")
+            got.put(("step", step))
+
+        steps = Steps(emit, pour=True)
 
         def hear(t: str) -> None:
-            beat[:] = time.monotonic(), True
+            nonlocal beat
+            beat = time.monotonic()
+            pieces.append(t)
             steps.add(t)
 
         def job() -> None:
+            nonlocal unconfirmed
             try:
                 whole = brain.ask(question, shot, hear)
-                if not beat[1] and isinstance(whole, str):          # a brain that writes nothing until it is done
+                if pieces and whole != "".join(pieces):
+                    # A completed "click 12" does not complete a streamed "click 1".
+                    raise Unsure("the final reply differed from the streamed instructions")
+                if not pieces and isinstance(whole, str):          # a brain that writes nothing until it is done
                     steps.add(whole)
-                steps.end(getattr(brain, "ended", False))
+                unconfirmed = getattr(brain, "ended", False) is not True
+                steps.end(not unconfirmed)
                 got.put(("end", None))
             except BaseException as e:
                 steps.cut()
@@ -2275,7 +2303,7 @@ class Pilot:
                 try:
                     what, x = got.get(timeout=1)
                 except queue.Empty:
-                    if time.monotonic() - beat[0] > 170:            # a brain that has gone silent is not waited for
+                    if time.monotonic() - beat > 170:               # a brain that has gone silent is not waited for
                         raise Down("The model stopped answering. Ask me once more, or choose another brain in Settings.") from None
                     continue
                 if what == "step":
@@ -2560,6 +2588,36 @@ class Pilot:
                         raise News("the turn or result changed before the move. Check the board again")
         self._check()
 
+    @staticmethod
+    def _edit_destination(s: Screen) -> tuple:
+        if not s or isinstance(s, (Whole, Veil)) or not s.pid or not s.bundle:
+            return ()
+        tab = None
+        if s.is_browser:
+            if not s.url or sum(r.kind == "tab" and not r.web and r.selected is True for r in s.rows) != 1:
+                return ()
+            tab = getattr(s, "tab_identity", lambda: None)()
+            if tab is None:
+                return ()
+        return fields.target(s), s.url, tab
+
+    def _check_return(self, s: Screen) -> None:
+        if (not self._return_target or self._edit_destination(s) != self._return_target
+                or not self._reads(s) or self._edit_destination(s) != self._return_target):
+            raise Unsure("I couldn't verify the original window or tab for the edit")
+        self._check()
+        front = self.desktop.current()
+        if not front or self._off(front) or self._edit_destination(front) != self._return_target:
+            raise Unsure("the original destination is no longer in front")
+        # LinuxDesktop.current() can return the last active window. That is
+        # useful for looking, but not proof of focus for a resumed write.
+        if stack := getattr(self.desktop, "stack", None):
+            active = [w for w in stack() if w.current]
+            if (len(active) != 1 or active[0].minimized or getattr(active[0], "behind_terppilot", False)
+                    or active[0].pid and active[0].pid != front.pid):
+                raise Unsure("I couldn't verify focus on the original window")
+        self._check()
+
     def _form_front(self, form: fields.Form | fields.Checklist | fields.AssignmentProof | None = None) -> None:
         form = form or self._form
         self._require_front(form.window)
@@ -2733,6 +2791,10 @@ class Pilot:
         if isinstance(view, Told):
             return view
         window, shot = view
+        # Keep the original destination, not the screen object: browser tabs
+        # and records can change in place while another window is in front.
+        destination = self._edit_destination(self.screen) if not game and self._words("edits_here", goal) else None
+        navigating = False
         proof = None
         if not (game or self.guest or self._continuation or already or self.ran or isinstance(self.screen, (Whole, Veil))):
             self._form = fields.Form.start(goal, self.screen, self.gate.is_shell)
@@ -2936,6 +2998,10 @@ class Pilot:
             if self._append_counts and kind == "done" and any(self._append_counts.left.values()):
                 asked = "the requested appends are not all confirmed"
                 ending, kind = None, ""
+            if (navigating and (kind == "done" or kind in ("answer", "think") and self._words("wants_edit", goal))
+                    and all(s.act in GOING or s.act in ("wait", "scroll", "mark") for s in self.ran)):
+                asked = "switching windows does not prove the requested work. Do the remaining work or explain what is missing"
+                ending, kind = None, ""
             if game and kind in ("answer", "done", "think"):
                 asked = "there is no new result on the board. Look at the current position and continue playing"
                 ending, kind = None, ""
@@ -2979,16 +3045,28 @@ class Pilot:
                         return self._think(goal, talk, str(ending.get("needs") or "nothing"), picture)
                     case "go" | "open" | "window":
                         try:
-                            was, before = getattr(self.screen, "key", None), self.ran[-1].act if self.ran else ""
+                            if self._append_counts and say and any(self._append_counts.left.values()):
+                                raise Unsure("I couldn't confirm every requested append")
+                            if destination is not None:
+                                if not destination:
+                                    raise Unsure("I couldn't identify the original window or tab for the edit")
+                                self._return_target = destination
+                            was = getattr(self.screen, "key", None)
+                            repeat = bool(self.ran and self.ran[-1].act == kind == "window")
                             self._move(ending)
-                            # "Back to the delivery note." once ended a job there. The second time in a row it means it.
-                            there = kind != "window" or self._words("only_goes", goal) or before == "window" and was is not None and was == getattr(self.screen, "key", None)
+                            places = (getattr(self.screen, "app", ""), getattr(self.screen, "title", ""), str(ending.get("app") or ""))
+                            there = self._words("only_goes", goal, *places) or (
+                                repeat and was is not None and was == getattr(self.screen, "key", None)
+                                and self._words("wants_front", goal, *places))
+                            navigating = not there
                             if say and not game and there and not (halves and one()):
                                 return self._finish("done", say)
                             if say and not game and not there:
-                                asked = "that only brought up a window. Do the rest of the goal now. If being there was all of it, end the same way again"
+                                asked = "that only brought up a window. Do the rest of the goal now"
                             halves = False                          # it sees now where it is, and goes on from there
                             self._settle()
+                            if destination and getattr(self.screen, "key", None) == destination[0][0]:
+                                self._check_return(self.screen)
                         except Declined:
                             return self._finish("declined", f"Okay, I left that page alone.{self._so_far()}")
                         except Unsure as e:
