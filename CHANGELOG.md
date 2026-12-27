@@ -16,7 +16,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
 - **Captions on anything that plays.** Small white lines at the bottom of the screen, made on your PC, also translated into English. They stay until you stop them or it goes quiet. "Hear what the PC plays" has to be on in Settings. Try this: "Put captions on this video."
 - **Your own names for apps, and the apps you prefer.** Tell it once, and "my editor" or "my music app" opens without a model. Try this: "Remember that when I say the studio I mean OBS."
-- **Checking your calendar.** With your calendar connected, ask "Can you check if I'm free tomorrow?" without a model.
+- **Checking your calendar.** With your calendar connected, it needs no model any more when you ask it to check whether you are free tomorrow.
 - **Try your own spellings on a sentence.** In the settings, under Your words, before you save them. Try this: "Open your settings."
 - **It notices what you ask for again and again,** such as the same app at nine on four days, and has a routine or a time for it ready when you ask. It never brings it up and never does it by itself. It keeps counts on your PC for 30 days, and "stop noticing" deletes them. Try this: "What have you noticed?"
 - **Ask about one thing it knows, or erase just that.** One question shows every note that would go. The Memory page has a search. Try this: "What do you know about my dog?"
