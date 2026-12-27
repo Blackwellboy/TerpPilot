@@ -128,6 +128,61 @@ import Testing
         }
     }
 
+    @Test func chromeOnlyChecksTheThreeFieldsOnThePage() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all three fields with Unknown"))
+        let s = ChromeForm()
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        #expect(progress.missingField(fill, on: s) == nil)
+        #expect(s.reads.sorted() == [2, 3, 4])
+
+        // Even a matching native value cannot stand in for a missing web input.
+        s.rows.removeLast()
+        s.rows[0].value = "Unknown"
+        s.reads.removeAll()
+        progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) != nil)
+        #expect(!s.reads.contains(1))
+    }
+
+    @Test func aFieldCanBecomeEnabledAfterTheFirstEdit() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Unknown"))
+        let s = Fake([Row(id: 1, kind: .field, label: "Field 1"),
+                      Row(id: 2, kind: .field, label: "Field 2", enabled: false)])
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        try s.set(s.rows[0], "Unknown", add: false)
+        s.rows[1].enabled = true
+        progress.observeFill(fill, on: s)
+        #expect(progress.missingField(fill, on: s) != nil)
+        try s.set(s.rows[1], "Unknown", add: false)
+        #expect(progress.missingField(fill, on: s) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aPartialViewNeedsFreshProofForEveryRow(_ scrollAway: Bool) throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(3)
+        s.scrollAnchor = 7
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        let all = s.rows
+        var progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) == nil)
+        if scrollAway {
+            progress.observeFill(fill, on: s, beforeScroll: true)
+            s.rows.removeFirst()
+        }
+        s.partial = true
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.partial = false
+        if scrollAway {
+            #expect(progress.missingField(fill, on: s) != nil)
+            s.rows = all
+        }
+        #expect(progress.missingField(fill, on: s) == nil)
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
     @Test(arguments: [true, false])
     func checkingTheLastRowDoesNotProveTheMiddle(_ allRows: Bool) async {
         let s = form()
@@ -897,6 +952,30 @@ import Testing
         s.text = old + " Bob!"
         progress.observe([typed], on: s, turn: 4)
         #expect(progress.last == 4 && progress.verified == 2)
+    }
+
+    private final class ChromeForm: Screen {
+        let app = "Google Chrome", bundle = "com.google.Chrome", title = "Contact", url = "https://example.test/form"
+        let key = 1, isBrowser = true, frame = CGRect.zero
+        var rows = [Row(id: 1, kind: .field, label: "Address and search bar", value: "https://example.test/form"),
+                    Row(id: 2, kind: .field, label: "Name", web: true),
+                    Row(id: 3, kind: .field, label: "Company", web: true),
+                    Row(id: 4, kind: .field, label: "City", web: true)]
+        var reads: [Int] = []
+        func whole(_ row: Row) -> String {
+            reads.append(row.id)
+            return row.web ? "Unknown" : row.value
+        }
+        func focused() -> Row? { nil }
+        func read() throws {}
+        func menuCommands() -> [[String]] { [] }
+        func press(_ row: Row) throws { throw Trouble("read only") }
+        func set(_ row: Row, _ value: String, add: Bool) throws { throw Trouble("read only") }
+        func type(_ text: String) throws { throw Trouble("read only") }
+        func key(_ combo: String) throws { throw Trouble("read only") }
+        func scroll(_ way: String) throws { throw Trouble("read only") }
+        func menu(_ path: [String]) throws { throw Trouble("read only") }
+        func window(_ act: String) throws { throw Trouble("read only") }
     }
 
     /// AX keeps only a prefix in rows. The full text is a separate read.

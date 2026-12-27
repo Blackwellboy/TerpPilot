@@ -127,17 +127,23 @@ struct PlanProgress {
         let focus: Int?, selection: Int?, range: NSRange?
         let fields: [Int: Field]
 
-        init?(_ s: Screen) {
+        init?(_ s: Screen, readingFill: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
             key = s.key; bundle = s.bundle; page = s.url.hashValue; title = s.title.hashValue
             area = s.scrollAnchor
             focus = s.focused()?.id; selection = s.selection?.hashValue; range = s.textRange
             var visible: [Int: Field] = [:]
             for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind) {
+                // Browser chrome and its address field aren't page inputs.
+                // Keep the full snapshot for continuation and pause checks.
+                if readingFill && (!r.kind.holdsText || (s.isBrowser && !r.web)) { continue }
                 guard visible[r.id] == nil else { return nil }
                 var shape = Hasher(), value = Hasher()
                 shape.combine(r.kind.rawValue); shape.combine(r.hint)
-                shape.combine(r.web); shape.combine(r.enabled)
+                shape.combine(r.web)
+                // Filling an earlier field may enable a later one. The readback
+                // will check its availability and value again in that case.
+                if !readingFill { shape.combine(r.enabled) }
                 value.combine(r.selected)
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
                 visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue, nameParts: r.nameParts)
@@ -291,7 +297,8 @@ struct PlanProgress {
     // never earns progress, spends an insertion, or authorizes another action.
     fileprivate struct FillReadbacks {
         private struct Cell {
-            let identity: Int, label: Int?, numbered: Bool, enabled: Bool, matches: Bool
+            let identity: Int, label: Int?, numbered: Bool, enabled: Bool
+            var matches: Bool
         }
         private static let numbered = Rule(#"^(?:row|field) *#? *[0-9]+$"#)
         private var form: Form?
@@ -303,7 +310,13 @@ struct PlanProgress {
 
         mutating func read(_ fill: NumberedFill, on s: Screen, view: View) {
             guard !changed else { return }
-            guard let now = Form(s) else { cells.removeAll(); afterScroll = false; return }
+            guard let now = Form(s, readingFill: true), !now.fields.isEmpty else {
+                // Keep the last complete viewport to check continuity when
+                // reading recovers. None of its values still count as evidence.
+                for id in cells.keys { cells[id]?.matches = false }
+                afterScroll = false
+                return
+            }
             if let form {
                 // A disjoint viewport needs our own scroll in a stable pane.
                 guard form.sameWindow(now), (afterScroll && now.area != nil) || now.fields.keys.contains(where: {
@@ -318,7 +331,7 @@ struct PlanProgress {
             for (id, field) in now.fields {
                 if let old = cells[id], old.identity != field.identity { changed = true; return }
             }
-            for row in s.rows where row.kind.holdsText {
+            for row in s.rows where row.kind.holdsText && (!s.isBrowser || row.web) {
                 guard let field = now.fields[row.id], cells[row.id] != nil || cells.count < 512 else {
                     changed = true; return
                 }
@@ -328,7 +341,9 @@ struct PlanProgress {
                 if let old, old.label != label { changed = true; return }
                 // A regular planner view may revoke proof. Only a whole-value
                 // read before a scroll or at completion may establish it.
-                let matches = view == .scan ? old?.matches == true && row.value == fill.value : s.whole(row) == fill.value
+                let matches = view == .scan
+                    ? old?.matches == true && old?.enabled == row.enabled && row.value == fill.value
+                    : s.whole(row) == fill.value
                 cells[row.id] = Cell(identity: field.identity, label: label, numbered: Self.numbered.has(name),
                                      enabled: row.enabled, matches: matches)
             }
