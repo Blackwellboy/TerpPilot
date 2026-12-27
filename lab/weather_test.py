@@ -279,9 +279,18 @@ def research():
     """No provider, spare, browser or real setup. Exercise the decision before the question leaves the session."""
     from unittest.mock import patch
     goal = "Use web search to explain how to reset the Windows print queue."
-    for question in (goal, "Look up on the web how to make a paper plane?",
+    spooler = "Use web search to explain how to stop the Windows print spooler"
+    for question in (goal, spooler, "Look up on the web how to stop a service on Windows?",
+                     "Use web search to learn how to stop a nosebleed.", "Look up on the web how to make a paper plane?",
                      "hey terp pilot can you use web uh search to explain how to update Windows please"):
         check("standalone search question: " + question, app.words.web_question(question))
+    check("the how-to question is not itself a Stop", not app.words.is_stop(spooler) and app.words.called_off(spooler) is None)
+    check("a real Stop still cancels", app.words.is_stop("Stop now") and app.words.called_off("Stop now") == "")
+    for topic in ("stop", "stop now", "stop the search", "stop the web lookup", "stop the current task", "stop the service stop",
+                  "stop the service actually wait", "stop the service cancel", "stop the service then restart", "stop the service and print",
+                  "stop the service without going online", "stop the service using my notes", "stop the service from this screen",
+                  "stop the service with credentials", "stop the private service", "stop the service sk-fake123456789012"):
+        check("keep an ambiguous or private stop out of web search: " + topic, not app.words.web_question("Use web search to explain how to " + topic))
     for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
                   "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",
                   *(goal[:-1] + tail for tail in (" without using the internet", " and do it", " then send a message",

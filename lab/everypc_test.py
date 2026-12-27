@@ -796,6 +796,68 @@ def incomplete_vault():
     return True
 check("a short folder list or a skipped cloud subtree cannot prove a vault result", incomplete_vault)
 
+def refresh_vault():
+    """Saving a file elsewhere must not strand a working vault search."""
+    files = object.__new__(system.Files)
+    files.lock, files.halt, files.stopped = contextlib.nullcontext(), False, False
+    docs, downloads = Path("C:/Documents"), Path("D:/Local/Downloads")
+    work, changed = docs / "Work", str(downloads)
+    files.places, files.dirs = {"documents": [docs], "downloads": [downloads]}, {str(work): [], changed: []}
+    files.rest, files.dirty = {}, set()
+    files.ready = {str(p): Fake(is_set=lambda: True) for p in (docs, downloads)}
+    def find():
+        return files.markdown("Budget", "Work")
+    def entry(name, flags=0):
+        def inspect(*, follow_symlinks):
+            assert not follow_symlinks
+            return Fake(st_file_attributes=flags, st_size=9, st_ctime=1, st_mtime=2)
+        return Fake(name=name, stat=inspect, path=str(work / name), is_dir=lambda **kw: False, is_file=lambda **kw: True)
+    saved = entry("Saved.txt")
+    rows, visits = [saved], []
+    def listing(path):
+        visits.append(path)
+        assert path in (work, downloads)
+        return contextlib.nullcontext(rows if path == downloads else [entry("Budget.md")])
+    with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 3)), patch.object(os, "scandir", listing), \
+            patch.object(os, "lstat", return_value=Fake(st_file_attributes=0)) as inspect, \
+            patch.object(files, "fresh", side_effect=AssertionError), patch("builtins.open", side_effect=AssertionError):
+        assert find() == ["Budget.md"]
+        files.dirty.add(changed)
+        assert find() == find() == ["Budget.md"] and not files.dirty
+        assert files.dirs[changed] == [("Saved.txt", "txt", 9, 1, 2)]
+        assert visits == [work, downloads, work, work]
+        files.dirty.add(changed)
+        visits.clear()
+        inspect.reset_mock()
+        with patch.object(system.k, "GetDriveTypeW", return_value=4):
+            assert "full path" in said(find) and files.dirty
+        inspect.assert_not_called()
+        inspect.return_value = Fake(st_file_attributes=0x410)
+        assert "full path" in said(find) and files.dirty
+        inspect.assert_called_once_with(downloads.parent)
+        inspect.return_value = Fake(st_file_attributes=0)
+        with patch.object(os, "scandir", side_effect=PermissionError):
+            assert "full path" in said(find) and files.dirty
+        assert not visits
+        for rows in ([entry("Work", 0x10)], [entry("Cloud", 0x401410)], [saved] * 2049):
+            assert "full path" in said(find) and files.dirty
+        assert visits == [downloads] * 3 and files.dirs[changed] == [("Saved.txt", "txt", 9, 1, 2)]
+        def interrupt():
+            yield saved
+            files.stopped = True
+        rows = interrupt()
+        assert "Stopped" in said(find) and files.dirty
+        files.stopped = False
+        def another_change():
+            yield saved
+            files.dirty.add(changed)
+        rows = another_change()
+        assert "full path" in said(find) and files.dirty
+        rows = [saved]
+        assert find() == ["Budget.md"] and not files.dirty
+    return True
+check("a small local file change refreshes a short vault name without following links or losing changes", refresh_vault)
+
 def folder_of(name):
     f = object.__new__(system.Files); f.places, f.dirs = {}, {}
     with instead((system.os.path, "isdir", lambda p: str(p).casefold() == "d:\\")): return [str(x).upper() for x in f.where(name)]

@@ -1070,6 +1070,47 @@ class Files:
             todo += [os.path.join(d, r[0]) for r in out[-1][1] if self.inside(r[0], r[1])]
         return out
 
+    def refresh_vault_folders(self, local_entries, check):
+        """A file save need not invalidate a vault name. Leave tree changes for fresh()."""
+        changed = tuple(itertools.islice(self.dirty, 5))
+        if len(changed) > 4:
+            return
+        left, end = 2_048, time.perf_counter() + .25
+        for d in changed:
+            check()
+            if d not in self.dirs or not any(under(d, r) for r in self.ready):
+                return
+            old, rows = self.dirs[d], []
+            left -= len(old)
+            if left < 0 or time.perf_counter() >= end:
+                return
+            # Take the notification first so a new change during the scan survives.
+            self.dirty.discard(d)
+            try:
+                with local_entries(Path(d)) as entries:
+                    for e in entries:
+                        check()
+                        left -= 1
+                        if left < 0 or time.perf_counter() >= end:
+                            return
+                        s = e.stat(follow_symlinks=False)
+                        if s.st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+                            continue
+                        if s.st_file_attributes & 0x441400:
+                            return
+                        kind = "folder" if s.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY else os.path.splitext(e.name)[1][1:].casefold()
+                        rows.append((e.name, kind, s.st_size, s.st_ctime, s.st_mtime))
+                check()
+                if time.perf_counter() >= end or {r for r in old if r[1] == "folder"} != {r for r in rows if r[1] == "folder"}:
+                    return
+                self.dirs[d] = rows
+            except (OSError, Trouble):
+                check()                         # Stop and the lookup deadline still take priority
+                return
+            finally:
+                if self.dirs.get(d) is not rows:
+                    self.dirty.add(d)
+
     def markdown(self, title, where):
         """A named note in one local folder. Never ask the content index, recent files or Reader."""
         todo, found, left, end = collections.deque(), [], 20_000, time.perf_counter() + 1.5
@@ -1079,6 +1120,20 @@ class Files:
                 raise Trouble("Stopped looking for the note.")
             if left < 0 or time.perf_counter() >= end:
                 raise Trouble("I could not check the whole vault in time. Name a smaller folder.")
+
+        def local_entries(folder):
+            # realpath and isdir can follow a junction to a server. Check every
+            # component before listing, including queued and changed folders.
+            if not re.match(r"^[A-Za-z]:\\", str(folder)) or folder.parent == folder or ".." in folder.parts or k.GetDriveTypeW(folder.anchor) not in (2, 3):
+                raise Trouble("Name one local folder without links for the note.")
+            at = Path(folder.anchor)
+            for part in folder.parts[1:]:
+                check()
+                at /= part
+                if os.lstat(at).st_file_attributes & 0x441400:
+                    raise Trouble("Name one local folder without links for the note.")
+            check()
+            return os.scandir(folder)
 
         check()
         scope = where.replace("\\", "/")
@@ -1098,7 +1153,12 @@ class Files:
             # (Documents, for example) can share its name with another vault.
             roots = list(self.places.get(scope.casefold(), ()))
             with self.lock:
-                if self.rest or self.dirty or any(not ready.is_set() for ready in self.ready.values()):
+                if self.rest or any(not ready.is_set() for ready in self.ready.values()):
+                    raise Trouble("The folder list is incomplete. Give the full path of one local vault.")
+                if self.dirty:
+                    self.refresh_vault_folders(local_entries, check)
+                    check()
+                if self.dirty or self.rest:
                     raise Trouble("The folder list is incomplete. Give the full path of one local vault.")
                 for d in self.dirs:
                     left -= 1
@@ -1112,8 +1172,6 @@ class Files:
         if len(roots) != 1:
             raise Trouble("There is more than one folder with that name. Give the full path of the vault.")
         root = Path(roots[0])
-        if not re.match(r"^[A-Za-z]:\\", str(root)) or root.parent == root or k.GetDriveTypeW(root.anchor) not in (2, 3):
-            raise Trouble("Name one local folder without links for the note.")
         title = title.casefold()
         names = {title} if title.endswith((".md", ".markdown")) else {title + ".md", title + ".markdown"}
         todo.append(root)
@@ -1121,16 +1179,7 @@ class Files:
             check()
             folder = todo.popleft()
             try:
-                # realpath and isdir follow a junction, even one to a server.
-                # Inspect each component before descending, including queued folders.
-                at = Path(folder.anchor)
-                for part in folder.parts[1:]:
-                    check()
-                    at /= part
-                    if os.lstat(at).st_file_attributes & 0x441400:
-                        raise Trouble("Name one local folder without links for the note.")
-                check()
-                with os.scandir(folder) as entries:
+                with local_entries(folder) as entries:
                     for e in entries:
                         left -= 1
                         check()

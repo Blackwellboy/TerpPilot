@@ -802,9 +802,20 @@ def web_question(text):
     match = re.fullmatch(r"(?:to (?:explain|find out|learn) )?how to ([a-z][a-z0-9 -]* [a-z0-9-]+)[.?!]?", rest)
     if not match or wants_drawing(text):
         return False
+    topic = match[1]
+    if topic.startswith("stop "):
+        # "How to stop a service" names a topic. Keep a bare Stop, a request
+        # to end the lookup and any later change of mind out of web search.
+        subject = topic[5:]
+        if (not re.fullmatch(r"(?:a|an|the) [a-z]+(?: [a-z]+){0,5}", subject) or is_stop(topic)
+                or AGAINST.intersection(subject.split())
+                or re.search(r"\b(?:search|lookup|request|task|job|command|recording|conversation|now|immediately|"
+                             r"or|before|after|using|from|with|send|open|run|delete|restart|sorry|meant)\b", subject)):
+            return False
+        topic = subject
     return not re.search(r"\b(?:and|then|but|also|instead|without|no|not|never|stop|cancel|offline|locally?|"
                          r"my|our|your|me|it|this|that|these|those|here|above|private|notes?|vault|files?|"
-                         r"passwords?|credentials?|tokens?|secrets?|keys?|clipboard|emails?|screen)\b", match[1])
+                         r"passwords?|credentials?|tokens?|secrets?|keys?|clipboard|emails?|screen)\b", topic)
 
 
 # "In Chrome, open a new tab": where it is to be done comes first
