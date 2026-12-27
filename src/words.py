@@ -806,21 +806,32 @@ def _another_order(before, join, tail):
             return True
     if reflex.brightness(said) or reflex.loudness(said) or reflex.moves(said) or any(rule.fullmatch(said) for rule, *_ in reflex.FIXED):
         return True
-    # A direction or number still signals a control if the level is
-    # ambiguous or out of range. ORDER alone accepts "volume changes".
-    level = rf"(?:(?:just|another|roughly|approximately) )?{reflex.ABOUT}{reflex.FIGURE}"
-    if m := reflex.BY.fullmatch(said) or reflex.BRIGHTER.fullmatch(said):
+
+    def level(amount):
+        # Even an ambiguous or out-of-range setting belongs with the planner.
+        # "Around one corner" counts corners. "Around one hundred" is a level.
+        m = re.match(rf"(?:(?:just|another|roughly|approximately) )?{reflex.ABOUT}{reflex.FIGURE}(?: {reflex.FIGURE}){{0,3}}"
+                     r"(?: (?:(?:more|a) )?(?:per ?cent(?:age)?(?: points?)?|points?|steps?|levels?|notch(?:es)?))?(?: |$)", amount)
+        if not m:
+            return False
+        rest = amount[m.end():]             # a qualified setting or another command can follow
+        return (not rest or rest in ("more", "or so", "temporarily", "right away") or
+                bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"in {reflex.SPAN}", rest)
+                     or wants_it_done(rest) or split.VERBS.match(rest)))
+
+    setting = said.replace("-", " ")       # twenty-five, also in volume rules that expect words
+    if m := reflex.BY.fullmatch(setting) or reflex.BRIGHTER.fullmatch(setting):
         # Both rules consume "by" before capturing the amount. Keep that cue
         # even in "down by just a little", but not a later "by" in a button description.
         amount = m[m.lastindex]
-        if (join not in ("after", "before", "while") or " by " in said[:m.start(m.lastindex)]
-                or re.match(rf"(?:{level}|(?:{split.A}|as|at|to)\b)", amount)
+        if (join not in ("after", "before", "while") or " by " in setting[:m.start(m.lastindex)]
+                or level(amount) or re.match(rf"(?:{split.A}|as|at|to)\b", amount)
                 or wants_it_done(amount) or split.VERBS.match(amount)):
             return True
-    if (m := reflex.BRIGHT.fullmatch(said)) and re.match(level, m[2] or ""):
+    if (m := reflex.BRIGHT.fullmatch(setting)) and level(m[2] or ""):
         return True
-    if said.startswith("volume ") and (m := reflex.LEVEL.fullmatch(said)):
-        return bool(re.match(level, m[1]))
+    if setting.startswith("volume ") and (m := reflex.LEVEL.fullmatch(setting)):
+        return level(m[1])
     return wants_it_done(said) or bool(split.VERBS.match(said) and not split.NOUNS.match(said) and split.whole(said))
 
 
