@@ -12,8 +12,8 @@ enum BrainKind: String, Codable, CaseIterable, Identifiable {
     var about: String {
         switch self {
         case .apple: "Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window."
-        case .chatgpt: "Your ChatGPT plan, through Codex. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI."
-        case .claude: "Claude Code, as you signed it in. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
+        case .chatgpt: "Use your ChatGPT subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI."
+        case .claude: "Use your Claude subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
         case .antigravity: "Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job."
         case .anthropic: "Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
         case .server: "Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
@@ -23,8 +23,8 @@ enum BrainKind: String, Codable, CaseIterable, Identifiable {
     var missing: String? {
         switch self {
         case .apple: AppleBrain.trouble
-        case .chatgpt: CodexBrain.installed ? nil : CodexBrain.missing
-        case .claude: ClaudeBrain.installed ? nil : "Not found on this Mac. Install Claude Code or the Claude app from claude.com/download."
+        case .chatgpt: CodexBrain.installed ? nil : "Install or update ChatGPT in Applications, then choose Check again."
+        case .claude: ClaudeBrain.installed ? nil : "Open the Claude desktop app and select its Code tab once. Then choose Check again."
         case .antigravity: AntigravityBrain.installed ? nil : "Needs agy, the command line program of Google's Antigravity, from antigravity.google."
         default: nil
         }
