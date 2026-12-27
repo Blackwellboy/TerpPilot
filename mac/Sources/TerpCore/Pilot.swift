@@ -2177,7 +2177,7 @@ public final class Pilot: @unchecked Sendable {
             struct UnverifiedBoard: Error {}
             func changed(_ view: Sight, _ current: ChessMatch.Board) -> Bool {
                 now.frame != view.frame || current.waiting || current.lostTurn ||
-                    current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty
+                    current.advanced(from: board) || current.changedHistory(from: board) || !current.localResults(replacing: lastStatus).isEmpty
             }
             // The highlight itself can paint over a stale board. Read AX after
             // the last suspension, then recheck the window and Stop at dispatch.

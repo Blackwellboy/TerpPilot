@@ -2348,6 +2348,27 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(s.touched.isEmpty && brain.asked.count == 2)
     }
 
+    @Test(arguments: ["planning", "highlight"], [false, true])
+    func aShiftedHistoryLineCanShowAnotherTurnBeforeTheClick(_ stage: String, _ advanced: Bool) async {
+        let s = blank(), move = #"{"do":"point","x":700,"y":800,"on":"d2"}"#
+        s.isBrowser = true; s.url = "https://lichess.org/first"
+        let (p, brain) = pilot(Desk(s), [go, move])
+        let opening = "1. e4 e5 2. Nf3 Nc6"
+        var highlighted = false, shifted = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            // A whole move pair can arrive between frames. It is still White's
+            // turn and the same pawn is still on d2 in both positions.
+            if stage == "planning" ? brain.asked.count >= 2 : highlighted { shifted = true }
+            let line = shifted && advanced ? opening + " 3. Bb5 a6" : opening
+            return see([("Your turn", 300, 100), (line, 300, shifted ? 350 : 220), ("d2", 700, 800)])
+        }
+        _ = await p.run("Play chess as White")
+        #expect(shifted && s.pressed.isEmpty)
+        if stage == "highlight" { #expect(highlighted) }
+        #expect(s.touched.count == (advanced ? 0 : 1))
+    }
+
     @Test(arguments: ["unchanged", "different opening", "replay", "partial", "gone"])
     func aSideTableMustStillBelongToTheSameGameBeforeTheFirstClick(_ change: String) async {
         let s = blank(), point = #"{"do":"point","x":350,"y":700,"on":"e2"}"#
