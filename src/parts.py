@@ -424,7 +424,8 @@ ROUTED, ROUTE = "TRUSTEDROUTER_API_KEY", "trustedrouter/verified"        # the o
 
 def theirs(m):
     """Does this go to TrustedRouter itself, by the setup or by Windows' variable?"""
-    return m.get("use") == "api" and m.get("maker") == "openai" and urlsplit(m.get("address") or redirected(m)[1]).hostname == "api.trustedrouter.com"
+    host = urlsplit(m.get("address") or redirected(m)[1]).hostname or ""          # a dot from a Chinese or Japanese keyboard leads there as well
+    return m.get("use") == "api" and m.get("maker") == "openai" and re.sub(r"[\u3002\uff0e\uff61]", ".", host).rstrip(".") == "api.trustedrouter.com"
 
 
 def routed(m):

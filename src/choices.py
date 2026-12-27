@@ -1146,9 +1146,10 @@ class Choices:
         if model and model != out.get("model") and copy_of(model) != out.get("model"):
             if id == ROUTED and model != parts.ROUTE and out.get("model", parts.ROUTE) == parts.ROUTE:
                 raise No(f"Here TrustedRouter is used as {parts.ROUTE}. Another of its models has to be named in data/setup.toml.")
+            no = parts.theirs(dict(out, use="api")) and out.get("sees") is False
             out = {k: v for k, v in out.items() if k in ("address", "key", "maker", "context")} | dict(model=model)
-            if parts.routed(dict(out, use="api")):
-                out["sees"] = False             # a picture goes there only when he has said so himself
+            if no or parts.routed(dict(out, use="api")):
+                out["sees"] = False             # a picture goes there only when he has said so himself, and his no counts for all that they have
         if kind in ("claude", "chatgpt"):
             return dict(out, use=kind)
         if kind == "at":

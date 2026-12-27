@@ -35,6 +35,7 @@ class Service:
             return web.Response(200, json=self.rows[0] if self.rows and isinstance(self.rows[0], str) else dict(object="list", data=self.rows))
         self.sent.append(json.loads(r.content))
         if self.no:
+            if isinstance(self.no[0], Exception): raise self.no.pop(0)
             status, text = self.no.pop(0); return web.Response(status, json=dict(error=dict(message=text)))
         said = dict(id="1", object="chat.completion.chunk", created=1, model="m", choices=[dict(index=0, delta=dict(role="assistant", content="Blue."), finish_reason="stop")])
         return web.Response(200, headers={"content-type": "text/event-stream"}, text=f"data: {json.dumps(said)}\n\ndata: [DONE]\n\n")
@@ -51,6 +52,7 @@ def ask(b, text="What colour is it?", picture=PICTURE):
     except Exception as e: return e
 
 
+key_ = dict(use="api", maker="openai", key="TRUSTEDROUTER_API_KEY", address=HERE)
 NOBODY = 400, "No route candidates match the requested provider filters"        # word for word what it says when no verified company can take a question
 busy.Tries.rest = lambda self, seconds: not self.brain.dead and not self.brain.dropped         # no real seconds in here
 
@@ -68,14 +70,14 @@ for name, rows in (("the route is not on the list", [row(id="someone/else")]), (
 # ---- the list says yes, and then nobody is there: its list knows who may take a picture, not who is free
 s = Service(row(), no=[NOBODY]); b = s.brain(effort="low"); said = ask(b)
 check("nobody can take it after all: it is not sent a second time, and not to another model", isinstance(said, brain.Unchecked) and (len(s.sent), s.pictures) == (1, 1) and s.sent[0]["model"] == parts.ROUTE, (said, len(s.sent)))
-check("  he hears that TrustedRouter has it, and nobody else", "passed it on to nobody" in str(said) and "I sent no picture" not in str(said) and "not sent" not in sent.wrong(said) and not said.kept, (str(said), sent.wrong(said)))
+check("  he hears that TrustedRouter has it, and nobody else", "passed it on to nobody" in str(said) and "I sent no picture" not in str(said) and "It was not sent" not in sent.wrong(said) and not said.kept, (str(said), sent.wrong(said)))
 check("  [spare] does not get it either, and it does not stay in the conversation", spare.why(said) == "" and len(b.talk) == 1, b.talk)
 s = Service(row(), no=[NOBODY]); said = ask(s.brain(effort="low"), picture=None); check("  the same without a picture", isinstance(said, brain.Unchecked) and len(s.sent) == 1 and "picture" not in str(said), (said, len(s.sent)))
 s = Service(row()); b = s.brain(); ask(b); s.no = [NOBODY]; said = ask(b, "And now?", None)
 check("  only a picture from before was in the way: on without it", said == "Blue." and s.pictures == 2 and PICTURE not in json.dumps(s.sent[-1]), (said, s.pictures))
 s = Service(row(), no=[(503, "try later")]); b = s.brain(); s.on_list = lambda: s.looks > 1 and s.rows.__setitem__(0, row(floor=2)); said = ask(b)
 check("a try breaks off, and by then the route is not verified: no second picture", isinstance(said, brain.Unchecked) and (s.looks, s.pictures) == (2, 1), (said, s.looks, s.pictures))
-check("  and it does not say that nothing went", "I sent no picture" not in str(said) and "not send your picture again" in str(said) and "not sent" not in sent.wrong(said), str(said))
+check("  and it does not say that nothing went", "I sent no picture" not in str(said) and "not send your picture again" in str(said) and "It was not sent" not in sent.wrong(said), str(said))
 s = Service(row(), no=[(503, "try later")]); b = s.brain(); said = ask(b); check("  still verified: asked once more", said == "Blue." and (s.looks, s.pictures) == (2, 2), (said, s.looks, s.pictures))
 
 # ---- what is still in the conversation
@@ -100,10 +102,19 @@ for name, first in (("no", row(floor=2)), ("nothing", web.ConnectError("no"))):
     s = Service(first); b = s.brain(); s.on_list = b.drop; ask(b); s.on_list, s.rows = None, [row()]; ask(b, "And now?", None); check(f"  the same when the list had said {name}", len(s.sent) == 1 and s.pictures == 0, s.sent)
 s = Service(row()); b = s.brain(); ask(b); s.no, s.on_list, b.fit = [(503, "try later")], lambda: s.looks > 2 and b.drop(), 0; ask(b)
 check("he drops it between two tries: no second one", len(s.sent) == 2 and s.pictures == 3, (len(s.sent), s.pictures))
+s = Service(row(), no=[web.ConnectError("no")]); b = s.brain(); rest, busy.Tries.rest = busy.Tries.rest, lambda self, seconds: bool(b.drop()) and False; ask(b); busy.Tries.rest = rest; s.sent.clear(); said = ask(b, "And now?", None)
+check("he drops it while it waits for the next try: its picture goes with no later question", said == "Blue." and len(s.sent) == 1 and s.pictures == 0, (said, s.sent))
+s = Service(row()); b = s.brain(); ask(b); ask(b, "And now?", None); check("  one that was answered stays in the conversation", s.pictures == 2, s.pictures)
+calls, first = [], sent.BOOK.ask; sent.BOOK.ask = lambda *a: calls.append(first(*a)) or calls[-1]
+for name, rows, stop, stays in (("a no", [row(floor=2)], None, True), ("dropped while the list is read", [row()], "drop", True), ("it went", [row()], None, False)):
+    s = Service(*rows); b = sent.watch(s.brain(), dict(key_, model=parts.ROUTE), "Rules."); s.on_list = stop and getattr(b, stop); ask(b); check(f"Last request, {name}: it was {'not ' * stays}sent", calls[-1].kept is stays, calls[-1].kept)
+sent.BOOK.ask = first
 s = Service(web.ConnectError("no")); b = s.brain(); s.on_list = b.kill; said = ask(b)
 check("he stops it while the list is read: nothing goes", not s.sent and str(said) == "stopped", (said, s.sent))
 
 # ---- everybody else is as before
+for name, address in (("with its port", "https://api.trustedrouter.com:443/v1"), ("with a dot from a Chinese keyboard", "https://api\u3002trustedrouter.com/v1")):
+    s = Service(row(floor=2)); said = ask(s.brain(address=address)); check(f"the same address {name}: asked about, too", isinstance(said, brain.Unchecked) and not s.sent, said)
 for name, model, address in (("another model at TrustedRouter, typed in by hand", "someone/else", HERE), ("the same name at another address", parts.ROUTE, "https://api.trustedrouter.com.example.test/v1"), ("OpenRouter", "a/b", "https://openrouter.ai/api/v1")):
     s = Service(); said = ask(s.brain(model, address)); check(f"{name}: nothing is asked first", said == "Blue." and (s.pictures, s.looks) == (1, 0), (said, s.pictures, s.looks))
 s = Service(row(floor=2)); said = ask(s.brain("someone/else", extra=dict(model=parts.ROUTE))); check("the route named in `extra`: asked about, too", isinstance(said, brain.Unchecked) and not s.sent, said)
@@ -113,7 +124,7 @@ s = Service(row()); ask(s.brain()); check("no request says which program it is f
 os.environ["K"] = "k"; heads = {k.lower() for k in brain.OpenBrain(parts.ROUTE, "Rules.", HERE, "K").client.default_headers}; check("  nor does the client that TerpPilot makes itself", not heads & {"x-title", "http-referer"}, heads)
 
 # ---- the settings
-key = dict(use="api", maker="openai", key="TRUSTEDROUTER_API_KEY", address=HERE)
+key = key_
 page = choices.Choices.__new__(choices.Choices); page.known, page.lists, page.show = {}, {}, lambda **k: None
 def table(model, brain={}, thinker={}, role="brain"):
     try: return page.table(role, choices.ROUTED, model, {k: v for k, v in dict(brain=brain, thinker=thinker).items() if v})
@@ -123,6 +134,7 @@ check("  for hard questions, too", table(parts.ROUTE, role="thinker").get("sees"
 check("  another model cannot be typed there", parts.ROUTE in str(table("someone/else")) and isinstance(table("someone/else"), str), table("someone/else"))
 theirs = dict(key, model="someone/else"); t = table("a/third", theirs); check("  unless setup.toml names another one already: then as before", (t["model"], "sees" in t) == ("a/third", False), t)
 other = dict(key, key="TRUSTEDROUTER_API_TOKEN", model="someone/else"); id = choices.source(parts.mind(dict(other), 0, parts.FILE)); t = page.table("brain", id, parts.ROUTE, dict(brain=other)); check("  the route chosen under another name for the key: pictures are off, too", t.get("sees") is False and id != choices.ROUTED, t)
+other = dict(other, model=parts.ROUTE, sees=False); t = page.table("brain", id, "someone/else", dict(brain=other)); check("  his no there counts for the next model as well", (t["model"], t.get("sees")) == ("someone/else", False), t)
 check("  what he set by hand stays", [table(parts.ROUTE, dict(key, model=parts.ROUTE, sees=x))["sees"] for x in (True, False)] == [True, False], 0)
 check("  a yes for another model there is none for this one", table(parts.ROUTE, dict(key, model="someone/else", sees=True)).get("sees") is False, 0)
 was, choices.models, choices.parts.has = (choices.models, parts.has), lambda *a, **k: ["a/b", parts.ROUTE, "trustedrouter/fast"], lambda k: True
@@ -147,15 +159,18 @@ mine = dict(key, model=parts.ROUTE); check("  once more, and he had them on: Ent
 def whole(answers, was=None, **said):
     """The same from the start, as setup asks it."""
     a = argparse.Namespace(**{**dict(yes=not answers, key="", address="", maker="", model="", brain="api"), **said}); kept_, configure.settled, had_, parts.key = configure.settled, lambda a, out: ["a/b", parts.ROUTE], parts.key, lambda *a, **k: "k"
-    real, configure.typed, configure.print, heard, answers = configure.typed, lambda q: heard.append(q) or answers.pop(0), lambda *a, **k: heard.append(" ".join(map(str, a))), [], list(answers)
+    real, configure.typed, configure.print, heard, answers = configure.typed, lambda q: heard.append(q) or (x(" ".join(heard)) if callable(x := answers.pop(0)) else x), lambda *a, **k: heard.append(" ".join(map(str, a))), [], list(answers)
     try: return configure.api(a, was), " ".join(heard)
     finally: configure.typed, configure.settled, parts.key = real, kept_, had_; del configure.print
 t, said = whole(["y"], key="TRUSTEDROUTER_API_KEY"); check("from the start: his key alone is enough, and pictures are asked about", (t["model"], t["sees"], t["address"]) == (parts.ROUTE, True, HERE) and "from there to a company" in said, (t, said))
-t, said = whole([], dict(mine, sees=False), key="TRUSTEDROUTER_API_KEY", address="https://api.trustedrouter.com:443/v1"); check("  nobody there, the same address in another form: off stays off", t["sees"] is False, t)
+t, said = whole([], dict(mine, sees=False), key="TRUSTEDROUTER_API_KEY", address="https://api.trustedrouter.com:443/v1", model=parts.ROUTE); check("  nobody there, the same address in another form: off stays off", t["sees"] is False, t)
 t, said = whole([""], key="WORK_KEY", address=HERE, model="a/b"); check("  Another service and another model: as before, not a word about pictures", (t["model"], "sees" in t) == ("a/b", False) and "pictures" not in said, (t, said))
 t, said = whole([""], key="WORK_KEY", address=HERE, model=parts.ROUTE); check("  Another service and this route: asked, and Enter is no", t.get("sees") is False and "Send pictures as well?" in said, (t, said))
+t, said = whole([lambda said: said.split("  Another service")[0].split()[-1], HERE, "", "a/b"]); check("  Another service, with the name for the key that it proposes: he chooses the model as before", (t["key"], t["model"], "sees" in t) == ("TRUSTEDROUTER_API_KEY", "a/b", False), (t, said))
+t = setup(["y"], dict(mine, extra=dict(model="a/b", top_p=1), sees=False))[0]; check("  an older `extra` does not put another model in its place", t["extra"] == dict(top_p=1) and parts.routed(configure.kept(dict(mine, extra=dict(model="a/b", top_p=1)), dict(mine), t)), t)
+t = [configure.unseen(dict(mine, sees=False), x).get("sees") for x in (dict(sees=True), dict(key, model="a/b", sees=True), dict(use="api", key="OPENAI_API_KEY", model="gpt-6", sees=True))]; check("  a no counts for a [thinker] that leaves things out, but not for one elsewhere", t == [False, False, True], t)
 t = configure.unseen(dict(mine, sees=False), dict(mine, sees=True)); check("  a no counts for hard questions there, too", t["sees"] is False, t)
 check("  but not for a model elsewhere, and a yes changes nothing", configure.unseen(dict(mine, sees=False), dict(use="claude", model="opus")) == dict(use="claude", model="opus") and configure.unseen(dict(mine, sees=True), dict(mine, sees=False))["sees"] is False and configure.unseen(dict(mine, sees=False), {}) == {}, 0)
 t = configure.kept(dict(mine, sees=True), dict(mine, sees=True), dict(mine, sees=False)); check("  the older yes does not come back", t["sees"] is False, t)
-t = setup([], yes=True, model="someone/else"); check("  a model he named himself: taken, without pictures", (t[0]["model"], t[0]["sees"]) == ("someone/else", False) and "gets no pictures" in t[1], t)
+t = setup([], yes=True, model="someone/else"); check("  a model he named himself: taken, without pictures", (t[0]["model"], t[0]["sees"]) == ("someone/else", False) and "stay off" in t[1], t)
 print("all good" if not failed else f"{len(failed)} wrong: {'; '.join(failed)}"); sys.exit(bool(failed))

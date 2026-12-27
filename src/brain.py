@@ -1022,6 +1022,8 @@ class OpenBrain(Web):
             raise
         finally:
             self.asking = False
+        if self.routed and self.dropped and not t.out:
+            self.unseen(self.talk[-1:])         # he took it back before anything came: that picture goes there with no later question either
         self.talk.append(dict(role="assistant", content="".join(t.out) or "..."))        # cut short, the question stays: what was read once is not read again
         self.warmed and busy.awake(self.warmed, self.name)
         return t.done()
@@ -1056,7 +1058,7 @@ class OpenBrain(Web):
 
     def cleared(self):
         """Before a picture goes to TrustedRouter's verified route, also one from earlier that is still in the conversation: its list has to say that the route is kept to verified companies and takes pictures.
-        If not, a question with a picture stays here, and the older pictures come out, so that he can go on without them. False if he dropped the question meanwhile: then its picture comes out, too."""
+        If not, a question with a picture stays here, and the older pictures come out, so that he can go on without them. False if he dropped the question meanwhile."""
         shown, why = not isinstance(self.talk[-1]["content"], str), ""
         if all(isinstance(m["content"], str) for m in self.talk):
             return True
@@ -1076,11 +1078,10 @@ class OpenBrain(Web):
                 why = f"I could not find out from TrustedRouter whether {parts.ROUTE} takes pictures right now."
         if self.dead:
             raise RuntimeError("stopped")
-        if not why and not self.dropped:
-            return True
-        self.unseen(self.talk if why else self.talk[-1:])
-        if self.dropped:
-            return False
+        if why:
+            self.unseen(self.talk)
+        if self.dropped or not why:
+            return not self.dropped
         if shown:
             raise Unchecked(why, "The first try broke off, and I did not send your picture again." if self.went else "")
         return True

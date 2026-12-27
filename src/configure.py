@@ -689,7 +689,7 @@ def placed(said):
     return next((at for n, at in dict(OPENAI="https://api.openai.com/v1", **SERVICES).items() if word in (n.lower(), LABELS.get(n, n).lower())), said)
 
 
-def whose(was=None):
+def whose(was=None, other=None):
     """Which service his key is from: (the name of the variable, the address or ""). What he has now comes first, then what is set on this PC already."""
     known = [(n, [f"{n}_API_KEY", *ALSO.get(n, [])]) for n in ("ANTHROPIC", "OPENAI", *SERVICES)]
     there = [(n, k) for n, names in known for k in names if parts.key(k)]
@@ -714,6 +714,8 @@ def whose(was=None):
             while not (address := typed("    Address of the service, such as https://api.example.com/v1: ")) or short(address):
                 print("    It needs the address that the service gives for its API. Ctrl+C stops, and nothing is changed")
             address = placed(address)
+            if other is not None:
+                other.append(address)           # typed in by hand: then he chooses the model as with any other service
             return named(address, "\n    A name for the variable that holds your key"), address
         if row := next((r for r in rows if r != now and CALLED.get(said.lower(), said).lower() in (LABELS.get(r[0], r[0]).lower(), r[0].lower())), None):
             return row[1], SERVICES.get(row[0], "")
@@ -869,7 +871,7 @@ def itself(a, brain):
 
 def api(a, was=None):
     """Which service, with which key. Returns the [brain] table. was: the one he has now."""
-    key, address = a.key, a.address
+    key, address, other = a.key, a.address, [a.address] if a.address else []
     parts.check_address(a.maker, address)
     if a.maker not in ("", "openai", "anthropic"):
         stop("Choose openai or anthropic for -Maker. Use -Address for a gateway.")
@@ -881,7 +883,7 @@ def api(a, was=None):
             stop("Say which key is for that address, with -Key and the NAME of the environment variable that holds it.")
         key = f"{lives(address)}_API_KEY" if a.yes else named(address, "\n    Name of the environment variable that holds your key, never the key itself")
     elif not key:
-        key, address = ((a.maker or "anthropic").upper() + "_API_KEY", address) if a.yes else whose(was)
+        key, address = ((a.maker or "anthropic").upper() + "_API_KEY", address) if a.yes else whose(was, other)
     mine = was and address == was.get("address", "") and a.maker in ("", was["maker"]) and (
         key.upper() == was["key"].upper() or a.key and not address and replacement(key, was["maker"].upper()))
     provider = belongs(key)
@@ -918,7 +920,7 @@ def api(a, was=None):
         if have and a.model not in have:
             print(f"    {service(out)} does not list a model called {a.model}. If it does not answer later, check that name")
     had = was if was and parts.theirs(was) else {}
-    if key.upper() == parts.ROUTED and parts.theirs(out):
+    if key.upper() == parts.ROUTED and parts.theirs(out) and not other:
         return routed(a, out, had)
     if maker == "openai" and not a.model:
         stop("Say which model as well, with -Model.") if a.yes else out.update(model=which(have or [], service(out), was["model"] if was and was.get("address") == out.get("address") and was["maker"] == maker else ""))
@@ -938,13 +940,17 @@ def routed(a, out, was):
         print("    Pictures of your windows can go the same way. Before one does, TerpPilot looks in TrustedRouter's list whether a verified company takes pictures. If that does not say yes, it is not sent")
         out["sees"] = agreed("Send pictures as well?", "y" if out["sees"] else "n")
     if not out["sees"]:
-        print("    TrustedRouter gets no pictures of your windows. sees = true in data/setup.toml changes that")
+        print("    Pictures of your windows stay off for it. sees = true in data/setup.toml changes that")
+    if "model" in was.get("extra", {}):
+        out["extra"] = {k: v for k, v in was["extra"].items() if k != "model"}        # it would be sent instead of the one that he has just chosen
     return out
 
 
 def unseen(brain, thinker):
-    """The [thinker] beside this [brain]. If he said no to pictures at TrustedRouter, that counts for hard questions there as well."""
-    return dict(thinker, sees=False) if brain.get("sees") is False and parts.theirs(brain) and parts.theirs(thinker) else thinker
+    """The [thinker] beside this [brain], as it is to stand in the file. If he said no to pictures at TrustedRouter, that counts for hard questions there as well."""
+    if not thinker or brain.get("sees") is not False or not parts.theirs(brain):
+        return thinker
+    return dict(thinker, sees=False) if parts.theirs(parts.read(said=dict(brain=brain, thinker=thinker))["thinker"]) else thinker        # it can leave out what it has in common with [brain]
 
 
 def settled(a, out):
