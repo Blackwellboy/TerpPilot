@@ -85,12 +85,17 @@ SPEAKER = re.compile(r"(?:\bi(?:['’]m| am| play)(?: playing)?(?: as)?|(?:^|[,;
 # Only an affirmative choice about this game can relax a requested win.
 # Limit the lead-in to the game, side and opponent. A description of
 # what the opponent was trained to do is not our objective.
+OPPONENT = (r"(?:against|versus|vs\.?)(?: (?!(?:to|and|but|then|for|until|till|as|if|or|unless|only|no|"
+            r"by|through|via|instead|except|before|after|rather|avoid|stop|"
+            r"don['’]t|not|never|without|who|that|trained|programmed|trying|wants?)\b)[\w'’-]+){1,5}")
+OPPONENT_AIM = re.compile(rf"\b{OPPONENT} (?:(?:who|that) )?(?:(?:is|was) )?(?:trained|programmed|trying|wants?) "
+                          r"to (?:play to )?(?:win or (?:draw|tie)|(?:draw|tie) or win)\b")
 OUTCOME_LEAD = (
     r"^(?:(?:please|now|can you|could you|would you|will you|i want you to) )*"
     r"(?:(?:play(?: out)?|finish|continue(?: playing)?|keep playing) "
     r"(?:(?:a|the|my|this|our|whole|full|entire|online|current|new|game|match|of|on|chess|lichess) ){0,9}"
     r"(?:(?:for me|with me|(?:playing )?as (?:white|black)) ){0,2}"
-    r"(?:(?:against|versus|vs\.?) (?:(?!(?:to|and|then|for|until|till|as|if|or|don['’]t|not|never|who|that|trained|programmed|trying|wants?)\b)[\w'’-]+ ){1,5})?"
+    rf"(?:{OPPONENT} )?"
     r"(?:(?:for me|with me|(?:playing )?as (?:white|black)) ){0,2}"
     r"(?:(?:and (?:then )?|then )(?:play to )?|(?:until|till) (?:we |you |i )?|to ))?(?:either )?"
 )
@@ -105,9 +110,13 @@ SUGGEST = re.compile(rf"(?:^|{JOIN})(?:please )?(?:(?:show|tell|give) me|(?:sugg
 PERMISSION = r"(?:permission|approval|confirmation|consent|go[- ]ahead|okay|ok)"
 APPROVAL = re.compile(
     r"\b(?:ask(?:ing)? (?:me|first|before|(?:on )?(?:each|every) (?:turn|move))|(?:check|confirm|clear it) with me|wait for me"
+    r"|(?:let me|allow me to|i(?:'d like to| (?:must|want to|need to|have to|would like to))) "
+    r"(?:approve|confirm|authori[sz]e|sign off on) (?:before )?(?:(?:a|each|every|all|any) (?:of )?)?"
+    r"(?:(?:your|our|the|this) )?(?:(?:next|first|proposed) )?(?:chess )?(?:moves?|turns?)"
     r"|(?:moves?|moving|play(?:ing)?) (?:only )?(?:when|once|after|if|unless|until) i say so"
-    rf"|(?:ask(?:ing)? for|wait for|without|my) {PERMISSION}|without asking|(?:once|until|when|after|if|unless) i "
-    r"(?:approve|confirm|agree|give (?:you )?(?:permission|the go[- ]ahead)|say [\"'“‘]?(?:yes|go|ok|okay)))\b")
+    rf"|(?:ask(?:ing)? for|wait for|without|my) {PERMISSION}|without asking|without me (?:approving|confirming|authori[sz]ing|signing off)"
+    r"|(?:once|until|when|before|after|if|unless) i(?:'ve| have)? "
+    r"(?:approved?|confirm(?:ed)?|authori[sz]ed?|sign(?:ed)? off|agree|give (?:you )?(?:permission|the go[- ]ahead)|say [\"'“‘]?(?:yes|go|ok|okay)))\b")
 # After a suggestion, even a short “play it now” can trigger the media controls.
 # Match the whole reply so a named song or a specified chess move stays a new request.
 ADVICE_REPLY = re.compile(
@@ -204,10 +213,14 @@ DEADLINE = re.compile(
     r"|using|playing|opening|controlling|developing|attacking|defending|castling)\b)"
     r"|before(?! (?:moving|making|choosing|playing|castling|attacking|you move)\b)"
     r"|(?:earlier|sooner) (?:if|when|once|than))\b", re.I)
-RESULT_TAIL = r"(?: (?:a |this |the |my |our )?(?:(?:chess |lichess )?(?:game|match)|chess|lichess))?(?: (?:for me|with me|(?:playing )?as (?:white|black))){0,2}$"
+RESULT_SIDE = r"(?: (?:for me|with me|(?:playing )?as (?:white|black))){0,2}"
+RESULT_TAIL = r"(?: (?:a |this |the |my |our )?(?:(?:chess |lichess )?(?:game|match)|chess|lichess))?" + RESULT_SIDE
 WIN_GOAL = re.compile(OUTCOME_LEAD + r"win\b(?! or lose\b)", re.I)
-WIN_OR_DRAW = re.compile(OUTCOME_LEAD + r"(?:win or (?:(?:accept|take|settle for) )?(?:a )?(?:draw|tie)(?: (?:only )?(?:by|through|via) ([\w -]+?))?|(?:draw|tie) or win)" + RESULT_TAIL, re.I)
-RESIGN_ALLOWED = re.compile(OUTCOME_LEAD + r"win or resign" + RESULT_TAIL, re.I)
+DRAW_REASON = r"(?:stalemate|repetition|agreement|insufficient material)"
+DRAW_LIMIT = rf"(?: (?:only )?(?:by|through|via) ({DRAW_REASON}))?"
+WIN_OR_DRAW = re.compile(OUTCOME_LEAD + rf"(?:win or (?:(?:accept|take|settle for) )?(?:a )?(?:draw|tie){DRAW_LIMIT}|(?:draw|tie) or win)"
+                         + RESULT_TAIL + rf"(?: {OPPONENT}{RESULT_SIDE}{DRAW_LIMIT})?$", re.I)
+RESIGN_ALLOWED = re.compile(OUTCOME_LEAD + r"win or resign" + RESULT_TAIL + "$", re.I)
 DRAW_ALLOWED = re.compile(r"(?:^|[.!?;] )(?:either )?(?:a )?(?:win or (?:a )?(?:draw|tie)|(?:draw|tie) or (?:a )?win) (?:is|are) (?:fine|okay|ok|acceptable)(?: (?:with|for) (?:me|us))?[.!]?$", re.I)
 DRAW = re.compile(r"^(?:stalemate|game drawn|draw by .+|½[-–]½|1/2[-–]1/2)$")
 OPPOSING = re.compile(r"\b(?:against|versus|vs\.?|(?:play|playing|chess|lichess|game|match|as white|as black) with) (?:me|us)\b", re.I)
@@ -218,7 +231,6 @@ WON = re.compile(r"^(?:you (?:have )?(?:won|win)|(?:your )?opponent (?:has )?(?:
 END_OPTION = r"if (?:(?:at all )?possible|(?:you|we) (?:can|get the chance))"
 END_PREFIX = rf"(?:{END_OPTION}|try to|aim to|preferably|ideally),? (?:please )?"
 END_ACTION = r"(?:until|till|stop (?:at|on)|end (?:at|in|with)|win by)"
-DRAW_REASON = r"(?:stalemate|repetition|agreement|insufficient material)"
 END_CHOICE = rf"(?:a )?(?:checkmate|(?:draw by )?{DRAW_REASON})"
 END_LINK = r"(?:or|(?:or,? )?(?:otherwise|if not|failing that))"
 END_TAIL = r"(?:$|[.,;:!?]| (?:and|then|but|please|for me|as|against|with|on|in)\b)"
@@ -375,9 +387,10 @@ def _objective_met(goal: str, result: str, *, side: str | None = None) -> bool:
         return True
     if draw or DRAW_ALLOWED.search(goal):
         if DRAW.fullmatch(result):
-            reason = draw and draw[1]
-            return not reason or result == "draw by " + reason or result == reason == "stalemate"
-    elif not may_resign and not WIN_GOAL.match(choice) and not WANTS_WIN.search(goal):
+            # A reason may precede or follow the opponent. Neither can be dropped.
+            return not draw or all(not reason or result == "draw by " + reason or result == reason == "stalemate"
+                                   for reason in draw.groups())
+    elif not may_resign and not WIN_GOAL.match(choice) and not WANTS_WIN.search(OPPONENT_AIM.sub("", goal)):
         return True
     side = _side(goal) or side
     if not side:
@@ -444,6 +457,28 @@ def proposed_move(reply: str) -> str:
     if answer.get("do") != "answer" or not isinstance(move, str) or not re.fullmatch(r"[a-h][1-8][a-h][1-8]", move):
         return ""
     return move if move[:2] != move[2:] else ""
+
+
+REPORT_OPEN = re.compile(rf"(?P<game>.+?{JOIN}(?:please )?{REPORT}(?: now)?)[.!?;,]? "
+                         r"(?:and )?then (?:please )?(?:open|launch) (?P<app>.+?)\.?", re.I)
+
+
+def after_report(goal: str) -> tuple[str, str] | None:
+    """Only an independent, immediate request to open one named app."""
+    if len(goal) > 1200 or not (m := REPORT_OPEN.fullmatch(flat(goal))):
+        return None
+    game, app = m["game"], m["app"]
+    if not requested(game) or re.search(r"""["“”‘’\x60]""", goal):
+        return None
+    request = analyze(game)
+    if not request.now or request.later or request.unscheduled:
+        return None
+    if (not re.fullmatch(r"[^\W\d_][\w-]*(?: [\w-]+){0,4}", app) or len(app) > 64
+            or re.search(r"\b(?:if|unless|only|when|before|otherwise|except|never|not|instead|provided)\b", goal, re.I)
+            or re.search(r"\b(?:or|but|and|then|after|later|in|at|until|with|wait|once|tomorrow|tonight|it|that|"
+                         r"chess|game|rematch|move|play|click|send|delete|close|start|open|launch)\b", app, re.I)):
+        return game, ""
+    return game, app
 
 
 def requested(goal: str) -> bool:

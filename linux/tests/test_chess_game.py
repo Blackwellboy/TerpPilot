@@ -19,6 +19,15 @@ from terp.core import Rect
     "Make your moves once I confirm.",
     "Make your moves once I give the go-ahead.",
     "Wait for me to approve each move.",
+    "Let me approve each move.",
+    "Allow me to confirm every turn.",
+    "I need to approve all your moves.",
+    "I'd like to sign off on each of your moves.",
+    "Don't play before I've approved the move.",
+    "Do not make a move until I have confirmed it.",
+    "Don't make any move unless I authorize it.",
+    "Don't move without me approving each turn.",
+    "Let me approve a move before you play it.",
     "Show me your best move and play it every turn, then wait for approval.",
     "Make your moves once I give you permission.",
     "On each turn, show me the best move and play it, but ask me first.",
@@ -39,6 +48,8 @@ def test_implicit_game_needs_board_context_for_approval():
     assert not game.requires_approval("Ask each turn.", FakeScreen(app="Maps"))
     assert not game.requires_approval("Only move when I say so.", FakeScreen(app="Slides"))
     assert not game.requires_approval("Move the window when I say so.", FakeScreen(title="Chess"))
+    assert not game.requires_approval("Let me approve each move.", FakeScreen(app="Slides"))
+    assert not game.requires_approval("Play a song. Let me approve each track.", FakeScreen(app="Chess"))
     assert not game.requires_approval("Ask me before you turn the volume up.", FakeScreen(title="Chess"))
     assert game.requested("Play chess until I ask you to stop.")
 
@@ -49,6 +60,7 @@ def test_without_asking_depends_on_what_the_owner_permitted():
     assert game.requested(goal + ".")
     assert not game.requested(goal + ", but stop after three moves.")
     assert game.requires_approval(goal + ", but ask me before moving.")
+    assert game.requires_approval(goal + ", but let me approve the next move.")
     assert game.requires_approval("Play chess. Don't play it without asking.")
     assert not game.wants_suggestion("Play chess. Don't show me the best move, ask me first.")
     assert not game.wants_suggestion("Play chess. Show me the best move when I return.")
