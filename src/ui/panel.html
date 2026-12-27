@@ -139,7 +139,9 @@ input,select{min-width:0;max-width:100%}.tight header .do{flex-wrap:wrap;min-wid
 .link-info summary{width:fit-content;color:var(--ink);padding:3px 1px;border-radius:3px}
 .link-info summary:hover{text-decoration:underline;text-underline-offset:3px}
 .link-info .path{font:12.5px/1.5 Consolas,monospace;color:var(--dim);white-space:pre-wrap;user-select:text;margin-top:3px}
+.link-info .find{margin-top:10px;width:100%;max-width:340px}
 .link-info .pick-project{max-height:220px;overflow:auto;padding:4px 5px;margin:6px -5px -3px}
+.pick-project .scope{font-size:12px;font-weight:400;color:var(--dim)}
 .pick-project button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;padding:9px 10px;border-radius:9px}
 .pick-project button:hover,.pick-project button:focus-visible{background:var(--soft)}
 .pick-project button .o{grid-row:2;font-size:13px;unicode-bidi:plaintext}
@@ -245,28 +247,30 @@ agents(){const out=el('div','page',head('Agents')),rank=w=>w.state==='needs_you'
  for(const a of apps.filter(a=>a.agents.length)){out.append(el('h3','',a.app));const box=el('div');out.append(box);
   const few=a.agents.filter((g,i)=>i<5||g.state==='needs_you'),more=rest(a.app,a.agents.length,few.length);
   for(const g of open.has(a.app)?a.agents:few){
-   const id=a.app+'/'+g.id,draft=g.view?id+'/'+g.view:id,hermes=a.app==='Hermes Agent',t3=a.app==='T3 Code',
+   const id=a.app+'/'+g.id,draft=agentDraft(id,g.view),key='to '+draft,hermes=a.app==='Hermes Agent',t3=a.app==='T3 Code',
+    current=(write,turn)=>{
+     if(sameAgent(a.app,g.id,g.view,write,turn))return true;
+     if(writing===draft)writing=null;
+     $('told').textContent='This chat changed. Choose the chat again.';draw();return false
+    },
     tell=(do_,more)=>send({t:'agent',do:do_,app:a.app,id:g.id,view:g.view,...more}),
-    compose=()=>{writing=writing===draft?null:draft;draw();if(writing===draft)alike_('to ').find(e=>e.dataset.k==='to '+draft)?.focus()},
-    show=!hermes&&(g.state==='needs_you'||t3)&&of(keyed(btn(g.state==='needs_you'?'Open '+a.app:'Open',()=>tell('open'),g.state==='needs_you'?'b ask':'b'),'show '+id),g.name),
-    message=hermes&&g.live?drop('Stop',id+' '+g.live,g.name,()=>tell('cancel',{turn:g.live})):keyed(btn(writing===draft?'Cancel':'Message',compose),'say '+id),
+    compose=()=>{if(!current(true))return;writing=writing===draft?null:draft;draw();if(writing===draft)alike_('to ').find(e=>e.dataset.k===key)?.focus()},
+    show=!hermes&&(g.state==='needs_you'||t3)&&of(keyed(btn(g.state==='needs_you'?'Open '+a.app:'Open',()=>current(false)&&tell('open'),g.state==='needs_you'?'b ask':'b'),'show '+id),g.name),
+    message=hermes&&g.live?drop('Stop',draft+' '+g.live,g.name,()=>current(false,g.live)&&tell('cancel',{turn:g.live})):keyed(btn(writing===draft?'Cancel':'Message',compose),'say '+id),
     act=el('div','do',was(id,g.name),show,g.closed?null:of(message,g.name)),
     say={working:'Working',needs_you:hermes?'Check this chat':'Waiting for you',done:'Done'}[g.state],
     context=[g.provider,t3||hermes&&g.about!=='hermes'?g.about:''].filter(Boolean).join(' · '),
     status=sent.get(id)||[g.closed?'Closed, open it to write to it':say,g.last].filter(Boolean).join(' · '),
     it=el('div','item'+(writing===draft?' open':''),state(g.state,say||'Quiet'),el('div','',el('div','t cut',g.name),el('div','o cut',[context,status].filter(Boolean).join(' · '))),act);
    if(writing===draft){
-    const key='to '+draft,i=keyed(el('input'),key),back=()=>{writing=null;draw();alike_('say ').find(e=>e.dataset.k==='say '+id)?.focus()};
-    i.value=typed.get(key)||'';i.oninput=()=>typed.set(key,i.value);i.placeholder='Message '+g.name;i.setAttribute('aria-label',i.placeholder);
+    const i=keyed(el('input'),key),back=()=>{writing=null;draw();alike_('say ').find(e=>e.dataset.k==='say '+id)?.focus()};
+    i.value=typed.get(key)||'';i.oninput=()=>{if(writing===draft)typed.set(key,i.value)};i.placeholder='Message '+g.name;i.setAttribute('aria-label',i.placeholder);
     const f=el('form','say',i,el('button','b go','Send'));
     f.onsubmit=e=>{
-     e.preventDefault();if(!i.value.trim())return;
-     const current=apps?.find(x=>x.app===a.app)?.agents.find(x=>x.id===g.id);
-     if(g.view&&current?.view!==g.view){$('told').textContent='This chat changed. Choose the chat again.';typed.delete(key);back();return}
+     e.preventDefault();if(!current(true)||writing!==draft||!i.value.trim())return;
      if(!ws||ws.readyState!==1){$('told').textContent='Not connected. Your message hasn’t been sent.';return}
      tell('send',{text:i.value.trim()});sent.set(id,'Sending');typed.delete(key);back()
-    };
-    f.onkeydown=e=>{if(e.key==='Escape')back()};it.append(f)
+    };f.onkeydown=e=>{if(e.key==='Escape')back()};it.append(f)
    }
    if(open.has('was '+id))it.append(past(id));box.append(it)}
   if(more)box.append(more)}
@@ -475,7 +479,8 @@ function linkDetails(v){
  action=(text,fn,cls='b')=>actions.append(keyed(btn(text,fn,cls),'link '+text)),
  inspect=()=>linkAsked(app,'inspect',project),
  apply=()=>linkAsked(app,'apply',project,m.token),
- test=()=>linkAsked(app,'test',project);
+ test=()=>linkAsked(app,'test',project),
+ disconnect=()=>{v.removing=true;v.files=true;draw();linkFocus('Cancel')};
  box.id='link-'+app;title.id='link-status';title.tabIndex=-1;keyed(title,'link status');box.append(title);
  if(v.waiting){title.textContent={test:'Checking the five local tools…',apply:'Saving your choice…',cleanup:'Checking what is left…',inspect:hermes?'Checking the active Hermes profile…':'Checking T3 Code…'}[v.waiting];return box}
  const paths=()=>{const details=el('details','detail',el('summary','','Files and command'));
@@ -486,11 +491,28 @@ function linkDetails(v){
   title.textContent='Connection needs attention';title.classList.add('warn');note(m.why);
   action('Check again',again);action('Settings',()=>{location.hash='settings'})
  }else if(m.state==='projects'){
-  title.textContent='Choose a project';note('Only the project you choose will use TerpPilot’s tools.');
+  title.textContent='Choose a project';note('Review one project at a time. Other projects won’t change.');
   const list=el('div','pick-project');list.setAttribute('role','group');list.ariaLabel='T3 Code projects';
-  for(const p of m.projects){const b=keyed(btn('',()=>linkAsked(app,'inspect',p.key),''),'link project '+p.key);
-   b.append(el('span','t',p.title),el('span','o',p.folder),chevron());list.append(b)}
-  box.append(list)
+  const show=()=>{
+   const q=(v.query||'').trim().toLowerCase(),items=m.projects.filter(p=>!q||p.title.toLowerCase().includes(q)||p.folder.toLowerCase().includes(q));
+   list.replaceChildren();
+   if(!items.length)list.append(el('p','note','No matching projects. Try a name or folder.'));
+   for(const p of items){const b=keyed(btn('',()=>linkAsked(app,'inspect',p.key),''),'link project '+p.key),label=el('span','t',p.title);
+    if(p.entry)label.append(el('span','scope',p.entry==='project'?' · Project entry':' · Global entry'));
+    b.append(label,el('span','o',p.folder),chevron());list.append(b)}
+   return items.length
+  };
+  if(m.projects.length>4){
+   const f=keyed(el('input','find'),'link find');f.type='search';f.placeholder='Find a project or folder';f.ariaLabel=f.placeholder;f.value=v.query||'';
+   f.oninput=()=>{v.query=f.value;v.scroll=0;list.scrollTop=0;const n=show();$('told').textContent=n===1?'1 matching project':n+' matching projects'};
+   f.onkeydown=e=>{
+    if(e.isComposing)return;
+    if(e.key==='Escape'&&f.value){e.preventDefault();e.stopPropagation();f.value='';f.oninput()}
+    if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();list.querySelector('button')?.focus()}
+   };box.append(f)
+  }
+  show();box.append(list);list.onscroll=()=>{if(list.isConnected)v.scroll=list.scrollTop};
+  if(v.scroll)requestAnimationFrame(()=>{if(list.isConnected)list.scrollTop=v.scroll})
  }else if(m.state==='review'||m.state==='cleanup'||v.removing){
   const cleanup=m.state==='cleanup',removing=!!v.removing||cleanup,server=m.parts.includes('server'),skill=m.parts.includes('skill');
   const scope=hermes&&m.scope==='Default profile'?'the default Hermes profile':m.scope;
@@ -508,13 +530,28 @@ function linkDetails(v){
   if(cleanup)action('Cancel',inspect);
   else if(removing||!hermes)action(removing?'Cancel':'Change project',()=>{if(removing){v.removing=false;draw();linkFocus('Disconnect')}else again()})
  }else if(m.state==='removed'){
-  title.textContent='Disconnected from '+m.scope;
+  title.textContent=(m.remaining?'Local setup removed from ':'Disconnected from ')+m.scope;
   note(m.remaining?'A separately configured tool connection remains. Check it in '+name+'.':'Open a new chat for the change to take effect. Any work already started may continue.');
-  action('Done',()=>closeLink(app));action('Review setup',again)
+  if(set.agents)note('Desktop access is still on. Turn it off to block new requests and clear saved access for all programs.');
+  action('Done',()=>closeLink(app));
+  if(set.agents)action('Review access',linkAccess);
+  action('Review setup',again)
+ }else if(m.state==='disabled'||m.state==='check_settings'){
+  const disabled=m.state==='disabled';
+  title.textContent=(disabled?'Disabled in T3 Code':'Check tool settings')+' · '+m.scope;
+  if(disabled)note('Manage this connection in T3 Code. Enable TerpPilot there to use these tools.');
+  else{
+   note('TerpPilot is on an agent’s disabled list. T3 Code has a separate switch, so these tools may still work.');
+   note(m.action==='unlink'?'Disconnect here to remove the project entry.':'Review the TerpPilot entry in T3 Code.')
+  }
+  if(m.config)paths();
+  action('Check again',inspect);action('Other projects',again);
+  if(m.action==='unlink')action('Disconnect',disconnect,'b drop')
  }else{
   const tested=m.state==='tested',cmd=hermes?'/terppilot Describe the active window without changing anything.':'Use TerpPilot to describe the active window without changing anything.';
   title.textContent=(tested?'Five tools found':m.inherited?'Configured for all projects':'Configured')+' · '+m.scope;
   if(tested){title.classList.add('done');note('The local check found look, act, check, task and stop. It didn’t read your screen or run a task.')}
+  if(m.previousSkill)note('This profile uses an earlier /terppilot command. Disconnect and reconnect to update it.');
   if(m.customSkill)note('Your /terppilot command has changed. You can disconnect the tools without removing your edits.');
   else{
    if(!set.agents)note(el('strong','','Desktop access is off. '),'Review “Let other agents use this PC” in Settings before trying it.');
@@ -526,7 +563,7 @@ function linkDetails(v){
   if(!set.agents&&!m.customSkill)action('Review access',linkAccess,'b go');
   if(!tested)action('Test tools',test,set.agents?'b go':'b');
   if(!hermes)action('Other projects',again);
-  if(m.action==='unlink')action('Disconnect',()=>{v.removing=true;v.files=true;draw();linkFocus('Cancel')},'b drop');
+  if(m.action==='unlink')action('Disconnect',disconnect,'b drop');
   else if(m.installed||tested)action('Manage',inspect);
   else if(m.manual)note('The connection was reformatted. Remove the terppilot entry in Hermes, then check this profile again.')
   else note('This connection was set up outside TerpPilot. Manage it in '+name+'.')
@@ -838,25 +875,43 @@ $('check').onclick=()=>{
 };
 $('update').onclick=()=>send({t:'type',text:'update yourself'});
 $('changes').onclick=()=>send({t:'type',text:"what's new in the new version"});
-/* A new provider may reuse the same thread ID. Neither a draft nor a reply belongs there. */
+// A session ID can be reused while the previous form is still on screen.
+const agentDraft=(id,view)=>view?id+'/'+view:id;
+function sameAgent(app,id,view,write=false,turn){
+ const row=apps?.find(a=>a.app===app)?.agents.find(r=>r.id===id);
+ if(!view&&!row?.view&&!['OMP','Tern','Hermes Agent','T3 Code'].includes(app))return true;
+ return !!view&&row?.view===view&&(!write||!row.closed&&!row.live)&&(turn===undefined||row.live===turn)
+}
 function agentList(next){
  for(const a of apps||[])for(const row of a.agents){
-  if(!row.view||next.find(x=>x.app===a.app)?.agents.some(x=>x.id===row.id&&x.view===row.view))continue;
-  const id=a.app+'/'+row.id;sent.delete(id);typed.delete('to '+id+'/'+row.view)
+  if(!row.view)continue;
+  const other=next.find(x=>x.app===a.app)?.agents.find(x=>x.id===row.id),id=a.app+'/'+row.id,draft=agentDraft(id,row.view);
+  if(writing===draft&&(other?.view!==row.view||other.closed||other.live)){
+   // The focused form may still receive Enter before redraw. Retire its draft
+   // now and let the stale submit explain the change, or redraw on blur.
+   const field=document.activeElement;
+   if(field?.dataset?.k==='to '+draft){
+    field.oninput=null;
+    field.onblur=()=>{if(writing===draft){writing=null;soon()}}
+   }else writing=null
+  }
+  if(other?.view===row.view)continue;
+  sent.delete(id);typed.delete('to '+draft);open.delete('was '+id);turns.delete(id)
  }
  apps=next
 }
 function agentEvent(m){
  if(m.do==='list')return agentList(m.apps);
- const id=m.app+'/'+m.id;
- if('view' in m&&(!m.view||!apps?.find(a=>a.app===m.app)?.agents.some(r=>r.id===m.id&&r.view===m.view))){
+ if(!sameAgent(m.app,m.id,m.view)){
   if(m.do==='sent'&&m.ok===false)$('told').textContent='This chat changed. Check it before sending again.';
   return
  }
+ const id=m.app+'/'+m.id;
  if(m.do==='trouble')sent.set(id,m.why||'It did not open');
  if(m.do==='sent'){
-  if(m.ok!==false&&sent.get(id)==='Sending')$('told').textContent='Delivered'+(m.name?' to '+m.name:'');
-  sent.set(id,m.ok===false?m.why||'Not delivered':'Delivered')
+  const passed=m.app==='Tern'&&m.dispatch_only===true,status=passed?'Passed to Tern':'Delivered';
+  if(m.ok!==false&&sent.get(id)==='Sending')$('told').textContent=status+(!passed&&m.name?' to '+m.name:'');
+  sent.set(id,m.ok===false?m.why||'Not delivered':status)
  }
  if(m.do==='answer'||m.do==='done')sent.set(id,String(m.text||'Answered').slice(0,240))
 }
@@ -884,7 +939,7 @@ function on(m){
  case'settings':{
   if(m.version){$('installed').textContent=m.version==='unknown'?'Version unknown':'v'+m.version;$('versions').hidden=false}
   noticeSetting(m.news);
-  set={...set,...m};const z=sized();if(z!==grown){grown=z;window.shell?.grow?.(z)}}
+  const access=set.agents;set={...set,...m};if(page==='agents'&&linkView&&set.agents!==access)draw();const z=sized();if(z!==grown){grown=z;window.shell?.grow?.(z)}}
   showSettings();break;
  case'choices':if(!m.addons.some(x=>x.id==='skills'&&x.on))craft=null;else if(!craft&&page==='settings')send({t:'skills',do:'list'});if(!m.addons.some(x=>x.id==='agenda'&&x.on))cal=null;else if(!cal)send({t:'agenda',do:'look'});chosen(m);if(!obs&&page==='settings')send({t:'obs',do:'look'});break;case'sample':sample(m);break;case'signed in':if(page==='settings')ask();break;case'key':keyName=m.name||'Taken by another program';writeKey=m.write||'';showSettings();break;
  case'agent':if(m.do==='hook'){hook=m;if(page==='settings')soon();break}agentEvent(m);if(page==='agents'){soon();if(m.do!=='list')book()}count();break;

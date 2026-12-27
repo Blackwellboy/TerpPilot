@@ -32,7 +32,47 @@ def raw(key="", host=None, body=None, **headers):
     except urllib.error.HTTPError as e: return e.code
 
 
+def omp_permissions():
+    """The same guest approval and action gate as Outside.visit, with inert hands."""
+    from unittest.mock import patch
+    p = outside.pilot
+    for yes in (False, True):
+        events = []
+        job = Fake(who="Codex", halted=False, state="running", tell=lambda text: None)
+        o = outside.Outside.__new__(outside.Outside)
+        o.s = Fake(approve=lambda what, chosen, who: events.append((job.state, who, what)) or yes)
+        g = outside.TerpPilot(None, None, lambda what, chosen: o.approve(job, what, chosen))
+        g.guest, g.waited = o, 0
+        w = Fake(at={"window_id": 0}, app="omp.exe", rows={}, title="Login", text="",
+                 read=lambda: w, describe=lambda: "", cursor=lambda: None)
+        g.beside = lambda *a: {}
+
+        class Typed(Exception):
+            pass
+
+        def send(window, action, **kw):
+            events.append((action, kw["text"]))
+            raise Typed
+
+        g.send = send
+        with patch.object(p.gaming, "closed", return_value=False), patch.object(p.handover, "above", return_value=False), \
+                patch.object(p.native, "kind", return_value=""), patch.object(p.held, "let_go"), \
+                patch.object(p.undo, "about"), patch.object(p.door, "ask"):
+            try:
+                g.act(dict(do="type", text="run tests"), w)
+            except (PermissionError, Typed) as e:
+                outcome = type(e)
+            else:
+                outcome = None
+        expected = [("waiting for the user", "Codex", 'Type "run tests" in omp.exe')]
+        if yes:
+            expected.append(("type_text", "run tests"))
+        check(f"another agent types into OMP only with his yes ({yes})",
+              events == expected and job.state == "running" and outcome is (Typed if yes else PermissionError), events)
+
+
 def rules():
+    omp_permissions()
     check("nobody can call itself TerpPilot or the user", [outside.name(x) for x in ("TerpPilot", "the user", "", "Codex", "<b>Codex</b>\n")] == ["Another program"] * 3 + ["Codex", "b Codex b"], outside.name("<b>Codex</b>\n"))
     o = outside.Outside.__new__(outside.Outside); o.s = Fake(host=Fake(owner=lambda do: Fake(OPEN={"drag"}) if do in ("drag", "sketch") else None))
     check("what others may not use", all(o.barred(dict(do=x)) for x in ("remember", "forget", "feedback", "undo", "timer", "agents", "sketch", "listen")) and all(o.barred(dict(do="pc", act=x)) for x in ("shut down", "close", "mute", "volume", "close tab"))

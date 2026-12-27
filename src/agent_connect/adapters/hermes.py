@@ -122,7 +122,7 @@ class HermesAdapter(Adapter):
         self._argv = argv
         self._factory = factory
         self._lock = threading.RLock()
-        self._closed = self._broken = False
+        self._closed = self._broken = self._dirty = False
         self._forget_epoch = 0
         self._file = self._bound = self._saved = None
         self._chats = {}
@@ -174,19 +174,25 @@ class HermesAdapter(Adapter):
             self._chats.clear()
             self._broken = True
 
-    def _save(self):
+    def _save(self, *, changed=True):
         if not self._chats:
             self._bound = None
-        if self._file and (self._chats or self._saved is not None):
-            from .. import link_files
+        if not self._file:
+            return
+        from .. import link_files
+        # A cutoff that matches nothing must still detect other writers, but
+        # leave older records byte for byte. Retry a previously failed write.
+        self._dirty = changed or self._dirty
+        after = self._saved
+        if self._dirty:
             chats = [dict(id=c.id, title=c.title, cwd=c.cwd, binding=c.binding, updated=c.updated)
                      for c in self._chats.values()]
             after = json.dumps(dict(profile=str(self._bound), chats=chats)).encode() if chats else None
-            try:
-                link_files.commit([(self._file, self._saved, after)])
-            except link_files.FileError:
-                raise ConnectError("I couldn't update the local Hermes chat list. Check for changes or file permissions.") from None
-            self._saved = after
+        try:
+            link_files.commit([(self._file, self._saved, after)])
+        except link_files.FileError:
+            raise ConnectError("I couldn't update the local Hermes chat list. Check for changes or file permissions.") from None
+        self._saved, self._dirty = after, False
 
     def _until_forget(self, cancelled):
         # session/new and session/load can return after Forget has removed the local references.
@@ -395,7 +401,7 @@ class HermesAdapter(Adapter):
                 if turn.cancelled or self._chats.get(c.id) is not c:
                     raise ConnectError("Stopped before sending to Hermes.")
             result = turn.wire.rpc("session/prompt", dict(sessionId=c.id, prompt=[dict(type="text", text=prompt)]),
-                                   timeout=12 * 3600, update=update)
+                                   timeout=12 * 3600, update=update, cancelled=lambda: turn.cancelled)
             if result.get("stopReason") != "end_turn":
                 raise ConnectError("Hermes stopped before finishing. Check the chat before trying again.")
             turn.seen = True
@@ -492,7 +498,7 @@ class HermesAdapter(Adapter):
                     del self._chats[c.id]
                 if not since:
                     self._broken = False
-                self._save()  # also retry a removal whose previous write failed
+                self._save(changed=bool(remove) or not since)
         finally:
             for c in remove:
                 self._cancel(c.turn)

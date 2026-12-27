@@ -30,10 +30,19 @@ def thread(id, title, seen, project="p1", **more):
 
 
 def transcript(ident, talk):
-    return dict(threadId=ident, items=[dict(sourceThreadId=ident, visibility="local",
-                item=dict(threadId=ident, runId=f"r{i}", type=kind, startedAt=iso(1), messageId=f"m{i}",
-                          **({"prompt": "Run git push?"} if text is None else {"text": text})))
-                for i, (kind, text) in enumerate(talk, 1)])
+    items, run = [], "r1"
+    for i, (kind, text) in enumerate(talk, 1):
+        if kind == "user_message":
+            run = f"r{i}"
+        item = dict(threadId=ident, runId=run, type=kind, startedAt=iso(1), messageId=f"m{i}")
+        item.update(text if isinstance(text, dict) else {"prompt": "Run git push?"} if text is None else {"text": text})
+        items.append(dict(sourceThreadId=ident, visibility="local", item=item))
+    return dict(threadId=ident, items=items)
+
+
+def question(ident, *choices):
+    return dict(requestId=ident, status="waiting", questions=[dict(id="color", header="Color", question="Which color?",
+                allowCustomAnswer=False, options=[dict(label=c, value=c.lower(), description=c) for c in choices])])
 
 
 def with_launch(ad, shell, action, change=None):
@@ -65,7 +74,7 @@ class World:
         self.projects = [dict(id="p1", title="lamp-shop", workspaceRoot=str(HOME / "code" / "lamp-shop"), defaultModelSelection=dict(instanceId="codex", model="gpt-6.3")),
                          dict(id="p2", title="weather notes", workspaceRoot=str(HOME / "code" / "weather"))]
         self.threads = [thread("a1", "Login page", 5), thread("b2", "Fix the Firefox menu", 60, status="running", modelSelection=dict(instanceId="claudeAgent", model="opus[1m]")),
-                        thread("c3", "Price list", 300, latestRunCompletedAt=iso(300)), thread("mcp:d4", "Nightly report", 4000, project="p2", pendingRuntimeRequest=dict(id="q", blocking=True)),
+                        thread("c3", "Price list", 300, latestRunCompletedAt=iso(300)), thread("mcp:d4", "Nightly report", 4000, project="p2", pendingRuntimeRequest=dict(id="q", kind="command_execution", blocking=True)),
                         thread("e5", "Old login idea", 8 * 86400), thread(PRICE_HELPER, "A helper of the price list", 20, lineage=dict(relationshipToParent="subagent", rootThreadId="c3")),
                         thread("z9", "Put away", 1, archivedAt=iso(10))]
         self.visits = 0; self.old = False; self.talk, self.tokens, self.calls, self.opened, self.asked, self.protocol = {}, set(), [], [], [], "2"
@@ -80,8 +89,12 @@ class World:
         if args[:2] == ["thread", "send"]:
             if args[2] not in {t["id"] for t in self.threads}:
                 return "Error: The thread was not found. (404)\n    at somewhere"
+            pending = next(t for t in self.threads if t["id"] == args[2]).get("pendingRuntimeRequest")
+            if pending:
+                return dict(threadId=args[2], requestId=pending["id"], delivery="answered")
             self.talk.setdefault(args[2], []).append(("user_message", text))
-            return dict(threadId=args[2], messageId=f"m{len(self.talk[args[2]])}", delivery="started", runId="r1", status="running")
+            i = len(self.talk[args[2]])
+            return dict(threadId=args[2], messageId=f"m{i}", delivery="started", runId=f"r{i}", status="running")
         if args[:2] == ["thread", "start"]:
             if "--generate-title" in args and self.old: return "Error: Unknown flag --generate-title"
             name = args[args.index("--title") + 1] if "--title" in args else text.splitlines()[0]
@@ -466,7 +479,7 @@ def send_cancellation():
         return command
 
     with patch.object(a, "_runtime"), patch.object(a, "available", return_value=True), patch.object(T, "subprocess") as process:
-        process.run.return_value = SimpleNamespace(returncode=0, stdout=b'{"threadId":"mcp:d4","messageId":"m1","delivery":"started"}')
+        process.run.return_value = SimpleNamespace(returncode=0, stdout=b'{"threadId":"mcp:d4","messageId":"m1","runId":"r1","delivery":"started"}')
         with patch.object(a, "_command", lookup):
             result = says(lambda: a.send(row, text, cancelled=stopped.is_set))
         check("Stop during command lookup prevents starting T3",
@@ -543,6 +556,7 @@ def provider_and_receipts():
     target["modelSelection"]["instanceId"] = "hermes"
     check("a different Hermes instance cannot receive this send", "changed" in says(lambda: ad.send(row, "Check")) and len(calls) == n)
     target["pendingRuntimeRequest"] = dict(id="q1", kind="user_input")
+    ad._get = lambda path: transcript("h", [("user_input_request", question("q1", "Red", "Blue"))])
     row = next(r for r in ad.list() if r["id"] == "h")
     target["pendingRuntimeRequest"]["id"] = "q2"
     check("a replacement question cannot receive an old answer", "changed" in says(lambda: ad.send(row, "Red")) and len(calls) == n)
@@ -556,10 +570,11 @@ def provider_and_receipts():
     reply["requestId"] = "q2"
     check("an answer to a different question is unverified", "could not verify" in says(lambda: ad.send(row, "Red")))
     row = ad.list()[0]
-    for reply in (dict(threadId="h", messageId="m"), dict(threadId="d"), dict(threadId="d", delivery="answered", requestId="q1")):
+    for reply in (dict(threadId="h", messageId="m"), dict(threadId="d"), dict(threadId="d", delivery="answered", requestId="q1"),
+                  dict(threadId="d", messageId="m", delivery="queued")):
         n = len(calls)
         check("a mismatched send receipt is not retried", "could not verify" in says(lambda: ad.send(row, "Red")) and len(calls) == n + 1)
-    reply = dict(threadId="d", messageId="m2", delivery="queued")
+    reply = dict(threadId="d", messageId="m2", runId="r2", delivery="queued")
     receipt = ad.send(row, "Red")
     older = dict(role="user", client="m1", text="Red", at=time.time())
     check("same text with a different message id is not our delivery", ad._mine(row, receipt, [older])[0] == -1)
@@ -574,6 +589,105 @@ def provider_and_receipts():
             outcome = says(lambda: ad.new("Check", cwd="p1"))
             check("a lost or malformed result cannot retry or offer a later send", outcome.startswith("ConnectError:") and
                   "could not verify" in outcome and run.call_count == 1, outcome)
+
+
+def receipt_turns():
+    """The desktop can send another message while TerpPilot is waiting for a reply."""
+    ad = T.T3Adapter(str(HOME))
+    target = thread("one", "Lamp", 3, status="running")
+    ad._shell = lambda: dict(projects=W.projects, threads=[target])
+    ad._runtime = lambda: {}
+    ad._t3 = lambda *args, **kw: dict(threadId="one", messageId="m1", runId="r1", delivery="queued")
+    row = ad.list()[0]
+    receipt = json.loads(json.dumps(ad.send(row, "Check the lamp")))
+    doc = transcript("one", [("user_message", "Check the lamp"), ("assistant_message", "Lamp is off"),
+                             ("user_message", "What about the hall?"), ("assistant_message", "Hall is on")])
+    ad._get = lambda path: doc
+    first, answer, second, later = doc["items"]
+    first["visibility"] = "inherited"
+    check("a parent's matching ID does not acknowledge a queued message", ad.landed(row, receipt) == "queued")
+    first.update(visibility="local", sourceThreadId="parent")
+    check("a mismatched source does not acknowledge it either", ad.landed(row, receipt) == "queued")
+    first.update(sourceThreadId="one")
+    first["item"]["runId"] = None
+    check("a queue entry with no assigned run is still pending", ad.landed(row, receipt) == "queued")
+    first["item"]["runId"] = "r1"
+    target.update(status="completed", latestRunId="r3")
+    check("a resumed send gets its own reply even after another client wrote in the same thread",
+          receipt["runId"] == "r1" and ad.landed(row, receipt) == "landed"
+          and ad.answer(row, receipt) == dict(seen=True, done=True, text="Lamp is off")
+          and ad._mine(row, receipt)[1][-1]["role"] == "user")
+    legacy = dict(receipt)
+    del legacy["runId"]
+    check("an older receipt recovers the run only by its unique native message", ad.answer(row, legacy)["text"] == "Lamp is off")
+    check("a mismatched run cannot acknowledge this message",
+          "which run" in says(lambda: ad.landed(row, dict(receipt, runId="r3"))))
+    doc["items"] = [first, dict(first), later]
+    check("duplicate local IDs are ambiguous", "which run" in says(lambda: ad.landed(row, receipt)))
+    doc["items"] = [first, dict(answer, visibility="inherited"), later, second, dict(answer)]
+    check("inherited, unrelated and post-boundary answers cannot stand in", ad.answer(row, receipt)["text"] == "")
+    doc["items"] = [first, *[dict(answer) for _ in range(1500)], answer]
+    check("the native anchor survives long transcripts", ad.answer(row, receipt)["text"] == "Lamp is off")
+    doc["items"] = [dict(first, item=dict(first["item"], messageId=None))]
+    check("same words without a message ID never prove delivery", not ad.landed(row, receipt))
+
+
+def question_receipts():
+    ad, sent = T.T3Adapter(str(HOME)), []
+    ask = dict(id="q1", kind="user_input", blocking=True)
+    target = thread("one", "Lamp", 3, pendingRuntimeRequest=ask)
+    ad._shell = lambda: dict(projects=W.projects, threads=[target])
+    ad._runtime = lambda: {}
+    ad._t3 = lambda *args, **kw: sent.append(kw["text"]) or dict(threadId="one", requestId="q1", delivery="answered")
+    doc = transcript("one", [("user_message", "Red"), ("assistant_message", "Earlier"),
+                             ("user_input_request", question("q1", "Red", "Blue"))])
+    ad._get = lambda path: doc
+    row = ad.list()[0]
+    send = lambda text="Red", **kw: ad.send(row, text, sender=agents.ME, note=agents.NOTE, **kw)
+    receipt = json.loads(json.dumps(send()))
+    check("a verified fixed choice receives exactly the option, with the request and run in its receipt",
+          sent == ["Red"] and receipt["requestId"] == "q1" and receipt["runId"] == "r1" and receipt["id"] is None)
+    entry = doc["items"][-1]
+    item = entry["item"]
+    item.update(status="completed")
+    target["pendingRuntimeRequest"] = None
+    doc["items"].extend(transcript("one", [("assistant_message", "Now red"), ("user_message", "Next"),
+                                            ("assistant_message", "Different")])["items"])
+    check("question acknowledgement survives a reload without an echoed user message",
+          ad.landed(row, receipt) == "landed" and ad.answer(row, receipt)["text"] == "Now red")
+    entry["visibility"] = "inherited"
+    check("an older user message with the same words cannot acknowledge the question", not ad.landed(row, receipt))
+    entry["visibility"] = "local"
+    del doc["items"][3:]
+    target["pendingRuntimeRequest"] = ask
+    check("resolved questions cannot receive a second answer", "answer that question" in says(send) and len(sent) == 1)
+    item["status"] = "waiting"
+    choice = item["questions"][0]
+    check("a non-option never becomes a fixed choice", "answer that question" in says(lambda: send("Purple")) and len(sent) == 1)
+    choice["options"].append(dict(label="Red", value="other"))
+    check("ambiguous option labels stay in T3", "answer that question" in says(send) and len(sent) == 1)
+    choice["options"].pop()
+    choice["allowCustomAnswer"] = True
+    send("Try purple")
+    check("a free response retains its sender", sent[-1] == T.frame_text("Try purple", agents.ME, agents.NOTE))
+    for kind in ("command_execution", "approval", None):
+        ask["kind"] = kind
+        check(f"{kind!r} cannot take a voice choice", "handle that request" in says(
+              lambda: ad.send(ad.list()[0], "Red")) and len(sent) == 2)
+    ask["kind"] = "user_input"
+    item["type"] = "approval_request"
+    check("a shell question cannot override a transcript permission", "answer that question" in says(send) and len(sent) == 2)
+    item["type"] = "user_input_request"
+    target.update(activeRunId="new-run")
+    check("a different active run cannot take a voice choice", "changed" in says(send) and len(sent) == 2)
+    target.pop("activeRunId")
+    ad._get = lambda path: ask.update(id="replacement") or doc
+    check("replacement while reading options stops the send", "changed" in says(send) and len(sent) == 2)
+    ask["id"] = "q1"
+    stopped = threading.Event()
+    ad._get = lambda path: stopped.set() or doc
+    check("Stop during the extra question read still wins", "Stopped" in says(lambda: send(cancelled=stopped.is_set))
+          and len(sent) == 2)
 
 
 def custom_providers():
@@ -617,6 +731,9 @@ def custom_providers():
             check("a false ACP match cannot select Hermes", ad.launch_key("p1")[0] != "hermes" and
                   "Pick it once" in says(lambda: ad.new("Ask", cwd="p1", model="Hermes")) and len(calls) == n, bad)
         entry.update(config=cfg, enabled=False)
+        disabled = next(r for r in ad.list() if r["id"] == "h")
+        check("disabling an instance does not erase the Hermes privacy label", disabled["by"] == "hermes"
+              and "changed" in says(lambda: ad.send(disabled, "Ask")) and len(calls) == n)
         check("a disabled instance cannot receive a send or launch", "changed" in says(lambda: ad.send(row, "Ask")) and
               "disabled" in says(lambda: ad.new("Ask", cwd="p1")) and len(calls) == n)
         entry.update(config=dict(cfg, commandPath="python.exe"), enabled=True)
@@ -650,6 +767,11 @@ def custom_providers():
               lambda: ad.new("Check", cwd="p1", expected_provider=key)) and len(calls) == n)
         selected.update(model="team/model")
         local["providerInstances"] = {instance: dict(enabled=False)}
+        shell["threads"].append(thread("h", "Tidy", 1, modelSelection=selected))
+        disabled = ad.list()[0]
+        check("project-disabled Hermes keeps its badge and privacy rule, including after refresh",
+              disabled["by"] == "hermes" and "changed" in says(lambda: ad.send(disabled, "Check")) and len(calls) == n)
+        shell["threads"].clear()
         check("a project-disabled provider receives nothing", "disabled" in says(lambda: ad.new("Check", cwd="p1"))
               and len(calls) == n)
         del local["providerInstances"]
@@ -755,7 +877,7 @@ def bound_references():
     source = thread("one", "Original", 4)
     shell = dict(projects=[dict(W.projects[0])], threads=[source, dict(source, id="two")])
     ad._shell = lambda old=0: shell
-    ad._t3 = lambda *args, **kw: calls.append(args) or dict(threadId="one", messageId="m1", delivery="started")
+    ad._t3 = lambda *args, **kw: calls.append(args) or dict(threadId="one", messageId="m1", runId="r1", delivery="started")
     ad._get = lambda path: reads.append(path) or transcript("one", [("user_message", "Hello")])
     row = json.loads(json.dumps(ad.list()[0]))
     receipt = json.loads(json.dumps(ad.send(row, "Hello")))
@@ -808,11 +930,16 @@ def connection():
     W.protocol = "3"; check("a version that speaks differently is told as that", "speaks differently" in says(a.list), says(a.list)); W.protocol = "2"
     msgs = a.read(rows["c3"]); check("what was said there, without what it only thought", [(m["role"], m["text"]) for m in msgs] == [("user", "What does the lamp cost?"), ("agent", "Nine dollars.")], msgs)
     check("a step that waits for his OK is no answer", a.read(rows["mcp:d4"])[-1]["role"] == "tools", a.read(rows["mcp:d4"]))
+    check("a message cannot answer a permission request", "handle that request" in says(lambda: a.send(rows["mcp:d4"], "Yes")))
+    pending = W.threads[3].pop("pendingRuntimeRequest")
+    rows["mcp:d4"] = next(r for r in a.list() if r["id"] == "mcp:d4")
 
     nasty = 'Is 100% of %PATH% & "calc" ok?\nSecond line: ä ✓ ^ ! | > x'
     r = a.send(rows["mcp:d4"], nasty, sender="TerpPilot", note="for him"); args, text = W.calls[-1]
     check("his words go in to the letter, and never on the command line", nasty in text and "\r" not in text and args == ["thread", "send", "mcp:d4", "-"], (args, text))
     check("it is there, and by its right name", a.landed(rows["mcp:d4"], r) and a.read(rows["mcp:d4"])[-1]["sender"] == "TerpPilot", a.read(rows["mcp:d4"])[-1])
+    W.threads[3]["pendingRuntimeRequest"] = pending
+    rows["mcp:d4"] = next(r for r in a.list() if r["id"] == "mcp:d4")
     n = len(W.calls); check("an id that could be an order is refused before anything starts", "not the id" in says(lambda: a.send(dict(rows["a1"], id="x&calc"), "hi")) and len(W.calls) == n)
     check("a missing thread is detected before dispatch", says(lambda: a.send(dict(rows["a1"], id="gone"), "hi")) == "ConnectError: t3: that thread is gone" and len(W.calls) == n)
 
@@ -932,6 +1059,8 @@ def stands():
 
 def sends():
     sent = lambda: [c for c in W.calls if c[0][:2] == ["thread", "send"]]
+    # The permission was handled in T3. This thread now has a plan to review.
+    W.threads[3].update(pendingRuntimeRequest=None, hasActionableProposedPlan=True)
     # he clicked on another thread after the last look: "this" is the one that he sees now
     a, h, g, *_ = made("tell this thread in t3 code to run the tests", at="a1"); g.read(); g.at = "c3"; a.serve(dict(act="send", to="this thread in T3 Code", text="Run the tests"), g); check("this thread is the one that is open now", sent()[-1][0][2] == "c3", sent()[-1])
     n, late = len(sent()), a.hub.list; a.hub.list = lambda **k: [dict(x, ok=False, why="it did not answer in time") if x["app"] == "t3" else x for x in late(**k)]
@@ -952,10 +1081,13 @@ def sends():
     a.latest = dict(conv=dict(app="codex", id="x", title="Old"), told=time.time() - 5); a.about_these([1, 2]); check("several were named after an answer: none of them is meant", a.lately() is None, a.lately()); a.latest = None
     # an umlaut makes no word of the screen his own
     h.terppilot = SimpleNamespace(window=SimpleNamespace(app="Word.exe", url="", text="Die Budget\u00fcbersicht")); h.said = "tell the price list thread in t3 code to run the tests"; h.asked = []; says(lambda: a.serve(dict(act="send", to="Price list in T3 Code", text="Run the tests Budget\u00fcbersicht"), g)); check("a word from the screen in another alphabet: he sees it first", h.asked, sent()[-1])
-    a, h, g, *_ = made("tell the claude thread in t3 code that is waiting for me to go on", yes=True); W.threads[3]["modelSelection"] = dict(instanceId="codex", model="gpt-6.3"); W.threads[1]["pendingRuntimeRequest"] = dict(id="q", blocking=True)
+    a, h, g, *_ = made("tell the claude thread in t3 code that is waiting for me to go on", yes=True); W.threads[3]["modelSelection"] = dict(instanceId="codex", model="gpt-6.3"); W.threads[1]["pendingRuntimeRequest"] = dict(id="q", kind="user_input", blocking=True)
+    before = W.talk.get("b2", [])
+    W.talk["b2"] = before + [("user_input_request", question("q", "Go on", "Stop"))]
     a.hub.apps["claude"].rows.append(("w1", "Waits in Claude itself", NEEDS_YOU, 1, "")); a.serve(dict(act="send", to="the Claude thread in T3 Code that is waiting for me", text="Go on"), g); check("the Claude one in T3 Code that waits: not one in the Claude app", sent()[-1][0][2] == "b2", sent()[-1]); n = len(sent())
     check("two wait: he is asked which, and nothing goes out", "Which one in T3 Code: " in says(lambda: a.serve(dict(act="send", to="the thread in T3 Code that is waiting for me", text="Go on"), g)) and len(sent()) == n, says(lambda: a.serve(dict(act="send", to="the thread in T3 Code that is waiting for me", text="Go on"), g)))
     g.at = "mcp:d4"; g.url = ""; check("also when one of the two is the open one", "Which one in T3 Code: " in says(lambda: a.serve(dict(act="send", to="the waiting thread in T3 Code", text="Go on"), g)) and len(sent()) == n, says(lambda: a.serve(dict(act="send", to="the waiting thread in T3 Code", text="Go on"), g))); W.threads[1].pop("pendingRuntimeRequest")
+    W.talk["b2"] = before
     a, h, g, *_ = made("tell the other thread to run the tests"); n = len(sent()); first = a.find("the other thread")["title"]
     check("to the other thread: he sees which one it is and says yes first", says(lambda: a.serve(dict(act="send", to="the other thread", text="Run the tests"), g)).startswith("Declined") and len(sent()) == n and first in h.asked[-1] and "Run the tests" in h.asked[-1], h.asked)
     h.yes = True; said = a.serve(dict(act="send", to="the other thread", text="Run the tests"), g); check("after his yes it is there", len(sent()) == n + 1 and "Run the tests" in sent()[-1][1] and agents.short(first) in said, said)
@@ -1154,6 +1286,8 @@ def last_hour():
 if __name__ == "__main__":
     send_cancellation()
     new_cancellation()
+    receipt_turns()
+    question_receipts()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
     thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

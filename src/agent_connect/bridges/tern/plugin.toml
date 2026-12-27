@@ -1,7 +1,7 @@
 schema = 1
 id = "terppilot"
 name = "TerpPilot"
-version = "1.0.0"
+version = "2.0.0"
 description = "Reach the agents in Tern by voice, through TerpPilot on this PC."
 icon = "mic"
 window = "window.luau"

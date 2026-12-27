@@ -1,7 +1,6 @@
 """Handing one message to a bridge that runs inside another program (bridges/): a file in a folder both can see.
 
-Whoever deletes the file owns the message. So it is never delivered twice, and when nobody took it this side
-knows for certain that it did not go out.
+Removing the letter decides who owns it. Only a receipt tells us what the bridge did with it.
 """
 from __future__ import annotations
 
@@ -15,6 +14,14 @@ from .core import ConnectError
 
 LIMIT = 200_000     # letters
 STOPPED = "Stopped, so nothing was sent."
+POLL, WITHDRAW, RECEIPT = .03, .5, 5.0
+
+
+class Uncertain(ConnectError):
+    """The bridge may have acted. Never automatically resend this request."""
+
+    def __init__(self, app):
+        super().__init__(f"{app}: I couldn't confirm delivery. Look there before you try again")
 
 
 def load(path: str) -> Optional[dict]:
@@ -39,49 +46,80 @@ def write(path: str, text: str) -> None:
             os.remove(tmp)
 
 
+def _away(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _withdraw(base: str, app: str, stopped: bool) -> None:
+    """Return only if the bridge won the claim. A Windows reader may briefly block deletion."""
+    end = time.monotonic() + WITHDRAW
+    marked = False
+    while True:
+        try:
+            os.remove(base + ".msg")
+        except FileNotFoundError:
+            return
+        except OSError:
+            if not marked:
+                try:
+                    write(base + ".stop", "stop")
+                    marked = True
+                except OSError:
+                    pass
+            if time.monotonic() >= end:
+                # Leave the veto for a delayed reader. It also checks the letter's deadline.
+                raise Uncertain(app) from None
+            time.sleep(POLL)
+        else:
+            if marked:
+                _away(base + ".stop")
+            raise ConnectError(STOPPED if stopped else f"{app}: it did not take the message, so nothing was sent. It may be busy or stuck")
+
+
 def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0, reply: bool = False, *, cancelled=None) -> dict:
-    """Returns once the bridge has it, with what it answered if there is to be a reply. Raises when it certainly did not take it."""
+    """One publication. OMP confirms acceptance with {"ok": true}. Tern returns an operation-specific reply."""
     if len(message["text"]) > LIMIT:
         raise ConnectError(f"{app}: that message is too long")
     base = os.path.join(folder, f"{name}.{secrets.token_hex(8)}")
     letter, refused, done = base + ".msg", base + ".no", base + ".yes"
     if cancelled and cancelled():
         raise ConnectError(STOPPED)
+    end = time.monotonic() + wait
+    now = int(time.time() * 1000)
     try:
-        write(letter, json.dumps(dict(message, v=1, at=int(time.time() * 1000)), ensure_ascii=False))
+        write(letter, json.dumps(dict(message, v=2 if app == "tern" else 1, at=now, until=now + int(wait * 1000)), ensure_ascii=False))
     except OSError as e:
         raise ConnectError(f"{app}: I could not hand the message over ({e.__class__.__name__})") from e
-    end = time.monotonic() + wait
     while os.path.exists(letter):
-        stopped = cancelled and cancelled()         # it can still be taken back until the other side has it
-        if stopped or time.monotonic() > end:
-            try:
-                os.remove(letter)
-            except FileNotFoundError:
-                break                               # taken in this very moment
-            except OSError:                         # being read right now: it decides within moments
-                end += .5
-                continue
-            raise ConnectError(STOPPED if stopped else f"{app}: it did not take the message, so nothing was sent. It may be busy or stuck")
-        time.sleep(.03)
-    end = time.monotonic() + (5 if reply else .3)   # a refusal is written right behind it
+        stopped = bool(cancelled and cancelled())
+        if stopped or time.monotonic() >= end:
+            _withdraw(base, app, stopped)
+            break
+        time.sleep(POLL)
+    end = time.monotonic() + RECEIPT
     while time.monotonic() < end:
-        if reply and (got := load(done)) is not None:
-            _away(done)
+        # Tern writes in place. A partial receipt may still become readable.
+        no, yes = os.path.exists(refused), os.path.exists(done)
+        if (no or yes) and (got := load(refused if no else done)) is not None:
+            if no:
+                _away(refused)
+            if yes:
+                _away(done)
+            _away(base + ".stop")
+            if (no and yes) or got.get("uncertain", False) is not False:
+                raise Uncertain(app)
+            if no:
+                why = got.get("why")
+                if got.get("ok") or not isinstance(why, str) or not why.strip():
+                    raise Uncertain(app)
+                raise ConnectError(f"{app}: the message was not sent: {why}" if message["text"] else f"{app}: {why}")
+            if not got or "why" in got or got.get("ok", reply) is not True:
+                raise Uncertain(app)
             return got
-        if os.path.exists(refused):
-            time.sleep(.03)                         # one that is written in place may not be whole yet
-            why = (load(refused) or {}).get("why") or "it was refused"
-            _away(refused)
-            raise ConnectError(f"{app}: the message was not sent: {why}" if message["text"] else f"{app}: {why}")
-        time.sleep(.03)
-    if reply:
-        raise ConnectError(f"{app}: it took that, but did not say what came of it. Look there before you try again")
-    return {}
-
-
-def _away(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
+        if cancelled and cancelled():
+            break
+        time.sleep(POLL)
+    raise Uncertain(app)

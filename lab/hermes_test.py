@@ -31,7 +31,9 @@ class FakeACP:
         self.session = None
         test.wires.append(self)
 
-    def rpc(self, method, params, timeout=20, *, update=None):
+    def rpc(self, method, params, timeout=20, *, update=None, cancelled=None):
+        if cancelled is not None and cancelled():
+            raise ConnectError("Stopped before sending to Hermes.")
         t = self.test
         self.calls.append(method)
         if method in ("session/new", "session/load"):
@@ -324,6 +326,15 @@ class Sessions(unittest.TestCase):
         with self.assertRaises(ConnectError):
             self.adapter().forget(1)
         self.assertEqual(path.read_bytes(), b'{"chats":{}}')
+
+    def test_no_date_matches_still_checks_for_another_writer(self):
+        with patch("time.time", return_value=10):
+            self.app.new(PROMPT, cwd=self.work, wait=True)
+        path = self.data / "hermes_chats.json"
+        path.write_bytes(b'{"chats":[]}')
+        with self.assertRaises(ConnectError):
+            self.app.forget(20)
+        self.assertEqual(path.read_bytes(), b'{"chats":[]}')
 
     def test_a_concurrent_edit_during_forget_is_reported_and_kept(self):
         self.app.new(PROMPT, cwd=self.work, wait=True)

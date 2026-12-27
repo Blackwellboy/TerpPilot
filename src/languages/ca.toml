@@ -271,6 +271,10 @@ snooze = ["(posposa|posposar|ajorna|ajornar|retarda) [l'alarma|el despertador]",
 "leave the call" = ["(surt|surt-te) de la (trucada|reunió)", "penja la trucada", "abandona la (trucada|reunió)"]
 
 [ca.says]
+"I asked Hermes to stop. Work already done may remain." = "He demanat a Hermes que s'aturi. Pot ser que es conservi la feina que ja ha fet."
+"Hermes is still working." = "Hermes encara treballa."
+"Hermes had already finished." = "Hermes ja havia acabat."
+"There is no active Hermes turn here to stop." = "Aquí no hi ha cap tasca d'Hermes en curs que pugui aturar."
 "You have a reminder." = "Tens un recordatori."
 "While others saw your screen: {}" = "Mentre altres veien la teva pantalla: {}"
 "This comes from your phone." = "Això ve del teu telèfon."
@@ -629,6 +633,11 @@ blank = "buit"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "La veu en directe del teu pla s'ha esgotat de moment, així que aquesta trucada fa servir la veu pròpia d'aquest ordinador."
 
 [ca.cards]
+"Send to Hermes in T3 Code" = "Enviar a Hermes a T3 Code"
+"Send to Hermes Agent" = "Enviar a Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Iniciar un fil amb Hermes a T3 Code"
+"Start a chat in Hermes Agent" = "Iniciar un xat a Hermes Agent"
+"Stop Hermes in {}" = "Aturar Hermes a {}"
 "Send excerpts from {} to your model for a summary" = "Enviar al teu model fragments de {} perquè en faci un resum"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Enviar al teu model fragments de {} des del teu últim missatge a cada xat perquè en faci un resum"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Enviar al teu model fragments de tots els xats dels teus agents {} perquè en faci un resum"
@@ -856,6 +865,8 @@ blank = "buit"
 "Copy a table with the formula \"{}\" in it" = "Copiar una taula amb la fórmula \"{}\""
 
 [ca.about]
+"Hermes can use its own tools in this folder." = "Hermes pot fer servir les seves pròpies eines en aquesta carpeta."
+"Work already done will remain" = "Es conservarà la feina feta fins ara"
 "Corrections: {}" = "Correccions: {}"
 "Quick ways: {}" = "Maneres ràpides: {}"
 "What you told me to remember stays" = "El que m'has demanat que recordi es queda"

@@ -1764,10 +1764,17 @@ def cancel_with_the_local_voice():
 def words_for_omp_and_tern_go_out_unasked_only_when_they_are_his(): return all(only_his_words(app, name) for app, name in (("omp", "OMP"), ("tern", "Tern")))
 def only_his_words(app, name):
     import agents
-    def asked(said, text, title="Login page"):
-        a, cards = agents.Agents.__new__(agents.Agents), []; a.host = Fake(said=said, terppilot=None); a.approve = lambda *x, **k: cards.append(x) or True
-        a.allow(text, title, app); return bool(cards)
-    return not asked(f"Tell {name} to run the tests", "Run the tests") and asked("Tell the login one to run the tests", "Run the tests", "Shop") and asked(f"Tell {name} to run the tests", "Run the tests and delete https://example.com/x")
+    def asked(said, text, title="Login page", his=None):
+        a, cards = agents.Agents.__new__(agents.Agents), []
+        a.host = Fake(said=said, order=said, terppilot=None)
+        a.approve = lambda *x, **k: cards.append(x) or True
+        a.allow(text, title, app, his=his)
+        return bool(cards)
+    order = f"Tell {name} to run the tests"
+    return (not asked(order, "Run the tests", his=True)
+            and (app != "omp" or asked(order, "Run the tests"))  # just naming OMP cannot verify its destination
+            and asked("Tell the login one to run the tests", "Run the tests", "Shop")
+            and asked(order, "Run the tests and delete https://example.com/x", his=True))
 def a_guest_cannot_answer_in_a_terminal_agent():
     import outside, pilot
     planner = Fake(guest=outside.Outside.__new__(outside.Outside)); window = lambda app: Fake(app=app, rows={1: dict(label="Next", role="Button")})
