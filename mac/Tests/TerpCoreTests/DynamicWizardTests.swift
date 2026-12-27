@@ -89,6 +89,46 @@ import Testing
         }
     }
 
+    @Test(arguments: ["continue", "replay", "edited disk", "different site", "stop"])
+    func continueAfterAQuestionKeepsTheVerifiedImageChoice(_ mode: String) async {
+        let s = wizard { $0.rows[3].id = 14 }
+        let question = "Ubuntu selected. Shall I continue?"
+        let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
+        let repeatChoice = ["replay", "different site", "stop"].contains(mode)
+        let (p, b) = pilot(Desk(s), [choose, ask] + (repeatChoice ? [choose] : []) + [disk, done])
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .ask && first?.say == question && b.asked.count == 2)
+        #expect(s.pressed == [2] && s.row(2)?.selected == true && s.row(14)?.value == "")
+        #expect(p.continuesPlan("Continue"))
+
+        p.forgetOpenedApp(keepPlan: true)
+        switch mode {
+        case "edited disk": s.rows[3].value = "64"
+        case "different site": s.url = "https://example.net/instances/new"
+        case "stop": p.halt()
+        default: break
+        }
+        let talk = ["user: \(goal)", "assistant: \(question)"]
+        let next = await p.run("Continue", talk: talk, direct: true)
+        if ["edited disk", "different site", "stop"].contains(mode) {
+            #expect(next?.status != .done)
+            // A second bare Continue must not fall through to a fresh attempt.
+            _ = await p.run("Continue", talk: talk, direct: true)
+            #expect(s.did == ["press Ubuntu"] && s.row(14)?.value == (mode == "edited disk" ? "64" : ""))
+        } else {
+            // The original request must be the active goal, even when it also appears in talk.
+            let prompt = b.asked.dropFirst(2).first ?? ""
+            #expect(prompt.contains("Goal: \(goal.json)"))
+            if mode == "replay" && next?.status != .done {
+                #expect(s.did == ["press Ubuntu"] && s.row(14)?.value == "")
+            } else {
+                #expect(next?.status == .done && s.row(14)?.value == "32")
+                #expect(s.did == ["press Ubuntu", "set Disk size=32"])
+            }
+        }
+        #expect(s.pressed == [2] && s.row(2)?.selected == true)
+    }
+
     @Test(arguments: ["user value", "same id", "different project", "ambiguous disk", "reselect", "submit",
                       "new destination", "button enabled"])
     func aRedrawCannotAuthorizeAnOverwriteOrSubmission(_ mode: String) async {

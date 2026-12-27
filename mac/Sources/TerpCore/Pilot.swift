@@ -2790,6 +2790,17 @@ public final class Pilot: @unchecked Sendable {
             if previous != nil { stalePlan() }
             return halted ? finish(.stopped, "", aloud: false) : finish(.ask, "The form changed. Please tell me what to do here.")
         }
+        func keepCheckedPlan() -> PlanProgress.Pause? {
+            guard resumable, !hadRepair, !failed, !held, !changedDraft, granted.isEmpty, let version,
+                  let pause = progress.pause(goal, ran, on: screen, prior: previous),
+                  desktop.current()?.key == screen?.key else { return nil }
+            return lock.withLock {
+                guard !self._halted, version == pauseVersion else { return nil }
+                paused = pause
+                lostOffer = false
+                return pause
+            }
+        }
         // Same allowance for a stalled plan. Only a new edit read back in
         // its intended field can renew it. Guests and watches get no renewals.
         while turn - progress.last < (eyes ? 30 : 6) {
@@ -3038,7 +3049,12 @@ public final class Pilot: @unchecked Sendable {
             } else if trouble == nil, let e = ending {
                 switch kind {
                 case "answer": return finish(.answer, e.say)
-                case "ask": return finish(.ask, e.say)
+                case "ask":
+                    // After a verified radio choice a planner may ask whether
+                    // to continue. A direct Continue must revalidate the draft,
+                    // not start over and press the selected radio again.
+                    let saved = choice != nil && keepCheckedPlan() != nil
+                    return finish(.ask, e.say, keepingPlan: saved)
                 case "fail": return finish(.fail, e.say.isEmpty ? "I can't do that here." : e.say)
                 case "play":
                     if once != nil { brain.fresh() }
@@ -3163,18 +3179,8 @@ public final class Pilot: @unchecked Sendable {
             prompt = continuation + aftermath() + statusLine + backLine + tools
                 + "Steps that already ran (do not repeat them blindly): [\(history.joined(separator: ","))]\nThe goal is still: \(goal.json)\nThe window now:\n\(shown)\(places(offered))\nContinue with the same goal."
         }
-        if resumable, !hadRepair, !failed, !held, granted.isEmpty, let version,
-           let pause = progress.pause(goal, ran, on: screen, prior: previous),
-           desktop.current()?.key == screen?.key {
-            let kept = lock.withLock {
-                guard !self._halted, version == pauseVersion else { return false }
-                paused = pause
-                lostOffer = false
-                return true
-            }
-            if kept {
-                return finish(.unproven, "I checked \(pause.checked) edits, then stopped making progress. Say “keep going” here to continue.", keepingPlan: true)
-            }
+        if let pause = keepCheckedPlan() {
+            return finish(.unproven, "I checked \(pause.checked) edits, then stopped making progress. Say “keep going” here to continue.", keepingPlan: true)
         }
         return finish(.unproven, "I couldn't verify more progress. Please check the window.")
     }
