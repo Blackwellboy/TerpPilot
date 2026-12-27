@@ -51,9 +51,9 @@ SWITCH = re.compile(r"(?:(?:switch|turn) (?P<a>on|off) |(?P<b>enable|disable) |(
 IT = (r"(?:(?:all (?:of )?)?(?:that|this|it|(?:these|those) steps)|"
       r"(?:only )?(?:what|everything|the thing|the way|(?:the|these|those) steps|the (?:demo|demonstration|workflow)) (?P<who>we|i|you)(?: have| had|'ve|'d)? (?:just |all )?"
       r"(?:did|done|do|made|(?P<shown>(?:showed|shown)(?: you)?|demonstrated(?: to you)?)|worked on)(?: (?:this|that|it|there))?(?: (?:just now|here|today))?(?: only)?|"
-      r"(?P<demo>(?:only )?(?:my|the) (?:last |recent )?(?:demo|demonstration)(?: only)?)|"
+      r"(?P<demo>(?:only )?(?:my|the|this|that) (?:last |recent )?(?:demo|demonstration)(?: only)?)|"
       r"(?:the|my|our) last (?:request|thing|one|job|task))")
-MORE = r"(?P<more> (?:called|named|call|name|leave|and|but|for|that|which|with|without|so|only|to) .+)?"
+MORE = r"(?P<more> (?:called|named|call|name|leave|and|plus|using|but|for|that|which|with|without|so|only|to) .+)?"
 MAKE = [re.compile(x) for x in (rf"(?:make|create|write|build) (?:me )?(?:a |another )?(?:new )?skill (?:out of|of|from|based on) (?P<it>{IT}){MORE}", rf"(?:turn|make|save|keep|remember|store|write down) (?P<it>{IT}) (?:into |to |as )?(?:a |another )?(?:new )?skill{MORE}")]
 CALLED = re.compile(r"(?:^| )(?:and )?(?:called|named|(?:call|name) (?:it|that|this)) (?P<name>.+?)(?= (?:but|and|with|without|so|only|that|which) |$)")
 ANEW = re.compile(rf"(?i)\b(?:an?|another|eine?n?|noch eine?n?|una?|une|uma|um)\W+(?:(?:brand )?new\W+|neue\w*\W+|nuev\w+\W+|nouvel\w*\W+|nuov\w+\W+|nov\w+\W+)?{WORD}\b")          # "write a skill for release notes" is not about the one he has
@@ -371,6 +371,37 @@ def made_of(text):
     return next((m for r in MAKE if (m := r.fullmatch(text))), None) if "skill" in text else None
 
 
+# Only explicit source clauses can add history to a demonstration. A name
+# such as "what I showed you" is not a source, nor is an example in quotes.
+DEMO_WORDS = (r"(?:(?:my|the|this|that) (?:last |recent )?(?:demo|demonstration)"
+              r"|what i (?:just )?(?:showed|demonstrated)(?: to)?(?: you)?)\b")
+DEMO_SOURCE = re.compile(r"\b(?:and|with|plus|using|(?:but )?(?:only |just )?use|from|based on|just|only) "
+                         r"(?:(?:only|just) )?" + DEMO_WORDS)
+NO_DEMO = re.compile(r"\b(?:without|not|never|don't|skip|ignore|leave out|exclude) "
+                     r"(?:(?:use|using|include|including) )?" + DEMO_WORDS)
+HISTORY_SOURCE = re.compile(r"^ (?:and|plus|with) (?:also )?(?:what we (?:just )?did|(?:the|my|our) last (?:task|job)|(?:our |the )?recent history)\b")
+
+
+def demonstration(last, text):
+    """Return the sources the user named, independent of the planner's skill step."""
+    if last:
+        more = last["more"] or ""
+        if NO_DEMO.search(more):
+            return "clarify" if last["demo"] or last["shown"] else "history"
+        if last["who"] == "we" and "only" in last["it"].split():
+            return "history"
+        if last["demo"] or last["who"] == "i" and last["shown"]:
+            return "both" if "only" not in last["it"].split() and HISTORY_SOURCE.match(more) else "demo"
+        if DEMO_SOURCE.search(more):
+            if last["who"] == "we" and re.match(r" (?:and|plus|with) ", more) and "only" not in more.split():
+                return "both"
+            return "demo"
+    elif NO_DEMO.search(text):
+        return "clarify"
+    elif DEMO_SOURCE.search(text):
+        return "demo"
+
+
 def called_in(more):
     """The name in "... called weekly report, but without the greeting"."""
     m = CALLED.search(more or "")
@@ -625,7 +656,12 @@ class Skills:
         """What he showed by hand a moment ago, in plain words, with the parts that change."""
         teach = getattr(self.host, "addons", {}).get("teach")
         try:
-            r = teach and (teach.draft or teach.shown())
+            # The planner can reach this before Teach.quick retires its five-minute draft.
+            r = teach and teach.draft
+            if r and (not isinstance(r.get("at"), (int, float)) or not 0 <= time.time() - r["at"] <= 300):
+                return None
+            if teach and not r:
+                r = teach.shown()
             return dict(he_showed_by_hand=[privacy.scrub(x) for x in teach.lines(r)], **(dict(changes_each_time=list(r["blanks"])) if r["blanks"] else {})) if r else None
         except (AttributeError, KeyError):      # routines are switched off
             return None
@@ -636,14 +672,17 @@ class Skills:
         if getattr(L, "guest", None) or not SKILL.search(said):
             raise pc.Trouble("he did not ask for a skill himself")
         goal = str(getattr(L, "goal", "") or said)
-        last = made_of(reflex.plain(reflex.LITERAL.sub(reflex.HELD, goal)))
-        shown = self.taught()
-        if last and (last["demo"] or last["who"] == "i" and last["shown"]):       # his demonstration alone, even when the planner asked for the draft
-            if not shown or not shown["he_showed_by_hand"]:
-                return "I have no recent demonstration. Say watch me do this and show me again."
-            did = []
-        else:
-            did = self.lately()
+        text = reflex.plain(reflex.LITERAL.sub(reflex.HELD, goal))
+        last = made_of(text)
+        sources = demonstration(last, text)
+        if sources == "clarify":
+            return "Which steps should I use for the skill?"
+        shown = None if sources == "history" else self.taught()
+        if sources in ("demo", "both") and (not shown or not shown["he_showed_by_hand"]):
+            return "I have no recent demonstration. Say watch me do this and show me again."
+        did = [] if sources == "demo" else self.lately()
+        if sources == "both" and not did:
+            return "I found the demonstration but not the recent task. Please show me both again."
         if last and not did and not shown:
             return "There is nothing from the last half hour to make a skill of. Do it once with me, or say watch me do this."
         self.host.push(t="step", text="Writing the skill", ok=True)
@@ -708,7 +747,7 @@ class Skills:
         there = lambda: self.all if getattr(window, "hasty", False) else self.there()          # he is still speaking, and his ears wait for this: no folder is read then
         if LIST.fullmatch(text):
             return dict(do="skill", act="list")
-        if (m := made_of(text)) and (not re.fullmatch(r"(?:all (?:of )?)?(?:that|this|it|these steps|those steps)", m["it"]) or self.taught() or self.lately(True)):         # "turn this into a skill" can also be about a page he looks at: then the model decides
+        if (m := made_of(text)) and (demonstration(m, text) or not re.fullmatch(r"(?:all (?:of )?)?(?:that|this|it|these steps|those steps)", m["it"]) or self.taught() or self.lately(True)):         # "turn this into a skill" can also be about a page he looks at: then the model decides
             return dict(do="skill", act="make", name=called_in(m["more"]), more=True)
         if (m := SWITCH.fullmatch(text)) and (x := next((x for x in there() if x.key == squash(m["name"])), None)):
             on = "on" in (m["a"], m["c"]) or m["b"] == "enable"
