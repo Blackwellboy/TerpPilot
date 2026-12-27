@@ -739,6 +739,7 @@ class Choices:
 
     def __init__(self, server):
         self.server, self.one, self.looks = server, threading.Lock(), threading.Lock()
+        self.waiting_look = threading.Lock()
         self.starts, self.halt = threading.Lock(), threading.Event()        # starts: held while the session is built, see app.py
         self.found, self.tried, self.doing, self.wish, self.lists = None, {}, None, {}, {}
         self.at, self.near, self.offers, self.engine = dict(ears=[], voice=[]), [], {}, None       # speech servers: the addresses he typed, those found at a port of their own, what is at each, and which engine talked on this PC before one did
@@ -787,10 +788,20 @@ class Choices:
     # ---- the page ---------------------------------------------------------
     def look(self, wide=False):
         """What is there. `wide`, when he asks for it himself: also at ports where nobody expects a model server."""
-        self.show()                             # at once what is known, then what is found
-        if not (self.looks.acquire(timeout=30) if wide else self.looks.acquire(blocking=False)):          # he pressed the button while it was looking by itself: then his look comes behind that
-            return
+        if wide:
+            if not self.looks.acquire(timeout=30):
+                return
+        else:
+            # 'Signed in' asks for an ordinary look. One can wait behind a scan
+            # that saw him signed out. Until it starts it covers all later requests.
+            if not self.waiting_look.acquire(blocking=False):
+                return
+            try:
+                self.looks.acquire()
+            finally:
+                self.waiting_look.release()
         try:
+            self.show()                         # publish both snapshots in scan order
             s, had = parts.shown(), self.found or {}
             places = {**SERVERS, **had.get("places", {}), **{m["address"]: "" for m in (*self.known.values(), s["brain"], s["thinker"]) if m.get("use") == "local" and m.get("address") and m["address"] not in SERVERS}}
             theirs = {*SPEECH, *self.near, *self.at["ears"], *self.at["voice"], s["ears"].get("address"), s["voice"].get("address")} - {None}
@@ -813,9 +824,9 @@ class Choices:
                 self.show()
                 self.found.update(together(ears=lambda: {n: heard_by(n) for n, _, _ in EARS if n != "off"}, voices=speech.names))
             self.settle()
+            self.show()
         finally:
             self.looks.release()
-        self.show()
 
     def settle(self):
         """He signed in after the health check: that line of it is right now. The others stay as they were found, until the next check."""
