@@ -358,9 +358,14 @@ def test_old_release_cannot_finish_a_new_hold(monkeypatch, stopped):
 
 def test_a_very_long_one_is_whole(hearing):
     e, got = hearing(lambda s: f"part{round(s)}")
-    feed(e, sound(1, .0005) + (sound(.2, .1) + sound(.1, .001)) * 95 + sound(2.5, .0005))        # with the small gaps that speech has
+    phrase = sound(.2, .1) + sound(.1, .001)
+    feed(e, sound(1, .0005) + phrase)
+    assert until(lambda: e.talking)
+    began = e.began
+    feed(e, phrase * 94 + sound(2.5, .0005))        # with the small gaps that speech has
     final = until(lambda: [x for x in got if x[1]], 8)
     assert len(final) == 1 and len(final[0][0].split()) == 2
+    assert e.began == began > 0
 
 
 def test_chinese_long_phrase_keeps_the_characters_together(hearing, monkeypatch):
@@ -484,6 +489,146 @@ def _dispatch(app):
         do, args, kwargs = app._line.get_nowait()
         do(*args, **kwargs)
     return app.voice_state
+
+
+@pytest.mark.parametrize("when", ["before", "during", "buffered", "after", "manual"])
+def test_short_answer_dates_from_the_first_window(monkeypatch, after_install, when):
+    """Five voiced windows are enough for 'yes', but too few for a hearing notification."""
+    from terp import app as application
+    app, opened = after_install
+    reading, release = threading.Event(), threading.Event()
+    replies = []
+
+    class Local(Reader):
+        def read(self, frames, language=""):
+            if not np.any(frames):  # warm-up
+                return ""
+            reading.set()
+            assert release.wait(3)
+            return "Yes."
+
+        def settle(self):
+            pass
+
+    monkeypatch.setattr(ears, "Local", Local)
+    app._open()
+    assert until(lambda: opened and app.parts.voice.ears.ready.is_set())
+    app.job, app.phase = application.Next("practice"), "working"
+    app.settings["manual_approval"] = when == "manual"
+    now = time.monotonic()
+    epoch = time.time() - now
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: epoch + now))
+
+    def play(frames):
+        nonlocal now
+        for frame in frames:
+            now += .02
+            opened[0].frame_end = now
+            opened[0].feed(frame)
+
+    try:
+        play(sound(.96, .0005))
+        if when in ("after", "manual"):
+            app._ask("Continue the practice?", replies.append)
+            play(sound(.16, .0005))
+        lead = .02 if when == "buffered" else .04
+        play(sound(lead, .01))
+        if when in ("during", "buffered"):
+            app._ask("Continue the practice?", replies.append)
+            now += .2   # the rest of the first window may arrive late
+        play(sound(.16 - lead, .01) + sound(.12, .0005))
+        assert reading.wait(1)
+        if when == "before":
+            app._ask("Continue the practice?", replies.append)
+        now += .2
+        release.set()
+        assert until(lambda: _dispatch(app) and app.partial == "Yes.")
+        play(sound(.6, .0005))
+        assert until(lambda: _dispatch(app) == "listening" and not app.partial)
+        assert replies == ([True] if when == "after" else [])
+        assert (app.phase == "holding") == (when != "after")
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("mode", ["soft", "held", "aged", "reset", "released", "next hold"])
+def test_voice_approval_dates_the_sound_kept_before_a_phrase(monkeypatch, mode):
+    from terp import app as application
+    monkeypatch.setattr(models, "have", lambda name: False)
+    now = time.monotonic()
+    epoch = time.time() - now
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: epoch + now))
+    app = application.Assistant(SimpleNamespace(settings={}, services=None, pilot=None, voice=None))
+    app.open, app.job = True, application.Next("practice")
+    replies, reads, heard = [], [], []
+    e = ears.Ears(lambda text, final: heard.append((text, final, e.began)))
+    # Three isolated peaks fall short of a phrase. The next two voiced
+    # windows will still include them unless they aged out or were dropped.
+    first = ["hold"] + [5000] * 5 + ["let go"] if mode == "released" else [5000, 0] * 3
+    gap = (["drop"] if mode == "reset" else []) + [0] * (16 if mode in ("aged", "next hold") else 2)
+    answer = [1000] * 4
+    if mode in ("held", "next hold"):
+        answer = ["hold", *answer, "let go"]
+    frames = iter([0] * 20 + first + ["ask"] + gap + answer + [0] * 42)
+
+    def get():
+        nonlocal now
+        if not e.sound.empty():
+            return e.sound.get_nowait()
+        x = next(frames, None)
+        if x == "ask":
+            heard.clear()
+            app._ask("Continue the practice?", replies.append)
+            x = next(frames)
+        now += ears.WINDOW / ears.RATE
+        return now, np.full(ears.WINDOW, x, dtype="<i2").tobytes() if isinstance(x, int) else x
+
+    def read(job, final):
+        sound, done = job
+        reads.append(float(sound.max()) > .1)   # only the older peaks
+        done("Yes.")
+
+    e._listen(SimpleNamespace(get=get), SimpleNamespace(idle=False, put=read))
+    old = mode in ("soft", "held")
+    assert reads[-1] == old and heard[-1][1]
+    for result in heard:
+        app._captured(*result)
+    assert replies == ([] if old else [True])
+
+
+def test_stop_discards_queued_speech_but_keeps_listening(monkeypatch, after_install):
+    from terp import app as application
+    app, _ = after_install
+    app.open, app.phase = True, "listening"
+    accepted = []
+    app._half = lambda text: accepted.append((text, False))
+    app._commit = lambda text: accepted.append((text, True))
+    old = now = time.monotonic()
+    monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=time.time))
+    app.stop()
+    app.captured("Old request", False, old)
+    app.captured("Old request", True, old)
+    _dispatch(app)
+    assert app.open and not accepted
+    now += .1
+    fresh = now
+    app.captured("New request", False, fresh)
+    app.captured("New request", True, fresh)
+    _dispatch(app)
+    assert accepted == [("New request", False), ("New request", True)]
+
+
+def test_an_undated_yes_cannot_answer(after_install):
+    from terp.app import Next
+    app, _ = after_install
+    app.open, app.job = True, Next("practice")
+    replies = []
+    app._ask("Continue the practice?", replies.append)
+    app.heard("Yes.", True)
+    app.captured("Yes.", True, 0.0)
+    app.captured("Yes.", True, app.voice_after)
+    _dispatch(app)
+    assert not replies and app.phase == "holding"
 
 
 @pytest.mark.parametrize("mode", ["finish", "stop", "timeout", "silence"])

@@ -307,7 +307,7 @@ class Parts:
             raise Trouble("it is switched off in the settings")
         from .voice.talk import Talk
         a = self.app
-        v = Talk(voice_settings(self.settings), a.heard, level=a.level, state=a.voice_is, note=a.voice_says, cut=a.voice_cut, half=a.half)
+        v = Talk(voice_settings(self.settings), captured=a.captured, level=a.level, state=a.voice_is, note=a.voice_says, cut=a.voice_cut)
         v.warm()
         return v
 
