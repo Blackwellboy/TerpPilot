@@ -79,7 +79,7 @@ struct PlanProgress {
                 && screen.dialog == nil && screen.rows.lazy.filter { $0.id == row.id }.prefix(2).count == 1
         }
 
-        fileprivate func matches(_ s: Screen) -> Bool {
+        func matches(_ s: Screen) -> Bool {
             guard key == s.key, bundle == s.bundle, page == s.url, !s.isClosed,
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
