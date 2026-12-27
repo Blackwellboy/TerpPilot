@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreMedia
 import SwiftUI
 import TerpCore
@@ -669,8 +670,11 @@ struct MCPSession {
 
     @ObservationIgnored private var hintRead: Task<Void, Never>?
     @ObservationIgnored private var hintFocus: (@Sendable () -> Bool)?
-    private func discardHints() {
+    private func cancelHintRead() {
         hintRead?.cancel(); hintRead = nil; hintFocus = nil
+    }
+    private func discardHints() {
+        cancelHintRead()
         ears.revokeHints()
     }
 
@@ -694,19 +698,35 @@ struct MCPSession {
         // Retry on the next focus check if the new window isn't ready yet.
         // Stop, mute and hang-up remove this check along with the hints.
         hintFocus = { false }
-        guard let front = NSWorkspace.shared.frontmostApplication, let app = front.localizedName,
+        guard let front = NSWorkspace.shared.frontmostApplication, !front.isHidden, !front.isTerminated, let app = front.localizedName,
               let bundle = front.bundleIdentifier, !bundle.isEmpty, !MacDesktop.offLimits(bundle),
               front.processIdentifier != getpid() else { return }
         let desktop = desktop, pid = front.processIdentifier, own = routines.map(\.name), closed = services.closed, rules = privates
         hintRead = Task.detached { [weak self] in
-            let number = Trust.covers(bundle) ? desktop.frontNumber(pid) : nil
+            let access = Trust.covers(bundle)
+            let number = access ? desktop.frontNumber(pid) : nil
             let same: @Sendable () -> Bool = {
                 guard !Task.isCancelled, closed.all == rules, let now = NSWorkspace.shared.frontmostApplication,
-                      now.processIdentifier == pid, now.bundleIdentifier == bundle, now.localizedName == app else { return false }
-                return number == nil || desktop.frontNumber(pid) == number
+                      !now.isHidden, !now.isTerminated, now.processIdentifier == pid, now.bundleIdentifier == bundle,
+                      now.localizedName == app, Trust.covers(bundle) == access else { return false }
+                return !access || desktop.frontNumber(pid) == number
             }
+            let finderWindows: (@Sendable () -> Int?)?
+            if access, number == nil, bundle == "com.apple.finder" {
+                // frontNumber alone cannot distinguish a desktop from a failed
+                // lookup or a hidden window. Ask only for the count, off-main.
+                finderWindows = {
+                    guard same() else { return nil }
+                    let finder = AXUIElementCreateApplication(pid)
+                    var count: CFIndex = 0
+                    guard AXUIElementSetMessagingTimeout(finder, 0.35) == .success,
+                          AXUIElementGetAttributeValueCount(finder, kAXWindowsAttribute as CFString, &count) == .success,
+                          same() else { return nil }
+                    return count
+                }
+            } else { finderWindows = nil }
             let hints = SpeechHints.read(app: app, bundle: bundle, routines: own, closed: closed,
-                                         trusted: { Trust.covers(bundle) },
+                                         trusted: { Trust.covers(bundle) }, finderWindows: finderWindows,
                                          window: { number != nil && same() ? desktop.current()?.twin() : nil },
                                          apps: { desktop.names() })
             await MainActor.run {
@@ -742,7 +762,13 @@ struct MCPSession {
         if !busy { phase = .asleep; put("") }
         pilot.stopRolling(); if !keep { pilot.dropChoice() }
     }
-    func mute() { if pen || liveMic != nil { return hangUp() }; discardHints(); discardCount(); beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(ui(muted ? "Muted" : "Listening")) }
+    func mute() {
+        if pen || liveMic != nil { return hangUp() }
+        cancelHintRead(); discardCount(); beginning.clear(); pilot.forgetOpenedApp()
+        muted.toggle(); receipt = nil; tried = ""; aiming = nil
+        SpeechHints.setMuted(muted, on: ears, reload: names)
+        put(ui(muted ? "Muted" : "Listening"))
+    }
 
     // MARK: "Hey Terp"
 
