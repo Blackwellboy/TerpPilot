@@ -319,6 +319,46 @@ def quick():
     if "-v" in sys.argv: print(f"slowest look: {1000 * worst[0]:.1f} ms")
 
 
+def bounded():
+    """The work at each word, including a revision while the first action is busy."""
+    from unittest.mock import patch
+    tongue.use("de")
+    with patch.object(words, "is_stop", wraps=words.is_stop) as check:
+        got = begun.stops("Stopp, öffne Mail, " * 10 + "Stopp!")
+        ok("a repeated final Stop still counts", got == (True, True), got)
+        ok("each distinct clause is checked only once per transcript", check.call_count == 2, check.call_count)
+    ok("a repeated final command is not a Stop", begun.stops("öffne Mail, Stopp, öffne Mail") == (True, False))
+    ok("no command and no Stop", begun.stops(" , ; . ") == (False, False))
+    for code, stop in (("en", True), ("es", False), ("en", True)):
+        tongue.use(code)
+        ok(f"{code}: seis is six in Spanish and a Stop in Finnish", begun.stops("seis") == (stop, stop))
+
+    with patch.object(words, "called_off", wraps=words.called_off) as cancel:
+        b = begun.Begun()
+        b.hears("and then " * 35)
+        ok("connectors alone need no cancellation scan or early action", b.held and not b.next and not cancel.called, cancel.call_count)
+        ok("a correction still gets checked", begun.doubt("drop that and open Spotify") and cancel.called)
+    ok("an interruption still counts without a clause", begun.doubt("and then ..."))
+    ok("a Stop after connectors still counts", begun.stops("and then Stop") == (True, True))
+
+    b = begun.Begun()
+    for text in grown("open Notepad and open Spotify and write my list"):
+        if b.hears(text) and not b.busy:
+            b.begins()
+    ok("one action in progress and a second ready", b.busy and b.next == "open Spotify" and len(b.parts) == 1)
+    long = b.text + " more" * begun.LONG + ", stop"
+    with patch.object(begun, "cut", wraps=begun.cut) as cut:
+        b.hears(long)
+        ok("an overlong revision needs no split", not cut.called)
+        ok("hold the next action and keep the current one stoppable", b.held and b.next is None and b.busy and b.text == long and begun.stops(b.text)[1])
+        cut.reset_mock()
+        tongue.use("de")
+        exact = begun.Begun()
+        exact.hears("a\u0308" * begun.LONG)
+        ok("the limit is inclusive after normalization", cut.call_count == 1 and not exact.held)
+    tongue.use("en")
+
+
 def against():
     """His last words beside what has begun."""
     def b(text, *parts):
@@ -340,6 +380,6 @@ def against():
 
 
 if __name__ == "__main__":
-    sentences(); quick(); against(); kinds(); holds()
+    sentences(); quick(); bounded(); against(); kinds(); holds()
     crew = [threading.Thread(target=f) for f in (goes_ahead, slowly, shorter, without_a_brain, changed, stop)]; [t.start() for t in crew]; [t.join() for t in crew]; another()
     print(f"{sum(good)} of {len(good)}", "early parts: all good" if all(good) else "good"); sys.stdout.flush(); os._exit(not all(good))
