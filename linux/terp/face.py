@@ -40,6 +40,7 @@ class Face:
         self.now: tuple = ()
         self.loud = self.speaking = False
         ui.on_submit, ui.on_stop, ui.on_talk, ui.on_quit = app.said, app.stop, app.toggle, app.quit
+        ui.on_open = lambda: app.show("home")
         ui.on_setting = self.setting
         ui.on_require_manual = app.require_manual
         app.watch(self.sync)
@@ -50,7 +51,7 @@ class Face:
 
     def run(self) -> None:
         try:
-            if not self.app.settings.get("ready") and not self.app.parts.tests:
+            if self.app.needs_setup:
                 self.ui.first_start()
             elif not self.quiet:
                 self.ui.open_settings("home")
@@ -69,8 +70,14 @@ class Face:
             if self.app.state()["phase"] == "holding" and self.app.manual_approval.is_set():
                 return                                    # keep the approval buttons available
             self.ui.show("typing")
+        elif page == "settings":
+            self.ui.open_settings("brain")              # the tray's Settings entry, even before Done
+        elif page in ("brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about"):
+            self.ui.open_settings(page)
+        elif self.app.needs_setup:
+            self.ui.first_start()                       # Talk or a second launch before Done
         else:
-            self.ui.open_settings(page if page in ("home", "brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about") else "home")
+            self.ui.open_settings("home")
 
     def sync(self) -> None:
         s = self.app.state()
@@ -310,9 +317,9 @@ class Face:
             from . import brains
             from .brains import keys
             at, found = brains.models(m["address"], keys.key_get(self.slot("server")) if keys.key_where(self.slot("server")) else "")
-            if at != m["address"]:
-                self.names.set("server_address", at)
-            return [x["id"] for x in found] or "There is a server, but no model on it."
+            # The settings page may have changed while the server answered.
+            # Let that page decide whether this address still belongs to it.
+            return dict(address=at, names=[x["id"] for x in found]) if found else "There is a server, but no model on it."
         elif what == "sign_in":
             from . import brains
             if not brains.sign_in(m["brain"]):

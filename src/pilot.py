@@ -37,6 +37,8 @@ import handover
 import heed
 import held
 import horizon
+import tk
+import tkmenu
 import knobs
 import gaming
 import java
@@ -1098,6 +1100,26 @@ def changes(before, now):
 
 
 LOCAL_TURNS = object()         # the local caller can continue while the work advances
+MENU_DIALOG = object()         # read the same window again before planning anything for its dialog
+
+
+def menu_dialog(menu):
+    """A modal opened by this choice can leave the Tk client picture unchanged.
+    None means the window is blocked but we can't attribute the popup.
+    popups() alone can include unowned windows on the same thread."""
+    hwnd = menu.hwnd
+    if native.u.IsWindowEnabled(hwnd) or not native.u.IsWindow(hwnd):
+        return False
+    boxes = native.popups(hwnd)
+    if not menu.sent or hwnd not in menu.before or len(boxes) != 1 or boxes[0] in menu.before:
+        return None
+    box = boxes[0]
+    if (native.home(box) == hwnd and native.kind(box) in ("#32770", tk.KIND)
+            and native.kind(hwnd) == tk.KIND and native.u.IsWindowEnabled(box)
+            and all(native.u.IsWindowVisible(h) and gaming.owner(h) == menu.pid and tkmenu.thread(h) == menu.tid
+                    for h in (hwnd, box)) and not native.u.IsWindowEnabled(hwnd)):
+        return True
+    return None
 
 
 class TerpPilot:
@@ -1114,6 +1136,7 @@ class TerpPilot:
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
         self.halted, self.busy, self.window = False, threading.Lock(), None
         self.sent = 0                       # a job can fail before the first planner request
+        self.project_context = None
         self.posed = None                   # the lines of the last question that went to the brain
         self.posing = threading.Lock()
         self.services = {}                  # what the HOST steps call, by name
@@ -1708,7 +1731,7 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, menu_offer=None, discover=False):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1783,7 +1806,25 @@ class TerpPilot:
             if do == "click" and row["role"] == "ComboBox":
                 raise Stop("do not open a drop-down; use set with one of its options")
         page, has = hasattr(window, "tap"), lambda: getattr(window, "painted", None)        # has: something was found in its picture
-        painted = do == "point" or do in ("click", "set") and bool(row.get("seen"))
+        choice = setting = None
+        if menu_offer:
+            try:
+                choice = menu_offer.choose(row, step["path"])
+                setting = menu_offer.setting(choice, self.goal)
+            except ValueError as e:
+                raise Stop(str(e))
+            self.behind(window, step["id"])
+            if setting == "keep":
+                # Re-read after the planner delay, with no choice to activate.
+                latest = self.knob(tkmenu.Menu(window, row, lambda: check(final=True), menu_offer).press)["back"]
+                check(final=True)
+                if (not isinstance(latest, tkmenu.Offer) or latest.items != menu_offer.items
+                        or latest.opener != menu_offer.opener or time.monotonic() > menu_offer.expires):
+                    raise tkmenu.Unconfirmed("I couldn't confirm that menu setting. I left it alone.")
+                return tkmenu.Receipt(f'"{step["path"][0]}" was already checked when I read the menu. I left it alone.')
+        elif do == "menu" and row and row.get("seen") and native.kind(window.at["window_id"]) == tk.KIND:
+            raise Stop("click the menu button first so I can read its choices")
+        painted = do == "point" or choice is not None or do in ("click", "set") and bool(row.get("seen"))
         # React's last check is local to this call. Never store it on a step,
         # replay it against a different control, or fall back to a normal click.
         if colour_point is not None and (do != "click" or not page or painted or not step.get("careful")):
@@ -1832,6 +1873,11 @@ class TerpPilot:
                 return window.read().signature(step), has() and window.look().painted and window.sight.around(window)
             return (window.look if has() else window.read)().describe(), window.text, [(r.get("selected"), r.get("enabled")) for r in window.rows.values()]       # the last: of a very full window not every line is described
         what = None if flow else self.risk(step, window) or self.struck(step, window) or step.get("careful")     # careful: an add-on knows that this one needs a yes
+        if menu_offer and setting == "activate":
+            action = f'Activate "{step["path"][0]}" once in "{row["label"]}"? It is already selected. This may run its command without clearing the selection.'
+            what = f"{what} {action}" if what else action
+        elif menu_offer and not what:
+            what = f'Choose "{step["path"][0]}" in "{row["label"]}"'
         if anew and not what:                       # it asked before, so by now it is about something else
             raise Stop("the window changed while waiting for approval, so the approval was dropped")
         if what and page and do == "click" and not painted:
@@ -1940,9 +1986,11 @@ class TerpPilot:
             check()
             if time.perf_counter() - t > .2:    # he said something that was no part of it, and the window had time to change
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
-                return self.act(given, window, meant, bound=bound)
+                return self.act(given, window, meant, bound=bound, menu_offer=menu_offer, discover=discover)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
+        if menu_offer:
+            name = step["path"][0]
         done = undo.about(self, step, window, row, bool(what))
         press = proof.Press(step, name or step.get("keys") or step.get("target") or " > ".join(step.get("path", ())), window, self.steps) if \
             do in ("key", "point") or do == "menu" and step["path"] or do == "click" and row["role"] not in (("Edit",) if painted else ("Edit", "Text", "ComboBox")) else None
@@ -1966,7 +2014,16 @@ class TerpPilot:
             except Exception:
                 done(None)                      # no tap was attempted, drop the provisional Undo
                 raise
-        if painted:
+        if menu_offer or discover:
+            # No foreground fallback for a Tk menu. This also covers stale
+            # painted rows, a changed offer and indeterminate key delivery.
+            menu = tkmenu.Menu(window, row, lambda: check(final=True), menu_offer, choice, activate=setting == "activate")
+            r = self.knob(menu.press)
+            if isinstance(r["back"], tkmenu.Offer):
+                stir()
+                done(None)
+                return r["back"]
+        elif painted:
             r = watch.press(window, row, step.get("value") if do == "set" else None, self.send)
         elif colour_point is not None or page and (not window.blind or has() and do != "scroll"):
             if colour_point is not None:
@@ -2012,6 +2069,10 @@ class TerpPilot:
                 self.led, self.offers = True, r["back"]
                 self.told.append("In that menu: " + ", ".join(p[-1] + " (on)" * (p[-1] in window.ticks) for p in r["back"]))
         elif do == "menu":
+            # A native menu bar could already handle the exact path above.
+            # A missed painted opener must not become a foreground command.
+            if native.kind(window.at["window_id"]) == tk.KIND:
+                raise tkmenu.Unconfirmed("I couldn't read that menu. Please show me the menu button again.")
             menus = {e.get("label") for e in window.rows.values() if e["role"] == "MenuItem"}
             with native.keep_focus(window.at["window_id"], lambda **at: self.hands.call("bring_to_front", **at)) as focus:
                 r = self.hands.call("invoke_menu", **window.at, path=step["path"])
@@ -2078,24 +2139,43 @@ class TerpPilot:
         if row and do in ("click", "set", "type") or do in ("key", "menu") and step.get("path") != []:       # that was only a look into a right-click menu
             self.learn(row, window, what, step)
         self.steps.append(dict(step, ms=r["ms"]))
+        if menu_offer and isinstance(r["back"], tkmenu.Receipt):
+            check(final=True)
+            press.sure = True
+            return r["back"]
         if java.waits(window.at["window_id"]):
             raise His("java")
         self.even = self.past.count
         self.served += do == "scroll" and bool(page or slid)      # it was seen to move
         if do == "click" and page and row and (row.get("role") in proof.OPENS or row.get("role") == "Button" and not envelope.commits(str(name or ""))):       # whether it opened is seen by the address, see arrived()
             self.leads = press
+        dialog = False
         if watch:                                   # the picture has to change, or nothing came of it
             box = do == "click" and row["role"] == "Edit"       # the cursor may have been in it already; whether typing works is seen then
+            if menu_offer:
+                check(final=True)
             saw = watch.after(window, before, row["box"] if painted else None, .4 if box else 1.2)
+            if menu_offer:
+                check(final=True)
+                dialog = menu_dialog(menu)
+                check(final=True)
+                if dialog is None:
+                    raise tkmenu.Unconfirmed("I tried that menu item once but couldn't confirm what opened.")
+                if dialog:
+                    saw = "elsewhere"
             self.served += saw == "here" and do != "set"        # what was written still has to be read
             if press:
                 press.sure = bool(saw)
+            if not saw and menu_offer:
+                raise tkmenu.Unconfirmed("I tried that menu item once and saw no change. Did it take effect?")
             if not saw and not box:
                 raise Stop(f"{'typed it' if do == 'type' else 'pressed ' + json.dumps(row['label'] or step.get('target'), ensure_ascii=False)}, but nothing in the picture changed" + ("" if page else ". Some programs take no presses from the background; if it fails again, say so"))
         if save:                                # it was pressed now, not when it is known what came of it
             self.first = self.first or round(1000 * (time.perf_counter() - self.began - self.waited))
         if press:
             self.follow(save, press)
+        if dialog:
+            return MENU_DIALOG
 
     def redrawn(self, step):
         """Filling in one box can make a site draw its whole form anew. The step with the number that its control has now, if that is certain, or the step as it is."""
@@ -2225,7 +2305,7 @@ class TerpPilot:
             seen = (getattr(window, "painted", None) or {}).get(step.get("id")) if do == "point" else row if row.get("seen") else None
             if do == "menu":                    # as it stands in the menu, where nothing else is pressed
                 path = [step["path"]] if isinstance(step["path"], str) else step["path"]
-            label = read_as(seen) if seen else str(path[-1]) if do == "menu" and path else str(step["value"]) if do == "set" and row.get("role") == "ComboBox" else called(row) if do == "click" else ""
+            label = str(path[-1]) if do == "menu" and path else read_as(seen) if seen else str(step["value"]) if do == "set" and row.get("role") == "ComboBox" else called(row) if do == "click" else ""
             files = window.app.casefold() == "explorer.exe" and do in ("key", "click", "menu")
             picked = [r["label"] for r in window.rows.values() if files and r.get("selected") and r["role"] in ("ListItem", "DataItem") and r.get("label")]
             picked = picked or [row["label"]] * (do == "menu" and row.get("role") in ("ListItem", "DataItem", "TreeItem") and bool(row.get("label")))
@@ -2403,9 +2483,12 @@ class TerpPilot:
             if getattr(self, "tracking_sessions", False) and (step["do"] != "agent" or step.get("act") not in ("status", "waiting", "read", "more")):
                 # A timeout can lose the receipt even though the other end acted.
                 self.session_action = True
-            if (getattr(self, "tracking_sessions", False) and step["do"] == "agent" and step.get("act") in ("status", "waiting")
+            scope = getattr(self, "session_scope", None)
+            if scope and step["do"] == "agent" and (extra is None or extra is not self.host.addons.get("agents")):
+                raise Stop("the project session connection changed")
+            if (getattr(self, "tracking_sessions", False) and step["do"] == "agent" and (scope or step.get("act") in ("status", "waiting"))
                     and extra is not None and extra is self.host.addons.get("agents")):
-                read = horizon.SessionRead(step)
+                read = horizon.SessionRead(step, scope=scope)
                 back = call(read, window)
                 if read.seen is not None:
                     self.session_incomplete, self.session_partial = read.incomplete, read.partial
@@ -2637,6 +2720,24 @@ class TerpPilot:
             self.drop()
         return None, 1
 
+    def separate_project(self):
+        """Planners retain their own history. Suppressing the recent-talk
+        line cannot keep a previous window or another project out of it."""
+        context = self.session_scope.context if self.session_scope else None
+        if self.project_context is context:
+            return True
+        if self.sent:
+            old = self.brain
+            try:
+                if not self.renew or not self.renew() or self.brain is old:
+                    return False
+            except Exception:
+                return False
+        self.shown = self.telling = self.pictured = None
+        self.read_up = None, 0, set()
+        self.project_context = context
+        return True
+
     def run(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, voice_app=None):
         """Carry out one goal. With a desktop, the brain may also change windows, open apps and answer questions.
         With quick, only what needs no model is done; otherwise nothing happens and nothing is returned. With quick="part" only what begun.KINDS names: this is the first part of
@@ -2850,6 +2951,12 @@ class TerpPilot:
             # request into a standing order before its first status read.
             kind = horizon.watching(text) if local else ""
             self.tracking_sessions = kind == "sessions"
+            self.session_scope = horizon.project_scope(text) if self.tracking_sessions else None
+            if returning and getattr(returning, "scope", None):
+                self.session_scope = returning.scope if returning.goal == text else horizon.ProjectWatch("", None, False)
+            if self.session_scope:
+                self.session_scope.listed.clear()
+                self.sheet = None
             return kind
 
         mode = watch_mode(goal)
@@ -2943,6 +3050,12 @@ class TerpPilot:
                 return done
         if not head:
             self.roll.stop()
+
+        if self.session_scope and not self.session_scope.name and not head:
+            return clarify("Which one project should I watch? Say its exact name.", 0)
+        if not (mode == "sessions" and (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage)):
+            if not self.separate_project():
+                return clarify("I couldn't start a separate conversation. Please try again.", 0)
 
         def look():
             """Read the current window. How it was at first sight is what proof is measured against."""
@@ -3041,7 +3154,7 @@ class TerpPilot:
 
         peek, skills = False, getattr(self.host, "skills", None)        # does the brain want to see it
         places = lambda: "\n" + desktop.describe(self.window) if mode != "sessions" and not horizon.observing(mode, goal) and desktop and not getattr(self.brain, "given", False) else ""
-        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk else ""
+        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk and not self.session_scope else ""
         try:
             view = look()
         except Stop as e:
@@ -3067,6 +3180,7 @@ class TerpPilot:
                   'He has just begun to say something. This is how it looks now, so that you know it when he is done. Reply with look only.\n' + (little or "\n" + view + place))
         watched = lambda: small.Guard(lambda: goal, talk, Hint, lambda text: self.emit("note", text=text), self.check, self.window, self.steps, self.switches) if getattr(self.brain, "careful", False) else None
         guard = watched()
+        menu_seen = None                       # only the next answer can use a freshly read Tk menu
         repairs = calls = readings = 0          # readings: how often the brain read up on an ability
         if goal and progress and (mode or game):        # an ordinary request is done in two or three turns, and every word more slows it down
             prompt += progress.remind(goal, game, first=True)
@@ -3285,13 +3399,38 @@ class TerpPilot:
                     return finish("stopped", "")
                 if self.halted or self.gone() or left_target():
                     return finish("stopped", "")
-            if (mode == "sessions" and not (head or went or begun or calls or self.steps)
-                    and (horizon.status_only(goal) or getattr(returning, "partial_notice", False)) and not said_more()):
+            if mode == "sessions" and not (head or went or begun or calls or self.steps) and not said_more():
                 # Still use the normal session handoff for cancellation,
                 # feedback and spoken alerts. No prompt or screenshot.
                 if self.halted or self.gone():
                     return finish("stopped", "")
-                return finish("waiting", returning.announcement if returning else "")
+                if (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage
+                        or getattr(returning, "partial_notice", False)):
+                    return finish("waiting", returning.announcement if returning else "")
+                if not returning and self.session_scope and self.session_scope.manage:
+                    # A quiet project needs no decision yet. Carry this exact
+                    # read into Watch so a question arriving now wakes it.
+                    part = getattr(self.host, "addons", {}).get("agents")
+                    if part:
+                        hub, incomplete = part.hub, set()
+                        try:
+                            seen = horizon.sessions(part, scope=self.session_scope, incomplete=incomplete)
+                        except (LookupError, ConnectionError) as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            return finish("fail", str(e) if isinstance(e, horizon.ProjectChanged)
+                                          else "I couldn't verify the sessions in that project.")
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        if self.host.addons.get("agents") is not part or part.hub is not hub:
+                            return finish("fail", "The project session connection changed.")
+                        if (not incomplete and any(seen.values()) and not said_more()
+                                and all(state in ("idle", "working") for rows in seen.values() for _, state, _ in rows)):
+                            self.first_sessions, self.session_live = (part, seen), set(seen)
+                            return finish("waiting", "")
+            # Also check after a voice correction, before any planner call.
+            if not self.separate_project():
+                return finish("fail", "I couldn't start a separate conversation. Please try again.")
             calls, known_report, self.unfolded, before, manual = calls + 1, self.report, "", len(self.steps), ""
             if self.steps and self.steps[-1]["do"] == "tweak":
                 self.left = ""              # the brain has read that by now, also what went wrong after it, so its own words count again
@@ -3474,6 +3613,14 @@ class TerpPilot:
                         if self.window is None:
                             raise Stop("there is no window in front; open an app first")
                         step, knew = self.redrawn(step), None
+                        offer, menu_seen = menu_seen, None
+                        if offer and step["do"] == "menu":
+                            if offer[:3] != (calls, goal, self.window):
+                                raise Stop(tkmenu.GONE)
+                            try:
+                                step = offer[3].bind(step, self.window)
+                            except ValueError as e:
+                                raise Stop(str(e))
                         if step["do"] == "type" and step.get("id") is not None and not self.inside(step["id"]):
                             raise Stop(f'type has no id: it writes where the cursor is. To write into {step["id"]} use set, with "add":true if what is in it should stay')
                         if not self.window.rows and not getattr(self.window, "term", None) and getattr(self.hands, "lack", ""):
@@ -3514,8 +3661,26 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        if offer and step["do"] == "menu":
+                            pin["menu_offer"] = offer[3]
+                        elif (step["do"] == "click" and not (game or self.guest or guard or hasattr(self.window, "tap"))
+                              and row.get("seen") and row.get("role") == "Button" and row.get("label")
+                              and native.kind(self.window.at["window_id"]) == tk.KIND):
+                            pin["discover"] = True
                         try:
-                            self.act(step, self.window, meant, **pin)
+                            revealed = self.act(step, self.window, meant, **pin)
+                            if revealed is MENU_DIALOG:
+                                ending = dict(do="look")    # don't run old steps in a newly opened dialog
+                            if isinstance(revealed, tkmenu.Receipt):
+                                self.drop()
+                                return finish("done", revealed.text)
+                            if isinstance(revealed, tkmenu.Offer):
+                                menu_seen = (calls + 1, goal, self.window, revealed)
+                                ending = dict(do="look")    # discard all steps planned before the choices were visible
+                                continue
+                        except tkmenu.Unconfirmed as e:
+                            self.drop()
+                            return finish("unproven" if isinstance(e, tkmenu.Unproven) else "ask", str(e))
                         except Changed as e:
                             prior = None
                             tapped = None
@@ -3620,6 +3785,8 @@ class TerpPilot:
                     self.emit("repair", why=f"heard {goal!r}, it was {misheard!r}"[:300])
                 new, goal, spoken = not goal, misheard, misheard + " " + spoken
                 mode = watch_mode(goal)
+                if self.session_scope:
+                    said = ""
                 self.spoken, self.goal, self.order = "" if self.guest else spoken, goal, "" if self.guest else words.order(goal, talk)
                 if not kept:                    # nor are the instructions that came with it
                     self.read_up = None, 0, set()
@@ -3665,6 +3832,8 @@ class TerpPilot:
             if more:
                 goal, spoken, calls = more, more + " " + spoken, calls - 1
                 mode = watch_mode(goal)
+                if self.session_scope:
+                    said = ""
                 if mode == "sessions":
                     self.window = None
                 game = horizon.match(goal, self.window, talk, launch=not self.steps) if progress else None
@@ -3963,6 +4132,14 @@ class TerpPilot:
             if fresh:
                 now = advice() + done_already() + said + "\n" + now + points()
                 told = progress.brought(came)
+            # A menu offer lasts for one planner response. Keep it out of receipts and recaps.
+            if menu_seen and menu_seen[:3] == (calls + 1, goal, self.window):
+                menu = menu_seen[3]
+                told = [*told, {"opened and closed menu": menu.opener[1], "enabled choices": [
+                    name for name, enabled, *_ in menu.items if name and enabled
+                ], "checked choices": [
+                    name for name, _, _, state, _ in menu.items if name and state & tkmenu.CHECKED
+                ], "use": {"do": "menu", "path": [menu.opener[1], "one exact choice"]}}]
             text = text if forgot else opened or (fits("skills", "guide") if more else "")       # "..., with my release notes skill" may come after the pause
             unheard = (unheard if forgot else "") + (
                       (f"Problem: {trouble}. The steps after it did not run.\n" if trouble else "Problem: the page changed while you were answering, so nothing of that answer ran.\n" if stale else f"He went on talking after a pause. The goal is now: {json.dumps(goal, ensure_ascii=False)}. The rest of your last answer did not run.\n" if more else "") +

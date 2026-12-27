@@ -91,10 +91,18 @@ class AgyAdapter(Adapter):
         s = self._do(lambda a: a.summary(conv["id"]))
         return s.get("status") != "IDLE" or s.get("working", False)
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         steps = self._do(lambda a: a.summary(conv["id"]))["steps"]
         receipt = receipt_for(text, base=steps)         # only what comes after this counts as the answer
-        self._do(lambda a: a.send(conv, frame_text(text, sender, note), sender))
+        message = frame_text(text, sender, note)
+
+        def dispatch(client):
+            # Both the summary and rediscovery after a restart can outlast Stop.
+            if cancelled and cancelled():
+                raise ConnectError("Stopped, so nothing was sent.")
+            return client.send(conv, message, sender)
+
+        self._do(dispatch)
         return receipt
 
     def _mine(self, conv: dict, receipt: dict):
@@ -104,17 +112,25 @@ class AgyAdapter(Adapter):
                      and " ".join(m["text"].split()).endswith(tail)), -1), msgs
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None, sender: Optional[str] = None,
-            note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
         folder = Path(cwd).as_uri() if cwd and os.path.isdir(cwd) else None
-        res = self._do(lambda a: a.new(frame_text(text, sender, note), model=model, title=title, folder=folder))
-        try:
-            # A just-created ID can still be missing from the list. Never
-            # turn the receipt into a search for another chat with that title.
-            conv = self._conv(self._do(lambda a: a.summary(res["id"])))
-        except NotOpen:
-            raise
-        except ConnectError:                            # it can take a moment to show up in the list
-            conv = {"app": "agy", "id": res["id"], "title": title or text[:60], "status": "RUNNING", "updated": "", "steps": 0, "extra": ""}
+        prompt = frame_text(text, sender, note)
+
+        def dispatch(client):
+            if cancelled and cancelled():
+                raise ConnectError("Stopped, so nothing was sent.")
+            options = {"cancelled": cancelled} if cancelled is not None else {}
+            return client.new(prompt, model=model, title=title, folder=folder, **options)
+
+        res = self._do(dispatch)
+        # After acceptance a Stop or a missing summary cannot undo delivery.
+        # Never search for another chat with that title.
+        conv = {"app": "agy", "id": res["id"], "title": title or text[:60], "status": "RUNNING", "updated": "", "steps": 0, "extra": ""}
+        if not (cancelled and cancelled()):
+            try:
+                conv = self._conv(self._do(lambda a: a.summary(res["id"])))
+            except ConnectError:
+                pass
         return {**conv, "title": title or conv["title"], "state": WORKING, "receipt": receipt_for(text)}
 
     def discard(self, conv: dict) -> None:

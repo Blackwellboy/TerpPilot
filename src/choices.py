@@ -42,6 +42,7 @@ import scribe
 import silent
 import sites
 import speech
+import welcome
 from host import ADDONS
 from voice import VOICES
 
@@ -275,7 +276,7 @@ def strangers(known):
     ours, ports = os.environ.get("SystemRoot", r"C:\Windows").lower() + "\\", set()
     try:
         open_ = psutil.net_connections("tcp")
-    except (psutil.Error, OSError):
+    except (psutil.Error, OSError, RuntimeError):     # GetExtendedTcpTable can be unavailable
         return {}
     for c in open_:
         if c.status != psutil.CONN_LISTEN or c.laddr.port < 1024 or str(c.laddr.port) in known or c.laddr.ip not in ("127.0.0.1", "0.0.0.0", "::") or c.pid in (None, 0, os.getpid()):
@@ -451,6 +452,8 @@ def trial(role, m, halt):
 
     def ask():
         try:
+            if m["use"] == "claude" and (conflict := welcome.override("claude")):
+                raise No(conflict)
             stopped(halt)
             held.append(brains.make(role, RULES, setup={role: m}))
             if out or halt.is_set():            # nobody waits for it any more
@@ -871,10 +874,13 @@ class Choices:
         """Every brain he could have, as the page shows it."""
         f, out = self.found, []
         usual = lambda id, kind: {r: parts.called(s[r]["model"] if source(s[r]) == id else parts.MODELS[kind][i]) for i, r in enumerate(("brain", "thinker"))}
-        for who, sub in (("claude", "Goes to Anthropic, on your plan"), ("chatgpt", "Goes to OpenAI, on your plan")):
+        for who, sub in (("claude", "Checks your Claude subscription before use"), ("chatgpt", "Goes to OpenAI, on your plan")):
             if s["brain"]["use"] == who or s["thinker"]["use"] == who or f:
                 how = f and f[who]
-                out.append(dict(id=who, name=f"{accounts.NAMES[who]} plan", about=sub if who != "claude" or not accounts.billed(s) else accounts.BILLED, usual=usual(who, who), fix=accounts.words(who, how)[0] if how in ("out", "key") else f"{accounts.PROGRAMS[who]} is not on this PC" if how == "missing" else ""))
+                conflict = welcome.override(who) if who == "claude" else ""
+                fix = accounts.words(who, how)[0] if how in ("out", "key") else f"{accounts.PROGRAMS[who]} is not on this PC" if how == "missing" else ""
+                out.append(dict(id=who, name=f"{accounts.NAMES[who]} plan", about=conflict or sub, usual=usual(who, who),
+                                fix="Claude plan unavailable" if conflict else fix))
         for address, name in (f["places"] if f else {}).items():
             have, id, u = f[address], "at " + address, urlsplit(address)
             if have is None and id not in self.known and id not in (source(s["brain"]), source(s["thinker"])):
@@ -1198,7 +1204,7 @@ class Choices:
             if do == "get":
                 more = dict(note=self.fetch(what, id), at=what)
                 return
-            if id in accounts.NAMES and self.found and self.found.get(id) == "unknown":        # not asked when the page opened, see signed(). Now he wants it
+            if id == "chatgpt" and self.found and self.found.get(id) == "unknown":        # Claude is checked in to_mind, even with a cached sign-in
                 self.found[id] = accounts.state(id)
             if do == "set":
                 if what != "addons":
@@ -1265,6 +1271,22 @@ class Choices:
             self.say("Getting it ready")
         return table, got
 
+    def claude_plan(self):
+        """Check the proposed route. The current brain may intentionally use a paid key."""
+        stopped(self.halt)
+        if conflict := welcome.override("claude"):
+            raise No(conflict)
+        how = accounts.state("claude", plan=True)
+        stopped(self.halt)
+        if conflict := welcome.override("claude"):
+            raise No(conflict)
+        if self.found:
+            self.found["claude"] = how
+        if how == "key":
+            raise No("Claude Code is using API billing. Sign in with your Claude subscription.")
+        if how != "in":
+            raise No("Could not verify your Claude subscription. Check the sign-in in Claude Code and try again.")
+
     def to_mind(self, d, only_try):
         role, id = d["what"], str(d.get("id"))
         said = raw() if id.startswith("key ") else self.said()
@@ -1276,6 +1298,10 @@ class Choices:
         m = self.table(role, id, str(d.get("model") or "").strip()[:200], said)
         if m["use"] == "local" and not only_try:
             m = fitted(m, role == "brain", self.halt)
+        claude_plan = m["use"] == "claude"
+        if claude_plan:
+            self.claude_plan()
+            m["plan_only"] = True              # the trial and every later launch must use the plan, even for a remembered CLI model
         stopped(self.halt)
         r = trial(role, parts.mind(dict(m), int(role == "thinker"), parts.FILE), self.halt)
         stopped(self.halt)
@@ -1286,7 +1312,7 @@ class Choices:
         if m["use"] == "api" and (raw() != said or source(m) != id):
             raise No("Your setup changed while I was trying that model. Choose it once more.")
         said[role] = m
-        self.put(said)
+        self.put(said, claude_plan=claude_plan)
         return r
 
     def to_voice(self, d, only_try):
@@ -1383,11 +1409,13 @@ class Choices:
             self.server.session.introduce()
         return why
 
-    def put(self, said, redo=()):
+    def put(self, said, redo=(), *, claude_plan=False):
         """In force, now and at the next start."""
         if self.starts.locked():
             self.say("Takes over once TerpPilot has started")
         with self.starts:
+            if claude_plan:        # Use starts a new process, possibly long after the trial
+                self.claude_plan()
             stopped(self.halt)
             self.replace(parts.read(said=said), said, redo)
         again, self.server.stuck = self.server.stuck, None
