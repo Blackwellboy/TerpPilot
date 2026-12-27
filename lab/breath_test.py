@@ -145,6 +145,54 @@ def typed_stop():
 typed_stop()
 
 
+def service_stop():
+    """The PC can hear both sides of a pause even when only the service heard Stop."""
+    def call():
+        s = listener()
+        s.alone, s.voice.kind, s.ears.talking = False, "chatgpt", False
+        s.speakers = Fake(theirs=lambda *a: False, surely=lambda *a: False)
+        return s
+
+    for gap in (.1, 1.):
+        for source in ("typed", "service", "PC", "no Stop"):
+            s, now = call(), time.perf_counter()
+            epoch, lead = s.epoch, "And shut it."
+            # Both gaps fit inside the split-close window. The shorter one
+            # also exercises the ordinary joining of consecutive phrases.
+            stop = now - .7 - gap
+            s.here(lead, stop - gap - .6, stop - gap)
+            held = s.piece[0] == lead and not s.at_work()
+            if source == "typed":
+                s.written("Stop")
+            elif source == "service":
+                s.on_voice("heard", dict(text="Stop.", final=True))
+            elif source == "PC":
+                s.here("Stop.", stop, stop + .3)
+            idle = s.epoch == epoch and not s.terppilot.halted and s.state == "live" and s.jobs.empty() and not s.head
+            before = s.piece[0]
+            s.here("Down.", now - .4, now)
+            joined = words.SHUT_IT.fullmatch(s.piece[0])
+            right = joined if source == "no Stop" else not before and s.piece[0] == "Down."
+            check(f"service close with {source}, {gap:g}s gaps", held and idle and right, (before, s.piece, idle))
+
+    s, now = call(), time.perf_counter()
+    s.here("And shut it.", now - .6, now)
+    s.settled("Stop.", now - 2)
+    check("an old Stop does not retire the next phrase", s.piece[0] == "And shut it.", s.piece)
+    s.active = "job"
+    s.written("Stop")
+    check("stopping an active service job discards the older lead too", not s.piece[0] and s.terppilot.halted, s.piece)
+
+    s, now = call(), time.perf_counter()
+    s.going = Fake(text="Message Sam that", added="", ended=now - 1)
+    s.here("And shut it.", now - .6, now)
+    check("the service keeps a literal fragment in the message",
+          s.going.added == "And shut it." and not s.piece[0] and s.jobs.empty(), s.going)
+
+
+service_stop()
+
+
 for first, lead, last in (("Message Sam that", "I want you", "to shut it down"), ("Message Sam that", "I want you.", "To shut it down."),
                           ("Go to Apple Music", "I want you", "to shut it down"), ("Message Sam that", "I want you", "Stop")):
     s, now, stopped = listener(), time.perf_counter(), []
