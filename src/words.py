@@ -721,6 +721,35 @@ ONSET = re.compile(r"(?i)^\W*(?:(?:um+|uh+|okay|ok|so|and|then|well|hey|hi|pleas
                     r"(?: (?:please|just|maybe|also|really|go ahead and))*\W*$")
 
 
+_SHUT_PREFIX = r"(?i)\s*(?:(?:and|then|please|can you|could you|would you|i (?:want|need) you to)[, ]+)*shut it"
+SHUT_PART = re.compile(_SHUT_PREFIX + r"[ .!,\u2026]*")
+SHUT_IT = re.compile(_SHUT_PREFIX + r"[.,\u2026]?\s+down(?:,? please)?[.!?]?\s*")
+
+
+def lead_only(text):
+    """A pause before the request itself. It is too early even to start planning."""
+    return tongue.code == "en" and bool(SHUT_PART.fullmatch(text) or re.fullmatch(
+        r"(?i)\s*(?:(?:hey|okay|please)[, ]+)*(?:i (?:want|need) you(?: to)?|(?:can|could|would|will) you(?: please)?|how about)[ .?!,\u2026]*", text))
+
+
+def continued(first, second):
+    """Join two microphone phrases. A recognizer may have put a period at a breath."""
+    if lead_only(first):
+        if lead_only(second) or SHUT_IT.fullmatch(second):
+            return second
+        if SHUT_PART.fullmatch(first):
+            return first.rstrip(" .!,\u2026") + " " + second
+        if re.fullmatch(r"(?i)i (?:want|need) you[ .!,\u2026]*", first) and second.casefold().startswith("to ") and SHUT_IT.fullmatch(second[3:]):
+            return second[3:]
+        if re.match(r"(?i)^(?:open|launch|go to) \w", second):
+            lead = first.rstrip(" .?!,\u2026")
+            if lead.casefold() in ("i want you", "i need you"):
+                return lead + " to " + second
+            if lead.casefold() == "how about":
+                return second
+    return first + " " + second
+
+
 def trails(text, sure=False):
     """"Can you search for some...": the rest is still to come. sure: only what can hardly be anything else, for "That's what I. Stop!", where a stop must not be lost."""
     if tongue.finished(text):
@@ -743,8 +772,153 @@ def breaks_off(text):
 DRAWING = re.compile(r"(?<!do you )(?<!did you )(?<!\bi )(?<!the )(?<!a )(?<!\bmy )(?<!that )(?<!this )(?<!comedy )(?<!don't )(?<!not )(?<!can't )(?<!i can )(?<!he can )(?<!\bhe )(?<!she )(?<!they )(?<!likes to )(?<!i like to )(?<!you like to )(?<!love to )(?<!used to )\b(?:draw|sketch)\b(?! (?:a |your own |any |some |the )?(?:conclusions?|attention|line$|curtains?|cash|money|blood|breath|short straw))|\b(?:make|create|do|show|build|(?:give|put)(?! (?:\w+ )?(?:the|that|this|his|her|their)\b))\b(?: \w+){0,6}(?<! my) (?:diagram|flow ?chart|mind ?map|drawing|sketch)\b", re.I)
 
 
+_POST = r"(?:this|that|the) (?:open |selected |highlighted )?(?:tweet|(?:x |twitter )?post)"
+_PICTURE = r"(?:a )?(?:simple |quick )?(?:diagram|drawing|picture|sketch|flow ?chart)"
+_EXPLAINS = r"(?:explaining|to explain|that explains)"
+POST_DRAWING = re.compile(rf"(?:(?:please|can you|could you|would you|will you) )*(?:(?:draw|sketch)(?: me)? something (?:simple |quick )?{_EXPLAINS} {_POST}(?: to me)?|"
+                          rf"(?:draw|sketch|make|show|create)(?: me)? {_PICTURE} (?:{_EXPLAINS}|of|for|about) {_POST}|"
+                          rf"explain {_POST}(?: to me)? (?:with|using|in) {_PICTURE})(?: for me| please)?")
+
+
+def post_drawing(text):
+    """Only the whole request. 'Draw a diagram and post it' has another step."""
+    return len(text) <= 220 and not re.search(r"""["'“”‘’]""", text) and bool(POST_DRAWING.fullmatch(" ".join(clean(text))))
+
+
 def wants_drawing(text):
-    return bool(DRAWING.search(text.replace("\u2019", "'")))
+    return bool(DRAWING.search(text.replace("\u2019", "'"))) or post_drawing(text)
+
+
+# A self-contained question explicitly addressed to web search. An ordinary
+# "look up ..." may refer to a note, a site, or something on the screen.
+WEB_START = re.compile(r"(?i)^(?:(?:hey|hi|terp ?pilot|terp|ok|okay|um|uh|please|just|(?:can|could|would|will) you)[, ]+)*"
+                       r"(?:use web (?:uh |um )?search|look up (?:uh |um )?on the web)\b")
+
+
+def _another_order(before, join, tail):
+    # Both parsers depend on words. Use only their language rules, never
+    # ask the desktop, an add-on or a running session to try a command.
+    import reflex
+    import split
+    said = reflex.END.sub("", reflex.START.sub("", tail))
+    # In a how-to question a bare event after a temporal preposition
+    # describes when it happens. "Next reboot" or "restart Chrome" still
+    # carries a distinct command.
+    if join in ("after", "before") and said in ("reboot", "restart", "shutdown", "startup"):
+        return False
+    if join == "next" and " " not in said:
+        if before.split()[-1] in split.GLUED:    # "for the next restart", "to the next tab"
+            return False
+        if any(rule.fullmatch("next " + said) for rule, *_ in reflex.FIXED):
+            return True
+    if reflex.brightness(said) or reflex.loudness(said) or reflex.moves(said) or any(rule.fullmatch(said) for rule, *_ in reflex.FIXED):
+        return True
+
+    def level(amount):
+        # Even an ambiguous or out-of-range setting belongs with the planner.
+        # "Around one corner" counts corners. "Around one hundred" is a level.
+        m = re.match(rf"(?:(?:just|another|roughly|approximately) )?{reflex.ABOUT}{reflex.FIGURE}(?: {reflex.FIGURE}){{0,3}}"
+                     r"(?: (?:(?:more|a) )?(?:per ?cent(?:age)?(?: points?)?|points?|steps?|levels?|notch(?:es)?))?(?: |$)", amount)
+        if not m:
+            return False
+        # Even "next" can mean "the next volume one chapter at a time".
+        # A level needs a complete ending. Only a sequence can add a free
+        # app name here; "while volume in VLC ..." describes a symptom.
+        rest = amount[m.end():]
+        if rest.endswith(" from") and " from now" in tail:  # END strips a final "now"
+            rest += " now"
+        if not rest or rest in ("more", "or so", "temporarily", "right away"):
+            return True
+        # Read a day, clock, duration and target before judging what follows. The
+        # broad schedule cue alone stops at "eight" in "at eight thirty".
+        import when
+        qualified = False
+        for _ in range(4):
+            # For recognition only, "for two days" has the same units as "in two days".
+            phrase = "in " + rest[4:] if rest.startswith("for ") else re.sub(r"^(?:by|until) ", "at ", rest)
+            # "For at most ten minutes" and "for ten minutes at most"
+            # describe the same duration. Keep any following symptom visible.
+            duration = re.sub(r"^in (?:at (?:least|most)|no more than|just|roughly|approximately) ", "in ", phrase)
+            span = when.SPAN.match(duration)
+            if span:
+                phrase = duration
+            part = (span or when.TIME.match(phrase) or when.DAY.match(phrase) or when.EVERY.match(phrase)
+                    or split.SCHEDULE.match(phrase) or reflex.ON_CLOCK.match(phrase)
+                    or re.match(r"at (?:night|dawn|dusk|sunrise|sunset|bedtime)\b", phrase)
+                    or re.match(r"in (?:[a-z0-9]+ ){1,3}(?:player|app)\b", phrase)
+                    or split.AT_PLACE.match(phrase) or reflex.monitors.ON.match(phrase))
+            if not part:
+                break
+            # A sequenced level with an explicit duration is an instruction,
+            # even when the speaker goes on to qualify the interval. The
+            # temporal joins below can instead describe a symptom.
+            if span and join in ("next", "afterward", "afterwards", "finally", "lastly", "please", "now", "plus"):
+                return True
+            qualified = True
+            rest = phrase[part.end():].strip()
+            if span:
+                rest = re.sub(r"^(?:or so|at (?:most|least)|max(?:imum)?|minimum|or (?:less|more)|straight|total|in total|longer|more)(?: |$)", "", rest)
+            else:
+                rest = re.sub(r"^[ap] ?m(?: |$)", "", rest)
+            if not rest or rest in ("morning", "afternoon", "evening", "night", "from now"):
+                return True
+        if qualified:
+            # "At noon in VLC" is complete. "At noon in VLC keeps dropping" is a symptom.
+            return bool(wants_it_done(rest) or split.VERBS.match(rest))
+        if join not in ("while", "before", "after") and re.fullmatch(r"in (?:[a-z0-9]+ ){0,4}[a-z0-9]+", rest):
+            return True
+        return bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or
+                    re.fullmatch(rf"(?:in|after) {reflex.SPAN}(?: from now)?", rest)
+                    or wants_it_done(rest) or split.VERBS.match(rest))
+
+    setting = said.replace("-", " ")       # twenty-five, also in volume rules that expect words
+    if m := reflex.BY.fullmatch(setting) or reflex.BRIGHTER.fullmatch(setting):
+        # Both rules consume "by" before capturing the amount. Keep that cue
+        # even in "down by just a little", but not a later "by" in a button description.
+        amount = m[m.lastindex]
+        if (join not in ("after", "before", "while") or " by " in setting[:m.start(m.lastindex)]
+                or level(amount) or re.match(rf"(?:{split.A}|as|at|to)\b", amount)
+                or wants_it_done(amount) or split.VERBS.match(amount)):
+            return True
+    if (m := reflex.BRIGHT.fullmatch(setting)) and level(m[2] or ""):
+        return True
+    if setting.startswith("volume ") and (m := reflex.LEVEL.fullmatch(setting)):
+        return level(m[1])
+    return wants_it_done(said) or bool(split.VERBS.match(said) and not split.NOUNS.match(said) and split.whole(said))
+
+
+def web_question(text):
+    if not text or len(text) > 240 or not (lead := WEB_START.match(text)):
+        return False
+    rest = text[lead.end():].strip().lower()
+    # Leave corrections, references to local content and anything with a
+    # second step to ordinary routing. Don't strip quotes, paths or clauses.
+    match = re.fullmatch(r"(?:to (?:explain|find out|learn) )?how to ([a-z][a-z0-9 -]* [a-z0-9-]+)[.?!]?", rest)
+    if not match or wants_drawing(text):
+        return False
+    topic = " ".join(match[1].split())
+    # A sequence needs an action on both sides. "Finally fix ..." starts
+    # the topic, and "next year" supplies a date, not another command.
+    for join in re.finditer(r"(?<= )(?:next|afterwards?|finally|lastly|meanwhile|followed by|please|now|plus|before|after|later|while) +", topic):
+        if _another_order(topic[:join.start()].rstrip(), join[0].rstrip(), topic[join.end():]):
+            return False
+    if topic.startswith("stop "):
+        # "How to stop a service" names a topic. Keep a bare Stop, a request
+        # to end the lookup and any later change of mind out of web search.
+        subject = topic[5:]
+        terms = subject.split()
+        if (not re.fullmatch(r"(?:a|an|the) [a-z]+(?: [a-z]+){0,5}", subject) or is_stop(topic)
+                or AGAINST.intersection(terms)
+                # A standalone imperative after the noun can start another
+                # instruction. Don't parse each compound name as a command.
+                or any(ORDER.fullmatch(term) for term in terms[2:])
+                or re.search(r"\b(?:search|lookup|request|task|job|command|recording|conversation|now|immediately|"
+                             r"or|using|from|with|send|open|run|delete|restart|sorry|meant)\b", subject)):
+            return False
+        topic = subject
+    return not re.search(r"\b(?:and|then|but|also|instead|without|no|not|never|stop|cancel|offline|locally?|"
+                         r"my|our|your|me|it|this|that|these|those|here|above|private|notes?|vault|files?|"
+                         r"passwords?|credentials?|tokens?|secrets?|keys?|clipboard|emails?|screen)\b", topic)
 
 
 # "In Chrome, open a new tab": where it is to be done comes first

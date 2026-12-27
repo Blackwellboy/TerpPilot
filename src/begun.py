@@ -23,7 +23,8 @@ OPENS = re.compile(r"(?:open(?: up)?|launch|start(?: up)?|fire up|boot up|pull u
 # Names that do more than come up, or that are about something that never begins early. "Open that" waits as well: what it is may still come
 NEVER = re.compile(r"\b(?:settings?|control panel|registry|\w*install\w*|setup|updat\w*|repair|reset|recovery|remov\w*|delet\w*|eras\w*|clean\w*|format\w*|shut ?down|restart|reboot|(?:log|sign) ?(?:off|out|in|up)|timers?|alarms?|reminders?|calls?|agents?|codex|"
                    r"wallet|banks?|first|second|third|last|results?|links?|files?|folders?|documents?|banking|pay\w*|checkout|cart|orders?|it|this|that|these|those|one|here|there)\b")
-JOINT = re.compile(rf"[\s,.;]*{reflex.THEN_ON}|[,.;]+\s+", re.I)
+JOINT = re.compile(rf"[\s,.;]*+{reflex.THEN_ON}|(?P<marks>[\s,.;]++)", re.I)
+SOFTLY = re.compile(reflex.SOFTLY, re.I)
 QUOTE = re.compile(r"[\"\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a?\u00bf]")          # somebody else's words, or a question
 UNSURE = re.compile(r"\b(?:maybe|perhaps|might|kidding|should i|which)\b", re.I)
 LONG, WAITS = 400, 12           # letters: nobody opens apps for that long, it is a story. Seconds after his last word until nobody asks for the rest of it any more
@@ -38,7 +39,13 @@ def cut(text, over=False):
         at = split.LEAD.match(text).end()
         for m in JOINT.finditer(text, at):
             a, b = m.span()
-            b += re.compile(reflex.SOFTLY, re.I).match(text, b).end() - b
+            if marks := m["marks"]:
+                # Without "and" or "then", only the last punctuation followed
+                # by space can introduce a verb. Scan the whole run just once.
+                if not marks[-1].isspace() or marks.isspace():
+                    continue
+                a += len(marks.rstrip().rstrip(",.;"))
+            b = SOFTLY.match(text, b).end()
             verb = split.VERBS.match(text, b) and not split.NOUNS.match(text, b) and re.compile(more).match(text, b)
             then = "then" in m[0].casefold() and re.compile(r"[\w']+\W+\w").match(text, b)
             if a > at and (verb or then) and not any(x < a < y for x, y in one):
@@ -78,17 +85,33 @@ def fits(part):
 
 def stops(text):
     """Is one of the things he said a stop, and is it the last one?"""
+    return _stop_checks(text)[:2]
+
+
+def _stop_checks(text):
+    """Also tell doubt whether any words remained between the connectors."""
     joint = r"and|then" if tongue.code == "en" else tongue.known(tongue.code).join.pattern
-    said = [words.is_stop(x) for x in re.split(rf"[,.;!]+\s+|\b(?:{joint})\b", text.rstrip(" .,;!"), flags=re.I) if x and x.strip()]
-    return any(said), said[-1:] == [True]
+    checked, last = {}, False         # only this transcript: the next may be in a different language
+    for part in re.split(rf"[,.;!]+\s+|\b(?:{joint})\b", text.rstrip(" .,;!"), flags=re.I):
+        if not part.strip():
+            continue
+        if part not in checked:
+            checked[part] = words.is_stop(part)
+        last = checked[part]         # a repeated part can still be the last one
+    return any(checked.values()), last, bool(checked)
 
 
 def doubt(text):
     """Is there anything in his words so far that can change what stands in front of it: a correction, a condition, a time, a quote, a question? In doubt there is."""
-    if QUOTE.search(text) or stops(text)[0]:
+    if QUOTE.search(text):
+        return True
+    stop, _, spoken = _stop_checks(text)
+    if stop:
         return True
     if tongue.code == "en":
-        return any(rule.search(text) for rule in (split.NO, split.WONDERS, UNSURE, reflex.TAKEN, reflex.ALL_LATER)) or words.called_off(text) is not None
+        if any(rule.search(text) for rule in (split.NO, split.WONDERS, UNSURE, reflex.TAKEN, reflex.ALL_LATER)):
+            return True
+        return spoken and words.called_off(text) is not None
     w, said = tongue.known(tongue.code), tongue.plain(text)
     return bool(w.no.search(said) or w.doubts.search(said) or w.back_out.match(said))
 
@@ -162,10 +185,13 @@ class Begun:
         if self.held:
             return None
         text = text if tongue.code == "en" else tongue.tidy(text)
+        if len(text) > LONG:
+            self.held = True
+            return None
         pieces, at = cut(text)
         now, before = [words.clean(p) for p in (*(p for p, _ in pieces), text[at:])], self.before
         self.before, n = now[:-1], len(self.parts)
-        if len(text) > LONG or any(words.clean(p.text) != x for p, x in zip(self.parts, now)) or len(now) < n:
+        if any(words.clean(p.text) != x for p, x in zip(self.parts, now)) or len(now) < n:
             self.held = True                    # what has begun reads differently now: from here on it waits for all of it
         elif not pieces:
             return None

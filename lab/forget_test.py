@@ -39,7 +39,8 @@ def session(*more):
     def push(**m):
         seen.append(m)
         if m["t"] == "hold": asked.append((m["what"], m.get("item") or "")); s.answer(yes[0], "test")
-        if m["t"] == "draw" and m.get("seq"): s.host.draw.clicked(dict(t="draw done", seq=m["seq"], n=1))       # as the drawing window does
+        if m["t"] == "draw" and m.get("op") == "add" and m.get("seq"):
+            s.host.draw.clicked(dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"])))
     s = app.Session(push, set(), DATA / "calls"); until(lambda: s.host.addons["agents"].known, 5); return s
 
 

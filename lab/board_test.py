@@ -59,7 +59,10 @@ def main():
     class Host(st.Host):
         """With the real draw.py, up to the point where the page over the screen would draw. What is there: H.draw.made."""
         terppilot, draw = me, None
-        def push(self, t, **d): st.Host.push(self, t, **d); t == "draw" and d.get("seq") in self.draw.acks and self.draw.acks[d["seq"]].set()
+        def push(self, t, **d):
+            st.Host.push(self, t, **d)
+            if t == "draw" and d.get("op") == "add":
+                self.draw.clicked(dict(t="draw done", screen=d["screen"], seq=d["seq"], n=sum(len(g["parts"]) for g in d["groups"])))
         def screens(self): return [dict(id=0, x=0, y=0, w=1920, h=1080, scale=1, main=True)]
         def shell(self, *a, **k): pass
         def quick(self, text, window): pass

@@ -67,11 +67,39 @@ def base(address):
     return address.rstrip("/") if urlsplit(address).path.strip("/") else address.rstrip("/") + "/v1"
 
 
-def models(address, wait=2):
+def model_problem(status, port=None):
+    """Only the HTTP status is safe to show. Even the reason can contain a key."""
+    if status == 401:
+        fix = "It requires authentication. For an API key, run install.cmd with -Brain api, -Address for this server and -Key for the Windows variable name."
+    elif status == 403:
+        fix = "Check that this PC has permission to list models there."
+    elif status in (404, 405, 410):
+        fix = "Check the base address, usually ending in /v1. Leave off /models and /chat/completions."
+    elif status == 429:
+        fix = "Too many requests. Wait a minute, then try again."
+    elif 500 <= status < 600:
+        fix = "Check the server's status, then try again in a few minutes."
+    else:
+        fix = "Check the address and that the server supports OpenAI's list of models."
+    where = f" on port {port}" if port else ""
+    return f"The server{where} answered but could not list its models (HTTP {status}). {fix}"
+
+
+def private_address(address):
+    """A key or login pasted into the model server box must not be tried or repeated."""
+    return bool(re.search(r"[?#]|^(?:\w+://)?[^/]*@", address) or
+                any(parts.SHAPE.match(s) or len(s) >= 20 and s.startswith(("sk-", "sk_")) for s in re.split(r"[/=&:]", address)))
+
+
+def models(address, wait=2, *, explicit=False):
     """The chat models a server has, or None if nothing answers."""
     try:
         got = get(address + "/models", wait=wait)
         return [m["id"] for m in got.get("data") or [] if not re.search(r"(?i)embed|rerank|whisper", m["id"])]
+    except urllib.error.HTTPError:
+        if explicit:
+            raise
+        return None
     except ODD:
         return None
 
@@ -388,14 +416,42 @@ def step(seen, a):
             (f" Then: ollama pull {a.model}" if a.model else f" For that, docs/LOCAL.md recommends {best[1]}, {best[2]} GB to download" + (f": ollama pull {best[1]}" if a.yes else ". I ask about it once Ollama is here.") if best else ""))
 
 
+class PortProblem(urllib.error.HTTPError):
+    """Keep only the port we tried and the status, never the redirect URL, headers or response."""
+    def __init__(self, port, status):
+        super().__init__("", status, "", {}, None)
+        self.port = port
+
+
 def reach(said):
     """What he typed, as an address, and the models there: None if nothing answers. People know the name of their other PC, not the port, so without one the usual ones are tried."""
-    address = base(said)
-    have = models(address)
+    address, refused = base(said), None
+    try:
+        have = models(address, explicit=True)
+    except urllib.error.HTTPError as e:
+        have, refused = None, e
+    # Another port can serve a different model. If a server required
+    # permission or asked us to wait, surface that response as-is.
+    if refused and refused.code not in (404, 405, 410):
+        raise refused
     if have is None and re.fullmatch(r"[\w.-]+", said):
+        problem = None
         for _, port in SERVERS:
-            if (more := models(at := base(f"{said}:{port}"))) is not None:
+            at = base(f"{said}:{port}")
+            try:
+                more = models(at, explicit=True)
+            except urllib.error.HTTPError as e:
+                # A different service may own a usual port. Prefer any successful list,
+                # then the first actionable reply over a missing path on the PC's home page.
+                if problem is None and (e.code in (401, 403, 429) or 500 <= e.code < 600):
+                    problem = PortProblem(port, e.code)
+                continue
+            if more is not None:
                 return at, more
+        if problem is not None:
+            raise problem
+    if refused:
+        raise refused
     return address, have
 
 
@@ -406,19 +462,25 @@ class Back(Exception):
 def found_at(a):
     """The address of a server, and its models. While there is none, he hears what is missing, and gets time to do it."""
     while True:
-        if a.address and lives(at := placed(a.address)):         # nothing is asked there: OpenRouter would show its list, and then answer nothing without a key
-            text = f"{base(at)} is a service that wants a key, not a model of your own. " + ("Type back, and choose the API key." if getattr(a, "back", False) else "For that, run install.cmd again with -Brain api.")
+        if a.address and private_address(a.address):
+            text = "Enter the model server's base address without a login, key, query or fragment."
+        elif a.address and lives(at := placed(a.address)):         # nothing is asked there: OpenRouter would show its list, and then answer nothing without a key
+            text = f"{host_of(base(at))} is a service that wants a key, not a model of your own. " + ("Type back, and choose the API key." if getattr(a, "back", False) else "For that, run install.cmd again with -Brain api.")
             a.address = ""
         elif a.address:
-            address, have = reach(a.address)
-            if have:
-                return address, have
-            home = parts.at_home(dict(address=address))
-            if have is not None:
-                text = step([("Ollama", address, [])], a) if home and ollama(address) else f"{address} answers, but it has no model yet. Get or load one there: docs/LOCAL.md shows how."
+            try:
+                address, have = reach(a.address)
+            except urllib.error.HTTPError as e:
+                text = model_problem(e.code, e.port if isinstance(e, PortProblem) else None)
             else:
-                text = f"No model answers at {address}. " + ("Start your model server with a model in it: docs/LOCAL.md shows how for each one." if home else
-                       "On that PC, start the server so that your network can reach it: OLLAMA_HOST=0.0.0.0 for Ollama, --host 0.0.0.0 for llama.cpp. Its firewall has to let this PC in, too.")
+                if have:
+                    return address, have
+                home = parts.at_home(dict(address=address))
+                if have is not None:
+                    text = step([("Ollama", address, [])], a) if home and ollama(address) else "The server answers, but it has no model yet. Get or load one there: docs/LOCAL.md shows how."
+                else:
+                    text = f"No model answers at {urlsplit(address).scheme}://{host_of(address)}. " + ("Start your model server with a model in it: docs/LOCAL.md shows how for each one." if home else
+                           "On that PC, check that the server is running. Check the address, port and your connection to that PC.")
         else:
             seen = servers()
             if full := [s for s in seen if s[2]]:
@@ -431,7 +493,7 @@ def found_at(a):
             stop(text)
         print(f"\n    {text}")
         back = getattr(a, "back", False)            # only where the setup asked who should think
-        said = typed(f"    Then press Enter, and I look {f'at {a.address} ' if a.address else ''}again. {'Type here to look on this PC instead.' if a.address else 'Is the model on another PC? Type the address of that one.'}{' Type back to choose something else.' if back else ''} Ctrl+C stops: ")
+        said = typed(f"    Then press Enter, and I look again. {'Type a new address or type here to look on this PC instead.' if a.address else 'Is the model on another PC? Type the address of that one.'}{' Type back to choose something else.' if back else ''} Ctrl+C stops: ")
         if back and said.lower() == "back":
             raise Back
         if said.lower() == "here":

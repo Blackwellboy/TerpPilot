@@ -25,6 +25,7 @@ import glyphs
 import native
 import terminal
 import tk
+import tongue
 from native import u, w
 
 LOOSE = str.maketrans("0|!ı", "olll")
@@ -643,6 +644,7 @@ class Sight:
         self.reads = 0                          # how many different pictures were read
         self.cursor = None                      # where it stood in the picture of a Git Bash that was read
         self.place = None                       # where the picture that was read is on the screen, and how large everything is
+        self.language = None                    # the same picture can say more with another recognition language
         self.late = self.once = None            # after a press: what moves by itself, and what changed once since then, with the picture before that
 
     @classmethod
@@ -683,7 +685,8 @@ class Sight:
         with self.lock:
             shell = native.kind(window.at["window_id"]) == terminal.MINTTY
             now, cursor, page = self.bash(window) if shell else (now := self.shot(window), None, now)
-            if self.read is not None and self.cursor == cursor and self.place == (self.corner, self.k, self.size) and now.shape == self.read.shape and np.array_equal(now, self.read):
+            language = tongue.code
+            if self.read is not None and self.language == language and self.cursor == cursor and self.place == (self.corner, self.k, self.size) and now.shape == self.read.shape and np.array_equal(now, self.read):
                 self.image, self.late = now, None
                 return self
             try:
@@ -710,6 +713,7 @@ class Sight:
                     row["guess"] = was["guess"] if i in same and np.array_equal(self.part(had, was["box"], rim), self.part(now, box, rim)) else glyphs.named(now, box)
                 self.rows[n] = row
             self.place, self.late = (self.corner, self.k, self.size), None
+            self.language = language
             self.image, self.read, self.cursor, self.reads = now, now, cursor, self.reads + 1
             return self
 

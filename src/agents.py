@@ -1216,6 +1216,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 title = terms(row["title"])
                 if row["status"] != "closed" and set(want) <= set(title) and title_numbers(want, title):
                     fits.append(row)
+                    if row["app"] == "claude" and not row.get("_stop_source"):
+                        continue                 # a folder or process can add doubt, never prove the target
                     if row["state"] == WORKING and row.get("id") and describes(title):
                         working = True
         # Codex only checks the state of recent threads. An idle label on
@@ -1244,10 +1246,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         with agentlog.asking() as asked:
             self.allow(text, conv["title"], conv["app"], his=False)
         now = target()
-        if self.digest_identity(now) != identity:
+        if self.digest_identity(now) != identity or now.get("_stop_source") != conv.get("_stop_source"):
             raise pc.Trouble("The session changed. Nothing was sent.")
         try:
-            got = self.deliver(now, text, False, said=said, asked=asked, keep_closed=False)
+            got = self.deliver(now, text, False, said=said, asked=asked, targeted_stop=True, dispatch_turn=turn)
         except ConnectError as e:
             raise pc.Trouble(f"I could not confirm delivery of the stop request: {plain(e)}") from e
         return f"I sent a stop request. {self.name(now)} {got}. I cannot confirm the work stopped."
@@ -1586,19 +1588,24 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if named and not remote and not quoted and len(there) < 2 and not veiled and not added(text, said) and not envelope.outside(text, self.host.said or "", getattr(page, "text", "")):
             return False
         turn = self.turn
-        if not self.approve(text, title, app) or turn != self.turn:
+        expiry = threading.Event() if getattr(pilot, "tracking_sessions", False) else None
+        approved = self.approve(text, title, app, expiry=expiry) if expiry else self.approve(text, title, app)
+        if not approved or turn != self.turn:
+            if not approved and turn == self.turn and expiry and expiry.is_set():
+                raise pc.ReplyExpired("the reply timed out, so it was not sent")
             raise pc.Declined("he did not say yes, so nothing was sent")
         return True
 
-    def approve(self, text, title, app):
+    def approve(self, text, title, app, *, expiry=None):
+        options = {"expiry": expiry} if expiry is not None else {}
         title = title[:60].replace('"', "'")
         place = title if re.search(rf"(?:^|\bin )(?:{CALLED[app]})$", title.lower()) else f"{title} in {APPS[app]}"     # "Codex", "the billing one in Codex"
         rows = [x for x in text.splitlines() if x.strip()]
         if len(rows) > 3 and len(text) < 30_000:            # a briefing keeps its lines on the card
-            return self.host.approve(f"Send this to {place}", many=rows)
-        return self.host.approve(f'Send "{text}" to {place}', title)
+            return self.host.approve(f"Send this to {place}", many=rows, **options)
+        return self.host.approve(f'Send "{text}" to {place}', title, **options)
 
-    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, keep_closed=True, *, dispatch_turn=None, waiting=None):
+    def deliver(self, conv, text, answer, wait=2.5, team=None, said="", asked=(), windows=None, keep_closed=True, *, targeted_stop=False, dispatch_turn=None, waiting=None):
         """Hand it over, then look in the app whether it is there. If that chat is closed, the message is kept for it. said, asked: his words and answers that led to it, for agentlog.py."""
         ad, start = self.hub[conv["app"]], time.time()
         bound = "_pull_target" in conv
@@ -1612,7 +1619,12 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 with self.destination_reads[conv["app"]]:
                     if stopped() or self.veiled(conv):
                         raise ChangedThread()
+                    before = conv
                     conv = self.verified_thread(conv) if bound else self.still_open(conv, allow_closed=True)
+                    if targeted_stop and (not conv or conv.get("state") != WORKING
+                                          or self.digest_identity(conv) != self.digest_identity(before)
+                                          or conv.get("_stop_source") != before.get("_stop_source")):
+                        raise ChangedThread()
         except (pc.Trouble, ConnectError):
             raise ChangedThread() from None
         if not conv or self.veiled(conv) or stopped():
@@ -1623,11 +1635,12 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             options = {}
             if conv["app"] == "codex" and conv.get("_request"):
                 options["cancelled"] = lambda: stopped() or self.veiled(conv)
-            receipt = ad.send(conv, text, sender=ME, note=ASKED if answer else NOTE, wait=False, **options)
+            outgoing = dict(conv, _targeted_stop=True) if targeted_stop and conv["app"] == "claude" else conv
+            receipt = ad.send(outgoing, text, sender=ME, note=ASKED if answer else NOTE, wait=False, **options)
         except NotOpen as e:
             if stopped() or self.veiled(conv):
                 raise ChangedThread() from None
-            if bound or waiting or not keep_closed or conv.get("_request"):
+            if targeted_stop or bound or waiting or not keep_closed or conv.get("_request"):
                 raise                       # a PR can move before that app reopens
             self.keep(conv["app"], self.name(conv), conv, text, answer)
             raise NotOpen(f"{plain(e).split('. ')[0]}. {LATER}")
@@ -1896,6 +1909,11 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
 
     def asks(self, conv):
         """What does one that waits for him want? Its last question, or that a step of its work waits for his OK."""
+        if conv["app"] == "codex" and conv.get("_request"):
+            # A status check needs no transcript, which may still show a previous turn.
+            kinds = {kind for kind, _ in conv["_request"]}
+            what = " and ".join(name for kind, name in (("waitingOnApproval", "approval"), ("waitingOnUserInput", "input")) if kind in kinds)
+            return f"It needs your {what} in Codex." if what else ""
         try:
             msgs = [m for m in self.said_in(conv, last=8, full=True) if m["text"].strip()]
         except Exception:                       # then only its name is said
@@ -2390,9 +2408,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         row = dict(rows[0])
         # A resumed Claude conversation has a new connection. Match the
         # conversation, project and pending request, then use the fresh PID.
-        fields = ("app", "title", "place", "_project", "by", "extra", "_request", "_binding", "_path", "_live_turn")
-        if all(row.get(key) == conv.get(key) for key in fields) and not self.veiled(row):
-            return dict(row, _pull_target=conv["_pull_target"]) if "_pull_target" in conv else row
+        fields = ("app", "title", "place", "_project", "by", "extra", "_request", "_path", "_live_turn")
+        if any(row.get(key) != conv.get(key) for key in fields) or self.veiled(row):
+            return None
+        if row.get("_binding") != conv.get("_binding"):
+            if not (allow_closed and conv["app"] == "claude" and conv.get("status") == "closed"
+                    and (reopened := getattr(self.hub["claude"], "reopened", None)) and reopened(conv, row)):
+                return None
+            row["_reopened"] = True
+        return dict(row, _pull_target=conv["_pull_target"]) if "_pull_target" in conv else row
 
     def meant_for(self, k, private="one of your private chats"):
         """Which chat a message waits for."""

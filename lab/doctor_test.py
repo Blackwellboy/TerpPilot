@@ -179,6 +179,41 @@ def together():
     check("  one that breaks says so, and is not taken for fine", fell == [1])
 
 
+def hearing():
+    """The speech probe gets just the language. No model, file or microphone is used."""
+    from unittest.mock import patch
+    import planes, tongue
+    settings, calls = {}, []
+
+    def load(use, device, other=False):
+        calls.append((use, device, other, tongue.code))
+        return types.SimpleNamespace(model=types.SimpleNamespace(device="cpu"))
+
+    def probe(args, **kw):
+        out = []
+        fake = dict(ears=types.SimpleNamespace(load=load), os=types.SimpleNamespace(_exit=lambda n: None))
+        with patch.dict(sys.modules, fake), patch.object(sys, "path", sys.path[:]), patch.object(sys, "argv", ["-c", *args[4:]]):
+            exec(args[3], dict(print=lambda value, **kw: out.append(value)))
+        return types.SimpleNamespace(returncode=0, stdout=out[-1])
+
+    setup = dict(ears=dict(use="auto", device="cpu"), voice=dict(use="local"))
+    with patch.object(planes, "settings", lambda: settings), patch.object(d, "SHORT", True, create=True):
+        for language, other, code in (("zh", True, "zh"), ("any", True, "en"), ("en", False, "en"), ("unknown", False, "en")):
+            settings["language"] = language
+            calls.clear()
+            with patch.object(tongue, "code", "en"), patch.object(tongue, "pick", "en"), patch.object(d.subprocess, "run", probe):
+                got = rows(d.ears, setup)
+            check(f"{language}: the speech check loads the same model as a call", calls == [("auto", "cpu", other, code)] and got[0]["ok"], (calls, got))
+        settings["language"] = "zh"
+        failure = types.SimpleNamespace(returncode=1, stderr="Traceback\nRuntimeError: the speech model for other languages is not on this PC")
+        with patch.object(d.subprocess, "run", lambda *a, **k: failure):
+            got = rows(d.ears, setup)[0]
+            check("missing Chinese speech model: give the multilingual install command", not got["ok"] and got["needed"] and "--languages" in got["fix"], got)
+            failure.stderr = "Traceback\nRuntimeError: CUDA out of memory"
+            got = rows(d.ears, setup)[0]
+            check("another failure does not ask for a language pack", not got["ok"] and "--languages" not in got["fix"], got)
+
+
 def leaves():
     """Every speech model that setup can bring is one that remove.cmd finds."""
     script = (Path(d.__file__).parent / "remove.ps1").read_text("utf-8-sig"); names = {n: "whisper-" + n.removeprefix("distil-") + "'" for n in configure.WEIGHT}
@@ -187,7 +222,7 @@ def leaves():
 
 if __name__ == "__main__":
     want = sys.argv[1:]
-    for part in (first, unseen, together, leaves):
+    for part in (first, unseen, together, hearing, leaves):
         if not want or part.__name__ in want:
             part()
     print(f"\n{good} of {good + bad}")

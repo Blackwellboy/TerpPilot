@@ -114,21 +114,29 @@ def press(hwnd, x, y):
 
 def held(hwnd, part, spot):
     me, them = c.windll.kernel32.GetCurrentThreadId(), u.GetWindowThreadProcessId(hwnd, None)
+    was, now = (c.c_ubyte * 256)(), (c.c_ubyte * 256)()
     if not u.AttachThreadInput(me, them, True):
         raise ValueError("that window does not take presses right now")
-    was, now = (c.c_ubyte * 256)(), (c.c_ubyte * 256)()
     try:
-        u.GetKeyboardState(was)
+        if not u.GetKeyboardState(was):
+            raise ValueError("I could not read the keyboard state, so nothing was pressed")
         c.memmove(now, was, 256)
         for k in (1, 2, 4, *chords.MODS):       # ctrl that he holds for something else would make another press of it
             now[k] = 0
-        for message, down in ((0x200, 0), (0x201, 1), (0x202, 0)):
-            now[1] = 0x80 * down
-            u.SetKeyboardState(now)
-            tell(part, message, down, spot)
+        try:
+            for message, down in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                now[1] = 0x80 * down
+                changed = u.SetKeyboardState(now)
+                if changed or message == 0x202:  # always pair a delivered button-down with its release
+                    tell(part, message, down, spot)
+                if not changed:
+                    raise ValueError(NOWHERE)
+        finally:
+            if not u.SetKeyboardState(was):
+                raise ValueError("I could not restore the keyboard state after that press")
     finally:
-        u.SetKeyboardState(was)
-        u.AttachThreadInput(me, them, False)
+        if not u.AttachThreadInput(me, them, False):
+            raise ValueError("I could not detach from that window's keyboard")
 
 
 def opened(hwnd, before):
@@ -136,7 +144,10 @@ def opened(hwnd, before):
     for _ in range(5):
         tell(hwnd, 0)                           # answered only when Tk is through with what it had to do
         time.sleep(.005)
+    thread = u.GetWindowThreadProcessId(hwnd, None)
     for h in set(knobs.tops(owner(hwnd))) - before:
+        if not thread or u.GetWindowThreadProcessId(h, None) != thread:
+            continue
         menu = native.kind(h) == knobs.POPUP
         if menu or native.kind(h) == KIND and not u.GetWindowLongW(w.HWND(h), -16) & 0xC00000:          # without a title bar
             if menu:
@@ -146,6 +157,8 @@ def opened(hwnd, before):
             time.sleep(.05)
             with listening(hwnd):               # Tk gives the keyboard back to where it was before the menu, and does that only now
                 tell(hwnd, 0)
+            if not knobs.until(lambda: not u.IsWindowVisible(w.HWND(h)), .4):
+                raise ValueError("that opens a menu or a list, and it is still open. Only he can close it")
             raise ValueError("that opens a menu or a list, and in this program I cannot choose from one in the background, so I closed it again. Only he can choose there")
 
 

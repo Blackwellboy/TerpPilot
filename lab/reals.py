@@ -236,7 +236,9 @@ class App:
         if m.get("t") == "saying": self.told.append(m["text"])
         if m.get("t") == "draw" and m.get("op") == "add" and m.get("screen") is not None:        # the drawing page: it draws, and says so
             self.groups.append(m)
-            if m.get("seq"): threading.Thread(target=lambda: self.s.host.draw.clicked(dict(t="draw done", seq=m["seq"], n=len(m["groups"]))), daemon=True).start()
+            if m.get("seq"):
+                receipt = dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"]))
+                threading.Thread(target=self.s.host.draw.clicked, args=(receipt,), daemon=True).start()
     def answers(self):
         """He reads the card for a moment and clicks."""
         last = None

@@ -47,6 +47,7 @@ TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:SUM|AVERAGE|CO
     (?P<cells>\$?[A-Z]{1,3}\$?\d+(?:\s*:\s*\$?[A-Z]{1,3}\$?\d+)?) (?![\w.(])''')
 NUMBER_TEXT = re.compile(r"\W*\d[\d.,'’\s]*+\W*")          # also 1 250,50 and 1’250.50
 MANY = 10                                   # replacing more filled cells than this is asked first, as a "Replace all" button is
+MAX_CELLS = 200000                          # bound the range before the program builds an array of it
 PIECE = 6000                                # letters of a long text the planner gets at once
 PLAIN = str.maketrans("\u2018\u2019\u201a\u201c\u201d\u201e\u2010\u2011\u2013\u2014\u00a0\u202f", "'''\"\"\"----  ")      # what Word makes of plain quotes, lines and spaces, and what a model makes of those again
 
@@ -549,6 +550,7 @@ def grid(rows):
 
 class Excel:
     app = "Excel"
+    UNAVAILABLE = "I can't read a worksheet in this Excel window. Finish any open cell or dialog and select a worksheet in the workbook."
     MIXED = 400                              # maximum individual entries kept for one format
     RGB_CHECK = 1024                         # limit on checking an ambiguous range for one uniform colour
     Theme = collections.namedtuple("Theme", "slot tint")
@@ -559,6 +561,8 @@ class Excel:
 
     def __init__(self, win):
         self.win, self.book, self.sheet, self.saved, self.way = win, win.Parent, win.ActiveSheet, [], ""
+        if self.sheet is None:
+            raise Trouble(self.UNAVAILABLE)
 
     def typed(self):
         """The name under which formulas are read and written. An Excel that fills a whole list from one formula calls it Formula2. Under the old name it puts an @ into such a formula, and only one cell comes out."""
@@ -616,16 +620,18 @@ class Excel:
         return [self.book.Worksheets(i + 1).Name for i in range(self.book.Worksheets.Count)]
 
     def on(self, name):
-        self.sheet = self.book.Worksheets(name)
+        # A named background read or edit must respect the same boundary as showing the sheet.
+        sheet = self.book.Worksheets(name)
+        if (visible := sheet.Visible) == 2:       # not in the list of hidden sheets either
+            raise Trouble(f"whoever made this file keeps the sheet {name} hidden")
+        self.sheet = sheet
+        return visible
 
     def bring(self, name, new):
         if new:
             self.book.Worksheets.Add(pythoncom.ArgNotFound, self.book.Worksheets(self.book.Worksheets.Count)).Name = name
         self.saved.append(None)                     # deleting a sheet is never done without asking, so this is not taken back
-        self.on(name)
-        if (seen := self.sheet.Visible) == 2:       # not in the list of hidden sheets either
-            raise Trouble(f"whoever made this file keeps the sheet {name} hidden")
-        if hidden := seen == 0:
+        if hidden := self.on(name) == 0:
             self.sheet.Visible = -1
         self.sheet.Activate()
         return hidden
@@ -1168,7 +1174,10 @@ They are checked here, so end with done and no checks. Answer questions about th
         window = getattr(self.host.terppilot, "window", None)
         if not self.fits(window):
             return ""
-        return self.ask(window, lambda app: "" if app is None else self.table(app) if hasattr(app, "sheet") else self.paper(app), 1.5, True) or ""
+        hint = self.ask(window, lambda app: "" if app is None else self.table(app) if hasattr(app, "sheet") else self.paper(app), 1.5, True)
+        if not hint and native.kind(window.at["window_id"]) == "XLMAIN":
+            return Excel.UNAVAILABLE + " Do not click, type or press keys to edit cells."
+        return hint or ""
 
     def table(self, app):
         """The first 60 rows, the last three, and how to work with them."""
@@ -1239,6 +1248,8 @@ They are checked here, so end with done and no checks. Answer questions about th
         title = f"TerpPilot: {act} ({next(self.count)})"        # each its own, or a step that failed would take back the one before it
 
         def work(app):
+            if app is None and sheet and native.kind(window.at["window_id"]) == "XLMAIN":
+                raise Trouble(Excel.UNAVAILABLE)
             if app is None or hasattr(app, "sheet") != sheet:
                 raise Trouble(f"there is no {kind} in front")
             if sheet and step.get("on"):
@@ -1443,10 +1454,10 @@ They are checked here, so end with done and no checks. Answer questions about th
             raise Trouble("say from which cell on, such as B5")
         rows = [r if isinstance(r, list) else [r] for r in (rows if isinstance(rows, list) else [rows])]
         wide = max(map(len, rows), default=0) if any(v is not None for r in rows for v in r) else 0
-        if not wide or len(rows) * wide > 200000:
+        if not wide or len(rows) * wide > MAX_CELLS:
             raise Trouble("that is more than I put in at once" if wide else "there is nothing to put there")
         if len(rows) == wide == 1 and at[:2] != at[2:]:         # one value for a whole block
-            if str(rows[0][0])[:1] == "=" or (at[2] - at[0] + 1) * (at[3] - at[1] + 1) > 200000:
+            if str(rows[0][0])[:1] == "=" or (at[2] - at[0] + 1) * (at[3] - at[1] + 1) > MAX_CELLS:
                 raise Trouble("write the formula for each cell of its own" if str(rows[0][0])[:1] == "=" else "that is more than I put in at once")
             wide = at[3] - at[1] + 1
             rows = [rows[0] * wide] * (at[2] - at[0] + 1)
@@ -1558,7 +1569,10 @@ They are checked here, so end with done and no checks. Answer questions about th
         return None, go
 
     def cells_read(self, app, at, step):
-        return "\n".join(self.rows(app, self.where(app, at)[1], 5500)) or "Nothing is in there."
+        box = self.where(app, at)[1]
+        if (box[2] - box[0] + 1) * (box[3] - box[1] + 1) > MAX_CELLS:
+            raise Trouble(f"read at most {MAX_CELLS:,} cells at once. Give a smaller range, such as A1:F100")
+        return "\n".join(self.rows(app, box, 5500)) or "Nothing is in there."
 
     # ---- documents --------------------------------------------------------
     def doc_add(self, app, text, step):

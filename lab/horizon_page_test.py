@@ -18,7 +18,7 @@ sys.path[:0] = [ROOT, LAB]
 from hands import Hands
 from horizon_script import GAME, PLAY, Script
 import lab_chrome as chrome
-import page, pilot
+import horizon, page, pilot
 
 
 # A turn-taking exercise. The fourth press starts an asynchronous reply.
@@ -52,6 +52,19 @@ begin();
 </script>""" % json.dumps(PLAY)
 
 
+CUES = """<!doctype html><title>Subtitle editor</title>
+<style>body,button,input{font:18px system-ui;padding:12px}</style>
+<h1>Subtitle editor</h1>
+<button>Next cue</button> <input aria-label="Cue start" value="00:00:00">
+<script>
+const hits = [], field = document.querySelector("input");
+document.querySelector("button").onclick = () => {
+    field.value = "00:00:" + String(hits.length + 1).padStart(2, "0");
+    hits.push(field.value);
+};
+</script>"""
+
+
 class Practice(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -60,7 +73,7 @@ class Practice(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
-        self.wfile.write(HTML.encode())
+        self.wfile.write((CUES if self.path == "/cues" else HTML).encode())
 
 
 def exercise(hands, window, tab, stop):
@@ -193,6 +206,45 @@ def redirect(hands, window, tab):
     print("PASS no input after route change", flush=True)
 
 
+def cues(hands, window, tab, stop=None):
+    """Only the input's timecode changes. The page records the real clicks."""
+    values = [f"00:00:{n:02}" for n in range(13)]
+    def controls():
+        return {(r["role"], r["label"]): r for r in window.rows.values() if r.get("enabled")}
+    button, field = ("Button", "Next cue"), ("Edit", "Cue start")
+    end = time.monotonic() + 6
+    while True:
+        window.read()
+        rows = controls()
+        if button in rows and rows.get(field, {}).get("value") == values[0]:
+            break
+        if time.monotonic() >= end:
+            raise AssertionError(("missing cue controls or stale value", list(rows), rows.get(field, {}).get("value")))
+        time.sleep(.05)
+
+    scenes, observed = set(), []
+    def plan(prompt):
+        rows = controls()
+        scenes.add(horizon.scene(window))
+        observed.append(rows[field]["value"])
+        if observed != values[:len(observed)]:
+            raise AssertionError(("unexpected cue readback", observed))
+        if observed[-1] == values[-1]:
+            return [dict(do="done", expect=[dict(id=rows[field]["id"], value=values[-1])])]
+        return [dict(do="click", id=rows[button]["id"]), dict(do="look")]
+
+    agent = pilot.TerpPilot(hands, Script(plan), lambda *a, **k: False)
+    if stop:
+        agent.gone = lambda: len(getattr(agent, "steps", ())) >= stop
+    result = agent.run("Advance through the cues using Next cue until Cue start reads 00:00:12.", window, pilot.LOCAL_TURNS)
+    actual = tab.js("[hits.slice(), field.value]")
+    wanted, n = ("stopped", stop) if stop else ("done", 12)
+    if (actual != [values[1:n + 1], values[n]] or observed != values[:stop] or len(scenes) != 1
+            or result["status"] != wanted or result["calls"] != len(observed)):
+        raise AssertionError(("cue navigation", actual, observed, len(scenes), result["status"], result["calls"], result["say"]))
+    print("PASS cues", wanted, n, "presses", len(observed), "calls, one masked scene", flush=True)
+
+
 def main():
     hands = Hands("horizon")
     try:
@@ -213,6 +265,12 @@ def main():
                     exercise(hands, window, tab, 10)
                     table(hands, window, tab)
                     redirect(hands, window, tab)
+                    # The route-change exercise installed its own stir callback.
+                    window = page.Page(hands, browser.pid, hwnd)
+                    window.app = "chrome.exe"
+                    for stop in (None, 10):
+                        tab.call("Page.navigate", url=url + "cues")
+                        cues(hands, window, tab, stop)
                 finally:
                     tab.close()
             finally:

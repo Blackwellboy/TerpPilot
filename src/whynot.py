@@ -23,7 +23,7 @@ KINDS = [(kind, re.compile("(?i)" + rule)) for kind, rule in (
     ("extern", r"external api key"),
     ("unfit", r"no endpoints found (?:that support|matching)"),               # the model is there, but not for this
     ("long", r"request too large for|tokens must be reduced"),               # called a rate limit as well, but no waiting helps
-    ("rate", r"not your usage limit|rate_limit_exceeded|slow_down|rate.?limit reached|retry in [\d.]+ ?s\b"),
+    ("rate", r"not your usage limit|rate_limit_exceeded|slow_down|rate.?limit reached|your rate limit\b|retry in [\d.]+ ?s\b"),
     ("credit", r"insufficient[_ ](?:quota|credits)|current quota|quota exceeded|credit[_ ]balance|out of (?:usage )?credits|billing_error|spend[_ ]?(?:limit|cap)|out of usage\b"),
     ("limit", r"you.{1,3}ve (?:hit|reached) your|you have (?:hit|reached) your|out of extra usage|usage.?limit|limit reached"),
     ("region", r"unsupported_country|country, region"),
@@ -122,6 +122,8 @@ def of_plan(kind, who, text=""):
 def of_service(kind, who, model="", key="", home=False):
     """For what is asked over HTTP: with a key, or a model of his own."""
     Who = who[:1].upper() + who[1:]
+    check = "the server address and chat model" if home else "the model and service"
+    unknown = f"{Who} does not take what I send it. Check {check} in Settings under Brain."
     own = dict(
         out="Ollama is signed out on this PC, and this model runs in its cloud. Sign in to Ollama, then ask me again." if who == "Ollama" and not key else f"{Who} did not accept the key. " + (f"Put the right one into {key}, then start me again." if key else "Switch the key off there, or give me its variable in the setup."),
         denied=f"{Who} does not let me in. Look at its own settings, then ask me again.",
@@ -143,10 +145,10 @@ def of_service(kind, who, model="", key="", home=False):
         memory=f"There is not enough memory for {model or 'the model'}. Close other programs, or choose a smaller model.",
         loading=f"{Who} is still loading {model or 'the model'}. Ask me again in a minute.",
         template=f"{Who} cannot use the chat template of {model or 'the model'}. Choose another model in the settings.",
-        model=f"{Who} has no model called {model}. Choose another one in the settings.",
+        model=f"{Who} has no model called {model}. " + ("Check its name against the server's model list in Settings under Brain." if home else "Choose another one in the settings."),
         rate=f"{Who} says that is too much right now. Wait a minute, then ask me again.",
         late=f"{model or Who} took too long to answer. " + ("Use a smaller model, or ask for less at once." if home else "Ask me once more."),
-        cut=f"{Who} broke off in the middle. Ask me once more."), **own}.get({"limit": "credit", "extern": "out", "gone": "broken"}.get(kind, kind)) or f"{Who} does not take what I send it. Choose another model in the settings."
+        cut=f"{Who} broke off in the middle. Ask me once more."), **own}.get({"limit": "credit", "extern": "out", "gone": "broken"}.get(kind, kind), unknown)
 
 
 def note(e, status=0):
@@ -165,7 +167,10 @@ def from_service(e, who, model="", key="", home=False, begun=False):
     status = getattr(e, "status_code", 0) or 0
     status = status if status >= 400 else int(code) if re.fullmatch(r"[45]\d\d", code) else 0         # in the middle of an answer the status is 200, and the real one stands in the text
     if status or body:
-        sort = kind(f"{code} {body.get('type') if isinstance(body, dict) else ''} {e}", status) or ("" if status else "cut")
+        # A library may keep the reason only in the body. Keep fields separate:
+        # "unavailable_error" and "Loading model" do not mean "error loading model".
+        detail = f"{body.get('type') or ''}\n{body.get('message') or ''}" if isinstance(body, dict) else body
+        sort = kind(f"{code}\n{detail}\n{e}", status) or ("" if status else "cut")
         sort = MIDWAY.get(body.get("type"), sort) if not status and isinstance(body, dict) else sort
         sort = "credit" if status == 402 else "out" if status == 401 else sort
     else:

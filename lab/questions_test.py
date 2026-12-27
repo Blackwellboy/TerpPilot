@@ -30,7 +30,7 @@ check("a long letter takes no longer than four seconds", effects.reading(" ".joi
 
 # ---- through the session ---------------------------------------------------------------------------------------------------------
 s = soak.session(); server = app.Server.__new__(app.Server); server.session = s
-press = lambda yes=True: server.asks(dict(t="answer", yes=yes))          # what the window sends when he clicks or presses Alt + Y
+press = lambda yes=True: server.asks(dict(t="answer", yes=yes, of=holds()[-1]["of"]))          # what the window sends when he clicks or presses Alt + Y
 holds = lambda: [m for m in soak.seen if m["t"] == "hold"]
 PHOTOS = "Delete all 240 photos of Family and Trip for good, also from the backup"
 
@@ -45,6 +45,12 @@ check("a yes after three quarters of a second: not taken, asked once more, and t
 press(); time.sleep(.2); check("the second half of a double click is not the second yes", not out and len(holds()) == 2, out); time.sleep(.6); press(); check("the second yes counts, however fast he reads", ends(out) == [True] and len(holds()) == 2, (out, holds()))
 out = ask(PHOTOS); time.sleep(.75); press(); time.sleep(.1); press(False); check("a no counts at once, also then", ends(out) == [False], out)
 out = ask(PHOTOS); press(False); check("and at the very first moment", ends(out) == [False], out)
+earlier = holds()[-1]["of"]
+out = ask("Sign out")
+server.asks(dict(t="answer", yes=True, of=earlier))
+server.asks(dict(t="answer", yes=True))
+check("neither a previous card nor a missing card can answer the new one", not out and s.pending and not s.pending["done"].is_set())
+press(False); check("the matching No still counts", ends(out) == [False], out)
 out = ask(PHOTOS); time.sleep(.75); press(); time.sleep(.1); s.stop(); check("so does stop", ends(out) == [False], out)
 out = ask(PHOTOS); time.sleep(1.9); press(); check("a yes that had time to read is taken at once", ends(out) == [True] and len(holds()) == 1, (out, holds()))
 out = ask("Move 3 things to the Recycle Bin", "one long name.txt\nanother long name.txt\na third long name of a file.txt"); time.sleep(.1); press(); check("what can be put back is not asked twice", ends(out) == [True] and len(holds()) == 1, (out, holds()))

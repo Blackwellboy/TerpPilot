@@ -28,7 +28,9 @@ OWN = "its own tab and the browser's bar"
 REVIEWED = {
     "across.Across.glimpse": "harmless: brings up a tab to read it, and then the one he had",
     "across.Across.write": "asks in Across.fill, by risk() and approve(), for formulas and addresses. Cells only, left with tab, never with enter",
-    "app.Session.pc": "harmless: volume, back, forward, reload, close the tab. The browser asks by itself where something typed would be lost",
+    "app.Session.pc": "harmless: volume, back, forward, reload, close one tab or request a normal window close. The browser asks by itself where something typed would be lost",
+    "pilot.TerpPilot.later": "one named app, or his settled follow-up on the same fresh, foreground, verified opening. Asks the app to close normally, never answers Save",
+    "windowing.Windowing.shut": "a normal window close. Asks first for a group or multiple tabs. Leaves any Save question to him",
     "bulk.Bulk.tap": "asks in Bulk.gate before every press, or on the card with all rows (ask_all). A box to tick in a form stands on that card with its value",
     "bulk.Bulk.put": "asks on the card with all rows (ask_all). What risk() would still ask about is refused",
     "chords.lettered": "read only: checks for an Invoke pattern. chords.press decides whether to use it",
@@ -118,6 +120,7 @@ REVIEWED = {
     "tabkeeper.Tabkeeper.asks": "harmless: when the browser asks whether to leave a page it stays there, so nothing he wrote is lost",
     "tabkeeper.Tabkeeper.bring": "harmless: brings back a tab that it closed, when he says undo that",
     "tabkeeper.Tabkeeper.close_many": "harmless: ends the full screen of a video, so that the tabs can be seen. The closing asks with a card of all their names",
+    "tabkeeper.Tabkeeper.fresh": "harmless: one new tab in the browser he asked for, without sending an address or typing on a page",
     "tabkeeper.Tabkeeper.press": "the cross of a tab that stood on the card he said yes to",
     "tabkeeper.Tabkeeper.remembered": "harmless: goes back to the tab he was on",
     "tabkeeper.Tabkeeper.remembered.back": "harmless: goes back to the tab he was on, after undo",
@@ -172,19 +175,22 @@ def is_window(x):
 def presses(module, text, does):
     """{"module.Class.function": [lines]} of the calls that press or type in a window."""
     out = {}
+    ordinary = module not in SKIP     # a direct window close still counts even inside the planner
 
     def go(at, names):
         for n in ast.iter_child_nodes(at):
             # UI Automation can hand out a callable long before the press.
             # Include requests for the pattern as well, even a read-only probe.
-            if isinstance(n, ast.Attribute) and (n.attr == "IUIAutomationInvokePattern" or n.attr == "Invoke" and isinstance(n.value, ast.Call)):
+            if ordinary and isinstance(n, ast.Attribute) and (n.attr == "IUIAutomationInvokePattern" or n.attr == "Invoke" and isinstance(n.value, ast.Call)):
                 lines = out.setdefault(".".join([module, *names]), [])
                 if n.lineno not in lines:
                     lines.append(n.lineno)
             if isinstance(n, ast.Call) and isinstance(n.func, (ast.Attribute, ast.Name)):
                 bare, first = isinstance(n.func, ast.Name), n.args[0] if n.args else None
                 what = n.func.id if bare else n.func.attr
-                if not bare and (what in does and is_window(n.func.value) or what == "call" and isinstance(first, ast.Constant) and first.value in TOOLS) or what in VIA and not (bare and what == "type") and first is not None and is_window(first):          # type(x) is Python's own
+                closes = not bare and what == "frame" and isinstance(n.func.value, ast.Name) and n.func.value.id == "pc" and (
+                    not isinstance(first, ast.Constant) or first.value == "close")
+                if closes or ordinary and (not bare and (what in does and is_window(n.func.value) or what == "call" and isinstance(first, ast.Constant) and first.value in TOOLS) or what in VIA and not (bare and what == "type") and first is not None and is_window(first)):
                     out.setdefault(".".join([module, *names]), []).append(n.lineno)
             go(n, names + [n.name] if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else names)
     go(ast.parse(text), [])
@@ -204,7 +210,7 @@ def compare(found, reviewed):
 does = acts()
 found, count = {}, 0
 for p in sorted(SRC.glob("*.py")):
-    if p.stem not in SKIP: found.update(presses(p.stem, p.read_text("utf-8-sig"), does))
+    if p.stem not in SKIP or p.stem == "pilot": found.update(presses(p.stem, p.read_text("utf-8-sig"), does))
 if sys.argv[1:] == ["list"]:
     for k, lines in sorted(found.items()): print(f"{k}: line {', '.join(map(str, lines))} | {REVIEWED.get(k, 'NOT REVIEWED')}")
     sys.exit()
@@ -214,6 +220,8 @@ part = lambda body: "class Part:\n    def serve(self, step, window):\n        " 
 seen = lambda body: presses("part", part(body), does)
 for body in ("window.click(window.rows[step['id']])", "self.window.chord('enter')", "self.desk.at(x).click(tab)", "self.host.hands.call('click', element_token=1)", "later = lambda: window.key('enter')", "self.hit(window, on, 'enter', at)", "visits(window, address, still)", "row['el'].GetCurrentPattern(10000).Invoke()", "press = el.GetCurrentPattern(10000).QueryInterface(U.IUIAutomationInvokePattern).Invoke", "getattr(p.QueryInterface(U.IUIAutomationInvokePattern), method)()"):
     check(f"a new press past pilot.act is noticed: {body}", list(seen(body)) == ["part.Part.serve"], seen(body))
+check("a direct window close counts even inside the planner", presses("pilot", part('pc.frame("close", hwnd)'), does) == {"pilot.Part.serve": [3]})
+check("a variable action can close too, a resize cannot", seen("pc.frame(act, hwnd)") and not seen("pc.frame('maximize', hwnd)"))
 new, old = compare(seen("window.click(1)"), {})
 check("and the message says where, and what to do", len(new) == 1 and not old and "part.py line 3" in new[0] and "terppilot.act" in new[0] and "REVIEWED" in new[0], new)
 check("one that is listed passes", compare(seen("window.click(1)"), {"part.Part.serve": "asks"}) == ([], []))

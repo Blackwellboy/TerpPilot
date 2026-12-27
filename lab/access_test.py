@@ -93,7 +93,7 @@ def waits():
         def wait(self, t=None): spent.append(t); return super().wait(.002)
     app.threading.Event = Fast; locked, native.locked, access.PATIENCE = native.locked, lambda: False, .4
     try:
-        for name, more, longer in (("usual", {}, False), ("one key", dict(answer="key"), True), ("beside a reader", dict(reader="text"), True)):
+        for name, more, longer in (("usual", {}, False), ("buttons or keys", dict(answer="buttons"), False), ("one key", dict(answer="key"), True), ("beside a reader", dict(reader="text"), True)):
             setup(**more); s = Call(); spent.clear(); t = now(); r = s.approve("Press Send", ""); check(f"{name}: no answer is a no{', after a longer wait' if longer else ''}", r is False and (now() - t > .35) is longer and s.pending is None, (r, now() - t))
         native.locked = lambda: True; t = now(); r = s.approve("Press Send", ""); check("behind the lock screen in a call it is not longer", r is False and now() - t < .3, now() - t)
     finally: app.threading.Event, native.locked, access.PATIENCE = real, locked, 600
@@ -108,7 +108,41 @@ def key():
     server = app.Server(port=47691, logs=OUT / "calls"); pushed = []; server.push = lambda **m: pushed.append(m); server.set(press="F7"); check("settings: a key that is taken stays with the other program", server.settings["press"] == "F9" and any(m["t"] == "note" and "F7" in m["text"] for m in pushed), pushed[:2])
     access.register = register; access.Press = P; server.set(press="F7", pace=4, answer="key"); check("one that is free is kept, and holds at once", access.wants["press"] == "F7" and access.wants["pace"] == 4 and json.loads((OUT / "settings.json").read_text())["answer"] == "key", access.wants)
     server.set(press="a"); server.set(press="Space"); server.set(pace=0); server.set(answer="always"); server.set(reader=3); check("a letter, a pace of nothing and a way that is not there are refused", (access.wants["press"], access.wants["pace"], access.wants["answer"], access.wants["reader"]) == ("F7", 4, "key", "auto"), access.wants)
+    buttons(server)
     (OUT / "settings.json").write_text(json.dumps(dict(press="b", pace=99, answer="rest"))); setup(); server = app.Server(port=47691, logs=OUT / "calls"); check("a file with nonsense in it: only what is right is used", (access.wants["press"], access.wants["pace"], access.wants["answer"]) == ("F9", 2, "rest"), access.wants)
+
+
+def buttons(server):
+    server.set(answer="buttons"); setup(); server = app.Server(port=47691, logs=OUT / "calls")
+    check("buttons or keys survives a restart without taking a switch key", access.wants["answer"] == "buttons" and not access.slow())
+    server.push = lambda **m: None
+    server.session = s = Call(); t, got = ask(s); p = s.pending; p["put"] = p["at"]; began = now()
+    server.set(answer="usual"); s.settled("yes", began); s.clicked(True, "previous"); s.clicked(True)
+    check("relaxing the setting cannot admit buffered speech, a stale click or an untagged one", not p["done"].is_set() and p["card"].get("manual"))
+    s.clicked(True, p["card"]["of"]); t.join(2); check("this card's click counts", got == [True] and p["how"] == "click")
+    t, got = ask(s); s.pending["put"] = s.pending["at"]; yes(s); t.join(2); check("spoken yes works again on the next question", got == [True])
+    for choice in ("buttons", "key", "rest"):
+        t, got = ask(s); p = s.pending; p["put"] = p["at"]
+        def switch(*_):
+            server.set(answer=choice)
+            server.set(answer="usual")
+        s.whose = types.SimpleNamespace(doubt=switch)
+        yes(s); check(f"{choice}: a switch during speaker verification bars the in-flight yes", p["card"].get("manual") and not p["done"].is_set())
+        yes(s, "no"); t.join(2); check("the voice can still decline", got == [False])
+    server.set(answer="buttons"); t, got = ask(s); s.pending.update(put=None, full=False); yes(s, "no"); t.join(2)
+    check("a spoken no need not wait for the question to finish", got == [False])
+    server.set(answer="rest"); t, got = ask(s)
+    card = s.pending["card"]; original, pending = card["of"], card["dwell"]
+    server.set(answer="buttons"); s.clicked(True, pending)
+    server.set(answer="rest"); s.clicked(True, pending)
+    check("a delayed hover cannot approve after switching away and back", card["dwell"] != pending and not s.pending["done"].is_set())
+    s.clicked(True, card["dwell"]); t.join(2)
+    check("a fresh hover can approve the same card", got == [True] and card["of"] == original)
+    t, got = ask(s); card = s.pending["card"]; pending = card["dwell"]
+    server.set(pace=3); s.clicked(True, pending)
+    check("the old, shorter hover does not count at a new pace", not s.pending["done"].is_set())
+    server.set(answer="buttons"); s.clicked(True, card["of"]); t.join(2)
+    check("a physical click still counts after turning off hover", got == [True])
 
 
 def watching():

@@ -361,17 +361,41 @@ def desk():
     check("fewer wrong changes, even from a model that never listens", harm[True] < harm[False], harm)
 
 
-def planned(*lines, careful=True):
-    """One request to a brain that writes these lines, in a window with one button."""
+def planned(*lines, careful=True, controls=None, stop=False):
+    """One request to a brain that writes these lines, in a pretend window."""
     class Script:
         long, name, short, slow, sees = 10 ** 9, "script", False, False, False
         def __init__(s): s.careful, s.lines = careful, list(lines)
-        def ask(s, text, on_text=None, picture=None): on_text(s.lines.pop(0) + "\n"); return dict(text="", final="")
+        def ask(s, text, on_text=None, picture=None):
+            if stop: agent.halted = True
+            on_text(s.lines.pop(0) + "\n")
+            return dict(text="", final="")
         def drop(s): return True
     class W(pilot.Window):
         def __init__(s): super().__init__(None, 1, 1)
-        def read(s): s.rows, s.options, s.title, s.snapshot, s.labels, s.text = {5: dict(role="Button", label="Save", value="")}, {}, "Desk", "s", [], "Save"; return s
-    return pilot.TerpPilot(None, Script(), lambda *a: False).run("help me here", W(), desktop=Fake(describe=lambda w: "", known=lambda h: None))
+        def read(s): s.rows, s.options, s.title, s.snapshot, s.labels, s.text = controls or {5: dict(role="Button", label="Save", value="")}, {}, "Desk", "s", [], "Save"; return s
+    agent = pilot.TerpPilot(None, Script(), lambda *a: False)
+    return agent.run("help me here", W(), desktop=Fake(describe=lambda w: "", known=lambda h: None))
+
+
+def ambiguous():
+    """An ambiguous first step should not send the planner round again or run its next step."""
+    label = "Sensitive account 83838"
+    fail = '{"do":"fail","say":"I could not find it."}'
+    for do, role in (("click", "Button"), ("set", "Edit")):
+        controls = rows((role, label, ""), (role, label, ""), ("Button", "Other", ""))
+        for careful, given in ((True, {}), (True, {"id": 2}), (False, {})):
+            action = json.dumps(dict(do=do, name=label, **given, **({"value": "private text"} if do == "set" else {})))
+            r = planned(action + '\n{"do":"click","id":2}', fail, careful=careful, controls=controls)
+            check(f"two {role}s, careful={careful}, {given}: one private clarification, no action or retry",
+                  r["status"] == "ask" and r["say"].endswith("?") and "row or section" in r["say"] and not re.search("83838|private|Sensitive", r["say"])
+                  and not r["steps"] and r["calls"] == 1 and r["repairs"] == 0, r)
+        r = planned(action, fail, controls=controls, stop=True)
+        check("Stop wins before the clarification", r["status"] == "stopped" and not r["say"] and not r["steps"], r)
+    r = planned('{"do":"fail","say":"This app cannot do that."}')
+    check("an explicit limitation stays a failure", r["status"] == "fail" and r["calls"] == 1, r)
+    r = planned('{"do":"unavailable_tool"}', fail)
+    check("an unknown tool is never run or turned into a search", r["status"] == "fail" and not r["steps"] and r["calls"] == 2, r)
 
 
 def ids():
@@ -401,6 +425,6 @@ def answers():
 
 
 if "desk" in sys.argv: desk()
-else: servers(); instructions(); nearly(); second(); whole_run(); ids(); paths(); answers()
+else: servers(); instructions(); nearly(); second(); whole_run(); ambiguous(); ids(); paths(); answers()
 print(f"{good}/{good + bad}")
 sys.stdout.flush(); sys.exit(bad > 0)

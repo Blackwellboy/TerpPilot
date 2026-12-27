@@ -4,6 +4,7 @@ brain.make() hands every brain through watch(), so nothing can be asked without 
 program, and "forget the last ten minutes" takes it as well. It is kept as it was, and what is nobody's business is taken out each time it is shown, because he
 may have made a site private since. The version for a bug report is built the other way round: only words from the lists below can get into it.
 """
+import copy
 import json
 import queue
 import re
@@ -62,6 +63,17 @@ class Request:
         self.at, self.wall, self.goal, self.who = time.perf_counter(), time.time(), goal, who
         self.calls, self.marks, self.over, self.status, self.say, self.ms, self.left, self.windows = [], [], None, "", "", None, 0, ({}, {})
         self.private = False                            # was it at a private window of a browser at any time
+        self.extra = [0, 0]                            # planner and other calls before completion beyond the detail limit
+
+    def attempts(self, calls):
+        """Count logical asks, including read-ahead, failed and interrupted attempts. Later work has its own timeline entries."""
+        if self.extra is None or self.over and self.ms is None:
+            return None
+        counts = self.extra.copy()
+        for c in calls:
+            if not self.over or c.at <= self.over:
+                counts[c.what["role"] != "plan"] += 1
+        return dict(planner=counts[0], other=counts[1])
 
 
 class Agent:
@@ -128,6 +140,7 @@ class Book:
             if last and not last.over and not last.goal and new.at - last.at < 60:      # it read ahead while he began to speak, and this is what he said
                 last = self.list.pop()
                 new.calls, new.marks = last.calls, last.marks       # marks: the first part of it was done already, see begun.py
+                new.left, new.extra = last.left, last.extra
             elif last and not (last.over or last.calls or last.marks):      # a short command that was tried here and turned out to be none
                 self.list.pop()
             elif last:
@@ -153,6 +166,8 @@ class Book:
                 r.calls.append(c)
             else:
                 r.left += 1
+                if not r.over and r.extra is not None:
+                    r.extra[what["role"] != "plan"] += 1
             rest = sum(x.size for q in self.list for x in q.calls) - MOST
             for x in (x for q in self.list for x in q.calls if x is not c):         # the oldest pictures go first
                 if rest <= 0:
@@ -280,6 +295,10 @@ class Book:
             for r in self.list:
                 r.calls = [c for c in r.calls if c.wall < since]
                 r.marks = [] if r.wall >= since else r.marks
+                if not r.calls:
+                    r.left, r.extra = 0, [0, 0]
+                elif r.left:                    # omitted calls have no timestamps to split at the cutoff
+                    r.left, r.extra = 0, None   # do not present the retained prefix as an exact count
             self.list = [r for r in self.list if r.wall < since or not r.over]
             for a in self.agents:
                 a.rows = [x for x in a.rows if x["wall"] < since]
@@ -291,8 +310,9 @@ class Book:
         with self.lock:
             rows = [r for r in self.list if r.over or r.calls or r.marks or r.goal][::-1]
             n = next((i for i, r in enumerate(rows) if r.wall == when), max(0, min(int(n), len(rows) - 1)))
-            r = rows[n] if rows else None
+            r = copy.copy(rows[n]) if rows else None     # a live task can finish while the page waits for privacy checks
             calls, marks = (sorted(r.calls, key=lambda c: c.at), list(r.marks)) if r else ((), ())
+            attempts = r.attempts(calls) if r else None
         if r is None:
             return dict(n=0, of=0, agents=self.hired(Cover(Request(""), (), self.veiled)))
         self.settle()
@@ -321,7 +341,7 @@ class Book:
             elif kind == "voice":
                 out.append(dict(kind=kind, at=ms(at), text=HIDDEN if shut or cover.shuts(windows) else cover(f["text"])))
         out.sort(key=lambda x: x["at"])
-        return dict(n=n, of=len(rows), live=not r.over, goal=cover(r.goal), who=cover(r.who), when=r.wall, status=r.status, say=HIDDEN if shut and r.say else cover(r.say), ms=r.ms, left=r.left, parts=out, report=report(r, calls, marks), agents=self.hired(cover))
+        return dict(n=n, of=len(rows), live=not r.over, goal=cover(r.goal), who=cover(r.who), when=r.wall, status=r.status, say=HIDDEN if shut and r.say else cover(r.say), ms=r.ms, attempts=attempts, left=r.left, parts=out, report=report(r, calls, marks, attempts), agents=self.hired(cover))
 
     def hired(self, cover):
         """The background agents, the newest first: who, for what, and how much each was sent. All of it only when he opens one."""
@@ -545,12 +565,16 @@ def wrong(e):
 
 # ---- for a report --------------------------------------------------------------
 def model(m):
-    """A model's name without what somebody may have called it. A local one is often the name of a file."""
-    family, before = [], ""
-    for word in re.findall(r"[a-z]+|\d+(?:\.\d+)*b?", m["model"].replace("\\", "/").rsplit("/", 1)[-1].casefold()):
-        if word in MODELS or re.fullmatch(r"\d+b", word) or family and before == family[-1] and re.fullmatch(r"\d(?:\.\d+)?", word):       # a number only behind a family's name
-            family.append(word)
-        before = word
+    """Only a recognized prefix. Never search a custom filename or a query string for numbers that look like model sizes."""
+    name = re.split(r"[?#]", m["model"], 1)[0].replace("\\", "/").rsplit("/", 1)[-1].casefold().removesuffix(".gguf")
+    family = []
+    for word in re.split(r"[-_: ]", name, maxsplit=5):
+        token = re.fullmatch(r"([a-z]+)?([0-9](?:\.[0-9])?|[1-9][0-9]{0,2}b)?", word)
+        if not word or not token:
+            break
+        if token[1] not in MODELS and not (family and token[1] is None):
+            break
+        family.extend(x for x in token.groups() if x)
     return " ".join([dict(claude="Claude plan", chatgpt="ChatGPT plan", api="API key", local="local model").get(m["use"], "model"), *family[:5]])
 
 
@@ -574,7 +598,7 @@ def release():
         return "of an unknown version"
 
 
-def report(r, calls, marks):
+def report(r, calls, marks, attempts=None):
     """The same request for somebody who has to find the fault. Every word in it is written here or comes from the lists at the top: nothing of his can be left in by mistake."""
     s, at = parts.shown(), lambda t: f"{t - r.at:+7.2f} s  "
     small = f" Small jobs: {model(s['helper'])}." if s.get("helper") else ""
@@ -582,6 +606,11 @@ def report(r, calls, marks):
     apps = [re.sub(r"\.exe$", "", str(app or "").casefold()) for about in (*(c.windows[0] for c in calls), r.windows[0]) for app, _, _ in about.values()]
     app = next(filter(None, apps), "")
     rows = [(r.at, "began")]
+    summary = []
+    if attempts and type(r.ms) is int:
+        summary.append(f"Task duration {r.ms} ms. Planner attempts {attempts['planner']}. Other model attempts {attempts['other']}.")
+    if r.left:
+        summary.append(f"Details omitted for {r.left} additional call{'s' if r.left != 1 else ''}.")
     for c in calls:
         text, answer = c.text, "".join(c.out)
         size = ", ".join(f"{p['title'].lower()} {p['size']}" for p in pieces(text))
@@ -601,7 +630,7 @@ def report(r, calls, marks):
     return "\n".join(["What I asked for (please write it here): ", "What went wrong (please write it here): ", "", f"TerpPilot {release()}, one request. No names, addresses or typed text in here.",
                       f"Planning: {model(s['brain'])}. Hard questions: {model(s['thinker'])}.{small} Voice: {s['voice']['use']}. Ears: {s['ears']['use']}." + (f" Spare: {model(s['spare'])}." if s.get("spare") else ""),
                       f"{len(r.goal.split())} words{', from another program' if r.who else ''}. App: {app if app in APPS else 'another one' if app else 'none'}."
-                      + ("" if calls else " No model was asked."), *(at(t) + text for t, text in sorted(rows, key=lambda x: x[0]))])
+                      + ("" if calls else " No model was asked."), *summary, *(at(t) + text for t, text in sorted(rows, key=lambda x: x[0]))])
 
 
 BOOK = Book()

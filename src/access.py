@@ -18,7 +18,7 @@ import native
 import words
 
 READERS = {"nvda.exe": "NVDA", "narrator.exe": "Narrator", "jfw.exe": "JAWS"}
-CHOICES = dict(reader=("auto", "text", "voice", "off"), answer=("usual", "key", "rest"), pace=(1, 2, 3, 4, 6),       # pace: seconds an answer is lit, or the mouse has to rest on it
+CHOICES = dict(reader=("auto", "text", "voice", "off"), answer=("usual", "buttons", "key", "rest"), pace=(1, 2, 3, 4, 6),       # pace: seconds an answer is lit, or the mouse has to rest on it
                size=(100, 125, 150, 200), contrast=("usual", "strong"),        # how big TerpPilot itself is, in percent, and how clearly it stands out; see barsize.py
                patience=tuple(words.LONGER))           # how long he is waited for when he pauses, see words.extra
 wants = dict(reader="auto", answer="usual", pace=2, press="F9", size=100, contrast="usual", patience="usual")
@@ -55,7 +55,12 @@ def reads():
 
 def slow():
     """Does he need longer for an answer than somebody who looks at the card and says yes?"""
-    return bool(mode()) or wants["answer"] != "usual" or wants["patience"] != "usual"
+    return bool(mode()) or wants["answer"] in ("key", "rest") or wants["patience"] != "usual"
+
+
+def manual(card):
+    """Returning to spoken answers applies to the next card. A yes already on its way must not count."""
+    return wants["answer"] != "usual" or bool(card and card.get("manual"))
 
 
 def large():

@@ -5,8 +5,9 @@
 import sys, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
+from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
-import knobs, page, pickers, roll
+import knobs, page, pickers, roll, tk
 good = []
 real = {n: getattr(knobs, n) for n in ("u", "send", "local", "own", "java", "uia", "text_of", "tops", "native", "press")}
 
@@ -143,12 +144,12 @@ class Late:
     def IsWindow(s, h): return 1
 
 
-def pick(m, name):
+def pick(m, name, *rest):
     knobs.u, knobs.tops, knobs.java, knobs.native = m, m.tops, lambda h: None, Fake(kind=lambda h: knobs.POPUP if h == 2 else "tip")
     def look(*a): raise knobs.COMError(-2147220991, "gone", None)
     knobs.uia = lambda: (Fake(ElementFromHandle=look), None)
     w = Fake(at=dict(window_id=1, pid=1), hands=m, snapshot="s", rows={})
-    try: r = why(lambda: knobs.menu(w, [name], dict(role="ListItem", element_index=1, label="notes.txt", frame=dict(x=0, y=0, w=9, h=9))))
+    try: r = why(lambda: knobs.menu(w, [name, *rest], dict(role="ListItem", element_index=1, label="notes.txt", frame=dict(x=0, y=0, w=9, h=9))))
     except knobs.COMError: r = "the window changed"
     finally: back()
     end = time.perf_counter() + 1.5
@@ -164,11 +165,227 @@ r = pick(Late(names, lag=.05), "Properties"); check("menu: the last entry", r ==
 r = pick(Late(names, comes=1.3), "Copy"); check("menu: one that takes over a second to come up is waited for", r == ("", 1), r)
 r = pick(Late(names, tip=True), "Copy"); check("menu: a tip that goes away while it is looked at ends nothing", r == ("", 1), r)
 r = pick(Late(names, gone=True), "Open"); check("menu: one that closed by itself was not chosen from", "could not be picked" in r[0] and r[1] is None, r)
+
+
+class Changing(Late):
+    def SendMessageTimeoutW(s, h, message, a, b, how, wait, out):
+        if message == 0x1E5: s.names = ["Delete", "Copy"]
+        return super().SendMessageTimeoutW(h, message, a, b, how, wait, out)
+
+
+class SlowEscape(Late):
+    escapes = 0
+    def PostMessageW(s, h, message, a, b):
+        s.escapes += a == knobs.ESCAPE
+        return super().PostMessageW(h, message, a, b)
+
+
+r = pick(Changing(["Copy", "Delete"]), "Copy")
+check("menu: Copy moved, never press Delete in its place", "changed" in r[0] and r[1] is None, r)
+m = SlowEscape(names, lag=.09)
+r = pick(m, "Copy", "Details")
+check("menu: a command is not pressed on the way to a missing submenu", "has no menu" in r[0] and r[1] is None, r)
+check("menu: one Escape even when the menu closes late", not m.open and m.escapes == 1, m.escapes)
+r = pick(Late(["Copy", "Copy"]), "Copy")
+check("menu: ambiguous commands stay untouched", "2 entries fit" in r[0] and r[1] is None, r)
+
+
+def tk_input():
+    attached, keys, sent = [], [], []
+    def read(state):
+        state[17] = 128
+        return True
+    def write(state):
+        keys.append((state[1], state[17]))
+        return True
+    api = Fake(GetWindowThreadProcessId=lambda h, p: 3 if h == 3 else 1,
+               AttachThreadInput=lambda me, them, flag: attached.append(flag) or True,
+               GetKeyboardState=lambda state: False, SetKeyboardState=write)
+    with patch.object(tk, "u", api), patch.object(tk, "tell", lambda h, msg, *a: sent.append(msg)):
+        press = lambda: tk.held(1, 2, 99)
+        check("Tk: no click or blank restoration when keys cannot be read",
+              why(press) and not sent and not keys and attached == [True, False])
+        api.GetKeyboardState = read
+        api.SetKeyboardState = lambda state: write(state) and bool(state[17])
+        check("Tk: a failed key change still restores and detaches",
+              why(press) and not sent and keys == [(0, 0), (0, 128)] and attached[-2:] == [True, False])
+        api.SetKeyboardState = write
+        press()
+        check("Tk: the click runs once without Ctrl, then puts it back",
+              sent == [0x200, 0x201, 0x202] and keys[-4:] == [(0, 0), (128, 0), (0, 0), (0, 128)] and attached[-2:] == [True, False])
+        sent.clear(); keys.clear()
+        api.SetKeyboardState = lambda state: write(state) and len(keys) != 3
+        check("Tk: failure after button-down still delivers the release",
+              why(press) and sent == [0x200, 0x201, 0x202] and keys[-1] == (0, 128) and attached[-2:] == [True, False])
+        windows = [1, 3]
+        with patch.object(tk, "owner", lambda h: 1), patch.object(knobs, "tops", lambda pid: windows), \
+             patch.object(tk.native, "kind", lambda h: knobs.POPUP), patch.object(tk.chords, "focus", lambda h: 1):
+            escapes = []
+            api.PostMessageW = lambda h, msg, code, extra: escapes.append((h.value, code)) or False
+            api.IsWindowVisible = lambda h: True
+            tk.opened(1, {1})
+            check("Tk: no Escape to another thread of that program", not escapes)
+            windows.append(2)
+            r = why(lambda: tk.opened(1, {1}))
+            check("Tk: no false closure", "still open" in r and escapes == [(2, knobs.ESCAPE)], r)
+            api.IsWindowVisible = lambda h: False
+            check("Tk: confirmed closure", "I closed it" in why(lambda: tk.opened(1, {1})))
+
+
+tk_input()
 asia = ["\u958b\u304f(O)", "\u524a\u9664(D)", "\u540d\u524d\u306e\u5909\u66f4(M)...", "\u540d\u524d"]
 def where(want):
     try: return knobs.one(want, asia)
     except ValueError as e: return str(e)
 r = [where(x) for x in ("\u524a\u9664", "\u540d\u524d\u306e\u5909\u66f4", "\u540d\u524d", "\u958b\u304f(O)")]; check("an entry in Japanese is found without the letter behind it", r == [1, 2, 3, 0], r); check("in English what is in brackets belongs to it", why(lambda: knobs.one("Copy", ["Copy (A)", "Cut"])))
+
+
+def stopped_popup():
+    """Stop just after dispatch, before a delayed native menu can be found."""
+    import ctypes as c
+    from unittest.mock import patch
+    from chords import Focus                    # Windows' GUITHREADINFO layout
+
+    class Stopped(Exception):
+        pass
+
+    class Popup(Late):
+        def tops(self, pid):
+            if self.case == "already open":
+                return [1, 2]
+            return [1] if self.case == "no popup" else super().tops(pid)
+
+        def call(self, what, **args):
+            self.actions.append(what)
+            return super().call(what, **args)
+
+        def GetWindowThreadProcessId(self, hwnd, pid):
+            if pid is not None:
+                pid._obj.value = 1
+            return 8 if getattr(hwnd, "value", hwnd) == 2 and self.case == "other thread" else 7
+
+        def GetGUIThreadInfo(self, thread, out):
+            if getattr(thread, "value", thread) not in (7, 8) or self.case == "unknown owner":
+                return False
+            g = c.cast(out, c.POINTER(Focus)).contents
+            g.active = 3 if self.case == "other active window" else 1
+            if 2 in self.tops(1):
+                g.flags = 0 if self.case == "no menu flags" else 0x14   # INMENUMODE | POPUPMENUMODE
+                if self.case not in ("active only", "other active window", "no menu flags"):
+                    g.menu = 3 if self.case == "other owner" else 1
+            return True
+
+        def PostMessageW(self, hwnd, msg, code, flags):
+            self.posted.append((hwnd, msg, code))
+            return super().PostMessageW(hwnd, msg, code, flags)
+
+    def run(case, dismiss):
+        def advance(delay):
+            clock.now += delay
+            assert clock.now < 4, "cleanup must end even without a popup"
+
+        clock = Fake(now=0., perf_counter=lambda: clock.now, monotonic=lambda: clock.now, sleep=advance)
+        m = Popup(["Copy"], comes=.1, lag=.09)
+        m.case, m.actions, m.posted = case, [], []
+        w = Fake(at=dict(window_id=1, pid=1), hands=m, snapshot="s", rows={})
+        row = dict(role="ListItem", element_index=1, label="notes.txt", frame=dict(x=0, y=0, w=9, h=9))
+        api = Fake(kind=lambda h: knobs.POPUP if h == 2 and case != "new window" else "Other", home=lambda h: None)
+
+        def stop():
+            if m.actions:
+                raise Stopped()
+
+        with patch.object(sys.modules[__name__], "time", clock), \
+                patch.multiple(knobs, time=clock, u=m, native=api, tops=m.tops, java=lambda h: None):
+            try:
+                knobs.menu(w, [], row, stop)
+            except Stopped:
+                pass
+            else:
+                raise AssertionError("the menu swallowed Stop")
+            advance(.2)
+            m.turn()
+        expected = [(2, 0x100, knobs.ESCAPE)] if dismiss else []
+        check("menu: Stop before a delayed popup, " + case,
+              m.actions == ["right_click"] and m.posted == expected and not m.keys and
+              m.chose is None and m.open != dismiss, (m.actions, m.posted, m.open))
+
+    for case in ("menu owner", "active only"):
+        run(case, True)
+    for case in ("already open", "new window", "other owner", "other thread", "unknown owner",
+                 "other active window", "no menu flags", "no popup"):
+        run(case, False)
+
+
+stopped_popup()
+
+
+def stopped_custom():
+    """WinForms opens an unowned menu and its shadow. Only File knows whether it opened."""
+    class Stopped(Exception):
+        pass
+
+    def run(case):
+        actions, keys, reads = [], [], []
+        clock = Fake(now=0.)
+        clock.perf_counter = lambda: clock.now
+        clock.sleep = lambda n: setattr(clock, "now", clock.now + n)
+        class File:
+            open = case == "already open"
+
+            @property
+            def CurrentExpandCollapseState(self):
+                if case == "gone" and actions:
+                    raise knobs.COMError(-2147220991, "gone", None)
+                return int(self.open)
+
+            def Expand(self):
+                actions.append("File")
+                self.open = case not in ("other window", "late")
+
+            def Collapse(self):
+                actions.append("close")
+                self.open = False
+
+        file = File()
+
+        def tops(pid):
+            if file.open or actions and (case == "other window" or case == "late" and clock.now >= .1):
+                return [1, 2, 3]
+            return [1]
+
+        def thread(h, pid):
+            if pid is not None:
+                pid._obj.value = 1
+            return 7
+
+        def stop():
+            if actions:
+                raise Stopped()
+
+        api = Fake(IsWindowEnabled=lambda h: True, IsWindowVisible=lambda h: True,
+                   GetWindowThreadProcessId=thread, PostMessageW=lambda *a: keys.append(a))
+        native = Fake(kind=lambda h: "SysShadow" if h == 3 else "WindowsForms10.Window", home=lambda h: None)
+        w = Fake(at=dict(window_id=1, pid=1), rows={5: dict(role="MenuItem", label="File")})
+        with patch.multiple(knobs, time=clock, u=api, native=native,
+                            tops=tops, java=lambda h: None, bar=lambda *a: None, element=lambda *a: file,
+                            opener=lambda el: el, uia=lambda: (Fake(ElementFromHandle=reads.append), None)):
+            try:
+                knobs.menu(w, ["File", "Export", "As PDF"], check=stop)
+            except Stopped:
+                pass
+            else:
+                raise AssertionError("the menu swallowed Stop")
+        expected = ["File", "close"] if case == "visible" else ["File"]
+        check("menu: Stop just after File opened, " + case,
+              actions == expected and not keys and not reads and file.open == (case in ("already open", "gone")),
+              (actions, keys, reads, file.open))
+
+    for case in ("visible", "already open", "late", "other window", "gone"):
+        run(case)
+
+
+stopped_custom()
 
 
 # ---- lists and pages that scroll
