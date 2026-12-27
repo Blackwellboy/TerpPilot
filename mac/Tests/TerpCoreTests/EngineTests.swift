@@ -213,6 +213,8 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         }
         for next in ["What's playing on Spotify", "Recommend some jazz on Spotify", "Stop",
                      "How do I find podcasts on Spotify", "Do I need a subscription on Spotify?",
+                     "What songs were written by Taylor Swift?", "How much does Premium cost on Spotify",
+                     "What songs were written by Taylor Swift", "Where do I find my playlists on Spotify",
                      "Explain Spotify", "What time is it", "Open Notes", "Play a song on Spotify"] {
             #expect(Words.whole("Can you play me", next) == next)
         }

@@ -281,8 +281,7 @@ public enum Words {
                       music.asked(Reflexes.plain(rest), rest) == nil else { return rest }
                 // A named artist or service can disambiguate a question-shaped
                 // title. A standalone music command above always takes priority.
-                namedTitle = titleQuestion.start(cleanRest) != nil && (song["by"] != nil ||
-                    (song["on"] != nil && !rest.flat.hasSuffix("?") && !helpQuestion.has(cleanRest)))
+                namedTitle = explicitTitle(song, in: rest)
                 fallthrough       // a title, like an artist, must not take over a new command
             case .artist:
                 // “Recommend some jazz” can look like a title when prefixed with “play me”.
@@ -374,8 +373,19 @@ public enum Words {
     // MARK: does it ask for an answer
 
     private static let polite = Rule(#"^\W*(?:(?:hey|terp|ok|okay|and|so)\W+)*(?:can|could|would|will) you\b"#, .caseInsensitive)
-    private static let helpQuestion = Rule(#"^(?:how|where|when|why|what) (?:can|should|would|do|did|could) (?:i|we|you)\b"#)
+    // An artist or service alone is not evidence of a title. “How much
+    // does Premium cost on Spotify” is still a question without punctuation.
+    // In an ambiguous continuation require an actual title in the transcript.
     private static let titleQuestion = Rule(#"^(?:do i|did|is there|are there|what|which|who|where|when|why|how)\b"#)
+    private static func explicitTitle(_ song: [String: String], in text: String) -> Bool {
+        guard song["by"] != nil || song["on"] != nil, let name = song["what"],
+              titleQuestion.start(joined(text)) != nil, !text.flat.hasSuffix("?") else { return false }
+        let title = name.split(whereSeparator: \.isWhitespace)
+        guard title.count > 1, title.last?.first?.isUppercase == true else { return false }
+        return title.dropFirst().allSatisfy { word in
+            word.first?.isUppercase == true || ["a", "an", "the", "of", "to", "and", "in", "on", "for"].contains(String(word))
+        }
+    }
     private static let advice = Rule(#"(?:recommend|suggest|propose)\b"#)
     private static let asks = Rule(#"\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"#, .caseInsensitive)
     /// Is part of the request something to be told, or only something to be done?
