@@ -25,7 +25,7 @@ def fresh():
     s.forget()
     return s
 
-def hear(s, text): s.on_voice("heard", dict(text=text, final=False)); s.on_voice("heard", dict(text=text, final=True))
+def hear(s, text): part(s, text); s.on_voice("heard", dict(text=text, final=True))
 def says(s, text): s.on_voice("said", dict(text=text, final=True))
 def hand(s, text): s.on_voice("handoff", dict(id="x", text=text, talk=[], at=time.perf_counter()))
 def asked(s):
@@ -39,7 +39,11 @@ def twice_if_said_twice():
     s = fresh(); [(hear(s, "Add a lamp"), hand(s, "Add a lamp")) for _ in range(2)]; return s.jobs.qsize() == 2
 def nothing_said():
     s = fresh(); hand(s, "Delete everything"); return s.jobs.qsize() == 0
-def part(s, text): s.on_voice("heard", dict(text=text, final=False))
+def part(s, text):
+    # Two listeners. The PC hears this phrase first, the service writes the entire turn.
+    if s.pending and not s.began:
+        s.captured_answer(words.tail(text, len(words.clean(text)) - s.phrase), time.perf_counter())
+    s.on_voice("heard", dict(text=text, final=False))
 def goes_on():
     s = fresh(); part(s, "Add a lamp"); hand(s, "Add a lamp"); part(s, "Add a lamp, and make it urgent"); hand(s, "Add a lamp, and make it urgent"); s.jobs.get(); return s.jobs.get_nowait()[1] == "and make it urgent"
 def late_word():
@@ -117,12 +121,22 @@ def yes_before():
 def yes_overlapping():
     s = fresh(); t, out = asked(s); s.on_voice("heard", dict(text="yes", final=False)); says(s, "Delete the standing mat order?"); s.on_voice("heard", dict(text="yes", final=True))
     time.sleep(.1); open_ = not out; s.answer(False, "test"); t.join(2); return open_
-def yes_said_before_but_written_after():       # the voice service writes it down up to a second or two late, and the microphone knows when he talked
-    def one(ear, text):              # ear: how many seconds ago the microphone went quiet. None: he still talks
-        s = fresh(); t, out = asked(s); s.ear = ear and time.perf_counter() - ear; says(s, "Delete the standing mat order?"); time.sleep(.05); hear(s, text); time.sleep(.1); got = list(out); s.answer(False, "test"); t.join(2); return got
-    def again():
-        s = fresh(); t, out = asked(s); s.ear = time.perf_counter() - 1; says(s, "Delete the standing mat order?"); time.sleep(.05); hear(s, "Yeah."); open_ = not out; s.ear = time.perf_counter() + .4; hear(s, "Yeah."); t.join(.5); return open_ and out == [True]
-    got = [one(1, "Yeah."), one(None, "Yeah."), one(8, "Yeah."), one(1, "No."), again()]; return got == [[], [True], [True], [False], True] or print("   ", got)
+def yes_said_before_but_written_after():
+    def one(age, text, again=False):
+        s = fresh(); t, out = asked(s); p = s.pending; s.ear = age and time.perf_counter() - age
+        says(s, "Delete the standing mat order?")
+        s.ears.talking = again       # a new phrase began while the earlier transcript was on the way
+        if age is None: s.captured_answer(text, time.perf_counter())
+        s.on_voice("heard", dict(text=text, final=True))
+        if again:
+            if p["done"].is_set(): return False
+            hear(s, "Yeah.")
+        approved = p["done"].is_set()
+        if not approved: s.answer(False, "test")
+        t.join(2)
+        return out if approved else []
+    got = [one(1, "Yeah."), one(None, "Yeah."), one(8, "Yeah."), one(1, "No."), one(1, "Yeah.", True)]
+    return got == [[], [True], [], [False], [True]] or print("   ", got)
 def yes_and_is_not_over():
     # Wait for the rest. A second instruction can change what the yes was about.
     for want, phrases in ((None, ("Yes, and", "Yeah, so...", "Yes and, um", "Yes, and send it.", "Definitely so far.", "Do so and")),

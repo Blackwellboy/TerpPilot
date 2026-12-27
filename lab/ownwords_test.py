@@ -100,6 +100,114 @@ def tone(seed, seconds, pitch):
     return as_loud(sum(np.sin(2 * np.pi * k * at) / k for k in range(1, 20)) * np.clip(np.sin(2 * np.pi * 2.2 * t) + .6, 0, 1), .08)
 
 
+def late_answers():
+    """The live service supplies text, never the time it was spoken. Deliver pause callbacks by hand."""
+    import app
+    from unittest.mock import patch
+    from voice import Voice
+    def prompt(s, name):
+        p = s.pending = dict(what="Delete order", item="Standing mat", card=dict(of=name), own="", job=True,
+                             question="Delete order: Standing mat. Should I?", at=clock - .5, put=None, shown=clock - .5,
+                             yes=False, done=threading.Event(), reads=0, quick=False)
+        voice.realtime("transcript/done", dict(role="assistant", text=p["question"]))
+        assert p["put"] == clock
+        return p
+    def transcript(text="Yes."):
+        voice.realtime("transcript/done", dict(role="user", text=text))
+    def partial(text):
+        with patch.object(threading.Timer, "start", lambda timer: None):
+            voice.realtime("transcript/delta", dict(role="user", delta=text))
+        return s.quiet
+    def now(): return clock
+    with patch.object(app, "time", Fake(perf_counter=now, time=now, monotonic=now)):
+        for case in ("stale", "no onset", "noise", "repeat", "stop", "fresh", "service first", "corrected", "German", "no", "click"):
+            clock = 100.
+            s = st.session(False, Speakers())
+            s.speak, s.active = s.told.append, "Delete the order"
+            s.whose = Fake(doubt=lambda *_: "", clicked=lambda *_: None)
+            voice = Voice(s.on_voice)
+            p = prompt(s, "first")
+            s.ear = clock - 1
+            if case in ("stop", "repeat"):
+                clock = 102.
+                s.here("Yes.", 101., 101.5)
+                clock = 103.
+                if case == "stop":
+                    s.drop_speech(); s.answer(False, "stop")
+                    p = prompt(s, "next")
+                else:
+                    assert s.repeating(p)
+                    voice.realtime("transcript/done", dict(role="assistant", text=p["question"]))
+            clock = 108.
+            if case == "stale": s.here("Yes.", 98., 98.5)
+            if case == "noise": s.heard_from, s.ear = 105., 106.
+            if case == "fresh": s.here("Yes, do it.", 100.1, 100.5)
+            if case in ("service first", "corrected"): s.ears.talking = True
+            if case == "German":
+                with patch.object(app.tongue, "code", "de"):
+                    s.here("Ja, bitte.", 101., 101.5)
+                    transcript("Jawohl.")
+            else:
+                transcript("No." if case == "no" else "Yes.")
+            if case in ("service first", "corrected"):
+                assert not p["done"].is_set()
+                if case == "corrected": transcript("Yes, I'm fine, thanks.")
+                s.here("Yes.", 107., 107.5)
+            if case == "click":
+                assert not p["done"].is_set() and any("click" in line for line in s.told)
+                s.here("Yes.", 107., 107.5)        # the local listener catches up after "please click"
+                assert not p["done"].is_set()
+                clock = 110.
+                s.here("Yes.", 109., 109.5)
+                transcript()
+                assert not p["done"].is_set()
+                s.clicked(True, p["card"]["of"])
+            want = case in ("fresh", "service first", "German", "click")
+            check("delayed service reply: " + case, p["yes"] == want and p["done"].is_set() == (want or case == "no"), p.get("how"))
+        for replacement in ("No.", "Stop.", "Yes.", "longer", "during check", "same during check"):
+            clock = 200.
+            s = st.session(False, Speakers())
+            s.speak, s.active, s.ears.talking = s.told.append, "Delete the order", True
+            s.stop = lambda **kw: (s.drop_speech(), s.answer(False, "stop"))
+            voice = Voice(s.on_voice)
+            p = prompt(s, "first")
+            clock = 202.
+            timer = partial("Yes")
+            timer.function(*timer.args)
+            assert not p["done"].is_set()
+            clock = 203.
+            def correct(*_):
+                if replacement == "during check": partial(", but don't do it yet")
+                if replacement == "same during check":
+                    s.whose.doubt = lambda *_: ""
+                    transcript()
+                return ""
+            s.whose = Fake(doubt=correct)
+            if replacement == "longer": partial(", but don't do it yet")
+            elif replacement not in ("during check", "same during check"): transcript(replacement)
+            s.here("Yes.", 201., 201.5)
+            approved = replacement in ("Yes.", "same during check")
+            check("replace a provisional yes: " + replacement,
+                  p["yes"] == approved and p["done"].is_set() == (approved or replacement in ("No.", "Stop."))
+                  and (replacement != "Stop." or p.get("how") == "stop"), p.get("how"))
+        # A click-only question cannot turn a later question into a click-only one.
+        clock = 300.
+        s = st.session(False, Speakers())
+        s.speak, s.active = s.told.append, "Delete the order"
+        voice = Voice(s.on_voice)
+        first = prompt(s, "first")
+        clock = 301.
+        transcript()
+        transcript("No.")
+        assert first["done"].is_set() and not first["yes"]
+        clock = 302.
+        second = prompt(s, "second")
+        clock = 304.
+        s.here("Yes.", 303., 303.5)
+        transcript()
+        check("a fresh yes answers the next question", second["yes"] and second.get("how") == "voice")
+
+
 def rules():
     """Phrases as the ears hand them on, with made-up voices. His: 110 Hz, loudness .08."""
     from whose import Whose
@@ -232,6 +340,6 @@ def orders():
 if __name__ == "__main__":
     if sys.argv[1:] == ["orders"]: orders()
     else:
-        if sys.argv[1:] != ["clips"]: words_of_a_video(); rules()
+        if sys.argv[1:] != ["clips"]: words_of_a_video(); late_answers(); rules()
         if sys.argv[1:] != ["plain"]: clips()
     print("all good" if not bad else f"{bad} wrong"); sys.stdout.flush(); import os; os._exit(bool(bad))
