@@ -260,16 +260,22 @@ for text in ("You can look at Chase again", "you should run my morning routine",
 class Shop(Page):
     url, tabs = "https://shop.example/", [tab(20, "Lamps - Shop", True), tab(22, "Home / X")]
     body = [row(1, "Edit", "Search"), row(2, "Hyperlink", "New", "https://shop.example/new"), row(3, "Button", "Like"), row(4, "Button", "Save"), row(5, "Hyperlink", "Orders", "https://shop.example/orders")]
+LOCAL_SEARCHES = (
+    'Search saved notes for "Project Canary"', 'Search the log for "Project Canary" on Google',
+    "Search for Project Canary in my logs from yesterday", "Search for rent in Chrome history",
+    "Search for budget in the files I downloaded", "Search for rent in the notes I took yesterday",
+    "Search for Apollo in the Project Atlas logs", "Search for rent in Apple Notes",
+    "Search yesterday's logs for Apollo", "Search yesterday’s logs for Apollo", "Search for rent in Safari history on Google")
 for page_, name in ((Results, "Google"), (Page, "YouTube"), (Shop, "Shop")):
-    for text in ("Search the log", "Search saved notes", "Search history", "Search the log for how to render all 12 layers",
+    for text in (*LOCAL_SEARCHES, "Search the log", "Search saved notes", "Search history", "Search the log for how to render all 12 layers",
                  "Search that log for rent", "Search for rent in my chat history",
                  "Search here for logs for rent", "Search here for my notes for rent",
-                 "Search logs for Project Canary", 'Search saved notes for "Project Canary"', "Search history for Project Canary",
+                 "Search logs for Project Canary", "Search history for Project Canary",
                  "Search for rent in saved notes", "Search for Project Canary in browser history",
-                 "Search for Project Canary in my logs from yesterday", "Search for Project Canary in my app logs",
+                 "Search for Project Canary in my app logs",
                  'Search OneNote notes for "Project Canary" without using Obsidian', 'Search my OneNote notes for "Project Canary" on Google',
                  "Search my crash logs for Project Canary", "Search for deployment errors in my Project Atlas logs",
-                 'Search the log for "Project Canary" on Google', "Search my saved notes for Project Canary on Google", "Search the log for X on YouTube"):
+                 "Search my saved notes for Project Canary on Google", "Search the log for X on YouTube"):
         got = at_once(text, page_)
         check(f"local search stays off {name}: {text}", got == [None], got)
     check(f"a topic on {name}", at_once("Search for log cabins", page_) == [("search", "results for log cabins")])
@@ -302,14 +308,15 @@ def search_run(text):
     return result["status"], sent, len(brain.prompts)
 
 
-for text in ('Search saved notes for "Project Canary"', 'Search the log for "Project Canary" on Google',
-             "Search for Project Canary in my logs from yesterday"):
+for text in LOCAL_SEARCHES:
     got = search_run(text)
     check("asks before any web search: " + text, got == ("ask", [], 1), got)
 check("the box receives a web topic", search_run("Search for log cabins") == ("done", ["log cabins"], 0))
 check("the named site receives a web topic", search_run("Search Google for history of Rome") == ("done", ["https://www.google.com/search?q=history+of+rome"], 0))
 check("databases can be a lecture topic", search_run("Search for lectures on databases on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=lectures+on+databases"], 0))
+check("piano notes can be a web topic", search_run("Search for piano notes for beginners on YouTube") ==
+      ("done", ["https://www.youtube.com/results?search_query=piano+notes+for+beginners"], 0))
 
 for text in ("Volume up 10.", "turn the volume down 10", "turn volume up ten percent", "volume down 20"): check("ten more is not ten: " + text, len(at_once(text)) == 1 and at_once(text)[0] and at_once(text)[0][1].split()[1:] in (["louder"], ["quieter"]), at_once(text))
 for text, to in {"turn the volume up to 40": 40, "volume down to ten": 10, "volume up max": 100, "volume 25": 25, "turn the volume back to 30": 30}.items(): check("a volume he names: " + text, at_once(text) == [("pc", f"volume {to}")], at_once(text))
