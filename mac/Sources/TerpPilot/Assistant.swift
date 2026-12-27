@@ -1950,6 +1950,7 @@ struct MCPSession {
     private(set) var setupError: String?
 
     func pendingKey(_ slot: String) -> String? { pendingKeys[slot] }
+    var setupRemovals: [String] { pendingKeys.filter { $0.value.isEmpty }.keys.sorted() }
     func stageKey(_ slot: String, _ key: String) {
         guard setupOriginal != nil else { return }
         pendingKeys[slot] = key
@@ -1983,16 +1984,23 @@ struct MCPSession {
         if chosen.brain == .server { slots.append(Keychain.server(chosen.serverAddress)) }
         if chosen.brain == .anthropic { slots.append("anthropic") }
         if chosen.speechServer.ttsEnabled { slots.append(Keychain.speechVoice(chosen.speechServer.effectiveTTSAddress)) }
+        // Removing a reply key also disables its provider. Keep explicit deletions
+        // shown on the confirmation page even when that provider is now off.
+        let removals = setupRemovals
+        slots.removeAll { removals.contains($0) }
+        slots.append(contentsOf: removals)
         var wrote = false
         for slot in slots {
             guard let value = pendingKeys[slot] else { continue }
             guard Keychain.set(slot, value) else {
-                setupError = wrote ? "Model key saved. Could not save the voice key. Try again." : "Could not save the key. Check Keychain access and try again."
+                setupError = wrote ? "Some key changes were saved. Check Keychain access and retry the remaining changes." : "Could not save the key. Check Keychain access and try again."
                 return
             }
             pendingKeys[slot] = nil
             wrote = true
-            if slot.hasPrefix("speech-voice ") { applySpeechServer() } else { renew() }
+            if slot.hasPrefix("speech-voice ") {
+                if chosen.speechServer.ttsEnabled { applySpeechServer() }
+            } else { renew() }
         }
         // Compare against the pre-wizard settings and apply side effects only once.
         cancelSetup()

@@ -1231,6 +1231,9 @@ struct Welcome: View {
                             summary("Input", terp.permits.mic ? (terp.prefs.liveVoice ? "ChatGPT live or typing" : "Voice or typing") : "Typing")
                             summary("Replies", terp.prefs.speaks ? "Spoken and written" : "Written")
                             summary("App control", terp.permits.reach == .all ? "Allowed" : "Limited until you allow Accessibility")
+                            ForEach(terp.setupRemovals, id: \.self) { slot in
+                                summary("Remove key", slot == Keychain.speechVoice(SpeechServer.grok) ? "Grok replies" : slot)
+                            }
                         }
                         if terp.permits.mic, let key = terp.shortcut {
                             HStack { Key(text: key); Text("Try saying “Open Calculator”.") }

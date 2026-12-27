@@ -400,10 +400,14 @@ import TerpCore
         t.prefs.liveVoice = true
         check("rerunning setup preserves saved choices until finished", !t.prefs.ready && t.store.load("settings", Preferences()) == beforeSetup)
         t.stageKey("anthropic", "unsaved-test-value")
+        let replySlot = Keychain.speechVoice(SpeechServer.grok)
+        t.stageKey(replySlot, "")
+        t.prefs.speechServer.ttsEnabled = false
+        check("explicit reply key deletion survives switching off the voice", t.setupRemovals == [replySlot])
         let lookupRevision = t.setupRevision
         check("setup stages a key before confirmation", t.pendingKey("anthropic") == "unsaved-test-value")
         t.cancelSetup()
-        check("cancel drops key edits and invalidates in-flight model discovery", t.pendingKey("anthropic") == nil && lookupRevision != t.setupRevision)
+        check("cancel drops key edits and invalidates in-flight model discovery", t.pendingKey("anthropic") == nil && t.setupRemovals.isEmpty && lookupRevision != t.setupRevision)
         check("cancel restores the current setup", t.prefs == beforeSetup && t.setupOriginal == nil)
         t.restartSetup()
         t.prefs.liveVoice = true
