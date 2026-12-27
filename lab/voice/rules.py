@@ -1485,9 +1485,18 @@ def stop_playing_the_active_game():
                            ("Stop playing and open Notepad.", ["open Notepad."]),
                            ("Stop playing chess, then open Calculator.", ["open Calculator."]),
                            ("Stop playing an open notepad.", [])):
-        s = steer_game()
-        part(s, text); hand(s, text); hear(s, text)
-        if not s.terppilot.halted or [job[1] for job in s.jobs.queue] != expected: return False
+        for path in ("handoff", "final", "both"):
+            s = steer_game()
+            if path == "both":
+                now = time.perf_counter()
+                s.here(text, now - .5, now)
+            if path == "final":
+                hear(s, text); hand(s, text)
+            else:
+                part(s, text); hand(s, text); hear(s, text)
+            if not s.terppilot.halted or [job[1] for job in s.jobs.queue] != expected: return False
+    s = steer_game()
+    if s.cancellation("Stop playing and open Notepad.", s.active, asked=True) is not None: return False
     for text in ("Stop playing music.", "Don't stop playing.", 'Type "Stop playing."', "Stop playing after this move."):
         s = steer_game()
         if s.called_off(text, time.perf_counter()) is not None or s.terppilot.halted: return False
