@@ -520,6 +520,7 @@ PAIR = re.compile(r"([1-9][0-9]{0,3})\.(\.\.)? ?(" + SAN + r")(?: (" + SAN + r")
 
 
 Move = tuple[int, str]
+HISTORY_LIMIT = 16
 
 
 @dataclass(frozen=True)
@@ -769,8 +770,10 @@ class Match:
         self._live_pair: dict[int, str] = {}
         self._printed: tuple[Move, ...] = ()
         self._printed_turn = ""
+        self._native_history: tuple[Move, ...] = ()
         self._away_moves: set[tuple[int, str]] = set()
-        self._away_pairs: set[tuple[Move, Move]] = set()
+        self._away_pairs: dict[tuple[Move, Move], set[tuple[Move, ...]]] = {}
+        self._shared_pair: tuple[Move, Move] | None = None
         self._table_ply = 0
         self._saw_previous = self._rechecking = False
         self._mate: tuple[int, str, Rect | None, object] | None = None
@@ -873,16 +876,12 @@ class Match:
         record = set(moves)
         if not record.issuperset(self._printed):
             return False
-        # The table may have scrolled past the start of a caption. Every
-        # shared ply must agree and the caption cannot run ahead of the
-        # native cells. A trailing list must duplicate a complete pair.
+        # The table may have scrolled past the start of a caption. It
+        # cannot end before a caption or borrow another panel's score.
         for line, at in board.lines:
             if not self.local(at) or line.ply < moves[0][0] or line.ply > moves[-1][0]:
                 return False
-            shared = [move for move in line.moves if move[0] >= moves[0][0]]
-            if not record.issuperset(shared):
-                return False
-            if at in board.trailing and not any(n % 2 and n < line.ply for n, _ in shared):
+            if at in board.trailing and not any(n % 2 and moves[0][0] <= n < line.ply for n, _ in line.moves):
                 return False
         if not any(self._printed[0][0] <= line.ply <= last and self.local(at) for line, at in board.cells):
             return False
@@ -890,6 +889,30 @@ class Match:
                for line, at in board.cells if line.ply > last):
             return False
         return True
+
+    def _distinct_history(self, board: Board, pair: tuple[Move, Move], table: tuple[Move, ...]) -> bool:
+        """A repeated pair needs one native continuation that distinguishes
+        the live game from every earlier game showing that same pair."""
+        histories = self._away_pairs.get(pair)
+        if (not histories or not self._native_history or self._native_history[-1] not in pair
+                or board.partial or board.results or board.previous or board.cells and not table
+                or not any(spot.row is not None and spot.at and self.local(spot) for spot in board.turns)
+                or self._turn(board) not in ("ours", "theirs")):
+            return False
+        records = [line.moves for line, spot in board.lines if spot.row is not None and spot.at and self.local(spot)]
+        if table and all(spot.at for _, spot in board.cells):
+            records.append(table)
+        known = dict(self._native_history)
+        if any(n in known and known[n] != move for record in records for n, move in record):
+            return False
+        for record in records:
+            if record[-2:] != pair or not set(record).issuperset(self._printed):
+                continue
+            confirmed = dict(record)
+            if all(any(n in known and known[n] == confirmed.get(n) and known[n] != move for n, move in old)
+                   for old in histories):
+                return True
+        return False
 
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
         """A responsive layout can slide a completed game into the old turn's place."""
@@ -924,6 +947,13 @@ class Match:
             if cells and cells[-1].ply < last:
                 return True
             here.update(move for line in cells for move in line.pair)
+        if self._printed and board.turns and here and max(here)[0] > last:
+            # A picture may corroborate a reply, never supply the only
+            # reading of a new move after a native record was established.
+            latest = max(here)[0]
+            if not (use_table and any(line.ply == latest and self.local(at) for line, at in board.cells)
+                    or any(line.ply == latest and at.row is not None and self.local(at) for line, at in board.lines)):
+                return True
         # A full pair and its abbreviated reply agree on the same ply.
         # Don't let lexical ordering pick a winner between conflicting moves.
         has_result = any(self.local_result(at) for _, at in board.results)
@@ -940,9 +970,24 @@ class Match:
             known = dict(self._printed)
             if any(n in known and known[n] != move for n, move in overlap.union(table)):
                 return True
+            native = dict(table)
+            local = {n for line, at in board.cells if self.local(at) for n, _ in line.pair}
+            for line, at in board.lines:
+                if not self.local(at):
+                    continue
+                # Ignore old picture noise only above the live area of an
+                # independently verified native continuation. Compare every
+                # overlapping native ply and every local or recent OCR ply.
+                first = min(self._printed[0][0], line.recent[0][0])
+                if any(n in native and native[n] != move and (
+                        at.row is not None or not continues or n in local or n >= first) for n, move in line.moves):
+                    return True
         if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in overlap)):
             return True  # a restart or a replay can keep the same tab and turn label
         shifted = (here & self._away_moves) - away - earlier
+        # Keep the distinguishing evidence through the pre-input reread.
+        # Seeing just the common pair on that read is still inconclusive.
+        shared = self._shared_pair if not here or max(here)[0] == last else None
         if continues:
             shifted.difference_update(self._printed)
         if shifted:
@@ -951,13 +996,18 @@ class Match:
             if not last or len(shifted) != 1:
                 return True
             reply, = shifted
-            if reply[0] != last + 1 or ((last, self._live_pair[last]), reply) in self._away_pairs:
+            pair = (last, self._live_pair[last]), reply
+            if reply[0] != last + 1:
                 return True
+            if pair in self._away_pairs:
+                shared = pair
             # A table crossing the panel boundary needs a native copy of
             # the pair, never a stale picture of the reply.
             if not any(self.local(at) and (not continues or at.row is not None and last % 2 == 1)
                        and line.retains(self._live_pair) and reply in line.pair for line, at in board.lines):
                 return True
+        if shared and not self._distinct_history(board, shared, table if continues else ()):
+            return True
         # If both panels collapsed to a lone score, two readings of it
         # cannot establish whose score it was. The same score is fine when
         # our moves remain or the other panel is still separately visible.
@@ -976,6 +1026,7 @@ class Match:
         if remember and use_table:
             self._table_ply = max(n for n, at in board.table if self.local(at))
         if remember and board.turns:
+            self._shared_pair = shared
             if here:
                 # Keep only the most recent numbered pair, including the
                 # first move if a later reading shows only Black's reply.
@@ -985,23 +1036,31 @@ class Match:
                     # Carry the two complete pairs through later reads.
                     # Keep a new White move too until Black replies.
                     self._printed = table[-(4 + table[-1][0] % 2):]
+                    self._native_history = table[-HISTORY_LIMIT:] if all(spot.at for _, spot in board.cells) else ()
                     self._printed_turn = self._turn(board)
                 elif self._printed and self._printed[-1][0] != max(self._live_pair):
                     self._printed = ()
+                    self._native_history = ()
                 if not board.partial and not has_result and any(turn.row is not None for turn in board.turns):
                     latest = max(self._live_pair)
                     width = 4 + latest % 2
                     copies = {move for line in lines for move in line.recent if move[0] > latest - width}
                     if local_table:
                         copies.update(move for move in table if latest - width < move[0] <= latest)
-                    for line, at in board.lines:
-                        if (at.row is not None and self.local(at) and line.ply == latest
+                    for line, spot in board.lines:
+                        if (spot.row is not None and self.local(spot) and line.ply == latest
                                 and len(line.recent) == len(copies) == width):
                             self._printed = line.recent
+                            if spot.at and len(line.moves) > len(self._native_history):
+                                self._native_history = line.moves[-HISTORY_LIMIT:]
                             self._printed_turn = self._turn(board)
+                    known = dict(self._native_history)
+                    if any(n in known and known[n] != move for line, at in board.lines
+                           if at.row is not None and self.local(at) for n, move in line.moves):
+                        self._native_history = ()
                 self._away_moves.difference_update(here)
             if separate and away:
-                self._away_moves = set(sorted(away - here)[-16:])
+                self._away_moves = set(sorted(away - here)[-HISTORY_LIMIT:])
                 # A long previous game may collapse to just its opening.
                 # Remember the next possible move and reply even when they
                 # precede the tail, without retaining the whole old game.
@@ -1010,15 +1069,25 @@ class Match:
                 # Preserve the first move of each remembered reply even
                 # when it was also visible on the live board. Only pair
                 # moves that were read together in one continuous record.
-                records = [line.moves for line in outside]
+                records = [(line.moves, spot.row is not None and spot.at is not None)
+                           for line, spot in board.lines if not self.local(spot)]
                 if not local_table:
-                    records.append(table)
+                    records.append((table, all(spot.at is not None for _, spot in board.cells)))
                 # Clipping the old panel to just the reply cannot erase
                 # the pair while that reply could still be the next move.
-                self._away_pairs = {(a, b) for a, b in self._away_pairs if latest < b[0] <= latest + 2}
+                self._away_pairs = {pair: old for pair, old in self._away_pairs.items()
+                                    if latest < pair[1][0] <= latest + 2}
                 self._away_moves.update(b for _, b in self._away_pairs)
-                self._away_pairs.update((a, b) for record in records for a, b in zip(record, record[1:])
-                                        if a[0] % 2 and b in self._away_moves)
+                for record, native in records:
+                    for i, (a, b) in enumerate(zip(record, record[1:])):
+                        if a[0] % 2 and b in self._away_moves:
+                            histories = self._away_pairs.setdefault((a, b), set())
+                            # An unlocated, clipped or excess copy cannot
+                            # be ruled out by an earlier move.
+                            earlier_record = record[max(0, i - HISTORY_LIMIT):i] if native else ()
+                            histories.add(earlier_record)
+                            if len(histories) > HISTORY_LIMIT:
+                                self._away_pairs[a, b] = {()}
             self._saw_previous |= separate
         return False
 

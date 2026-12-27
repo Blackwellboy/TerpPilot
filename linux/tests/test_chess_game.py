@@ -657,6 +657,82 @@ def test_old_compact_game_cannot_reappear_as_a_shorter_table(caption):
     assert not match.result_verified and not match.on_return
 
 
+@pytest.mark.parametrize("mode,ok", [
+    ("native", True), ("two different", True), ("one indistinguishable", False),
+    ("old", False), ("pair only", False), ("no prior context", False),
+    ("OCR only", False), ("OCR turn", False), ("partial", False), ("score", False),
+])
+def test_shared_pair_needs_an_earlier_native_difference_from_each_old_game(mode, ok):
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4"
+    current = live + " Nf6"
+    old = current.replace("Nc6", "h6")
+    match = game.Match("Play chess as White")
+    start = two_games("Black to move", live, "1-0", previous="4.Ba4 Nf6" if mode == "no prior context" else old)
+    if mode in ("one indistinguishable", "two different"):
+        second = current if mode == "one indistinguishable" else current.replace("e5", "c5")
+        start.line(second, game.Spot(9, Rect(1020, 160, 160, 20)))
+    assert match.read(start)[0] == "wait"
+    match.pending = match.moved = True
+    match.tries = 2
+
+    def reading(moves, status="White to move", picture=None):
+        screen = FakeScreen([row(1, "text", status, frame=Rect(190, 100, 160, 20)),
+                             row(2, "text", moves, frame=Rect(190, 130, 160, 20))], app="Chess")
+        return game.Board(screen, picture)
+
+    moves = {"old": old, "pair only": "4.Ba4 Nf6", "OCR only": ""}.get(mode, current)
+    status = {"OCR turn": "", "score": "1-0"}.get(mode, "White to move")
+    picture = None
+    if mode == "OCR only":
+        picture = SimpleNamespace(lines=[(current, Rect(190, 130, 160, 20))])
+    if mode == "OCR turn":
+        picture = SimpleNamespace(lines=[("White to move", Rect(190, 100, 160, 20))])
+    board = reading(moves, status, picture)
+    board.partial = mode == "partial"
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.tries, match.pending) == ((8, 0, False) if ok else (0, 2, True))
+    assert not match.result_verified
+    if ok:
+        assert match.displaced(reading("4.Ba4 Nf6"))
+        assert match.displaced(reading(old))
+        assert not match.displaced(reading(current))
+        assert match.read(reading(current + " 5.O-O Be7"))[0] == "play"
+        assert match.ply == 10
+
+
+@pytest.mark.parametrize("mode,ok", [
+    ("old OCR", True), ("old native", False), ("recent OCR", False),
+    ("new OCR", False), ("only OCR advances", False), ("local OCR", False),
+])
+def test_resized_table_uses_native_rows_over_old_distant_ocr(mode, ok):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6"
+    assert match.read(two_games("White to move", live, "1-0"))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6", "5. O-O Be7"]
+    ys = [0, 40, 70, 130, 160]
+    current = live + " 5.O-O Be7"
+    caption = current.replace("e5", "c5")
+    if mode == "recent OCR":
+        caption = current.replace("a6", "d6")
+    if mode == "new OCR":
+        caption = current.replace("Be7", "Bc5")
+    if mode == "only OCR advances":
+        pairs.pop()
+        ys.pop()
+    if mode == "local OCR":
+        ys[0] = 30
+    native = mode == "old native"
+    picture = None if native else SimpleNamespace(lines=[(caption, Rect(190, 130, 160, 20))])
+    board = resized_table("White to move", pairs, ys, picture=picture, caption=caption if native else "")
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.tries, match.pending) == ((10, 0, False) if ok else (8, 2, True))
+    assert not match.result_verified
+
+
 @pytest.mark.parametrize("clipped", [False, True])
 @pytest.mark.parametrize("old", ["4.Ba4 Nf6", "4.Ba4 Nf6 5.O-O Be7 6.Re1 b5"])
 def test_resized_table_cannot_use_the_previous_games_entire_pair(old, clipped):
