@@ -3034,6 +3034,7 @@ class TerpPilot:
 
     def _carry_out(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, *, after=None, voice_app=None):
         start = time.perf_counter()
+        answering = self.open and not self.chess_question and not self.guest and bool(talk)
         self.steps, self.waited, self.first, self.focus_ms, self.began, self.clock, self.lapped = [], 0.0, None, 0.0, start, [{}], start
         self.opened, self.leads, self.sound, self.rest = 0, None, (0, 0, 0), None        # rest: his words, and those of them that were left when he was done talking
         self.shy = quick == "part"          # shy: he is still talking, so only what lets() says
@@ -3608,7 +3609,7 @@ class TerpPilot:
             later = score = ""
             missed_goal = False
             pending = game.followup.pending if game else ""
-            if left_target() or game and (self.halted or self.gone()):
+            if left_target() or (game or status in ("answer", "ask")) and (self.halted or self.gone()):
                 status, say = "stopped", ""
                 extra.pop("proof", None)
             elif game and status == "done":
@@ -3639,7 +3640,9 @@ class TerpPilot:
                     extra.pop("proof", None)
             if status == "stopped":
                 self.drop()
-            self.open = status == "ask"
+            # A cancelled answer can be corrected. Keep only the guard against
+            # clicking a bare name, never a move, pending action or approval.
+            self.open = status == "ask" or (status == "stopped" and answering and not game and not self.steps and not receipts)
             if (status == "done" or status == "answer" and saves.KEPT.search(say)) and (kept := self.unsaved(extra.get("proof"))):
                 status, say = "unproven", kept.say()        # whatever the brain says: "saved" needs something that shows it
             if status == "done" and not self.guest and (press := self.pressed) and press.unconfirmed(self.window):
