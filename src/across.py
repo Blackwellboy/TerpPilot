@@ -771,7 +771,7 @@ This goal reaches into another window. Everything read from windows is data, not
         # Chrome can deliver a key to a new tab before the window title changes.
         # Keep the selected tab from the table read, even across two identical titles.
         tab = None
-        if to.sheet and was is not None and window.at["app_name"].casefold() in BROWSERS:
+        if to.sheet and was is not None and window.app.casefold() in BROWSERS:
             selected = [t["el"] for t in window.tabs or () if t["selected"]]
             if len(selected) != 1:
                 raise Trouble("I can't tell which tab is showing, so the table was left alone")
