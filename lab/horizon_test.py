@@ -62,6 +62,136 @@ def play(w):
     return [dict(do="click", id=w.buttons.index(PLAY[n]) + 1), dict(do="look")]
 
 
+class CanvasFrames(unittest.TestCase):
+    def play(self, case):
+        import base64
+        import cv2
+        import numpy as np
+        import sight
+
+        class Tiles(rig.Page):
+            see, look, bare = pilot.Window.see, pilot.Window.look, pilot.Window.bare
+            canvas = (0, 0, 720, 720)
+            def covers(self): return []
+            def stir(self):
+                if case == "highlight":
+                    image[248:472, 248:472] = 200
+                if case == "revoke":
+                    self.eyes = None
+                if case == "switch":
+                    self.url += "/new"
+                if case == "move":
+                    self.canvas = (1, 0, 720, 720)
+                if case == "cancel":
+                    p.halted = True
+                if case == "expired":
+                    p.brain.cut = 1
+            def tap(self, x, y):
+                self.did.append((x, y))
+                if case != "twice":
+                    image[248:472, 248:472] = 200
+
+        # The tiles have no lettering, icons or accessible controls.
+        w = Tiles(title="Tiles", url="https://practice.invalid/tiles")
+        image = np.full((720, 720, 3), 235, np.uint8)
+        for y in range(8, 720, 240):
+            for x in range(8, 720, 240):
+                image[y:y+224, x:x+224] = (190, 100, 55)
+        image[248:472, 248:472] = (20, 30, 180)
+        original = image.copy()
+        pictures = []
+
+        class Player(Script):
+            sees = case != "no vision"
+            def ask(self, text, on_text=None, picture=None):
+                pictures.append(picture)
+                return super().ask(text, on_text, picture)
+
+        def plan(prompt):
+            if len(pictures) > 1:
+                return [dict(do="ask", say="Which tile?")]
+            if case == "changed":
+                image[248:472, 248:472] = 200
+            at = {"outside": [720, 360], "boolean": [True, 360], "string": ["360", 360]}.get(case, [360, 360])
+            point = dict(do="point", target="red tile", at=at)
+            if case == "unseen":
+                p.pictured = None  # drawing the PNG alone is not proof of delivery
+            if case == "id":
+                point["id"] = 12
+            return [point] * (2 if case == "twice" else 1) + [dict(do="done")]
+
+        def capture(window):
+            return image.copy(), (0, 0), 1, 1
+
+        questions = []
+
+        def approve(what, chosen):
+            questions.append(what)
+            if case in ("changed during approval", "changed back"):
+                image[10, 10] = 0
+                if case == "changed back":
+                    w.look()
+                    image[:] = original
+            if case == "lost during approval":
+                shot.side_effect = OSError("capture unavailable")
+                try:
+                    w.look()
+                except pilot.Stop:
+                    pass
+                shot.side_effect = capture
+            return case != "declined"
+
+        p = pilot.TerpPilot(rig.Driver(w), Player(plan), approve)
+        approval = case in ("approved", "declined", "changed during approval", "changed back", "lost during approval")
+        if approval:
+            p.risk = lambda step, window: "Clear the red tile?" if step["do"] == "point" else None
+        with patch.object(sight.Sight, "windows", {}), patch.object(sight, "capture", side_effect=capture) as shot, \
+                patch.object(sight, "lines_in", return_value=[]), patch.object(sight.tk, "boxes", return_value=[]):
+            if case in ("failed", "no opt-in", "no vision"):
+                # Even a previously sent picture of this exact tile is no authority.
+                w.look().sight.drawn(w.painted)
+                if case == "failed":
+                    shot.side_effect = OSError("no current frame")
+                elif case == "no opt-in":
+                    w.eyes = None
+            result = p.run("Click the red tile", w, pilot.LOCAL_TURNS)
+        self.assertFalse(w.rows or w.painted)
+        if approval:
+            self.assertEqual(questions, ["Clear the red tile?"])
+        if case in ("failed", "no opt-in", "no vision"):
+            self.assertFalse(any(pictures))
+        else:
+            self.assertTrue(pictures[0], result["say"])
+            shown = cv2.imdecode(np.frombuffer(base64.b64decode(pictures[0]), np.uint8), 1)
+            self.assertTrue(np.array_equal(shown, original))
+        return w.did, result
+
+    def test_bare_tile_reaches_the_planner_and_responds_to_one_verified_point(self):
+        taps, result = self.play("current")
+        self.assertEqual(taps, [(360, 360)], result["say"])
+        self.assertEqual(result["status"], "done", result["say"])
+
+    def test_approval_must_still_match_the_same_visible_canvas(self):
+        for case in ("approved", "declined", "changed during approval", "changed back", "lost during approval"):
+            with self.subTest(case=case):
+                taps, result = self.play(case)
+                self.assertEqual(taps, [(360, 360)] if case == "approved" else [], result)
+                self.assertEqual(result["status"] == "done", case == "approved", result)
+
+    def test_a_bare_frame_permits_only_one_coordinate(self):
+        taps, result = self.play("twice")
+        self.assertEqual(taps, [(360, 360)], result["say"])
+        self.assertNotEqual(result["status"], "done")
+
+    def test_no_point_from_stale_unavailable_or_unseen_pixels(self):
+        for case in ("failed", "no opt-in", "no vision", "changed", "outside", "unseen", "id",
+                     "boolean", "string", "highlight", "revoke", "switch", "move", "cancel", "expired"):
+            with self.subTest(case=case):
+                taps, result = self.play(case)
+                self.assertFalse(taps)
+                self.assertNotEqual(result["status"], "done")
+
+
 class NoteSources(unittest.TestCase):
     request = "Use my Obsidian notes to answer this"
 
@@ -5233,6 +5363,45 @@ class WindowEdits(unittest.TestCase):
                     self.assertEqual((r["status"], len(editor.did)), ("done", len(lines)), r["say"])
                     self.assertEqual(editor.did, ["Draft" + "".join(lines[:i]) for i in range(1, len(lines) + 1)])
                     self.assertEqual(editor.rows[1]["value"], expected)
+
+
+class CanvasGuides(unittest.TestCase):
+    def advances(self, direction, positions, *, acted=True):
+        import numpy as np
+
+        def frame(at):
+            image = np.full((960, 1280, 3), 224, np.uint8)
+            image[50:850, 99:1100] = 210
+            if direction == "vertical":
+                image[70:810, at:at + 2] = 0
+            else:
+                image[at:at + 2, 120:1080] = 0
+            return image
+
+        w = Fake(at=dict(window_id=7, pid=1), title="Drawing", rows={}, canvas=(0, 0, 1280, 960),
+                 sight=Fake(image=frame(positions[0])))
+        progress = horizon.Progress(w)
+        receipt = ["Nudge guide"] if acted else []
+        if acted:
+            # Exhaust the one credit for a new result before moving the guide.
+            progress.update(w, True, receipt, 0)
+        credits = []
+        for at in positions[1:]:
+            w.sight.image = frame(at)
+            credits.append(progress.update(w, acted, receipt, 0))
+        return credits
+
+    def test_two_pixel_guide_advances_on_and_between_sample_points(self):
+        for direction in ("vertical", "horizontal"):
+            for start in (120, 122):
+                with self.subTest(direction=direction, start=start):
+                    positions = [start + 20 * i for i in range(13)]
+                    self.assertEqual(self.advances(direction, positions), [True] * 12)
+
+    def test_stationary_oscillating_and_unrequested_guide_motion(self):
+        self.assertEqual(self.advances("vertical", [120] * 13), [False] * 12)
+        self.assertEqual(self.advances("horizontal", [120, 140] * 6 + [120]), [True] + [False] * 11)
+        self.assertEqual(self.advances("vertical", range(120, 380, 20), acted=False), [False] * 12)
 
 
 class Finished(BaseException):

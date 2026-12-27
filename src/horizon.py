@@ -2625,8 +2625,13 @@ def scene(window):
     # A canvas may have no controls at all. Measure the picture itself, never its serial number.
     drawing = None
     if getattr(picture, "ndim", 0) >= 2 and (getattr(window, "painted", None) or getattr(window, "canvas", None) or getattr(window, "blind", False)):
+        import cv2
         h, w = picture.shape[:2]
-        drawing = hash((picture[::max(1, h // 48), ::max(1, w // 64)] // 32).tobytes())
+        # Integrate every pixel. A fixed stride missed thin guides moving
+        # between sample points and mistook real edits for an idle loop.
+        if h and w:
+            small = cv2.resize(picture, (min(w, 192), min(h, 144)), interpolation=cv2.INTER_AREA)
+            drawing = hash((h, w, (small // 16).tobytes()))
     return hash((place, rows, labels, drawing))
 
 
