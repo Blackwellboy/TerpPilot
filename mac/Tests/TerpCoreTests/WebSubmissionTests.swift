@@ -616,6 +616,49 @@ import Testing
         else { #expect(result?.status == .done) }
     }
 
+    @Test(arguments: ["receipt", "after look", "wrong resource", "retry", "edit receipt"])
+    func aResumedCreateCanReplaceTheCheckedFormWithItsReceipt(_ mode: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let journal = CreationJournal(store: store), site = "https://console.example.test:443"
+        let s = wizard(button: "Create instance")
+        s.rows.append(Row(id: 11, kind: .tab, label: "Console", selected: true))
+        s.onPress = { page, _ in
+            page.at = nil
+            let message = mode == "wrong resource" ? "Database created" : "Instance created"
+            page.rows = page.tabs + [Row(id: 21, kind: .text, label: mode == "retry" ? "Clock 12:01" : message, web: true),
+                                     Row(id: 22, kind: .field, label: "Notes", web: true),
+                                     Row(id: 23, kind: .button, label: "Create instance", web: true)]
+        }
+        // Exhaust the normal allowance after one checked edit. Only Continue can now submit.
+        let disk = #"{"do":"set","id":2,"value":"32 GB"}"# + "\n" + look
+        let pause = [disk] + Array(repeating: look, count: 7)
+        let finish: [String]
+        switch mode {
+        case "after look": finish = [click + "\n" + look, confirmed]
+        case "wrong resource": finish = [click + "\n" + #"{"do":"done","expect":[{"shows":"Database created"}]}"#]
+        case "retry": finish = [click + "\n" + look, #"{"do":"click","id":23}"# + "\n" + changed]
+        case "edit receipt": finish = [click + "\n" + #"{"do":"set","id":22,"value":"unexpected"}"# + "\n" + confirmed]
+        default: finish = [click + "\n" + confirmed]
+        }
+        let (p, _) = pilot(Desk(s), pause + finish)
+        p.creationJournal = journal
+        var approvals = 0
+        p.approve = { _ in approvals += 1; return true }
+        let first = await p.run("Create one instance with a 32 GB boot disk.", direct: true)
+        try #require(first?.status == .unproven && p.continuesPlan("Continue"))
+        #expect(approvals == 0 && s.did == ["set Boot disk=32 GB"])
+        let result = await p.run("Continue", direct: true)
+        #expect(approvals == 1 && s.did == ["set Boot disk=32 GB", "press Create instance"])
+        let pending = try journal.pending(on: site, resource: .compute)
+        if mode == "receipt" || mode == "after look" {
+            #expect(result?.status == .done && pending == nil)
+        } else if mode == "wrong resource" || mode == "retry" {
+            #expect(result?.status == .unproven || result?.status == .ask)
+            #expect(pending != nil)
+        }
+    }
+
     @Test(arguments: ["switched", "lost", "ambiguous", "same"])
     func aNativeStripOutsideTheDocumentAlsoBindsTheReceipt(_ change: String) async {
         let s = wizard()

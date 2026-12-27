@@ -2787,6 +2787,15 @@ public final class Pilot: @unchecked Sendable {
             return desktop.current()?.key == s.key && live.unchanged(s)
                 && lock.withLock { version == pauseVersion && !self._halted }
         }
+        // A resumed form can be replaced by its receipt. Only observe
+        // that transition. Never apply the old edits to the new page.
+        func reviewingReceipt() -> Bool {
+            guard live != nil, let pending = webCreation, let s = screen,
+                  !halted, desktop.current()?.key == s.key, (try? s.read()) != nil,
+                  (try? pending.confirmed(on: s)) == true,
+                  desktop.current()?.key == s.key else { return false }
+            return lock.withLock { version == pauseVersion && !self._halted }
+        }
         func changedForm() -> Outcome {
             brain.stop()
             return halted ? finish(.stopped, "", aloud: false) : finish(.ask, "The form changed. Please tell me what to do here.")
@@ -2801,7 +2810,7 @@ public final class Pilot: @unchecked Sendable {
             let start = ran.count, verified = progress.verified
             var edits: [PlanProgress.Edit] = []
             var scroll: PlanProgress.Scroll?
-            guard matchesForm() else { return changedForm() }
+            guard matchesForm() || reviewingReceipt() else { return changedForm() }
             let once = disclosure
             disclosure = nil
             let (stream, over) = try listen(brain, prompt, shot, guide: once)
@@ -2820,7 +2829,10 @@ public final class Pilot: @unchecked Sendable {
                     brain.stop()
                     return finish(.ask, "The text box changed. Click where you want me to write and ask again.")
                 }
-                guard matchesForm(read: true) else { return changedForm() }
+                if live != nil, webCreation != nil, !["look", "done", "ask", "fail"].contains(step.act) {
+                    return changedForm()
+                }
+                guard matchesForm(read: true) || reviewingReceipt() else { return changedForm() }
                 let switching = destination != nil && ["window", "open"].contains(step.act)
                 if !switching, !["ask", "fail", "look", "see", "answer", "think", "done"].contains(step.act) {
                     do { try stillThere() }
