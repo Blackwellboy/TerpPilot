@@ -87,7 +87,11 @@ struct MCPSession {
     private(set) var mcpStatus: [String: String] = [:]
     var prefs: Preferences {
         didSet {
-            guard prefs != oldValue, setupOriginal == nil else { return }
+            guard prefs != oldValue else { return }
+            // A setup draft changes labels immediately. Cancel restores them
+            // through this same setter without changing the live speech engine.
+            if prefs.language != oldValue.language { InterfaceLanguage.shared.language = prefs.language }
+            guard setupOriginal == nil else { return }
             if oldValue.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
             if !prefs.sameBrain(as: oldValue) || !prefs.ready { disableSkills() }
             store.save("settings", prefs)
@@ -234,13 +238,13 @@ struct MCPSession {
     @ObservationIgnored private var answerPress: Ears.AnswerPress?
     private var buttonRequired = false
     var answerHint: String {
-        if buttonRequired { return ui("Click Yes to approve", "Cliquez sur Oui pour approuver") }
-        guard open, !muted else { return ui("Use the buttons to answer", "Utilisez les boutons pour répondre") }
+        if buttonRequired { return ui("Click Yes to approve") }
+        guard open, !muted else { return ui("Use the buttons to answer") }
         if endAfter, ears.needsAnswerHold {
-            guard let shortcut else { return ui("Use the buttons to answer", "Utilisez les boutons pour répondre") }
-            return ui("Hold \(shortcut). \(tongue.choice)", "Maintenez \(shortcut) appuyé. \(tongue.choice)")
+            guard let shortcut else { return ui("Use the buttons to answer") }
+            return GermanText.answerHint(language: tongue, holding: shortcut)
         }
-        return tongue.choice
+        return GermanText.answerHint(language: tongue)
     }
     @ObservationIgnored private var escaped = Date.distantPast
     private var isDown: Bool { talkKey.down }
@@ -289,6 +293,7 @@ struct MCPSession {
         services.app = { [weak desktop] in desktop?.named($0) }
         pilot = Pilot(desktop: desktop, services: services, planner: { try await brains.planner() }, thinker: { try await brains.thinker(web: $0) })
         helpers = Helpers(store: store) { try brains.helper($0, web: $1) }
+        InterfaceLanguage.shared.language = prefs.language
         brains.use(prefs); speakIn(prefs.language)
         helped = helpers.all
         helpers.changed = { [weak self] _ in Task { @MainActor in if let self { self.helped = self.helpers.all } } }
@@ -326,7 +331,7 @@ struct MCPSession {
                 guard let self, self.ears.age == age else { return }
                 self.beginning.discardBefore(age)
                 if self.receipt?.age != age { self.receipt = nil; self.tried = "" }
-                if self.phase == .holding { self.sub = self.ui("I couldn't hear that. Use the buttons to answer.", "Je n'ai pas compris. Utilisez les boutons pour répondre."); return }
+                if self.phase == .holding { self.sub = self.ui("I couldn't hear that. Use the buttons to answer."); return }
                 self.put(note)
             }
         }
@@ -447,7 +452,7 @@ struct MCPSession {
         let language = prefs.language
         Task.detached(priority: .utility) { await Ears.warmInstalled(language) }
     }
-    private func speakIn(_ t: Tongue) { InterfaceLanguage.shared.language = t; ears.tongue = t; waker.tongue = t; pilot.tongue = t; Task.detached(priority: .utility) { t.warm() } }
+    private func speakIn(_ t: Tongue) { ears.tongue = t; waker.tongue = t; pilot.tongue = t; Task.detached(priority: .utility) { t.warm() } }
     func applySpeechServer() {
         discardHints()
         let config = prefs.speechServer
@@ -521,7 +526,7 @@ struct MCPSession {
         pushing = !open && !opening
         if open, endAfter, ears.needsAnswerHold, phase == .holding {
             answerPress = ears.pressForAnswer(when: !settling && !speaking && Date() >= deaf)
-            if answerPress == .listening { sub = ui("Listening for your answer…", "À l'écoute de votre réponse…") }
+            if answerPress == .listening { sub = ui("Listening for your answer…") }
             return
         }
         if open || opening { end() } else { call() }
@@ -633,7 +638,7 @@ struct MCPSession {
                         return
                     }
                     self.opening = false; self.open = true; self.phase = .listening
-                    self.lastWord = Date(); self.put(ui("Listening", "À l'écoute"), ui("ChatGPT live voice", "Voix en direct de ChatGPT"))
+                    self.lastWord = Date(); self.put(ui("Listening"), ui("ChatGPT live voice", "Voix en direct de ChatGPT"))
                 case .words(let text):
                     guard self.open, !self.muted, self.phase != .holding else { return }
                     switch LiveVoice.hearing(text, tongue: self.tongue, rolling: self.pilot.rolling, speaking: self.speaking) {
@@ -670,7 +675,7 @@ struct MCPSession {
                 open = true; receipt = nil; tried = ""; lastWord = Date()
                 if phase == .opening { phase = .listening }
                 if pen { dictating = true }
-                if !busy { put(pen ? ui("Dictating", "Dictée en cours") : ui("Listening", "À l'écoute"), pen ? ui("Let go to write it", "Relâchez pour écrire") : "") }
+                if !busy { put(pen ? ui("Dictating") : ui("Listening"), pen ? ui("Let go to write it") : "") }
                 NSSound(named: "Tink")?.play()
                 names(); if !pen { Task { await brains.warm().value; if mine == round { readAhead() } } }
             } catch {
@@ -678,7 +683,7 @@ struct MCPSession {
                 let released = penDone || endAfter
                 clearPen(); endAfter = false; settling = false
                 if phase == .opening { phase = .asleep }
-                if released && error is CancellationError { put(ui("Hold the key until Dictating appears, then speak and release.", "Maintenez la touche jusqu'à l'apparition de « Dictée en cours », puis parlez et relâchez.")) }
+                if released && error is CancellationError { put(ui("Hold the key until Dictating appears, then speak and release.")) }
                 else { tell((error as? Down)?.description ?? ui("The microphone could not be opened.", "Le microphone n'a pas pu être ouvert."), bad: true) }
             }
             opening = false
@@ -762,7 +767,7 @@ struct MCPSession {
         if !busy { phase = .asleep; put("") }
         pilot.stopRolling(); if !keep { pilot.dropChoice() }
     }
-    func mute() { if pen || liveMic != nil { return hangUp() }; discardHints(); discardCount(); beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(muted ? ui("Muted", "Micro coupé") : ui("Listening", "À l'écoute")) }
+    func mute() { if pen || liveMic != nil { return hangUp() }; discardHints(); discardCount(); beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(muted ? ui("Muted") : ui("Listening")) }
 
     // MARK: "Hey Terp"
 
@@ -812,7 +817,7 @@ struct MCPSession {
             lastWord = Date()
             if Words.endsDictation(tongue.command(phrase.latest)) {
                 dictating = false
-                return tell(ui("Dictation is off", "La dictée est désactivée"), aloud: false)
+                return tell(ui("Dictation is off"), aloud: false)
             }
             guard let target = phrase.onset else {
                 return tell(ui("I couldn't check the dictation window. Please repeat that.", "Je n'ai pas pu vérifier la fenêtre de dictée. Veuillez répéter."), bad: true, aloud: false)
@@ -994,7 +999,7 @@ struct MCPSession {
                 case .wait: break
                 case .submit: commit()
                 case .useButtons:
-                    if takeHeard(finishing: false) != nil { sub = ui("I couldn't hear that. Use the buttons to answer.", "Je n'ai pas compris. Utilisez les boutons pour répondre.") }
+                    if takeHeard(finishing: false) != nil { sub = ui("I couldn't hear that. Use the buttons to answer.") }
                 }
             }
             else if pen {}                                  // it is written when the key is let go
@@ -1099,7 +1104,7 @@ struct MCPSession {
     // being checked and after release while the recognizer finishes.
     var draftHint: String? {
         guard pen || dictating else { return nil }
-        return ui("Finish dictating before sending.", "Terminez la dictée avant d'envoyer.")
+        return ui("Finish dictating before sending.")
     }
 
     func sendDraft(_ text: String, fromLink: Bool = false, clear: () -> Void) {
@@ -1180,7 +1185,7 @@ struct MCPSession {
             return reply(yes)
         }
         if dictating {
-            if Words.endsDictation(known) { dictating = false; return tell(ui("Dictation is off", "La dictée est désactivée"), aloud: false) }
+            if Words.endsDictation(known) { dictating = false; return tell(ui("Dictation is off"), aloud: false) }
             return write(t)
         }
         // Only settleStop can authorize a longer spoken interruption. A
@@ -1206,7 +1211,7 @@ struct MCPSession {
         if corrected(t, accepted: accepted) { discardCount(); return }
         if !pilot.onGrid(t) {
             guard let whole = beginning.take(t, listening: spoken && open && (!endAfter || woken), tongue: tongue, phrase: phrase) else {
-                if !busy { put(t, ui("Listening…", "À l'écoute…")) }
+                if !busy { put(t, ui("Listening…")) }
                 return
             }
             t = whole
@@ -1228,7 +1233,7 @@ struct MCPSession {
         case .hush: quiet = true; stopReading(); return tell(ui("Quiet mode is on", "Le mode silencieux est activé"), aloud: false)
         case .loud: quiet = false; return tell(ui("I can talk again", "Je peux de nouveau parler"))
         case .dictate where endAfter || isDown && pushing: return tell(ui("Tap the key instead of holding it, then say “dictation”", "Appuyez sur la touche au lieu de la maintenir, puis dites « dictée »"), aloud: false)          // the microphone is only open while the key is held
-        case .dictate: dictating = true; book += 1; aiming = nil; written = written.filter { $0.key > book - 4 }; spoiled = spoiled.filter { $0 > book - 20 }; put(ui("Dictating", "Dictée en cours"), ui("Say “done” to end", "Dites « done » pour terminer")); return
+        case .dictate: dictating = true; book += 1; aiming = nil; written = written.filter { $0.key > book - 4 }; spoiled = spoiled.filter { $0 > book - 20 }; put(ui("Dictating"), ui("Say “done” to end")); return
         case nil: break
         }
         asked = t
@@ -1446,7 +1451,7 @@ struct MCPSession {
         if open {
             guard ears.resumeCall() else { return hangUp() }
             dictating = true
-            put(ui("Dictating", "Dictée en cours"), ui("Let go to write it", "Relâchez pour écrire"))
+            put(ui("Dictating"), ui("Let go to write it"))
             NSSound(named: "Tink")?.play()
         } else {
             call()
@@ -1463,7 +1468,7 @@ struct MCPSession {
         guard pen, !penDone, let held = penPress.release(at: time) else { return }
         let opened = penOpenedMic
         if checkingPen != nil {
-            return cancelCheck(ui("Hold the key until Dictating appears, then speak and release.", "Maintenez la touche jusqu'à l'apparition de « Dictée en cours », puis parlez et relâchez."))
+            return cancelCheck(ui("Hold the key until Dictating appears, then speak and release."))
         }
         penDone = true
         ears.finishCapture(continuingCall: !opened)
@@ -1488,7 +1493,7 @@ struct MCPSession {
             let again = self.canUndo
             self.finishPen(opened: opened)
             guard !Words.clean(t).isEmpty else {
-                return self.put(early ? self.ui("Hold the key until Dictating appears, then speak and release.", "Maintenez la touche jusqu'à l'apparition de « Dictée en cours », puis parlez et relâchez.") : self.ui("I heard nothing", "Je n'ai rien entendu"))
+                return self.put(early ? self.ui("Hold the key until Dictating appears, then speak and release.") : self.ui("I heard nothing"))
             }
             guard self.job == nil, !self.busy else { return self.put(self.ui("Another task started. I didn't write anything.", "Une autre tâche a démarré. Je n'ai rien écrit.")) }
             if again, Dictation.isUndo(t) { return self.begin("undo that", quick: false, accepted: accepted) }
@@ -1659,7 +1664,7 @@ struct MCPSession {
             commit(finishing: true)
             guard free() else { return }
         }
-        let l = !yours && line == ui("Listening", "À l'écoute") ? "" : line, t = took, u = undoable
+        let l = !yours && line == ui("Listening") ? "" : line, t = took, u = undoable
         hangUp(keep: true, closing: closing)
         undoable = u; line = l; took = t; shownAt = Date()
     }
@@ -1769,10 +1774,6 @@ struct MCPSession {
         // selection asks before it would have been promoted on the timer.
         if trying { trial?.shown = true; trying = false }
         if endAfter { settling = false }
-        let german = tongue == .de
-        let body = german ? caption ?? step : step
-        let what = guest.map { ui("For \($0): \(body)", "Pour \($0) : \(body)") } ?? body
-        let more = ui(" There is more on the screen.", " D'autres informations sont affichées à l'écran.")
         let wasLive = liveMic != nil
         if wasLive {
             // Retire playback, streams and queued replies with the old call.
@@ -1785,19 +1786,14 @@ struct MCPSession {
         mcpQuestion = manual && !skill ? questionID : nil
         skillQuestion = skill ? questionID : nil
         if admissionPrompt { admission = questionID }
-        let guidance = buttonRequired ? " " + answerHint + "." : ""
-        let announcement: String
-        if skill { announcement = ui("Review the local guide request on screen.", "Vérifiez la demande de guide local à l'écran.") }
-        else if manual { announcement = ui("Review the MCP tool on screen.", "Vérifiez l'outil MCP à l'écran.") }
-        else { announcement = what.count > 300 ? what.cut(300) + more : what }
-        AccessibilityNotification.Announcement(ui("TerpPilot asks: ", "TerpPilot demande : ") + announcement + guidance).post()
-        phase = .holding; question = what; line = ui("Should I do this?", "Dois-je le faire ?"); sub = answerHint; yours = false
+        let prompt: GermanText.Prompt = skill ? .skill : manual ? .mcp : buttonRequired ? .click : .standard
+        let copy = GermanText.approval(step, caption: caption, guest: guest, language: tongue, prompt: prompt)
+        AccessibilityNotification.Announcement(copy.announcement).post()
+        phase = .holding; question = copy.display; line = ui("Should I do this?"); sub = answerHint; yours = false
         receipt = nil; ears.cut(question: true)            // a yes from before the question does not count
         NSSound(named: "Pop")?.play()
-        if !manual && open && !quiet && prefs.speaks && !NSWorkspace.shared.isVoiceOverEnabled {
-            let spoken = what.count > 240 ? what.flat.cut(200) + more : what.flat + "."
-            voice.sayLocal(spoken + (buttonRequired ? guidance : ui(" Should I?", " Dois-je le faire ?")),
-                           voice: prefs.voice, german ? .de : .en, speed: prefs.voiceSpeed)
+        if let spoken = copy.spoken, open && !quiet && prefs.speaks && !NSWorkspace.shared.isVoiceOverEnabled {
+            voice.sayLocal(spoken, voice: prefs.voice, copy.voice, speed: prefs.voiceSpeed)
         }
         // Start the click-entry delay only once setup (including cold NSSound init) has finished and the prompt is ready to render.
         askedAt = .now
@@ -1868,7 +1864,7 @@ struct MCPSession {
         let allowed = await ask(ui("Let “\(who.name)” read your windows and work in them, until TerpPilot is quit.\(file)", "Autoriser « \(who.name) » à lire vos fenêtres et à y travailler jusqu'à la fermeture de TerpPilot.\(file)"), admissionPrompt: true)
         let yes = allowed && admission == questionID && prefs.outside
         admission = nil
-        rested(); instead = false; put(yes ? ui("\(who.name) may use this Mac", "\(who.name) peut utiliser ce Mac") : open ? ui("Listening", "À l'écoute") : "")
+        rested(); instead = false; put(yes ? ui("\(who.name) may use this Mac", "\(who.name) peut utiliser ce Mac") : open ? ui("Listening") : "")
         return yes
     }
     /// A goal of another program. It gets nothing of what the user said, is not read out, and is not among the user's own requests.

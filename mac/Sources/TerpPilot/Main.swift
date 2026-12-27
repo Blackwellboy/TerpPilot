@@ -178,7 +178,14 @@ private struct HoldCard: View {
 /// Things to say, for the first days.
 private struct Tries: View {
     var terp: Assistant, more: () -> Void
-    private let all = [interfaceText("Open Calculator", "Ouvre Calculette"), interfaceText("Search YouTube for lofi", "Cherche du lofi sur YouTube"), interfaceText("Turn the volume to 30", "Mets le volume à 30"), interfaceText("Safari left, Notes right", "Safari à gauche, Notes à droite"), interfaceText("Show numbers", "Affiche les numéros"), interfaceText("Tell me when this is done", "Préviens-moi quand ce sera fini")]
+    private let all: [(command: String, french: String)] = [
+        ("Open Calculator", "Ouvre Calculette"),
+        ("Search YouTube for lofi", "Cherche « lofi » sur YouTube"),
+        ("Turn the volume to 30", "Mets le volume à 30"),
+        ("Safari left, Notes right", "Safari à gauche, Notes à droite"),
+        ("Show numbers", "Affiche les numéros"),
+        ("Tell me when this is done", "Préviens-moi quand ce sera fini")
+    ]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -186,7 +193,12 @@ private struct Tries: View {
                 Spacer()
                 Button(interfaceText("More examples", "Autres exemples"), action: more).buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Look.dim)
             }.padding(.horizontal, 20)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 0) { ForEach(all, id: \.self) { t in TryRow(text: t) { terp.request(t) } } }.padding(.horizontal, 8)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 0) {
+                ForEach(all.indices, id: \.self) { i in
+                    let item = all[i]
+                    TryRow(text: interfaceText(item.command, item.french)) { terp.request(item.command) }
+                }
+            }.padding(.horizontal, 8)
         }
     }
     private struct TryRow: View {

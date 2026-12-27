@@ -17,6 +17,7 @@ public enum GermanText {
         "I couldn't confirm the original window. I didn't write anything.": "Ich konnte das ursprüngliche Fenster nicht bestätigen. Ich habe nichts geschrieben.",
         "Dictating": "Diktat läuft",
         "Say “done” to end": "Sag „fertig“ zum Beenden",
+        "Finish dictating before sending.": "Erst das Diktat beenden, dann senden.",
         "Working": "Ich arbeite",
         "Listening…": "Ich höre zu …",
         "What should I do?": "Was soll ich tun?",
@@ -24,6 +25,11 @@ public enum GermanText {
         "Listening for your answer…": "Ich warte auf deine Antwort …",
         "Use the buttons to answer": "Antworte mit den Schaltflächen",
         "Click Yes to approve": "Zum Bestätigen auf „Ja“ klicken",
+        "TerpPilot asks: ": "TerpPilot fragt: ",
+        " Should I?": " Soll ich das tun?",
+        " There is more on the screen.": " Auf dem Bildschirm steht noch mehr.",
+        "Review the local guide request on screen.": "Freigabe der lokalen Anleitung auf dem Bildschirm prüfen.",
+        "Review the MCP tool on screen.": "MCP-Tool auf dem Bildschirm prüfen.",
         "I couldn't hear that. Use the buttons to answer.": "Ich habe dich nicht verstanden. Antworte mit den Schaltflächen.",
         "Let go to write it": "Zum Schreiben loslassen",
         "Scroll to read all of it": "Scrolle, um alles zu lesen",
@@ -47,6 +53,7 @@ public enum GermanText {
         "I couldn't confirm the original window. I didn't write anything.": "Je n’ai pas pu vérifier la fenêtre d’origine. Je n’ai rien écrit.",
         "Dictating": "Dictée en cours",
         "Say “done” to end": "Dites « terminé » pour finir",
+        "Finish dictating before sending.": "Terminez la dictée avant d’envoyer.",
         "Working": "En cours",
         "Listening…": "À l’écoute…",
         "What should I do?": "Que dois-je faire ?",
@@ -54,6 +61,11 @@ public enum GermanText {
         "Listening for your answer…": "J’attends votre réponse…",
         "Use the buttons to answer": "Utilisez les boutons pour répondre",
         "Click Yes to approve": "Cliquez sur Oui pour confirmer",
+        "TerpPilot asks: ": "TerpPilot demande : ",
+        " Should I?": " Dois-je le faire ?",
+        " There is more on the screen.": " La suite est à l’écran.",
+        "Review the local guide request on screen.": "Vérifiez la demande de guide local à l’écran.",
+        "Review the MCP tool on screen.": "Vérifiez l’outil MCP à l’écran.",
         "I couldn't hear that. Use the buttons to answer.": "Je n’ai pas compris. Utilisez les boutons pour répondre.",
         "Let go to write it": "Relâchez pour insérer le texte",
         "Scroll to read all of it": "Faites défiler pour tout lire",
@@ -67,6 +79,46 @@ public enum GermanText {
     public static func localize(_ text: String, language: Tongue) -> String {
         if language == .fr { return french[text] ?? text }
         return language == .de ? exact[text] ?? text : text
+    }
+
+    public static func answerHint(language: Tongue, holding shortcut: String? = nil) -> String {
+        let choice = language == .fr ? "Dites « oui » ou « non »" : language.choice
+        guard let shortcut else { return choice }
+        switch language {
+        case .de: return "\(shortcut) gedrückt halten. \(choice)"
+        case .fr: return "Maintenez \(shortcut) appuyé. \(choice)"
+        default: return "Hold \(shortcut). \(choice)"
+        }
+    }
+
+    public enum Prompt { case standard, click, skill, mcp }
+
+    /// Presentation only. Never look up the action, guest name or tool arguments
+    /// as UI strings. Manual tools announce only an instruction to read the card.
+    public static func approval(_ action: String, caption: String?, guest: String?, language: Tongue, prompt: Prompt)
+        -> (display: String, announcement: String, spoken: String?, voice: Tongue) {
+        func ui(_ fixed: String) -> String { localize(fixed, language: language) }
+        let body = language == .de ? caption ?? action : action
+        let display = guest.map { name in
+            switch language {
+            case .de: return "Für \(name): \(body)"
+            case .fr: return "Pour \(name) : \(body)"
+            default: return "For \(name): \(body)"
+            }
+        } ?? body
+        let voice: Tongue = language == .de || language == .fr ? language : .en
+        let more = ui(" There is more on the screen.")
+        let guidance = prompt == .standard ? "" : " " + ui("Click Yes to approve") + "."
+        let announcement: String, spoken: String?
+        switch prompt {
+        case .skill: announcement = ui("Review the local guide request on screen."); spoken = nil
+        case .mcp: announcement = ui("Review the MCP tool on screen."); spoken = nil
+        case .standard, .click:
+            announcement = display.count > 300 ? display.cut(300) + more : display
+            let words = display.count > 240 ? display.flat.cut(200) + more : display.flat + "."
+            spoken = words + (prompt == .standard ? ui(" Should I?") : guidance)
+        }
+        return (display, ui("TerpPilot asks: ") + announcement + guidance, spoken, voice)
     }
 
     // Only the app may choose a template. Never infer where a message ends by

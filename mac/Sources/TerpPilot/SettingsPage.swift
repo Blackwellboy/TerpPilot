@@ -19,6 +19,18 @@ private struct Line<Right: View>: View {
     }
 }
 
+private struct LanguagePicker: View {
+    @Binding var selection: Tongue
+
+    var body: some View {
+        Picker(ui("Language", "Langue"), selection: $selection) {
+            ForEach(Tongue.allCases, id: \.self) { Text($0.name).tag($0) }
+        }
+        .labelsHidden().fixedSize()
+        .help(ui("Language for speaking and replies", "Langue de la conversation et des réponses"))
+    }
+}
+
 struct SettingsPage: View {
     private var shortcutHelp: String {
         guard terp.shortcutTaken else { return ui("Works in every app. Tap to talk, or hold it while you speak.", "Fonctionne dans toutes les applications. Appuyez pour parler, ou maintenez la touche pendant que vous parlez.") }
@@ -48,7 +60,7 @@ struct SettingsPage: View {
         let t = terp.prefs.language
         if deaf { return ui("macOS cannot turn spoken \(t.english) into text on this Mac. You can still type it.", "macOS ne peut pas transcrire la parole en \(t.name) sur ce Mac. Vous pouvez toujours saisir le texte.") }
         if t == .en || terp.prefs.buttonApprovals { return ui("What you speak with Terp, and what it answers in.", "La langue dans laquelle vous parlez à Terp, et dans laquelle il répond.") }
-        return ui("Say yes and no in \(t.english), and short commands too. Terp's own short lines and this window stay English.", "Dites oui et non en \(t.name), ainsi que de courtes commandes. Les courtes répliques de Terp et cette fenêtre restent en anglais.")
+        return ui("You can say yes or no and give short commands in \(t.english).", "Vous pouvez dire « oui » ou « non » et donner de courtes commandes en français.")
     }
     @Bindable var terp: Assistant
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -72,7 +84,7 @@ struct SettingsPage: View {
                     Picker(ui("Shortcut", "Raccourci"), selection: $terp.prefs.shortcut) { ForEach(Shortcut.choices.indices, id: \.self) { Text(Shortcut.choices[$0].name).tag($0) } }.labelsHidden().fixedSize()
                 }
                 Line(title: ui("Language", "Langue"), about: spoken) {
-                    Picker(ui("Language", "Langue"), selection: $terp.prefs.language) { ForEach(Tongue.allCases, id: \.self) { Text($0.name).tag($0) } }.labelsHidden().fixedSize()
+                    LanguagePicker(selection: $terp.prefs.language)
                 }
                 Line(title: ui("Dictation", "Dictée"), about: dictationHelp) {
                     if unknownPen == nil {
@@ -766,7 +778,7 @@ struct BrainPicker: View {
         .onAppear { checkAccount() }
         .onDisappear { cancelAccountCheck() }
         // Not at every letter, and not while the window waits for it: the Keychain can take its time.
-        .task(id: terp.prefs.brain.title + slot) {
+        .task(id: [terp.prefs.brain.id, slot]) {
             guard [.anthropic, .server].contains(terp.prefs.brain) else { return }
             saved = false; let s = slot
             try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return }
@@ -1171,6 +1183,7 @@ struct Welcome: View {
             HStack {
                 Label("TerpPilot", systemImage: "waveform").font(.system(size: 15, weight: .semibold))
                 Spacer()
+                if step == 0 { LanguagePicker(selection: $terp.prefs.language) }
                 if terp.setupOriginal != nil {
                     Button(ui("Cancel", "Annuler")) { live.reset(); terp.cancelSetup() }.buttonStyle(Pill()).keyboardShortcut(.cancelAction)
                 }
