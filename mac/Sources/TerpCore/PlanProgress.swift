@@ -25,9 +25,10 @@ struct PlanProgress {
         fileprivate var clearedRadio: Int?
         fileprivate var restoring = false
         var isRadio: Bool { radioBefore != nil }
+        var alreadySelected: Bool { radioBefore?.fields[id]?.selected == true }
         fileprivate let scrollOrigin: (title: Int, area: Int?)?
 
-        init?(_ step: Step, on screen: Screen?) {
+        init?(_ step: Step, on screen: Screen?, trackingDefault: Bool = false) {
             guard let s = screen, !s.isClosed else { return nil }
             let typing = step.act == "type"
             guard ["set", "type", "click"].contains(step.act),
@@ -38,10 +39,11 @@ struct PlanProgress {
                 ? (s.title.hashValue, s.scrollAnchor) : nil
             if step.act == "click" {
                 if r.kind == .radio {
-                    // Only a new, named choice on a complete page counts. A different
-                    // field changing with it could mean the form was replaced.
+                    // An initial press on a known group's default can establish
+                    // where to return, but only a changed choice earns progress.
                     guard s.isBrowser, r.web, !s.url.isEmpty, !r.label.flat.isEmpty,
-                          r.selected == false, s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
+                          r.selected == false || (trackingDefault && r.selected == true && r.radioGroup != nil),
+                          s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
                           let before = Form(s, checkingRadio: true) else { return nil }
                     radioBefore = before
                     selected = true
@@ -88,10 +90,10 @@ struct PlanProgress {
         }
 
         // A click may move focus before the browser publishes its selection.
-        // Only that unchanged, still-unselected form is safe to read again.
-        func awaitingRadio(_ s: Screen) -> Bool {
+        // The control values (including the initial selection) must still agree.
+        func unchangedRadio(_ s: Screen) -> Bool {
             guard let before = radioBefore, s.isBrowser, s.url == page,
-                  s.row(id)?.selected == false, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
                   let now = Form(s, checkingRadio: true) else { return false }
             return before.sameWindow(now) && before.fields == now.fields
         }
@@ -101,6 +103,7 @@ struct PlanProgress {
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
             if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
+            if alreadySelected { return unchangedRadio(s) }
             if let before = radioBefore {
                 guard s.isBrowser, row.web, row.enabled, row.selected == true,
                       s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
@@ -165,25 +168,28 @@ struct PlanProgress {
         let key: Int, bundle: String, page: Int, title: Int, area: Int?
         let focus: Int?, selection: Int?, range: NSRange?
         private(set) var fields: [Int: Field]
+        private let actions: [Int: Field]
 
         init?(_ s: Screen, readingFill: Bool = false, checkingRadio: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
             key = s.key; bundle = s.bundle; page = s.url.hashValue; title = s.title.hashValue
             area = s.scrollAnchor
             focus = s.focused()?.id; selection = s.selection?.hashValue; range = s.textRange
-            var visible: [Int: Field] = [:]
+            var visible: [Int: Field] = [:], buttons: [Int: Field] = [:]
             // A choice can enable Continue or change a link's destination. These
             // actions must not count as fields or overlapping rows after a scroll.
+            let checkActions = checkingRadio || (!readingFill && s.isBrowser && s.rows.contains { $0.web && $0.kind == .radio })
             for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind)
-                || (checkingRadio && r.web && r.kind.pressable) {
+                || (checkActions && r.web && r.kind.pressable) {
                 // Browser chrome and its address field aren't page inputs.
                 // Keep the full snapshot for continuation and pause checks.
                 if readingFill && (!r.kind.holdsText || (s.isBrowser && !r.web)) { continue }
-                guard visible[r.id] == nil else { return nil }
+                guard visible[r.id] == nil, buttons[r.id] == nil else { return nil }
+                let action = r.web && [.button, .link, .menu].contains(r.kind)
                 var shape = Hasher(), value = Hasher()
                 shape.combine(r.kind.rawValue); shape.combine(r.hint)
                 shape.combine(r.web)
-                if checkingRadio { shape.combine(r.url) }
+                if checkingRadio || action { shape.combine(r.url) }
                 if r.kind == .radio {
                     shape.combine(r.radioGroup)
                     shape.combine(r.value) // only the selection may change
@@ -194,12 +200,15 @@ struct PlanProgress {
                 value.combine(r.selected)
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
                 let group = r.kind == .radio && r.web && !r.label.flat.isEmpty ? r.radioGroup : nil
-                visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
-                                      nameParts: r.nameParts, radioGroup: group, selected: r.selected,
-                                      blankInput: !readingFill && r.kind == .field && r.web && r.enabled && r.value.isEmpty && r.clippedTextHash == nil &&
-                                          !r.label.flat.isEmpty && r.nameParts.isEmpty && r.selected == nil)
+                let field = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
+                                  nameParts: r.nameParts, radioGroup: group, selected: r.selected,
+                                  blankInput: !readingFill && r.kind == .field && r.web && r.enabled && r.value.isEmpty && r.clippedTextHash == nil &&
+                                      !r.label.flat.isEmpty && r.nameParts.isEmpty && r.selected == nil)
+                if action && !checkingRadio { buttons[r.id] = field }
+                else { visible[r.id] = field }
             }
             fields = visible
+            actions = buttons
         }
 
         func sameWindow(_ next: Form) -> Bool {
@@ -380,7 +389,7 @@ struct PlanProgress {
     // A warning or an approval can still interrupt this proposal.
     func prepareRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
         let retry = radios.pressed[s.key]?.contains(id) == true
-        guard var proposed = edit, let now = proposed.radioBefore else { return !retry }
+        guard var proposed = edit, !proposed.alreadySelected, let now = proposed.radioBefore else { return !retry }
         if let last = radios.last, let group = now.fields[id]?.radioGroup,
            now.fields[last.id]?.radioGroup == group, now.fields[last.id]?.selected == true,
            last.before.agrees(with: now, except: last.id) {
@@ -575,8 +584,10 @@ struct PlanProgress {
 
     // No unchecked edit, tool call, send, navigation or ambiguous click.
     func onlyCheckedEdits(_ ran: [Step]) -> Bool {
-        ran.allSatisfy { ["set", "type", "click", "focus", "scroll"].contains($0.act) } &&
-            ran.filter { ["set", "type", "click"].contains($0.act) }.count == checked
+        checkedDefaults.allSatisfy { index, id in
+            ran.indices.contains(index) && ran[index].act == "click" && ran[index].id == id
+        } && ran.allSatisfy { ["set", "type", "click", "focus", "scroll"].contains($0.act) } &&
+            ran.filter { ["set", "type", "click"].contains($0.act) }.count == checked + checkedDefaults.count
     }
 
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
@@ -591,6 +602,9 @@ struct PlanProgress {
     private var order: [Mark] = []
     // A verified restore is part of the edit history. It never buys time.
     private var checked = 0
+    // A verified default covers only its own click in this run. It never
+    // appears in the edit count or carries an allowance into the next run.
+    private var checkedDefaults: [Int: Int] = [:]
     private(set) var verified = 0
     private(set) var last = 0
     private var refreshed = 0
@@ -639,12 +653,16 @@ struct PlanProgress {
         }
     }
 
-    mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false, scroll: Scroll? = nil) {
+    mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false,
+                          scroll: Scroll? = nil, clickIndex: Int? = nil) {
         guard let screen else { return }
         let before = checked
         var visible: [Edit] = []
         for edit in edits {
             if edit.matches(screen) {
+                if edit.alreadySelected, let clickIndex, radios.pressed[screen.key]?.contains(edit.mark.control) == true {
+                    checkedDefaults[clickIndex] = edit.mark.control
+                }
                 credit(edit, turn: turn)
                 if resumable { visible.append(edit) }
             } else if let scroll, scroll.confirms(edit, on: screen) {
@@ -672,6 +690,11 @@ struct PlanProgress {
 
     private mutating func credit(_ edit: Edit, turn: Int) {
         let mark = edit.mark
+        if edit.alreadySelected, let before = edit.radioBefore {
+            // We verified a starting point, not an edit or a new allowance.
+            radios.last = (before, mark.control, nil)
+            return
+        }
         if !mark.restored && recent.insert(mark.credit).inserted {
             last = turn; verified += 1
         } else {

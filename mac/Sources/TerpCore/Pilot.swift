@@ -259,6 +259,12 @@ public final class Pilot: @unchecked Sendable {
             pauseVersion += 1
         }
     }
+
+    // A resume consumes the pause before reading the form. If the check
+    // fails, a repeated “Continue” must still not press a page button.
+    private func stalePlan() {
+        lock.withLock { if paused == nil { lostOffer = true } }
+    }
     public func forgetOpenedApp(keepPlan: Bool = false) {
         lock.withLock {
             lastApp = nil; conversation += 1
@@ -444,6 +450,7 @@ public final class Pilot: @unchecked Sendable {
             guard let previous, let s = screen, (try? s.read()) != nil, !halted,
                   previous.stillApplies(s), desktop.current()?.key == s.key,
                   lock.withLock({ version == pauseVersion }) else {
+                if previous != nil { stalePlan() }
                 if halted { return finish(.stopped, "", aloud: false) }
                 return finish(.ask, "I don't have a matching unfinished checklist here. What should I do next?")
             }
@@ -2659,6 +2666,7 @@ public final class Pilot: @unchecked Sendable {
         let recent = talk.isEmpty ? "" : "\nRecent talk (oldest first): " + talk.suffix(8).map { $0.cut(400).json }.joined(separator: ", ")
         var (window, shot) = await view(goal, brain)
         if let previous, !previous.stillApplies(screen) || desktop.current()?.key != screen?.key || lock.withLock({ pauseVersion != version }) {
+            stalePlan()
             return finish(.ask, "The window changed. Please tell me what to do here.")
         }
         // The job cannot inherit a newly started server between turns.
@@ -2706,6 +2714,7 @@ public final class Pilot: @unchecked Sendable {
         }
         func changedForm() -> Outcome {
             brain.stop()
+            if previous != nil { stalePlan() }
             return halted ? finish(.stopped, "", aloud: false) : finish(.ask, "The form changed. Please tell me what to do here.")
         }
         // Same allowance for a stalled plan. Only a new edit read back in
@@ -2776,7 +2785,7 @@ public final class Pilot: @unchecked Sendable {
                     }
                     if waits, Self.actions.subtracting(["scroll", "mark"]).union(Self.reaching).union(["run", "play", "shortcut", "each"]).contains(step.act) || step.act == "pc" || step.act == "mcp" || step.act == "skill" { throw Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask") }
                     if Self.actions.contains(step.act) {
-                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
+                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen, trackingDefault: live == nil)
                         // A selected or replaced radio may no longer produce an Edit.
                         // Never let a fresh look turn an uncertain press into a retry.
                         if step.act == "click", let s = screen, let id = step.id,
@@ -2818,7 +2827,7 @@ public final class Pilot: @unchecked Sendable {
                                 guard matchesForm() else { return false }
                                 guard let edit, edit.isRadio else { return true }
                                 guard let s = self.screen else { return false }
-                                return edit.awaitingRadio(s) && s.currentPage == s.url
+                                return edit.unchangedRadio(s) && s.currentPage == s.url
                             }, stillHere: stillThere, willPress: { s, row in
                                 if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
                             })
@@ -2856,7 +2865,7 @@ public final class Pilot: @unchecked Sendable {
                                 var checked = edit
                                 if let verified = PlanProgress.Choice(&checked, on: s) {
                                     choice = verified
-                                    progress.observe([checked], on: s, turn: turn + 1, resumable: resumable)
+                                    progress.observe([checked], on: s, turn: turn + 1, resumable: resumable, clickIndex: ran.count - 1)
                                     if verified.rebound { ending = Step(["do": "look"]) }
                                 } else {
                                     // A new page needs a fresh plan. A changed draft
@@ -3142,7 +3151,7 @@ public final class Pilot: @unchecked Sendable {
                   front.key == s.key, front.bundle == s.bundle, !front.isClosed,
                   s.currentPage == s.url else { return false }
             try check()
-            if !edit.awaitingRadio(s) { return true }
+            if edit.alreadySelected || !edit.unchangedRadio(s) { return true }
         }
         throw Unsure("I couldn't verify the selection, so I didn't press it again")
     }
