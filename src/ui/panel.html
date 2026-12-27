@@ -26,7 +26,8 @@ nav p{padding:0 12px;color:var(--low);font-size:12px}nav button:last-of-type{mar
 #check:hover{background:none;color:var(--ink)}#check:disabled{text-decoration:none;cursor:default}
 #releaseStatus:not(:empty){margin-top:3px;display:flex;align-items:baseline;flex-wrap:wrap;column-gap:6px}
 #news{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}#news .b{display:block;height:auto;min-height:28px;padding:4px 8px;font-size:12px;margin:0;white-space:normal}
-#versions:has(#news:not([hidden])) #releaseStatus{color:var(--lime);font-weight:600}
+#releaseStatus.available{color:var(--lime);font-weight:600}
+#updateHelp{margin-top:4px}
 @media (max-width:600px){#versions{margin-inline:8px}}
 @media (pointer:coarse){#versions button{min-height:44px}}
 main{overflow:auto;padding:0 40px 56px;scrollbar-gutter:stable}
@@ -130,6 +131,7 @@ input,select{min-width:0;max-width:100%}.tight header .do{flex-wrap:wrap;min-wid
   <div id="versions" hidden>
    <div class="current"><span id="installed"></span><button id="check" type="button" title="Check GitHub for a newer Windows release">Check for updates</button></div>
    <div id="releaseStatus" role="status"></div>
+   <div id="updateHelp" hidden>Finish setup to update here, or quit and run update.cmd.</div>
    <div id="news" hidden><button class="b go" id="update" type="button">Update</button><button class="b" id="changes" type="button">What's new</button></div>
   </div>
   <button data-page="history">History</button><button data-page="last">Last request</button><button data-page="agents">Agents<em id="n-agents"></em></button><button data-page="routines">Routines<em id="n-routines" class="on"></em></button><button data-page="lists">Lists</button><button data-page="memory">Memory</button><button data-page="usage">Usage</button><button data-page="settings">Settings</button>
@@ -644,8 +646,10 @@ const inBox=()=>['own','sentence','skip','own-phrase'].includes(document.activeE
 let later;const soon=()=>{clearTimeout(later);later=setTimeout(()=>{if(inBox())later=setTimeout(soon,1000);else if(!writing&&document.activeElement?.id!=='find')draw();else count()},60)};
 function showSettings(){if(page==='settings')inBox()?soon():draw()}
 /* Checking a version never types into an active task. Only Update asks for the usual confirmation. */
-function releaseState(text='',to=''){
- $('releaseStatus').textContent=text;if(to)$('releaseStatus').append(el('span','','v'+to));$('news').hidden=!to;
+function releaseState(text='',to='',setup=false){
+ const status=$('releaseStatus');status.textContent=text;status.classList.toggle('available',!!to);
+ if(to)status.append(el('span','','v'+to));
+ $('updateHelp').hidden=!to||!setup;$('news').hidden=!to||setup;
  $('update').ariaLabel=to?'Update TerpPilot to '+to:'Update';
 }
 function checking(on){$('check').disabled=on;$('check').textContent=on?'Checking…':'Check for updates'}
@@ -656,6 +660,7 @@ $('check').onclick=()=>{
 $('update').onclick=()=>send({t:'type',text:'update yourself'});
 $('changes').onclick=()=>send({t:'type',text:"what's new in the new version"});
 function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'+m.id)==='Sending')$('told').textContent='Delivered'+(m.name?' to '+m.name:'');
+ if(m.t==='ready'&&!$('updateHelp').hidden){$('updateHelp').hidden=true;$('news').hidden=false}
  if(m.t==='ready'&&page==='settings'&&(C&&C.health.checks||[]).some(c=>!c.ok&&/^Signed in to /.test(c.name)))send({t:'choose',do:'look'});
  if(m.t==='result'&&page!=='last'){sees=null;back=0}if(m.t==='result'){if(page==='history')ask();else{rows=null;asks=[]}}switch(m.t){
  case'sent':typeof m.agent==='string'?booked(m):came(m);break;
@@ -664,10 +669,10 @@ function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'
  case'veil':air=m.why;if(air)forgetTrial();open.delete('shown');if(SHY[page])draw();if($('sentence')){$('sentence').readOnly=!!air;if(air){$('sentence').value='';$('spelling').textContent=''}}break;
  case'news':case'checked version':{
   const manual=m.t==='checked version';
-  if(manual)checking(false);else if(set.news===false||$('check').disabled)break;
+  if(manual)checking(false);else if((set.news===false&&!m.requested)||$('check').disabled)break;
   if(m.failed)releaseState('Couldn’t check. Try again.');
   else if(m.unavailable)releaseState('Updater unavailable. Quit and run update.cmd.');
-  else if(m.to)releaseState('Update available',m.to);
+  else if(m.to)releaseState('Update available',m.to,m.setup);
   else releaseState(manual?'Up to date':'');
   break}
  case'history':rows=m.rows;asks=m.asks||[];preview=m.preview;clearTimeout(previewTimer);if(preview)previewTimer=setTimeout(()=>{preview=null;if(page==='history')draw()},preview.until*1000-Date.now());if(page==='history')draw();break;

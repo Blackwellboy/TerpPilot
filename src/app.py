@@ -4981,18 +4981,21 @@ class Server:
         host = getattr(self.session, "host", None)
         part = host and host.addons.get("renew")
         reply = dict(t="checked version")
-        if not isinstance(part, renew.Renew):
-            reply["unavailable"] = True
-        else:
-            try:
-                to, _ = await asyncio.wait_for(asyncio.to_thread(part.ask), 50)
-                here = parts.version()
-                if not renew.number(here):
-                    reply["unavailable"] = True
-                else:
-                    reply.update(now=here, to=to if renew.number(to) > renew.number(here) else "")
-            except (pc.Trouble, OSError, ValueError, asyncio.TimeoutError):
-                reply["failed"] = True
+        try:
+            # The tray can open this panel before model sign-in. Only the release list works then.
+            look = part.ask if isinstance(part, renew.Renew) else None
+            if host is None and parts.addons(["renew"]):
+                look = renew.newest
+            here = parts.version()
+            if not look or not renew.number(here):
+                reply["unavailable"] = True
+            else:
+                to, _ = await asyncio.wait_for(asyncio.to_thread(look), 50)
+                reply.update(now=here, to=to if renew.number(to) > renew.number(here) else "")
+                if reply["to"] and self.session is None:
+                    reply["setup"] = True
+        except (pc.Trouble, parts.Wrong, OSError, ValueError, asyncio.TimeoutError):
+            reply["failed"] = True
         try:
             await ws.send_json(reply)
         except (ConnectionError, RuntimeError):

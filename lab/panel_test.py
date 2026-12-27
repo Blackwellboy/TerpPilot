@@ -283,6 +283,7 @@ def opening():
         s.program, s.others, s.latest, s.data, s.saw, s.asks, s.other_ears = None, {}, {}, OUT, asked.append, asked.append, lambda: False
         part = object.__new__(app.renew.Renew)
         part.file, part.host = OUT / "news.json", types.SimpleNamespace(push=lambda **m: notices.append(m))
+        check("History describes the request without claiming an installation", part.told(part.quick("update yourself")) == "Requested a TerpPilot update")
         s.session = types.SimpleNamespace(host=types.SimpleNamespace(addons={"renew": part}))
 
         class Panel(Page):
@@ -313,6 +314,20 @@ def opening():
             check("offline is different from up to date", (await click())[-1] == dict(t="checked version", failed=True))
             s.session.host.addons.clear()
             check("a disabled updater stays off", (await click())[-1].get("unavailable") and newest.call_count == 4 and not asked)
+            s.session = None
+            newest.reset_mock()
+            newest.side_effect = None
+            newest.return_value = ("0.5.0", "0" * 64)
+            with patch.object(app.parts, "addons", return_value=[]) as enabled:
+                check("before sign-in, disabled still means no request", (await click())[-1].get("unavailable") and not newest.called)
+                enabled.return_value = ["renew"]
+                out = await click()
+                check("before sign-in, only the version and manual instructions", newest.call_count == 1 and not asked
+                      and out[-1] == dict(t="checked version", now="0.4.22", to="0.5.0", setup=True), out)
+            part.look()
+            check("asking aloud marks the offer as requested", notices[-1].get("requested") and notices[-1]["to"] == "0.5.0")
+            part.line("0.5.0")
+            check("a background notice is distinct", not notices[-1].get("requested"))
     asyncio.run(versions())
 
     async def go(hears, early=False):
