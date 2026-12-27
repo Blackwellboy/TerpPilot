@@ -103,7 +103,7 @@ class Brains:
 class FakeBrain:
     """For tests and demos: answers from a file. {"answers": [{"if": "words in the question", "say": "what it writes"}], "else": "...", "delay": 0}
     {Name} in it becomes the id of the control called Name. With "once": true it is given only once, with "each": .5 it takes that long to write every further line."""
-    name, room, sees, near = "fake", 48_000, False, False
+    name, room, sees, near, ended = "fake", 48_000, False, False, True
 
     def __init__(self, file: str):
         import json

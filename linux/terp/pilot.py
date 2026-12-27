@@ -2259,7 +2259,7 @@ class Pilot:
                 whole = brain.ask(question, shot, hear)
                 if not beat[1] and isinstance(whole, str):          # a brain that writes nothing until it is done
                     steps.add(whole)
-                steps.end()
+                steps.end(getattr(brain, "ended", False))
                 got.put(("end", None))
             except BaseException as e:
                 steps.cut()
@@ -2979,9 +2979,14 @@ class Pilot:
                         return self._think(goal, talk, str(ending.get("needs") or "nothing"), picture)
                     case "go" | "open" | "window":
                         try:
+                            was, before = getattr(self.screen, "key", None), self.ran[-1].act if self.ran else ""
                             self._move(ending)
-                            if say and not game and not (halves and one()):
+                            # "Back to the delivery note." once ended a job there. The second time in a row it means it.
+                            there = kind != "window" or self._words("only_goes", goal) or before == "window" and was is not None and was == getattr(self.screen, "key", None)
+                            if say and not game and there and not (halves and one()):
                                 return self._finish("done", say)
+                            if say and not game and not there:
+                                asked = "that only brought up a window. Do the rest of the goal now. If being there was all of it, end the same way again"
                             halves = False                          # it sees now where it is, and goes on from there
                             self._settle()
                         except Declined:

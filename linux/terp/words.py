@@ -294,6 +294,16 @@ def goes_on(text: str) -> bool:
     return bool(m) and len(words(t[:m.start()])) > 1
 
 
+# "Back up my files" goes nowhere, and what follows the place is what they want from it: "to get his number", "from the invoice", "the total on it", "Sam's number in Contacts".
+_THERE = re.compile(r"(?i)(?:\W*(?:can you|could you|would you|will you|i want to|i'd like to|i wanna|let's|let me)\b)?\W*(?:(?:open|show|switch|bring|pull up|focus)\b|(?:go|get|take|jump|return|back)\b(?=(?:\W+(?:me|back|over))*\W+to\b))"
+                    r"(?:\W+(?:me|back|over))*(?:\W+to\b)?(?!.*(?:\b(?:and|then|from|in|to|on|at|by|of|for|with|about|into)\b|['’]s\b))")
+
+
+def only_goes(text: str) -> bool:
+    """"Switch to my contacts": being there is all of it. For "take his number from the contacts" it is only the way. In doubt no: that costs one more look, and a yes ends the job."""
+    return bool(_THERE.match(_HELLO.sub("", text))) and not goes_on(text) and not wants_words(text)
+
+
 # ---- the control of that name ----
 
 _SAME = [frozenset(x.split("|")) for x in ("home|homepage|home page", "messages|dms|direct messages|my dms|chat|inbox", "notifications|notifs|alerts", "settings|preferences", "profile|account|my profile", "explore|search and explore", "subs|subscriptions", "trash|bin|rubbish bin",

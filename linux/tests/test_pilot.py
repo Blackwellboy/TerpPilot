@@ -1,5 +1,6 @@
 """The pilot with a window of plain values and a brain that writes what the test gives it. Ported from mac/Tests/TerpCoreTests."""
 import json
+import re
 import threading
 import time
 
@@ -1298,6 +1299,39 @@ def test_opening_is_not_all_of_it():
     assert p.run("could you get notes up for me and jot hello in it").say == "Typed and saved." and len(b.asked) == 2
     p, b = make(s, {"do": "open", "app": "Notes", "say": "Notes is open."})
     assert p.run("could you get notes up for me").say == "Notes is open." and len(b.asked) == 1
+
+
+def two_windows():
+    s = FakeScreen()
+    return s, FakeDesktop(s, contacts=FakeScreen(app="Contacts", title="Contacts", key=2))
+
+
+def to(app, say):
+    return lambda asked: json.dumps({"do": "window", "window": int(re.search(rf'^(\d+)\. "{app}"', asked, re.M)[1]), "say": say})
+
+
+def test_back_at_the_form_is_not_the_form_filled_in():
+    s, d = two_windows()
+    p, b = make(d, to("Contacts", "Here are the contacts."), to("Notes", "Back to the note."), [TYPED, SAID])
+    assert p.run("The message has to be his number from the contacts.").say == "Typed and saved."
+    assert s.did == ["set Message=hello"] and "only brought up a window" in b.asked[1] and "only brought up a window" in b.asked[2]
+
+
+@pytest.mark.parametrize("goal, turns", [("could you switch over to my contacts", 1), ("I need my contacts in front", 2)])
+def test_being_there_can_be_all_of_it(goal, turns):
+    _, d = two_windows()
+    p, b = make(d, *[to("Contacts", "Here are the contacts.")] * 2)
+    o = p.run(goal)
+    assert o.status == "done" and o.say == "Here are the contacts." and len(b.asked) == turns
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_last_line_without_an_end_counts_only_in_a_whole_answer(ended):
+    s, d = two_windows()
+    p, b = make(d, "window 2", [TYPED, SAID])
+    b.ended = ended
+    p.run("put his number from the contacts in here")
+    assert ("view 2" in d.did) is ended and ("could not be read" in b.asked[1]) is not ended
 
 
 # ---- the selection ----

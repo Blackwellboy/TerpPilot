@@ -100,6 +100,7 @@ def available_model(reply: dict, role: str) -> str:
 
 
 class CodexBrain:
+    ended = False
     room, sees, near, short = 48_000, True, False, True
     unknown: set[str] = set()                   # settings this Codex does not have: it is older or newer than the one these were written for
     patience, first, away = 60, 90, 8           # seconds without a word: in the middle of an answer, before it, and while it says that it finds no network
@@ -246,7 +247,7 @@ class CodexBrain:
         with self.busy:
             if off():
                 raise core.Halt()
-            self.at = True
+            self.at, self.ended = True, False
             try:
                 return self._ask(text, picture, on_text, off)
             except Gone as e:
@@ -323,6 +324,7 @@ class CodexBrain:
             elif method == "item/completed" and item.get("type") == "agentMessage":
                 last = item.get("text") or last
                 if last and item.get("phase") == "final_answer":
+                    self.ended = True
                     return last                         # programs of the user's own that Codex runs at the end may take seconds
             elif method == "turn/completed":
                 self.turn = None
@@ -332,6 +334,7 @@ class CodexBrain:
                     raise down(f"{e.get('message') or ''} {e.get('additionalDetails') or ''}", self.name, str(e.get("codexErrorInfo") or ""))
                 if not (last or out):
                     raise core.Down("ChatGPT gave no answer. Ask me once more.")
+                self.ended = over.get("status") == "completed"
                 return last or "".join(out)
             else:
                 self._aside(p, m)
