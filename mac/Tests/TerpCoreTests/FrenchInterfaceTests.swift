@@ -50,6 +50,10 @@ import Testing
     for text in ["Écris " + split, "Ne mets pas " + split, "Safari à gauche, Notes à gauche", "Safari à droite, Safari à gauche"] {
         #expect(Tongue.fr.command(text) == text)
     }
+    for question in [split + " ?", split + "?", split + "？", "Notes à droite et Safari à gauche ?"] {
+        #expect(Tongue.fr.command(question) == question)
+        #expect(!Tongue.fr.parts(question).contains { $0.contains(" left") || $0.contains(" right") })
+    }
     #expect(Tongue.en.command(split) == split)
 }
 

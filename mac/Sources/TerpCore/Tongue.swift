@@ -278,7 +278,8 @@ final class Lingo: @unchecked Sendable {
         if tongue == .fr {
             if said == "ouvre calculette" || said == "ouvre la calculette" { return "open Calculator" }
             if said == "previens moi quand ce sera fini" { return "tell me when this is done" }
-            if let m = Self.frenchLayout.full(said), let a = m[1], let x = m[2], let b = m[3], let y = m[4],
+            if !text.contains("?"), !text.contains("？"), let m = Self.frenchLayout.full(said),
+               let a = m[1], let x = m[2], let b = m[3], let y = m[4],
                a != b, x != y, !no.has(said), orders.start(said) == nil, asking.start(said) == nil {
                 return "\(a) \(x == "gauche" ? "left" : "right"), \(b) \(y == "gauche" ? "left" : "right")"
             }

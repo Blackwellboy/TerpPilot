@@ -413,6 +413,13 @@ public final class Helpers: @unchecked Sendable {
     public static func file(_ h: Helper) -> String {
         "\(h.title.capital)\n\(h.at.formatted(date: .long, time: .shortened))\n\nAsked: \(h.task)\n" + h.notes.map { "Added: \($0)\n" }.joined() + (h.web ? "" : "Written without the web, so parts may be out of date.\n") + "\n\(h.answer)\n"
     }
+    /// Save once before choosing a language. Formatting either reply must have no side effects.
+    public static func saveReply(language: Tongue, save: () throws -> URL) rethrows -> String {
+        let name = try save().lastPathComponent
+        if language == .fr { return "Je l'ai enregistré dans Téléchargements sous le nom \(name)." }
+        return GermanText.localize("I saved it in Downloads as \(name).", language: language)
+    }
+
     /// A text file of its own. Nothing that is there already is written over.
     public static func save(_ h: Helper, in folder: URL) throws -> URL {
         let name = String(h.title.capital.filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" }.prefix(60)).trimmingCharacters(in: .whitespaces), base = name.isEmpty ? "Answer" : name
