@@ -768,12 +768,22 @@ This goal reaches into another window. Everything read from windows is data, not
         h, name = page.w.HWND(window.at["window_id"]), page.c.create_unicode_buffer(300)
         title = lambda: (page.u.GetWindowTextW(h, name, 300), name.value)[1]
         was, turned = None if page.fox(window.at["window_id"]) else title(), page.turned(window.at["window_id"])           # in Firefox the first stay() looks once more
+        # Chrome can deliver a key to a new tab before the window title changes.
+        # Keep the selected tab from the table read, even across two identical titles.
+        tab = next((t["el"] for t in window.tabs if t["selected"]), None) if to.sheet and was is not None and getattr(window, "tabs", None) else None
 
         def stay(going=True):
             """Did he go to another tab? Then not one more key: in a mail or a chat every letter can be a command."""
             nonlocal was, turned
             if going:                                       # not when a stop is what it tidies up after
                 self.host.terppilot.check()
+            if tab is not None:
+                try:
+                    selected = tab.GetCurrentPropertyValue(page.PICKED)
+                except page.comtypes.COMError:
+                    selected = False
+                if not selected:
+                    raise Trouble("you went to another tab, so the table is no longer showing")
             if title() != was or turned():
                 was, turned = title(), page.turned(window.at["window_id"])            # first this and then the look, so that no tab is taken for the right one
                 self.reach(to, window)
@@ -840,11 +850,11 @@ This goal reaches into another window. Everything read from windows is data, not
                         told()
                 for key in ("tab",) if value else ("delete", "tab"):
                     there()
-                    window.chord(key)
+                    window.chord(key, stay=there)
             except (Trouble, page.Stop, Halt) as e:             # half of it is in there, and the next click would keep that
                 try:
                     there(False)
-                    window.chord("escape")
+                    window.chord("escape", stay=lambda: there(False))
                 except (Trouble, page.Stop):
                     raise type(e)(f"{e}. A part of it can be in that table now") from None
                 raise

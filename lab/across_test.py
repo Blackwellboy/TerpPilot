@@ -607,6 +607,16 @@ def without_model(R):
     R.yes = True; a.fill(one, w); check("with his yes it goes in", R.rows("cells")[1][0] == bad); R.yes = False; R.asked.clear(); R.fresh("cells")
     u.ShowWindow(native.w.HWND(R.w["cells"]), 6); time.sleep(.6); st, w = pair("cells"); a.fill(dict(st, cols={"Order": "Order number"}, only=[1, 2]), w)
     check("a sheet in a window that was minimized is filled too", [x[0] for x in R.rows("cells")[1:4]] == ORDERS[:2] + [""], R.rows("cells")[:4]); R.fresh("cells")
+    # Same title, same window, different selected tab. Refuse even before a first click.
+    st, w = pair("cells")
+    original = w.tabs
+    try:
+        w.tabs = [dict(selected=True, el=Fake(GetCurrentPropertyValue=lambda prop: False))]
+        check("a different selected tab blocks a write even with the same title",
+              refuses("you went to another tab", lambda: a.fill(dict(st, cols={"Order": "Order number"}, only=[1]), w))
+              and not any(map(any, R.rows("cells")[1:])))
+    finally:
+        w.tabs = original
     # he goes to another tab in the middle of it: no letter may land in the page that shows then
     R.fresh("cells2")
     tab = next(t for t in page.tabs(R.w["orders"]) if "Price list" in t["label"]); w = R.at("orders").read(); a.more(w); src = list(a.tables)[-1]; w.click(tab); time.sleep(.6); w = R.at("orders").read(); a.more(w); sheet = list(a.tables)[-1]
