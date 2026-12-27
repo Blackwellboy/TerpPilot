@@ -752,6 +752,10 @@ class Assistant:
     def _half(self, text: str) -> None:
         """A finished short command does not have to wait for the pause after it."""
         from . import reflex, words
+        # A held request is one sentence through release. Even a queued
+        # preview can still change before its final read. Stop runs in _heard.
+        if self.pushing or self.settling:
+            return
         text = words.mend(text)
         if not self.open or self.muted or self.job or self.busy or self.dictating or self.waiting or self.phase != "listening" or words.clean(text) == words.clean(self.tried) or words.stump(text) or self._begun(text, prefix=self.partial_prefix) != text:
             return
