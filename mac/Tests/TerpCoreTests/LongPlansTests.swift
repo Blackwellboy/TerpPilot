@@ -540,9 +540,13 @@ import Testing
         return s
     }
 
-    @Test(arguments: ["continue", "replay", "one answer"])
+    @Test(arguments: ["continue", "replay", "one answer", "voice turn", "app change", "hang up", "stop"])
     func aVerifiedImageChoiceKeepsTheFormGoingAndIsNotReplayed(_ mode: String) async {
         let s = instanceForm()
+        if !["continue", "replay", "one answer"].contains(mode) {
+            s.app = "Google Chrome"; s.bundle = "com.google.Chrome"
+            s.rows.append(Row(id: 6, kind: .button, label: "Continue", web: true))
+        }
         let replay = mode == "replay"
         let request = "Prepare a draft instance with name demo, Ubuntu, disk size 32 and project test. Do not submit."
         let look = #"{"do":"look"}"#
@@ -566,7 +570,25 @@ import Testing
         let checked = ["set Name=demo", "press Ubuntu", "set Disk size=32"]
         #expect(first?.status == .unproven && p.continuesPlan("Continue"))
         #expect(b.asked.count == pause.count && s.did == checked && s.rows[1].selected == true)
+        switch mode {
+        case "voice turn": p.forgetOpenedApp(keepPlan: true)
+        case "app change": p.forgetPlan()
+        case "hang up": p.forgetOpenedApp()
+        case "stop": p.halt()
+        default: break
+        }
+        let probe = await p.run("Continue", quick: true, direct: true)
+        #expect(probe == nil && b.asked.count == pause.count && s.did == checked)
         let next = await p.run("Continue", direct: true)
+        if ["app change", "hang up", "stop"].contains(mode) {
+            #expect(next?.status == .ask && b.asked.count == pause.count && s.did == checked)
+            #expect(!p.continuesPlan("Click Continue"))
+            let again = await p.run("Continue", direct: true)
+            #expect(again?.status == .ask && s.pressed == [2] && b.asked.count == pause.count)
+            _ = await p.run("Click Continue", direct: true)
+            #expect(s.pressed == [2, 6] && !p.continuesPlan("Continue"))
+            return
+        }
         let prompt = b.asked.dropFirst(pause.count).first ?? ""
         #expect(prompt.contains(request) && prompt.contains("3 edits were verified"))
         if replay {

@@ -235,6 +235,9 @@ public final class Pilot: @unchecked Sendable {
     static func quitsOpenedApp(_ text: String) -> Bool { quitLast.full(Words.joined(text)) != nil }
 
     private var pauseVersion = 0, paused: PlanProgress.Pause?
+    // After discarding an offered checklist, remember only that a bare
+    // “Continue” needs clarification. Never press a button by that name.
+    private var lostOffer = false
 
     /// Only a complete, direct request may pick up a checked task. A partial
     /// recognition, another program or a routine can't spend this opportunity.
@@ -242,13 +245,20 @@ public final class Pilot: @unchecked Sendable {
     private static let pickUp = Rule(#"(?:please )?(?:(?:finish|continue with) (?:the|my|that) (?:task|checklist|plan)|(?:carry on|continue|pick up) (?:from )?where (?:you|we) left off)(?: please)?"#)
     public func continuesPlan(_ request: String) -> Bool {
         let command = Words.joined(request)
-        if Self.pickUp.full(command) != nil { return lock.withLock { paused != nil } }
+        let offered = lock.withLock { paused != nil || lostOffer }
+        if Self.pickUp.full(command) != nil { return offered }
         guard Self.continuation.full(command) != nil else { return false }
         // Keep ordinary "Continue" buttons and spoken answers working.
-        return !["go on", "continue"].contains(command) || lock.withLock { paused != nil }
+        return !["go on", "continue"].contains(command) || offered
     }
 
-    public func forgetPlan() { lock.withLock { paused = nil; pauseVersion += 1 } }
+    public func forgetPlan() {
+        lock.withLock {
+            if paused != nil { lostOffer = true }
+            paused = nil
+            pauseVersion += 1
+        }
+    }
     public func forgetOpenedApp(keepPlan: Bool = false) {
         lock.withLock {
             lastApp = nil; conversation += 1
@@ -412,7 +422,10 @@ public final class Pilot: @unchecked Sendable {
         if continuing && quick { return nil }
         let (version, previous) = lock.withLock {
             let pending = paused
-            if !quick { paused = nil }
+            if !quick {
+                paused = nil
+                if interactive && !continuing { lostOffer = false }
+            }
             return (pauseVersion, pending)
         }
         if continuing {
@@ -3032,6 +3045,7 @@ public final class Pilot: @unchecked Sendable {
             let kept = lock.withLock {
                 guard !self._halted, version == pauseVersion else { return false }
                 paused = pause
+                lostOffer = false
                 return true
             }
             if kept {
