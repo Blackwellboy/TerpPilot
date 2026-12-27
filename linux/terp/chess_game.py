@@ -895,7 +895,7 @@ class Match:
         """A repeated pair needs one native continuation that distinguishes
         the live game from every earlier game showing that same pair."""
         histories = self._away_pairs.get(pair)
-        if (not histories or not self._native_history or self._native_history[-1] not in pair
+        if (not histories or not self._printed or not self._native_history or self._native_history[-1] not in pair
                 or board.partial or board.previous):
             return ()
         if board.results:
@@ -915,12 +915,15 @@ class Match:
             return ()
         known = dict(self._native_history)
         for record in sorted(records, key=len, reverse=True):
-            if record[-2:] != pair or not set(record).issuperset(self._shared_record or self._printed):
+            # Active lists may scroll. This reading must still show the
+            # continuity window and a difference from each competing game.
+            if record[-2:] != pair or not set(record).issuperset(self._printed):
                 continue
             confirmed = dict(record)
             if all(any(n in known and known[n] == confirmed.get(n) and known[n] != move for n, move in old)
                    for old in histories):
-                return record
+                # Keep the fullest verified reading for the terminal check.
+                return max(record, self._shared_record, key=len)
         return ()
 
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
@@ -953,6 +956,7 @@ class Match:
         if local_table:
             records.append(table)
         known = dict(self._native_history)
+        known.update(self._shared_record)
         if any(n in known and known[n] != move for record in records for n, move in record):
             return True
         # A newer table can continue the text above it. Keep the complete

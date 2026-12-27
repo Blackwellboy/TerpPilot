@@ -705,6 +705,46 @@ def test_shared_pair_needs_an_earlier_native_difference_from_each_old_game(mode,
         assert match.ply == 10
 
 
+@pytest.mark.parametrize("mode,ok", [
+    ("caption", True), ("cells", True), ("two differences", True), ("one hidden", False),
+    ("common tail", False), ("OCR difference", False), ("old game", False),
+])
+def test_shared_pair_scroll_rechecks_each_difference_without_shortening_terminal_proof(mode, ok):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4"
+    current = live + " Nf6"
+    old = current.replace("Nc6", "h6")
+    start = two_games("Black to move", live, "1-0", previous=old)
+    if mode in ("two differences", "one hidden"):
+        second = current.replace("a6", "d6") if mode == "two differences" else current.replace("e5", "c5")
+        start.line(second, game.Spot(9, Rect(1020, 160, 160, 20)))
+    assert match.read(start)[0] == "wait"
+    match.pending = match.moved = True
+    assert match.read(resized_table("White to move", [], [], caption=current))[0] == "play"
+    match.pending, match.tries = True, 2
+    clipped = "2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6"
+    if mode == "cells":
+        board = resized_table("White to move", ["2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6"], [40, 70, 130])
+    else:
+        caption = clipped.replace("Nc6", "h6") if mode == "old game" else clipped
+        picture = None
+        if mode in ("common tail", "OCR difference"):
+            caption = "3.Bb5 a6 4.Ba4 Nf6"
+        if mode == "OCR difference":
+            picture = SimpleNamespace(lines=[(clipped, Rect(190, 150, 160, 20))])
+        board = resized_table("White to move", [], [], caption=caption, picture=picture)
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.pending, match.tries) == (8, True, 2)
+    if ok:
+        assert match.displaced(resized_table("White to move", [], [], caption=current.replace("e5", "c5")))
+        assert match.displaced(resized_table("White timed out", [], [], caption=clipped))
+        assert not match.displaced(resized_table("White to move", [], [], caption=current))
+        end = resized_table("White timed out", [], [], caption=current)
+        assert [match.read(end)[0] for _ in range(2)] == ["wait", "done"]
+        assert match.result_verified
+
+
 @pytest.mark.parametrize("mode", [
     "unchanged", "same OCR", "clipped", "changed opening", "other game", "extra move", "OCR history",
     "OCR result", "misplaced", "changed result", "partial", "competing result",
