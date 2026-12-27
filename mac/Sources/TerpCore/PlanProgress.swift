@@ -6,6 +6,8 @@ struct PlanProgress {
     fileprivate struct Mark: Hashable {
         let window: Int, page: Int, control: Int, label: Int, change: Int
         var choice: Int?
+        var occurrence = 0
+        var readback: Int?
         var restored = false
 
         // A distinct target option may be required later in the same request.
@@ -21,6 +23,8 @@ struct PlanProgress {
         private let key: Int, bundle: String, page: String, id: Int, kind: Kind, label: String
         private let expected: String, selected: Bool?, focus: Bool
         private let change: Int
+        fileprivate var insertion: String?
+        fileprivate var occurrence = 0
         fileprivate var radioBefore: Form?
         fileprivate var clearedRadio: Int?
         fileprivate var restoring = false
@@ -64,18 +68,25 @@ struct PlanProgress {
                 // A row can contain just the first 12,000 characters. Compare the
                 // whole field both times, including the space AXScreen.set adds.
                 let old = s.whole(r)
-                let text = r.web && r.kind == .field ? AXScreen.oneLine(v) : v
+                let typed = typing ? Lay.typed(v, tabs: !r.web && r.kind == .area) : v
+                let text = r.web && r.kind == .field ? AXScreen.oneLine(typed) : typed
                 let value: String
                 if typing {
                     // Only credit a provable append in the same focused field.
                     // A replacement or an insertion in the middle is ambiguous.
-                    value = old + Lay.typed(text, tabs: !r.web && r.kind == .area)
+                    value = old + text
                 } else {
                     let add = step.bool("add")
                     guard !add || !text.isEmpty else { return nil }
                     value = AXScreen.fieldText(r, v, add: add, after: old).whole
                 }
                 guard value != old else { return nil }
+                if typing || step.bool("add") || old.isEmpty {
+                    // A web field flattens line breaks before writing. Compare
+                    // the actual insertion, allowing its leading separator.
+                    let bare = text.drop(while: { $0 == " " })
+                    insertion = bare.isEmpty ? text : String(bare)
+                }
                 expected = value; selected = nil; change = text.hashValue
             }
         }
@@ -116,8 +127,9 @@ struct PlanProgress {
         }
 
         fileprivate var mark: Mark {
-            Mark(window: key, page: page.hashValue, control: id, label: label.hashValue, change: change,
-                 choice: kind == .popup ? expected.hashValue : nil, restored: restoring)
+            Mark(window: key, page: page.hashValue, control: id, label: (occurrence == 0 ? label : target).hashValue, change: change,
+                 choice: kind == .popup ? expected.hashValue : nil, occurrence: occurrence,
+                 readback: occurrence == 0 ? nil : expected.hashValue, restored: restoring)
         }
 
         fileprivate var target: String { label.flat.lowercased() }
@@ -345,6 +357,63 @@ struct PlanProgress {
     // A one-time insertion is spent before dispatch. A delayed read or a
     // switch between AX append and typing must not allow the same write twice.
     private var insertions: [Mark: Int] = [:]
+
+    /// Only an explicit literal and one or two individually quantified targets.
+    /// Other requests retain the general insertion guard below.
+    struct CountedAppend {
+        private static let request = Rule(#"(?i)(?:in the form,? )?(?:please )?append (?:"([^"]+)"|“([^”]+)”|([\p{L}\p{N}_-]+)) (.+?)[.!?]?"#)
+        private static let amount = Rule(#"(?:(?:exactly )?(once|twice) to (.+)|(?:to )?(.+?) (?:exactly )?(once|twice))"#)
+        private static let name = Rule(#"[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,5}"#)
+        let literal: String
+        let targets: [String: Int]
+
+        init?(_ goal: String) {
+            guard goal.count <= 1200, let m = Self.request.full(goal.flat),
+                  let value = m[1] ?? m[2] ?? m[3], let rest = m[4] else { return nil }
+            let parts = rest.lowercased().replacingOccurrences(of: ", and ", with: " and ").components(separatedBy: " and ")
+            guard parts.count <= 2 else { return nil }
+            var counts: [String: Int] = [:]
+            for (i, part) in parts.enumerated() {
+                guard let match = Self.amount.full(part), let label = match[2] ?? match[3],
+                      i > 0 || part.hasPrefix("to ") || match[1] != nil,
+                      Self.name.full(label) != nil, let count = match[1] ?? match[4] else { return nil }
+                // Repeating a destination in two clauses is ambiguous.
+                counts[label] = counts[label] == nil ? (count == "twice" ? 2 : 1) : 0
+            }
+            literal = value
+            targets = counts
+        }
+    }
+
+    /// The same named field must still contain the last verified whole value.
+    /// Only its opaque mark goes into a pause. A reservation alone is no proof.
+    private func completed(_ label: String, on s: Screen, field: Int? = nil) -> Int? {
+        let matches = s.rows.filter { $0.kind.holdsText && (!s.isBrowser || $0.web) && $0.label.flat.lowercased() == label }
+        guard matches.count == 1, let row = matches.first, field == nil || row.id == field,
+              !s.isBrowser || !s.url.isEmpty && s.currentPage == s.url,
+              let form = Form(s), lastForm?.sameWindow(form) != false else { return nil }
+        guard let prior = order.last(where: { $0.occurrence > 0 && $0.label == label.hashValue }) else { return 0 }
+        guard prior.window == s.key, prior.page == s.url.hashValue, prior.control == row.id,
+              prior.readback == s.whole(row).hashValue else { return nil }
+        return prior.occurrence
+    }
+
+    mutating func reserveAppend(_ edit: inout Edit, _ request: CountedAppend, on s: Screen) -> Bool {
+        guard edit.insertion == request.literal, let count = request.targets[edit.target],
+              let done = completed(edit.target, on: s, field: edit.mark.control), done < count else { return false }
+        let m = edit.mark
+        let key = Mark(window: m.window, page: m.page, control: m.control, label: edit.target.hashValue,
+                       change: request.literal.hashValue)
+        guard (insertions[key] ?? 0) == done else { return false }
+        insertions[key] = done + 1
+        edit.occurrence = done + 1
+        return true
+    }
+
+    func finishedAppending(_ request: CountedAppend, on s: Screen) -> Bool {
+        request.targets.allSatisfy { label, count in count > 0 && completed(label, on: s) == count }
+    }
+
     struct InsertionLimit {
         private static let verb = Rule(#"\b(?:append|add|type|insert|paste|write)\b"#)
         private static let once = Rule(#"\bonce(?: per (?:row|field))?[.!?]*$"#)
@@ -370,12 +439,10 @@ struct PlanProgress {
 
     mutating func reserveInsertion(_ edit: Edit, _ step: Step, limit: Int, alreadyChecked: Bool) -> Bool {
         let typing = step.act == "type"
-        guard typing || step.act == "set" && step.bool("add"),
-              let text = step.string(typing ? "text" : "value") else { return !alreadyChecked }
+        guard typing || step.act == "set" && step.bool("add"), let text = edit.insertion else { return !alreadyChecked }
         let m = edit.mark
-        let literal = String(text.drop(while: { $0 == " " }))
         let key = Mark(window: m.window, page: m.page, control: m.control, label: m.label,
-                       change: (literal.isEmpty ? text : literal).hashValue)
+                       change: text.hashValue)
         let used = insertions[key] ?? 0
         guard used < limit, used > 0 || (!alreadyChecked && insertions.count < 512) else { return false }
         insertions[key] = used + 1
