@@ -6,6 +6,8 @@ struct BatchProgress {
     private static let job = Rule(#"(?i)(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:(?:finish|continue|keep) )?(render(?:ing)?|review(?:ing)?|scan(?:ning)?) (?:all (?:of )?)?(?:the )?([1-9][0-9]{0,7}) (layer|frame|page|row|file|document)s?[.!]?"#)
     private enum Count: Equatable { case absent, conflict, amount(Int) }
 
+    private enum Tab: Equatable { case native, standalone, selected(Int) }
+    private let tab: Tab?
     private let key: Int, bundle: String, url: String, title: String
     private let total: Int, unit: String, report: Rule, controls: Set<String>
     private var current = Count.absent
@@ -14,10 +16,11 @@ struct BatchProgress {
     private(set) var last = 0
 
     init?(_ goal: String, on screen: Screen?) {
-        guard goal.count <= 300, let s = screen, !s.partial, !s.isClosed,
+        guard goal.count <= 300, let s = screen, !s.isClosed,
               let m = Self.job.full(goal.flat.lowercased()), let action = m[1],
               let number = m[2], let total = Int(number), let unit = m[3] else { return nil }
         key = s.key
+        tab = Self.selectedTab(s)
         bundle = s.bundle
         url = s.url
         title = s.title
@@ -32,13 +35,28 @@ struct BatchProgress {
         if case let .amount(n) = current { high = n }
     }
 
+    /// A tab's title and even its URL may match the one next to it.
+    private static func selectedTab(_ s: Screen) -> Tab? {
+        guard s.isBrowser else { return .native }
+        let seen = s.tabs
+        guard let strip = try? s.readNativeTabs() else { return nil }
+        if strip.isEmpty && seen.isEmpty { return .standalone }
+        let selected = strip.filter { $0.selected == true }
+        guard selected.count == 1, Set(strip.map(\.id)).count == strip.count,
+              strip.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
+              seen.allSatisfy({ row in strip.contains { $0.id == row.id && $0.selected == row.selected } })
+        else { return nil }
+        return .selected(selected[0].id)
+    }
+
     func same(_ s: Screen) -> Bool {
         s.key == key && s.bundle == bundle && s.url == url && s.title == title && !s.isClosed
+            && tab != nil && tab == Self.selectedTab(s)
             && (!s.isBrowser || !url.isEmpty && s.currentPage == url)
     }
 
     private func read(_ s: Screen) -> Count {
-        guard same(s), !s.partial, s.dialog == nil else { return .absent }
+        guard same(s) else { return .conflict }
         var count = Count.absent
         for row in s.rows where row.kind == .text || row.kind == .progress {
             guard let m = report.full(row.label.flat.lowercased()), let value = m[1], let n = Int(value) else { continue }
@@ -47,6 +65,8 @@ struct BatchProgress {
             if count != .absent && count != .amount(n) { return .conflict }
             count = .amount(n)
         }
+        // A partial read can expose the count and still hide a contradictory report.
+        if count != .absent && (s.partial || s.dialog != nil) { return .conflict }
         return count
     }
 
@@ -60,10 +80,10 @@ struct BatchProgress {
         let old = current
         current = read(s)
         known = known || current != .absent
-        if controls.contains(control), case let .amount(n) = current,
-           old == .amount(n - 1), n > high {
-            high = n
-            last = turn
+        if case let .amount(n) = current {
+            if controls.contains(control), old == .amount(n - 1), n > high { last = turn }
+            // A jump earns no turn, but revisiting it cannot count as new work.
+            high = max(high, n)
         }
     }
 

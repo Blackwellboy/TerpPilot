@@ -2775,7 +2775,12 @@ public final class Pilot: @unchecked Sendable {
                     }
                     if waits, Self.actions.subtracting(["scroll", "mark"]).union(Self.reaching).union(["run", "play", "shortcut", "each"]).contains(step.act) || step.act == "pc" || step.act == "mcp" || step.act == "skill" { throw Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask") }
                     let activation = batch != nil && Gate.activatesControl(step)
-                    if activation && step.act == "hold", batch?.known == true {
+                    let gesture = step.act == "drag" || step.act == "point" && step.string("how") != "hover"
+                    if batch != nil && (gesture || activation) && ran.count > start {
+                        ending = Step(["do": "look"])
+                        continue
+                    }
+                    if activation && step.act == "hold" {
                         brain.stop()
                         return finish(.unproven, "I can't verify a count between repeated keypresses.")
                     }
@@ -2854,7 +2859,7 @@ public final class Pilot: @unchecked Sendable {
                                 guard matchesForm() else { return false }
                                 if let checkBatch {
                                     guard let s = self.screen, self.desktop.current()?.key == s.key,
-                                          checkBatch.same(s), checkBatch.unchanged(s) else { return false }
+                                          checkBatch.unchanged(s) else { return false }
                                 }
                                 guard let edit, edit.isRadio else { return true }
                                 guard let s = self.screen else { return false }
@@ -2862,12 +2867,12 @@ public final class Pilot: @unchecked Sendable {
                             }, stillHere: {
                                 try stillThere()
                                 // Approval or the highlight can outlive both the count and the button.
-                                guard let checkBatch, checkBatch.known else { return }
+                                guard let checkBatch else { return }
                                 guard let s = self.screen else { throw Unsure("I lost the window before the press") }
                                 let read = (try? s.read()) != nil
                                 try self.check()
-                                guard read, self.desktop.current()?.key == s.key, checkBatch.same(s),
-                                      checkBatch.unchanged(s), let expected,
+                                guard read, checkBatch.unchanged(s), self.desktop.current()?.key == s.key,
+                                      let expected, expected.enabled,
                                       expected == (activation ? s.focused() : s.row(step.id)) else {
                                     throw Unsure("The count or control changed before I could press it")
                                 }
@@ -2919,7 +2924,21 @@ public final class Pilot: @unchecked Sendable {
                             } else { edits.append(edit) }
                         }
                     } else if step.act == "each" { try await each(step) }
-                    else if Self.reaching.contains(step.act) { try await reach(step, stillHere: stillThere) }
+                    else if Self.reaching.contains(step.act) {
+                        if let batch, gesture {
+                            guard !batch.known else {
+                                brain.stop()
+                                return finish(.unproven, "I need the numbered control to verify this press against the count.")
+                            }
+                            try await reach(step, stillHere: {
+                                try stillThere()
+                                guard let s = self.screen, (try? s.read()) != nil, batch.unchanged(s),
+                                      self.desktop.current()?.key == s.key else {
+                                    throw Unsure("I couldn't verify the original count before pressing.")
+                                }
+                            })
+                        } else { try await reach(step, stillHere: stillThere) }
+                    }
                     else if Self.hosted.contains(step.act) {
                         if step.act == "mcp" || step.act == "skill" {
                             if step.act == "skill" {

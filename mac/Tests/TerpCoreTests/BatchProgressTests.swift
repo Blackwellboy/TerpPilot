@@ -103,6 +103,36 @@ import Testing
         #expect(s.pressed == [1] && result?.status == .done)
     }
 
+    @Test(arguments: [true, false], [
+        #"{"do":"point","x":500,"y":500,"on":"Adjust"}"#,
+        #"{"do":"drag","from":[500,500],"to":[520,500],"on":"Adjust"}"#,
+        #"{"do":"hold","keys":"space"}"#
+    ])
+    func aQueuedGestureCannotRepeatTheFinalPress(_ batch: Bool, _ gesture: String) async {
+        let s = renderer { "Rendered layer \(11 + $0) of 12" }
+        // A sparse view supplies a picture on the first turn. The numbered
+        // button, the centre of that picture and keyboard focus all coincide.
+        s.rows.removeLast()
+        let box = CGRect(x: s.frame.midX - 30, y: s.frame.midY - 10, width: 60, height: 20)
+        s.rows[0].frame = box
+        s.at = 1
+        let finished = "Rendered layer 12 of 12"
+        s.onTouch = { page, _ in
+            page.rows[1].label = page.rows[1].label == finished ? "Rendered layer 13 of 12" : finished
+        }
+        let reply = (batch ? click + "\n" : "") + gesture + "\n" + done(finished)
+        let (p, b) = pilot(Desk(s), [reply, done(finished)])
+        p.sight = { screen in Sight(image: nil, lines: [Sight.Line("Adjust", box)], frame: screen.frame) }
+        let result = await p.run(batch ? "Render 12 layers" : "Adjust the scene preview once")
+        #expect(b.asked.first?.contains(#""Adjust" at 500,500"#) == true)
+        #expect(s.rows[1].label == finished)
+        if batch {
+            #expect(s.pressed == [1] && s.touched.isEmpty)
+        } else {
+            #expect(s.pressed.isEmpty && s.touched.count == 1 && result?.status == .done)
+        }
+    }
+
     @Test(arguments: [0, 3], [
         #"{"do":"go","url":"https://example.org/","say":"Finished"}"#,
         #"{"do":"open","app":"Calculator","say":"Finished"}"#,
@@ -123,8 +153,10 @@ import Testing
         #expect(result?.say.contains("Finished") == false)
     }
 
-    @Test func anAlreadyVisiblePartialCountIsNotSuccess() async {
+    @Test(arguments: [false, true])
+    func anAlreadyVisiblePartialCountIsNotSuccess(_ partial: Bool) async {
         let s = renderer { _ in "Rendered layer 3 of 12" }
+        s.partial = partial
         let proof = #"{"do":"done","say":"Finished","expect":[{"shows":"Rendered layer 3 of 12"}]}"#
         let (p, _) = pilot(Desk(s), [proof])
         let result = await p.run("Render 12 layers")
@@ -166,9 +198,9 @@ import Testing
         }
     }
 
-    @Test(arguments: ["changed button", "reached target", "stop"])
+    @Test(arguments: ["changed button", "reached target", "initially ready", "stop"])
     func aHighlightCannotOutliveThePress(_ change: String) async {
-        let s = renderer { _ in "Rendered layer 11 of 12" }
+        let s = renderer { _ in change == "initially ready" ? "Ready" : "Rendered layer 11 of 12" }
         let (p, _) = pilot(Desk(s), [advance])
         var highlighted = false
         p.emit = { event in
@@ -176,7 +208,7 @@ import Testing
             highlighted = true
             switch change {
             case "changed button": s.rows[0].label = "Publish"
-            case "reached target": s.rows[1].label = "Rendered layer 12 of 12"
+            case "reached target", "initially ready": s.rows[1].label = "Rendered layer 12 of 12"
             default: p.halt()
             }
         }
@@ -184,6 +216,59 @@ import Testing
         #expect(highlighted && s.did.isEmpty)
         if change == "stop" { #expect(result?.status == .stopped) }
         else { #expect(result?.status == .unproven) }
+    }
+
+    @Test func anObservedJumpStillSetsTheHighWaterMark() throws {
+        let s = renderer { "Rendered layer \($0) of 12" }
+        var batch = try #require(BatchProgress("Render 12 layers", on: s))
+        func show(_ count: Int, turn: Int) {
+            s.rows[1].label = "Rendered layer \(count) of 12"
+            batch.observe(s, control: "adjust", turn: turn)
+        }
+        show(8, turn: 1)
+        let last = batch.last
+        show(7, turn: 2)
+        show(8, turn: 3)
+        #expect(batch.last == last)
+        show(9, turn: 4)
+        #expect(batch.last == 4)
+    }
+
+    @Test(arguments: [false, true], ["before press", "before proof", "same tab"])
+    func identicalTabsCannotShareAPressOrItsProof(_ separateStrip: Bool, _ change: String) async {
+        let finished = "Rendered layer 12 of 12"
+        let s = renderer { _ in "Rendered layer 11 of 12" }
+        s.isBrowser = true
+        s.app = "Safari"
+        s.bundle = "com.apple.Safari"
+        s.title = "Scene A"
+        s.url = "https://example.org/render"
+        s.rows[0].web = true
+        var strip = [Row(id: 10, kind: .tab, label: s.title, selected: true),
+                     Row(id: 11, kind: .tab, label: s.title, selected: false)]
+        if !separateStrip { s.rows += strip }
+        s.onNativeTabs = { page in separateStrip ? strip : page.tabs }
+        func switchTab(_ page: Fake) {
+            strip[0].selected = false
+            strip[1].selected = true
+            if !separateStrip { page.rows = page.rows.filter { $0.kind != .tab } + strip }
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + done(finished)])
+        p.emit = { event in
+            if case .touch(_, false) = event, change == "before press" { switchTab(s) }
+        }
+        s.onPress = { page, _ in
+            if change == "before proof" { switchTab(page) }
+            page.rows[1].label = finished
+        }
+        let result = await p.run("Render 12 layers")
+        #expect(s.pressed == (change == "before press" ? [] : [1]))
+        if change == "same tab" {
+            #expect(result?.status == .done)
+        } else {
+            #expect(strip[1].selected == true)
+            #expect(result?.status == .ask || result?.status == .unproven)
+        }
     }
 
     @Test(arguments: [513, 1026])
