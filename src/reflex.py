@@ -1329,7 +1329,8 @@ _SOURCE_FIRST = r"^(?:here for )?(?:(?:in|inside|through|across|on) )?"
 _SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
 # "Search piano notes for ..." can identify a source. "Search for piano
 # notes for beginners" has already introduced the subject of the search.
-_SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} for\b")
+_SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
+_NOTE_APP = re.compile(r"\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
 _LOCAL_QUERY = re.compile(
     rf"{_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
@@ -1375,7 +1376,7 @@ def hunt(text, page, look, tabs, recent, desktop):
     what, site = next(g for g in (m[2], m[4], m[6], m[9]) if g), next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
     what = re.sub(r"^(?:(?:um|uh|uhm) )+(?=\w)", "", what)
     what = re.sub(r"\b(the|a|an|that|this|some|my) (?:(?:um|uh|uhm) )*(?:\1 |(?<=m |h ))(?=\w)", r"\1 ", what) if tongue.code == "en" else what         # "the, um, the dinosaur song"
-    if not (m[1] or m[8]) and (_LOCAL_QUERY.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
+    if not (m[1] or m[8]) and (_LOCAL_QUERY.search(what) or not site and _NOTE_APP.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
         return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title

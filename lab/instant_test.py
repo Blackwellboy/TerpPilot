@@ -265,7 +265,11 @@ LOCAL_SEARCHES = (
     "Search for Project Canary in my logs from yesterday", "Search for rent in Chrome history",
     "Search for budget in the files I downloaded", "Search for rent in the notes I took yesterday",
     "Search for Apollo in the Project Atlas logs", "Search for rent in Apple Notes",
+    "Search for Project Canary on Apple Notes", "Search meeting notes from yesterday for Project Canary",
+    "Search in my handwritten meeting notes for Project Canary",
     "Search yesterday's logs for Apollo", "Search yesterday’s logs for Apollo", "Search for rent in Safari history on Google")
+NOTES_TIPS = "Search for tips on Apple Notes on YouTube"
+NOTES_TEMPLATES = "Search for meeting notes templates"
 for page_, name in ((Results, "Google"), (Page, "YouTube"), (Shop, "Shop")):
     for text in (*LOCAL_SEARCHES, "Search the log", "Search saved notes", "Search history", "Search the log for how to render all 12 layers",
                  "Search that log for rent", "Search for rent in my chat history",
@@ -279,6 +283,9 @@ for page_, name in ((Results, "Google"), (Page, "YouTube"), (Shop, "Shop")):
         got = at_once(text, page_)
         check(f"local search stays off {name}: {text}", got == [None], got)
     check(f"a topic on {name}", at_once("Search for log cabins", page_) == [("search", "results for log cabins")])
+    check(f"templates on {name}", at_once(NOTES_TEMPLATES, page_) == [("search", "results for meeting notes templates")])
+    tips = ("search", "results for tips on apple notes") if page_ is Page else ("site", "youtube results for tips on apple notes")
+    check(f"Apple Notes tips on YouTube from {name}", at_once(NOTES_TIPS, page_) == [tips])
 
 
 def search_run(text):
@@ -317,6 +324,9 @@ check("databases can be a lecture topic", search_run("Search for lectures on dat
       ("done", ["https://www.youtube.com/results?search_query=lectures+on+databases"], 0))
 check("piano notes can be a web topic", search_run("Search for piano notes for beginners on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=piano+notes+for+beginners"], 0))
+check("meeting notes templates are a web topic", search_run(NOTES_TEMPLATES) == ("done", ["meeting notes templates"], 0))
+check("Apple Notes tips go to YouTube", search_run(NOTES_TIPS) ==
+      ("done", ["https://www.youtube.com/results?search_query=tips+on+apple+notes"], 0))
 
 for text in ("Volume up 10.", "turn the volume down 10", "turn volume up ten percent", "volume down 20"): check("ten more is not ten: " + text, len(at_once(text)) == 1 and at_once(text)[0] and at_once(text)[0][1].split()[1:] in (["louder"], ["quieter"]), at_once(text))
 for text, to in {"turn the volume up to 40": 40, "volume down to ten": 10, "volume up max": 100, "volume 25": 25, "turn the volume back to 30": 30}.items(): check("a volume he names: " + text, at_once(text) == [("pc", f"volume {to}")], at_once(text))
