@@ -190,6 +190,53 @@ def late_answers():
             check("replace a provisional yes: " + replacement,
                   p["yes"] == approved and p["done"].is_set() == (approved or replacement in ("No.", "Stop."))
                   and (replacement != "Stop." or p.get("how") == "stop"), p.get("how"))
+        # Silence doesn't expire a yes. Losing the microphone, or starting even an
+        # unrecognizable phrase, must retire both listeners' evidence for it.
+        for case in ("slow", "talking", "quiet", "new mic", "lost", "reloaded", "service first",
+                     "while listening", "while verifying", "while playing", "click only", "on display"):
+            clock = 100.
+            s = st.session(False, Speakers())
+            s.speak, s.active = s.told.append, "Delete the order"
+            s.ears.since, s.ears.hung_up, s.ears.sound = 101.2, -1., object()
+            voice = Voice(s.on_voice)
+            p = prompt(s, "first")
+            clock = 102.
+            def later(*_):
+                s.ears.since = 110.2
+                return False
+            s.whose = Fake(doubt=later if case == "while verifying" else lambda *_: "", clicked=lambda *_: None)
+            if case == "service first":
+                s.ears.talking = True
+                transcript()
+                s.ears.since = 102.1
+                s.here("Yes.", 101.9, 102.3)
+            else:
+                if case == "on display": p["card"]["press"] = True
+                if case == "while listening": s.played = later
+                s.here("Yes.", 101., 101.5)
+                if case == "click only":
+                    s.speakers.others = lambda: True
+                    transcript()
+                    assert p["card"]["press"] and not p["done"].is_set()
+                    s.speakers.others = lambda: False
+                    s.ears.since = 110.2
+                    s.here("Yes.", 110., 110.5)
+                if case == "new mic": s.ears = Fake(**vars(s.ears))
+                if case == "lost": s.ears.hung_up = 110.
+                if case == "reloaded": s.ears.sound = object()
+                if case in ("talking", "quiet"):
+                    s.ears.since, s.ears.talking = 110.2, case == "talking"
+                if case == "while playing": s.played = later
+                clock = 111.
+                transcript()
+            check("approval from one capture: " + case, p["done"].is_set() == p["yes"] == (case == "slow"), p.get("how"))
+            if not p["done"].is_set():
+                if case in ("click only", "on display"):
+                    s.clicked(True, "first")
+                    check("the button still works: " + case, p["yes"] and p["how"] == "click")
+                else:
+                    transcript("No.")
+                    check("a later no still counts: " + case, p["done"].is_set() and not p["yes"])
         # A click-only question cannot turn a later question into a click-only one.
         clock = 300.
         s = st.session(False, Speakers())
@@ -225,7 +272,14 @@ def rules():
         s, w, t, out = scene(); yes(s, w, .035, 112); check("     a yes from further away does not", not out); yes(s, w, .07, 112); t.join(1); check("     and the same, louder, does", out == [True], s.told)
         s, w, t, out = scene(); [yes(s, w, .042, 112) for _ in range(12)]; press = [m for m in s.pushed if m["t"] == "press"]; check("     nor does it when it is said twelve times, and from the second on the bar wants a click", not out and len(press) == 11 and any("needs a click" in x for x in s.told), (out, len(press), s.told)); s.answer(False, "click"); t.join(1)
         s, w, t, out = scene(); yes(s, w, .08, 200); check("     nor one in another voice, as loud as he", not out and any(m["t"] == "press" for m in s.pushed), s.told); s.answer(True, "click"); t.join(1); check("     a click counts", out == [True])
-        s, w, t, out = scene(other(.035, 110)); yes(s, w, .05, 110); check("     somebody further away has asked for it: his yes has to be louder than that one", not out, s.told); yes(s, w, .08, 110); t.join(1); check("     and then it counts", out == [True])
+        s, w, t, out = scene(other(.035, 110)); yes(s, w, .05, 110)
+        check("     somebody further away has asked for it: ask once for a louder yes, not a click",
+              not out and any("louder" in x for x in s.told) and not s.pending["card"].get("press"), s.told)
+        yes(s, w, .08, 110); t.join(1); check("     and then it counts", out == [True])
+        s, w, t, out = scene(other(.08, 210)); yes(s, w, .08, 195); yes(s, w, .08, 118)
+        check("     another voice required a click: even a clear yes cannot replace it",
+              not out and s.pending["card"].get("press") and any("needs a click" in x for x in s.told), s.told)
+        s.answer(True, "click"); t.join(1); check("     the physical answer still works", out == [True])
         s, w, t, out = scene(other(.08, 210)); yes(s, w, .08, 195); check("     another voice as loud as he has asked for it, and says yes: a click", not out, s.told); yes(s, w, .03, 210, "No, leave it."); t.join(1); check("     a no counts from anybody", out == [False], out)
         s, w, t, out = scene(other(.08, 210)); yes(s, w, .08, 118); t.join(1); check("     another voice has asked for it, and he says yes to it", out == [True], s.told)
         s, w, t, out = scene(other(.08, 210)); s.answer(True, "click"); t.join(1); his(w, 3, .08, 210); w.phrases.clear(); s.told.clear(); s.pushed.clear(); t, out = asked(s, w); yes(s, w, .08, 210); t.join(1); check("     he clicked yes to what that voice wanted: from then on that is how he sounds", out == [True], out)

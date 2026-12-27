@@ -119,10 +119,19 @@ class Whose:
         if yes is None:
             return "other" if others else ""            # this PC's ears have not heard it, so all there is to go by is whether anybody else is there
         yes.look()
-        far, alike = self.off(yes, 6), any(self.like(yes, p) for p in others)
+        far = self.off(yes, 6)
+        alike = [p for p in others if self.like(yes, p)]
         if far < YES and not alike:
             return ""
         yes.aside = True                                # not known whose it was, so nothing is learned from it
+        # If pitch agrees and only the distance is ambiguous, ask once for
+        # a louder answer. A different voice still requires a button.
+        if (alike and far < YES and len(self.high) >= FEW and len(self.loud) > 1
+                and yes.voiced >= 6 and self.away(yes) <= HIGHER / 2):
+            usual = np.median(self.loud)
+            if yes.level < usual and all(p.voiced >= VOICED and self.away(p) <= HIGHER / 2
+                                         and OVER * p.level <= usual for p in alike):
+                return "soft"
         return "other" if alike or len(self.high) >= FEW and yes.voiced >= 6 and self.away(yes) > HIGHER / 2 else "soft"
 
     def clicked(self, goal):
