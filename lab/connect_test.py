@@ -338,6 +338,7 @@ def codex_status():
         turns["thread-1"] = dict(data=[dict(id="B", status="inProgress")])
         got = watch.seen(session)
         check("a second input request in the next turn is announced once", watch.notice(got) == "One session needs you.")
+        check("raw turn identifiers stay inside the adapter", "'B'" not in repr(got) and "'other'" not in repr(got))
         watch.last = got
         check("no replay while both questions stand", not watch.notice(watch.seen(session)))
         rows[0]["status"] = dict(type="notLoaded")
