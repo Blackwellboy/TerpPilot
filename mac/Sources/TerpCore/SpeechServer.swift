@@ -62,6 +62,7 @@ public struct SpeechServerConfig: Codable, Equatable, Sendable {
 
 /// Client and WAV/multipart helpers for OpenAI-compatible speech recognition servers (Whisper, Parakeet, Speaches, KoboldCpp, whisper.cpp, LocalAI).
 public enum SpeechServer {
+    public static let grok = "https://api.grok.com/v1"
     public static let sampleRate = 16_000
     public static let retryCooldown: TimeInterval = 20
 
@@ -311,7 +312,9 @@ public enum SpeechServer {
         guard !input.isEmpty else { return Data() }
         guard config.ttsEnabled else { throw Down("Spoken replies are turned off for this server.") }
         guard input.utf8.count <= 32_768 else { throw Down("This reply is too long for the speech server.") }
-        var req = try request(config.effectiveTTSAddress, path: "audio/speech", key: apiKey, timeout: 15, voice: true)
+        let isGrok = config.effectiveTTSAddress == grok
+        if isGrok && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw Down("Save a Grok API key for spoken replies.") }
+        var req = try request(config.effectiveTTSAddress, path: isGrok ? "tts" : "audio/speech", key: apiKey, timeout: 15, voice: true)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
@@ -332,11 +335,18 @@ public enum SpeechServer {
         if !ttsModel.isEmpty { payload["model"] = ttsModel }
         else if openAI { payload["model"] = "tts-1" }
         if let language, !openAI { payload["language"] = language.rawValue }
+        if isGrok { payload = ["text": input, "voice_id": voice.isEmpty ? "eve" : voice] }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
 
         let (data, resp) = try await perform(req, timeout: 15, send: send, limit: 12 * 1024 * 1024)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200...299).contains(status) else { throw Down(voiceError(status, endpoint: "/audio/speech")) }
+        guard (200...299).contains(status) else { throw Down(voiceError(status, endpoint: isGrok ? "/tts" : "/audio/speech")) }
+        if isGrok {
+            guard data.count > 44, data.starts(with: "ID3".utf8) || (data[0] == 255 && (data[1] & 224) == 224) else {
+                throw Down("Grok didn’t return MP3 audio.")
+            }
+            return data
+        }
         guard data.count > 44, data.starts(with: "RIFF".utf8), data.dropFirst(8).starts(with: "WAVE".utf8) else {
             throw Down("The speech server did not return WAV audio.")
         }

@@ -59,6 +59,7 @@ struct SettingsPage: View {
             Heading(text: "Brain").padding(.top, -26)
             BrainPicker(terp: terp)
             Heading(text: "Talking")
+            Block { CallChoice(terp: terp) }
             Block {
                 Line(title: "Shortcut", about: shortcutHelp) {
                     Button("Retry") { terp.retryShortcut() }.accessibilityLabel("Retry selected shortcut")
@@ -112,7 +113,9 @@ struct SettingsPage: View {
                         Box(text: $terp.prefs.speechServer.ttsAddress, hint: "https://example.com/v1").accessibilityLabel("Reply server address")
                     }
                     // Only the address field survives an edit. A draft key or an old voice list belongs to one destination.
-                    ReplyServerSettings(terp: terp, address: terp.prefs.speechServer.ttsAddress).id(terp.prefs.speechServer.ttsAddress)
+                    if terp.prefs.speechServer.ttsAddress != SpeechServer.grok {
+                        ReplyServerSettings(terp: terp, address: terp.prefs.speechServer.ttsAddress).id(terp.prefs.speechServer.ttsAddress)
+                    }
                 }
             }
             Heading(text: "On screen")
@@ -399,7 +402,10 @@ struct SpeechServerSettings: View {
         }
         .onAppear { key = Keychain.get(keyName) }
         .onChange(of: terp.prefs.speechServer.address) { _, _ in invalidate(); key = Keychain.get(keyName) }
-        .onChange(of: terp.prefs.speechServer.enabled) { _, _ in invalidate() }
+        .onChange(of: terp.prefs.speechServer.enabled) { _, on in
+            if on { terp.prefs.liveVoice = false }
+            invalidate()
+        }
         .onDisappear { invalidate() }
     }
 
@@ -480,14 +486,14 @@ private struct ReplyServerSettings: View {
                     Button(saved == true && key.isEmpty ? "Remove" : "Save", action: saveKey)
                         .buttonStyle(Pill()).disabled(saved == nil || (key.isEmpty && saved != true))
                 }
-                HStack {
+                if address != SpeechServer.grok { HStack {
                     label("Voice model")
                     Box(text: $terp.prefs.speechServer.ttsModel, hint: "Optional, e.g. tts-1").accessibilityLabel("Voice model")
-                }
+                } }
                 HStack {
                     label("Server voice")
                     Box(text: $terp.prefs.speechServer.ttsVoice, hint: "Default is alloy").accessibilityLabel("Server voice")
-                    if enabled {
+                    if enabled && address != SpeechServer.grok {
                         Button(pending == nil ? "Find voices" : "Looking", action: discover)
                             .buttonStyle(Pill()).disabled(pending != nil || !key.isEmpty || saved == nil)
                         if !voices.isEmpty {
@@ -508,8 +514,9 @@ private struct ReplyServerSettings: View {
                 Toggle("Use this server for spoken replies", isOn: Binding(get: { enabled }, set: { on in
                     guard current, !on || (destination != nil && key.isEmpty && saved != nil) else { return }
                     invalidate()
+                    if on { terp.prefs.liveVoice = false }
                     terp.prefs.speechServer.ttsEnabled = on
-                })).labelsHidden().toggleStyle(Switch()).disabled(!enabled && (destination == nil || !key.isEmpty || saved == nil))
+                })).labelsHidden().toggleStyle(Switch()).disabled(!enabled && (destination == nil || !key.isEmpty || saved == nil || (address == SpeechServer.grok && saved != true)))
             }
         }
         .task {
@@ -546,6 +553,7 @@ private struct ReplyServerSettings: View {
             return
         }
         key = ""; saved = !value.isEmpty
+        if address == SpeechServer.grok && value.isEmpty { terp.prefs.speechServer.ttsEnabled = false }
         terp.applySpeechServer()
     }
 
@@ -684,6 +692,8 @@ struct AccountStatus {
 struct BrainPicker: View {
     @Bindable var terp: Assistant
     var short = false
+    var connected: ((BrainKind?) -> Void)? = nil
+    @State private var refreshed = 0
     @State private var offered: ServerModels?
     @State private var key = ""
     @State private var saved = false
@@ -693,18 +703,26 @@ struct BrainPicker: View {
     @State private var accountTask: Task<Void, Never>?
     private var signed: Doctor.Sign? { account?.signed }
     private var slot: String { terp.prefs.brain == .anthropic ? "anthropic" : Keychain.server(terp.prefs.serverAddress) }
-    private var kinds: [BrainKind] { short ? BrainKind.allCases.filter { $0 != .anthropic } : BrainKind.allCases }
+    private var kinds: [BrainKind] { BrainKind.allCases }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if short {
-                ScrollView { choices }.scrollBounceBehavior(.basedOnSize)
-            } else { choices }
+            if !short { choices }
             if let check = currentCheck { accountRow(check) }
-            if !short { details } else if terp.prefs.brain == .server { mine }
+            if short {
+                setup.id(refreshed)
+                if signed == .yes && currentCheck != nil {
+                    testModel
+                    Text("Optional. Sends a short test request without your screen or audio.")
+                        .font(.system(size: 13)).foregroundStyle(Look.dim)
+                }
+            } else { details }
+        }
+        .onChange(of: saved) { _, hasKey in
+            if short && [.server, .anthropic].contains(terp.prefs.brain) { connected?(hasKey ? terp.prefs.brain : nil) }
         }
         .onChange(of: terp.prefs.serverAddress) { old, new in
-            if Keychain.server(old) != Keychain.server(new) { key = "" }
+            if Keychain.server(old) != Keychain.server(new) { key = ""; saved = false; connected?(nil) }
             offered = offered?.at(new)
             if offered == nil { result = nil }
         }
@@ -715,14 +733,73 @@ struct BrainPicker: View {
         }
         .onChange(of: terp.prefs.claudeModel) { result = nil }
         .onChange(of: terp.prefs.chatgptModel) { result = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if short && accountTask == nil && terp.prefs.brain.account != nil { checkAccount() }
+        }
         .onAppear { checkAccount() }
         .onDisappear { cancelAccountCheck() }
         // Not at every letter, and not while the window waits for it: the Keychain can take its time.
-        .task(id: slot) {
+        .task(id: terp.prefs.brain.title + slot) {
+            guard [.anthropic, .server].contains(terp.prefs.brain) else { return }
             saved = false; let s = slot
             try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return }
             let have = await Task.detached { !Keychain.get(s).isEmpty }.value
-            if s == slot { saved = have }
+            if !Task.isCancelled && s == slot { saved = have }
+        }
+    }
+
+    @ViewBuilder private var setup: some View {
+        let kind = terp.prefs.brain
+        if let reason = kind.missing {
+            Text(reason).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                switch kind {
+                case .chatgpt: Link("Get Codex", destination: URL(string: "https://developers.openai.com/codex/cli/")!)
+                case .claude: Link("Get Claude", destination: URL(string: "https://claude.com/download")!)
+                case .antigravity: Link("Get Antigravity", destination: URL(string: "https://antigravity.google/")!)
+                default: EmptyView()
+                }
+                Button("Check again") { checkAccount() }.buttonStyle(Pill())
+            }
+        } else {
+            if kind == .claude {
+                Block {
+                    role("Everyday tasks", $terp.prefs.claudeModel)
+                    role("Hard questions", $terp.prefs.thinkerModel)
+                }
+                Button("Use Sonnet for steps and Opus for questions") {
+                    terp.prefs.claudeModel = "claude-sonnet-5-6"
+                    terp.prefs.thinkerModel = "claude-opus-5-6"
+                }.buttonStyle(Pill())
+            } else if kind == .chatgpt {
+                Text(terp.prefs.chatgptModel.isEmpty ? "Model chosen by ChatGPT" : terp.prefs.chatgptModel)
+                DisclosureGroup("Choose a specific model") {
+                    field("Model", $terp.prefs.chatgptModel, "Automatic")
+                }
+            } else if kind == .antigravity && signed == .yes {
+                pick("Everyday tasks", $terp.prefs.geminiModel, "Automatic")
+                pick("Hard questions", $terp.prefs.geminiThinker, "Automatic")
+            } else if kind == .anthropic {
+                details
+            } else if kind == .server {
+                Text("Save your key, then choose Find to see available models. Cloud providers may charge per request.")
+                secret(apiProviders.values.contains(terp.prefs.serverAddress) ? "API key" : "Optional API key")
+                mine
+            }
+        }
+    }
+
+    private func role(_ title: String, _ value: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Picker(title, selection: value) {
+                let options = ["claude-sonnet-5-6", "claude-opus-5-6"]
+                ForEach(options, id: \.self) { id in Text(modelName(id)).tag(id) }
+                if !options.contains(value.wrappedValue) {
+                    Text(modelName(value.wrappedValue)).tag(value.wrappedValue)
+                }
+            }.labelsHidden().frame(width: 180)
         }
     }
 
@@ -759,16 +836,21 @@ struct BrainPicker: View {
 
     private func checkAccount(signIn: Bool = false) {
         cancelAccountCheck()
+        refreshed += 1
+        connected?(nil)
         let k = terp.prefs.brain
-        guard let provider = k.account, k.missing == nil else { return }
+        guard k.missing == nil else { return }
+        guard let provider = k.account else { connected?(k == .apple || saved ? k : nil); return }
         let check = DoctorMac.AccountCheck(provider, signIn: signIn)
         account = AccountStatus(check); result = nil
         accountTask = Task { @MainActor in
             let answer = await check.read(current: { currentCheck })
             guard let answer, !Task.isCancelled, currentCheck == check else { return }
             account?.signed = answer
+            if answer == .yes { connected?(k) }
+            accountTask = nil
             if check.signing { terp.renew() }
-            if !short, account?.offersModels == true {
+            if account?.offersModels == true {
                 let models = await AntigravityBrain.models()
                 guard !Task.isCancelled, currentCheck == check else { return }
                 account?.receive(models, from: check)
@@ -781,7 +863,7 @@ struct BrainPicker: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 if let signed {
-                    Text(provider.message(signed))
+                    Text(provider.message(signed)).foregroundStyle(signed == .yes ? Look.lime : Look.ink)
                     if provider == .chatgpt, signed != .yes {
                         Link("Terminal instructions", destination: URL(string: "https://github.com/OnlyTerp/TerpPilot/blob/main/mac/docs/PROBLEMS.md#the-brain")!)
                     }
@@ -794,7 +876,7 @@ struct BrainPicker: View {
                 Button("Check again") {
                     if check == currentCheck { checkAccount() }
                 }.buttonStyle(Pill()).disabled(testing)
-                if signed != .yes, provider.login != nil {
+                if signed != .yes, provider == .chatgpt || provider.login != nil {
                     Button("Sign in") {
                         if check == currentCheck { checkAccount(signIn: true) }
                     }.buttonStyle(Pill(kind: .main)).disabled(testing)
@@ -832,8 +914,14 @@ struct BrainPicker: View {
                 Toggle("It can look at pictures", isOn: $terp.prefs.serverSees).font(.system(size: 13.5))
                 Toggle("Let it think before each step (slower, and better for some small models)", isOn: $terp.prefs.serverThinks).font(.system(size: 13.5))
             }
-            HStack(spacing: 12) {
-                Button(testing ? "Trying" : k == .claude ? "Try steps model" : "Try this brain") {
+            testModel
+        }.padding(.top, 2)
+    }
+
+    private var testModel: some View {
+        let k = terp.prefs.brain
+        return HStack(spacing: 12) {
+                Button(testing ? "Trying…" : k == .claude ? "Test everyday model" : "Test model") {
                     let asked = terp.prefs, check = currentCheck
                     testing = true; result = nil
                     Task {
@@ -846,8 +934,7 @@ struct BrainPicker: View {
                     }
                 }.buttonStyle(Pill()).disabled(testing || ((k == .claude || k == .chatgpt) && (signed == nil || signed == .key || signed == .no)))
                 if let result { Text(result.1).font(.system(size: 13.5)).foregroundStyle(result.0 ? Look.lime : Look.red).fixedSize(horizontal: false, vertical: true) }
-            }
-        }.padding(.top, 2)
+        }
     }
     /// The same on the welcome screen, in one row.
     private var mine: some View {
@@ -911,41 +998,292 @@ struct BrainPicker: View {
 
 // MARK: the first start
 
+private struct CallChoice: View {
+    @Bindable var terp: Assistant
+    var checked: (Bool) -> Void = { _ in }
+    @State private var request: DoctorMac.AccountCheck?
+    @State private var status: Doctor.Sign?
+    @State private var probe: CodexCall?
+    @State private var outcome: String?
+    private var grok: Bool { terp.prefs.speechServer.ttsAddress == SpeechServer.grok }
+    private var selection: String {
+        if terp.prefs.liveVoice { return "live" }
+        if grok { return "grok" }
+        return "mac"
+    }
+
+    private func choose(_ id: String) {
+        cancelProbe()
+        request = nil; status = nil; checked(false)
+        terp.prefs.liveVoice = id == "live"
+        terp.prefs.speechServer.ttsEnabled = false
+        terp.prefs.speechServer.enabled = false
+        if grok || id == "grok" {
+            terp.prefs.speechServer.ttsAddress = id == "grok" ? SpeechServer.grok : ""
+            terp.prefs.speechServer.ttsVoice = id == "grok" ? "eve" : ""
+            terp.prefs.speechServer.ttsModel = ""
+        }
+        if id != "mac" { terp.prefs.speaks = true }
+        if id == "live" { request = .init(.chatgpt) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Voice", selection: Binding(get: { selection }, set: choose)) {
+                Text("Mac").tag("mac")
+                Text("ChatGPT live").tag("live")
+                Text("Grok replies").tag("grok")
+            }.pickerStyle(.segmented)
+            if terp.prefs.liveVoice {
+                Text("Tap the mic to send call audio and spoken replies to OpenAI through Codex. Your chosen model handles tasks. Live voice requires a supported ChatGPT plan.")
+                if let reason = BrainKind.chatgpt.missing {
+                    Text(reason)
+                    Link("Get Codex", destination: URL(string: "https://developers.openai.com/codex/cli/")!)
+                }
+                if let status { Text(DoctorMac.AccountCheck.Provider.chatgpt.message(status)) }
+                else { Text(request?.signing == true ? "Finish signing in through your browser." : "Checking ChatGPT sign-in…") }
+                if let outcome { Text(outcome) }
+                HStack {
+                    if status == .yes {
+                        Button(probe == nil ? "Test voice connection" : "Testing…") { testVoice() }
+                            .buttonStyle(Pill(kind: .main)).disabled(probe != nil)
+                    } else if status != nil && BrainKind.chatgpt.missing == nil {
+                        Button("Sign in to ChatGPT") { check(true) }.buttonStyle(Pill(kind: .main))
+                    }
+                    Button("Check again") { check(false) }.buttonStyle(Pill())
+                }
+                if status == .yes { Text("Testing opens a brief voice session with your microphone off. Plan limits may apply.").foregroundStyle(Look.dim) }
+            } else if grok {
+                Text("Mac listens. Grok reads reply text aloud using a separately billed API key. Save the key and turn on spoken replies below.")
+                ReplyServerSettings(terp: terp, address: SpeechServer.grok)
+            } else {
+                Text(terp.prefs.speechServer.enabled || terp.prefs.speechServer.ttsEnabled ? "Custom speech servers are configured below." : "Your Mac handles speech. No extra account needed.")
+            }
+        }.font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+        .onAppear { if terp.prefs.liveVoice { check(false) } }
+        .onDisappear { cancelProbe() }
+        .task(id: request) {
+            guard let active = request, let result = await active.read(current: { request }),
+                  active == request, !Task.isCancelled, terp.prefs.liveVoice else { return }
+            status = result; checked(result == .yes)
+        }
+    }
+
+    private func cancelProbe() {
+        probe?.close(); probe = nil; outcome = nil
+    }
+
+    private func testVoice() {
+        guard probe == nil, terp.prefs.liveVoice, status == .yes else { return }
+        checked(false)
+        let call = CodexCall()
+        probe = call; outcome = nil
+        Task { @MainActor in
+            defer { if probe === call { probe = nil } }
+            do {
+                try await call.verify()
+                guard probe === call, terp.prefs.liveVoice else { return }
+                outcome = "ChatGPT accepted the live connection. No audio was sent."
+                checked(true)
+            } catch {
+                guard probe === call else { return }
+                outcome = "Couldn’t start live voice. Update Codex and check your plan, or choose Mac."
+            }
+        }
+    }
+
+    private func check(_ login: Bool) {
+        cancelProbe()
+        checked(false); status = nil; request = .init(.chatgpt, signIn: login)
+    }
+}
+
+private let apiProviders = [
+    "Grok": SpeechServer.grok, "DeepSeek": "https://api.deepseek.com/v1",
+    "OpenAI": "https://api.openai.com/v1", "OpenRouter": "https://openrouter.ai/api/v1",
+    "Gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "Mistral": "https://api.mistral.ai/v1"
+]
+
 struct Welcome: View {
     @Bindable var terp: Assistant
     @State var step = 0
+    @State private var confirmed: BrainKind?
+    @State private var voiceConfirmed = false
+    private var voiceReady: Bool {
+        if terp.prefs.liveVoice { return voiceConfirmed && terp.permits.mic }
+        return terp.prefs.speechServer.ttsAddress != SpeechServer.grok || terp.prefs.speechServer.ttsEnabled
+    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scene
+
+    private var kind: BrainKind { terp.prefs.brain }
+    private var available: Bool {
+        guard kind.missing == nil else { return false }
+        if kind == .anthropic || (kind == .server && apiProviders.values.contains(terp.prefs.serverAddress)) {
+            guard confirmed == kind else { return false }
+        }
+        if kind == .server {
+            return !terp.prefs.serverModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !terp.prefs.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return kind.account == nil || confirmed == kind
+    }
+
+    private func go(_ next: Int) {
+        if next == 1 { confirmed = nil }
+        withAnimation(reduceMotion ? nil : Look.ease) { step = next }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Field(levels: terp.levels, mood: step == 0 || step == 3 ? .on : .off, speaking: step == 0 || step == 3).frame(height: step == 0 ? 270 : step == 3 ? 220 : step == 2 ? (terp.prefs.brain == .server ? 24 : 96) : 130).opacity(step == 2 && terp.prefs.brain == .server ? 0 : 1).padding(.top, step == 0 ? 44 : 30).padding(.horizontal, 60)
-            VStack(spacing: 24) {
-                switch step {
-                case 0: title("Talk to your Mac.\nIt does the rest.", "Terp presses the real buttons in the apps you already have open, in the background, without touching your mouse.")
-                case 1: title("Two things to allow", "macOS needs your okay for each. You can take it back at any time."); Permissions(terp: terp).frame(width: 540)
-                case 2: title("Who does the thinking?", "Short commands never need it. For longer ones, choose where the text of your window may go."); BrainPicker(terp: terp, short: true).frame(width: 540)
-                default:
-                    if let shortcut = terp.shortcut {
-                        title("Tap this and talk", "It works in every app. Say “open Calculator”, or “set a timer for ten minutes”. Say “stop” to end anything.")
-                        Key(text: shortcut).scaleEffect(1.9).padding(.vertical, 18)
+        VStack(spacing: 20) {
+            HStack {
+                Label("TerpPilot", systemImage: "waveform").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                HStack(spacing: 5) {
+                    ForEach(0..<4) { n in
+                        Capsule().fill(n <= step ? Look.lime : Look.off).frame(width: 25, height: 4)
+                    }
+                }.accessibilityElement().accessibilityLabel("Step \(step + 1) of 4")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    switch step {
+                    case 0:
+                        title("What do you already use?", "Pick one for planning tasks. You’ll choose how to talk next.")
+                        Block {
+                            plan(.claude, "ChatGPT + Claude", "ChatGPT live voice, Sonnet for steps and Opus for hard questions.", live: true)
+                            plan(.claude, "Claude", "Sonnet for everyday tasks, Opus for harder questions.")
+                            plan(.chatgpt, "ChatGPT", "Use your ChatGPT plan through Codex.")
+                            plan(.apple, "Apple Intelligence", "Simple tasks on this Mac. No account needed.")
+                            plan(.antigravity, "Gemini", "Connect your Google plan through Antigravity.")
+                            Menu("Use an API key") {
+                                Button("Claude") { terp.prefs.liveVoice = false; terp.prefs.brain = .anthropic; go(1) }
+                                ForEach(apiProviders.keys.sorted(), id: \.self) { name in
+                                    Button(name) {
+                                        terp.prefs.brain = .server
+                                        terp.prefs.liveVoice = false
+                                        terp.prefs.serverAddress = apiProviders[name]!
+                                        terp.prefs.serverModel = ""
+                                        terp.prefs.serverSees = false
+                                        go(1)
+                                    }
+                                }
+                            }
+                            plan(.server, "My own model", "Connect Ollama, LM Studio or a compatible server.")
+                        }
+                    case 1:
+                        title(kind.account == nil ? kind.title : "Connect \(kind.title)", kind.about)
+                        BrainPicker(terp: terp, short: true, connected: { confirmed = $0 })
+                    case 2:
+                        title("How do you want to talk?", "You can always type. Allow the microphone to speak and Accessibility to control apps.")
+                        Block {
+                            CallChoice(terp: terp, checked: { voiceConfirmed = $0 })
+                            Line(title: "Speak replies", about: "You can always read the answer.") {
+                                Toggle("Speak replies", isOn: $terp.prefs.speaks).labelsHidden().toggleStyle(Switch())
+                            }
+                        }
+                        Permissions(terp: terp)
+                    default:
+                        title("Your setup", "Change any of these choices later in Settings.")
+                        Block {
+                            summary("Planning", kind == .server ? (apiProviders.first { $0.value == terp.prefs.serverAddress }?.key ?? kind.title) : kind.title)
+                            if kind == .claude {
+                                summary("Steps", modelName(terp.prefs.claudeModel))
+                                summary("Hard questions", modelName(terp.prefs.thinkerModel))
+                            }
+                            if kind == .server { summary("Model", terp.prefs.serverModel) }
+                            summary("Input", terp.permits.mic ? (terp.prefs.liveVoice ? "ChatGPT live or typing" : "Voice or typing") : "Typing")
+                            summary("Replies", terp.prefs.speaks ? "Spoken and written" : "Written")
+                            summary("App control", terp.permits.reach == .all ? "Allowed" : "Limited until you allow Accessibility")
+                        }
+                        if terp.permits.mic, let key = terp.shortcut {
+                            HStack { Key(text: key); Text("Try saying “Open Calculator”.") }
+                        } else if terp.permits.mic {
+                            Button("Retry voice shortcut") { terp.retryShortcut() }.buttonStyle(Pill())
+                            Text("Click the microphone or type on Home.")
+                        } else {
+                            Text("Try typing “Open Calculator” on Home.")
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+            }.scrollBounceBehavior(.basedOnSize).id(step)
+            if step > 0 {
+                HStack(spacing: 12) {
+                    Button("Back") { go(step - 1) }.buttonStyle(Pill(tall: 42))
+                    Spacer()
+                    if step == 1 && !available {
+                        Text(kind.account == nil ? "Check your model settings." : "Confirm sign-in to continue.")
+                            .font(.system(size: 13)).foregroundStyle(Look.dim)
+                    }
+                    if step >= 2 && !voiceReady {
+                        if step == 3 { Button("Review voice") { go(2) }.buttonStyle(Pill()) }
+                        else { Text(terp.prefs.liveVoice && !terp.permits.mic ? "Allow the mic or choose Mac." : "Finish voice setup or choose Mac.").foregroundStyle(Look.dim) }
+                    } else if step > 1 && !available {
+                        Button("Review account") { go(1) }.buttonStyle(Pill(kind: .main, tall: 42))
                     } else {
-                        title("The talk shortcut is unavailable", "After setup, click the microphone or type a request. You can choose a different shortcut in Settings.")
-                        Button("Retry shortcut") { terp.retryShortcut() }.buttonStyle(Pill(tall: 42))
+                        Button(step == 3 ? "Open TerpPilot" : step == 2 && !terp.permits.enough ? "Continue with limited access" : "Continue") {
+                            guard available else { return }
+                            if step == 3 { terp.prefs.ready = true } else { go(step + 1) }
+                        }.buttonStyle(Pill(kind: .main, tall: 42)).disabled(!available)
                     }
                 }
-            }.padding(.top, step == 0 ? 20 : 8).id(step).transition(.opacity)
-            Spacer(minLength: 16)
-            HStack {
-                if step > 0 { Button("Back") { withAnimation(Look.ease) { step -= 1 } }.buttonStyle(Pill(tall: 42)) }
-                if step > 0 { Spacer() }
-                Button(step == 0 ? "Get started" : step == 3 ? "Done" : step == 1 && !terp.permits.enough ? "Skip for now" : "Continue") { if step == 3 { withAnimation(Look.ease) { terp.prefs.ready = true } } else { withAnimation(Look.ease) { step += 1 } } }
-                    .buttonStyle(Pill(kind: step == 1 && !terp.permits.enough ? .quiet : .main, tall: 42)).keyboardShortcut(.defaultAction).disabled(step == 2 && terp.prefs.brain.missing != nil)
-            }.frame(width: 540).padding(.bottom, 40)
-        }
+            }
+        }.frame(width: 580).padding(.top, 44).padding(.bottom, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: scene) { if scene == .active { terp.permits.look() } }
+        .onChange(of: step) { if step >= 2 { terp.permits.look() } }
     }
-    private func title(_ t: String, _ sub: String) -> some View {
-        VStack(spacing: 12) {
-            Text(t).font(.wide(step == 0 ? 38 : 28)).multilineTextAlignment(.center).lineSpacing(2).accessibilityAddTraits(.isHeader)
-            Text(sub).font(.system(size: 16)).foregroundStyle(Look.dim).multilineTextAlignment(.center).lineSpacing(4).frame(maxWidth: 500).fixedSize(horizontal: false, vertical: true)
+
+    private func plan(_ k: BrainKind, _ name: String, _ hint: String, live: Bool = false) -> some View {
+        Button {
+            terp.prefs.liveVoice = live
+            if live {
+                terp.prefs.speaks = true
+                terp.prefs.speechServer.ttsEnabled = false
+                terp.prefs.speechServer.enabled = false
+                terp.prefs.claudeModel = "claude-sonnet-5-6"
+                terp.prefs.thinkerModel = "claude-opus-5-6"
+            }
+            if k == .server && apiProviders.values.contains(terp.prefs.serverAddress) {
+                terp.prefs.serverAddress = "http://127.0.0.1:11434/v1"; terp.prefs.serverModel = ""
+            }
+            terp.prefs.brain = k
+            go(1)
+        } label: {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(name).font(.system(size: 16, weight: .semibold))
+                    Text(hint).font(.system(size: 13.5)).foregroundStyle(Look.dim)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Look.lime).accessibilityHidden(true)
+            }.contentShape(.rect)
+        }.buttonStyle(.plain)
+    }
+
+    private func title(_ text: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(text).font(.wide(30)).accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(.system(size: 15)).foregroundStyle(Look.dim).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func summary(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Look.dim)
+            Spacer()
+            Text(value).multilineTextAlignment(.trailing)
+        }.font(.system(size: 14))
+    }
+}
+
+private func modelName(_ id: String) -> String {
+    switch id {
+    case "claude-sonnet-5-6": "Sonnet 5.6"
+    case "claude-opus-5-6": "Opus 5.6"
+    case "": "Automatic"
+    default: id
     }
 }

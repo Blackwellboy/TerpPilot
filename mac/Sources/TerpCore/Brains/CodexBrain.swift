@@ -52,6 +52,13 @@ public final class CodexBrain: Brain, @unchecked Sendable {
         return Array(Set(found))
     }
 
+    static func voiceProgram() throws -> Program {
+        guard let exe = Program.find("codex") else { throw Down(missing) }
+        let args = ["app-server"] + servers().flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
+            + off.flatMap { ["--disable", $0] } + ["-c", "web_search=\"disabled\""]
+        return try Program(exe, args, drop: keys, at: FileManager.default.temporaryDirectory)
+    }
+
     private func start() async throws -> Program {
         if let p, p.running { return p }
         guard let exe = Program.find("codex") else { throw Down(Self.missing) }
