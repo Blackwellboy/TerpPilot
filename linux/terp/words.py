@@ -310,14 +310,20 @@ def whole(begun: str, rest: str) -> str:
                     return rest
             if verb in _REMINDER_ACTIONS:
                 return first + link + rest.strip()
-        # Only the lead can be an answer in a search. A qualifier like
-        # “that is not too expensive” describes the object, not a refusal.
-        answer = rest
-        if lookup:
-            answer = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)[0]
-        if verdict(answer) or _RESTART.match(after):
+        # Keep a quoted title intact even if it starts like a reply or a command.
+        if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
+            return first + " " + rest.strip()
+        answer = verdict(rest)
+        if lookup and answer == "no":
+            # "GPU with no fan" qualifies a subject. "Thanks, but not now"
+            # has no subject and still ends the search. Don't turn the first
+            # two words of a longer title into a positive answer.
+            lead, *qualifier = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)
+            if qualifier and not only_answer(lead) and not verdict(lead):
+                answer = None
+        if answer or _RESTART.match(after):
             return rest
-        if lookup and (re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
+        if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
             return first + " " + rest.strip()
         modifier = lookup and _NEEDS_NOUN.search(before)
         # "Doing a basic search on ..." uses search as a noun. An explicit
@@ -328,6 +334,13 @@ def whole(begun: str, rest: str) -> str:
             return first + link + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun
+        if reminder:
+            # A mode can be the subject of a reminder. For other unfamiliar
+            # verbs, only supply "to" if that makes a local reminder parse.
+            from . import when
+            if mode(rest) or (not before.endswith(" to") and not when.asked(before + " " + after)
+                              and when.asked(before + " to " + after)):
+                return first + link + rest.strip()
         # Supply a missing "to" only before an action, never before a literal or an answer.
         link = " to " if re.search(r"\bi (?:want|need) you$", before) and _ANEW.match(after) else " "
         return first + link + rest.strip()
