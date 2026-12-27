@@ -47,4 +47,30 @@ public struct Down: Error, CustomStringConvertible, LocalizedError {
     public let description: String
     public init(_ why: String) { description = why }
     public var errorDescription: String? { description }
+
+    /// Error bodies and CLI output can contain prompts, account details and links.
+    /// Only fixed service names and recovery instructions belong in History.
+    enum Service: String { case codex = "ChatGPT via Codex", claude = "Claude Code", anthropic = "Anthropic", server = "The model server" }
+    static func recovery(_ why: String, from service: Service, status: Int? = nil) -> Down? {
+        let name = service.rawValue
+        if Rule(#"context[ _-]?(?:window|length)[ _-]?exceeded|maximum context length|prompt is too long|input is too long|exceeds? the context window"#, .caseInsensitive).has(why) {
+            return Down(String(localized: "\(name) couldn't fit the request in its context window. Try a shorter request or select a smaller section of text."))
+        }
+        if Rule(#"insufficient_quota|usage[ _-]?limit|quota exceeded|you(?:'ve| have) hit (?:your |the )?limit|out of credits|credit balance (?:is )?too low"#, .caseInsensitive).has(why) {
+            return Down(String(localized: "\(name) reported a usage limit. Check usage for the selected account before trying again."))
+        }
+        if status == 429 || Rule(#"\b429\b|rate[ _-]?limit|too[ _-]?many[ _-]?requests"#, .caseInsensitive).has(why) {
+            return Down(String(localized: "\(name) is limiting requests. Wait a moment before trying again."))
+        }
+        if status == 529 || status == 503 || Rule(#"overloaded_error|service unavailable|\b529\b"#, .caseInsensitive).has(why) {
+            return Down(String(localized: "\(name) is temporarily unavailable. Try again later."))
+        }
+        if Rule(#"\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT)\b|connection (?:refused|timed out|reset)|network (?:error|is unreachable)|error sending request for url"#, .caseInsensitive).has(why) {
+            return Down(String(localized: "\(name) reported a connection problem. Check the network, then test the connection in Settings under Brain."))
+        }
+        return nil
+    }
+
+    /// A rejected model needs a settings change. Never echo the provider's account details.
+    static let unavailableModel = Rule(#"\b(?:unknown|invalid|unsupported|unavailable|no such) model\b|model(?:_not_found|\b[^\n]{0,150}(?:not (?:supported|available|found|allowed)|does not exist|doesn't exist|no longer available|do not have access|may not exist))|(?:no access|don't have access|do not have access) to (?:this |the )?model"#, .caseInsensitive)
 }

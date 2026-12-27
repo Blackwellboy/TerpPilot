@@ -175,6 +175,7 @@ FIELDS: dict[str, Field] = {
     "voice_server_model": Field("", "text", (), "The model there"),
     "voice_key": Field("", "name", (), "The name of the environment variable with its key"),
     "speed": Field(1.0, "number", (.5, 2.0), "How fast it speaks. 1 is normal"),
+    "voice_level": Field(100, "number", (20, 100), "How loud it speaks, in percent. The sound check lowers it where the microphone alone is not enough"),
     "ears": Field("", "text", (), "What hears you. Empty: the best one here. off: you only type"),
     "ears_model": Field("", "text", (), "The model that hears. Empty: what suits this PC"),
     "ears_address": Field("", "address", (), "A speech server of your own that hears. Empty: none, your speech stays here"),
@@ -329,10 +330,21 @@ class Settings:
 
     def set(self, **new: Any) -> set[str]:
         """All of them, or none if one is wrong. Gives the names that are different now."""
+        return self.set_if({}, **new)
+
+    def set_if(self, expected: dict, **new: Any) -> set[str]:
+        """An old sound check or its Undo must not overwrite a newer setting."""
         good = {ALSO.get(name, name): fitted(name, v) for name, v in new.items()}
+
+        def change(d):
+            for key, value in expected.items():
+                if fitted(key, d.get(key, FIELDS[key].default)) != value:
+                    raise Trouble("Your settings changed in the meantime. I left the newer choice alone.")
+            return {**d, **good}
+
         with self._lock:
             before = self.all()
-            self.store.change("settings", {}, lambda d: {**d, **good})
+            self.store.change("settings", {}, change)
             self._read()
             changed = {n for n in FIELDS if self._all[n] != before[n]}
         self._tell(changed)

@@ -307,6 +307,10 @@ snooze = ["[조금 |좀 ](이따가|있다가|나중에) 다시 (알려|깨워|�
 "leave the call" = ["(통화|회의)에서 (나가|나가 줘|나가기)", "통화 끊어 줘", "전화 끊어 줘", "전화 종료"]
 
 [ko.says]
+"I asked Hermes to stop. Work already done may remain." = "Hermes에 작업을 멈춰 달라고 요청했어요. 이미 끝낸 작업의 결과는 남을 수 있어요."
+"Hermes is still working." = "Hermes가 아직 작업 중이에요."
+"Hermes had already finished." = "Hermes는 이미 작업을 마친 상태였어요."
+"There is no active Hermes turn here to stop." = "여기에는 지금 중지할 수 있는 Hermes 작업이 없어요."
 "You have a reminder." = "알림이 있어요."
 "While others saw your screen: {}" = "다른 사람이 화면을 보는 동안: {}"
 "This comes from your phone." = "휴대폰에서 온 요청이에요."
@@ -665,6 +669,11 @@ blank = "빈칸"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "요금제의 실시간 음성을 지금은 다 써서, 이번 통화는 이 PC의 목소리를 씁니다."
 
 [ko.cards]
+"Send to Hermes in T3 Code" = "T3 Code에서 Hermes에 보내기"
+"Send to Hermes Agent" = "Hermes Agent에 보내기"
+"Start a Hermes thread in T3 Code" = "T3 Code에서 Hermes와 새 스레드 시작하기"
+"Start a chat in Hermes Agent" = "Hermes Agent에서 채팅 시작하기"
+"Stop Hermes in {}" = "{}에서 Hermes 중지하기"
 "Send excerpts from {} to your model for a summary" = "{}에서 대화 내용을 발췌해 사용자의 모델에 보내 요약을 요청하기"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "{}에서 채팅별로 사용자가 마지막으로 보낸 메시지 이후의 내용을 발췌해 사용자의 모델에 보내 요약을 요청하기"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "사용자의 에이전트가 참여한 모든 채팅에서 {}에 해당하는 내용을 발췌해 사용자의 모델에 보내 요약을 요청하기"
@@ -892,6 +901,8 @@ blank = "빈칸"
 "Copy a table with the formula \"{}\" in it" = "수식 \"{}\"이 들어 있는 표 복사하기"
 
 [ko.about]
+"Hermes can use its own tools in this folder." = "Hermes는 이 폴더에서 자체 도구를 사용할 수 있어요."
+"Work already done will remain" = "이미 끝낸 작업의 결과는 그대로 남아요"
 "Corrections: {}" = "고쳐 주신 내용: {}"
 "Quick ways: {}" = "빠른 방법: {}"
 "What you told me to remember stays" = "기억해 달라고 하신 것은 남아요"

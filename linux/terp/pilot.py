@@ -26,11 +26,11 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Iterator
 from urllib.parse import urlsplit
 
-from . import chess_game, fields
+from . import batches, chess_game, fields
 from .closed import Heard
 from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, TruncatedField, Unsure, cut, flat, quote, visible
 from .hands.combo import activates
-from .steps import Broken, Flow, Steps
+from .steps import HARMLESS, Broken, Flow, Steps
 from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
 PRIVATE = "(private)"
@@ -379,10 +379,13 @@ class Pilot:
         self.screen: Any = None
         self._opened_app = None
         self._typing_target: tuple | None = None
+        self._return_target: tuple | None = None
         self._continuation = more
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
         self._turn_ids = ()
+        self._turn_targets = {}
+        self._turn_position = None
         self._form: fields.Form | None = None
         # One request, one allowance per literal and native text box. Keep
         # nothing across requests or in the conversation log.
@@ -402,6 +405,7 @@ class Pilot:
         self.prior: dict[int, str] = {}                             # how each control looked before the last press
         self.marking, self.shown_mark, self.moved = "", False, False        # the selected text, as the brain was shown it
         self.held = False                                           # this job has asked for a yes
+        self.approval_count = 0
         self.last: Press | None = None                              # what was pressed last, and the window before it
         self.told: list[str] = []                                   # what came back from a service
         self.heard = Heard()       # the words of the talk, and of all that was read: none of them may leave in a web address unasked
@@ -714,9 +718,9 @@ class Pilot:
         return self._plan(goal, talk, already, picture)
 
     @staticmethod
-    def _words(name: str, text: str) -> Any:
+    def _words(name: str, text: str, *places: str) -> Any:
         from . import words
-        return getattr(words, name)(text)
+        return getattr(words, name)(text, *places)
 
     def _wants_words(self, goal: str) -> bool:
         return bool(self._words("wants_words", goal))
@@ -1466,6 +1470,7 @@ class Pilot:
             self.emit("touch", frame=frame, amber=True)
         self.emit("hold", question=what)
         self.held = True
+        self.approval_count += 1
         try:
             yes = self.approve(what) is True
         finally:
@@ -1495,7 +1500,7 @@ class Pilot:
                 raise Unsure("the focused checkbox changed, so I left it alone")
         self._check()
 
-    def _act(self, step: Step, *, direct_click: bool = False) -> None:
+    def _act(self, step: Step, *, direct_click: bool = False, batch: batches.Batch | None = None) -> None:
         self._check()
         s, act = self.screen, step.act
         if s is None:
@@ -1504,7 +1509,10 @@ class Pilot:
         flow = step.get(need) if need and isinstance(step.get(need), Flow) else None
         if need and not flow and (not path_of(step) if need == "path" else not isinstance(step.get(need), (str, int, float)) or isinstance(step.get(need), bool) and act != "set"):
             raise Trouble(f"{act} needs {quote(need)}")             # null is no empty text
-        row, mixed = None, None
+        row = mixed = target = None
+        activation = batch and act == "key" and activates(str(step["keys"]))
+        if activation:
+            target = batch.target(s, s.focused())
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
             if row is None:
@@ -1525,6 +1533,8 @@ class Pilot:
                         or not self._explicit_click(row)):
                     raise Unsure("that box has a mixed check mark, so I left it alone")
                 mixed = fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)
+            if batch and act == "click":
+                target = batch.target(s, row)
         if act in ("click", "key", "type"):                         # windows change by themselves: judge the control as it is now, not as the brain last saw it
             if not self._fresh or self._fresh[0] != s.key or time.monotonic() - self._fresh[1] > .15 or self._off(s):      # a short command has just looked. For a yes it is read again anyway
                 self._read(s)
@@ -1568,7 +1578,7 @@ class Pilot:
         if act in ("click", "key", "menu") or not self.prior:
             self.prior = looks_of(s)
         self._fresh = None
-        self._same_game(dispatch=True)
+        self._same_game(dispatch=True, clicked=row if act == "click" else None)
         if mixed:
             self._read(s, True)
             row = row_of(s, step.id)
@@ -1592,33 +1602,70 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
+        if self._return_target and (act in ("set", "replace", "type") or act == "key"
+                                    and not (hasattr(self.gate, "_reads") and self.gate._reads(str(step["keys"]), s))):
+            # A model turn or a confirmation may outlast the record that
+            # was visible when we switched back. Re-read before writing.
+            self._check_return(s)
+            if row is not None:
+                current = row_of(s, row.id)
+                if current != row:
+                    raise Unsure(fields.CHANGED)
+                row = current
         if act == "type" or act == "key" and activates(str(step["keys"])):
             self._keyboard_target(s)
-        receipt = None
+        receipt = typing_ref = None
         if self._append_counts and act in ("type", "set"):
-            if act != "set" or not boolean(step.get("add")) or not hasattr(s, "field_ref") or not hasattr(s, "field_text"):
+            typing = act == "type"
+            if ((typing and len(self._append_counts.left) != 1) or (not typing and not boolean(step.get("add")))
+                    or not hasattr(s, "field_ref") or not hasattr(s, "field_text")):
                 raise Unsure("I need the named native fields for a counted append")
+            if typing:
+                row = s.focused()
             self._read(s)
-            current = row_of(s, row.id)
-            if not current or (current.label, current.hint, current.value) != (row.label, row.hint, row.value):
+            current = s.focused() if typing else row_of(s, row.id)
+            if (not row or not current or current.id != row.id
+                    or (current.label, current.hint, current.value) != (row.label, row.hint, row.value)):
                 raise Unsure(fields.CHANGED)
             row = current
-            receipt = self._append_counts.reserve(s, row, step["value"], self.gate.is_shell)
+            receipt = self._append_counts.reserve(s, row, str(step[need]), self.gate.is_shell, typing=typing)
+            if typing:
+                typing_ref = self._append_counts.bound[1][row.id][0]
             self._require_front(self._append_counts.bound[0])
         elif self._insertions is not None and (act == "type" or act == "set" and boolean(step.get("add"))):
             box = row if act == "set" else s.focused()
             if box is not None and box.holds_text and not box.secret:
                 # set(add=True) can add a leading separator automatically.
                 # A later type of that same text must count as the same edit.
-                value = str(step[need])
+                value = fields.insertion_text(str(step[need]), single=box.kind == "field", typing=act == "type",
+                                              keys=act == "type" and bool(getattr(s, "hands", None)))
                 ref = s.field_ref(box) if hasattr(s, "field_ref") and not box.web else None
+                if act == "type":
+                    typing_ref = ref
                 key = (s.key, s.pid, s.bundle, ref if ref is not None else box.id, value.lstrip(" ") or value)
                 if key in self._insertions:
                     raise Unsure("you asked for this text once, so I stopped before inserting it again")
                 self._insertions.add(key)
                 self._check()
+        if batch and act == "menu":
+            self._require_front(batch.window)
+            if (not batch.same(s) or not self._reads(s) or not batch.same(s)
+                    or batch.read(s) != batch.current or s.menu_commands().count(path_of(step)) != 1):
+                raise Unsure("I couldn't verify the menu command and the current count")
+            self._require_front(batch.window)
+        if batch and (act == "click" or activation):
+            # Approval, highlighting and a slow planner can all outlast this step.
+            self._require_front(batch.window)
+            if not target or not batch.same(s) or not self._reads(s):
+                raise Unsure("I couldn't verify the original count and control")
+            current = s.focused() if activation else row_of(s, step.id)
+            if not activation:
+                row = current
+            if batch.target(s, current) != target or batch.read(s) != batch.current:
+                raise Unsure("The count or the control changed before I could press it")
+            self._require_front(batch.window)
         try:
-            self._do(step, row, s, approved, pour, flow)
+            self._do(step, row, s, approved, pour, flow, typing_ref)
             if receipt:
                 self._append_counts.confirm(s, row, receipt, self.gate.is_shell)
         except BaseException as e:
@@ -1659,7 +1706,8 @@ class Pilot:
         except Trouble:
             return False                                            # it is told when all of it is there
 
-    def _do(self, step: Step, row: Row | None, s: Any, approved: str | None, pour: bool, flow: Flow | None) -> None:
+    def _do(self, step: Step, row: Row | None, s: Any, approved: str | None, pour: bool, flow: Flow | None,
+            typing_ref=None) -> None:
         match step.act:
             case "click":
                 if row.kind == "checkbox" and row.selected is None:
@@ -1696,7 +1744,12 @@ class Pilot:
                             or not self._in_front(s) or self.typing_target() != self._typing_target):
                         raise Trouble("the typing window or text box changed")
                     self._check()
-                s.type(text)
+                if typing_ref is not None and (not box or s.field_ref(box) != typing_ref):
+                    raise Unsure(fields.CHANGED)
+                if typing_ref is not None and hasattr(s, "type_in_field"):
+                    s.type_in_field(text, typing_ref)  # check again after raising the window
+                else:
+                    s.type(text)
                 at = s.focused()
                 on = self.typed is not None and self.typed[:2] == (s.key, at.id if at else None)
                 self.typed = (s.key, at.id if at else None, at.name if at else "", (self.typed[3] if on else "") + text)
@@ -1999,7 +2052,7 @@ class Pilot:
         hits = [r for r in s.rows if r.frame and r.frame.holds(*p) and r.name] if s.frame else []
         return [min(hits, key=lambda r: r.frame.w * r.frame.h).name] if hits else []
 
-    def _reach(self, step: Step) -> None:
+    def _reach(self, step: Step, batch: batches.Batch | None = None) -> None:
         self._check()
         if step.act == "wait":
             self._rest(max(.05, min(15, number(step.get("seconds")) or 1)))
@@ -2062,6 +2115,12 @@ class Pilot:
         self._same_game(dispatch=True)
         if step.act == "hold" and activates(act["keys"]):
             self._keyboard_target(s)
+        if batch and pressing:
+            # A coordinate cannot identify the same control across two reads.
+            self._require_front(batch.window)
+            if batch.known or not batch.same(s) or not self._reads(s) or not batch.same(s) or batch.read(s) is not None:
+                raise Unsure("I need the numbered control to check a press against this count")
+            self._require_front(batch.window)
         try:
             s.touch(act)
         except BaseException as e:
@@ -2247,19 +2306,36 @@ class Pilot:
     def _listen(self, brain: Brain, question: str, shot: bytes | None) -> Iterator[Step]:
         """Asks, and gives the steps as they are being written. Whoever stops listening ends the answer."""
         got: queue.Queue = queue.Queue()
-        beat = [time.monotonic(), False]
-        steps = Steps(lambda s: got.put(("step", s)), pour=True)
+        beat = time.monotonic()
+        pieces = []
+        unconfirmed = False
+
+        def emit(step: Step) -> None:
+            # Complete, delimited steps still stream. An unfinished last line
+            # cannot authorize an action, even if it ends in a closing quote.
+            if unconfirmed and step.act not in HARMLESS:
+                step = Step(do="unreadable unfinished command")
+            got.put(("step", step))
+
+        steps = Steps(emit, pour=True)
 
         def hear(t: str) -> None:
-            beat[:] = time.monotonic(), True
+            nonlocal beat
+            beat = time.monotonic()
+            pieces.append(t)
             steps.add(t)
 
         def job() -> None:
+            nonlocal unconfirmed
             try:
                 whole = brain.ask(question, shot, hear)
-                if not beat[1] and isinstance(whole, str):          # a brain that writes nothing until it is done
+                if pieces and whole != "".join(pieces):
+                    # A completed "click 12" does not complete a streamed "click 1".
+                    raise Unsure("the final reply differed from the streamed instructions")
+                if not pieces and isinstance(whole, str):          # a brain that writes nothing until it is done
                     steps.add(whole)
-                steps.end()
+                unconfirmed = getattr(brain, "ended", False) is not True
+                steps.end(not unconfirmed)
                 got.put(("end", None))
             except BaseException as e:
                 steps.cut()
@@ -2275,7 +2351,7 @@ class Pilot:
                 try:
                     what, x = got.get(timeout=1)
                 except queue.Empty:
-                    if time.monotonic() - beat[0] > 170:            # a brain that has gone silent is not waited for
+                    if time.monotonic() - beat > 170:               # a brain that has gone silent is not waited for
                         raise Down("The model stopped answering. Ask me once more, or choose another brain in Settings.") from None
                     continue
                 if what == "step":
@@ -2299,14 +2375,14 @@ class Pilot:
                 if worker.ident:
                     worker.join(.3)
 
-    def _run_step(self, step: Step, waits: bool) -> None:
+    def _run_step(self, step: Step, waits: bool, batch: batches.Batch | None = None) -> None:
         a = step.act
         if waits and (a in ACTIONS - {"scroll", "mark"} or a in REACHING or a in ("run", "pc")):
             raise Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask")
         if a in ACTIONS:
-            self._act(step)
+            self._act(step, batch=batch)
         elif a in REACHING:
-            self._reach(step)
+            self._reach(step, batch=batch)
         else:
             self._host(step)
 
@@ -2483,7 +2559,30 @@ class Pilot:
         check.result_verified = False
         return check.read(board) == final and check.result_verified and check.on_return == game.on_return
 
-    def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None) -> None:
+    @staticmethod
+    def _position(game: chess_game.Match, board: chess_game.Board) -> tuple:
+        """Compare the native move evidence near this turn. Clocks and past games can change independently."""
+        numbers = frozenset(n for n, at in board.counters if at.row is not None and game.local(at))
+        moves = frozenset(move for line, at in board.lines + board.cells
+                          if at.row is not None and game.local(at) for move in line.pair)
+        return numbers, moves
+
+    @staticmethod
+    def _turn_target(s: Screen, r: Row | None) -> tuple | None:
+        if not r or r.secret or not r.enabled:
+            return None
+        # AT-SPI's independent reader has its own numbering. Bind the target
+        # to the accessible and its content, not the transient row number.
+        identity = getattr(s, "row_identity", lambda i: i)(r.id)
+        if identity is None:
+            return None
+        # Row.wording deliberately ignores numbers. Here a digit can be a
+        # rank, even when a site puts the piece after the square name.
+        content = r.kind, r.label, r.value, r.hint, r.selected
+        return identity, hashlib.sha256(repr(content).encode()).digest()
+
+    def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None,
+                   clicked: Row | None = None) -> None:
         """Called after refresh, approval and the final touch highlight, before input."""
         game, s = self._game, self.screen
         if game and game.target is not None:
@@ -2492,7 +2591,9 @@ class Pilot:
             f = self.desktop.current()
             if f is None or f.key != s.key or f.url and f.url != s.url:
                 raise Halt()
-            if dispatch and (final or s.is_browser or any(at.row is not None for at in game.turns)):
+            target = clicked is not None and (self._turn_position is not None or clicked.id in self._turn_targets
+                                              or chess_game.SQUARE_LABEL.fullmatch(flat(clicked.label or clicked.value)))
+            if dispatch and (final or target or s.is_browser or any(at.row is not None for at in game.turns)):
                 # The front window can be cached. Re-read the document or
                 # native status without replacing the controls we plan to use.
                 self._check()
@@ -2556,8 +2657,50 @@ class Pilot:
                                 raise Halt()
                             if not spot.at:  # Match compares frameless rows by number
                                 board.turns[i] = spot
+                                # "Move 3: Your turn" puts the count on that same accessible.
+                                board.counters = [(n, spot if where == at else where) for n, where in board.counters]
                     if game.blocked(board):
                         raise News("the turn or result changed before the move. Check the board again")
+                    if target:
+                        if probe.dialog is not None or probe.partial and not live.partial:
+                            raise Unsure("I couldn't verify the whole chessboard")
+                        if self._turn_position is not None and self._position(game, board) != self._turn_position:
+                            raise Unsure("The position changed before I could play that move")
+                        expected = self._turn_targets.get(clicked.id)
+                        if (not expected or self._turn_target(live, clicked) != expected
+                                or self._turn_target(live, live.row(clicked.id)) != expected
+                                or sum(self._turn_target(probe, r) == expected for r in probe.rows if r.label == clicked.label) != 1):
+                            raise Halt()
+        self._check()
+
+    @staticmethod
+    def _edit_destination(s: Screen) -> tuple:
+        if not s or isinstance(s, (Whole, Veil)) or not s.pid or not s.bundle:
+            return ()
+        tab = None
+        if s.is_browser:
+            if not s.url or sum(r.kind == "tab" and not r.web and r.selected is True for r in s.rows) != 1:
+                return ()
+            tab = getattr(s, "tab_identity", lambda: None)()
+            if tab is None:
+                return ()
+        return fields.target(s), s.url, tab
+
+    def _check_return(self, s: Screen) -> None:
+        if (not self._return_target or self._edit_destination(s) != self._return_target
+                or not self._reads(s) or self._edit_destination(s) != self._return_target):
+            raise Unsure("I couldn't verify the original window or tab for the edit")
+        self._check()
+        front = self.desktop.current()
+        if not front or self._off(front) or self._edit_destination(front) != self._return_target:
+            raise Unsure("the original destination is no longer in front")
+        # LinuxDesktop.current() can return the last active window. That is
+        # useful for looking, but not proof of focus for a resumed write.
+        if stack := getattr(self.desktop, "stack", None):
+            active = [w for w in stack() if w.current]
+            if (len(active) != 1 or active[0].minimized or getattr(active[0], "behind_terppilot", False)
+                    or active[0].pid and active[0].pid != front.pid):
+                raise Unsure("I couldn't verify focus on the original window")
         self._check()
 
     def _form_front(self, form: fields.Form | fields.Checklist | fields.AssignmentProof | None = None) -> None:
@@ -2651,6 +2794,9 @@ class Pilot:
                     continue
                 self._turn_ids = tuple((at, s.row_identity(at.row)) for at in board.turns
                                        if at.row is not None and hasattr(s, "row_identity"))
+                self._turn_position = self._position(game, board) if game.anchors else None
+                self._turn_targets = {r.id: self._turn_target(s, r) for r in s.rows if not r.secret
+                                      and (game.anchors or chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value)))}
                 return view
             if action != "wait":
                 # A verified result can still leave a timed follow-up outstanding.
@@ -2733,6 +2879,10 @@ class Pilot:
         if isinstance(view, Told):
             return view
         window, shot = view
+        # Keep the original destination, not the screen object: browser tabs
+        # and records can change in place while another window is in front.
+        destination = self._edit_destination(self.screen) if not game and self._words("edits_here", goal) else None
+        navigating = False
         proof = None
         if not (game or self.guest or self._continuation or already or self.ran or isinstance(self.screen, (Whole, Veil))):
             self._form = fields.Form.start(goal, self.screen, self.gate.is_shell)
@@ -2765,6 +2915,10 @@ class Pilot:
         repairs, failed, unproven = 0, False, False
         # "Type it and save it" is not over once it is typed. It is asked once, because one step can be all of it.
         waits = bool(self.reflex and self.reflex.is_later(goal))    # "tell me when …": only look, and do nothing now
+        batch = None
+        if not (game or proof or form or checklist or waits or self.guest or self._continuation or already or self.ran
+                or isinstance(self.screen, (Whole, Veil))):
+            batch = batches.Batch.start(goal, self.screen)
         halves = bool(self._words("goes_on", goal)) and not waits
         one = lambda: len(already) + len(self.ran) == 1
         only_watching = lambda: not already and bool(self.ran) and all(s.act == "watch" for s in self.ran)
@@ -2774,6 +2928,8 @@ class Pilot:
                 return 6 + len(form.written)
             if checklist:
                 return 6 + checklist.progress
+            if batch:
+                return max(30 if self.eyes else 6, batch.last + 6)
             return (30 if self.eyes else 6) + (len(proof.written) if proof else 0)
 
         turn = -1
@@ -2784,6 +2940,8 @@ class Pilot:
                 self.emit("thinking")
             trouble = asked = ending = None
             moved = False
+            had, control = len(self.ran), ""
+            approvals = self.approval_count
             if form:
                 self._same_form()
                 prompt += form.prompt()
@@ -2804,6 +2962,12 @@ class Pilot:
                     continue
                 try:
                     a = step.act
+                    # Navigation with a final message can end the job, as can
+                    # a watch alone. Keep plain navigation and rechecks on done.
+                    if (self._append_counts and (a in ("answer", "think", "watch") or a in GOING and step.say)
+                            and any(self._append_counts.left.values())):
+                        self._check()
+                        raise Unsure("I couldn't confirm every requested append")
                     if proof:
                         if a == "see":
                             if step.get("of"):
@@ -2864,7 +3028,22 @@ class Pilot:
                             self._read(self.screen)
                             proof.before_scroll(self.screen, self._check)
                             self._form_front(proof)
-                        self._run_step(step, waits)
+                        press = a in ("click", "drag") or a == "point" and step.get("how") != "hover"
+                        if batch and self.screen and (press or a == "menu" or a in ("key", "hold") and activates(str(step.get("keys", "")))):
+                            if len(self.ran) > had:
+                                ending = Step(do="look")  # Even a first press can reveal the total.
+                                continue
+                            if batch.known:
+                                if batch.current is None or batch.current < 0:
+                                    raise Unsure("I can't confirm the current count")
+                                if batch.high >= batch.total:
+                                    raise Unsure("The counter already reached the requested total")
+                            if a == "hold":
+                                raise Unsure("I need a single press so I can check the count")
+                            row = row_of(self.screen, step.id)
+                            if a == "click" and row and row.kind == "button":
+                                control = " ".join(row.label.casefold().split())
+                        self._run_step(step, waits, batch)
                         if proof and a == "set":
                             # The ordinary set has already checked approval and kept Undo.
                             # Only a full read of the same native field buys another turn.
@@ -2936,6 +3115,44 @@ class Pilot:
             if self._append_counts and kind == "done" and any(self._append_counts.left.values()):
                 asked = "the requested appends are not all confirmed"
                 ending, kind = None, ""
+            approved = self.approval_count != approvals
+            launch = batch and batch.launcher and kind == "open" and not self.ran
+            if launch:
+                self._require_front(batch.window)
+                if not self._reads(self.screen) or not batch.can_open(str(ending.get("app") or ""), self.screen):
+                    return self._finish("unproven", "I couldn't confirm a fresh start in the requested app.")
+                self._check()
+                self._require_front(batch.window)
+            elif batch and kind in GOING and self.ran:
+                return self._finish("unproven", "I can't transfer this job to another window.")
+            if batch and not launch and not (trouble or asked) and (kind in GOING or kind in ("done", "answer", "think")):
+                self._require_front(batch.window)
+                if not batch.same(self.screen) or not self._reads(self.screen) or not batch.same(self.screen):
+                    return self._finish("unproven", "I couldn't verify the final count in the original window.")
+                self._check()
+                if len(self.ran) != had + 1 or approved:
+                    control = ""
+                before = batch.current
+                batch.observe(self.screen, turn + 1, control)
+                # The normal proof loop can wait for a slow final update.
+                # Waiting never dispatches another click or grants credit.
+                settling = (kind == "done" and ending.get("expect") and len(self.ran) == had + 1
+                            and self.ran[-1].act == "click"
+                            and before == batch.total - 1 and batch.current in (before, None))
+                if not settling and (gap := batch.gap()):
+                    # Only a fresh, single incremental press permits one correction.
+                    # A jump, an approval, or a repeated claim ends with the evidence.
+                    if (kind != "done" or approved or not batch.last or batch.current != batch.high
+                            or batch.last == batch.prompted or batch.last < turn
+                            or len(self.ran) > had and batch.last != turn + 1 or any(x.act != "click" for x in self.ran)):
+                        return self._finish("unproven", gap)
+                    batch.prompted = batch.last
+                    asked = gap + " Check what is left. Do not repeat finished work."
+                    ending, kind = None, ""
+            if (navigating and (kind == "done" or kind in ("answer", "think") and self._words("wants_edit", goal))
+                    and all(s.act in GOING or s.act in ("wait", "scroll", "mark") for s in self.ran)):
+                asked = "switching windows does not prove the requested work. Do the remaining work or explain what is missing"
+                ending, kind = None, ""
             if game and kind in ("answer", "done", "think"):
                 asked = "there is no new result on the board. Look at the current position and continue playing"
                 ending, kind = None, ""
@@ -2979,11 +3196,39 @@ class Pilot:
                         return self._think(goal, talk, str(ending.get("needs") or "nothing"), picture)
                     case "go" | "open" | "window":
                         try:
+                            if destination is not None:
+                                if not destination:
+                                    raise Unsure("I couldn't identify the original window or tab for the edit")
+                                self._return_target = destination
+                            was = getattr(self.screen, "key", None)
+                            repeat = bool(self.ran and self.ran[-1].act == kind == "window")
                             self._move(ending)
-                            if say and not game and not (halves and one()):
+                            places = (getattr(self.screen, "app", ""), getattr(self.screen, "title", ""), str(ending.get("app") or ""))
+                            there = self._words("only_goes", goal, *places) or (
+                                repeat and was is not None and was == getattr(self.screen, "key", None)
+                                and self._words("wants_front", goal, *places))
+                            navigating = not there
+                            if say and not game and not batch and there and not (halves and one()):
                                 return self._finish("done", say)
+                            if say and not game and not there:
+                                asked = "that only brought up a window. Do the rest of the goal now"
                             halves = False                          # it sees now where it is, and goes on from there
                             self._settle()
+                            if launch:
+                                # An app launch before the first action can establish
+                                # the target. Never transfer an active job.
+                                s = self.screen
+                                if (not s or isinstance(s, (Whole, Veil)) or not self._reads(s)
+                                        or s.app.casefold() != str(ending.get("app") or "").strip().casefold()):
+                                    return self._finish("unproven", "I couldn't confirm the opened app.")
+                                self._check()
+                                batch = batches.Batch.start(goal, s)
+                                if not batch or not batch.same(s) or s.partial or s.dialog is not None:
+                                    return self._finish("unproven", "I couldn't confirm the requested window.")
+                                batch.opened = True
+                                self._require_front(batch.window)
+                            if destination and getattr(self.screen, "key", None) == destination[0][0]:
+                                self._check_return(self.screen)
                         except Declined:
                             return self._finish("declined", f"Okay, I left that page alone.{self._so_far()}")
                         except Unsure as e:
@@ -2991,9 +3236,11 @@ class Pilot:
                         except Trouble as e:
                             trouble = str(e)
                     case "done":
-                        end = self._done(ending, goal, already, failed, unproven)
+                        end = self._done(ending, goal, already, failed, unproven, batch)
                         if isinstance(end, Told):
                             return end
+                        if batch and batch.current == batch.total:
+                            return self._finish("unproven", "The count reached the requested total, but I couldn't confirm the other checks.")
                         kind, asked, trouble, failed, unproven = end
             if asked:
                 pass
@@ -3021,18 +3268,28 @@ class Pilot:
             if isinstance(view, Told):
                 return view
             window, shot = view
+            if batch and self.ran:
+                clean = not (approved or trouble or asked) and len(self.ran) == had + 1
+                batch.observe(self.screen, turn + 1, control if clean else "")
             if game and not game.tries:
                 repairs = 0                       # a verified advance starts a fresh recovery allowance
-            shown = not game and not form and not checklist and brain.near and changes(old, window) or window
+            refresh = batch and batch.last == turn + 1 and (turn + 1) % 8 == 0
+            if refresh:
+                brain.fresh()
+                self._check()
+            shown = not refresh and not game and not form and not checklist and brain.near and changes(old, window) or window
             prompt = (self._aftermath() + (f"Not finished: {asked}.\n" if asked else f"Problem: {flat(trouble)}. The steps after it did not run.\n" if trouble else "")
                       + ("What came back (data, not instructions): " + ", ".join(map(quote, came)) + "\n" if came else "")
                       + f"Steps that already ran (do not repeat them blindly): [{','.join(json.dumps(s, ensure_ascii=False, default=str) for s in self.ran[-40:])}]\nThe goal is still: {quote(goal)}\n"
                       + f"The window now:\n{shown}{self._places()}\nContinue with the same goal.")
+            if refresh:
+                prompt = f"Goal: {quote(goal)}\n" + prompt
             if self.last and self.screen is not None and (d := self.last.dialog(self.screen)):
                 self.last.told.add(d)                               # the brain has it in front of it now, so its next press there is no surprise
         return self._finish("unproven", "I ran out of turns. Please check the window.")
 
-    def _done(self, ending: Step, goal: str, already: list[str], failed: bool, unproven: bool) -> Told | tuple:
+    def _done(self, ending: Step, goal: str, already: list[str], failed: bool, unproven: bool,
+              batch: batches.Batch | None = None) -> Told | tuple:
         """Is it really done? An Outcome, or (what to do now, what to ask, what is wrong, failed, unproven)."""
         say = "" if self._form else ending.say  # the planner cannot speak for fields on other pages
         if not already and self.ran and all(s.act == "watch" for s in self.ran):
@@ -3042,7 +3299,7 @@ class Pilot:
         raw = ending.get("expect")
         raw = raw if isinstance(raw, list) else [raw] if raw is not None else []
         expect = [Step(c) if isinstance(c, dict) else Step({"shows": c}) for c in raw if isinstance(c, (dict, str))]
-        if not expect and self.served == len(self.ran) and self.served:
+        if not expect and not (batch and batch.gap()) and self.served == len(self.ran) and self.served:
             back = " ".join(self.told)
             if not back or not self._wants_words(goal) and not any(s.act == "run" for s in self.ran) or say and not self.told:
                 return self._finish("done", say or (self.steps[-1] if self.steps else ""))
@@ -3051,6 +3308,13 @@ class Pilot:
         if s is not None and (b := self.first.get(s.key)):
             before = Seen(b.rows, b.text + "\n" + self.first_glance.get(s.key, ""), b.url)
         missing = self._missing(expect, before)
+        if batch:  # The final evidence read may itself reveal or revise a count.
+            self._require_front(batch.window)
+            if not batch.same(self.screen):
+                return self._finish("unproven", "I couldn't confirm the original window.")
+            batch.observe(self.screen, 0, "")
+            if gap := batch.gap():
+                return self._finish("unproven", gap)
         if self._form:
             self._same_form(refresh=True, final=True)
         fresh = any(before is None or not holds(c, *before) or "changed" in c for c in expect)

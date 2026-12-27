@@ -293,6 +293,7 @@ class Steps:
         self.text, self.over = "", False
         self.flow: Step | None = None               # the step whose text is still coming in
         self.brief = False                          # that one is a short line
+        self.ended = False                          # the brain says that the answer is whole, so its last line is too
         self.lock = threading.Lock()
 
     def add(self, text: str) -> None:
@@ -304,10 +305,12 @@ class Steps:
         for s in out:
             self.put(s)
 
-    def end(self) -> None:
+    def end(self, whole: bool = False) -> None:
+        """`whole`: the brain says that the answer came to its end by itself."""
         with self.lock:
             if self.over:
                 return
+            self.ended = whole
             if self.flow:
                 self._poured(True)
             out = self._take(True)
@@ -397,13 +400,13 @@ class Steps:
             n = self.text.find("\n", n + 1)
         if n < 0 and not last:
             return None
-        whole, size = n >= 0, n + 1 if n >= 0 else len(self.text)
+        whole, size = n >= 0 or self.ended, n + 1 if n >= 0 else len(self.text)
         line = self.text[:size].strip().strip("`").strip()
         try:
             step = short(line)
         except (ValueError, IndexError):
             return size, None
-        # The answer is over, and this line has no end: "click 1" may have been "click 12", and "menu File > Save" may have been "Save As".
+        # The answer broke off for all we know, and this line has no end: "click 1" may have been "click 12", and "menu File > Save" may have been "Save As".
         if not whole and step["do"] not in HARMLESS and line[-1:] not in '"”':
             return size, None
         return size, [step]

@@ -276,6 +276,95 @@ def opening():
         check("trying a sentence sends no request and saves nothing", not asked and s.settings == dict(words="Old") and not s.latest, asked)
     asyncio.run(spelling())
 
+    async def versions():
+        from unittest.mock import patch
+        s, asked, notices = object.__new__(app.Server), [], []
+        s.keys, s.holds, s.settings = {}, None, dict(news=False)
+        s.program, s.others, s.latest, s.data, s.saw, s.asks, s.other_ears = None, {}, {}, OUT, asked.append, asked.append, lambda: False
+        part = object.__new__(app.renew.Renew)
+        part.file, part.host = OUT / "news.json", types.SimpleNamespace(push=lambda **m: notices.append(m))
+        check("History describes the request without claiming an installation", part.told(part.quick("update yourself")) == "Requested a TerpPilot update")
+        s.session = types.SimpleNamespace(host=types.SimpleNamespace(addons={"renew": part}))
+
+        class Panel(Page):
+            async def send_json(self, m):
+                await super().send_json(m)
+                if m["t"] == "checked version":
+                    self.shut.set()
+
+        async def click(role="panel"):
+            w = Panel()
+            w.asks = [dict(t="check updates", do="update", text="update yourself")] * 2
+            if role != "panel":
+                w.shut.set()
+            await asyncio.wait_for(s.other(w, role), 3)
+            return w.got
+
+        with patch.object(app.parts, "version", return_value="0.4.22"), patch.object(app.renew, "newest") as newest:
+            newest.return_value = ("0.5.0", "0" * 64)
+            check("an overlay cannot ask for an update check", not await click("overlay") and not newest.called)
+            out = await click()
+            check("the installed version comes first, even with automatic checks off", out[0]["version"] == "0.4.22" and not out[0]["news"], out)
+            check("two clicks share one check and never issue a command", newest.call_count == 1 and not asked
+                  and out[-1] == dict(t="checked version", now="0.4.22", to="0.5.0"), (out, asked))
+            for version in ("0.4.22", "0.4.9"):
+                newest.return_value = (version, "0" * 64)
+                check("no offer for " + version, (await click())[-1]["to"] == "")
+            newest.side_effect = pc.Trouble("unreachable")
+            check("offline is different from up to date", (await click())[-1] == dict(t="checked version", failed=True))
+            s.session.host.addons.clear()
+            check("a disabled updater stays off", (await click())[-1].get("unavailable") and newest.call_count == 4 and not asked)
+            s.session = None
+            newest.reset_mock()
+            newest.side_effect = None
+            newest.return_value = ("0.5.0", "0" * 64)
+            with patch.object(app.parts, "addons", return_value=[]) as enabled:
+                check("before sign-in, disabled still means no request", (await click())[-1].get("unavailable") and not newest.called)
+                enabled.return_value = ["renew"]
+                out = await click()
+                check("before sign-in, only the version and manual instructions", newest.call_count == 1 and not asked
+                      and out[-1] == dict(t="checked version", now="0.4.22", to="0.5.0", setup=True), out)
+            part.look()
+            check("asking aloud marks the offer as requested", notices[-1].get("requested") and notices[-1]["to"] == "0.5.0")
+            part.line("0.5.0")
+            check("a background notice is distinct", not notices[-1].get("requested"))
+
+            # A timeout cancels the wait, not the thread. Finish A only after B
+            # has returned, with an active updater and daily notices enabled.
+            s.session = types.SimpleNamespace(host=types.SimpleNamespace(addons={"renew": part}))
+            s.settings["news"] = True
+            w, before = Panel(), notices[:]
+            started, release = threading.Event(), threading.Event()
+            late = None
+
+            def slow():
+                started.set()
+                assert release.wait(6)
+                return "0.5.0", "0" * 64
+
+            async def expire(work, timeout):
+                nonlocal late
+                late = asyncio.create_task(work)
+                assert await asyncio.to_thread(started.wait, 3)
+                raise asyncio.TimeoutError
+
+            with patch.object(part, "keep") as keep:
+                try:
+                    newest.side_effect = slow
+                    with patch.object(asyncio, "wait_for", expire):
+                        await s.check_updates(w)
+                    newest.side_effect = None
+                    newest.return_value = ("0.6.0", "0" * 64)
+                    await s.check_updates(w)
+                finally:
+                    release.set()
+                    if late:
+                        await asyncio.wait_for(late, 3)
+                check("a timed-out check cannot replace the retry or change the daily notice",
+                      w.got == [dict(t="checked version", failed=True), dict(t="checked version", now="0.4.22", to="0.6.0")]
+                      and not keep.called and notices == before, (w.got, keep.call_args_list, notices[len(before):]))
+    asyncio.run(versions())
+
     async def go(hears, early=False):
         s, known, asked = object.__new__(app.Server), threading.Event(), []; s.others, s.session, s.settings = {}, None, dict(language="en", talk=True, callkey="L", typekey="U", hold="Ctrl+Alt+D"); s.latest = {("settings", None): dict(t="settings", language="de")}
         s.keys, s.holds = dict(name="Ctrl + Alt + L", write="Ctrl + Alt + K"), types.SimpleNamespace(name="Ctrl+Alt+G")

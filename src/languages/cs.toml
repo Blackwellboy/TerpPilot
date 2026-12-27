@@ -285,6 +285,10 @@ snooze = ["(odlož|odložte|odložit) (budík|buzení|připomínku)", "(vzbuď|v
 "leave the call" = ["opusť hovor", "opusť schůzku", "ukonči schůzku"]
 
 [cs.says]
+"I asked Hermes to stop. Work already done may remain." = "Agentovi Hermes odešla žádost o zastavení. Hotová práce může zůstat zachovaná."
+"Hermes is still working." = "Hermes ještě pracuje."
+"Hermes had already finished." = "Hermes už měl hotovo."
+"There is no active Hermes turn here to stop." = "Hermes tu teď nemá žádnou úlohu, kterou by šlo zastavit."
 "You have a reminder." = "Máš připomínku."
 "While others saw your screen: {}" = "Zatímco ostatní viděli tvou obrazovku: {}"
 "This comes from your phone." = "Tohle přišlo z tvého telefonu."
@@ -643,6 +647,11 @@ blank = "mezera"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Živý hlas tvého tarifu je zatím vyčerpaný, takže tento hovor používá vlastní hlas tohoto počítače."
 
 [cs.cards]
+"Send to Hermes in T3 Code" = "Poslat agentovi Hermes v T3 Code"
+"Send to Hermes Agent" = "Poslat do aplikace Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Začít nové vlákno s agentem Hermes v T3 Code"
+"Start a chat in Hermes Agent" = "Zahájit chat v aplikaci Hermes Agent"
+"Stop Hermes in {}" = "Zastavit agenta Hermes v {}"
 "Send excerpts from {} to your model for a summary" = "Poslat tvému modelu úryvky z {} ke shrnutí"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Poslat tvému modelu úryvky z {} od tvé poslední zprávy v každém chatu ke shrnutí"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Poslat tvému modelu úryvky ze všech chatů tvých agentů {} ke shrnutí"
@@ -870,6 +879,8 @@ blank = "mezera"
 "Copy a table with the formula \"{}\" in it" = "Zkopírovat tabulku se vzorcem \"{}\""
 
 [cs.about]
+"Hermes can use its own tools in this folder." = "Hermes může v této složce používat vlastní nástroje."
+"Work already done will remain" = "Hotová práce zůstane zachovaná"
 "Corrections: {}" = "Opravy: {}"
 "Quick ways: {}" = "Rychlé postupy: {}"
 "What you told me to remember stays" = "Co si mám pamatovat na tvoje přání, zůstane"

@@ -105,7 +105,10 @@ public final class Steps: @unchecked Sendable {
     /// One step, or several in a list. Nothing if it cannot be read.
     static func read(_ body: String) -> [Step]? {
         guard let o = object(body) ?? object(mend(body)) else { return nil }
-        if o["do"] == nil {                                  // {"steps": [...]}
+        if o["do"] == nil {
+            // The way models call a tool: {"name": "click", "arguments": {"id": 5}}
+            if let called = o["name"] as? String, let a = o["arguments"] ?? o["parameters"], let inside = a as? [String: Any] ?? (a as? String).flatMap(object) { return [Step(inside.merging(["do": called]) { $1 })] }
+            // {"steps": [...]}
             for v in o.values { if let all = v as? [[String: Any]], !all.isEmpty, all.allSatisfy({ $0["do"] is String }) { return all.map(Step.init) } }
             return nil
         }

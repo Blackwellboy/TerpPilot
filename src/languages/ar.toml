@@ -389,6 +389,10 @@ snooze = ["غفوة", "تأجيل المنبه", "(أجل|أجلي) المنبه
 "leave the call" = ["(غادر|اخرج من|اترك) (المكالمة|الاجتماع)"]
 
 [ar.says]
+"I asked Hermes to stop. Work already done may remain." = "طلبت من Hermes التوقف. قد يبقى ما أُنجز من العمل."
+"Hermes is still working." = "لا يزال Hermes يعمل."
+"Hermes had already finished." = "كان Hermes قد انتهى بالفعل."
+"There is no active Hermes turn here to stop." = "لا توجد هنا مهمة جارية لـ Hermes لإيقافها."
 "You have a reminder." = "لديك تذكير."
 "While others saw your screen: {}" = "بينما كان آخرون يرون شاشتك: {}"
 "This comes from your phone." = "هذا قادم من هاتفك."
@@ -747,6 +751,11 @@ blank = "فراغ"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "نفد الصوت المباشر في خطتك حاليا، لذلك تستخدم هذه المكالمة صوت هذا الكمبيوتر نفسه."
 
 [ar.cards]
+"Send to Hermes in T3 Code" = "إرسال إلى Hermes في T3 Code"
+"Send to Hermes Agent" = "إرسال إلى Hermes Agent"
+"Start a Hermes thread in T3 Code" = "بدء محادثة مع Hermes في T3 Code"
+"Start a chat in Hermes Agent" = "بدء محادثة في Hermes Agent"
+"Stop Hermes in {}" = "إيقاف Hermes في {}"
 "Send excerpts from {} to your model for a summary" = "إرسال مقتطفات من {} إلى نموذجك لتلخيصها"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "إرسال مقتطفات من {} منذ آخر رسالة كتبتها في كل محادثة إلى نموذجك لتلخيصها"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "إرسال مقتطفات من جميع محادثات وكلائك {} إلى نموذجك لتلخيصها"
@@ -974,6 +983,8 @@ blank = "فراغ"
 "Copy a table with the formula \"{}\" in it" = "نسخ جدول فيه المعادلة \"{}\""
 
 [ar.about]
+"Hermes can use its own tools in this folder." = "يمكن لـ Hermes استخدام أدواته الخاصة في هذا المجلد."
+"Work already done will remain" = "سيبقى ما أُنجز من العمل"
 "Corrections: {}" = "التصحيحات: {}"
 "Quick ways: {}" = "الطرق السريعة: {}"
 "What you told me to remember stays" = "يبقى ما طلبت مني تذكره"

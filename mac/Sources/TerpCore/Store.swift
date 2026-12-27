@@ -32,8 +32,21 @@ public struct Store: Sendable {
 }
 
 public struct Record: Codable, Identifiable, Sendable, Equatable {
+    /// Older records and launches of background helpers have no measurements.
+    /// Only these three integers are stored, never a prompt or a clock reading.
+    public struct Timing: Codable, Equatable, Sendable {
+        public let elapsedMS: Int, modelCalls: Int, plannerCalls: Int
+        public init(_ outcome: Pilot.Outcome, since start: ContinuousClock.Instant, until end: ContinuousClock.Instant = .now) {
+            let elapsed = start.duration(to: end).components
+            elapsedMS = max(0, Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000))
+            modelCalls = outcome.modelCalls
+            plannerCalls = outcome.plannerCalls
+        }
+    }
+    public var timing: Timing?
     public var id = UUID(), at: Date, goal: String, say: String, status: Pilot.Status, steps: [String], ms: Int, usedModel: Bool, app: String
-    public init(at: Date = Date(), goal: String, say: String, status: Pilot.Status, steps: [String], ms: Int, usedModel: Bool, app: String) {
+    public init(at: Date = Date(), goal: String, say: String, status: Pilot.Status, steps: [String], ms: Int, usedModel: Bool, app: String, timing: Timing? = nil) {
+        self.timing = timing
         self.at = at; self.goal = goal; self.say = say; self.status = status; self.steps = steps; self.ms = ms; self.usedModel = usedModel; self.app = app
     }
 }

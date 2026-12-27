@@ -126,6 +126,13 @@ def first():
         name, late, who = "firefox.exe", 4, "[pid:1,providerId:0x0 Main(parent link):Unidentified Provider (unmanaged:xul.dll)]"; t = time.perf_counter(); check("a Firefox that has just started is waited for", gecko.ours(71) and time.perf_counter() - t < 1, n); check("  and it is known from then on", gecko.ours(71) and len(n) == 5, n)
         late = 10 ** 6; t = time.perf_counter(); old = gecko.ours(72), time.perf_counter() - t; t = time.perf_counter(); check("  one that never says it is waited for once", not old[0] and 1.3 < old[1] < 2.2 and not gecko.ours(72) and time.perf_counter() - t < .1, old)
         late, who = 0, "[pid:1,providerId:0x0 Main:Microsoft: MSAA Proxy (unmanaged:uiautomationcore.dll)]"; check("  nor one for which Windows answers in its place, though it is called the same then", not gecko.ours(74))
+        desk = desktop.Desktop.__new__(desktop.Desktop); desk.hands = desk.memory = desk.eyes = None
+        target = dict(window_id=74, pid=0, app_name=name)
+        before, miss = len(n), gecko.known[74, 0]
+        check("  selecting an old Firefox probes once without prolonging the miss", type(desk.at(target)) is pilot.Window and len(n) == before + 1 and gecko.known[74, 0] == miss)
+        who = "(unmanaged:xul.dll)"
+        check("  passive looks still reuse that miss", not gecko.ours(74) and len(n) == before + 1)
+        check("  the provider woke up before the job: use a page at once", isinstance(desk.at(target), page.Page) and gecko.ours(74) and len(n) == before + 2)
         name = "thunderbird.exe"; t = time.perf_counter(); check("  and Thunderbird not at all", not gecko.ours(73) and time.perf_counter() - t < .1)
     finally: (page.client, native.kind, privacy.program, page.u.GetWindowThreadProcessId) = was; gecko.known.clear()
 
