@@ -1605,31 +1605,41 @@ class Pilot:
                 row = current
         if act == "type" or act == "key" and activates(str(step["keys"])):
             self._keyboard_target(s)
-        receipt = None
+        receipt = typing_ref = None
         if self._append_counts and act in ("type", "set"):
-            if act != "set" or not boolean(step.get("add")) or not hasattr(s, "field_ref") or not hasattr(s, "field_text"):
+            typing = act == "type"
+            if ((typing and len(self._append_counts.left) != 1) or (not typing and not boolean(step.get("add")))
+                    or not hasattr(s, "field_ref") or not hasattr(s, "field_text")):
                 raise Unsure("I need the named native fields for a counted append")
+            if typing:
+                row = s.focused()
             self._read(s)
-            current = row_of(s, row.id)
-            if not current or (current.label, current.hint, current.value) != (row.label, row.hint, row.value):
+            current = s.focused() if typing else row_of(s, row.id)
+            if (not row or not current or current.id != row.id
+                    or (current.label, current.hint, current.value) != (row.label, row.hint, row.value)):
                 raise Unsure(fields.CHANGED)
             row = current
-            receipt = self._append_counts.reserve(s, row, step["value"], self.gate.is_shell)
+            receipt = self._append_counts.reserve(s, row, str(step[need]), self.gate.is_shell, typing=typing)
+            if typing:
+                typing_ref = self._append_counts.bound[1][row.id][0]
             self._require_front(self._append_counts.bound[0])
         elif self._insertions is not None and (act == "type" or act == "set" and boolean(step.get("add"))):
             box = row if act == "set" else s.focused()
             if box is not None and box.holds_text and not box.secret:
                 # set(add=True) can add a leading separator automatically.
                 # A later type of that same text must count as the same edit.
-                value = str(step[need])
+                value = fields.insertion_text(str(step[need]), single=box.kind == "field", typing=act == "type",
+                                              keys=act == "type" and bool(getattr(s, "hands", None)))
                 ref = s.field_ref(box) if hasattr(s, "field_ref") and not box.web else None
+                if act == "type":
+                    typing_ref = ref
                 key = (s.key, s.pid, s.bundle, ref if ref is not None else box.id, value.lstrip(" ") or value)
                 if key in self._insertions:
                     raise Unsure("you asked for this text once, so I stopped before inserting it again")
                 self._insertions.add(key)
                 self._check()
         try:
-            self._do(step, row, s, approved, pour, flow)
+            self._do(step, row, s, approved, pour, flow, typing_ref)
             if receipt:
                 self._append_counts.confirm(s, row, receipt, self.gate.is_shell)
         except BaseException as e:
@@ -1670,7 +1680,8 @@ class Pilot:
         except Trouble:
             return False                                            # it is told when all of it is there
 
-    def _do(self, step: Step, row: Row | None, s: Any, approved: str | None, pour: bool, flow: Flow | None) -> None:
+    def _do(self, step: Step, row: Row | None, s: Any, approved: str | None, pour: bool, flow: Flow | None,
+            typing_ref=None) -> None:
         match step.act:
             case "click":
                 if row.kind == "checkbox" and row.selected is None:
@@ -1707,7 +1718,12 @@ class Pilot:
                             or not self._in_front(s) or self.typing_target() != self._typing_target):
                         raise Trouble("the typing window or text box changed")
                     self._check()
-                s.type(text)
+                if typing_ref is not None and (not box or s.field_ref(box) != typing_ref):
+                    raise Unsure(fields.CHANGED)
+                if typing_ref is not None and hasattr(s, "type_in_field"):
+                    s.type_in_field(text, typing_ref)  # check again after raising the window
+                else:
+                    s.type(text)
                 at = s.focused()
                 on = self.typed is not None and self.typed[:2] == (s.key, at.id if at else None)
                 self.typed = (s.key, at.id if at else None, at.name if at else "", (self.typed[3] if on else "") + text)
@@ -2866,6 +2882,12 @@ class Pilot:
                     continue
                 try:
                     a = step.act
+                    # Navigation with a final message can end the job, as can
+                    # a watch alone. Keep plain navigation and rechecks on done.
+                    if (self._append_counts and (a in ("answer", "think", "watch") or a in GOING and step.say)
+                            and any(self._append_counts.left.values())):
+                        self._check()
+                        raise Unsure("I couldn't confirm every requested append")
                     if proof:
                         if a == "see":
                             if step.get("of"):
@@ -3045,8 +3067,6 @@ class Pilot:
                         return self._think(goal, talk, str(ending.get("needs") or "nothing"), picture)
                     case "go" | "open" | "window":
                         try:
-                            if self._append_counts and say and any(self._append_counts.left.values()):
-                                raise Unsure("I couldn't confirm every requested append")
                             if destination is not None:
                                 if not destination:
                                     raise Unsure("I couldn't identify the original window or tab for the edit")
