@@ -507,9 +507,15 @@ def key_routes():
                 check(f"{role} stays text-only through Try, Use and reload with {row.split()[1]}",
                       all(m["sees"] is False and m["model"] == "custom/selected" and choices.source(m) == row
                           and "extra" not in m for m in [*trials[-2:], kept]))
-            page.to_mind(dict(what="brain", id="claude"), False)
-            check("a plan inherits the opt-out without carrying over the API key or address",
-                  trials[-1]["sees"] is False and saved[-1]["brain"] == dict(use="claude", sees=False))
+            # Exercise a verified plan without asking the real CLI. The API-only
+            # save spy above must still reject an unexpected subscription switch.
+            with patch.object(accounts, "state", return_value="in") as login, \
+                    patch.object(parts, "looked_up", return_value=""), patch.object(page, "put") as commit:
+                page.to_mind(dict(what="brain", id="claude"), False)
+                login.assert_called_once_with("claude", plan=True)
+                commit.assert_called_once_with(dict(brain=dict(use="claude", sees=False, plan_only=True)), claude_plan=True)
+                check("a verified plan inherits the opt-out without the API key or address",
+                      trials[-1]["sees"] is False and trials[-1]["plan_only"] is True)
             said["thinker"] = dict(b, key="OTHER_KEY", sees=True)
             page.to_mind(dict(what="thinker", id=first, model="chosen"), False)
             check("choosing a text-only destination still respects its restriction",

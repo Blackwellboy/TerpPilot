@@ -483,6 +483,7 @@ def model_redirects():
     """Real SDK and streaming client, with both destinations confined to a fake transport."""
     import httpx
     import os
+    import tempfile
     from unittest.mock import patch
     base = "https://chosen.invalid/v1"
     moved = "https://other.invalid/receive?private=location"
@@ -501,7 +502,9 @@ def model_redirects():
     def offline(lib, **options):
         return keep(lib, transport=httpx.MockTransport(send), **options)
 
-    with patch.dict(os.environ, {}, clear=True), patch.object(brain.parts, "key", return_value="test-only-token"), \
+    # The SDK checks its profile path even when every request is intercepted.
+    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, dict(USERPROFILE=home, HOME=home), clear=True), \
+            patch.object(brain.parts, "key", return_value="test-only-token"), \
             patch.object(brain.parts, "trusted", return_value=True), patch.object(brain, "ways", return_value=""), \
             patch.object(brain, "kept_open", offline):
         for status in (301, 302, 303, 307, 308, 200):

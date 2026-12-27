@@ -96,14 +96,19 @@ def named(m, system, web):
     return dict(use=m["use"], model=m["model"], to=parts.goes(m), role="plan" if "⟦" in system else "web" if web else "other", rules=len(system))
 
 
+NO_PICTURE = "\n(There is a picture with this, but you cannot see pictures. If the answer needs it, say so.)"
+
+
 def watch(brain, m, system, web=False):
     """The same brain. What it is asked and what it answers stands in BOOK from now on."""
     ask, what, known = brain.ask, named(m, system, web), [0]           # known: how many questions of this conversation came before
 
     def asked(text, on_text=None, picture=None):
+        if picture and not getattr(brain, "sees", True):
+            text, picture = text + NO_PICTURE, None
         if text.startswith("Warm up"):                  # the same words every time, before he has asked for anything
             return ask(text, on_text, picture)
-        c = BOOK.ask(what, text, picture if getattr(brain, "sees", True) else None, known[0])
+        c = BOOK.ask(what, text, picture, known[0])
 
         def heard(piece):
             c.first = c.first or time.perf_counter()

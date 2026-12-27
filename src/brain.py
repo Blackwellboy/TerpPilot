@@ -1003,7 +1003,7 @@ class OpenBrain(Web):
 
     def ask(self, text, on_text=None, picture=None):
         if picture and not self.sees:
-            text, picture = text + "\n(There is a picture with this, but you cannot see pictures. If the answer needs it, say so.)", None
+            text, picture = text + sent.NO_PICTURE, None
         self.talk.append(dict(role="user", content=[dict(type="image_url", image_url=dict(url="data:image/png;base64," + picture)), dict(type="text", text=text)] if picture else text))
         while len(self.talk) > 2 and sum(map(self.size, self.talk)) > self.room:
             del self.talk[1:3]                  # the oldest question and its answer
@@ -1189,13 +1189,16 @@ def lost(brain, e):
 
 def make(role, system, web=False, setup=None):
     """A brain for this role, "brain" (plans), "thinker" or "helper", as the setup says. web: it may search the web, if this kind can."""
-    m = (setup or parts.now())[role]
+    setup = setup or parts.now()
+    m = setup[role]
     where = parts.where(m)
     try:
         one = made(m, system, web)
     except Exception as e:
         e.asked = where[0]                      # so that he is told the right name
         raise
+    # Plans and the Anthropic API accept pictures by default. The caller needs to know before taking one.
+    one.sees = m.get("sees", True) and role not in setup.get("_text_only", ()) and getattr(one, "sees", True)
     b = sent.watch(line.guard(meter.watch(one, m), where), m, system, web)
     b.runs = m                                  # spare.py looks there whether it was the spare that broke off
     return b
