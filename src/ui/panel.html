@@ -446,7 +446,10 @@ function texts(){const form=(was,text)=>{const k='text '+was,n=keyed(el('input')
 /* Skills he has, with a switch each: skills.py */
 function skills(){const n=craft.rows.filter(x=>x.on).length;
  return fold('skills','Skills',craft.rows.length?n+' of '+craft.rows.length+' on.'+(n?' Say "use my '+craft.rows.find(x=>x.on).name+' skill".':''):'None yet. Say "make a skill out of what we just did".','Yours, those of your Claude Code plugins, and those of the project in front. Each is shown to you before it is used for the first time. Off means it is never used and never named to a model.',()=>[...craft.rows.map(x=>{const s=flip(x.name,x.on,on=>send({t:'skills',do:'switch',id:x.id,on}));s.dataset.k='skill '+x.id;
-  return el('div','pick',el('i'),el('div','',el('div','t',x.name),el('div','o',x.about||'It does not say what it is for')),el('div','side',s),x.of?el('div','r','From '+x.of):null)}),craft.more?el('div','more','And '+craft.more+' more'):null])}
+  const retry=x.retry?keyed(btn('Try saving again',()=>send({t:'skills',do:'switch',id:x.id,on:false})),'retry skill '+x.id):null;
+  if(retry)retry.setAttribute('aria-label','Try again to keep '+x.name+' off');
+  const issue=x.wrong?el('div','r no',x.wrong,retry):null;if(issue)issue.setAttribute('role','alert');
+  return el('div','pick',el('i'),el('div','',el('div','t',x.name),el('div','o',x.about||'It does not say what it is for')),el('div','side',s),x.of?el('div','r','From '+x.of):null,issue)}),craft.more?el('div','more','And '+craft.more+' more'):null])}
 /* His phone as a remote control: phones.py. The code is only ever here, and goes when its time is up, when it was used and when he leaves the page */
 let phone={},code=null;
 function qr(rows){const at='http://www.w3.org/2000/svg',n=rows.length+8,s=document.createElementNS(at,'svg'),add=(tag,all)=>{const e=document.createElementNS(at,tag);for(const[k,v]of Object.entries(all))e.setAttribute(k,v);s.append(e)};

@@ -103,6 +103,51 @@ check("keys that lie in the folder go nowhere", list(s.hand("secrets")[0]) == ["
 def broken(*a): raise pc.Trouble("the disk is full")
 
 
+def switch_failures():
+    """A saved yes, then a disk that cannot save a switch. The disk and the skill both live in memory."""
+    from unittest.mock import patch
+    folder = HOME / "switch-test"
+    x = Fake(folder=folder, place=str(folder), name="lamp-note", called="lamp note", key="lampnote", by="", of=lambda: "", about="Write a note", alone=False,
+             mark="same", texts={"SKILL.md": "Only after review."}, others=[], programs=lambda: [], odd=lambda: [], read=lambda: x)
+    goal = "use my lamp note skill"
+    def start():
+        s = skills.Skills(host)
+        s.there = lambda: [x]
+        return s
+    def change(on):
+        if voice:
+            return s.serve(s.quick("switch my lamp note skill " + ("on" if on else "off")))
+        s.clicked(dict(t="skills", do="switch", id=x.place, on=on))
+        return sent[-1]["rows"][0]
+    for voice in (True, False):
+        route = "voice" if voice else "settings"
+        disk, sent, asked = {}, [], []
+        host = Fake(data=folder, terppilot=Fake(guest=None, open=False, goal=goal), push=lambda **m: sent.append(m), log=lambda *a, **k: None, approve=lambda *a, **k: asked.append(a) or True)
+        with patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})), patch.object(parts, "asked", return_value=""):
+            s = start()
+            s.serve(dict(do="skill", name=x.name))
+            with patch.object(pc, "keep", broken):
+                error = why(lambda: change(True)) if voice else change(True).get("wrong", "")
+                check(f"{route}: failed redundant on preserves the original approval", error and s.known(x) and start().known(x) and not s.off, error)
+                error = why(lambda: change(False)) if voice else change(False).get("wrong", "")
+                check(f"{route}: failed off warns that the old yes can return", "restart" in error and len(asked) == 1 and start().known(x), error)
+                s.clicked(dict(t="skills", do="list"))
+                row = sent[-1]["rows"][0]
+                check(f"{route}: off now, no cached text, and a retry without enabling", not row["on"] and not row["known"] and row.get("retry") and not s.page and "Only after review." not in s.guide(goal) and "off" in why(lambda: s.hand(x.name)), row)
+            change(False)
+            s.clicked(dict(t="skills", do="list"))
+            check(f"{route}: a successful write clears the warning and retry", not {"wrong", "retry"} & sent[-1]["rows"][0].keys())
+            s = start()
+            check(f"{route}: retry survives restart", x.place in s.off and not s.known(x) and "switched off" in s.guide(goal))
+            with patch.object(pc, "keep", broken):
+                error = why(lambda: change(True)) if voice else change(True).get("wrong", "")
+                check(f"{route}: failed on leaves it off, with no new yes", error and x.place in s.off and x.place in start().off and not s.known(x) and len(asked) == 1 and (voice or not sent[-1]["rows"][0]["on"]), error)
+            change(True)
+            s = start()
+            check(f"{route}: enabling after retry still needs a new yes", x.place not in s.off and "Only after review." not in s.guide(goal) and "Only after review." in s.hand(x.name)[0]["SKILL.md"] and len(asked) == 2)
+
+
+switch_failures()
 keep, pc.keep = pc.keep, broken; put("late", "---\nname: late\n---\nHi."); s.looked = 0; check("a full disk: it works all the same", "Hi." in opened("late")); pc.keep = keep
 s.path.write_text("[1", "utf-8"); check("a broken list means that he is asked again", skills.Skills(h).yes == {})
 

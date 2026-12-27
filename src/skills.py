@@ -399,6 +399,7 @@ class Skills:
         had = data(self.path)                   # nothing yet, or the file is broken: then he is asked again
         self.yes = {k: x for k, x in had.items() if isinstance(x, dict) and all(isinstance(x.get(n), str) for n in ("name", "about", "mark"))}
         self.off = {k for k, x in had.items() if isinstance(x, dict) and x.get("off") is True}
+        self.unsaved_off = set()                # off until restart unless a later write of the whole list succeeds
         self.turned = "", 0.0                   # the one he just said to switch on, and when
         self.private = set()                    # which of his last requests are nobody's business, by when they were
 
@@ -549,9 +550,13 @@ class Skills:
         self.save()
         return x
 
+    def write(self, yes, off):
+        pc.keep(self.path, json.dumps(yes | {k: dict(off=True) for k in sorted(off)}, ensure_ascii=False, indent=1))
+        self.unsaved_off.clear()
+
     def save(self, strict=False):
         try:
-            pc.keep(self.path, json.dumps(self.yes | {k: dict(off=True) for k in sorted(self.off)}, ensure_ascii=False, indent=1))
+            self.write(self.yes, self.off)
         except pc.Trouble as e:                 # it counts for now, and he is asked again next time
             if strict:
                 raise                           # a yes he took back would come back at the next start
@@ -560,6 +565,7 @@ class Skills:
     def forget(self):
         """Everything about him is deleted: what he agreed to and what he switched off as well, else the next save writes it down again."""
         self.yes, self.off, self.using, self.page, self.turned = {}, set(), None, "", ("", 0.0)
+        self.unsaved_off.clear()
         self.private.clear()
 
     def hand(self, name):
@@ -573,23 +579,53 @@ class Skills:
         """One of his own often lies in two folders, for Claude Code and for Codex: that is one skill to him."""
         return {str(x.folder), *(str(y.folder) for y in list(self.kept.values()) if y.key == x.key and not (x.of() or y.of()))}
 
+    OFF_FOR_NOW = "The skill is off for now. I could not save the change. A restart may turn it back on with its old approval. Try switching it off again"
+
     def switch(self, x, on):
         """Off takes the yes back as well, so that he sees it again before it is used the next time."""
-        for at in self.copies(x):
+        copies = self.copies(x)
+        places = {x.place} if x.by else copies
+        if self.turned[0] in copies:
+            self.turned = "", 0.0
+        if on:                                  # never enable it, even briefly, before the change is saved
+            try:
+                self.write({k: v for k, v in self.yes.items() if k not in copies}, self.off - places)
+            except pc.Trouble as e:
+                if x.place in self.unsaved_off:
+                    raise pc.Busy(self.OFF_FOR_NOW) from e
+                raise pc.Busy("I could not save the change. The switch stayed as it was. Try again") from e
+        for at in copies:
             self.yes.pop(at, None)
-            (self.off.discard if on else self.off.add)(x.place if x.by else at)
-        if self.using and self.using[1].folder == x.folder:
-            self.using = None
-        self.save()
+        if self.using and self.using[1].place in places:
+            self.using, self.page = None, ""
+        if on:
+            self.off.difference_update(places)
+        else:                                   # take effect now even when the old yes is still on disk
+            self.off.update(places)
+            try:
+                self.save(strict=True)
+            except pc.Trouble as e:
+                self.unsaved_off.update(places)
+                raise pc.Busy(self.OFF_FOR_NOW) from e
 
     # ---- the settings page -------------------------------------------------------
-    def show(self):
-        rows = [dict(id=str(x.folder), name=x.called, about=x.about[:160], of=x.of(), on=x.place not in self.off, known=str(x.folder) in self.yes) for x in self.there()[:400]]
-        self.host.push(t="skills", rows=rows, more=max(0, len(self.there()) - 400))
+    def show(self, failed=None, reason=""):
+        rows, found = [], self.there()
+        for x in found[:400]:
+            row = dict(id=str(x.folder), name=x.called, about=x.about[:160], of=x.of(), on=x.place not in self.off, known=str(x.folder) in self.yes)
+            if x.place in self.unsaved_off:
+                row.update(wrong=self.OFF_FOR_NOW + ".", retry=True)
+            elif x.place == failed:
+                row.update(wrong=reason + ".")
+            rows.append(row)
+        self.host.push(t="skills", rows=rows, more=max(0, len(found) - 400))
 
     def clicked(self, d):
         if d.get("do") == "switch" and (x := next((x for x in self.there() if str(x.folder) == d.get("id")), None)):
-            self.switch(x, d.get("on") is True)
+            try:
+                self.switch(x, d.get("on") is True)
+            except pc.Trouble as e:
+                return self.show(x.place, str(e))
         self.show()
 
     # ---- a new one, out of what was just done --------------------------------------
