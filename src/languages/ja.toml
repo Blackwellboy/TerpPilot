@@ -307,6 +307,10 @@ snooze = ["スヌーズ[して]", "(あとで|後で)(もう一度|もう一回|
 "leave the call" = ["(通話|会議|ミーティング)から(退出|退出して|抜けて)"]
 
 [ja.says]
+"I asked Hermes to stop. Work already done may remain." = "Hermes に作業を止めるよう頼みました。すでに行った作業の結果は残ることがあります。"
+"Hermes is still working." = "Hermes はまだ作業中です。"
+"Hermes had already finished." = "Hermes はすでに作業を終えていました。"
+"There is no active Hermes turn here to stop." = "ここで Hermes が実行中のタスクはありません。"
 "You have a reminder." = "リマインダーがあります。"
 "While others saw your screen: {}" = "ほかの人が画面を見ていた間: {}"
 "This comes from your phone." = "これはスマートフォンからのものです。"
@@ -665,6 +669,11 @@ blank = "空欄"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "プランのライブ音声を今は使い切ったので、この通話ではこのPC自身の声を使います。"
 
 [ja.cards]
+"Send to Hermes in T3 Code" = "T3 Code の Hermes に送信します"
+"Send to Hermes Agent" = "Hermes Agent に送信します"
+"Start a Hermes thread in T3 Code" = "T3 Code で Hermes とのスレッドを開始します"
+"Start a chat in Hermes Agent" = "Hermes Agent でチャットを開始します"
+"Stop Hermes in {}" = "{} で Hermes を停止します"
 "Send excerpts from {} to your model for a summary" = "要約のため、{} から抜粋した内容をあなたのモデルに送ります"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "要約のため、{} から各チャットであなたが最後に送ったメッセージ以降の内容を抜粋し、あなたのモデルに送ります"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "要約のため、あなたのエージェントのすべてのチャットから {} の内容を抜粋し、あなたのモデルに送ります"
@@ -892,6 +901,8 @@ blank = "空欄"
 "Copy a table with the formula \"{}\" in it" = "数式「{}」が入った表をコピーする"
 
 [ja.about]
+"Hermes can use its own tools in this folder." = "Hermes はこのフォルダーで独自のツールを使えます。"
+"Work already done will remain" = "すでに行った作業の結果はそのまま残ります"
 "Corrections: {}" = "訂正: {}"
 "Quick ways: {}" = "手早いやり方: {}"
 "What you told me to remember stays" = "覚えておくように頼まれたことは残ります"

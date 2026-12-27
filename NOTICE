@@ -35,7 +35,7 @@ Nothing below is included in this repository. You install it yourself, under its
     cryptography                            Apache-2.0 OR BSD-3-Clause
     comtypes, pycaw, faster-whisper,
     ctranslate2, onnxruntime, winrt-*       MIT
-    anthropic, mcp, anyio                   MIT
+    anthropic, mcp, anyio, PyYAML           MIT
     openai, opencv-python-headless          Apache-2.0      (OpenCV's wheels contain FFmpeg, LGPL)
     scikit-image (tests only)               BSD-3-Clause
     numpy, psutil, pypdf, PyAV              BSD-3-Clause    (PyAV's wheels contain FFmpeg, LGPL)

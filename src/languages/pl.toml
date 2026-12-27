@@ -498,6 +498,10 @@ snooze = ["drzemka", "(włącz|włączyć|ustaw|daj) drzemkę", "(przypomnij mi|
 "leave the call" = ["opuść rozmowę", "opuść spotkanie", "opuść połączenie", "zakończ spotkanie", "zakończ połączenie"]
 
 [pl.says]
+"I asked Hermes to stop. Work already done may remain." = "Do agenta Hermes wysłano prośbę o zatrzymanie pracy. Efekty dotychczasowej pracy mogą pozostać."
+"Hermes is still working." = "Hermes nadal pracuje."
+"Hermes had already finished." = "Hermes już skończył."
+"There is no active Hermes turn here to stop." = "Hermes nie wykonuje tu teraz żadnego zadania, które można zatrzymać."
 "You have a reminder." = "Masz przypomnienie."
 "While others saw your screen: {}" = "Gdy inni widzieli twój ekran: {}"
 "This comes from your phone." = "To przyszło z twojego telefonu."
@@ -856,6 +860,11 @@ blank = "luka"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Głos na żywo z twojego planu na razie się wyczerpał, więc ta rozmowa używa własnego głosu tego komputera."
 
 [pl.cards]
+"Send to Hermes in T3 Code" = "Wysłać do agenta Hermes w T3 Code"
+"Send to Hermes Agent" = "Wysłać do aplikacji Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Rozpocząć nowy wątek z agentem Hermes w T3 Code"
+"Start a chat in Hermes Agent" = "Rozpocząć czat w aplikacji Hermes Agent"
+"Stop Hermes in {}" = "Zatrzymać agenta Hermes w {}"
 "Send excerpts from {} to your model for a summary" = "Przesłać twojemu modelowi fragmenty z {} do podsumowania"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Przesłać twojemu modelowi fragmenty z {} od twojej ostatniej wiadomości w każdym czacie do podsumowania"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Przesłać twojemu modelowi fragmenty ze wszystkich czatów twoich agentów {} do podsumowania"
@@ -1083,6 +1092,8 @@ blank = "luka"
 "Copy a table with the formula \"{}\" in it" = "Skopiować tabelę z formułą \"{}\""
 
 [pl.about]
+"Hermes can use its own tools in this folder." = "Hermes może używać własnych narzędzi w tym folderze."
+"Work already done will remain" = "Efekty dotychczasowej pracy zostaną zachowane"
 "Corrections: {}" = "Poprawki: {}"
 "Quick ways: {}" = "Szybkie sposoby: {}"
 "What you told me to remember stays" = "Zostaje to, co mam pamiętać na twoją prośbę"

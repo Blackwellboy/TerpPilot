@@ -47,7 +47,7 @@ said, now = run('[brain]\nuse = "api"\nmodel = "claude-opus-5-6"\n', "--address"
 check("  another service: its model has to be said", "Say which model" in said and now["brain"]["model"] == "claude-opus-5-6", (said, now))
 had = '[brain]\nuse = "api"\nmaker = "openai"\nkey = "SOME_KEY"\nmodel = "a/b"\naddress = "https://openrouter.ai/api/v1"\nrules = "full"\nsees = false\nextra = { plugins = [{ id = "web" }] }\n'
 said, now = run(had, "--address", "https://api.openai.com/v1", "--key", "OPENAI_API_KEY", "--model", "gpt-5", "--yes")
-check("  another service: his rules stay, but it is not sent what only the old one understands", now["brain"] == dict(use="api", maker="openai", key="OPENAI_API_KEY", address="https://api.openai.com/v1", model="gpt-5", rules="full"), (said, now))
+check("  another service: keep rules and screenshot refusal without carrying provider options", now["brain"] == dict(use="api", maker="openai", key="OPENAI_API_KEY", address="https://api.openai.com/v1", model="gpt-5", rules="full", sees=False), (said, now))
 said, now = run(had, "--address", "https://openrouter.ai/api/v1", "--model", "c/d", "--yes")
 check("  the same service named again: all of it stays", now["brain"] == {**tomllib.loads(had)["brain"], "model": "c/d"}, (said, now))
 said, now = run('[brain]\nuse = "claude"\n', "--maker", "openai", "--yes")

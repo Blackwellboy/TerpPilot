@@ -44,6 +44,79 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
     return p, b
 
 
+@needs_reflex
+@pytest.mark.parametrize("text", [
+    "Search that log for rent", "Search for rent in my chat history",
+    "Search here for logs for rent", "Search here for my notes for rent",
+    'Search the log for "Project Canary" on Google',
+    "Search for Project Canary in my logs from yesterday",
+    "Search for Project Canary in my app logs",
+    'Search OneNote notes for "Project Canary" without using Obsidian',
+    'Search my OneNote notes for "Project Canary" on Google',
+    "Search my Desktop for Project Canary",
+    "Search Desktop for Project Canary",
+    "Search for Project Canary in Finder",
+    "Search for Project Canary on the desktop",
+    "Search for Project Canary in File Explorer",
+    "Search for Project Canary in my OneDrive folder",
+    "Search for rent in my notes on Google",
+    "Search for 'Project Canary' in my notes",
+    "Search for ‘Project Canary’ in Finder on Google",
+    "Search for rent in our databases on YouTube",
+    "Search for rent in saved notes in databases on YouTube",
+    "Search my crash logs for Project Canary",
+    "Search for launch dates in my Atlas project notes",
+    "Search for rent in Chrome history",
+    "Search for rent in Safari history on Google",
+    "Search for budget in the files I downloaded",
+    "Search for rent in the notes I took yesterday",
+    "Search for Apollo in the Project Atlas logs",
+    "Search for rent in Apple Notes",
+    "Search for Project Canary on Apple Notes",
+    "Search meeting notes from yesterday for Project Canary",
+    "Search for Project Canary in my handwritten meeting notes",
+    "Search yesterday's logs for Apollo",
+    "Search yesterday’s logs for Apollo",
+])
+@pytest.mark.parametrize("quick", [True, False], ids=["quick", "planner"])
+@pytest.mark.parametrize("destination", ["default", "youtube", "box"])
+def test_local_search_does_not_launch_a_browser(text, quick, destination):
+    url = {"default": "", "youtube": "https://www.youtube.com/", "box": "https://example.invalid/"}[destination]
+    control = row(1, "field", "Search", web=True) if destination == "box" else row(1, "text", "Draft")
+    s = FakeScreen([control], browser=bool(url), url=url)
+    d = FakeDesktop(s)
+    question = "Which local source should I search?"
+    p, b = make(d, {"do": "ask", "say": question}, words=True)
+    result = p.run(text, quick=quick)
+    assert not (d.did or s.did or s.touched or p.asked)
+    if quick:
+        assert result is None and not b.asked
+    else:
+        assert result.status == "ask" and result.say == question and len(b.asked) == 1
+
+
+@needs_reflex
+@pytest.mark.parametrize("quick", [True, False])
+@pytest.mark.parametrize("text, url", [
+    ("Search for lectures on databases on YouTube", "https://www.youtube.com/results?search_query=lectures+on+databases"),
+    ("Search for piano notes for beginners on YouTube", "https://www.youtube.com/results?search_query=piano+notes+for+beginners"),
+    ("Search for tips on Apple Notes on YouTube", "https://www.youtube.com/results?search_query=tips+on+Apple+Notes"),
+    ("Search for indexing in databases on YouTube", "https://www.youtube.com/results?search_query=indexing+in+databases"),
+    ("Search for 'indexing in databases'", "https://www.google.com/search?q=indexing+in+databases"),
+    ("Search for ‘rent in saved notes’", "https://www.google.com/search?q=rent+in+saved+notes"),
+    ("Search for 'rent in my notes' on YouTube", "https://www.youtube.com/results?search_query=rent+in+my+notes"),
+    ("Search for meeting notes templates", "https://www.google.com/search?q=meeting+notes+templates"),
+    ("Search for great moments in history", "https://www.google.com/search?q=great+moments+in+history"),
+])
+def test_web_search_preserves_the_topic_and_destination(text, url, quick):
+    s = FakeScreen([row(1, "text", "Draft")])
+    d = FakeDesktop(s)
+    p, b = make(d, words=True)
+    result = p.run(text, quick=quick)
+    assert result.status == "done" and d.did == ["go " + url]
+    assert not (s.did or s.touched or b.asked or p.asked)
+
+
 # ---- the gate and the yes ----
 
 def test_nothing_runs_without_a_gate():

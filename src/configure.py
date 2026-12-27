@@ -509,6 +509,12 @@ class Probed(str):
     """An effort selected by setup. A user can deliberately choose the same value."""
 
 
+def vision_note(role):
+    # Older setups wrote sees=false for text models as well as for a refusal.
+    return (f"This model supports pictures. Screenshots are still off for [{role}]. "
+            f"To allow them, set sees = true under [{role}] in data/setup.toml and restart TerpPilot.")
+
+
 def local(a, previous=None):
     """Which model, where. previous is the old local setup if it specified effort."""
     address, have = found_at(a)
@@ -547,7 +553,9 @@ def local(a, previous=None):
               (f"\n      lms unload {it}" if has else "") + f"\n      lms load {it} --context-length {ROOM} --gpu max\n    So that it stays that way: My Models in LM Studio, the gear beside the model, Context Length {ROOM}")
         if not a.yes:
             input("    Press Enter when it is loaded, or to go on as it is: ")
-    out = dict(use="local", address=address, model=model, context=ROOM, sees="vision" in look)
+    out = dict(use="local", address=address, model=model, context=ROOM)
+    if "vision" in look:     # False is already the local default. Reserve a written false for an opt-out.
+        out["sees"] = True
     if previous and previous["address"] == address and previous["model"] == model:
         out["effort"] = previous["effort"]
         print(f"    How much it thinks first stays as you set it: {previous['effort'] or 'its usual amount'}")
@@ -1209,8 +1217,11 @@ def setup(a):
             break
         except Back:
             a = argparse.Namespace(**named)
+    vision = brain == "local" and not same and table.get("sees") is True
     if now and not same:
         table = kept(was, now, table)
+    if was.get("sees") is False:
+        table["sees"] = False
     hears = had.get("ears") or (dict(use="small") if voice == "local" else {})
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
@@ -1221,6 +1232,8 @@ def setup(a):
         # key, endpoint or other provider settings should travel with it.
         linked = previous.get("same_api_model") and not previous.get("use")
         thinker = dict(same_api_model=True) if linked else {}
+    if previous.get("sees") is False:
+        thinker["sees"] = False
     if verify and brain == "claude":
         # The picker offered a subscription, even if Claude Code is installed later.
         table["plan_only"] = thinker["plan_only"] = True
@@ -1234,6 +1247,8 @@ def setup(a):
     if verify and (why := verify()):
         stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
+    if vision and table.get("sees") is False:
+        print("    " + vision_note("brain"))
     if brain != source and previous and previous != thinker:
         print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
     told = routes()

@@ -706,7 +706,7 @@ def claude_reopened():
         entries.return_value = ThreadList([reg], 1)
         live, = ad.list()
         def check(before, *rows):
-            a.look = lambda only, exhaustive: [dict(ok=True, rows=rows)]
+            a.look = lambda only, exhaustive: [dict(app="claude", ok=True, rows=rows)]
             return a.still_open(before, allow_closed=True)
 
         fresh = check(closed, live)
@@ -1125,7 +1125,7 @@ def waiting_chat():
         a.private = lambda app, title="": title in hidden
         def lookup(only, *, exhaustive):
             assert exhaustive and only == ["claude"]
-            return [dict(ok=not (a.host.asked and change == "timeout"), rows=[row],
+            return [dict(app="claude", ok=not (a.host.asked and change == "timeout"), rows=[row],
                          partial=bool(a.host.asked and change == "partial"))]
         a.look = lookup
         a.save = lambda: None

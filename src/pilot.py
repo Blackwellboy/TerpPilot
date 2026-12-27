@@ -42,6 +42,7 @@ import tkmenu
 import knobs
 import gaming
 import java
+import line
 import native
 import effects
 import envelope
@@ -2951,7 +2952,7 @@ class TerpPilot:
             # request into a standing order before its first status read.
             kind = horizon.watching(text) if local else ""
             self.tracking_sessions = kind == "sessions"
-            self.session_scope = horizon.project_scope(text) if self.tracking_sessions else None
+            self.session_scope = horizon.session_scope(text) if self.tracking_sessions else None
             if returning and getattr(returning, "scope", None):
                 self.session_scope = returning.scope if returning.goal == text else horizon.ProjectWatch("", None, False)
             if self.session_scope:
@@ -3473,6 +3474,11 @@ class TerpPilot:
                             return done
                     continue
                 self.lap("words" if "first" in self.clock[-1] else "first")
+                if kind == "error" and isinstance(item, line.NoReplay):
+                    if self.halted:
+                        return finish("stopped", "")
+                    self.emit("fault", error=item)
+                    return finish("error", brains.plainly(item), why=str(item), broke=item, untouched=False)
                 if kind == "end" or kind == "error" and (misheard or more or stale or ending and not self.halted):       # what it wrote before it broke off still counts
                     if guard and kind == "end" and item == 0 and not misheard and not stale:
                         trouble = "there was no step in your answer. Answer with JSON lines only, as in the examples, and nothing around them"

@@ -338,6 +338,10 @@ snooze = ["(odgodi|odgodite|odgoditi) [alarm|budilicu|podsjetnik]", "(probudi|po
 "leave the call" = ["(napusti|izađi iz) (poziv|poziva|sastanak|sastanka)"]
 
 [hr.says]
+"I asked Hermes to stop. Work already done may remain." = "Agentu Hermes poslan je zahtjev za zaustavljanje. Ono što je već napravljeno možda će ostati."
+"Hermes is still working." = "Hermes još radi."
+"Hermes had already finished." = "Hermes je već bio završio."
+"There is no active Hermes turn here to stop." = "Hermes ovdje ne radi ni na čemu što mogu zaustaviti."
 "You have a reminder." = "Imaš podsjetnik."
 "While others saw your screen: {}" = "Dok su drugi vidjeli tvoj zaslon: {}"
 "This comes from your phone." = "Ovo dolazi s tvog telefona."
@@ -696,6 +700,11 @@ blank = "praznina"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Živi glas tvog plana zasad je potrošen, pa ovaj razgovor koristi vlastiti glas ovog računala."
 
 [hr.cards]
+"Send to Hermes in T3 Code" = "Poslati agentu Hermes u programu T3 Code"
+"Send to Hermes Agent" = "Poslati u program Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Pokrenuti novu nit razgovora s agentom Hermes u programu T3 Code"
+"Start a chat in Hermes Agent" = "Pokrenuti razgovor u programu Hermes Agent"
+"Stop Hermes in {}" = "Zaustaviti Hermes u {}"
 "Send excerpts from {} to your model for a summary" = "Poslati tvojem modelu izvatke iz {} kako bi ih sažeo"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Poslati tvojem modelu izvatke iz {} nakon tvoje zadnje poruke u svakom razgovoru kako bi ih sažeo"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Poslati tvojem modelu izvatke iz svih razgovora tvojih agenata {} kako bi ih sažeo"
@@ -923,6 +932,8 @@ blank = "praznina"
 "Copy a table with the formula \"{}\" in it" = "Kopirati tablicu s formulom \"{}\""
 
 [hr.about]
+"Hermes can use its own tools in this folder." = "Hermes u ovoj mapi može upotrebljavati vlastite alate."
+"Work already done will remain" = "Ono što je već napravljeno ostat će"
 "Corrections: {}" = "Ispravci: {}"
 "Quick ways: {}" = "Brzi načini: {}"
 "What you told me to remember stays" = "Ostaje ono što treba pamtiti na tvoj zahtjev"

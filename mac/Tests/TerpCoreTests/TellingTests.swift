@@ -29,4 +29,10 @@ import Testing
         _ = t.hear("Yes.")
         #expect(t.cut(".") == ""); #expect(t.hear(".") == nil)
     }
+    @Test func aWakePhraseThatIsTakenBackEndsTheCall() {
+        var t = Telling(), turn = WakeTurn()
+        #expect(t.hear("Hey Terp").map { turn.heard($0, at: 1) } == .woke(""))
+        #expect(t.hear(".").map { turn.heard($0, at: 1.2) } == .gaveUp)
+        #expect(!turn.called)
+    }
 }

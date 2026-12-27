@@ -20,7 +20,8 @@ public struct Shut: Codable, Sendable, Equatable, Identifiable {
     static func isSite(_ t: String) -> Bool { address.full(t) != nil }
     /// "https://www.chase.com/login" is chase.com.
     static func site(_ url: String) -> String {
-        let h = (URLComponents(string: url.contains("//") ? url : "https://" + url)?.host ?? "").lowercased()
+        var h = (URLComponents(string: url.contains("//") ? url : "https://" + url)?.host ?? "").lowercased()
+        if h.hasSuffix(".") { h.removeLast() }          // "chase.com." is the same site
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
@@ -73,10 +74,11 @@ public final class Closed: @unchecked Sendable {
     /// The address of the page in this window. Nothing of the page itself is read.
     static func page(_ w: AXUIElement) -> String {
         var next = [w], n = 0
-        while !next.isEmpty, n < 400 {
+        let end = Date().addingTimeInterval(3)              // a browser that hangs takes 1.5 s for each question
+        while !next.isEmpty, n < 400, Date() < end {
             var below: [AXUIElement] = []
             for e in next {
-                n += 1; if n > 400 { break }
+                n += 1; if n > 400 || Date() > end { break }
                 if AX.string(e, kAXRoleAttribute) == "AXWebArea" { return (AX.get(e, "AXURL") as? URL)?.absoluteString ?? AX.string(e, "AXURL") ?? "" }
                 below += AX.elements(e, kAXChildrenAttribute).prefix(60)
             }

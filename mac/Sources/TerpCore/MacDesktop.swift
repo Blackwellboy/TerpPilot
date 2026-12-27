@@ -1,12 +1,25 @@
 import AppKit
 import ApplicationServices
 
+/// The selected app's bundle and the process macOS opened, independent of its display name.
+struct ExactLaunch {
+    let window: Screen, bundle: String, pid: pid_t
+}
+
+/// After a watched Close, neither the foreground nor a fuzzy app match is a destination.
+protocol WatchDesktop: Desktop {
+    func confirmedClosed(_ screen: Screen) -> Bool
+    func openExact(_ name: String) throws -> ExactLaunch
+    func owner(of screen: Screen) -> pid_t?
+}
+
 /// The apps and windows of this Mac.
 public final class MacDesktop: Desktop, @unchecked Sendable {
     private let lock = NSRecursiveLock(), brief = NSLock()         // `brief` is never held while another app is asked something: the main thread needs it, too
     private var numbers: [AXUIElement: Int] = [:], made: [Int: AXScreen] = [:], next = 1
     private var front: pid_t?, watch: NSObjectProtocol?
     private var apps: [String: URL]?, scanned = Date.distantPast
+    private var ambiguous = Set<String>()
     private var stopped: () -> Bool = { false }
     private let closed: Closed
     private let only: pid_t?            // for the practice window: nothing but that app is ever looked at
@@ -71,9 +84,61 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         }
     }
 
-    private func running() -> [NSRunningApplication] {
+    /// The first window that is not down in the Dock: that one is in the list, too, but nobody sees what is done in it.
+    private func up(_ pid: pid_t) -> AXUIElement? { listed(pid).first { AX.get($0, kAXMinimizedAttribute) as? Bool != true } }
+
+    private func running(hidden: Bool = false) -> [NSRunningApplication] {
         if let only { return NSRunningApplication(processIdentifier: only).map { [$0] } ?? [] }
-        return NSWorkspace.shared.runningApplications.compactMap(Self.others).filter { !$0.isHidden }
+        return NSWorkspace.shared.runningApplications.compactMap(Self.others).filter { hidden || !$0.isHidden }
+    }
+
+    /// Snapshot the window number at key-down without waiting for Accessibility.
+    /// A PID alone cannot distinguish two documents in the same app.
+    public func frontNumber(_ pid: pid_t) -> Int? {
+        guard only == nil || only == pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        return Front.list().first { $0.pid == pid && $0.layer == 0 && !$0.at.isEmpty }?.number
+    }
+
+    /// Count clicks or keystrokes that occurred while macOS was resolving
+    /// focus. Only event ages are needed, never the keys or coordinates.
+    static func samePress(_ pressed: Double, now: Double, keyAge: Double, clickAge: Double) -> Bool {
+        let elapsed = now - pressed
+        // The hotkey itself can share the timestamp of the key-down event.
+        return elapsed.isFinite && elapsed >= 0 && keyAge + 0.002 >= elapsed && clickAge >= elapsed
+    }
+
+    public func dictationSource(_ pid: pid_t, _ number: Int, bundle: String, at press: Double)
+        -> (safe: Bool, source: (target: Dictation.Target, text: String?)?) {
+        func unchanged() -> Bool {
+            guard !Task.isCancelled, Trust.covers(bundle), frontNumber(pid) == number else { return false }
+            let now = ProcessInfo.processInfo.systemUptime
+            let click = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].map {
+                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+            }.min() ?? 0
+            return Self.samePress(press, now: now,
+                keyAge: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown), clickAge: click)
+        }
+        guard !Task.isCancelled, only == nil || only == pid, Trust.covers(bundle) else { return (false, nil) }
+        let app = AXUIElementCreateApplication(pid)
+        guard AXUIElementSetMessagingTimeout(app, 0.35) == .success else { return (false, nil) }
+        let field = AX.element(app, kAXFocusedUIElementAttribute)
+        guard unchanged(), let s = dictationWindow(pid, number), s.bundle == bundle, !s.isClosed, unchanged() else { return (false, nil) }
+        // A prior rewrite can still be undone with no insertion target.
+        guard let field else { return (true, nil) }
+        return s.heldSource(field) {
+            unchanged() && self.dictationWindow(pid, number)?.key == s.key && !Task.isCancelled
+        }
+    }
+
+    /// A selection must come from the focused window, never from the main
+    /// window behind a dialog or from a fallback chosen while the app was busy.
+    private func dictationWindow(_ pid: pid_t, _ number: Int) -> AXScreen? {
+        guard !Task.isCancelled, frontNumber(pid) == number else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.8)
+        guard let w = AX.element(app, kAXFocusedWindowAttribute), !Task.isCancelled, Self.isWindow(w),
+              frontNumber(pid) == number, !Task.isCancelled else { return nil }
+        return screen(pid, w)
     }
 
     public func current() -> Screen? {
@@ -83,7 +148,7 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         guard let pid = only ?? Self.others(NSWorkspace.shared.frontmostApplication)?.processIdentifier ?? pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.8)
-        let w = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy.compactMap { AX.element(app, $0) }.first(where: Self.isWindow) ?? listed(pid).first
+        let w = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy.compactMap { AX.element(app, $0) }.first(where: Self.isWindow) ?? up(pid)
         if let w { return screen(pid, w) }
         // A game may show a window and tell accessibility nothing about it.
         guard let a = NSRunningApplication(processIdentifier: pid) else { return nil }
@@ -123,6 +188,11 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         return s
     }
 
+    public func peek(_ number: Int) throws -> Screen {
+        guard let s = lock.withLock({ made[number] }), AX.string(s.window, kAXRoleAttribute) != nil else { throw Trouble("there is no window \(number)") }
+        return s.twin()
+    }
+
     /// Where the windows are that nobody may picture.
     public func hidden() -> [(pid: pid_t, at: CGRect)] {
         running().filter { !closed.isEmpty || Self.isBrowser($0.bundleIdentifier ?? "") }.flatMap { a in listed(a.processIdentifier).filter { closed.covers($0, a.processIdentifier) }.compactMap { w in AX.frame(w).map { (a.processIdentifier, $0) } } }
@@ -142,15 +212,21 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
                                                       "powerpoint": "microsoft powerpoint", "outlook": "microsoft outlook", "teams": "microsoft teams", "zoom": "zoom us", "brave": "brave browser", "edge": "microsoft edge", "browser": "", "my browser": ""]
 
     /// Installed apps by the name people say.
-    private func installed() -> [String: URL] {
+    private func installed(refresh: Bool = false) -> [String: URL] {
         lock.lock(); defer { lock.unlock() }
-        if let apps, Date().timeIntervalSince(scanned) < 300 { return apps }
+        if !refresh, let apps, Date().timeIntervalSince(scanned) < 300 { return apps }
         var found: [String: URL] = [:]
+        ambiguous.removeAll()
         let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser.path
         func scan(_ dir: String, _ depth: Int) {
             for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !name.hasPrefix(".") {
                 let path = dir + "/" + name
-                if name.hasSuffix(".app") { let k = Words.joined(String(name.dropLast(4))); if !k.isEmpty && found[k] == nil { found[k] = URL(fileURLWithPath: path) } }
+                if name.hasSuffix(".app") {
+                    let k = Words.joined(String(name.dropLast(4)))
+                    if k.isEmpty { continue }
+                    if found[k] != nil { ambiguous.insert(k) }
+                    else { found[k] = URL(fileURLWithPath: path) }
+                }
                 else if depth > 0 { var d: ObjCBool = false; if fm.fileExists(atPath: path, isDirectory: &d), d.boolValue { scan(path, depth - 1) } }
             }
         }
@@ -160,7 +236,7 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         return found
     }
 
-    private static func plain(_ name: String) -> String {
+    static func plain(_ name: String) -> String {
         var w = Words.joined(name)
         if w.hasSuffix("music folder") { return "music folder" }
         for p in ["the ", "my "] where w.hasPrefix(p) { w = String(w.dropFirst(p.count)) }
@@ -188,20 +264,64 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
 
     public func has(_ app: String) -> Bool { only == nil && (["browser", "my browser"].contains(Words.joined(app)) || Self.folders[Self.plain(app)] != nil || match(app) != nil) }
 
-    private func found(_ name: String) -> NSRunningApplication? {
-        let want = Self.plain(name)
-        return running().first { Words.joined($0.localizedName ?? "") == want } ?? match(name).flatMap { m in running().first { $0.bundleURL?.resolvingSymlinksInPath().path == m.1.resolvingSymlinksInPath().path } }
+    private func found(_ name: String, hidden: Bool = false) -> NSRunningApplication? {
+        let want = Self.plain(name), all = running(hidden: hidden)
+        return all.first { Words.joined($0.localizedName ?? "") == want } ?? match(name).flatMap { m in all.first { $0.bundleURL?.resolvingSymlinksInPath().path == m.1.resolvingSymlinksInPath().path } }
     }
-    public func isRunning(_ app: String) -> Bool { only == nil && found(app) != nil }
+    public func isRunning(_ app: String) -> Bool { only == nil && found(app, hidden: true) != nil }
 
     public func quit(_ app: String) throws {
-        guard only == nil, let a = found(app) else { throw Trouble("\(app) is not open") }
+        guard only == nil, let a = found(app, hidden: true) else { throw Trouble("\(app) is not open") }
+        try quit(a)
+    }
+
+    /// Never look up a pronoun by a fuzzy display name. Another app may have
+    /// the same name, or another copy may have launched in the meantime.
+    public func quitOpened(_ target: Screen) throws {
+        guard only == nil, !target.bundle.isEmpty else { throw Trouble("I could not identify the app") }
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundle)
+        guard matches.count == 1, let app = matches.first,
+              let now = current(), now.key == target.key, now.bundle == target.bundle,
+              (now as? AXScreen)?.pid == app.processIdentifier else { throw Trouble("the app in front changed") }
+        try quit(app)
+    }
+
+    private func quit(_ a: NSRunningApplication) throws {
+        try check()
         guard a.bundleIdentifier != "com.apple.finder" else { throw Trouble("the Finder stays open") }
         a.terminate()                                       // politely: an app with unsaved work still asks
         let end = Date().addingTimeInterval(3)
         while !a.isTerminated && Date() < end {
             try check(); Thread.sleep(forTimeInterval: 0.05) }
-        if !a.isTerminated { throw Trouble("\(a.localizedName ?? app) is still open. It may be asking about unsaved work") }
+        if !a.isTerminated { throw Trouble("\(a.localizedName ?? "The app") is still open. It may be asking about unsaved work") }
+    }
+
+    func confirmedClosed(_ screen: Screen) -> Bool {
+        guard let source = screen as? AXScreen else { return false }
+        // A Save sheet, focus change or timeout does not invalidate the original window.
+        var role: CFTypeRef?
+        return AXUIElementCopyAttributeValue(source.window, kAXRoleAttribute as CFString, &role) == .invalidUIElement
+    }
+
+    func owner(of screen: Screen) -> pid_t? {
+        var pid: pid_t = 0
+        guard let s = screen as? AXScreen, AXUIElementGetPid(s.window, &pid) == .success, s.pid == pid else { return nil }
+        return pid
+    }
+
+    func openExact(_ name: String) throws -> ExactLaunch {
+        let url = lock.withLock { () -> URL? in
+            guard only == nil, let url = installed(refresh: true)[name], !ambiguous.contains(name) else { return nil }
+            return url
+        }
+        guard let url, let bundle = Bundle(url: url)?.bundleIdentifier, !bundle.isEmpty,
+              !Self.offLimits(bundle) else { throw Trouble("I couldn't identify one app called \(name.json)") }
+        guard let app = try start(url, name), app.bundleIdentifier == bundle, app.processIdentifier > 0,
+              app.bundleURL?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path else {
+            throw Trouble("I couldn't verify the app I opened")
+        }
+        let target = try wait(bundle, 10, launched: app)
+        return ExactLaunch(window: target, bundle: bundle, pid: app.processIdentifier)
     }
 
     public func open(_ name: String) throws -> Screen {
@@ -218,36 +338,56 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
             url = b
         } else if let m = match(name) { url = m.1 }
         else { throw Trouble("no installed app is called \(name.json)") }
-        let c = NSWorkspace.OpenConfiguration(); c.activates = true
-        let gate = DispatchSemaphore(value: 0)
-        var bad: Error?
-        NSWorkspace.shared.openApplication(at: url, configuration: c) { _, e in bad = e; gate.signal() }
-        try hold(gate, 12, "\(name) is taking too long to open")
-        if let bad { throw Trouble("\(name) could not be opened: \(bad.localizedDescription.cut(120))") }
+        return try launch(url, name)
+    }
+
+    public func openChrome() throws -> Screen {
+        guard only == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome"),
+              Bundle(url: url)?.bundleIdentifier == "com.google.Chrome" else { throw Trouble("Google Chrome is not available here") }
+        return try launch(url, "Google Chrome")
+    }
+
+    private func launch(_ url: URL, _ name: String) throws -> Screen {
+        _ = try start(url, name)
         return try wait(Bundle(url: url)?.bundleIdentifier ?? "", 10)
     }
 
+    private func start(_ url: URL, _ name: String) throws -> NSRunningApplication? {
+        try check()
+        let c = NSWorkspace.OpenConfiguration(); c.activates = true
+        let gate = DispatchSemaphore(value: 0)
+        let reply = Locked<(NSRunningApplication?, Error?)>(wrappedValue: (nil, nil))
+        NSWorkspace.shared.openApplication(at: url, configuration: c) { app, e in reply.wrappedValue = (app, e); gate.signal() }
+        try hold(gate, 12, "\(name) is taking too long to open")
+        let (app, bad) = reply.wrappedValue
+        if let bad { throw Trouble("\(name) could not be opened: \(bad.localizedDescription.cut(120))") }
+        return app
+    }
+
     public func window(of name: String) throws -> Screen {
-        if only == nil, let a = found(name), let w = listed(a.processIdentifier).first(where: { AX.get($0, kAXMinimizedAttribute) as? Bool != true }) { return screen(a.processIdentifier, w) }
+        if only == nil, let a = found(name), let w = up(a.processIdentifier) { return screen(a.processIdentifier, w) }
         return try open(name)
     }
 
     /// Until that app is in front and has a window.
-    private func wait(_ bundle: String, _ most: Double) throws -> Screen {
-        let end = Date().addingTimeInterval(most)
+    private func wait(_ bundle: String, _ most: Double, launched: NSRunningApplication? = nil) throws -> Screen {
+        let end = Date().addingTimeInterval(most), patient = Date().addingTimeInterval(min(1, most / 2))
         while Date() < end {
             try check()
-            if let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
+            if launched?.isTerminated == true { throw Trouble("the app I opened closed") }
+            if let a = launched ?? NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
                 brief.withLock { front = a.processIdentifier }
                 let app = AXUIElementCreateApplication(a.processIdentifier)
                 AXUIElementSetMessagingTimeout(app, 0.5)
-                if let w = AX.element(app, kAXFocusedWindowAttribute) ?? AX.element(app, kAXMainWindowAttribute) ?? listed(a.processIdentifier).first { return screen(a.processIdentifier, w) }
+                if let w = AX.element(app, kAXFocusedWindowAttribute) ?? AX.element(app, kAXMainWindowAttribute) ?? up(a.processIdentifier) { return screen(a.processIdentifier, w) }
+                // Most apps bring a window back by themselves when they are opened. If all of them stay in the Dock, one is fetched.
+                if Date() > patient, let w = listed(a.processIdentifier).first { AX.set(w, kAXMinimizedAttribute, kCFBooleanFalse); return screen(a.processIdentifier, w) }
                 // It runs, but without access its windows cannot be seen. Opening it still worked.
                 if !Trust.covers(bundle), a.isFinishedLaunching { return bare(a) }
             }
             Thread.sleep(forTimeInterval: 0.08)
         }
-        if let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { return bare(a) }
+        if launched == nil, let a = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { return bare(a) }
         throw Trouble("it was started, but did not come up")
     }
 
@@ -280,3 +420,5 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     private static func site(_ h: String?) -> String { let a = (h ?? "").lowercased().replacingOccurrences(of: "twitter.com", with: "x.com"); return a.hasPrefix("www.") ? String(a.dropFirst(4)) : a }
     private static func same(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a)) }
 }
+
+extension MacDesktop: WatchDesktop {}

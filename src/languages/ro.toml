@@ -289,6 +289,10 @@ snooze = ["(amână|amâni|amânați) [alarma|puțin|un pic]", "(amintește-mi|a
 "leave the call" = ["(ieși din|părăsește) (apel|întâlnire|apelul|întâlnirea)"]
 
 [ro.says]
+"I asked Hermes to stop. Work already done may remain." = "I-am cerut lui Hermes să se oprească. E posibil ca munca deja făcută să se păstreze."
+"Hermes is still working." = "Hermes încă lucrează."
+"Hermes had already finished." = "Hermes terminase deja."
+"There is no active Hermes turn here to stop." = "Hermes nu are aici nicio sarcină în curs pe care să o pot opri."
 "You have a reminder." = "Ai un memento."
 "While others saw your screen: {}" = "Cât timp alții îți vedeau ecranul: {}"
 "This comes from your phone." = "Asta vine de pe telefonul tău."
@@ -751,6 +755,11 @@ never = ["nu", "n-ai", "n-o", "nu-l", "nu-i", "niciodată", "niciodata", "nici",
 spares = ["utilizatori blocați", "utilizatori blocaţi", "utilizatori blocati", "utilizatorii blocați", "utilizatorii blocaţi", "utilizatorii blocati", "prieteni blocați", "prieteni blocaţi", "prieteni blocati", "expeditori blocați", "expeditori blocaţi", "expeditori blocati", "expeditorii blocați", "expeditorii blocaţi", "expeditorii blocati", "membri blocați", "membri blocaţi", "membri blocati", "abonați blocați", "abonaţi blocaţi", "abonati blocati", "transfer nou", "blochează reclamele", "blocheaza reclamele", "blochează anunțurile", "blochează anunţurile", "blocheaza anunturile", "blochează cookie-urile", "blocheaza cookie-urile", "blochează ferestrele pop-up", "blocheaza ferestrele pop-up", "blocați reclamele", "blocaţi reclamele", "blocati reclamele", "blocați anunțurile", "blocaţi anunţurile", "blocati anunturile", "blocați cookie-urile", "blocaţi cookie-urile", "blocati cookie-urile", "blocați ferestrele pop-up", "blocaţi ferestrele pop-up", "blocati ferestrele pop-up", "părăsește pagina", "părăseşte pagina", "paraseste pagina", "părăsește această pagină", "părăseşte această pagină", "paraseste aceasta pagina", "părăsește site-ul", "părăseşte site-ul", "paraseste site-ul", "părăsiți pagina", "părăsiţi pagina", "parasiti pagina", "părăsiți această pagină", "părăsiţi această pagină", "parasiti aceasta pagina", "părăsiți site-ul", "părăsiţi site-ul", "parasiti site-ul", "șterge formatarea", "şterge formatarea", "sterge formatarea", "șterge filtrele", "şterge filtrele", "sterge filtrele", "șterge filtrul", "şterge filtrul", "sterge filtrul", "șterge căutarea", "şterge căutarea", "sterge cautarea", "ștergeți formatarea", "ştergeţi formatarea", "stergeti formatarea", "ștergeți filtrele", "ştergeţi filtrele", "stergeti filtrele", "ștergeți filtrul", "ştergeţi filtrul", "stergeti filtrul", "ștergeți căutarea", "ştergeţi căutarea", "stergeti cautarea", "plăți", "plăţi"]
 
 [ro.cards]
+"Send to Hermes in T3 Code" = "Trimiterea către Hermes în T3 Code"
+"Send to Hermes Agent" = "Trimiterea către Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Deschiderea unui fir de discuție cu Hermes în T3 Code"
+"Start a chat in Hermes Agent" = "Începerea unei conversații în Hermes Agent"
+"Stop Hermes in {}" = "Oprirea lui Hermes în {}"
 "Send excerpts from {} to your model for a summary" = "Trimiterea către modelul tău a unor fragmente din {} pentru a le rezuma"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Trimiterea către modelul tău a unor fragmente din {} de la ultimul tău mesaj din fiecare conversație pentru a le rezuma"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Trimiterea către modelul tău a unor fragmente din toate conversațiile agenților tăi {} pentru a le rezuma"
@@ -978,6 +987,8 @@ spares = ["utilizatori blocați", "utilizatori blocaţi", "utilizatori blocati",
 "Copy a table with the formula \"{}\" in it" = "Copiez un tabel cu formula \"{}\" în el"
 
 [ro.about]
+"Hermes can use its own tools in this folder." = "Hermes poate folosi propriile instrumente în acest folder."
+"Work already done will remain" = "Munca deja făcută se va păstra"
 "Corrections: {}" = "Corecturi: {}"
 "Quick ways: {}" = "Căi rapide: {}"
 "What you told me to remember stays" = "Ce mi-ai cerut să țin minte rămâne"

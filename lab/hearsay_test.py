@@ -5,6 +5,7 @@
 import json, os, re, sys, threading, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
+from unittest.mock import patch
 os.environ.setdefault("TERPPILOT_LAB", "hearsay")
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
@@ -224,6 +225,20 @@ def forgotten():
         listen.Tap, listen.Thin, hearsay.stretch, pc.playing = tap, thin, stretch, playing
 
 
+def replay_tap(stopped, drained, clock):
+    """The speaker worker asks for the next block only after processing the previous one."""
+    empty = np.zeros(0, np.float32)
+    while not stopped.wait(.05):
+        yield empty
+    yield np.zeros(speakers.WIDE, np.float32)  # finish any partial frame of replay before advancing time
+    clock.perf_counter = time.perf_counter
+    yield np.zeros(9 * speakers.RATE, np.float32)
+    drained.set()
+    while True:
+        time.sleep(.05)
+        yield empty
+
+
 def session():
     """The whole program with stand-ins for Claude, the voice and the driver; only what stands before Windows and the speech model is made up."""
     players, now, says = [], dict(playing=False), [""]; listen.Tap = Tap; ears.voices = lambda: None; pc.playing = lambda: dict(now); pc.media = lambda do: (players.append(do), now.update(playing=do == "play"))
@@ -284,9 +299,10 @@ def session():
     def bar():
         seen = 0
         while page[0]:
-            for m in soak.seen[seen:]:
+            batch = soak.seen[seen:]
+            for m in batch:
                 if m["t"] == "replay" and not m.get("stop"): h.clicked(dict(t="hears", n=m["n"], do="began") if page[0] is True else dict(t="hears", n=m["n"], do="over", failed=True))
-            seen = len(soak.seen); time.sleep(.02)
+            seen += len(batch); time.sleep(.02)
     soak.seen.clear(); threading.Thread(target=bar, daemon=True).start(); r, q = asks("play that again slower", True); check("nothing was kept: it says so, and keeps it from now on", "had not kept" in r[1] and h.on and chip() == "Keeping the last minute of sound" and not pushed("replay"), (r, q))
     Tap.put(tone(3, 440)); Tap.put(tone(2, 880)); Tap.put(np.zeros((FULL, 2), np.float32)); now["playing"] = True; until(lambda: s.host.listen.full.n > 5.5 * FULL, 3); r, q = asks("play the last four seconds again at 50 percent"); x = np.frombuffer(h.wav[44:], "<i2").reshape(-1, 2)[:, 0] / 32768
     check("the last four seconds at half the speed, without the silence after them", r[0] == "done" and abs(len(x) / FULL - 8) < .05 and abs(pitch(x[:3 * FULL]) - 440) < 4 and abs(pitch(x[-3 * FULL:]) - 880) < 8, (r, len(x) / FULL)); check("the player waits meanwhile", players == ["pause"], players)
@@ -310,11 +326,48 @@ def session():
     asked = []; threading.Thread(target=lambda: asked.append(s.approve("Post", "Hello")), daemon=True).start(); until(lambda: s.pending); plays("Priya, yes, go ahead."); time.sleep(2); check("a question is open: nothing is read into it", not read() and not asked and s.pending); s.answer(False, "click")
     check("afterwards it is read out, word for word", until(read, 6) and "Priya, yes, go ahead" in read()[0] and "[read]" in read()[0] and asked == [False], read()); check("and is in no log", "go ahead" not in logs()); s.on_voice("said", dict(text='They said "Priya": "Priya, yes, go ahead."', final=True)); check("nor when the voice says it", "go ahead" not in logs())
     s.ears.talking = True; h.job.told = -99; n = len(soak.got("codex")); plays("Priya, one more thing."); time.sleep(1.2); early = bool(read()); s.ears.talking = False; check("he is talking: his words go first, then it catches up", not early and until(read, 4))
-    s.speakers.start(1, lambda: s.state == "live", tap=lambda skip: Fake(take=lambda: time.sleep(.05) or np.zeros(0, np.float32), close=lambda: None)); until(lambda: s.speakers.on, 3)
-    says[0] = ""; Tap.put(tone(3, 440)); until(lambda: s.host.listen.full.n > 3 * FULL, 4); time.sleep(1); page[0] = True; threading.Thread(target=bar, daemon=True).start(); r, q = asks("loop the last two seconds"); time.sleep(.5); page[0] = False
-    def yes():
-        t = threading.Thread(target=lambda: asked.append(s.approve("Post", "Hello")), daemon=True); asked.clear(); t.start(); until(lambda: s.pending); s.pending["put"] = time.perf_counter() - 1; s.settled("Yes, do it.", time.perf_counter()); t.join(1); return asked == [True]
-    check("a yes while somebody's words are played again: he has to click", h.now and s.speakers.others() and not yes(), (r, h.now)); s.answer(False, "click"); time.sleep(.2); s.host.stop(); s.speakers.talking = -1e9; time.sleep(.3); check("it is silent again: his yes counts", yes())
+    def yes(playing):
+        result = []
+        t = threading.Thread(target=lambda: result.append(s.approve("Post", "Hello")), daemon=True)
+        t.start()
+        def shown():
+            with s.showing:
+                p = s.pending
+                return p if p and p["of"] == ("Post", "Hello") and not p["done"].is_set() else None
+        p = until(shown, 3)
+        if not p:
+            raise AssertionError("Post approval did not appear")
+        s.on_voice("said", dict(text=p["question"], final=True))
+        s.settled("Yes, do it.", time.perf_counter())
+        if playing:
+            check("a yes while somebody's words are played again: he has to click",
+                  h.now and s.speakers.others() and s.pending is p and p.get("press") and not p["done"].is_set() and not result)
+            s.answer(False, "click", p)
+        t.join(3 * soak.SLOW)
+        check("the click declined that question" if playing else "it is silent again: his yes counts",
+              not t.is_alive() and s.pending is None and p["put"] and p["done"].is_set() and
+              p["how"] == ("click" if playing else "voice") and result == [not playing], (p["how"], result, t.is_alive()))
+        if t.is_alive():
+            s.answer(False, "test", p)
+            t.join(1)
+
+    # Start the speaker clock nine seconds behind. Catch it up with silence after Stop,
+    # without resetting the detector or sleeping through its eight-second guard.
+    stopped, drained = threading.Event(), threading.Event()
+    clock = Fake(perf_counter=lambda: time.perf_counter() - 9, sleep=time.sleep)
+    samples = replay_tap(stopped, drained, clock)
+    with patch.object(speakers, "time", clock):
+        s.speakers.start(1, lambda: s.state == "live", tap=lambda skip: Fake(take=samples.__next__, close=lambda: None))
+        check("the speaker listener started", until(lambda: s.speakers.on, 3))
+        says[0] = ""; Tap.put(tone(3, 440)); until(lambda: s.host.listen.full.n > 3 * FULL, 4); time.sleep(1); page[0] = True; threading.Thread(target=bar, daemon=True).start(); r, q = asks("loop the last two seconds")
+        check("the speaker listener hears the replay", until(lambda: h.now and s.speakers.others(), 3), (r, h.now))
+        page[0] = False
+        yes(True)
+        s.host.stop()
+        check("Stop ends replay but its words still count", h.now is None and s.speakers.own is None and s.speakers.others())
+        stopped.set()
+        check("the speaker listener processed the silence", drained.wait(3 * soak.SLOW) and not s.speakers.others(), s.speakers.failed)
+    yes(False)
     s.end("", s.call); check("the call ends: it goes on, as the bar shows", h.on and Tap.open == 1); h.end(); r, q = asks("tell me when they say Priya"); (soak.OUT / "data/settings.json").write_text('{"listen": false}', "utf-8"); check("he turns the switch off that stood for his yes: it ends and says so", not q and until(lambda: not h.on, 4) and until(lambda: any("switched off" in m["text"] for m in pushed("saying")), 2), (r, q))
     s.close(); check("closed", until(lambda: not Tap.open, 2) and not h.on)
     s = begin("none"); h = s.host.hearsay; s.notes.add("Call me Priya"); hearsay.tongue.code = "de"; soak.how(steps=[{"do": "hearsay", "for": ["my name"]}, dict(do="done")]); r, q = asks("sag mir Bescheid, wenn mein Name f\u00e4llt", True); hearsay.tongue.code = "en"; check("in another language: through the brain, and he is asked", h.on and q, (r, q)); s.close()

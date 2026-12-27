@@ -2,7 +2,7 @@ import Foundation
 
 /// Password managers. What is in them is nobody's business, also not a brain's. An app is known by its identifier, a page in a browser by its address or its title.
 struct Vaults: Sendable {
-    private static let apps: Set<String> = ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.Passwords.MenuBarExtra", "in.sinew.Enpass-Desktop"]
+    private static let apps: Set<String> = ["com.apple.Passwords", "com.apple.keychainaccess", "com.apple.Passwords.MenuBarExtra", "in.sinew.Enpass-Desktop", "com.apple.SecurityAgent", "com.outercorner.Secrets", "com.outercorner.Secrets4", "org.padloc.client", "com.buttercup.desktop"]
     private static let makers = Rule(#"1password|agilebits|bitwarden|vaultwarden|lastpass|dashlane|nordpass|keepass|keepersecurity|callpod|enpass|roboform|strongbox|proton\.pass"#, .caseInsensitive)
     func contains(_ bundle: String) -> Bool { Self.apps.contains(bundle) || Self.makers.has(bundle) }
 
@@ -21,7 +21,7 @@ struct Vaults: Sendable {
         if titles.has(title) { return true }
         let t = url.lowercased()
         if t.hasPrefix("about:logins") { return true }
-        guard let c = URLComponents(string: t.contains("//") ? t : "https://" + t), let h = c.host, !h.isEmpty else { return false }
+        guard let c = URLComponents(string: t.contains("//") ? t : "https://" + t), let h = c.host.map({ $0.hasSuffix(".") ? String($0.dropLast()) : $0 }), !h.isEmpty else { return false }
         if sites.contains(h) || sites.contains(where: { h.hasSuffix("." + $0) }) { return true }
         for own in [".1password.com", ".1password.eu", ".1password.ca"] where h.hasSuffix(own) { return !open.contains(String(h.dropLast(own.count))) }
         return paths.start((h.hasPrefix("www.") ? String(h.dropFirst(4)) : h) + c.path) != nil
