@@ -2132,6 +2132,10 @@ class Session:
             # "no, use the blue one" into an unrelated job with new authority.
             new = re.sub(r"^(?:(?:actually|instead|now|please|hey|just|ok|okay|can you|could you|would you|will you|i (?:need|want) you to|i'd like you to|go ahead and|switch gears|new task|real quick) )+", "", line)
             change = re.match(r"^(?:open|launch|switch (?:over )?to|go to|bring up|pull up|show me|look up|search for|google|find me|start|play|pause|resume|set (?:a|an) (?:timer|alarm|reminder)|remind me|scroll|turn (?:up|down)|mute|unmute|take a screenshot|what time is it)\b", new)
+            # Quoted or incomplete reminders can mention cancelling the
+            # current job. Only a complete timer is independently actionable.
+            if new.startswith("remind me ") and getattr(reflex.find(new, None), "kind", None) != "timer":
+                return False
             # An explicit switch can name a complex task in its own words.
             # Keep corrections, literal text and scheduled work on their normal routes.
             if not change and re.match(r"^(?:(?:hey|please|actually|okay|ok) )*(?:switch gears|instead|new task) ", line):
