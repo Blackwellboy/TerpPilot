@@ -59,6 +59,59 @@ import Testing
         #expect(!asked && other.did.isEmpty)
     }
 
+    @Test func aReadOnlySummaryCannotBypassAPendingCreateAfterRestart() async {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (form, first) = launch(store, window: 1)
+        _ = await first.run(goal, direct: true)
+        #expect(form.pressed == [3])
+
+        let (summary, retry) = launch(store, window: 2, receipt: true)
+        summary.url = "https://console.example.test/instances/review"
+        summary.title = "Review instance"
+        summary.rows[0] = Row(id: 1, kind: .text, label: "Image: Debian", web: true)
+        summary.rows[1] = Row(id: 2, kind: .text, label: "Boot disk: 20 GB", web: true)
+        var approved = false
+        retry.approve = { _ in approved = true; return true }
+        let result = await retry.run(goal, direct: true)
+        #expect(!approved && summary.did.isEmpty)
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: ["database list", "changed URL", "changed image", "same instance"])
+    func onlyAnIntactMatchingReviewCanClearAnInstanceWarning(_ mode: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (form, first) = launch(store, window: 1)
+        form.rows[2].label = "Create instance"
+        _ = await first.run(goal, direct: true)
+        #expect(form.pressed == [3])
+        let journal = CreationJournal(store: store), site = "https://console.example.test:443"
+        let pending = try #require(try journal.pending(on: site, resource: .compute))
+
+        let (page, review) = launch(store, window: 2)
+        if mode == "database list" {
+            page.title = "Database list"
+            page.url = "https://console.example.test/databases"
+            page.rows[0] = Row(id: 1, kind: .popup, label: "Filter by region", value: "All", web: true)
+            page.rows[1] = Row(id: 2, kind: .text, label: "Database list", web: true)
+        }
+        var reviews = 0, approvals = 0
+        review.reviewCreation = { _ in
+            reviews += 1
+            if mode == "changed URL" { page.url = "https://console.example.test/other-project/instances/new" }
+            if mode == "changed image" { page.rows[0].value = "Fedora" }
+            return true
+        }
+        review.approve = { _ in approvals += 1; return true }
+        _ = await review.run(mode == "database list" ? "Create a database here." : goal, direct: true)
+        #expect(approvals == 0 && page.did.isEmpty)
+        if mode != "database list" { #expect(reviews == 1) }
+        let remaining = try journal.pending(on: site, resource: .compute)
+        if mode == "same instance" { #expect(remaining == nil) }
+        else { #expect(remaining == pending) }
+    }
+
     @Test func aChangedReviewTabCannotClearTheEarlierWarning() async {
         let store = temporary()
         defer { try? FileManager.default.removeItem(at: store.folder) }
@@ -86,8 +139,8 @@ import Testing
 
         let (page, review) = launch(store, window: 2, receipt: true)
         var reviews = 0, approvals = 0
-        review.reviewCreation = { site in
-            #expect(site == "https://console.example.test:443")
+        review.reviewCreation = { question in
+            #expect(question.site == "https://console.example.test:443" && question.resource == .compute)
             reviews += 1
             return true
         }

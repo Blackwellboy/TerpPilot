@@ -170,7 +170,7 @@ public final class Pilot: @unchecked Sendable {
     public var approve: (String) async -> Bool = { _ in false }
     public var creationJournal: CreationJournal?
     /// A separate local click can clear a warning. It can never approve a submission.
-    public var reviewCreation: (String) async -> Bool = { _ in false }
+    public var reviewCreation: (CreationJournal.Review) async -> Bool = { _ in false }
     public var emit: (Event) -> Void = { _ in }
     /// Is there room for one more thing to wait for?
     public var room: (Watch) async -> Bool = { _ in true }
@@ -1433,13 +1433,19 @@ public final class Pilot: @unchecked Sendable {
                 guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
                 if let earlier = try journal.pending(on: site, resource: WebCreation.resourceKind(button)) {
                     try check()
-                    guard !guest, desktop.current()?.key == s.key, !s.partial,
+                    guard !guest, desktop.current()?.key == s.key, (try? s.readAll()) != nil, !s.partial,
+                          Gate.webCreation(step, s) == button,
                           let tab = try? WebCreation.selectedTab(s), tab != .unavailable,
                           WebCreation.site(s) == site, desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
-                    let reviewed = await reviewCreation(site)
+                    let kind = WebCreation.resourceKind(button) ?? WebCreation.resourceKind(s.title)
+                    let question = try journal.review(earlier, on: site, context: kind, page: s.url)
+                    let before = try signature(step, s)
                     try check()
-                    guard reviewed, desktop.current()?.key == s.key, (try? s.read()) != nil, !s.partial,
+                    let reviewed = await reviewCreation(question)
+                    try check()
+                    guard reviewed, desktop.current()?.key == s.key, (try? s.readAll()) != nil, !s.partial,
                           (try? WebCreation.selectedTab(s)) == tab, WebCreation.site(s) == site,
+                          Gate.webCreation(step, s) == button, try signature(step, s) == before, !s.partial,
                           desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
                     try check()
                     guard try journal.resolve(earlier) else { throw Unsure(WebCreation.uncertain) }
@@ -1508,7 +1514,8 @@ public final class Pilot: @unchecked Sendable {
             var creation = WebCreation(s, button: button, goal: spoken, tab: submission.tab)
             if let journal = creationJournal {
                 guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
-                let hold = try journal.reserve(on: site, resource: WebCreation.resourceKind(button))
+                let hold = try journal.reserve(on: site, resource: WebCreation.resourceKind(button),
+                                               context: WebCreation.resourceKind(s.title), page: s.url)
                 reservation = hold
                 creation.entry = hold.entry
                 do { try check() } catch {

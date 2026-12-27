@@ -12,11 +12,20 @@ public struct CreationJournal: Sendable {
 
     public init(store: Store) { folder = store.folder }
 
-    enum Resource: String, Codable { case compute, database, cluster, deployment }
+    public enum Resource: String, Codable, Sendable { case compute, database, cluster, deployment }
+
+    public struct Review: Sendable {
+        public let site: String
+        public let resource: Resource?
+    }
 
     struct Entry: Codable, Equatable {
         let site: String
         let resource: Resource?
+        // A title can narrow which warning may be reviewed. It must never
+        // authorize a second press, so matches() still uses only the button.
+        let context: Resource?
+        let page: String?
         let id: UUID
     }
 
@@ -77,15 +86,31 @@ public struct CreationJournal: Sendable {
         return matches.first
     }
 
+    func review(_ entry: Entry, on origin: String, context: Resource?, page: String) throws -> Review {
+        let gate = try lock()
+        defer { try? gate.close() }
+        let state = try read()
+        guard state.pending.contains(entry), entry.site == state.tag(origin) else { throw Self.unavailable }
+        let expected = entry.resource ?? entry.context
+        if let expected {
+            guard expected == context else { throw Unsure(WebCreation.uncertain) }
+        } else {
+            // With no reliable resource name, only the original page can clear it.
+            guard !page.isEmpty, entry.page == state.tag("page " + page) else { throw Unsure(WebCreation.uncertain) }
+        }
+        return Review(site: origin, resource: expected)
+    }
+
     /// Reserve after approval, before dispatch. Keep the hold until the press
     /// returns or throws. Closing the hold never removes the warning.
-    func reserve(on origin: String, resource: Resource? = nil) throws -> Hold {
+    func reserve(on origin: String, resource: Resource? = nil, context: Resource? = nil, page: String = "") throws -> Hold {
         let gate = try lock()
         do {
             var state = try read()
             let site = state.tag(origin)
             guard state.matches(site, resource).isEmpty else { throw Unsure(WebCreation.uncertain) }
-            let entry = Entry(site: site, resource: resource, id: UUID())
+            let tag = resource == nil && context == nil && !page.isEmpty ? state.tag("page " + page) : nil
+            let entry = Entry(site: site, resource: resource, context: context, page: tag, id: UUID())
             state.pending.append(entry)
             try write(state)
             return Hold(entry: entry, gate: gate)

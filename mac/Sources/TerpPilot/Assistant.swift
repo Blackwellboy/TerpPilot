@@ -306,7 +306,7 @@ struct MCPSession {
             await self?.approveAction(what) ?? false
         }
         pilot.creationJournal = CreationJournal(store: store)
-        pilot.reviewCreation = { [weak self] site in await self?.reviewEarlierCreation(site) ?? false }
+        pilot.reviewCreation = { [weak self] question in await self?.reviewEarlierCreation(question) ?? false }
         pilot.room = { [weak self] w in await MainActor.run { self.map { $0.watches.count < 12 || $0.watches.contains { $0.same(as: w) } } ?? false } }
         ears.heard = { [weak self, weak ears = self.ears] text, age in
             guard let current = ears?.latest, current.age == age, current.text == text else { return }
@@ -1680,10 +1680,18 @@ struct MCPSession {
     @ObservationIgnored private var admission: UUID?
     @ObservationIgnored private var creationQuestion: UUID?
 
-    private func reviewEarlierCreation(_ site: String) async -> Bool {
-        await ask("An earlier Create on \(site) is unconfirmed. Have you checked the resource list? Click Yes to clear the warning. This won't submit a new request.",
-                  caption: "Eine frühere Erstellung auf \(site) ist unbestätigt. Haben Sie die Ressourcenliste geprüft? Mit Ja schließen Sie die Warnung. Es wird kein neuer Auftrag gesendet.",
-                  reviewingCreation: true)
+    private func reviewEarlierCreation(_ review: CreationJournal.Review) async -> Bool {
+        let list: (String, String)
+        switch review.resource {
+        case .compute: list = ("instances and servers", "Instanzen und Server")
+        case .cluster: list = ("clusters", "Cluster")
+        case .database: list = ("databases", "Datenbanken")
+        case .deployment: list = ("deployments", "Bereitstellungen")
+        case nil: list = ("resources", "Ressourcen")
+        }
+        return await ask("An earlier Create on \(review.site) is unconfirmed. Have you checked the list of \(list.0)? Click Yes to clear the warning. This won't submit a new request.",
+                         caption: "Eine frühere Erstellung auf \(review.site) ist unbestätigt. Haben Sie die Liste für \(list.1) geprüft? Mit Ja schließen Sie die Warnung. Es wird kein neuer Auftrag gesendet.",
+                         reviewingCreation: true)
     }
     private func approveAction(_ what: String) async -> Bool {
         let skill = GermanText.approvalIsSkill
