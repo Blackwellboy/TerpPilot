@@ -249,8 +249,13 @@ def switch_during_use():
     root = HOME / "during-use"
     a, b = root / "first", root / "second"
     draft = "NAME: Lamp note\nDESCRIPTION: Write a lamp note.\nTEXT:\nKeep this private."
+    owners, retired = [], []
+    def writer(role, *, whose):
+        owners.append(whose)
+        return Fake(ask=lambda prompt: dict(final=draft))
     host = Fake(data=root, said="make a skill for writing lamp notes", terppilot=Fake(guest=None, open=False, goal="", check=lambda: None),
-                push=lambda **k: None, log=lambda *a, **k: None, approve=lambda *a, **k: True, brain=lambda role: Fake(ask=lambda prompt: dict(final=draft)))
+                push=lambda **k: None, log=lambda *a, **k: None, approve=lambda *a, **k: True,
+                brain=writer, forget=lambda owner, *, finished: retired.append((owner, finished)))
     with patch.object(skills, "PLACES", [a, b]), patch.object(skills, "NEW", [(root, a, "First"), (root, b, "Second")]), patch.object(parts, "asked", return_value=""):
         put("release-notes", NOTES, a)
         s = skills.Skills(host)
@@ -286,6 +291,8 @@ def switch_during_use():
         draft = draft.replace("Keep this private.", "Replacement text.")
         with patch.object(pc, "keep", during_write):
             why(lambda: s.make("lamp-note"))
+        check("replacement uses a fresh writer and retires both drafts", len(owners) == 2 and None not in owners
+              and owners[0] is not owners[1] and retired == [(owner, True) for owner in owners])
         fresh = skills.Skills(host)
         copies = {str(at / "lamp-note") for at in (a, b)}
         check("off during replacement stays off for both copies after restart", copies <= s.off and copies <= fresh.off and not copies.intersection(fresh.yes)
