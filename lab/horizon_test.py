@@ -659,6 +659,102 @@ class Turns(unittest.TestCase):
                     self.assertNotIn("Finished", result["say"])
                     self.assertFalse(result.get("proof"))
 
+    def test_navigation_cannot_leave_an_incomplete_batch_and_claim_success(self):
+        for step in (dict(do="open", app="Notepad"), dict(do="go", url="https://practice.invalid/elsewhere"),
+                     dict(do="window", window=2), dict(do="tab", id=2)):
+            with self.subTest(step=step):
+                w, other = Stage(), Stage()
+                w.mark("Rendered layers 3/12")
+                other.title, other.url = "Unrelated", "https://practice.invalid/elsewhere"
+                if step["do"] in ("open", "window"):
+                    other.at = dict(pid=2, window_id=9)
+                p, d = planner(w, lambda _: [dict(step, say="Finished.")])
+                p.brain.max_calls = 3
+                navigate = Mock(return_value=other)
+                d.open = d.go = d.view = d.tab = navigate
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                navigate.assert_not_called()
+                self.assertIn(result["status"], ("unproven", "unverified"))
+                self.assertNotIn("Finished", result["say"])
+                self.assertFalse(result.get("proof"))
+
+    def test_an_unrelated_render_count_still_allows_opening_an_app(self):
+        w, other = Stage(), Stage()
+        w.mark("Rendered layers 3/12")
+        other.title, other.at = "Notepad", dict(pid=2, window_id=9)
+        p, d = planner(w, lambda _: [dict(do="open", app="Notepad", say="Opened.")])
+        d.open = Mock(return_value=other)
+        p.brain.max_calls = 2
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Open Notepad", w, pilot.LOCAL_TURNS, d)
+        d.open.assert_called_once_with("Notepad")
+        self.assertEqual(result["status"], "done")
+
+    def test_batch_activation_keys_cannot_press_after_the_total(self):
+        for key in ("enter", "space"):
+            for queued in (False, True):
+                with self.subTest(key=key, queued=queued):
+                    w = Stage()
+                    w.mark("Rendered layers 3/12")
+                    w.rows[1]["focused"] = True
+
+                    def click(row):
+                        w.did.append(row["label"])
+                        w.mark("Rendered layers 12/12")
+
+                    def plan(text):
+                        if len(p.brain.prompts) > 1:
+                            return [dict(do="done", expect=[dict(shows="Rendered layers 12/12")])]
+                        if not queued:
+                            w.mark("Rendered layers 12/12")  # The app finished while the planner answered.
+                        return ([dict(do="click", id=1)] if queued else []) + [dict(do="key", keys=key), dict(do="look")]
+
+                    w.click = click
+                    p, d = planner(w, plan)
+                    p.brain.max_calls = 3
+                    with patch.object(pilot, "time", PageClock()):
+                        p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                    self.assertEqual(w.did, ["Adjust"] if queued else [])
+                    self.assertEqual(w.words, "Rendered layers 12/12")
+
+    def test_batch_activation_keys_can_finish_unless_stopped_on_the_final_read(self):
+        for key in ("enter", "space"):
+            for stop in (False, True):
+                with self.subTest(key=key, stop=stop):
+                    w = Stage()
+                    w.mark("Rendered layers 11/12")
+                    w.rows[1]["focused"] = True
+
+                    def press(name):
+                        w.did.append((name, w.words))
+                        w.mark("Rendered layers 12/12")
+
+                    def stop_on_read():
+                        p.halted = True
+                        return w
+
+                    def plan(text):
+                        if len(p.brain.prompts) == 1:
+                            return [dict(do="key", keys=key), dict(do="look")]
+                        return [dict(do="done", expect=[dict(shows="Rendered layers 12/12")])]
+
+                    w.key = press
+                    if stop:
+                        # Arm Stop only after the key is ready for its last pre-dispatch read.
+                        w.stir = lambda: setattr(w, "read", stop_on_read)
+                    p, d = planner(w, plan)
+                    p.brain.max_calls = 3
+                    with patch.object(pilot, "time", PageClock()):
+                        result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                    if stop:
+                        self.assertTrue(p.halted)
+                        self.assertEqual((result["status"], w.did, w.words), ("stopped", [], "Rendered layers 11/12"))
+                    else:
+                        self.assertEqual(w.did, [(key, "Rendered layers 11/12")])
+                        self.assertEqual((result["status"], w.words), ("done", "Rendered layers 12/12"))
+                        self.assertEqual(result["proof"], [dict(shows=w.words)])
+
     def test_a_finished_batch_discards_the_next_queued_click(self):
         w = Stage()
         w.mark("Rendered layer 11")
