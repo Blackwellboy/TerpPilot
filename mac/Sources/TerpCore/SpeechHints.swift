@@ -6,6 +6,15 @@ public struct SpeechHints: Sendable {
     public let names: [String]
     public let current: @Sendable () -> Bool
 
+    /// Retire the previous lookup before reopening the listener. A fresh
+    /// request must be made after the microphone and the cut have changed.
+    public static func setMuted(_ muted: Bool, on ears: Ears, reload: () -> Void) {
+        ears.revokeHints()
+        ears.muted = muted
+        ears.cut()
+        if !muted { reload() }
+    }
+
     final class Wake: @unchecked Sendable {
         private let lock = NSLock()
         private var asked = false
@@ -20,20 +29,29 @@ public struct SpeechHints: Sendable {
 
     public static func read(app: String, bundle: String, routines: [String], closed: Closed,
                             trusted: @escaping @Sendable () -> Bool,
+                            finderWindows: (@Sendable () -> Int?)? = nil,
                             window: @escaping @Sendable () -> Screen?, apps: () -> [String]) -> SpeechHints? {
-        read(app: app, bundle: bundle, routines: routines, closed: closed, trusted: trusted, window: window,
+        read(app: app, bundle: bundle, routines: routines, closed: closed, trusted: trusted, finderWindows: finderWindows, window: window,
              apps: apps, wake: { ($0 as? AXScreen)?.wakeForHints() == true })
     }
 
     static func read(app: String, bundle: String, routines: [String], closed: Closed,
-                     trusted: @escaping @Sendable () -> Bool, window: @escaping @Sendable () -> Screen?,
+                     trusted: @escaping @Sendable () -> Bool, finderWindows: (@Sendable () -> Int?)? = nil,
+                     window: @escaping @Sendable () -> Screen?,
                      apps: () -> [String], wake: (Screen) -> Bool) -> SpeechHints? {
         let rules = closed.all
         guard !Task.isCancelled, !bundle.isEmpty, !MacDesktop.offLimits(bundle),
               closed.cover(app: app, bundle: bundle, title: "", browser: false) == nil else { return nil }
         let check: @Sendable () -> Bool
         let rows: [Row]
-        if trusted() {
+        if let finderWindows {
+            // A missing screen alone is inconclusive. Only a verified empty
+            // Finder desktop can take this path, never a failed window read.
+            guard bundle == "com.apple.finder" else { return nil }
+            check = { !Task.isCancelled && closed.all == rules && trusted() && finderWindows() == 0 }
+            guard check() else { return nil }
+            rows = []
+        } else if trusted() {
             guard let s = window(), s.bundle == bundle, !s.isClosed, !Task.isCancelled else { return nil }
             // AX flattens the title during read(). Compare the two raw
             // snapshots exactly, even if two documents differ only in spacing.
