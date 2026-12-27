@@ -1516,6 +1516,59 @@ def offline_steering_does_not_widen_consent():
         if s.steer("Open Notepad", time.perf_counter(), confirmed=True) or s.steer("Faster", time.perf_counter()): return False
     return True
 
+def steering_replay_keeps_only_the_new_command():
+    # The service can repeat the active order or a hint already heard here.
+    # Only the new command should take the hands, once, in either event order.
+    game, hint, command = "Play this bot.", "Faster, bro.", "Open Calculator."
+    ok = True
+    for first, preview in ((game, ""), (game, command), (hint, hint), ("", command)):
+        for final_first in (False, True):
+            s = steer_game()
+            s.active = s.going.text = game
+            s.handed = words.clean(game)
+            if preview:
+                now = time.perf_counter()
+                s.here(preview, now - .4, now)
+                ok &= not s.terppilot.halted and s.jobs.empty()
+                ok &= s.terppilot.live_task.fast == (preview == hint)
+            text = (first + " " + command).strip()
+            if final_first:
+                hear(s, text)
+                hand(s, text)
+            else:
+                part(s, text)
+                hand(s, text)
+                s.on_voice("heard", dict(text=text, final=True))
+            hand(s, text)   # a duplicate tool request is not a second utterance
+            ok &= s.terppilot.halted and s.terppilot.live_task.switched
+            ok &= [j[1] for j in s.jobs.queue] == [command]
+    return ok
+
+
+def a_final_hint_belongs_only_to_the_task_that_heard_it():
+    from app import Head, LiveTask
+    ok = True
+    for next_task in ("", "Draft a report."):
+        s = steer_game()
+        hint = "Faster, bro."
+        hear(s, hint)       # no local preview or tool request before the game ends
+        ok &= s.terppilot.live_task.fast and s.jobs.empty()
+        s.active = s.going = s.terppilot.live_task = None
+        if next_task:
+            # Normal completion does not bump the Stop epoch.
+            s.active, s.going = next_task, Head(next_task)
+            s.going.begun, s.going.ended = True, time.perf_counter()
+            s.terppilot.live_task = LiveTask(s.epoch)
+        hand(s, hint)
+        ok &= s.jobs.empty() and not s.terppilot.halted
+        if next_task:
+            ok &= not s.terppilot.live_task.fast and not s.going.added
+            hear(s, hint)   # saying it again to the next task is intentional
+            hand(s, hint)
+            ok &= s.terppilot.live_task.fast and not s.going.added and s.jobs.empty()
+    return ok
+
+
 def new_command_takes_the_hands():
     s, did = working(long="chess", takes=15, think=.01)
     game = "Win this game of chess."
@@ -2343,6 +2396,7 @@ TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
 TESTS += (a_spent_turn_without_a_final_does_not_take_the_next_request, a_spent_turn_keeps_a_real_continuation, a_visible_result_retires_the_earlier_answer)
 TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
+TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

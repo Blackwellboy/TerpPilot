@@ -1991,7 +1991,11 @@ class Session:
             joined = words.continued(earlier, text)
             if words.SHUT_IT.fullmatch(joined):
                 text, earlier = joined, ""
-        if (not quoted and self.steer(text, began)) or self.adds(text, began, ended):
+        if not quoted and self.steer(text, began):
+            with self.lane:
+                self.handed = words.clean(text)
+                return self.spend(text, ended)
+        if self.adds(text, began, ended):
             return self.spend(text, ended)
         if words.has_order(text):               # that is how loud he is, see far()
             self.near = (self.near + self.ears.level) / 2 if self.near else self.ears.level
@@ -2827,7 +2831,14 @@ class Session:
             # These words were not just spoken: the voice is only asking again. Never run a request twice.
             self.log("repeat", text=text)
             return self.tell_again()
-        if more and len(new) < len(said):
+        if (more and new == said and last == words.clean(self.active or "")
+                and getattr(self.terppilot, "live_task", None) and not words.quotes(self.active)):
+            # Some backends repeat the whole active job in BOTH the transcript
+            # and the tool request. Keep the exact newly spoken command only.
+            suffix = words.tail(text, len(said) - len(last))
+            if words.clean(suffix) == said[len(last):] and words.has_order(suffix):
+                text = suffix
+        elif more and len(new) < len(said):
             text = self.without(words.tail(text, len(said) - len(last)))      # the user simply went on talking
         text = text.lstrip(" .,;:!?\u2014-")
         self.handed, self.since, self.taken, self.kept, self.put_off = said, [], len(self.turn), "", []
@@ -3129,7 +3140,13 @@ class Session:
         if not p and not preview and not stale() and not self.alone:
             # A realtime backend can finish a transcript without ever emitting
             # a tool handoff. Only in-place hints can run from that event.
-            self.steer(text, began)
+            with self.lane:
+                if not stale() and self.steer(text, began):
+                    # A final can precede the service handoff by an entire
+                    # task. Consume this span now, like a local voice claim.
+                    said = words.clean(text)
+                    if said and self.turn[self.taken:] == said:
+                        self.handed, self.taken = said, len(self.turn)
         if not p or stale():
             return
         asked, put = p.get("at"), p.get("put")
