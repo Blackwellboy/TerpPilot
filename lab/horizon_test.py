@@ -310,6 +310,32 @@ class Turns(unittest.TestCase):
                 self.assertEqual(w.did, [button] * (4 if stop else 12))
                 self.assertEqual(result["status"], "stopped" if stop else "done", result["say"])
 
+    def test_native_timecode_caption_is_not_a_second_field(self):
+        goal = "Use Next cue until Cue start reads 00:00:12."
+        w = rig.Native(dict(role="Text", label="Cue start"),
+                       dict(role="Edit", label="Cue start", value="00:00:00"),
+                       dict(role="Button", label="Next cue"),
+                       dict(role="Edit", label="Playback clock", value="00:00:00"),
+                       title="Subtitle editor", app="practice.exe", url="")
+        step, progress = dict(do="click", id=3), horizon.Progress(w)
+        for n in range(1, 13):
+            prior = progress.before(w, step, goal, "")
+            self.assertIsNotNone(prior)
+            actions = [(step, prior)]
+            w.rows[4]["value"] = f"00:00:{n:02}"
+            self.assertFalse(progress.checked_clock(w, actions))
+            w.rows[2]["value"] = f"00:00:{n:02}"
+            self.assertFalse(progress.update(w, True, [], 0))
+            if n == 1:
+                with patch.object(w, "read_out", False, create=True):
+                    self.assertIsNone(progress.before(w, step, goal, ""))
+                    self.assertFalse(progress.checked_clock(w, actions))
+                for change in (dict(role="Edit"), dict(value="00:00:03"), dict(role="Button", label="Next cue")):
+                    with patch.dict(w.rows[1], change):
+                        self.assertIsNone(progress.before(w, step, goal, ""), change)
+                        self.assertFalse(progress.checked_clock(w, actions), change)
+            self.assertTrue(progress.checked_clock(w, actions))
+
     def test_only_a_closer_matching_timecode_counts(self):
         goal = "Use Next cue until Cue start reads 00:00:12."
         w, step = Stage(), dict(do="click", id=1)
