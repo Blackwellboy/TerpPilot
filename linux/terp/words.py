@@ -206,7 +206,7 @@ _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|son
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|shut (?:it )?down|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
-_REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel"}
+_REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel", "stop", "type", "write"}
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
 _TINY = frozenset("hi no ok up go on in so do yo ya me we it ai tv pc hm x ja si oui".split())
@@ -291,21 +291,24 @@ def whole(begun: str, rest: str) -> str:
             return first + " " + rest.strip()       # a title can start with "What" or "No"
         if not after or is_stop(rest) or is_goodbye(rest):
             return rest
-        # "Send it" and "delete it" can sound like approval. In a reminder
-        # they name the future action. A correction starts with its own words.
+        # A future action can sound like an answer ("send it") or a new
+        # command ("please type hello"). Never hand it to the quick path.
         reminder = bool(missing and missing["reminder"])
         if reminder:
             action = re.sub(r"^(?:(?:please|just) )+", "", after)
             if action.startswith("to "):
                 return first + " " + rest.strip()
-            if action.partition(" ")[0] in _REMINDER_ACTIONS:
+            verb, _, tail = action.partition(" ")
+            if verb in ("stop", "cancel"):
+                # "Stop. Open Files" is separate, "Stop at the next stop." isn't.
+                if not tail or re.match(r"(?i)\s*(?:(?:please|just)\W+)*(?:stop|cancel)\s*[,.;:!?…–—]", rest):
+                    return rest
+            if verb in _REMINDER_ACTIONS:
                 return first + " to " + rest.strip()
         # Remove only the comparison connector. A separate "no" or
         # "instead, open Files" still cancels the incomplete search.
         answer = re.sub(r"(?i)\s+instead\s+of\s+", " ", rest) if lookup else rest
-        if verdict(answer):
-            return rest
-        if _RESTART.match(after) and not (reminder and re.match(r"^(?:type|write)\b", after)):
+        if verdict(answer) or _RESTART.match(after):
             return rest
         if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
             return first + " " + rest.strip()
