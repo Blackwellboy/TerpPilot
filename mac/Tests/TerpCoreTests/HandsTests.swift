@@ -1698,7 +1698,7 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
 
     @Test(arguments: ["winner", "draw", "changed", "stop", "different window", "missing score", "not installed",
                       "same ply", "conflicting ply", "conflicting mate", "partial first", "failed second",
-                      "result missing", "result changed", "result earlier", "result stable", "result named"])
+                      "result missing", "result changed", "result changed score", "result earlier", "result stable", "result named"])
     func openOneNamedAppOnlyAfterTheRequestedChessReport(_ mode: String) async {
         let s = blank(), desk = Desk(s), app = Fake([])
         app.app = "Calculator"; app.bundle = "test.calc"; app.key = 2; app.ownerPID = 24
@@ -1736,13 +1736,14 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
             }
             if report && mode != "result named" {
                 var words: [(String, Double, Double)] = [("Game over", 300, 100)]
-                if mode != "result missing" { words.append((mode == "result changed" && reads > 1 ? "1-0" : "0-1", 300, 140)) }
+                if mode != "result missing" { words.append((mode.hasPrefix("result changed") && reads > 1 ? "1-0" : "0-1", 300, 140)) }
                 return see(words, 160)
             }
             let winner = mode == "draw" ? "Stalemate" : "White won"
             return see([(mode == "changed" && reads > 1 ? "Black won" : winner, 300, 100)], 160)
         }
-        let task = report ? "Play chess, tell me the result, then open Calculator." :
+        let task = mode == "result changed score" ? "Play chess and tell me the final score. Then launch Calculator." :
+            report ? "Play chess, tell me the result, then open Calculator." :
             mode == "missing score" ? "Play chess and tell me the final score. Then launch Calculator." :
             "Play chess, tell me who won, then open Calculator."
         let partial = await p.run(task, quick: true, direct: true)

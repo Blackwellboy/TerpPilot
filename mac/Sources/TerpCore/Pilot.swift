@@ -2028,6 +2028,12 @@ public final class Pilot: @unchecked Sendable {
                     guard let shared = board.sharedResult(held.line, ending: s.partial ? .unknown : held.ending,
                                                          replacing: lastStatus, pending: held.first, middle: held.middle,
                                                          requirePosition: nextApp != nil) else {
+                        // A stable banner can outlive a changing score. Report only
+                        // the banner and the missing score. Never hand off on this path.
+                        if wantsScore, nextApp == nil, !s.partial, held.middle == nil,
+                           board.confirms("Game over", replacing: lastStatus, pending: held.first) {
+                            return reportMatch("Game over", ending: .unknown, mate: nil, score: nil)
+                        }
                         return finish(.unproven, "I couldn't confirm the result on the chessboard.")
                     }
                     let mate = held.mate.flatMap { notation in
