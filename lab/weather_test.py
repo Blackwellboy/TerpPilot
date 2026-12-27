@@ -55,14 +55,20 @@ def forecast():
 class Service(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path); q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        how = mode["how"]       # a delayed request must not inherit the next case
         asked.append(dict(path=url.path, q=q, agent=self.headers["User-Agent"]))
-        if mode["how"] == "hangs": gate.wait(30)
+        if how == "hangs": gate.wait(30)
         if url.path == "/towns":
-            body = dict(results=[p for p in PLACES if p["name"].casefold().startswith(q["name"].casefold())]) if mode["how"] != "empty" else {}
+            body = dict(results=[p for p in PLACES if p["name"].casefold().startswith(q["name"].casefold())]) if how != "empty" else {}
         else:
-            body = {} if mode["how"] == "empty" else forecast()
-        self.send_response(500 if mode["how"] == "broken" else 200); self.end_headers()
-        self.wfile.write(b"<html>sign in to this wifi</html>" if mode["how"] == "wifi" else json.dumps(body).encode())
+            body = {} if how == "empty" else forecast()
+        try:
+            self.send_response(500 if how == "broken" else 200); self.end_headers()
+            self.wfile.write(b"<html>sign in to this wifi</html>" if how == "wifi" else json.dumps(body).encode())
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # Only the two deliberately stalled requests outlive their clients.
+            if how != "hangs":
+                raise
 
     def log_message(self, *a): pass
 
@@ -283,6 +289,10 @@ def research():
     for question in (goal, spooler, "Look up on the web how to stop a service on Windows?",
                      "Use web search to explain how to mute Discord", "Use web search to explain how to stop the spooler",
                      "Use web search to explain how to switch to the next tab",
+                     "Use web search to explain how to apply for college next year",
+                     "Use web search to explain how to finally fix Bluetooth audio delay",
+                     "Use web search to explain how to stop the Windows Update service",
+                     "Use web search to explain how to fix audio dropouts after volume changes",
                      "Look up on the web how to place a window next to another",
                      "Use web search to learn how to stop a nosebleed.", "Look up on the web how to make a paper plane?",
                      "hey terp pilot can you use web uh search to explain how to update Windows please"):
@@ -291,7 +301,8 @@ def research():
     check("a real Stop still cancels", app.words.is_stop("Stop now") and app.words.called_off("Stop now") == "")
     for topic in ("stop the spooler", "reset the Windows print queue"):
         for tail in ("next mute Discord", "then mute Discord", "next restart Chrome", "afterwards mute Discord",
-                     "followed by mute Discord", "finally mute Discord", "please mute Discord", "now switch tabs"):
+                     "followed by mute Discord", "finally mute Discord", "please mute Discord", "now switch tabs",
+                     "next send a message", "after volume up", "next volume fifty"):
             mixed = f"Use web search to explain how to {topic} {tail}"
             check("leave a second instruction to the planner: " + mixed, not app.words.web_question(mixed))
     for topic in ("stop", "stop now", "stop the search", "stop the web lookup", "stop the current task", "stop the service stop",

@@ -803,13 +803,16 @@ def web_question(text):
     if not match or wants_drawing(text):
         return False
     topic = match[1]
-    # "Next, mute Discord" is another instruction even if dictation drops
-    # the comma. "The next page" and "next to" can still describe the topic.
-    if re.search(r"\b(?:afterwards?|finally|lastly|meanwhile|followed by)\b|"
-                 r"(?<!\bthe )(?<!\bto )\bnext (?!to\b|time$)", topic):
-        return False
-    if any(wants_it_done(topic[m.end():]) for m in re.finditer(r"\b(?:next|please|now|plus|before|after|later|while) +", topic)):
-        return False
+    # A sequence needs an action on both sides. "Finally fix ..." starts
+    # the topic, and "next year" supplies a date, not another command.
+    for join in re.finditer(r"(?<= )(?:next|afterwards?|finally|lastly|meanwhile|followed by|please|now|plus|before|after|later|while) +", topic):
+        tail = topic[join.end():]
+        # ORDER accepts bare 'volume'. With more words, look for a control
+        # or a level before treating a timing clause as a volume command.
+        if tail.startswith("volume ") and not re.match(r"volume (?:up|down|to|at|on|\d+)\b", " ".join(numbers(tail))):
+            continue
+        if wants_it_done(tail) or re.match(r"(?:restart|reboot|shut down|log off)\b", tail):
+            return False
     if topic.startswith("stop "):
         # "How to stop a service" names a topic. Keep a bare Stop, a request
         # to end the lookup and any later change of mind out of web search.
@@ -817,9 +820,11 @@ def web_question(text):
         terms = subject.split()
         if (not re.fullmatch(r"(?:a|an|the) [a-z]+(?: [a-z]+){0,5}", subject) or is_stop(topic)
                 or AGAINST.intersection(terms)
-                or any(ORDER.match(" ".join(terms[n:])) for n in range(2, len(terms)))
+                # A standalone imperative after the noun can start another
+                # instruction. Don't parse each compound name as a command.
+                or any(ORDER.fullmatch(term) for term in terms[2:])
                 or re.search(r"\b(?:search|lookup|request|task|job|command|recording|conversation|now|immediately|"
-                             r"or|before|after|using|from|with|send|open|run|delete|restart|sorry|meant)\b", subject)):
+                             r"or|using|from|with|send|open|run|delete|restart|sorry|meant)\b", subject)):
             return False
         topic = subject
     return not re.search(r"\b(?:and|then|but|also|instead|without|no|not|never|stop|cancel|offline|locally?|"
