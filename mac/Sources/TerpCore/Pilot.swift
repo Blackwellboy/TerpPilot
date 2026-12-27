@@ -2983,6 +2983,15 @@ public final class Pilot: @unchecked Sendable {
             progress.redrawn(on: s)
             return true
         }
+        // A resumed form can be replaced by its receipt. Only observe
+        // that transition. Never apply the old edits to the new page.
+        func reviewingReceipt() -> Bool {
+            guard live != nil, let pending = webCreation, let s = screen,
+                  !halted, desktop.current()?.key == s.key, (try? s.read()) != nil,
+                  (try? pending.confirmed(on: s)) == true,
+                  desktop.current()?.key == s.key else { return false }
+            return lock.withLock { version == pauseVersion && !self._halted }
+        }
         func changedForm() -> Outcome {
             brain.stop()
             if previous != nil { stalePlan() }
@@ -3016,7 +3025,7 @@ public final class Pilot: @unchecked Sendable {
             var control = ""
             var edits: [PlanProgress.Edit] = []
             var scroll: PlanProgress.Scroll?
-            guard matchesForm() else { return changedForm() }
+            guard matchesForm() || reviewingReceipt() else { return changedForm() }
             let once = disclosure
             disclosure = nil
             let (stream, over) = try listen(brain, prompt, shot, guide: once)
@@ -3036,7 +3045,10 @@ public final class Pilot: @unchecked Sendable {
                     brain.stop()
                     return finish(.ask, "The text box changed. Click where you want me to write and ask again.")
                 }
-                guard matchesForm(read: true) else {
+                if live != nil, webCreation != nil, !["look", "done", "ask", "fail"].contains(step.act) {
+                    return changedForm()
+                }
+                guard matchesForm(read: true) || reviewingReceipt() else {
                     guard radioRedrawn() else { return changedForm() }
                     // A reply that refers to old numbers ends here.
                     ending = Step(["do": "look"])
