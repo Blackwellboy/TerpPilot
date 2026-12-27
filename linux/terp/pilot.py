@@ -322,7 +322,7 @@ def holds(c: Step, rows: list[Row], text: str, url: str) -> bool:
     if isinstance(t := c.get("gone"), (str, int, float)):
         return bool(flat(str(t))) and flat(str(t)).lower() not in seen
     r = next((r for r in rows if r.id == c.id), None) if c.id is not None else None
-    if r is None:
+    if r is None or r.kind == "checkbox" and r.selected is None:
         return False
     if c.get("selected") is not None:
         return bool(r.selected) == boolean(c["selected"])
@@ -946,7 +946,15 @@ class Pilot:
                 self._chrome_tab()
                 self._note("Opened a new Chrome tab", t)
             case "click" | "menu" | "set" | "type" | "key" | "mark" | "scroll" | "replace":
-                self._act(step)
+                box = row_of(s, step.id) if s and step.act == "click" else None
+                if box and box.kind == "checkbox" and box.selected is None:
+                    try:
+                        self._act(step, direct_click=self._direct and not self.ran)
+                    except Trouble as e:
+                        # A changed checkbox must not be retried by the planner.
+                        raise Unsure(str(e)) from e
+                else:
+                    self._act(step)
             case "go" | "open" | "window":
                 self._move(step)
             case "quit":
@@ -1382,7 +1390,7 @@ class Pilot:
 
     # ---- the hands ----
 
-    def _act(self, step: Step) -> None:
+    def _act(self, step: Step, *, direct_click: bool = False) -> None:
         self._check()
         s, act = self.screen, step.act
         if s is None:
@@ -1391,7 +1399,7 @@ class Pilot:
         flow = step.get(need) if need and isinstance(step.get(need), Flow) else None
         if need and not flow and (not path_of(step) if need == "path" else not isinstance(step.get(need), (str, int, float)) or isinstance(step.get(need), bool) and act != "set"):
             raise Trouble(f"{act} needs {quote(need)}")             # null is no empty text
-        row = None
+        row, mixed = None, None
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
             if row is None:
@@ -1405,6 +1413,14 @@ class Pilot:
                 raise Trouble(f"{quote(row.name)} is disabled")
             if row.secret and act == "set":
                 raise Trouble("that is a password box, and only the user types there")
+            if row.kind == "checkbox" and row.selected is None and act != "mark":
+                label = flat(row.label).casefold()
+                if (not direct_click or act != "click" or self._checklist or not label or s.partial or row.secret
+                        or not callable(getattr(s, "press_mixed", None))
+                        or not re.fullmatch(r"(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
+                                            flat(self.spoken).casefold())):
+                    raise Unsure("that box has a mixed check mark, so I left it alone")
+                mixed = fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)
         if act in ("click", "key", "type"):                         # windows change by themselves: judge the control as it is now, not as the brain last saw it
             if not self._fresh or self._fresh[0] != s.key or time.monotonic() - self._fresh[1] > .15 or self._off(s):      # a short command has just looked. For a yes it is read again anyway
                 self._read(s)
@@ -1448,6 +1464,17 @@ class Pilot:
             self.prior = looks_of(s)
         self._fresh = None
         self._same_game(dispatch=True)
+        if mixed:
+            self._read(s, True)
+            row = row_of(s, step.id)
+            if (not row or not row.enabled or row.secret or row.kind != "checkbox" or row.selected is not None
+                    or s.partial or not self._in_front(s) or mixed[-1] is None
+                    or (fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)) != mixed
+                    or sum(r.pressable and flat(r.name).casefold() == label for r in s.rows) != 1):
+                raise Unsure("I couldn't identify a single unchanged checkbox")
+            self._check()
+        elif act in ("click", "set") and row.kind == "checkbox" and row.selected is None:
+            raise Unsure("the checkbox changed, so I left it alone")
         if self._checklist and act == "click":
             # Approval or streamed planning can outlast the original control.
             self._same_checklist()
@@ -1503,8 +1530,12 @@ class Pilot:
     def _do(self, step: Step, row: Row | None, s: Any, approved: str | None, pour: bool, flow: Flow | None) -> None:
         match step.act:
             case "click":
-                s.press(row)
-                if row.kind == "checkbox" and not approved:
+                if row.kind == "checkbox" and row.selected is None:
+                    s.press_mixed(row)
+                    self._seal(told(step, row.name))    # a second press cannot restore a mixed selection
+                else:
+                    s.press(row)
+                if row.kind == "checkbox" and row.selected is not None and not approved:
                     checklist = self._checklist
                     def back(id_=row.id, was=row.selected):
                         self._read(s)
@@ -1668,6 +1699,8 @@ class Pilot:
                     raise Trouble("that field is not in the window any more")
                 if was.kind == "checkbox":
                     if r.selected != was.selected:
+                        if not r.enabled or r.selected is None or was.selected is None:
+                            raise Trouble(fields.LIST_CHANGED)
                         s.press(r)
                     return
                 if mine is not None and s.whole(r) != mine:

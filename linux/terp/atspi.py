@@ -1577,14 +1577,24 @@ class AtspiScreen:
         if not _none(result) and not result:
             raise Unsure("Chrome did not accept the New Tab command")
 
-    def _check_box(self, row: Row, n: Node) -> None:
+    def _check_box(self, row: Row, n: Node, *, mixed: bool = False) -> None:
         # The last read or approval can predate an asynchronous toggle.
         self._check()
         st = self._state(n.acc)
         if not row.enabled or st & DEFUNCT or not st & (SENSITIVE | ENABLED):
             raise Trouble(f"{quote(row.name)} is unavailable or greyed out")
-        if row.selected is None or _checked(n.role, st) != row.selected:
+        if (row.selected is None and not mixed) or _checked(n.role, st) != row.selected:
             raise Trouble(f"{quote(row.name)} changed or has a mixed check mark")
+
+    def press_mixed(self, row: Row) -> None:
+        """An explicit activation, never a request to set or restore a value."""
+        self._check()
+        n = self._node(row)
+        if (row.kind != "checkbox" or row.selected is not None or not n.states & INDETERMINATE
+                or n.acc != row.node or n.act != n.acc):
+            raise Trouble("that mixed checkbox is no longer available")
+        if not self._do(n.acc, before=lambda: self._check_box(row, n, mixed=True)):
+            raise Unsure("I couldn't confirm the checkbox press")
 
     def press(self, row: Row) -> None:
         self._check()
