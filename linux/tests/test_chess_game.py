@@ -563,12 +563,12 @@ def test_split_moves_and_a_single_row_describe_the_same_game():
     assert match.displaced(split_moves(("3.", "Bb5", "d6")))
 
 
-def resized_table(status, pairs, ys):
+def resized_table(status, pairs, ys, *, picture=None):
     rows = [row(1, "text", status, frame=Rect(190, 100, 160, 20))]
     for pair, y in zip(pairs, ys, strict=True):
         for i, cell in enumerate(pair.split()):
             rows.append(row(len(rows) + 1, "button" if i else "text", cell, frame=Rect(190 + 50*i, y, 44, 20)))
-    return game.Board(FakeScreen(rows, app="Chess"), None)
+    return game.Board(FakeScreen(rows, app="Chess"), picture)
 
 
 @pytest.mark.parametrize("first", ["22.", "22"])
@@ -604,6 +604,65 @@ def test_shared_previous_pair_survives_a_resize_into_move_cells(ys):
     assert match.displaced(board)
     assert match.read(two_games("White to move", live + " 4.Ba4 Nf6"))[0] == "play"
     assert (match.ply, match.tries, match.pending) == (8, 0, False)
+
+
+@pytest.mark.parametrize("saw_white_move", [False, True])
+def test_resized_table_can_keep_growing_beside_the_turn(saw_white_move):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
+    assert match.read(two_games("White to move", live, "1-0", previous="2.Nf3 Nc6"))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6"]
+    # Move one is above the live status area. The rest stays beside it.
+    ys = [0, 40, 70, 130]
+    if saw_white_move:
+        half = resized_table("Black to move", pairs + ["4. Ba4"], ys)
+        assert match.read(half)[0] == "wait"
+        assert match.opponent and match.pending
+    pairs.append("4. Ba4 Nf6")
+    fourth = resized_table("White to move", pairs, ys)
+    assert not match.displaced(fourth)
+    assert match.read(fourth)[0] == "play"
+    assert (match.ply, match.pending, match.tries) == (8, False, 0)
+    match.pending, match.tries = True, 1
+    assert not match.displaced(fourth)
+    assert match.read(fourth)[0] == "play"
+    assert (match.ply, match.pending, match.tries) == (8, True, 1)
+    fifth = resized_table("White to move", pairs + ["5. O-O Be7"], ys + [160])
+    assert match.read(fifth)[0] == "play"
+    assert (match.ply, match.pending, match.tries) == (10, False, 0)
+    assert not match.displaced(fifth)
+    # A lone old score at the same location still cannot settle this game.
+    score = resized_table("1-0", pairs + ["5. O-O Be7"], ys + [160])
+    assert [match.read(score)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert not match.result_verified
+
+
+@pytest.mark.parametrize("mode", ["old fourth", "distant fourth", "changed opening", "changed last", "OCR turn", "score", "wrong turn"])
+def test_resized_table_cannot_borrow_progress_or_proof(mode):
+    match = game.Match("Play chess as White. Report the score on my return.")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
+    old = "4.Ba4 Nf6" if mode == "old fourth" else "2.Nf3 Nc6"
+    assert match.read(two_games("White to move", live, "1-0", previous=old))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6"]
+    if mode == "changed opening":
+        pairs[1] = "2. Bc4 Nc6"
+    if mode == "changed last":
+        pairs[2] = "3. Bb5 d6"
+    status = {"OCR turn": "", "score": "1-0", "wrong turn": "Black to move"}.get(mode, "White to move")
+    picture = None
+    if mode == "OCR turn":
+        picture = SimpleNamespace(lines=[("White to move", Rect(190, 100, 160, 20))])
+    if mode.startswith("changed"):
+        picture = SimpleNamespace(lines=[(live + " 4.Ba4 Nf6", Rect(190, 130, 160, 20))])
+    board = resized_table(status, pairs, [0, 40, 70, 190 if mode == "distant fourth" else 130], picture=picture)
+    assert match.displaced(board)
+    assert [match.read(board)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert (match.ply, match.pending, match.tries) == (6, True, 2)
+    assert not match.result_verified and not match.on_return
 
 
 @pytest.mark.parametrize("mode", ["changed previous", "changed last", "stale OCR", "no turn", "other turn", "score", "partial", "gap"])

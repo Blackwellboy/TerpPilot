@@ -841,18 +841,29 @@ class Match:
         self._rechecking = True
         return True
 
-    def _same_table(self, board: Board, moves: tuple[Move, ...]) -> bool:
-        """A resize can expose the same two printed pairs as separate cells.
-        Require native evidence on both readings. Never use this to accept
-        a result, another move, or an OCR copy covering different cells."""
-        if (not self._printed or moves[-len(self._printed):] != self._printed
-                or board.partial or board.results or board.previous or board.trailing
-                or not any(turn.row is not None and self.local(turn) for turn in board.turns)
-                or self._turn(board) != self._printed_turn):
+    def _continues_table(self, board: Board, moves: tuple[Move, ...]) -> bool:
+        """A resize can expose the printed pairs as separate cells, plus
+        our move and an immediate reply. Never use this to prove a result."""
+        if not self._printed or board.partial or board.results or board.previous or board.trailing:
             return False
-        if not any(line.ply >= self._printed[0][0] and self.local(at) for line, at in board.cells):
+        turns = [at for at in board.turns if at.row is not None and self.local(at)]
+        turn = self._turn(board)
+        last = self._printed[-1][0]
+        added = moves[-1][0] - last
+        if (not turns or turn not in ("ours", "theirs") or added not in (0, 1, 2)
+                or (turn != self._printed_turn) != (added == 1)):
             return False
+        # table_history already requires consecutive plies. Older rows may
+        # scroll past the status area, but the join and all new rows must
+        # still be visible by the live turn, not just its former location.
         record = set(moves)
+        if not record.issuperset(self._printed):
+            return False
+        if not any(self._printed[0][0] <= line.ply <= last and self.local(at) for line, at in board.cells):
+            return False
+        if any(not self.local(at) or not any(at.near(turn_at) for turn_at in turns)
+               for line, at in board.cells if line.ply > last):
+            return False
         return all(self.local(at) and set(line.preceding + line.pair) <= record for line, at in board.lines)
 
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
@@ -869,10 +880,10 @@ class Match:
         # cannot simultaneously prove live progress and a separate old game.
         table = tuple(move for line, _ in board.cells for move in line.pair)
         local_table = any(self.local(at) for _, at in board.cells)
-        same = local_table and self._same_table(board, table)
+        continues = local_table and self._continues_table(board, table)
         if not local_table:
             away.update(table)
-        elif not same and not all(self.local(at) for _, at in board.cells):
+        elif not continues and not all(self.local(at) for _, at in board.cells):
             return True
         # A newer table can continue the text above it. Keep the complete
         # native text when both show the same move number. Stale OCR cannot
@@ -902,9 +913,11 @@ class Match:
         if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in overlap)):
             return True  # a restart or a replay can keep the same tab and turn label
         shifted = (here & self._away_moves) - away
-        if same:
+        if continues:
             shifted.difference_update(self._printed)
-        if shifted:
+            if shifted:
+                return True  # Only the retained moves may overlap the old game.
+        elif shifted:
             # The opponent can play the same reply as in the sidebar. It
             # must extend our last move on one line, not just appear nearby.
             if (len(shifted) != 1 or max(shifted)[0] != last + 1
@@ -931,7 +944,12 @@ class Match:
                 # first move if a later reading shows only Black's reply.
                 self._live_pair.update(current)
                 self._live_pair = {n: move for n, move in self._live_pair.items() if (n + 1) // 2 == number}
-                if self._printed and self._printed[-1][0] != max(self._live_pair):
+                if continues:
+                    # Carry the two complete pairs through later reads.
+                    # Keep a new White move too until Black replies.
+                    self._printed = table[-(4 + table[-1][0] % 2):]
+                    self._printed_turn = self._turn(board)
+                elif self._printed and self._printed[-1][0] != max(self._live_pair):
                     self._printed = ()
                 if not board.partial and not has_result and any(turn.row is not None for turn in board.turns):
                     for line, at in board.lines:
