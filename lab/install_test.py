@@ -964,6 +964,10 @@ def removing():
         p.mkdir(parents=True)
     (root / "src/start.py").chmod(0o444)
     (root / "holiday.jpg").write_text("x")
+    personal = [root / "android/release.jks", root / "linux/my-project.txt"]
+    for path in personal:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("keep me")
     keep = HOME / "elsewhere"
     keep.mkdir()
     (keep / "precious.txt").write_text("x")
@@ -982,6 +986,8 @@ def removing():
         check("remove: another program holds a file. It says so, and can be run again", code == 1 and "README.md could not be deleted" in said and (root / "src/remove.ps1").is_file() and (root / "remove.cmd").is_file(), said)
     said, code, called = run(root / "src/remove.ps1", home="goer", answers="y\nn\ny\ny\n", OneDrive=str(me / "OneDrive"))
     check("remove: the program is gone", not any((root / n).exists() for n in (".venv", "src", "install.cmd")), said)
+    check("  mobile signing files and Linux projects stay without separate consent",
+          all(path.is_file() and path.read_text() == "keep me" for path in personal), said)
     check("  what is yours stays when you say no", (root / "data/calls").is_dir() and (root / "addons/dice").is_dir() and (root / "holiday.jpg").is_file(), said)
     check("  a link is taken away, not what is behind it", not (root / "lab").exists() and (keep / "precious.txt").is_file())
     check("  its speech models go, others stay", [p.name for p in hub.iterdir()] == ["models--someone--else"], [p.name for p in hub.iterdir()])
