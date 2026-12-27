@@ -5,7 +5,7 @@ Only what TerpPilot itself brought into its folder is deleted, by name. Anything
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
-$Ours = '.venv', '.update', 'docs', 'kit', 'lab', 'licences', 'mac', 'linux', 'android', 'results', 'seen', '.github', '.git', '.gitignore', '.gitattributes', 'README.md', 'CHANGELOG.md', 'VERSION', 'LICENSE', 'NOTICE', 'AGENTS.md', 'CLAUDE.md',
+$Ours = '.venv', '.update', 'docs', 'kit', 'lab', 'licences', 'mac', 'results', 'seen', '.github', '.git', '.gitignore', '.gitattributes', 'README.md', 'CHANGELOG.md', 'VERSION', 'LICENSE', 'NOTICE', 'AGENTS.md', 'CLAUDE.md',
     'CONTRIBUTING.md', 'SECURITY.md', 'requirements.txt', 'setup.example.toml', 'get.ps1', 'install.cmd', 'start.cmd', 'update.cmd', 'src', 'remove.cmd'         # .venv first: if something is still running, it shows there. The last two are what goes on if this is cut off
 $Yours = 'data', 'addons'
 
@@ -61,6 +61,19 @@ $cua = (Test-Path -LiteralPath $driver) -and (Ask-Yes 'Delete Cua Driver, which 
 $work = Join-Path $env:USERPROFILE 'TerpPilot'          # what background agents made is in here, and that is his. The two are copies of Python and Node, which TerpPilot makes again when it needs them
 $tools = @('.tools', '.tools-new' | ForEach-Object { Join-Path $work $_ } | Where-Object { Test-Path -LiteralPath $_ })
 if ($tools -and -not (Ask-Yes 'Delete the copies of Python and Node that background agents worked with? What the agents made for you stays')) { $tools = @() }
+
+# These source folders can also hold local builds, signing keys or unrelated work.
+# Never assume ownership from the folder name or the answer about call history.
+foreach ($platform in 'linux', 'android') {
+    if (-not (Test-In $platform)) { continue }
+    $path = Join-Path $Root $platform
+    if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -or
+        -not (Ask-Yes "Also delete the whole $path folder, including any local projects and signing keys inside it?")) {
+        Note "Kept $path"
+    } else {
+        $Ours = @($platform) + $Ours
+    }
+}
 
 Say 'Removing'
 try {                           # backups and the like in Windows' scheduler: only those that start this copy
