@@ -275,7 +275,7 @@ class Turns(unittest.TestCase):
         w = rig.Native(dict(role="Edit", label="Start", value="09:00"), title="Schedule", app="practice.exe", url="")
         progress = horizon.Progress(w)
         step = dict(do="set", id=1, value="10:01")
-        before = horizon.target(w), "set", (1, "Edit", "Start", hash("09:00"))
+        before = progress.before(w, step, "Set Start", "")
         actions = [(step, before)]
         self.assertFalse(progress.checked_clock(w, actions))    # ignored
         w.rows[1]["value"] = "10:02"
@@ -290,8 +290,8 @@ class Turns(unittest.TestCase):
         self.assertFalse(progress.checked_clock(w, actions * 2))
         self.assertFalse(progress.checked_clock(w, [(dict(step, add=True), before)]))
         self.assertTrue(progress.checked_clock(w, actions))
+        again = progress.before(w, step, "Set Start", "")
         w.rows[1]["value"] = "10:03"
-        again = horizon.target(w), "set", (1, "Edit", "Start", hash("10:01"))
         self.assertFalse(progress.checked_clock(w, [(dict(step, value="10:03"), again)]))
 
     def test_schedule_values_are_edits_not_clock_ticks(self):
@@ -694,16 +694,104 @@ class Turns(unittest.TestCase):
             self.assertEqual(r["status"], "ask")
             self.assertNotIn("proof", r)
 
+    def test_once_before_or_after_the_destination(self):
+        for goal in ("Append Intro once to Caption 1.", "Type Intro in Caption 1 once, please!",
+                     'Please insert "Intro" once into Caption 1, please.'):
+            with self.subTest(goal=goal):
+                r, w, _ = self.append_run(goal, [(1, " Intro")] * 3, "both")
+                self.assertEqual((r["status"], len(w.did), w.rows[1]["value"]), ("ask", 1, "Draft Intro"))
+        r, w, _ = self.append_run('Append "once" to Caption 1 twice.', [(1, " once")] * 2)
+        self.assertEqual((r["status"], w.rows[1]["value"]), ("done", "Draft once once"))
+
     def test_an_explicit_repeat_belongs_only_to_its_own_row(self):
         edits = [(1, " Ada"), (1, " Ada"), (2, " Ada")]
         for goal in ("Append Ada to row 1 twice and to row 2 once.",
-                     'Append "Ada" to row 2 once and to row 1 twice.'):
+                     'Append "Ada" to row 2 once and to row 1 twice.',
+                     "Append Ada twice to row 1 and once to row 2, please.",
+                     "Append Ada once to row 2 and to row 1 twice."):
             for extra in ([], [(1, " Ada")], [(2, " Ada")]):
                 with self.subTest(goal=goal, extra=extra):
                     r, w, _ = self.append_run(goal, edits + extra, label="Row")
                     self.assertEqual((w.rows[1]["value"], w.rows[2]["value"]), ("Draft Ada Ada", "Draft Ada"))
                     self.assertEqual(len(w.did), 3)
                     self.assertEqual(r["status"], "ask" if extra else "done", r["say"])
+
+    def append_readback(self, w, observed):
+        goal = "Append Ada to Summary once."
+        p = horizon.Progress(w)
+        step = dict(do="set", id=1, add=True, value="Ada")
+        prior = p.before(w, step, goal, "")
+        self.assertFalse(p.already_inserted(goal, step, prior, []))
+        w.set(w.rows[1], observed)
+        p.repeated_insertions(w, [(step, prior)])
+        p.extend(horizon.MOST, w, [(step, prior)], goal, "")
+        return p, goal
+
+    def test_native_append_counts_the_separator_but_not_a_retry(self):
+        w = rig.Native(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                            element_index=1, automation_id="summary"), url="", app="practice.exe")
+        p, goal = self.append_readback(w, "Draft Ada")
+        self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (1, 1, horizon.MOST + horizon.PATIENCE))
+        for retry in (dict(do="set", id=1, add=True, value=" Ada"), dict(do="type", text=" Ada")):
+            with self.subTest(retry=retry):
+                self.assertTrue(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []))
+
+    def test_native_append_requires_the_original_prefix(self):
+        for observed in ("Ada", "Other Ada"):
+            with self.subTest(observed=observed):
+                w = rig.Native(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                                    element_index=1, automation_id="summary"), url="", app="practice.exe")
+                p, _ = self.append_readback(w, observed)
+                self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (0, 0, horizon.MOST))
+
+    def test_browser_append_accepts_a_multiline_separator(self):
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True,
+                          el=Fake(CurrentAriaProperties="multiline=true")))
+        w.lines = lambda row: True
+        p, _ = self.append_readback(w, "Draft\nAda")
+        self.assertEqual((len(p.insertions), len(p.receipts), p.limit), (1, 1, horizon.MOST + horizon.PATIENCE))
+
+    def test_tab_identity_loss_never_permits_a_one_time_append(self):
+        goal = "Append Ada to Summary once."
+        step = dict(do="set", id=1, value="Ada", add=True)
+        for first, second, block in ((8, None, True), (None, 8, True), (8, 9, False), (8, 8, True)):
+            with self.subTest(first=first, second=second):
+                w = rig.Page(dict(role="Edit", label="Summary", value="Draft"))
+                p = horizon.Progress(w)
+                w.tabs = [dict(id=first, selected=True)] if first else []
+                prior = p.before(w, step, goal, "")
+                self.assertFalse(p.already_inserted(goal, step, prior, []))
+                w.rows[1]["value"] = "Draft Ada"
+                p.repeated_insertions(w, [(step, prior)])
+                w.tabs = [dict(id=second, selected=True)] if second else []
+                w.title = "Editor — saved"
+                self.assertEqual(p.already_inserted(goal, step, p.before(w, step, goal, ""), []), block)
+
+    def test_counted_stream_waits_for_the_add_flag(self):
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True))
+        payload = " Add this sentence and keep all the original text in the field." * 2
+        class Streaming(Script):
+            def ask(self, text, on_text=None, picture=None):
+                self.prompts.append(text)
+                if len(self.prompts) > 2:
+                    raise AssertionError("The repeated edit should already have been stopped.")
+                line = json.dumps(dict(do="set", id=1, value=payload, add=True)) + '\n{"do":"look"}\n'
+                split = line.index(payload) + 70
+                on_text(line[:split])
+                on_text(line[split:])
+                return dict(final=line, text=line, first=1, total=1)
+        p, d = planner(w, None)
+        p.brain = Streaming(None)
+        result = p.run("Append this passage to Summary once.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(w.rows[1]["value"], "Draft" + payload)
+        self.assertEqual(result["status"], "ask", result["say"])
+        self.assertEqual(len(p.brain.prompts), 2)
+
+    def test_native_append_keeps_requested_spacing(self):
+        for words, want in (("Ada", "Draft Ada"), (" Ada", "Draft Ada"), ("\nAda", "Draft\nAda"),
+                            (", Ada", "Draft, Ada"), ("  Ada", "Draft  Ada"), ("", "Draft")):
+            self.assertEqual(horizon.append_text("Draft", words), want)
+        self.assertEqual(horizon.append_text("Draft\n", "Ada"), "Draft\nAda")
 
     def test_renumbering_a_native_edit_does_not_renew_once(self):
         goal = "Append OK to Résumé once."
@@ -3325,6 +3413,55 @@ class ChessSidebar(unittest.TestCase):
         self.assertFalse(game.result(dict(proof=[dict(shows="White won")]), reread))
 
 
+class WindowEdits(unittest.TestCase):
+    def test_append_in_editor_then_return_to_transcript(self):
+        lines = [f" Line {i}." for i in range(1, 11)]
+        for changing, ignored in ((False, False), (True, False), (True, True)):
+            with self.subTest(changing=changing, ignored=ignored):
+                source = rig.Page(dict(role="Text", label="Transcript"), text="".join(lines),
+                                  title="Transcript", url="https://practice.invalid/transcript")
+                editor = rig.Page(dict(role="Edit", label="Caption", value="Draft"), title="Editor",
+                                  url="https://practice.invalid/editor", at=dict(window_id=9, pid=1))
+                document = "Draft"
+                def write(row, value):
+                    nonlocal document
+                    editor.did.append(value)
+                    if not ignored:
+                        document = value
+                    if changing:
+                        source.rows[1]["label"] = f"Transcript line {len(editor.did)}"
+                def read():
+                    # Only a fresh look at the editor reveals whether the write landed.
+                    editor.rows = {1: dict(editor.rows[1], value=document)}
+                    return editor
+                editor.set = write
+                editor.read = editor.recent = editor.steady = editor.filled = read
+                expected = "Draft" + "".join(lines)
+                def plan(prompt):
+                    n = len(p.brain.prompts) - 1
+                    if n == len(lines):
+                        return [dict(do="window", window=2), dict(do="done", expect=[dict(id=1, value=expected)])]
+                    return [dict(do="window", window=2), dict(do="set", id=1, add=True, value=lines[n]),
+                            dict(do="window", window=1), dict(do="look")]
+                p, desktop = planner(source, plan)
+                windows = {1: source, 2: editor}
+                desktop.known = {w.at["window_id"]: w for w in windows.values()}.get
+                beside = lambda *args: ("Window 1 is the transcript. Window 2 is the editor.\n" + editor.describe(), windows)
+                p.host = Fake(owner=lambda do: None, across=Fake(beside=beside, more=lambda *a, **kw: ""))
+                with patch.object(horizon, "PATIENCE", 4), patch.object(horizon, "MOST", 7):
+                    r = p.run("Append each transcript line to Caption in the editor.", source, pilot.LOCAL_TURNS, desktop)
+                self.assertFalse(source.did)
+                if ignored:
+                    self.assertEqual(document, "Draft")
+                    self.assertGreater(len(editor.did), 0)
+                    self.assertLessEqual(r["calls"], 7)
+                    self.assertIn(r["status"], ("ask", "unverified"), r["say"])
+                else:
+                    self.assertEqual((r["status"], len(editor.did)), ("done", len(lines)), r["say"])
+                    self.assertEqual(editor.did, ["Draft" + "".join(lines[:i]) for i in range(1, len(lines) + 1)])
+                    self.assertEqual(editor.rows[1]["value"], expected)
+
+
 class Finished(BaseException):
     pass
 
@@ -4552,6 +4689,44 @@ class ManagementRecovery(unittest.TestCase):
         self.poll(True, claude=1, codex=0)
         self.assertEqual(pending_seen, [None, after])
         self.assertEqual(watch.due, {"claude"})
+
+    def test_a_failed_probe_revokes_recovery_while_the_first_app_is_offline(self):
+        for typed in (False, True):
+            with self.subTest(typed=typed), patch.object(horizon.time, "monotonic", return_value=1000.) as clock, \
+                    patch.object(app.line, "reaches", side_effect=[True, False, True]) as probe:
+                self.rows = self.snapshot(codex=0, t3=0)
+                self.p.steps = []
+                watch = self.s.standing = horizon.Watch(1, SESSIONS, "sessions", self.s)
+                self.poll(True, codex=1, t3=0)
+                self.assertTrue(watch.defer(Fake(host="test.invalid", port=443)))
+
+                # The planner answers the probe, but Codex cannot confirm its question yet.
+                clock.return_value = 1010.
+                if typed:
+                    self.rows = self.snapshot(codex=None, t3=0)
+                    order = (1, "What time is it?", [], None)
+                    self.s.jobs = Fake(get=Mock(side_effect=[queue.Empty, order]), empty=lambda: False)
+                    self.assertEqual(watch.next_job(self.s), order)
+                else:
+                    self.poll(False, codex=None, t3=0)
+                clock.return_value = 1020.
+                self.poll(False, codex=None, t3=0)
+                self.assertEqual(probe.call_count, 1)
+                self.assertTrue(watch.reconnected)  # no probe due yet
+
+                # A new T3 question arrives during an actual failed probe.
+                clock.return_value = 1030.
+                self.poll(False, codex=None, t3=("new",))
+                self.assertFalse(watch.reconnected or watch.resumed)
+                clock.return_value = 1040.
+                self.poll(False, codex=1, t3=("new",))
+                self.assertEqual(probe.call_count, 2)
+                clock.return_value = 1070.
+                self.poll(True, codex=1, t3=("new",))
+                self.assertEqual(watch.due, {"codex", "t3"})
+                self.assertEqual(probe.call_count, 3)
+                self.assertTrue(watch.resumed)
+                self.poll(False, codex=1, t3=("new",))
 
     def test_recovery_does_not_retry_after_dispatch_loses_its_receipt(self):
         self.outage(dict(claude=0, codex=0), claude=1, codex=0)

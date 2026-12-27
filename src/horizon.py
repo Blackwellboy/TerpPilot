@@ -698,7 +698,7 @@ class Watch:
 
     def reachable(self):
         if time.monotonic() < self.probe_at:
-            return False
+            return None  # no new evidence while waiting for the next probe
         import line
         self.interval = min(60, 2 * self.interval)
         self.probe_at = time.monotonic() + self.interval
@@ -745,7 +745,11 @@ class Watch:
                 # A connection probe may outlast an alert, a permission
                 # change or a Stop. Always take the observation afterwards.
                 back = self.outage and self.reachable()
-                if back and not self.reconnected:
+                if back is False:
+                    # An earlier success may have been waiting for an app
+                    # to reply. Don't spend the one retry while offline.
+                    self.reconnected = False
+                elif back and not self.reconnected:
                     # Never take a pre-probe ticket as proof. Keep the new
                     # tickets across polls, including for slow adapters.
                     self.pending_reads.clear()
@@ -2479,6 +2483,13 @@ def timed_position(window, button, field):
             return controls[button], controls[field], milliseconds(value)
 
 
+def append_text(old, text):
+    """Keep supplied spacing. Add a single separator only between words."""
+    if old and text and not old[-1].isspace() and not text[0].isspace() and text[0] not in ",.;:!?":
+        return old + " " + text
+    return old + text
+
+
 class EditTarget(NamedTuple):
     index: int
     role: str
@@ -2504,6 +2515,24 @@ class EditTarget(NamedTuple):
         unique = control[0] == "row" or sum(
             r.get("role") == role and cls.identity(j, r) == control for j, r in window.rows.items()) == 1
         return cls(i, role, row.get("label"), hash(str(row.get("value") or "")), control, unique)
+
+    def appended(self, got, text, typed):
+        """Verify the original prefix as well as the new text. Appending can
+        supply a separator on its own. Typing sends the exact characters."""
+        if not text or not isinstance(got, str) or hash(got) == self.old or not got.endswith(text):
+            return False
+        prefix = got[:-len(text)]
+        if hash(prefix) == self.old:
+            return True
+        if typed or text[0].isspace() or text[0] in ",.;:!?":
+            return False
+        gaps = (" ", "\n", "\r\n") if self.control[0] == "row" else (" ",)
+        for gap in gaps:
+            if prefix.endswith(gap):
+                old = prefix[:-len(gap)]
+                if old and not old[-1].isspace() and hash(old) == self.old:
+                    return True
+        return False
 
     def verified_row(self, window):
         if not self.unique:
@@ -2531,7 +2560,7 @@ class Progress:
         self.questioned = -2
         self.clock_fields = set()
         self.insertions, self.attempts = set(), Counter()
-        self.native_labels = {}
+        self.native_labels, self.tab_identity = {}, {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
@@ -2556,6 +2585,7 @@ class Progress:
     def extend(self, calls, window, actions, goal, mode):
         """After the usual allowance only a new, checked effect buys another
         short stretch. A changing chat next to the same two edits does not."""
+        earned = False
         for step, (where, action, before) in actions:
             if where != target(window) or action != step.get("do"):
                 continue
@@ -2571,14 +2601,24 @@ class Progress:
                     continue
                 got = str(row.get("value") or "")
                 wanted = step.get("value", step.get("text"))
-                if not isinstance(wanted, str):
+                if not isinstance(wanted, str) or hash(got) == before.old:
                     continue
-                if hash(got) == before.old or not (got == wanted or (step["do"] == "type" or step.get("add")) and wanted and got.endswith(wanted)):
+                if action == "type" or step.get("add"):
+                    # Ordinary typing may replace a selection in full. An
+                    # append must also preserve what was there before.
+                    if not before.appended(got, wanted, action == "type") and not (
+                            action == "type" and got == wanted and not self.insertion_limit(goal, step, (where, action, before))):
+                        continue
+                    receipt = self.insertion(step, (where, action, before))
+                elif got == wanted:
+                    receipt = hash((where, before.role, before.control)), hash(wanted)
+                else:
                     continue
-                receipt = hash((where, before.role, before.control)), hash(wanted)
             if receipt and receipt not in self.receipts:
                 self.receipts.append(receipt)
                 self.limit = max(self.limit, calls + PATIENCE)
+                earned = True
+        return earned
 
     @staticmethod
     def insertion(step, prior):
@@ -2589,14 +2629,23 @@ class Progress:
             return None
         text = step.get("text" if action == "type" else "value")
         if isinstance(text, str) and text and (action == "type" or step.get("id") == field.index):
-            return hash((where, field.role, field.control)), hash(text)
+            # A planner retry may spell out the single space supplied by
+            # add. Keep actual output and its verification byte-for-byte.
+            content = text[1:] if text.startswith(" ") and len(text) > 1 and not text[1].isspace() else text
+            return hash((where, field.role, field.control)), hash(content)
 
     @staticmethod
     def insertion_limit(goal, step, prior):
-        """A final 'once' is conservative unless a different count belongs
-        to this exact field and these words: 'to row 1 twice and to row 2 once'."""
-        request = batch_name(goal).rstrip(".!?")
-        default = 1 if re.search(r"\bonce$", request) else None
+        """Bind a count to its field on either side of the destination.
+        A count in quoted material is text, never an instruction."""
+        request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
+        counts = QUOTED.sub("text", request)
+        verb = re.search(r"\b(?:append|add|insert|type|write|paste)\b", counts)
+        default = 1 if re.search(r"\bonce$", counts) or (
+            verb and re.search(r"(?<=\S )once (?:to|into|in|on|at)\b", counts[verb.end():])) else None
+        if " twice" in counts:
+            request = re.sub(r" (once|twice) (to|into|in) ((?:the )?[\w-]+ \d+)(?=,? (?:and|then) |$)",
+                             r" \2 \3 \1", request)
         field = batch_name(prior[2].name or "")
         if field and " twice" in request and (verb := re.match(r"(?:please )?(?:append|add|insert|type) ", request)):
             text = batch_name(step["text" if prior[1] == "type" else "value"])
@@ -2618,6 +2667,13 @@ class Progress:
         # Reserve before dispatch. A selection, an intervening edit or a
         # missed readback must not grant a retry or earn progress.
         field = prior[2]
+        hwnd, pid, tab, url, app = prior[0]
+        if url:
+            # A temporarily unreadable tab strip cannot identify another
+            # document. Two explicitly selected tabs still get separate edits.
+            location = hash((hwnd, pid, app, url, field.role, field.name, key[-1]))
+            if self.tab_identity.setdefault(location, tab is not None) != (tab is not None):
+                return True
         if field.control[0] != "row":
             # A provider can drop or gain AutomationId on refresh. A switch
             # to or from a label alone cannot identify a new destination.
@@ -2643,10 +2699,7 @@ class Progress:
                 continue
             got = row.get("value")
             text = step["text" if prior[1] == "type" else "value"]
-            old = prior[2].old
-            if not isinstance(got, str) or hash(got) == old or not got.endswith(text):
-                continue
-            if got != text and hash(got[:-len(text)]) != old:
+            if not prior[2].appended(got, text, prior[1] == "type"):
                 continue
             if key in self.insertions:
                 repeats += 1
@@ -2704,7 +2757,7 @@ class Progress:
                 "Start a new plan from the actual position. If there is another good legal choice, select it instead. "
                 "If this move is necessary, you may choose it again.")
 
-    def update(self, window, acted, results, repairs, game=None):
+    def update(self, window, acted, results, repairs, game=None, departed=None):
         """A late response can credit the preceding action once. A changed clock,
         two screens toggling back and forth, or more 'look' calls cannot."""
         now = scene(window)
@@ -2714,6 +2767,9 @@ class Progress:
         new = self.awaiting and (visible or acted and returned is not None and returned not in self.results)
         if game:
             new = game.advance(window, acted, new) and self.awaiting
+        elif departed is not None:
+            # A moving source is not a receipt for an ignored edit elsewhere.
+            new, self.awaiting = departed, False
         if now != self.last:
             self.recent.append(now)
             self.last = now

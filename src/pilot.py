@@ -1984,7 +1984,7 @@ class TerpPilot:
             r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
             had = str(row.get("value") or "") if step.get("add") else ""
-            text = had + " " * bool(had and not had[-1].isspace()) + str(step["value"])
+            text = horizon.append_text(had, str(step["value"]))
             r = self.knob(knobs.put, window, row, text)
             if r["ok"] and not r["back"]:
                 r = self.put(step, window, text)
@@ -2264,12 +2264,11 @@ class TerpPilot:
         """Into a normal window: a field gets the text so far a few times a second, a cursor only what is new."""
         start, new, all_, last, r = time.perf_counter(), "", "", 0.0, None           # all_: what was looked at, flow.text may be further already
         had = str((window.rows.get(step.get("id")) or {}).get("value") or "") if step.get("add") else ""
-        had += " " if had and not had[-1].isspace() else ""
         home = step["do"] == "type" and chords.focus(window.at["window_id"])
 
         def write():
             if step["do"] == "set":
-                return self.put(step, window, had + all_)
+                return self.put(step, window, horizon.append_text(had, all_))
             if home and chords.focus(window.at["window_id"]) not in (None, home):        # letters go where the cursor is, and he may have clicked into the search box
                 return dict(ok=False, ms=0, text="the cursor went to another box while I was typing, so I stopped. Look how far the text came")
             return self.send(window, "type_text", **window.at, text=new)
@@ -3279,6 +3278,7 @@ class TerpPilot:
             glance, had, rethink = None, len(self.steps), False
             source_square, before_square = "", None
             actions = []
+            departed = None
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
             put = time.perf_counter()
@@ -3370,6 +3370,16 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
+                    if progress and not game and step.get("do") in ("type", "set"):
+                        field = "text" if step["do"] == "type" else "value"
+                        flow = step.get(field)
+                        # A JSON stream can put add=true after the last word.
+                        # Count the complete edit before writing its first part.
+                        if isinstance(flow, Flow) and re.search(r"\b(?:once|twice)\b", goal, re.I):
+                            edit_value = flow.whole(self.check)
+                            if getattr(self.brain, "knows", ""):
+                                self.clean(edit_value)
+                            step = dict(step, **{field: edit_value})
                     played = game and not game.launching and (game.played or len(self.steps) > had)
                     if game and (game.tracking or played) and step.get("do") != "look":
                         if not self.window or left_target():
@@ -3547,7 +3557,20 @@ class TerpPilot:
                         self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
                     elif step.get("do") == "window" and not step.get("say") and step.get("window") in self.near:      # read already, so the brain goes straight on there
                         self.check()
-                        self.window = self.near[step["window"]]
+                        destination = self.near[step["window"]]
+                        if progress and actions and not (game or mode) and destination is not self.window:
+                            # The last window of a turn may be the transcript
+                            # again. Check the actual editor before leaving it.
+                            edits = [pair for pair in actions if pair[1][1] in ("set", "type")]
+                            if edits:
+                                self.window.read()
+                                self.check()
+                                verified = (not getattr(self.window, "partial", False)
+                                            and not progress.repeated_insertions(self.window, edits)
+                                            and progress.extend(calls, self.window, edits, goal, mode))
+                                departed = bool(verified or departed)
+                            actions.clear()
+                        self.window = destination
                         met(self.window)
                         acted = True
                         self.steps.append(dict(step, ms=0))
@@ -3926,7 +3949,12 @@ class TerpPilot:
             told, self.told, self.unseen = self.told, [], False
             came += told
             if progress:
-                advanced = progress.update(self.window, len(self.steps) > had, told, repairs, game)
+                if game or mode or trouble:
+                    departed = None
+                elif departed is False and (actions or told or any(
+                        s.get("do") not in ("window", "set", "type") for s in self.steps[had:])):
+                    departed = None
+                advanced = progress.update(self.window, len(self.steps) > had, told, repairs, game, departed)
                 if not (advanced or game or mode or trouble or told) and len(self.steps) == had + 1:
                     advanced = progress.checked_clock(self.window, actions)
                 if advanced and actions and not (game or trouble):
