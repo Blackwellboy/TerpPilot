@@ -733,6 +733,60 @@ import Testing
         }
     }
 
+    @Test(arguments: ["restore", "resume", "cycle", "stall", "unverified", "replaced", "disabled", "unknown group"])
+    func aVerifiedShippingChoiceCanBeRestoredOnceWithoutRenewingTheBudget(_ mode: String) async {
+        let s = instanceForm()
+        s.rows[1].label = "Standard"
+        s.rows[2].label = "Express"
+        if mode != "unknown group" {
+            s.rows[1].radioGroup = 20
+            s.rows[2].radioGroup = 20
+        }
+        s.onPress = { page, row in
+            page.rows[1].selected = row.id == 2
+            page.rows[2].selected = row.id == 3
+            guard row.id == 3 else { return }
+            if mode == "unverified" { page.rows[0].value = "another draft" }
+            // A later look may contradict the verified transition to Express.
+            page.onRead = { first in
+                first.onRead = { next in
+                    next.onRead = { _ in }
+                    if mode == "replaced" { next.rows[1].value = "another rate" }
+                    if mode == "disabled" { next.rows[1].enabled = false }
+                }
+            }
+        }
+        let look = #"{"do":"look"}"#
+        let standard = #"{"do":"click","id":2,"on":"Standard"}"# + "\n" + look
+        let express = #"{"do":"click","id":3,"on":"Express"}"# + "\n" + look
+        let done = #"{"do":"done","say":"Standard selected.","expect":[{"id":2,"selected":true},{"id":3,"selected":false}]}"#
+        let idle = Array(repeating: look, count: 7)
+        var answers = [standard, express]
+        if mode == "resume" { answers += idle }
+        answers.append(standard)
+        if mode == "cycle" { answers.append(express) }
+        if mode == "stall" { answers += idle }
+        answers.append(done)
+        let (p, b) = pilot(Desk(s), answers)
+        var result = await p.run("Check Standard shipping, compare Express, then leave Standard selected. Do not submit.", direct: true)
+        if mode == "resume" {
+            #expect(result?.status == .unproven && p.continuesPlan("Continue") && s.pressed == [2, 3])
+            result = await p.run("Continue", direct: true)
+        }
+        switch mode {
+        case "restore", "resume":
+            #expect(result?.status == .done && s.pressed == [2, 3, 2] && s.rows[1].selected == true)
+        case "cycle":
+            #expect(result?.status == .ask && s.pressed == [2, 3, 2] && s.rows[1].selected == true)
+        case "stall":
+            // Seven turns after Express, including the restore. All three presses were checked.
+            #expect(result?.status == .unproven && p.continuesPlan("Continue"))
+            #expect(result?.say.contains("3 edits") == true && b.asked.count == 9 && s.pressed == [2, 3, 2])
+        default:
+            #expect(result?.status == .ask && s.pressed == [2, 3] && s.rows[2].selected == true)
+        }
+    }
+
     @Test(arguments: ["sibling", "unknown group", "different group", "two peers",
                       "other field", "replaced peer", "replaced group", "still selected", "peer value", "unnamed"])
     func onlyOneKnownSiblingMayClearWhenAnImageIsChosen(_ mode: String) throws {
