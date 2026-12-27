@@ -422,9 +422,14 @@ def redirected(m):
 ROUTED, ROUTE = "TRUSTEDROUTER_API_KEY", "trustedrouter/verified"        # the one name at TrustedRouter that the settings offer: it picks a model for each question there, only at companies it has verified, and says no when none of them can take it
 
 
+def theirs(m):
+    """Does this go to TrustedRouter itself, by the setup or by Windows' variable?"""
+    return m.get("use") == "api" and m.get("maker") == "openai" and urlsplit(m.get("address") or redirected(m)[1]).hostname == "api.trustedrouter.com"
+
+
 def routed(m):
-    """Is this that route, at TrustedRouter itself?"""
-    return m.get("model") == ROUTE and urlsplit(m.get("address") or "").hostname == "api.trustedrouter.com"
+    """Is this that route, at TrustedRouter itself? Whatever stands in `extra` is sent instead of the model."""
+    return ((m.get("extra") or {}).get("model") or m.get("model")) == ROUTE and theirs(m)
 
 
 def destination(host):

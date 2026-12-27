@@ -895,7 +895,7 @@ class Choices:
             there = parts.has(key)
             if there or m.get("model"):          # the others are named in one line below, see `keys`
                 name = KEYS[key][0] if id == "key " + key else key
-                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if m.get("sees") else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
+                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if any(source(s[r]) == id and s[r].get("sees") for r in ("brain", "thinker")) else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
                                 models=self.lists.get((key, configure.asked_at(m)), []), model=self.model(s, id),
                                 fix="" if there else f"No key in {key}", **({} if types else dict(usual=usual(id, "anthropic")))))
         return out
@@ -1027,9 +1027,9 @@ class Choices:
     def list(self, role, id):
         """The models behind a key, when he is about to choose one. This costs nothing."""
         m = self.provider(role, id, raw())
-        key, at = m["key"], configure.asked_at(m)
+        key, at, at_hand = m["key"], configure.asked_at(m), m.get("model", parts.ROUTE) != parts.ROUTE       # at_hand: he named another one in setup.toml
         if m["maker"] == "openai" and not configure.unlocked(at) and parts.has(key) and (key, at) not in self.lists:
-            self.lists[key, at] = [m for m in sorted(models(at, key, 10) or []) if id != ROUTED or m == parts.ROUTE]
+            self.lists[key, at] = [m for m in sorted(models(at, key, 10) or []) if id != ROUTED or m == parts.ROUTE or at_hand]
             self.show()
 
     def sample(self, name):
@@ -1144,10 +1144,10 @@ class Choices:
         if role == "thinker":                   # its own usual model for hard questions, and it may think
             out = {k: v for k, v in out.items() if (k, v) != ("effort", "none") and (k != "model" or kind == "at" or out.get("maker") == "openai")}
         if model and model != out.get("model") and copy_of(model) != out.get("model"):
+            if id == ROUTED and model != parts.ROUTE and out.get("model", parts.ROUTE) == parts.ROUTE:
+                raise No(f"Here TrustedRouter is used as {parts.ROUTE}. Another of its models has to be named in data/setup.toml.")
             out = {k: v for k, v in out.items() if k in ("address", "key", "maker", "context")} | dict(model=model)
-            if id == ROUTED:
-                if model != parts.ROUTE:
-                    raise No(f"Here TrustedRouter is used as {parts.ROUTE}. Another of its models has to be named in data/setup.toml.")
+            if parts.routed(dict(out, use="api")):
                 out["sees"] = False             # a picture goes there only when he has said so himself
         if kind in ("claude", "chatgpt"):
             return dict(out, use=kind)

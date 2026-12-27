@@ -57,11 +57,11 @@ class Refused(RuntimeError):
 
 
 class Unchecked(Refused):
-    """A picture was to go to TrustedRouter's verified route, and its list did not say that this route takes it now. Nothing was sent, and no other model is asked instead."""
+    """TrustedRouter's verified route did not say yes to a picture, or to the question. No other model is asked instead. went: what went out before that was clear. Nothing, as a rule."""
 
-    def __init__(self, why):
-        RuntimeError.__init__(self, f"{why} I sent no picture, and not your question either. Ask again later, or without the picture.")
-        self.why, self.who = why, "TrustedRouter"
+    def __init__(self, why, went="", picture=True):
+        RuntimeError.__init__(self, f"{why} {went or 'I sent no picture, and not your question either.'} Ask again later" + ", or without the picture" * picture + ".")
+        self.why, self.who, self.kept = why, "TrustedRouter", not went
 
 
 def plainly(e):
@@ -940,7 +940,7 @@ class OpenBrain(Web):
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
-        self.routed, self.fit = parts.routed(dict(address=address, model=model)), 0       # fit: until when what its list said counts, see cleared
+        self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=address, model=model, extra=extra)), 0, False       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
         self.room = 3 * context if context else 4 * LONG        # characters, see weigh(); a little under what fits, so an answer still does
         self.warmed = address if address and not key and parts.at_home(dict(address=address)) else None
@@ -1005,7 +1005,7 @@ class OpenBrain(Web):
             del self.talk[1:3]                  # the oldest question and its answer
             self.cut += 1
         t = Timed(on_text)
-        self.asking, self.dropped, self.tries = True, False, busy.Tries(self, self.called)
+        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), False
         try:
             try:
                 while self.read(t):             # once more
@@ -1046,34 +1046,43 @@ class OpenBrain(Web):
             self.cut += 1
         return True
 
+    @staticmethod
+    def unseen(talk):
+        """Takes the pictures out of these questions. True if there were any."""
+        had = [m for m in talk if not isinstance(m["content"], str)]
+        for m in had:
+            m["content"] = "\n".join(p["text"] for p in m["content"] if "text" in p) + "\n(There was a picture with this. It is gone now.)"
+        return bool(had)
+
     def cleared(self):
         """Before a picture goes to TrustedRouter's verified route, also one from earlier that is still in the conversation: its list has to say that the route is kept to verified companies and takes pictures.
-        If not, a question with a picture stays here, and the older pictures come out, so that he can go on without them. False if he stopped it meanwhile."""
-        if all(isinstance(m["content"], str) for m in self.talk) or time.monotonic() < self.fit:
+        If not, a question with a picture stays here, and the older pictures come out, so that he can go on without them. False if he dropped the question meanwhile: then its picture comes out, too."""
+        shown, why = not isinstance(self.talk[-1]["content"], str), ""
+        if all(isinstance(m["content"], str) for m in self.talk):
             return True
-        why = ""
-        try:
-            row = next((m.to_dict() for m in self.client.models.list(timeout=10).data if m.id == self.name), None)
-            if not row:
-                why = f"TrustedRouter does not list {self.name} right now."
-            elif row["trustedrouter"]["default_min_privacy_tier"] < 3:
-                why = f"TrustedRouter no longer says that {self.name} is kept to companies it has verified."
-            elif "image" not in row["architecture"]["input_modalities"]:
-                why = "No company that TrustedRouter has verified takes pictures right now."
-            else:
-                self.fit = time.monotonic() + 60
-        except Exception:                       # not reached, or not in the form that is known: then nobody has said yes
-            why = f"I could not find out from TrustedRouter whether {self.name} takes pictures right now."
+        if not self.dropped and time.monotonic() >= self.fit:
+            try:
+                row = next((m.to_dict() for m in self.client.models.list(timeout=10).data if m.id == parts.ROUTE), None)
+                takes = row and row["architecture"]["input_modalities"]
+                if not row:
+                    why = f"TrustedRouter does not list {parts.ROUTE} right now."
+                elif not row["trustedrouter"]["default_min_privacy_tier"] >= 3:
+                    why = f"TrustedRouter no longer says that {parts.ROUTE} is kept to companies it has verified."
+                elif not isinstance(takes, list) or "image" not in takes:
+                    why = "No company that TrustedRouter has verified takes pictures right now."
+                else:
+                    self.fit = time.monotonic() + 60
+            except Exception:                   # not reached, or not in the form that is known: then nobody has said yes
+                why = f"I could not find out from TrustedRouter whether {parts.ROUTE} takes pictures right now."
         if self.dead:
             raise RuntimeError("stopped")
+        if not why and not self.dropped:
+            return True
+        self.unseen(self.talk if why else self.talk[-1:])
         if self.dropped:
             return False
-        if not why:
-            return True
-        asked = self.talk[-1]
-        self.talk = [m if isinstance(m["content"], str) else dict(m, content="\n".join(p["text"] for p in m["content"] if "text" in p) + "\n(There was a picture with this. It is not sent again.)") for m in self.talk]
-        if not isinstance(asked["content"], str):
-            raise Unchecked(why)
+        if shown:
+            raise Unchecked(why, "The first try broke off, and I did not send your picture again." if self.went else "")
         return True
 
     def read(self, t):
@@ -1082,6 +1091,7 @@ class OpenBrain(Web):
             return
         o, sent, used, why, hidden = self.lib, sum(self.size(m, 0) for m in self.talk), None, None, Hidden(t.add)       # sent: only the text. What a picture takes is anything from 85 tokens to thousands
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
+        self.went = True
         try:
             self.stream = self.client.chat.completions.create(model=self.name, messages=self.talk, stream=True, **(dict(stream_options=dict(include_usage=True)) if self.counts else {}), **self.more, **(dict(response_format=self.form) if self.form else {}))
             for chunk in self.stream:
@@ -1112,6 +1122,7 @@ class OpenBrain(Web):
                     self.stream.close()
                     raise Down(whynot.of_service("late", self.called, self.name, home=self.near))
         except Exception as e:
+            self.fit = 0                        # whatever is tried next, its list is read anew first
             if not (isinstance(e, o.APIError) or busy.cut(e) or busy.late(e)):          # the last two: the line broke in the middle of an answer, and the library lets that through as it is
                 raise
             if not t.out and (isinstance(e, o.APIConnectionError) and self.moved(e) or self.tries.again(e)):
@@ -1155,6 +1166,11 @@ class OpenBrain(Web):
     def trouble(self, e, t, wrote):
         """It did not work, and the same again would not help. Raises why, for him, or says like read() that it can be asked in another way."""
         o, n, begun = self.lib, busy.status(e), self.stream is not None
+        if self.routed and n == 400 and "No route candidates" in busy.said(e):          # its list knows who may take it, not who is there
+            shown = not isinstance(self.talk[-1]["content"], str)
+            if not shown and self.unseen(self.talk):        # maybe only the picture from before was too much
+                return True
+            raise Unchecked("No company that TrustedRouter has verified can take that right now.", "TrustedRouter got it and passed it on to nobody.", shown) from e
         if not t.out and n in (400, 422) and self.counts and re.search(r"stream_options|include_usage", busy.said(e)):
             self.counts = False
             return True

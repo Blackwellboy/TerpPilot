@@ -325,7 +325,7 @@ class Book:
             shut = shut or cover.shuts(c.windows)           # the questions after it tell what was read and done there
             answer, to = "".join(c.out), c.what["to"]
             out.append(dict(kind="call", at=ms(c.at), first=c.first and round(1000 * (c.first - c.at)), ms=c.end and round(1000 * (c.end - c.at)), role=c.what["role"], model=cover(parts.called(c.what["model"])), to=to, after=bool(r.over and c.at > r.over),
-                            ahead=c.at < r.at, chars=len(c.text), known=c.known, rules=c.what["rules"], dropped=c.dropped, wrong=wrong(c.wrong), shut=shut,
+                            ahead=c.at < r.at, chars=len(c.text), known=c.known, rules=c.what["rules"], dropped=c.dropped, wrong=wrong(c.wrong), unsent=getattr(c.wrong, "kept", False), shut=shut,
                             picture=not shut and c.picture or "", pictured=c.seen, sent=[] if shut else [dict(p, lines=[cover(x) for x in p["lines"]]) for p in pieces(c.text)],
                             got=[] if shut else [cover(x) for x in (sentences(answer, names) if c.what["role"] == "plan" else answer.strip().split("\n"))]))
         shut = shut or cover.shuts(r.windows)
@@ -559,7 +559,7 @@ def wrong(e):
     if e is None:
         return ""
     kind = type(e).__name__
-    return dict(Away="It could not be reached", Refused="It turned the question down", Unchecked="It was not sent, because no verified company was sure to take the picture").get(kind) or ("It ran out" if re.search(r"(?i)(?:hit|reached) your|out of (?:extra )?usage|usage limit|limit reached|credit balance|no credit left|too much right now", str(e)) else "It is signed out" if re.search(r"(?i)/login|oauth|authenticat|sign(?:ed)? (?:in|out)\b(?! first| to network)", str(e)) else
+    return dict(Away="It could not be reached", Refused="It turned the question down", Unchecked="It was not sent, because no verified company was sure to take the picture" if getattr(e, "kept", False) else "No verified company was there to take it").get(kind) or ("It ran out" if re.search(r"(?i)(?:hit|reached) your|out of (?:extra )?usage|usage limit|limit reached|credit balance|no credit left|too much right now", str(e)) else "It is signed out" if re.search(r"(?i)/login|oauth|authenticat|sign(?:ed)? (?:in|out)\b(?! first| to network)", str(e)) else
            "It took too long" if "too long" in str(e) else "It broke off")
 
 

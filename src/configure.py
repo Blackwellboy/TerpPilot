@@ -917,11 +917,12 @@ def api(a, was=None):
         out["model"] = a.model
         if have and a.model not in have:
             print(f"    {service(out)} does not list a model called {a.model}. If it does not answer later, check that name")
-    if maker == "openai" and out.get("address") == SERVICES["TRUSTEDROUTER"]:
-        return routed(a, out, was if was and was.get("address") == out["address"] else {})
+    had = was if was and parts.theirs(was) else {}
+    if key.upper() == parts.ROUTED and parts.theirs(out):
+        return routed(a, out, had)
     if maker == "openai" and not a.model:
         stop("Say which model as well, with -Model.") if a.yes else out.update(model=which(have or [], service(out), was["model"] if was and was.get("address") == out.get("address") and was["maker"] == maker else ""))
-    return out
+    return routed(a, out, had) if parts.routed(out) else out
 
 
 def routed(a, out, was):
@@ -934,11 +935,16 @@ def routed(a, out, was):
         out["model"] = parts.ROUTE if had in ("", parts.ROUTE) else choose("Which model?", [(parts.ROUTE, parts.ROUTE), (had, f"{had}, which you have now")], a.yes, 1)
     out["sees"] = had == out["model"] and was.get("sees", True)
     if out["model"] == parts.ROUTE and not a.yes:
-        print("    Pictures of your windows can go the same way. Before one does, TerpPilot asks TrustedRouter whether a verified company takes pictures now. If not, it is not sent")
+        print("    Pictures of your windows can go the same way. Before one does, TerpPilot looks in TrustedRouter's list whether a verified company takes pictures. If that does not say yes, it is not sent")
         out["sees"] = agreed("Send pictures as well?", "y" if out["sees"] else "n")
     if not out["sees"]:
         print("    TrustedRouter gets no pictures of your windows. sees = true in data/setup.toml changes that")
     return out
+
+
+def unseen(brain, thinker):
+    """The [thinker] beside this [brain]. If he said no to pictures at TrustedRouter, that counts for hard questions there as well."""
+    return dict(thinker, sees=False) if brain.get("sees") is False and parts.theirs(brain) and parts.theirs(thinker) else thinker
 
 
 def settled(a, out):
@@ -1215,6 +1221,7 @@ def setup(a):
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
     thinker = chosen or (had.get("thinker", {}) if brain == source else {})
+    thinker = thinker if same else unseen(table, thinker)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
     if had.get("thinker") and brain != source:
         print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
