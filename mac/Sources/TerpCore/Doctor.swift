@@ -265,9 +265,12 @@ public enum Doctor {
         let bad = all.filter(\.bad), notes = all.filter { !$0.ok && !$0.needed }
         func one(_ c: Check) -> String { "\(c.name): \(c.fix.prefix(1).lowercased() + c.fix.dropFirst())." }
         if let first = bad.first { return bad.count == 1 ? "One thing is not right. " + one(first) : "\(bad.count) things are not right. The first is \(one(first)) Check everything in my Settings shows the rest." }
-        if let summary = voiceSummary(all) { return summary.spoken }
-        if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) }
-        return "I checked, and everything I need is here."
+        let shortcut = all.first { $0.name == dictationKey && $0.ok }.map {
+            " For dictation, " + $0.seen.replacingOccurrences(of: "⌃⌥", with: "Control Option ") + "."
+        } ?? ""
+        if let summary = voiceSummary(all) { return summary.spoken + shortcut }
+        if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) + shortcut }
+        return "I checked, and everything I need is here." + shortcut
     }
 
     // MARK: the report

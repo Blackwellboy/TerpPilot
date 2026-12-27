@@ -244,7 +244,10 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
             let bound = binding.selectPen(preferred) { i in binding.select(i, refresh: true) { i == free ? i : nil } }
             return looked { $0.dictation(preferred: preferred, active: bound?.index) }
         }
-        let chosen = try #require(row("Dictation shortcut", choose(1, free: 1)))
+        let healthy = choose(1, free: 1)
+        let chosen = try #require(row("Dictation shortcut", healthy))
+        #expect(Doctor.spoken(healthy).contains("Control Option E registered"))
+        #expect(!Doctor.verdict(healthy).contains("Check the dictation shortcut"))
         #expect(chosen.ok && chosen.seen.contains("⌃⌥E"))
         let failed = choose(0, free: 1)
         let held = try #require(row("Dictation shortcut", failed))
@@ -255,6 +258,7 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
         let restored = try #require(row("Dictation shortcut", retried))
         #expect(restored.ok && restored.seen.contains("⌃⌥D") && !restored.seen.contains("⌃⌥E"))
         #expect(!Doctor.spoken(retried).contains("Control Option E"))
+        #expect(Doctor.spoken(retried).contains("Control Option D registered"))
     }
     @Test func selectedAppsAreAChoiceAndTheShortcutStillWorks() throws {
         let limited = Trust.reach(any: true, all: false)
@@ -267,6 +271,7 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
         #expect(!access.fix.contains("Override System Protections"))
         #expect(row("Shortcut", all)?.ok == true && Doctor.code(all) == 0)
         #expect(Doctor.verdict(all).contains("selected apps"))
+        #expect(Doctor.spoken(all).contains("Control Option D registered"))
         #expect(Doctor.spoken(all).contains("selected apps") && Doctor.spoken(all).contains("Choose Apps"))
         let report = Doctor.report(all, facts: [], names: [], secrets: [])
         #expect(report.contains("NOTE  Accessibility: access is limited to selected apps"))
