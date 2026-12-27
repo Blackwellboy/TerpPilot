@@ -61,6 +61,9 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
     "Search for rent in the notes I took yesterday",
     "Search for Apollo in the Project Atlas logs",
     "Search for rent in Apple Notes",
+    "Search for Project Canary on Apple Notes",
+    "Search meeting notes from yesterday for Project Canary",
+    "Search for Project Canary in my handwritten meeting notes",
     "Search yesterday's logs for Apollo",
     "Search yesterday’s logs for Apollo",
 ])
@@ -86,6 +89,8 @@ def test_local_search_does_not_launch_a_browser(text, quick, destination):
 @pytest.mark.parametrize("text, url", [
     ("Search for lectures on databases on YouTube", "https://www.youtube.com/results?search_query=lectures+on+databases"),
     ("Search for piano notes for beginners on YouTube", "https://www.youtube.com/results?search_query=piano+notes+for+beginners"),
+    ("Search for tips on Apple Notes on YouTube", "https://www.youtube.com/results?search_query=tips+on+Apple+Notes"),
+    ("Search for meeting notes templates", "https://www.google.com/search?q=meeting+notes+templates"),
     ("Search for great moments in history", "https://www.google.com/search?q=great+moments+in+history"),
 ])
 def test_web_search_preserves_the_topic_and_destination(text, url, quick):

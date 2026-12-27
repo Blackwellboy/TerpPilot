@@ -976,7 +976,8 @@ _SOURCE_FIRST = r"^(?:here for )?(?:(?:in|inside|through|across|on) )?"
 _SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
 # "Search piano notes for ..." can identify a source. "Search for piano
 # notes for beginners" has already introduced the subject of the search.
-_SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} for\b")
+_SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
+_NOTE_APP = re.compile(r"\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
 _LOCAL_QUERY = re.compile(
     rf"{_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
@@ -997,7 +998,7 @@ def _hunting(m: re.Match, text: str, at: _Look, exactly: str | None = None) -> l
     site = next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
     if exactly is None and not (m[1] or m[8]):
         topic = clean(what)
-        if _LOCAL_QUERY.search(topic) or m[4] and _SEARCH_WITHIN.match(topic):
+        if _LOCAL_QUERY.search(topic) or not site and _NOTE_APP.search(topic) or m[4] and _SEARCH_WITHIN.match(topic):
             return None
     if not what or exactly is None and (_QUESTION.match(clean(what)) or len(what.split()) > 12 or _NO_SEARCH.fullmatch(clean(what)) or clean(what) in ENGINES and not site or re.match(r"(?:my|our|this|these|those|the (?:page|document|file|web|internet|folder))\b", clean(what)) or re.search(r"\b(?:my|our) (?:files|computer|documents|downloads|mail|emails?|photos|notes|disk|drive)$|\bon (?:my|this) \w+$", clean(what))):
         return None                                 # an answer is wanted, or something of their own, not a page of results
