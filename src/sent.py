@@ -559,7 +559,7 @@ def wrong(e):
     if e is None:
         return ""
     kind = type(e).__name__
-    return dict(Away="It could not be reached", Refused="It turned the question down").get(kind) or ("It ran out" if re.search(r"(?i)(?:hit|reached) your|out of (?:extra )?usage|usage limit|limit reached|credit balance|no credit left|too much right now", str(e)) else "It is signed out" if re.search(r"(?i)/login|oauth|authenticat|sign(?:ed)? (?:in|out)\b(?! first| to network)", str(e)) else
+    return dict(Away="It could not be reached", Refused="It turned the question down", Unchecked="It was not sent, because no verified company was sure to take the picture").get(kind) or ("It ran out" if re.search(r"(?i)(?:hit|reached) your|out of (?:extra )?usage|usage limit|limit reached|credit balance|no credit left|too much right now", str(e)) else "It is signed out" if re.search(r"(?i)/login|oauth|authenticat|sign(?:ed)? (?:in|out)\b(?! first| to network)", str(e)) else
            "It took too long" if "too long" in str(e) else "It broke off")
 
 

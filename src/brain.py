@@ -56,6 +56,14 @@ class Refused(RuntimeError):
         self.why, self.who = why, who
 
 
+class Unchecked(Refused):
+    """A picture was to go to TrustedRouter's verified route, and its list did not say that this route takes it now. Nothing was sent, and no other model is asked instead."""
+
+    def __init__(self, why):
+        RuntimeError.__init__(self, f"{why} I sent no picture, and not your question either. Ask again later, or without the picture.")
+        self.why, self.who = why, "TrustedRouter"
+
+
 def plainly(e):
     """Why there is no answer, for him. The full text is in the log."""
     text = str(e)
@@ -914,9 +922,6 @@ def circles(text):
 ENDS = set()                    # the servers and models that say how an answer ended. Not all do
 
 
-TITLED = {"api.trustedrouter.com": {"X-Title": "TerpPilot"}}         # who is told the name of this program with each request: one fixed line, the same for everybody
-
-
 class OpenBrain(Web):
     """Anything that speaks OpenAI's chat protocol: OpenAI and OpenRouter with a key, or Ollama, LM Studio, llama.cpp and vLLM without one."""
     keeps, short = True, False
@@ -928,13 +933,14 @@ class OpenBrain(Web):
         self.lib, self.name, self.sees, self.where = openai, model, sees, re.sub(r"^https?://|/v1/?$", "", address or "api.openai.com")
         self.called, self.kept = whynot.at(address), key or ""          # how he hears of it, and which variable has the key
         self.near = not key or self.called in ("Ollama", "LM Studio", whynot.HOME)
-        self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, default_headers=TITLED.get(parts.urlsplit(address or "").hostname), timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
+        self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
                                               http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
         if not client and address and not re.search(r"(?:^|\.)api\.openai\.com$", parts.urlsplit(address).hostname or ""):       # eu.api.openai.com is OpenAI too
             self.client.organization = self.client.project = None       # the library takes them from Windows' variables and would tell every service, not only OpenAI
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
+        self.routed, self.fit = parts.routed(dict(address=address, model=model)), 0       # fit: until when what its list said counts, see cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
         self.room = 3 * context if context else 4 * LONG        # characters, see weigh(); a little under what fits, so an answer still does
         self.warmed = address if address and not key and parts.at_home(dict(address=address)) else None
@@ -1040,8 +1046,40 @@ class OpenBrain(Web):
             self.cut += 1
         return True
 
+    def cleared(self):
+        """Before a picture goes to TrustedRouter's verified route, also one from earlier that is still in the conversation: its list has to say that the route is kept to verified companies and takes pictures.
+        If not, a question with a picture stays here, and the older pictures come out, so that he can go on without them. False if he stopped it meanwhile."""
+        if all(isinstance(m["content"], str) for m in self.talk) or time.monotonic() < self.fit:
+            return True
+        why = ""
+        try:
+            row = next((m.to_dict() for m in self.client.models.list(timeout=10).data if m.id == self.name), None)
+            if not row:
+                why = f"TrustedRouter does not list {self.name} right now."
+            elif row["trustedrouter"]["default_min_privacy_tier"] < 3:
+                why = f"TrustedRouter no longer says that {self.name} is kept to companies it has verified."
+            elif "image" not in row["architecture"]["input_modalities"]:
+                why = "No company that TrustedRouter has verified takes pictures right now."
+            else:
+                self.fit = time.monotonic() + 60
+        except Exception:                       # not reached, or not in the form that is known: then nobody has said yes
+            why = f"I could not find out from TrustedRouter whether {self.name} takes pictures right now."
+        if self.dead:
+            raise RuntimeError("stopped")
+        if self.dropped:
+            return False
+        if not why:
+            return True
+        asked = self.talk[-1]
+        self.talk = [m if isinstance(m["content"], str) else dict(m, content="\n".join(p["text"] for p in m["content"] if "text" in p) + "\n(There was a picture with this. It is not sent again.)") for m in self.talk]
+        if not isinstance(asked["content"], str):
+            raise Unchecked(why)
+        return True
+
     def read(self, t):
         """One answer. True if there was none, and it is worth asking once more."""
+        if self.routed and not self.cleared():
+            return
         o, sent, used, why, hidden = self.lib, sum(self.size(m, 0) for m in self.talk), None, None, Hidden(t.add)       # sent: only the text. What a picture takes is anything from 85 tokens to thousands
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
         try:

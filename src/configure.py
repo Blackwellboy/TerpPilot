@@ -917,8 +917,27 @@ def api(a, was=None):
         out["model"] = a.model
         if have and a.model not in have:
             print(f"    {service(out)} does not list a model called {a.model}. If it does not answer later, check that name")
-    elif maker == "openai":
+    if maker == "openai" and out.get("address") == SERVICES["TRUSTEDROUTER"]:
+        return routed(a, out, was if was and was.get("address") == out["address"] else {})
+    if maker == "openai" and not a.model:
         stop("Say which model as well, with -Model.") if a.yes else out.update(model=which(have or [], service(out), was["model"] if was and was.get("address") == out.get("address") and was["maker"] == maker else ""))
+    return out
+
+
+def routed(a, out, was):
+    """TrustedRouter passes on what it gets, so he hears who gets it before he says yes. Only the name that it keeps to verified companies is offered, and pictures go there only after a yes. was: what he has there now."""
+    print(f"\n    What you ask, with the text of your windows, goes to TrustedRouter, and from there to a company that runs the model.\n"
+          f"    With {parts.ROUTE} it picks the model for each question, only at companies it has verified: they run it in confidential computing and say that they keep nothing.\n"
+          "    If none of them can answer, you get an error. It never goes to another company instead")
+    had = was.get("model", "")
+    if not out.get("model"):
+        out["model"] = parts.ROUTE if had in ("", parts.ROUTE) else choose("Which model?", [(parts.ROUTE, parts.ROUTE), (had, f"{had}, which you have now")], a.yes, 1)
+    out["sees"] = had == out["model"] and was.get("sees", True)
+    if out["model"] == parts.ROUTE and not a.yes:
+        print("    Pictures of your windows can go the same way. Before one does, TerpPilot asks TrustedRouter whether a verified company takes pictures now. If not, it is not sent")
+        out["sees"] = agreed("Send pictures as well?", "y" if out["sees"] else "n")
+    if not out["sees"]:
+        print("    TrustedRouter gets no pictures of your windows. sees = true in data/setup.toml changes that")
     return out
 
 
@@ -1075,7 +1094,7 @@ def kept(was, now, table):
     keep = ("extra",) if table["use"] == "local" else ("effort", "extra")     # local() has already checked effort against this server
     out = {**{k: was[k] for k in ("rules", *(keep if alike else ())) if k in was}, **table}
     if alike and not table.get("model", "").startswith(OWN):          # of its own copies in Ollama this program knows both better
-        out.update({k: was[k] for k in ("sees", "context") if k in was})
+        out.update({k: was[k] for k in ("sees", "context") if k in was and not (k == "sees" and k in table and table["use"] == "api")})        # what he just said about pictures counts
     return out
 
 

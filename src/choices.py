@@ -50,6 +50,7 @@ KEYS = dict(ANTHROPIC_API_KEY=("Anthropic", {}), OPENAI_API_KEY=("OpenAI", dict(
             OPENROUTER_API_KEY=("OpenRouter", dict(maker="openai", address="https://openrouter.ai/api/v1")),
             AIMLAPI_API_KEY=("AI/ML API", dict(maker="openai", address="https://api.aimlapi.com/v1")),
             TRUSTEDROUTER_API_KEY=("TrustedRouter", dict(maker="openai", address="https://api.trustedrouter.com/v1")))
+ROUTED = "key " + parts.ROUTED           # its row on the page
 CHAT = "openai/chat-completions"   # AI/ML API says for each model which protocol it speaks, such as openai/image-generations. Only these are chat models
 ROOM = 32768                    # tokens. The rules alone are about 12,000
 OWN = "terppilot-"              # what the copies with more room are called in Ollama, the same as in configure.py
@@ -894,7 +895,7 @@ class Choices:
             there = parts.has(key)
             if there or m.get("model"):          # the others are named in one line below, see `keys`
                 name = KEYS[key][0] if id == "key " + key else key
-                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}", types=types,
+                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if m.get("sees") else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
                                 models=self.lists.get((key, configure.asked_at(m)), []), model=self.model(s, id),
                                 fix="" if there else f"No key in {key}", **({} if types else dict(usual=usual(id, "anthropic")))))
         return out
@@ -1028,7 +1029,7 @@ class Choices:
         m = self.provider(role, id, raw())
         key, at = m["key"], configure.asked_at(m)
         if m["maker"] == "openai" and not configure.unlocked(at) and parts.has(key) and (key, at) not in self.lists:
-            self.lists[key, at] = sorted(models(at, key, 10) or [])
+            self.lists[key, at] = [m for m in sorted(models(at, key, 10) or []) if id != ROUTED or m == parts.ROUTE]
             self.show()
 
     def sample(self, name):
@@ -1144,6 +1145,10 @@ class Choices:
             out = {k: v for k, v in out.items() if (k, v) != ("effort", "none") and (k != "model" or kind == "at" or out.get("maker") == "openai")}
         if model and model != out.get("model") and copy_of(model) != out.get("model"):
             out = {k: v for k, v in out.items() if k in ("address", "key", "maker", "context")} | dict(model=model)
+            if id == ROUTED:
+                if model != parts.ROUTE:
+                    raise No(f"Here TrustedRouter is used as {parts.ROUTE}. Another of its models has to be named in data/setup.toml.")
+                out["sees"] = False             # a picture goes there only when he has said so himself
         if kind in ("claude", "chatgpt"):
             return dict(out, use=kind)
         if kind == "at":

@@ -41,8 +41,6 @@ def rules():
     check("and it names no key", "key" not in json.dumps(own), own)
     check("AI/ML API is named by its own host, and only that one", [parts.goes(dict(use="api", maker="openai", address=a)) for a in ("https://api.aimlapi.com/v1", "https://api.aimlapi.com.example.test/v1", "https://openrouter.ai/api/v1")]
           == ["AI/ML API (aimlapi.com), and through it to whoever runs the model", "api.aimlapi.com.example.test", "OpenRouter (openrouter.ai), and through it to whoever runs the model"], 0)
-    os.environ["TITLE_KEY"] = "x"; told = {a: brain.OpenBrain("m", "Rules.", a, "TITLE_KEY").client.default_headers.get("X-Title") for a in ("https://api.trustedrouter.com/v1", "https://api.trustedrouter.com.example.test/v1", "https://openrouter.ai/api/v1", None)}; del os.environ["TITLE_KEY"]
-    check("only TrustedRouter is told the name of this program", list(told.values()) == ["TerpPilot", None, None, None], told)
     mart = dict(use="api", maker="openai", address="https://api.martllm.com/v1")
     two = parts.leaves({**own, "brain": {**own["brain"], **mart}, "thinker": {**own["thinker"], "use": "claude"}})
     check("MartLLM's address, typed in by hand: who may read it, who else gets it, and that sellers can be unverified", "independent seller who may be able to read it and to Anthropic." in two and "has not verified" in two

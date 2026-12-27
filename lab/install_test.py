@@ -1093,8 +1093,10 @@ def choosing():
     check("an OpenRouter key goes to OpenRouter", s["brain"].get("address") == "https://openrouter.ai/api/v1" and any("not set on this PC" in x for x in said), (s, said))
     s = go("--brain", "api", "--voice", "none", answer=["AIMLAPI_API_KEY", "a/b"])
     check("an AI/ML API key goes to AI/ML API", (s["brain"].get("address"), s["brain"].get("maker"), s["brain"].get("key")) == ("https://api.aimlapi.com/v1", "openai", "AIMLAPI_API_KEY"), s)
-    s = go("--brain", "api", "--voice", "none", answer=["TRUSTEDROUTER_API_KEY", "a/b"])
+    s = go("--brain", "api", "--voice", "none", answer=["TRUSTEDROUTER_API_KEY", ""])
     check("a TrustedRouter key goes to TrustedRouter", (s["brain"].get("address"), s["brain"].get("maker"), s["brain"].get("key")) == ("https://api.trustedrouter.com/v1", "openai", "TRUSTEDROUTER_API_KEY"), s)
+    check("  only its verified route, and Enter keeps pictures here", (s["brain"].get("model"), s["brain"].get("sees")) == ("trustedrouter/verified", False), s)
+    check("  he hears of both who get it before he is asked about pictures", "to TrustedRouter, and from there to a company that runs the model" in " ".join(said) and "Send pictures as well?" in asked[-1], (said, asked))
     s = go("--brain", "api", "--voice", "none", answer=["sk-or-v1-0123"])
     check("a key itself is never taken", isinstance(s, SystemExit) and "sk-or" not in file.read_text("utf-8"), s)
     brain = lambda s: tuple(s["brain"].get(k) for k in ("key", "address", "model")) if isinstance(s, dict) else s

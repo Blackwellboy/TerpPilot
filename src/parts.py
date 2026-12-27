@@ -419,6 +419,14 @@ def redirected(m):
     return (name, address) if web(re.sub(r"(?<=//)[^/@]*@", "", address)) and urlsplit(address).hostname != usual else ("", "")
 
 
+ROUTED, ROUTE = "TRUSTEDROUTER_API_KEY", "trustedrouter/verified"        # the one name at TrustedRouter that the settings offer: it picks a model for each question there, only at companies it has verified, and says no when none of them can take it
+
+
+def routed(m):
+    """Is this that route, at TrustedRouter itself?"""
+    return m.get("model") == ROUTE and urlsplit(m.get("address") or "").hostname == "api.trustedrouter.com"
+
+
 def destination(host):
     """The same recipients whether the address was given in setup or in Windows."""
     return {"api.openai.com": "OpenAI", "openrouter.ai": "OpenRouter (openrouter.ai), and through it to whoever runs the model",
