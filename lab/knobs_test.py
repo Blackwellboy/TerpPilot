@@ -22,6 +22,21 @@ def num(x):
     except ValueError: return "no"
 
 
+# A full-size Tk canvas and its wrapper have the same box. Only one receives messages.
+def canvas_child():
+    box = (10, 20, 410, 320)
+    boxes = {1: box, 2: box, 3: box, 4: (10, 20, 110, 120), 5: box}
+    system = Fake(IsWindowVisible=lambda h: h != 5,
+                  IsChild=lambda parent, child: (parent.value, child.value) in ((1, 2), (1, 5)))
+    with patch.object(knobs, "u", system), patch.object(knobs, "rect", boxes.get), patch.object(knobs, "children") as children:
+        for order, want in (([1, 2], 2), ([2, 1], 2), ([1, 3], 1), ([3, 1, 2], 3), ([1, 2, 4], 4), ([1, 5], 1)):
+            children.return_value = order
+            check(f"innermost visible canvas {order}", knobs.under(9, 50, 60) == want)
+        check("outside the right edge stays with the window", knobs.under(9, 410, 30) == 9)
+
+
+canvas_child()
+
 # ---- numbers
 for said, want in (("1,234.5", 1234.5), ("1.234,5", 1234.5), ("1.234.567", 1234567), ("1\u202f500", 1500), ("1 500,25", 1500.25), ("1'500", 1500), ("0,500", .5), ("3,5", 3.5), ("1,500", 1500), ("1.500", 1.5), ("-5", -5), ("\u22125", -5), ("3,14159", 3.14159),
                    ("12 pt", 12), ("5.", 5), ("soon", "no"), ("1.2.3", "no"), (".", "no")):

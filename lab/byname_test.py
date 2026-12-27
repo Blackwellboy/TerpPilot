@@ -164,15 +164,162 @@ def in_dialogs():
 
 
 class Shelf(pilot.Window):
-    """A normal window whose rows are [role, name, enabled, the number of what it is a part of]. then: what a step turns them into, after how many seconds."""
+    """Rows are [role, name, enabled, parent number, optional value]. then: what a step turns them into, after how many seconds."""
     def __init__(self, rows, then=None, after=0): super().__init__(self, 1, 1); self.now, self.then, self.after, self.at_, self.did = rows, then, after, None, []; self.title = "Shelf"
     def call(self, tool, **a):
         if "element_token" in a: self.did.append((self.rows[int(a["element_token"].partition(":")[2])]["mark"])); self.at_ = self.at_ or time.perf_counter()
         return dict(ok=True, ms=1, text="", data={})
     def read(self):
         rows = self.then if self.then and self.at_ and time.perf_counter() - self.at_ >= self.after else self.now
-        self.rows = {i: dict(role=r[0], label=r[1], value="", enabled=r[2], parent_index=r[3], mark=(r[1], rows[r[3]][1] if r[3] is not None else None)) for i, r in enumerate(rows)}
+        self.rows = {i: dict(element_index=i, role=r[0], label=r[1], value=r[4] if len(r) > 4 else "", enabled=r[2], parent_index=r[3], mark=(r[1], rows[r[3]][1] if r[3] is not None else None)) for i, r in enumerate(rows)}
         self.snapshot, self.old, self.blind, self.options, self.labels, self.tree = "s", False, False, {}, [], ""; self.text = "\n".join(r["label"] for r in self.rows.values()); return self
+
+
+def approval_rows():
+    """A press chosen by number must still belong to the person he was asked about."""
+    def lines(names):
+        return [x for n, name in enumerate(names) for x in (["ListItem", name, True, None], ["Button", "Delete", True, 2 * n])]
+    def attempt(before, after, number, read=False):
+        w, asked, said = Shelf(lines(before)), [], []
+        def approve(what, chosen):
+            asked.append((what, chosen))
+            w.now = lines(after)
+            if read: w.read()                  # the list may already have been read again while he was deciding
+            return True
+        brain = Brain(f"click {number}\nlook", 'fail "stop"')
+        L = pilot.TerpPilot(w, brain, approve, lambda kind, **f: kind == "repair" and said.append(f["why"]))
+        L.services = dict(pc=lambda step, w: None)
+        L.run(f"Delete {before[number // 2]}", w, 5)
+        return w.did, asked, said
+    for read in (False, True):
+        when = "before his yes" if read else "after his yes"
+        did, asked, said = attempt(["Ada"], ["Bo"], 1, read)
+        check(f"the only row was replaced and read {when}: no second question about Bo and no press", not did and len(asked) == 1 and said, (did, asked, said))
+        did, asked, said = attempt(["Ada", "Bo"], ["Bo", "Ada"], 1, read)
+        check(f"the list was re-sorted and read {when}: ask again and press only Ada", did == [("Delete", "Ada")] and len(asked) == 2, (did, asked, said))
+    same = ["Ada", "Ada", "Bo"]
+    did, asked, said = attempt(same, same, 5)
+    check("an unchanged list with two Adas still has just one Bo", did == [("Delete", "Bo")] and len(asked) == 1 and not said, (did, asked, said))
+    did, asked, said = attempt(same, same, 1)
+    check("two indistinguishable Adas: neither is pressed", not did and said, (did, asked, said))
+
+    class Transfers(Shelf):
+        def call(self, tool, **a):
+            if "element_token" in a:
+                i = int(a["element_token"].partition(":")[2])
+                self.did.append((i, self.rows[i]["label"], self.rows[i - 2]["value"], self.rows[i - 1]["label"]))
+            return dict(ok=True, ms=1, text="", data={})
+
+    def transfers(*accounts):
+        return [row for n, account in enumerate(accounts) for row in (
+            ["DataItem", "Transfer", True, None], ["Edit", "Recipient", True, 4 * n, "Ada"],
+            ["Text", account, True, 4 * n], ["Button", "Delete", True, 4 * n])]
+
+    work = ("Delete", ["Work"], "Work")
+    def approve_work(after):
+        w, asked = Transfers(transfers("Work", "Personal")), []
+        def approve(what, chosen):
+            asked.append((what, chosen, L.card.get("line")))
+            if asked[-1] != work: return False   # never say yes to a generic question or the other account
+            w.now = after
+            return True
+        L = pilot.TerpPilot(w, Brain("click 3\nlook", 'fail "stop"'), approve)
+        L.services = dict(pc=lambda step, w: None)
+        L.run("Delete Ada's transfer from Work", w, 5)
+        return w.did, asked
+
+    did, asked = approve_work(transfers("Personal", "Work"))
+    check("Ada in two accounts: ask again about Work after sorting and follow only that transfer", asked == [work, work] and did == [(7, "Delete", "Ada", "Work")], (did, asked))
+    did, asked = approve_work(transfers("Work", "Work"))
+    check("a second Work transfer for Ada appeared during approval: neither is pressed", asked == [work] and not did, (did, asked))
+
+    def numbered(*accounts):
+        return {i: dict(role=r[0], label=r[1], enabled=r[2], parent_index=r[3], value=r[4] if len(r) > 4 else "")
+                for i, r in enumerate(transfers(*accounts))}
+    then, now = numbered("$10", "$20"), numbered("$20", "$10")
+    check("matching amount alone cannot separate two Adas", pilot.line_mate(then, now, 3) is False)
+    check("a missing Work name cannot fall back to place", pilot.line_mate(numbered("Work", "Personal"), numbered("Home", "Personal"), 3) is False)
+
+
+def approval_text():
+    """The program calls every row App.Person. A name beside Delete says whose it is."""
+    class People(Shelf):
+        def __init__(self, names, change, box):
+            self.numbered = box in ("Hyperlink", "Text")
+            rows = []
+            for person in names:
+                i = len(rows)
+                rows.append(["ListItem", "App.Person", True, None])
+                if box: rows.append([box, person if self.numbered else "Details", True, i])
+                rows.append(["Button", "Delete", True, i])
+            super().__init__(rows)
+            self.box, self.width = box, 3 if box else 2
+            self.title, self.people, self.change, self.reads = "People", names, change, 0
+        def read(self):
+            super().read()
+            self.reads += 1
+            if self.change == "before" and self.reads == 2: self.people = ["Bo"]
+            if self.change == "sort" and self.reads == 2: self.people = self.people[::-1]
+            self.labels, lines = [] if self.numbered else list(self.people), ['- Window "People"']
+            for n, person in enumerate(self.people):
+                i = self.width * n
+                button = i + self.width - 1
+                self.rows[i]["depth"], self.rows[button]["depth"] = 1, 2
+                lines.append(f'  - [{i}] ListItem "App.Person" [actions=[invoke]]')
+                if self.box:
+                    label = person if self.numbered else "Details"
+                    self.rows[i + 1].update(depth=2, label=label)
+                    lines.append(f'    - [{i + 1}] {self.box} "{label}" [actions=[invoke]]')
+                if not self.numbered: lines.append("  " * bool(self.box) + f'    - Text "{person}"')
+                lines.append(f'    - [{button}] Button "Delete" [actions=[invoke]]')
+            self.tree = "\n".join(lines)
+            self.text = "\n".join([r["label"] for r in self.rows.values()] + self.labels)
+            return self
+        def call(self, tool, **a):
+            if "element_token" in a:
+                i = int(a["element_token"].partition(":")[2])
+                self.did.append((i, self.people[i // self.width]))
+            return dict(ok=True, ms=1, text="", data={})
+
+    def attempt(names, change="", box=""):
+        w, asked, said = People(names, change, box), [], []
+        def approve(what, chosen):
+            asked.append((what, chosen))
+            if change == "during": w.people = ["Bo"]
+            return True
+        target = 0 if change == "sort" else len(names) - 1
+        brain = Brain(f"click {w.width * (target + 1) - 1}\nlook", 'fail "stop"')
+        L = pilot.TerpPilot(w, brain, approve, lambda kind, **f: kind == "repair" and said.append(f["why"]))
+        L.services = dict(pc=lambda step, w: None)
+        L.run(f"Delete {names[target]}", w, 5)
+        return w.did, asked, said
+
+    did, asked, said = attempt(["Ada"], "before")
+    check("unnumbered Ada became Bo before the question: no approval and no press", not asked and not did and said, (did, asked, said))
+    did, asked, said = attempt(["Ada"], "during")
+    check("unnumbered Ada became Bo during approval: no second question and no press", len(asked) == 1 and not did and said, (did, asked, said))
+    did, asked, said = attempt(["Ada", "Bo"])
+    check("two unchanged App.Person rows: the question and the press both name Bo", asked == [("Delete", ["Bo"])] and did == [(3, "Bo")] and not said, (did, asked, said))
+    did, asked, said = attempt(["Ada"])
+    check("one unchanged App.Person row: the approved press still reaches Ada", len(asked) == 1 and did == [(1, "Ada")] and not said, (did, asked, said))
+    for box in ("Group", "Pane"):
+        did, asked, said = attempt(["Ada"], "before", box)
+        check(f"inside a numbered {box}: Ada became Bo before approval, no question and no press", not asked and not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada"], "during", box)
+        check(f"inside a numbered {box}: Ada became Bo during approval, no second question and no press", len(asked) == 1 and not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada", "Bo"], "sort", box)
+        check(f"inside a numbered {box}: after sorting, ask about Ada and follow her from 2 to 5", asked == [("Delete", ["Ada"])] and did == [(5, "Ada")] and not said, (did, asked, said))
+    for role in ("Hyperlink", "Text"):
+        did, asked, said = attempt(["Ada"], "before", role)
+        check(f"numbered {role} beside Delete changed before approval: no question and no press", not asked and not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada"], "during", role)
+        check(f"numbered {role} beside Delete changed during approval: no second question and no press", len(asked) == 1 and not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada", "Bo"], "sort", role)
+        check(f"numbered {role} beside Delete moved: ask about Ada and follow her from 2 to 5", asked == [("Delete", ["Ada"])] and did == [(5, "Ada")] and not said, (did, asked, said))
+        did, asked, said = attempt(["Ada", "Ada"], box=role)
+        check(f"two identical {role} names beside Delete: neither is pressed", not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada"], box=role)
+        check(f"unchanged {role} beside Delete: one approved press on Ada", len(asked) == 1 and did == [(2, "Ada")] and not said, (did, asked, said))
 
 
 def in_numbers():
@@ -189,6 +336,54 @@ def in_numbers():
         w = Shelf(bills(1002, 1001), then); r, _, _, said = job(w, w, "click 0\nclick 1\nlook"); check(f"lines that only differ in a number, {name}", [x[0] for x in w.did[1:]] == want, (w.did, said))
     w = Shelf([[B, "Refresh", True, None], [B, "Unread 3", True, None]], [[B, "Refresh", True, None], [B, "Unread 4", True, None]]); job(w, w, "click 0\nclick 1\nlook"); check("a count that goes on is still the same button", [x[0] for x in w.did[1:]] == ["Unread 4"], w.did)
     def lines(*names): return [[B, "Refresh", True, None]] + [x for n, name in enumerate(names) for x in ([L, name, True, None], [B, "Open", True, 1 + 2 * n])]
+    invoices = lines("Invoice 1001", "Invoice 1002")
+    w = Shelf(invoices, lines("Invoice 1001", "Invoice 1003")); _, asked, brain, said = job(w, w, "click 2\nclick 4\nlook")
+    check("the second invoice was replaced: stop after the first and look again", w.did == [("Open", "Invoice 1001")] and not asked and said and "the lines moved" in said[0] and "Invoice 1003" in brain.asked[-1], (w.did, asked, said))
+    w = Shelf(invoices, lines("Invoice 1002", "Invoice 1003", "Invoice 1001")); job(w, w, "click 2\nclick 4\nlook")
+    check("a new invoice and a re-sort: open the two that were meant", w.did == [("Open", "Invoice 1001"), ("Open", "Invoice 1002")], w.did)
+    for name, before, after, number in (
+            ("the only line changed", lines("Ada"), lines("Ben"), 2),
+            ("the name now stands twice", lines("Ada", "Ben"), lines("Ada", "Ada"), 2),
+            ("two of that name became one", lines("Ada", "Ada"), lines("Ada"), 2),
+            ("the invoice itself now stands twice", bills(1001, 1002), bills(1001, 1002, 1002), 2),
+            ("the invoice itself was replaced", bills(1001, 1002), bills(1001, 1003), 2),
+            ("the only invoice was replaced", bills(1002), bills(1003), 1)):
+        w = Shelf(before, after); _, _, _, said = job(w, w, f"click 0\nclick {number}\nlook")
+        check(f"{name}: no second press", w.did == [("Refresh", None)] and said, (w.did, said))
+    def nested(name): return [[B, "Refresh", True, None], ["TreeItem", name, True, None], ["Group", "Actions", True, 1], [B, "Open", True, 2]]
+    w = Shelf(nested("Ada"), nested("Ben")); job(w, w, "click 0\nclick 3\nlook")
+    check("a group between the button and the line does not hide a change", w.did == [("Refresh", None)], w.did)
+    def grouped(n): return [[B, "Refresh", True, None], ["Group", f"Invoice {n}", True, None], [B, "Open", True, 1]]
+    w = Shelf(grouped(1002), grouped(1003)); job(w, w, "click 0\nclick 2\nlook")
+    check("a group can name the line by itself", w.did == [("Refresh", None)], w.did)
+    def table(*people):
+        return [[B, "Refresh", True, None]] + [x for n, (who, amount) in enumerate(people) for x in (
+            ["DataItem", "Invoice", True, None], [B, "Open", True, 1 + 4 * n], [E, "Name", True, 1 + 4 * n, who], [E, "Amount", True, 1 + 4 * n, amount])]
+    ana, bob = ("Ana", "10"), ("Bob", "20")
+    for role, title, column in (("DataItem", "Invoice", "Invoice number"), ("DataItem", "Invoice", "Invoice #"), ("DataItem", "Order", "Order number"),
+                                (L, "", "Name"), (L, "", "ID"), ("DataItem", "", "Name"), ("DataItem", "", "ID")):
+        def records(*numbers):
+            return [[B, "Refresh", True, None]] + [x for n, number in enumerate(numbers) for x in (
+                [role, title, True, None], [B, "Open", True, 1 + 5 * n], [E, column, True, 1 + 5 * n, str(number)],
+                [E, "Recipient", True, 1 + 5 * n, "Bob"], [E, "Quantity", True, 1 + 5 * n, str(n + 1)])]
+        w = Shelf(records(1002), records(1003)); _, _, _, said = job(w, w, "click 0\nclick 2\nlook")
+        check(f"{role} {title!r}: {column} changed for the same recipient", w.did == [("Refresh", None)] and said, (w.did, said))
+        w = Shelf(records(1001, 1002), records(1002, 1001)); r, _, _, said = job(w, w, "click 0\nclick 7\nlook")
+        check(f"{role} {title!r}: follow {column} after a re-sort and a quantity change", w.did[1:] == [("Open", title)] and r["steps"][-1]["id"] == 2, (w.did, r["steps"], said))
+    for name, before, after, number, opened in (
+            ("the only recipient changed", table(bob), table(("Kim", "20")), 2, False),
+            ("the same name now stands twice with different amounts", table(ana, bob), table(("Bob", "10"), bob), 6, False),
+            ("only the number in the name changed", table(ana, ("Customer 1002", "20")), table(ana, ("Customer 1003", "20")), 6, False),
+            ("the only amount changed", table(bob), table(("Bob", "21")), 2, True),
+            ("the names have numbers and the amount changed", table(("Customer 1001", "10"), ("Customer 1002", "20")), table(("Customer 1001", "10"), ("Customer 1002", "21")), 6, True)):
+        w = Shelf(before, after); _, _, _, said = job(w, w, f"click 0\nclick {number}\nlook")
+        check(f"the name in the cell counts: {name}", w.did[1:] == [("Open", "Invoice")] * opened, (w.did, said))
+    def editor(who): return [["Group", "Details", True, None], [E, "Name", True, 0, who], [B, "Refresh", True, 0], [B, "Preview", True, 0]]
+    w = Shelf(editor("Bob"), editor("Kim")); _, _, _, said = job(w, w, 'set 1 "Kim"\nclick 2\nclick 3\nlook')
+    check("editing Name in a form still lets the next press through", [x[0] for x in w.did] == ["Name", "Refresh", "Preview"], (w.did, said))
+    for name, after, opened in (("a different person", table(ana, ("Kim", "20")), False), ("a different amount", table(ana, ("Bob", "21")), True), ("the same cells twice", table(bob, bob), False)):
+        w = Shelf(table(ana, bob), after); _, _, _, said = job(w, w, "click 0\nclick 6\nlook")
+        check(f"the lines have the same name but the cells show {name}", w.did[1:] == [("Open", "Invoice")] * opened, (w.did, said))
     for name, then, want in (("a line came on top", lines("New", "Ada", "Ben"), [("Open", "Ada")]), ("the line before it is gone", lines("Ben"), []), ("the lines changed places", lines("Ben", "Ada"), [("Open", "Ada")]), ("a line came below", lines("Ada", "Ben", "Cleo"), [("Open", "Ada")]), ("nothing moved", lines("Ada", "Ben"), [("Open", "Ada")])):
         w = Shelf(lines("Ada", "Ben"), then); r, _, _, said = job(w, w, "click 0\nclick 2\nlook"); check(f"the same button on every line, {name}: {'the one of that line' if want else 'none'}", w.did[1:] == want, (w.did, said))
 
@@ -312,5 +507,5 @@ if __name__ == "__main__":
     if "real" in sys.argv:
         if not os.environ.get("TERPPILOT_LAB"): sys.exit("run this through lab/aside.py")
         real()
-    else: written(); table(); in_dialogs(); in_numbers(); earlier_request(); on_pages()
+    else: written(); table(); in_dialogs(); in_numbers(); approval_rows(); approval_text(); earlier_request(); on_pages()
     print(f"{good} of {good + bad} right"); sys.exit(bool(bad))

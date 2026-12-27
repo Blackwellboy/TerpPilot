@@ -19,14 +19,14 @@ HIDE, CI = 0x08000000 if os.name == "nt" else 0, bool(os.environ.get("GITHUB_ACT
 CHROME = any(Path(os.environ.get(v) or "none", "Google/Chrome/Application/chrome.exe").is_file() for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"))
 
 # The slowest first. Several run at once, so each has to keep to files of its own under the temp folder it is given.
-TESTS = ["envelope_test.py", "soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over", "voice/rules.py talk1", "voice/rules.py talk2", "voice/rules.py paint", "injection_test.py", "doors_test.py", "choices_test.py", "asks_test.py", "ends_test.py", "privacy_test.py", "tongue_test.py", "longtalk_test.py", "ownlanguage_test.py", "aloud_test.py", "bench_test.py", "listen_test.py plain", "rest_test.py words", "sheet_test.py startup", "habits_test.py words heard routines schedules files", "meetings_test.py", "agents_test.py sessions", "agents_test.py on_it", "t3_test.py", "catchup_test.py", "pulls_test.py", "deeds_test.py", "head_test.py", "pauses_test.py", "parts_test.py", "first_test.py",
+TESTS = ["envelope_test.py", "soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over", "voice/rules.py talk1", "voice/rules.py talk2", "voice/rules.py paint", "injection_test.py", "doors_test.py", "choices_test.py", "asks_test.py", "ends_test.py", "privacy_test.py", "tongue_test.py", "longtalk_test.py", "ownlanguage_test.py", "aloud_test.py", "bench_test.py", "listen_test.py plain", "rest_test.py words", "sheet_test.py startup", "habits_test.py words heard routines schedules files", "meetings_test.py", "agents_test.py sessions", "agents_test.py on_it", "t3_test.py", "omp_test.py", "tern_test.py", "tk_dialog_test.py", "catchup_test.py", "pulls_test.py", "deeds_test.py", "head_test.py", "pauses_test.py", "parts_test.py", "first_test.py",
          "tunes_test.py plain", "diffs_test.py",
          "instant_test.py", "narrate_test.py",
          "pulse_test.py plain",
          "interrupt_test.py", "warm_test.py", "told_test.py",
          "system_test.py clip", "fixit_test.py", "obs_test.py", "forget_test.py", "undo_test.py plain", "memory_test.py", "small_test.py", "outside_test.py rules", "waits_test.py", "rightplace_test.py", "workers_test.py gate", "pins_test.py", "tweaks_test.py", "kit_test.py", "agenda_test.py", "servers_test.py", "commands_test.py", "weather_test.py", "lists_test.py", "count_test.py", "alarms_test.py", "latecare_test.py", "space_test.py",
          "going_test.py", "picture_test.py", "marks_test.py", "docs_test.py", "exists_test.py", "browsers_test.py", "chords_test.py words", "papers_test.py", "check_test.py", "release_test.py", "dictate_test.py", "styles_test.py", "rewrite_test.py", "planner_test.py", "likely_test.py", "bell_test.py", "programs_test.py", "redpen_test.py", "skills_test.py", "gaming_test.py", "handover_test.py", "panel_test.py"]
-STRICT = {"envelope", "waits", "rules", "asks", "ends", "injection", "doors", "privacy", "outside", "servers", "workers", "tongue", "skills"}            # who may do what, and what needs a yes: these get no second try
+STRICT = {"envelope", "waits", "rules", "asks", "ends", "injection", "doors", "privacy", "outside", "servers", "workers", "tongue", "skills", "omp", "tern"}            # who may do what, and what needs a yes: these get no second try
 TESTS.append("wake_test.py")
 TESTS.insert(17, "foreignpc_test.py")
 TESTS.append("wakeahead_test.py")
@@ -152,7 +152,7 @@ PRIVATE = {"a path on somebody's PC": r"(?<![A-Za-z\\])[ABD-Zabd-z]:[\\/]{1,2}(?
            "a key": r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{15,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE",
            "somebody's e-mail address": r"[\w.+-]+@(?!example\.|x\.com|users\.noreply|onlyterp\.github\.io\b|[\w.-]+\.(?:example|test|invalid)\b)[\w-]+\.[a-z]{2,}"}
 TESTS.insert(8, "callers_test.py"); STRICT.add("callers")
-TEXT = {".py", ".md", ".toml", ".json", ".js", ".cjs", ".mjs", ".html", ".css", ".ps1", ".cmd", ".yml", ".txt", ".svg", ".java", ".cs", ""}
+TEXT = {".py", ".md", ".toml", ".json", ".js", ".cjs", ".mjs", ".ts", ".luau", ".html", ".css", ".ps1", ".cmd", ".yml", ".txt", ".svg", ".java", ".cs", ""}
 TESTS.append("sums_test.py")
 TESTS.append("bykeys_test.py")          # a window made of a list, and a scripted brain
 TESTS.append("gamefeed_test.py")
@@ -176,6 +176,7 @@ TESTS.append("opening_test.py")
 TESTS.append("pc_net_test.py")
 TESTS.insert(12, "oddpcs_test.py")
 TESTS.append("spare_test.py")
+TESTS.append("verified_test.py"); STRICT.add("verified")          # when a picture may go to TrustedRouter, and when not
 TESTS.append("madeup_test.py")
 TESTS.insert(12, "addon_escape_test.py"); STRICT.add("addon_escape")
 TESTS.insert(12, "breath_test.py"); ELSEWHERE["lastword"] = "the speech model, four of Windows' voices and two minutes of its own"
@@ -352,6 +353,9 @@ def scripts(path, text):
 
 
 TESTS.append("connect_test.py")
+for _native in ("acp", "hermes", "hermes_tools", "t3_tools", "native_agents", "native_panel", "link_files", "links"):
+    TESTS.append(f"{_native}_test.py")
+    STRICT.add(_native)
 TESTS.append("digits_test.py")
 TESTS.append("receipts_test.py"); STRICT.add("receipts")          # what he said yes and no to
 TESTS.append("glyphs_test.py")
@@ -567,7 +571,7 @@ TESTS += ["been_test.py", "scribe_test.py", "truth_test.py"]
 TESTS.append("plaintalk_test.py")
 TESTS.append("formboxes_test.py")
 TESTS.append("joins_test.py")
-TESTS += ["horizon_test.py", "chess_history_test.py", "chess_consent_test.py"]
+TESTS += ["horizon_test.py turns", "horizon_test.py others", "queued_typing_test.py", "chess_history_test.py", "chess_consent_test.py"]
 ELSEWHERE["horizon_page"] = "Chrome and a hidden desktop"
 ELSEWHERE["horizon_schedule"] = "WinForms and a hidden desktop"
 TESTS.append("agentlog_test.py"); STRICT.add("agentlog")
@@ -594,6 +598,7 @@ for practice in "across asks_real attacker_real bulk call controls day drops fol
 # How long the long ones take on GitHub's machines, in seconds. It only decides what starts first and which machine gets it: a test that is not here runs just the same.
 SECONDS = {"soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over": 148, "voice/rules.py talk1": 90, "voice/rules.py talk2": 90,
            "agents_test.py sessions": 62, "agents_test.py on_it": 78,
+           "horizon_test.py turns": 85, "horizon_test.py others": 80,
            "tongue_test.py ko": 132, "gecko_test.py": 113, "hearsay_test.py": 112, "tongue_test.py id vi": 96, "renew_test.py": 95, "mate_test.py": 92,
            "broken_test.py hangs": 85, "tongue_test.py ca he": 82, "longtalk_test.py es de fr pt it": 80, "far_test.py": 74, "tongue_test.py ru uk": 73, "been_test.py": 71, "pauses_test.py": 70, "sheet_test.py startup": 69,
            "tongue_test.py ja zh": 69, "tongue_test.py cs sk hu": 64, "longtalk_test.py ko": 63, "tongue_test.py nl pl sv": 63, "tongue_test.py el bg hr": 61, "narrate_test.py": 60, "tongue_test.py ar hi": 60,
@@ -663,6 +668,8 @@ def run(test, tmp, limit=170):
 
 TESTS.append("speechguards_test.py")
 STRICT.add("speechguards")
+TESTS.append("codex_planner_test.py")
+STRICT.add("codex_planner")
 TESTS.append("pc_kbd_test.py")
 TESTS.append("pc_mic_test.py")
 TESTS.append("delivery_test.py")

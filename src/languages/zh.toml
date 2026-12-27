@@ -298,6 +298,10 @@ snooze = ["贪睡", "再睡一会[儿]", "再睡一會[儿]", "再让我睡一�
 "leave the call" = ["(离开|退出|離開)(通话|通話|会议|會議)", "挂断電話", "挂断通话", "挂断通話", "掛斷电话", "掛斷通话", "掛斷通話"]
 
 [zh.says]
+"I asked Hermes to stop. Work already done may remain." = "我已请 Hermes 停止工作。之前的工作成果可能会保留。"
+"Hermes is still working." = "Hermes 还在工作。"
+"Hermes had already finished." = "Hermes 当时已经完成了任务。"
+"There is no active Hermes turn here to stop." = "这里没有正在运行的 Hermes 任务可以停止。"
 "You have a reminder." = "你有一条提醒。"
 "While others saw your screen: {}" = "别人看到你的屏幕时：{}"
 "This comes from your phone." = "这是从你的手机发来的。"
@@ -656,6 +660,11 @@ blank = "空格"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "你套餐的实时语音暂时用完了，所以这次通话用这台电脑自己的声音。"
 
 [zh.cards]
+"Send to Hermes in T3 Code" = "在 T3 Code 里发送给 Hermes"
+"Send to Hermes Agent" = "发送给 Hermes Agent"
+"Start a Hermes thread in T3 Code" = "在 T3 Code 里与 Hermes 开启新会话"
+"Start a chat in Hermes Agent" = "在 Hermes Agent 里开始聊天"
+"Stop Hermes in {}" = "在 {} 里停止 Hermes"
 "Send excerpts from {} to your model for a summary" = "从 {} 中摘录部分内容，发送给你的模型总结"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "从 {} 中摘录你在每个聊天里最后一次发消息以来的内容，发送给你的模型总结"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "从你的智能体的所有聊天中摘录 {} 的内容，发送给你的模型总结"
@@ -883,6 +892,8 @@ blank = "空格"
 "Copy a table with the formula \"{}\" in it" = "复制一个含有公式“{}”的表格"
 
 [zh.about]
+"Hermes can use its own tools in this folder." = "Hermes 可以在这个文件夹里使用自己的工具。"
+"Work already done will remain" = "之前的工作成果会保留"
 "Corrections: {}" = "纠正：{}"
 "Quick ways: {}" = "快捷方法：{}"
 "What you told me to remember stays" = "你让我记住的内容会保留"

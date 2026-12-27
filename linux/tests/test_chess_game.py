@@ -19,6 +19,15 @@ from terp.core import Rect
     "Make your moves once I confirm.",
     "Make your moves once I give the go-ahead.",
     "Wait for me to approve each move.",
+    "Let me approve each move.",
+    "Allow me to confirm every turn.",
+    "I need to approve all your moves.",
+    "I'd like to sign off on each of your moves.",
+    "Don't play before I've approved the move.",
+    "Do not make a move until I have confirmed it.",
+    "Don't make any move unless I authorize it.",
+    "Don't move without me approving each turn.",
+    "Let me approve a move before you play it.",
     "Show me your best move and play it every turn, then wait for approval.",
     "Make your moves once I give you permission.",
     "On each turn, show me the best move and play it, but ask me first.",
@@ -39,6 +48,8 @@ def test_implicit_game_needs_board_context_for_approval():
     assert not game.requires_approval("Ask each turn.", FakeScreen(app="Maps"))
     assert not game.requires_approval("Only move when I say so.", FakeScreen(app="Slides"))
     assert not game.requires_approval("Move the window when I say so.", FakeScreen(title="Chess"))
+    assert not game.requires_approval("Let me approve each move.", FakeScreen(app="Slides"))
+    assert not game.requires_approval("Play a song. Let me approve each track.", FakeScreen(app="Chess"))
     assert not game.requires_approval("Ask me before you turn the volume up.", FakeScreen(title="Chess"))
     assert game.requested("Play chess until I ask you to stop.")
 
@@ -49,6 +60,7 @@ def test_without_asking_depends_on_what_the_owner_permitted():
     assert game.requested(goal + ".")
     assert not game.requested(goal + ", but stop after three moves.")
     assert game.requires_approval(goal + ", but ask me before moving.")
+    assert game.requires_approval(goal + ", but let me approve the next move.")
     assert game.requires_approval("Play chess. Don't play it without asking.")
     assert not game.wants_suggestion("Play chess. Don't show me the best move, ask me first.")
     assert not game.wants_suggestion("Play chess. Show me the best move when I return.")
@@ -403,6 +415,45 @@ def test_requested_ending_must_survive_both_score_reads(reason, score, first, se
     assert score in report
 
 
+@pytest.mark.parametrize("ending, complete", [
+    ("Game over", False), ("Checkmate", False), ("Game over: Checkmate", False),
+    ("White won by checkmate", True), ("You lost", True), ("Stalemate", True),
+    ("Game drawn", True), ("1-0", True), ("0-1", True), ("½-½", True),
+])
+def test_chess_result_before_open_needs_an_outcome(ending, complete):
+    goal, app = game.after_report("Play chess, tell me the result, then open Notes.")
+    assert app == "Notes" and game.analyze(goal).now == {"result"}
+    for request in (goal, "Play chess"):
+        match = game.Match(request)
+        s = FakeScreen([row(1, "text", "Your turn")], app="Chess")
+        assert match.read(game.Board(s, None))[0] == "play"
+        match.moved = True
+        s.swap(1, label=ending)
+        assert match.read(game.Board(s, None))[0] == "wait"
+        status, report = match.read(game.Board(s, None))
+        missing = not complete and request == goal
+        assert status == ("unproven" if missing else "done")
+        assert match.result_verified and not match.on_return  # the game itself has ended
+        assert ("couldn't verify the result" in report) == missing
+        assert ending.removeprefix("Game over: ") in report
+
+
+def test_missing_result_stays_separate_from_score_and_winner():
+    goal = "Play chess. Report the result. Tell me who won when I return."
+    match = game.Match(goal)
+    s = FakeScreen([row(1, "text", "Your turn")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "play"
+    match.moved = True
+    s.swap(1, label="Checkmate")
+    assert match.read(game.Board(s, None))[0] == "wait"
+    status, now = match.read(game.Board(s, None))
+    assert status == "unproven" and "couldn't verify the result" in now and "won" not in now
+    assert "couldn't verify who won" in match.on_return and "result" not in match.on_return
+    assert not game.win_shown("Play chess. Report the result when I return.", "checkmate")
+    assert game.win_shown("Play chess. Report the result.", "white won")
+    assert not game.win_shown("Play chess. Report the result and the score.", "white won")
+
+
 @pytest.mark.parametrize("goal, caption, score, immediate, deferred", [
     ("Play chess and tell me who won", "White won by checkmate", "1-0", "White won by checkmate", ""),
     ("Play chess", "Black won", "0-1", "Black won", ""),
@@ -530,6 +581,18 @@ def test_same_tab_reset_does_not_inherit_another_move(restart):
     assert match.displaced(restarted)
     assert [match.read(restarted)[0] for _ in range(2)] == ["wait", "unproven"]
     assert match.ply == 4 and match.pending and not match.result_verified and not match.on_return
+
+
+def test_counter_established_during_opponent_turn_survives_a_stale_picture():
+    match = game.Match("Play chess as White")
+    s = FakeScreen([row(1, "text", "Opponent is thinking"), row(2, "text", "Move 18")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "wait"
+    s.swap(1, label="Your turn")
+    s.swap(2, label="Move 1")
+    reset = game.Board(s, None)
+    reset.line("Move 18", game.Spot(None, s.row(2).frame))
+    assert match.displaced(reset)
+    assert [match.read(reset)[0] for _ in range(2)] == ["wait", "unproven"]
 
 
 def split_moves(cells, kind="text"):

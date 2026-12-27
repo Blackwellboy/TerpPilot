@@ -254,7 +254,7 @@ class FakeBrain:
         self.pictures: list[bytes | None] = []
         self.stopped = threading.Event()
         self.freshened = self.warmed = 0
-        self.closed = False
+        self.closed = self.ended = False
 
     def ask(self, text: str, picture: bytes | None = None, on_text=None) -> str:
         self.asked.append(text)

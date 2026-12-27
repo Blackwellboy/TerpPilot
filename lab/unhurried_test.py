@@ -100,7 +100,13 @@ def local():
         c = call("local", setting); began = []; c.says("Copy the first three rows.", .7); hush = c.s.stop; c.s.stop = lambda *a, **k: (began.append(c.now()), hush(*a, **k)); c.says("Stop.", 1.6, .3); return began, c.done(1.6 + words.LONGER[setting] + 1.2)
     timed("a stop while it waits: at once, and nothing of it is done", lambda: ((r := stop("longest"))[0][:1] and r[0][0] - 1.6 < .5 and not r[1], r))
     def answer():
-        c = call("local", "longest"); got = []; p = c.s.pending = dict(put=1.0, at=1.0, done=threading.Event(), yes=False, question="Should I?", what="Delete it", item="", lent=None, job=True); c.s.settled = lambda text, began: got.append((c.now(), text)); c.says("No.", .7, .3); c.done(.7); return got and got[0][0] < 1.3, got
+        c = call("local", "longest"); got = []
+        c.s.pending = dict(put=1.0, at=1.0, done=threading.Event(), yes=False, question="Should I?", what="Delete it", item="", lent=None, job=True)
+        def heard(text, began, *, capture):
+            got.append((c.now(), text, c.s.same_capture(capture)))
+        c.s.settled = heard
+        c.says("No.", .7, .3); c.done(.7)
+        return len(got) == 1 and got[0][0] < 1.3 and words.verdict(got[0][1]) is False and got[0][2], got
     timed("an answer to a question is heard at once", answer)
 
 

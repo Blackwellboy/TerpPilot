@@ -54,16 +54,25 @@ def covered(h, at):
     finally: subprocess.Popen = real
     tab = lc.Tab(lc.pages()[0]["webSocketDebuggerUrl"])
     P = page.Page(None, pid, hwnd).read(); row = next(r for r in P.body if r["label"] == "Go")
-    cover = native.u.CreateWindowExW(0, "STATIC", "Cover", 0x11CF0000, 0, 0, 3500, 2000, None, None, None, None)
+    # Cover the actual Chrome window with a normal window, including its edges.
+    r = native.w.RECT()
+    if not native.u.GetWindowRect(hwnd, native.c.byref(r)): raise native.c.WinError(native.c.get_last_error())
+    cover = native.u.CreateWindowExW(0, "STATIC", "Cover", 0x11CF0000, r.left - 32, r.top - 32, r.right - r.left + 64, r.bottom - r.top + 64, None, None, None, None)
+    if not cover: raise native.c.WinError(native.c.get_last_error())
     try:
-        time.sleep(1)
-        hidden = tab.js("document.hidden")
-        tab.js("var b=document.querySelector('nav button');b.textContent='Send now';window.hits=0;b.onclick=()=>window.hits++;0"); time.sleep(.4)
+        # Chrome reports occlusion asynchronously. The button must change while the page sleeps.
+        end = time.monotonic() + 6
+        while not (native.covered(hwnd) and tab.js("document.hidden")):
+            if time.monotonic() >= end:
+                check("Chrome went to sleep behind the cover", False, (native.covered(hwnd), tab.js("document.visibilityState")))
+                return
+            time.sleep(.05)
+        hidden = tab.js("var b=document.querySelector('nav button');b.textContent='Send now';window.hits=0;b.onclick=()=>window.hits++;document.hidden"); time.sleep(.4)
         L = TerpPilot(h, None, lambda *a: False); L.steps, L.served, L.typed, L.prior, L.first, L.began, L.waited = [], 0, None, {}, None, 0, 0
         try: L.act(dict(do="click", id=row["id"]), P); got = "pressed"
         except (Stop, PermissionError) as e: got = str(e)
         time.sleep(.3); hits = tab.js("window.hits")
-        check("Chrome behind another window: Go turned into Send now, so nothing was pressed", hidden and "Send now" in got and not hits and native.covered(hwnd), (hidden, got, hits))
+        check("Chrome behind another window: Go turned into Send now, so nothing was pressed", hidden and "Send now" in got and hits == 0 and native.covered(hwnd), (hidden, got, hits))
     finally:
         native.u.DestroyWindow(native.w.HWND(cover)); tab.close()
 

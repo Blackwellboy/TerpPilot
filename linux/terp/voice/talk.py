@@ -21,7 +21,7 @@ from . import tongue as tongue_
 from .ears import words
 
 DEFAULTS = dict(ears="local", ears_model="", ears_address="", ears_server_model="", ears_key="", voice="local", voice_name="", voice_address="", voice_server_model="", voice_key="",
-                language="en", speed=100, mic="", mode="free", barge=True, echo="auto")
+                language="en", speed=100, voice_level=100, mic="", mode="free", barge=True, echo="auto")
 DIGITS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
 STOP = re.compile(r"(?:(?:no|nah|okay|ok|hey|oh|wait|terp|please|just|now) )*(?:stop|cancel|quiet|be quiet|shut up|hush|enough|hold on|wait|never ?mind|no|nope|stop (?:it|that|talking|reading|there)|that's enough)(?: (?:please|now|it|that|thanks|thank you|stop|terp))*")
 # What people say while somebody else talks. It asks for nothing.
@@ -71,10 +71,12 @@ class Echo:
 
     def __init__(self):
         self.mic: collections.deque = collections.deque(maxlen=60)       # (when, how loud) of the last 1.2 s
+        self.lately: collections.deque = collections.deque(maxlen=150)   # how loud the last 3 s were, to know the room
         self.gain, self.late, self.over = 0.0, 0.0, 0                     # how loud the voice comes back, how much later, and for how many moments something was louder than that
 
     def take(self, level: float) -> None:
         self.mic.append((time.monotonic(), level))
+        self.lately.append(level)
 
     def alike(self, played: list) -> float:
         """How alike the two are, 0 to 1, at the delay where they are most alike."""
@@ -106,12 +108,14 @@ class Echo:
         return best
 
     def somebody(self, played: list) -> bool:
-        """Something is much louder than the voice can be from here, for a tenth of a second: somebody talks over it."""
+        """Something is much louder than the voice and the room can be from here, for a tenth of a second: somebody talks over it.
+        Before the voice has reached the microphone there is only the room, and a fan alone must not count as somebody."""
         if not self.gain or not self.mic:
             return False
         at, level = self.mic[-1]
         mine = max((x for t, x in list(played)[-60:] if abs(t + self.late - at) < .07), default=0.0) * self.gain
-        self.over = min(12, self.over + 1) if level > 2.0 * mine + .008 else max(0, self.over - 2)
+        room = sorted(self.lately)[len(self.lately) // 8] if self.lately else 0.0       # as in ears.py: even while somebody talks there are gaps
+        self.over = min(12, self.over + 1) if level > 2.0 * (mine + room) + .008 else max(0, self.over - 2)
         return self.over >= 5
 
 
@@ -158,18 +162,23 @@ class Cancel:
 
 class Talk:
     def __init__(self, settings: dict | None = None, heard: Callable[[str, bool], None] = lambda t, f: None, level: Callable[[float], None] | None = None, state: Callable[[str], None] | None = None,
-                 note: Callable[[str], None] | None = None, cut: Callable[[str, str], None] | None = None, half: Callable[[str], None] | None = None):
+                 note: Callable[[str], None] | None = None, cut: Callable[[str, str], None] | None = None, half: Callable[[str], None] | None = None,
+                 captured: Callable[[str, bool, float], None] | None = None):
         self.settings = {**DEFAULTS, **(settings or {})}
-        self.tell = dict(heard=heard, level=level, state=state, note=note, cut=cut, half=half)
+        self.tell = dict(heard=heard, level=level, state=state, note=note, cut=cut, half=half, captured=captured)
         self.lock, self.turns = threading.RLock(), threading.Lock()
         self.live = self.muted = self.held = self.paused = self.cold_hold = False
         self.capture_done = False        # this call can finish its work but cannot hear a reply
+        self.capture_cutoff = time.monotonic()  # this voice cannot accept recordings from a previous one
         self._release: threading.Timer | None = None
         self.trouble, self.shown, self.doing, self.levelled = "", "off", "", 0.0
         self.echo, self.cancel, self.before = Echo(), Cancel(), collections.deque(maxlen=20)
         self.mic: mic_.Mic | None = None
         self.answers = 0                                # push to talk outside a call: it is closed again after so many sentences
         self.closed, self.held_at, self.count = False, 0.0, 0
+        self.fooled = 0                                 # how often it held still in this answer, and it was nobody
+        self.alarms: collections.deque = collections.deque(maxlen=3)     # when that was, in this call, and whether it was a mere "yeah"
+        self.wary = False                               # too often: until the call ends, only "stop" counts while it talks
         self.stop_at = 0.0                              # when "stop" was heard over the voice, until it is clear whether that was all
         self.out: queue.Queue = queue.Queue()
         threading.Thread(target=self._hand_over, name="voice-events", daemon=True).start()
@@ -203,6 +212,10 @@ class Talk:
         self._send("note", text)
 
     def _new_ears(self) -> None:
+        def heard(text: str, final: bool) -> None:
+            if self.ears is ears and not self.closed:
+                self._heard(text, final, ears.began)
+
         def note(text: str) -> None:
             if self.ears is not ears or self.closed:
                 return
@@ -212,7 +225,7 @@ class Talk:
                 self._shut_mic()
                 self.line.put(self._close)
                 self._show()
-        self.ears = ears = ears_.Ears(self._heard, self.settings, self._begins, self._nothing, note, lambda: self._do("reading"), self._spotted)
+        self.ears = ears = ears_.Ears(heard, self.settings, self._begins, self._nothing, note, lambda: self._do("reading"), self._spotted)
 
     def _local_failure(self) -> bool:
         return self.settings["ears"] == "local" and bool(self.ears.failed)
@@ -228,7 +241,8 @@ class Talk:
 
     def _show(self) -> None:
         on = self.live or self.held or self.answers
-        s = ("speaking" if self.tongue.speaking and not self.paused else "off" if not on else "trouble" if self.trouble and self.trouble != "muted" else "muted" if self.muted or self.trouble else
+        trouble = "" if self.trouble == "retrying" else self.trouble  # a reconnect need not hang up
+        s = ("speaking" if self.tongue.speaking and not self.paused else "off" if not on else "trouble" if trouble and trouble != "muted" else "muted" if self.muted or trouble else
              "loading" if not self.ears.ready.is_set() and self.ears.up else self.doing or "listening")
         if on and self._local_failure():
             s = "trouble"
@@ -256,6 +270,17 @@ class Talk:
         """There is something to say, although it may not be heard yet."""
         return bool(self.tongue.waiting)
 
+    @property
+    def can_hear_reply(self) -> bool:
+        """A held command can finish even when the call cannot hear a spoken answer."""
+        return not self.capture_done and not self.ears.detector_failed
+
+    def current_reply(self, began: float) -> bool:
+        """Check at approval time. A newer utterance can already be waiting in either event queue."""
+        with self.lock:
+            return (self.live and self.can_hear_reply and not self.muted and not self.trouble
+                    and self.capture_cutoff < began and self.ears.began <= began)
+
     def warm(self) -> None:
         """Loads the models. The microphone stays closed."""
         if self.settings["ears"] != "off":
@@ -271,7 +296,10 @@ class Talk:
         if self.live or self.closed:
             return
         self.capture_done = False
-        self.live, self.muted, self.trouble, self.doing = True, False, "", ""
+        self.live, self.muted, self.trouble, self.doing, self.wary = True, False, "", "", False
+        self.alarms.clear()
+        if self.ears.detector_failed:       # the model may already have warmed up before this call
+            self._note(ears_.DETECTOR_FAILURE + " " + ears_.DETECTOR_HELP)
         self.warm()
         self._show()
         self.line.put(self._open)
@@ -312,7 +340,15 @@ class Talk:
     def mute(self, on: bool = True) -> None:
         self.muted = bool(on)
         if on:
+            self.discard()
+        self._show()
+
+    def discard(self) -> None:
+        """Forget this phrase without closing a hands-free call."""
+        with self.lock:
+            self.before.clear()
             self.ears.reset()
+            self.stop_at = 0.0
             self.doing = ""
         self._show()
 
@@ -331,8 +367,8 @@ class Talk:
         self._cut_in()
         self.ears.warm()
         self.ears.reset()
-        for frame in list(self.before):                 # people begin to talk while they press
-            self.ears.feed(frame)
+        for frame, at in list(self.before):             # people begin to talk while they press
+            self.ears.feed(frame, at)
         self.ears.hold(True)
         if not self.live:
             self.line.put(self._open)
@@ -355,7 +391,7 @@ class Talk:
                         self.capture_done = True
                         stream = self.mic
                         self.before.clear()
-                    self.ears.hold(False)
+                    self.ears.hold(False, tapped=not pushed)
             if stream:
                 stream.stop()
         with self.lock:
@@ -372,7 +408,9 @@ class Talk:
         new = {k for k in self.settings if self.settings[k] != old.get(k)}
         if new & {"ears", "ears_model", "ears_address", "ears_server_model", "ears_key", "language"}:
             names, was = self.ears.names, self.ears
-            self._new_ears()
+            with self.lock:
+                self.capture_cutoff = time.monotonic()
+                self._new_ears()
             self.ears.names = names
             was.close()
             if was.up or self.live:
@@ -403,12 +441,17 @@ class Talk:
             def frame(data: bytes) -> None:
                 with self.lock:
                     if self.mic is stream and stream.open and self._wanted():
-                        self._frame(data)
+                        self._frame(data, getattr(stream, "frame_end", time.monotonic()))
+
+            def trouble(kind: str, text: str) -> None:
+                with self.lock:
+                    if self.mic is stream and stream.open and self._wanted():
+                        self._trouble(kind, text)
 
             with self.lock:
                 if not self._wanted():                  # released during echo setup
                     return
-                self.mic = stream = mic_.Mic(frame, self._trouble, device)
+                self.mic = stream = mic_.Mic(frame, trouble, device)
                 stream.start()
             if not self._wanted():                      # hung up meanwhile
                 stream.stop()
@@ -416,6 +459,8 @@ class Talk:
     def _shut_mic(self) -> None:
         m = self.mic
         if m:
+            with self.lock:
+                self.capture_cutoff = time.monotonic()
             m.stop()
         self.before.clear()
         self.ears.reset()
@@ -431,47 +476,60 @@ class Talk:
             self.cancel.stop()
 
     def _trouble(self, kind: str, text: str) -> None:
+        # Playback can hide the state change. Revoke before notifying the app.
         self.trouble = kind
+        if kind:
+            self.capture_cutoff = time.monotonic()
         if text:
             self._note(text)
-        self._show()
+        if kind:
+            self.discard()
+        else:
+            self._show()
 
-    def _frame(self, frame: bytes) -> None:
+    def _frame(self, frame: bytes, at: float | None = None) -> None:
+        if at is None:
+            at = time.monotonic()
         x = mic_.loudness(frame) if ears_.np is None else tongue_.loud(frame)
         self.echo.take(x)
         if self.muted:
             return
         self._level(x)
         if self.held or self.settings["mode"] != "push" and self.live:
-            self.ears.feed(frame)
+            self.ears.feed(frame, at)
             self.count += 1
             if self.count % 12 == 0 and self.tongue.speaking and not self.paused and self.echo.over == 0:
                 self.echo.alike(self.tongue.speaker.played)         # keeps learning how the voice sounds from here
             self._over_it()
             if not self.held:
-                self.before.append(frame)
+                self.before.append((frame, at))
         else:
-            self.before.append(frame)
+            self.before.append((frame, at))
 
     def _over_it(self) -> None:
         """While the voice talks and comes back through the microphone, a phrase never ends, and is a mix of two. So when somebody is louder it begins anew, with them alone."""
         if self.stop_at and time.monotonic() - self.stop_at > .35:
+            began = self.ears.began or self.stop_at
             self.stop_at = 0.0
             if self.paused and self.ears.still >= 5:    # the voice holds still, and nobody says more: that was the whole order
                 self.ears.reset()
-                return self._heard("Stop.", True)
+                return self._heard("Stop.", True, began)
         if self.paused:
             if self.ears.talking or self.doing == "reading":
                 self.held_at = time.monotonic()
             elif time.monotonic() - self.held_at > 1:   # it was nothing
                 self._go_on()
-        elif self.tongue.speaking and self.settings["barge"] and not self.held and self.echo.somebody(self.tongue.speaker.played):
+        elif self._gives_way() and self.echo.somebody(self.tongue.speaker.played):
             self.echo.over = 0
             self.held_at, self.paused = time.monotonic(), True
             self.tongue.pause(True)
             self.ears.reset()
-            for frame in list(self.before)[-14:]:
-                self.ears.feed(frame)
+            for frame, at in list(self.before)[-14:]:
+                self.ears.feed(frame, at)
+
+    def _gives_way(self) -> bool:
+        """Does it hold still for a mere sound? Not a third time in one answer when it was nobody twice: it would begin again and again. Words and "stop" still end it."""
+        return self.tongue.speaking and self.settings["barge"] and not self.wary and not self.held and self.fooled < 2
 
     # ---- who said that?
 
@@ -481,7 +539,7 @@ class Talk:
 
     def _begins(self) -> None:
         self.doing = "hearing"
-        if self.tongue.speaking and self.settings["barge"] and not self.held and self.echo.alike(self.tongue.speaker.played) < .6:
+        if self._gives_way() and self.echo.alike(self.tongue.speaker.played) < .6:
             self.held_at, self.paused = time.monotonic(), True      # quiet first, and then it is seen whether that was anything
             self.tongue.pause(True)
         self._show()
@@ -494,9 +552,15 @@ class Talk:
             self.tongue.pause(True)
             self._show()
 
-    def _go_on(self) -> None:
+    def _go_on(self, nod: bool = False) -> None:
+        """It was nobody, or somebody who only nods. Its own voice often comes back as "Yeah." too, so that counts, but never alone."""
         if self.paused:
             self.paused = False
+            self.fooled += 1
+            self.alarms.append((time.monotonic(), nod))
+            if not self.wary and len(self.alarms) == self.alarms.maxlen and self.alarms[-1][0] - self.alarms[0][0] < 120 and not all(n for _, n in self.alarms):
+                self.wary = True
+                self._note("I keep hearing my own voice. Until you hang up, only “stop” interrupts me. Then try the sound check under Settings, Voice, or a headset.")
             self.tongue.pause(False)
 
     def _nothing(self) -> None:
@@ -520,7 +584,12 @@ class Talk:
             if rest:
                 self._send("cut", said, rest)
 
-    def _heard(self, text: str, final: bool) -> None:
+    def _began_over(self) -> bool:
+        """Did what is heard now begin while the voice talked? Then most of it can be the voice."""
+        said = self.tongue.spoken
+        return bool(said) and (not said[-1][0] or self.ears.began < said[-1][0] + .1)
+
+    def _heard(self, text: str, final: bool, began: float | None = None) -> None:
         during = bool(self.tongue.waiting) and not self.held
         self.stop_at = 0.0 if final else self.stop_at
         own = "" if self.held else self._own()
@@ -541,24 +610,29 @@ class Talk:
                 stop = True
         if during and said and not stop and (not self.settings["barge"] or NOD.fullmatch(said) and "?" not in own):
             left = ""
+        elif self.wary and own and not stop and self._began_over():
+            left = ""
         elif own and "?" not in own and not stop and not asks_something(said):
             left = ""
         if not left:
             if final or during and own and self.paused:
-                self._go_on()
+                self._go_on(bool(NOD.fullmatch(said)))
             if final:
                 self._over()
             return
         if during and (final or stop or len(said.split()) > 1):
             self._cut_in()
-        self._send("heard", left, final)
-        if not final:
-            self._send("half", left)
+        if began is not None and self.tell.get("captured"):
+            self._send("captured", left, final, began)
         else:
+            self._send("heard", left, final)
+            if not final:
+                self._send("half", left)
+        if final:
             self._over()
 
     def _talks(self) -> None:
-        self.ears.soon = True
+        self.ears.soon, self.fooled = True, 0
         self._show()
 
     def _silent(self) -> None:

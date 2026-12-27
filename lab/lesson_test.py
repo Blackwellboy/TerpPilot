@@ -100,6 +100,192 @@ def test_lines():
     ok("a line that is only a little off, as with \"warn\":false, still gives its step", got == [right, *loose] and all(guide.Step(x).seen == [] for x in got), got)
 
 
+def test_guide_pictures():
+    """Use the real guide worker and warm conversation, with a window and both providers made here."""
+    from types import SimpleNamespace as Bag
+    from unittest.mock import patch
+    import host
+    guide, client = lesson.guide, host.Mind("thinker")
+    captured, sent, shown, ended, lines = [], [], [], [], []
+    done = threading.Event()
+    save, point = {"on": 7}, {"at": [12, 20, 35, 40]}
+    row = dict(id=7, role="Button", label="Save")
+
+    def receive(key, raw):
+        lines.append((key, raw))
+        if raw is None or raw.get("over"):
+            done.set()
+
+    def provider(sees):
+        def ask(text, feed, picture):
+            sent.append((text, picture))
+            feed(json.dumps(answer) + "\n")
+        b = Bag(sees=sees, ask=ask, long=120000, warm=lambda: b, gone=lambda: b is not current)
+        return b
+
+    def ask(raw, picture=False):
+        nonlocal answer
+        answer = raw
+        done.clear(); lines.clear(); shown.clear(); ended.clear()
+        L.asks += 1
+        L.mind.ask(lambda m: L.question(m, "Where is Save?", picture, L.n))
+        assert done.wait(3) and not (lines[-1][1] or {}).get("broken"), lines
+        key, reply = lines[0]
+        L.hear(key, reply)
+        return key
+
+    with patch.object(threading.Thread, "start"):
+        L = guide.Lesson(Bag(brain=lambda kind: client), "Save", None)
+    L.sight = Bag(blind=True, title="Test", rows={}, describe=lambda: '[7] button "Save"')
+    L.looked, L.post = L.since, lambda kind, data: receive(*data)
+    L.shot = lambda size: captured.append(size) or image
+    L.show = lambda s, r, aside="": shown.append((r, s.at, s.pictured))
+    L.finish = lambda line, good: ended.append((line, good))
+    image, answer, current = "synthetic picture", None, provider(False)
+    with patch.object(guide.page, "client", return_value=None), patch.object(host.tongue, "note", return_value=""), \
+            patch.object(host.spare, "setup", return_value={"thinker": {"use": "local"}}) as fallback, \
+            patch.object(host, "make", side_effect=lambda *a, **kw: current):
+        L.mind = guide.Mind(L.host, "deep", receive)
+        try:
+            ask(point)
+            ok("a text-only fallback gets no blind question and no capture", fallback.called and not captured and not sent and ended == [(guide.TEXT_ONLY, False)])
+            L.sight.rows = {7: row}
+            ask(save)
+            ok("even a sparse view can still point by control id", shown == [(row, None, False)] and not captured and sent[-1][1] is None and '"at":' not in sent[-1][0] and '"look":' not in sent[-1][0])
+            L.sight.blind = False
+            ask({"look": True})
+            ok("a text-only request for a picture ends without another call", not captured and len(sent) == 2 and ended == [(guide.TEXT_ONLY, False)])
+            ask(point)
+            ok("a guessed pointer cannot be shown", not shown and ended == [(guide.TEXT_ONLY, False)])
+            ask({"then": point})
+            ok("a guessed pointer cannot be saved for later", not shown and not L.ahead and not captured)
+            current = provider(True)
+            with patch.object(L, "ask") as again:
+                ask({"look": True})
+                ok("only the visual provider can ask for a picture", again.call_args == ((L.what, True), {}) and not captured)
+            key = ask(point, True)
+            ok("a renewed visual provider gets the picture its coordinates refer to", captured == [1500] and sent[-1][1] == image and '"at":' in sent[-1][0] and shown == [(None, point["at"], True)])
+            ask(point)
+            L.hear(key, point)
+            ok("neither an earlier picture nor a late answer permits a new pointer", not shown and sent[-1][1] is None and '"look":true' in sent[-1][0])
+            before, image = len(sent), None
+            ask(point, True)
+            ok("failed capture never asks for coordinates", ended == [(guide.NO_PICTURE, False)] and len(sent) == before)
+            current = provider(False)
+            ask(point, True)
+            L.glimpse()
+            ok("a renewed text-only provider cannot inherit the previous provider's pictures", ended == [(guide.TEXT_ONLY, False)] and captured == [1500, 1500] and len(sent) == before)
+            with patch.object(threading.Thread, "start"):
+                played = lesson.Played(L.host, dict(title="Save", steps=[]), None)
+            played.finish, played.asked = L.finish, L.asked
+            ended.clear()
+            played.hear(played.asked, point)
+            ok("a lesson from a file has the same guard", ended == [(guide.TEXT_ONLY, False)])
+        finally:
+            L.mind.ask(None)
+
+
+def test_guide_recovery():
+    """Deliver replies in a fixed order, including a late fast answer and a gap between providers."""
+    from types import SimpleNamespace as Bag
+    from unittest.mock import patch
+    guide, spoken, shown, captures = lesson.guide, [], [], []
+    client = Bag(real=None)
+    host = Bag(brain=lambda kind: client, desktop=Bag(front=17), s=Bag(asking=threading.Lock()), say=lambda line, **kw: spoken.append(line),
+               log=lambda *a, **kw: None, push=lambda **kw: None)
+    fast = Bag(kind="fast", target=Bag(sees=False), briefed=None)
+    deep = Bag(kind="deep", target=Bag(sees=True), briefed=None)
+
+    def start(saved=False):
+        with patch.object(threading.Thread, "start"):
+            if saved:
+                script = good()
+                script["steps"].append(dict(do="press", kind="button", name="Save", at=0))
+                g = lesson.Played(host, lesson.parsed(json.dumps(script)), None)
+            else:
+                g = guide.Lesson(host, "Save", None)
+        g.mind, g.spare, g.looked = deep, fast, g.since
+        g.sight = Bag(blind=False, title="Editor", rows={}, describe=lambda: "Editor")
+        g.shot = lambda size: captures.append(size) or "picture"
+        g.show = lambda s, r, aside="": shown.append((r, s.at))
+        spoken.clear(); shown.clear(); captures.clear()
+        return g
+
+    g = start()
+    early, _, _ = g.question(fast, "", False, 1)
+    g.hear(early, dict(stuck="Not listed."))
+    image, _, _ = g.question(deep, "", True, 1)
+    g.hear(early, dict(stuck="Not listed."))
+    g.hear(image, dict(at=[1, 2, 3, 4]))
+    ok("a fast text-only miss cannot cancel the visual answer", g.open and shown == [(None, [1, 2, 3, 4])] and not spoken)
+    g.hear(image, dict(stuck="Not visible."))
+    ok("the current deep answer can still end the guide", not g.open and spoken == ["Not visible."])
+
+    g = start()
+    s = guide.Step(dict(at=[1, 2, 3, 4]))
+    s.shown = g.looked
+    g.thumb = g.last = g.glimpse()  # host.Mind.real was cleared just after the visual answer
+    with patch.object(g, "glimpse", side_effect=[1, 1, 2, 2]), patch.object(g, "differs", side_effect=lambda a, b: a != b), \
+            patch.object(g, "look"), patch.object(g, "other") as changed:
+        for tick in range(1, 4):
+            g.watch_picture(s, s.shown + tick)
+        ok("the first restored frame is only a baseline", not captures and g.thumb == 1 and not changed.called)
+        g.watch_picture(s, s.shown + 4)
+        ok("the next settled change is checked once", changed.call_count == 1 and changed.call_args == ((s, "maybe"), {}))
+
+    g = start()
+    deep.target.sees = False
+    edit = dict(id=7, role="Edit", label="", value="Draft")
+    g.sight.blind, g.sight.rows = True, {7: edit}
+    g.sight.describe = lambda: '[7] edit "" = "Draft"'
+    key, text, picture = g.question(deep, "", False, 1)
+    if text:
+        g.hear(key, dict(on=7, act="type"))
+    ok("an unnamed edit still has a real id in a sparse window", text and "[7]" in text and not picture and not captures and shown == [(edit, None)])
+    g.sight.rows = {7: dict(edit, role="Pane"), 8: dict(id=8, role="Button", label="Close")}
+    _, text, _ = g.question(deep, "", False, 1)
+    ok("a bare pane and the window frame alone are not usable controls", not text and not captures)
+
+    for visual, command, change in ((True, "next", "revealed"), (False, "skip", "revealed"), (False, "stop", "stopped"),
+                                    (False, "next", "unchanged"), (False, "next", "another site"), (False, "next", "stop during read")):
+        g = start(saved=True)
+        deep.target.sees = visual
+        g.lost, g.sight.blind = True, True
+        g.shot = lambda size: captures.append(size)
+        key, text, picture = g.question(deep, "", False, 1)
+        kind, payload = g.inbox.popleft()
+        g.hear(*payload)
+        ok(f"no picture leaves the saved instruction available for {command}", kind == "line" and not text and not picture
+           and captures == ([1500] if visual else []) and g.open and not shown and len(spoken) == 1
+           and 'Press "New letter"' in spoken[0] and "next" in spoken[0] and "skip" in spoken[0])
+        g.order(command)
+        g.hear(key, dict(at=[1, 2, 3, 4]))
+        ok(f"{command} wins over a late pointer", not shown and (not g.open if command == "stop" else g.open and g.i == 1))
+        reads, button = [], dict(id=8, role="Button", label="Save", hint="", value="", selected=None, focused=False, enabled=True)
+        v = g.sight
+        v.at, v.url, v.doc = dict(window_id=17), "https://letters.example/post", None
+        v.tabs, v.extra, v.body = [], [], []
+
+        def steady():
+            reads.append(v.at["window_id"])
+            if change == "stop during read":
+                g.order("stop")
+            if change == "another site":
+                v.url = "https://other.example/post"
+            if change != "unchanged":
+                v.rows, v.body = {8: button}, [button]  # still sparse enough to count as blind
+
+        v.steady = steady
+        for tick in (0.4, 0.8, 1.2):
+            if shown:
+                break
+            with patch.object(time, "perf_counter", return_value=g.since + tick):
+                g.watch()
+        ok(f"after {command}, one accessibility refresh only when needed ({change})",
+           reads == ([] if command == "stop" else [17]) and shown == ([(button, None)] if change == "revealed" else [])
+           and captures == ([1500] if visual else []) and not g.asks and g.open == ("stop" not in change))
+
+
 # ---- the whole session, with a scripted brain ----------------------------------------
 def test_session():
     import forget_test as f
@@ -140,7 +326,7 @@ if __name__ == "__main__":
         if PAGE:
             import lesson_page; lesson_page.run(ok, sys.argv)
         else:
-            for part in (test_file, test_match, test_lines, test_session):
+            for part in (test_file, test_match, test_lines, test_guide_pictures, test_guide_recovery, test_session):
                 try: part()
                 except Exception: import traceback; traceback.print_exc(); ok(part.__name__ + " ran to its end", False)
     finally: shutil.rmtree(HOME, ignore_errors=True)

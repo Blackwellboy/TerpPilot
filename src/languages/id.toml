@@ -282,6 +282,10 @@ snooze = ["(tunda|snooze) [alarm|alarmnya|dulu|sebentar|bentar][ ya]", "(bangunk
 "leave the call" = ["(keluar dari|tinggalkan) (panggilan|rapat|telepon)"]
 
 [id.says]
+"I asked Hermes to stop. Work already done may remain." = "Saya sudah meminta Hermes berhenti. Hasil pekerjaan yang sudah selesai mungkin tetap ada."
+"Hermes is still working." = "Hermes masih bekerja."
+"Hermes had already finished." = "Hermes sudah lebih dulu selesai."
+"There is no active Hermes turn here to stop." = "Tidak ada tugas Hermes yang bisa dihentikan di sini saat ini."
 "You have a reminder." = "Kamu punya pengingat."
 "While others saw your screen: {}" = "Saat orang lain melihat layarmu: {}"
 "This comes from your phone." = "Ini datang dari ponselmu."
@@ -640,6 +644,11 @@ blank = "titik-titik"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Suara langsung paketmu habis untuk sementara, jadi panggilan ini memakai suara PC ini sendiri."
 
 [id.cards]
+"Send to Hermes in T3 Code" = "Kirim ke Hermes di T3 Code"
+"Send to Hermes Agent" = "Kirim ke Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Mulai utas baru dengan Hermes di T3 Code"
+"Start a chat in Hermes Agent" = "Mulai obrolan di Hermes Agent"
+"Stop Hermes in {}" = "Hentikan Hermes di {}"
 "Send excerpts from {} to your model for a summary" = "Kirim cuplikan dari {} ke modelmu untuk diringkas"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Kirim cuplikan dari {} sejak pesan terakhir yang kamu kirim di tiap chat ke modelmu untuk diringkas"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Kirim cuplikan dari semua chat agenmu {} ke modelmu untuk diringkas"
@@ -867,6 +876,8 @@ blank = "titik-titik"
 "Copy a table with the formula \"{}\" in it" = "Salin tabel dengan rumus \"{}\" di dalamnya"
 
 [id.about]
+"Hermes can use its own tools in this folder." = "Hermes bisa menggunakan alatnya sendiri di folder ini."
+"Work already done will remain" = "Hasil pekerjaan yang sudah selesai akan tetap ada"
 "Corrections: {}" = "Koreksi: {}"
 "Quick ways: {}" = "Cara cepat: {}"
 "What you told me to remember stays" = "Yang kamu minta saya ingat tetap ada"

@@ -151,6 +151,7 @@ def plain():
             """The real end of a turn, three seconds after the last thing was done."""
             s = app.Session.__new__(app.Session); H = s.host = hosts.Host.__new__(hosts.Host); H.__dict__.update(s=s, desktop=h.desktop, addons=dict(quiz=z), seen={}, asked="", log=lambda *a, **k: None); z.test = t if test else None; s.lane, s.jobs, s.pushed = threading.RLock(), queue.Queue(), []
             s.terppilot, s.ears = types.SimpleNamespace(halted=False, open=False), types.SimpleNamespace(talking=False, level=1); s.push = lambda **m: s.pushed.append(m); s.log = lambda *a, **k: None; s.state, s.epoch, s.pending, s.active, s.head, s.going, s.near, s.recent, s.answered = "live", 1, None, None, None, None, 0, [], 0.0
+            s.onset = 0.0
             s.outcome, s.piece = (time.time() - 3, "Quiz me", "", 0), (said, 1.0); s.turn_over(said, 1.0, 1); return s.jobs.qsize()
         check("\"It's phloem.\" right after the question is an answer, and without a test a remark", lambda: (call("It's phloem."), call("It's phloem.", False)) == (1, 0) or (call("It's phloem."), call("It's phloem.", False)))
         def moded(said, left=50):

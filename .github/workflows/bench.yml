@@ -41,12 +41,7 @@ jobs:
         if: ${{ !cancelled() && steps.windows.outcome == 'success' }}
         shell: powershell
         run: |
-          $f = "$env:RUNNER_TEMP\cua-driver.ps1"
-          Invoke-WebRequest -UseBasicParsing https://cua.ai/driver/install.ps1 -OutFile $f
-          $env:CUA_DRIVER_RS_VERSION = [regex]::Match((Get-Content src\install.ps1 -Raw), "CUA_DRIVER_RS_VERSION = '([\d.]+)'").Groups[1].Value         # the one that people get
-          powershell -NoProfile -ExecutionPolicy Bypass -File $f -NoAutoStart -NoConnect -NoTest
-          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Cua\cua-driver\bin\cua-driver.exe")) { throw 'Cua Driver is not there' }
-          exit 0
+          & .\.github\install-driver.ps1
       - name: A hasty assistant gets none, and is caught at each mistake
         if: ${{ !cancelled() && steps.driver.outcome == 'success' }}
         run: python lab/bench.py hasty
