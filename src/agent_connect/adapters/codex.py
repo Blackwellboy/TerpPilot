@@ -187,7 +187,7 @@ class CodexAdapter(Adapter):
         self._lock = threading.Lock()
         self._working = set()
         self._pending = {}
-        self._unverified = set()
+        self._unverified = {}                       # thread -> last turn at clearance, "" for empty, None for unknown
         self._finished = {}
 
     def _server(self) -> AppServer:
@@ -333,15 +333,17 @@ class CodexAdapter(Adapter):
             rows = [r for r in rows if r["id"] not in unknown]
         # A shorter panel read may omit a waiting thread from the watch.
         pending = self._pending.copy() if threads.partial else {k: v for k, v in self._pending.items() if k in unknown}
-        unverified = self._unverified.copy() if threads.partial else self._unverified & unknown
+        unverified = self._unverified.copy() if threads.partial else {k: v for k, v in self._unverified.items() if k in unknown}
         for r in rows:
             # An intervening panel read must not turn an unbound wait into
-            # a completion on the next watch poll. New activity resets it.
+            # a completion on the next watch poll. Publish only after the scan.
             tid = r["id"]
-            if r["state"] == IDLE and (tid in self._unverified or tid in self._pending and not self._pending[tid][0]):
-                unverified.add(tid)
+            if "_baseline" in r:
+                unverified[tid] = r.pop("_baseline")
+            elif tid in self._unverified and (r["state"] == IDLE or r["state"] == WORKING and self._unverified[tid]):
+                unverified[tid] = self._unverified[tid]  # even a delayed inProgress cannot make the same ID new
             else:
-                unverified.discard(tid)
+                unverified.pop(tid, None)
             if r["state"] == NEEDS_YOU:
                 pending[tid] = r.pop("_pending")
             else:
@@ -388,6 +390,9 @@ class CodexAdapter(Adapter):
         if turn is None and tid not in self._working and tid not in self._pending:
             return IDLE                            # an empty thread has not finished a job
         status = (turn or {}).get("status")
+        ident = (turn or {}).get("id")
+        if not isinstance(ident, str) or not ident.strip():
+            ident = None
         current = None
         if tid in self._pending:
             # A stale index can still point at the completed turn before
@@ -401,12 +406,27 @@ class CodexAdapter(Adapter):
                 # available. Live idle can clear it, never prove it finished.
                 if current.get("type") == "idle" and not current.get("activeFlags") and (
                         turn is None or status in ("completed", "failed", "interrupted")):
+                    conv["_baseline"] = "" if turn is None else ident
                     return IDLE
                 return None
-            if current.get("type") not in ("idle", "notLoaded") or (turn or {}).get("id") != expected:
+            if current.get("type") not in ("idle", "notLoaded") or ident != expected:
                 return None
+        if tid in self._unverified and status in ("completed", "failed", "interrupted"):
+            # A short turn may finish between two polls. Learning the old
+            # turn's ID late is not proof of a different one.
+            baseline = self._unverified[tid]
+            if baseline is None:
+                conv["_baseline"] = ident
+            if baseline is None or not ident or ident == baseline:
+                return IDLE
+            if status == "completed":
+                current = self._live(srv, tid, remaining())
+                if current.get("type") == "active":
+                    return self._active_state(current, conv, turn)
+                if current.get("type") not in ("idle", "notLoaded") or current.get("activeFlags"):
+                    return None
         if status == "completed":
-            return IDLE if tid in self._unverified else rest_state(conv["updated"])
+            return rest_state(conv["updated"])
         if status in ("failed", "interrupted"):
             return IDLE
         if status == "inProgress":

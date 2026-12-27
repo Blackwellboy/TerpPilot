@@ -2634,6 +2634,12 @@ class TerpPilot:
             self.check()
             current = desktop.current()
             self.check()
+            # current() resolves a new page. Its selected tab and URL are
+            # populated by read(). Never read some other foreground window.
+            if current is None or horizon.target(current)[:2] != after.board[:2]:
+                raise Halt()
+            current.read()
+            self.check()
             if horizon.target(current) != after.board:
                 raise Halt()
         except (Halt, Stop, OSError, knobs.COMError):
@@ -3342,6 +3348,12 @@ class TerpPilot:
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
+                    if game and len(self.steps) > had and step["do"] in ACTIONS:
+                        # The first accessibility read can still show our turn
+                        # after a winning click. Ask for the next input on a
+                        # fresh board, never execute a second predicted click.
+                        ending = dict(do="look")
+                        continue
                     if game and game.followup.timed and (step.get("do") == "timer" or
                             step.get("do") == "habit" and str(step.get("act", "")).strip().lower() in ("schedule", "remind")):
                         # A planner's prediction cannot be saved as a game result.

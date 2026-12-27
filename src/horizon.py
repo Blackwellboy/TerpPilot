@@ -1237,6 +1237,8 @@ def after_report(goal, window, talk):
         return None
     from words import THEN
     tail = goal[last.end():].lstrip()
+    if tail.startswith((".", ";", "!", "?")):
+        tail = tail[1:].lstrip()
     if not (action := THEN.match(tail)):
         return None
     match, rest = goal[:last.end()], tail[action.start(1):].strip()

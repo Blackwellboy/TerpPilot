@@ -1730,6 +1730,70 @@ class Turns(unittest.TestCase):
             self.assertIn("White won", r["say"])
             self.assertIn("separate", r["say"])
 
+    def test_after_report_checks_the_fresh_browser_page(self):
+        for mode in ("unread", "period", "semicolon", "stop", "window", "tab", "url", "no read"):
+            with self.subTest(mode=mode):
+                w, note, opened, reads = Stage(True), Stage(), [], []
+                w.tabs = [dict(id=7, selected=True)]
+                w.mark("White to move")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("White won")
+                w.click = click
+                p, d = planner(w, lambda _: [dict(do="click", id=1), dict(do="click", id=2)])
+                p.brain.max_calls = 1
+                d.has = d.titled = lambda name: name.lower() == "notepad"
+                d.open = lambda name: opened.append(name.lower()) or note
+                def current():
+                    if opened or not w.did:
+                        return note if opened else w
+                    page = Stage(True)
+                    page.at = dict(w.at, window_id=90002) if mode == "window" else w.at.copy()
+                    page.url, page.tabs = "", []
+                    def read():
+                        reads.append(True)
+                        if mode == "no read":
+                            raise pilot.Stop("unavailable")
+                        if mode == "stop":
+                            p.halted = True
+                        page.url = w.url + ("/next" if mode == "url" else "")
+                        page.tabs = [dict(id=3 if mode == "tab" else 7, selected=True)]
+                        return page
+                    page.read = read
+                    return page
+                d.current = current
+                sep = {"period": ". Then", "semicolon": "; then"}.get(mode, ", then")
+                r = p.run("Play chess, tell me who won" + sep + " open Notepad.", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(len(w.did), 1)
+                if mode in ("unread", "period", "semicolon"):
+                    self.assertEqual((r["status"], opened), ("done", ["notepad"]), r)
+                    self.assertIn("White won", r["say"])
+                else:
+                    self.assertEqual((r["status"], opened), ("stopped", []), r)
+                self.assertEqual(bool(reads), mode != "window")
+
+    def test_last_square_waits_for_the_result_to_paint(self):
+        for next_id in (1, 2):
+            with self.subTest(queued=next_id):
+                w, reads = Stage(True), []
+                w.mark("Move 4. Your turn. Selected h5.")
+                def click(row):
+                    w.did.append(row["label"])
+                    def read():
+                        # The board accepted the move. Chrome still returns
+                        # the selected source once before painting the score.
+                        reads.append(True)
+                        if len(reads) >= 2:
+                            w.mark("White won by checkmate")
+                        return w
+                    w.read = read
+                w.click = click
+                p, d = planner(w, lambda _: [dict(do="click", id=1), dict(do="click", id=next_id)])
+                p.brain.max_calls = 1
+                r = p.run("Play chess and tell me who won", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(w.did), r["calls"], r["status"]), (1, 1, "done"))
+                self.assertEqual(r["proof"], [dict(shows="White won by checkmate")])
+
     def test_winner_then_open_discards_every_queued_move(self):
         for ending in ("queued", "look", "lost", "stop", "changed", "fault"):
             with self.subTest(ending=ending):

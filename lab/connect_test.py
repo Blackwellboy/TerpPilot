@@ -218,6 +218,18 @@ def codex_cleared():
         return
     fresh = ad.list()[0]
     check("a second list still cannot credit that completion", fresh["state"] == "idle" and "_request" not in fresh)
+    row["updatedAt"] += 1
+    turns[0]["status"] = "interrupted"
+    check("a delayed status is not a new turn", ad.list()[0]["state"] == "idle")
+    with patch.object(ad, "_threads", return_value=codex.ThreadList([], 1, partial=True)):
+        check("a short poll omits this thread", ad.list().partial)
+    turns[0]["status"] = "completed"
+    check("a partial poll and a timestamp change do not erase the baseline", ad.list()[0]["state"] == "idle")
+    turns[0]["status"] = "inProgress"
+    with patch.object(codex.os.path, "getmtime", return_value=time.time()):
+        ad.list()
+    turns[0]["status"] = "completed"
+    check("a delayed running status cannot make the same turn new", ad.list()[0]["state"] == "idle")
     try:
         ad.send(question, "stale answer")
     except ConnectError:
@@ -227,6 +239,7 @@ def codex_cleared():
     check("a later ordinary message reaches this thread and gets its own reply",
           sent == [receipt["id"]] and ad.landed(fresh, receipt) == "landed"
           and ad.answer(fresh, receipt) == dict(seen=True, done=True, text="Later reply"))
+    check("a distinct turn can finish entirely between polls", ad.list()[0]["state"] == "done")
     turns[:] = [dict(id="next", status="inProgress")]
     row["status"] = dict(type="active", activeFlags=["waitingOnApproval"])
     check("a new question still binds its own turn", "_live_turn" in ad.list()[0])
@@ -240,6 +253,28 @@ def codex_cleared():
     check("an empty summary can still raise an approval alert", ad.list()[0]["state"] == "needs_you")
     row["status"] = dict(type="idle")
     check("live idle with an explicitly empty history also clears the wait", ad.list()[0]["state"] == "idle" and not ad.busy(fresh))
+    turns[:] = [dict(id="first", status="completed")]
+    check("the first identified completion after an empty history counts", ad.list()[0]["state"] == "done")
+
+    row["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+    turns[:] = [dict(status="completed")]
+    check("an older summary can lack an ID during a wait", ad.list()[0]["state"] == "needs_you")
+    row["status"] = dict(type="idle")
+    for ident in (None, "", 23, "delayed", "delayed"):
+        turns[0]["id"] = ident
+        check("learning a missing ID cannot prove another completion", ad.list()[0]["state"] == "idle", ident)
+    turns[0]["id"] = "distinct"
+    live = dict(type="systemError")
+    check("a failed live check cannot prove a later finish", ad.list().partial)
+    live = dict(type="idle")
+    check("a later identified turn is distinguishable from the delayed one", ad.list()[0]["state"] == "done")
+    row["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+    ad.list()
+    row["status"] = dict(type="idle")
+    ad.list()
+    turns[0]["id"] = "another"
+    live = dict(type="active", activeFlags=["waitingOnApproval"])
+    check("a later completion cannot hide a new live question", ad.list()[0]["state"] == "needs_you")
 
 
 def codex_status():
