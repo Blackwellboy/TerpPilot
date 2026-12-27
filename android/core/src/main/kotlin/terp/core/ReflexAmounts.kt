@@ -6,7 +6,9 @@ internal object ReflexAmounts {
     // The same separator could mean either a decimal or a group of thousands.
     private val grouped = Regex("""-?[1-9]\d{0,2}[.,]\d{3}""")
     private val relative = Regex("^(?:sube|suba|baja|baje|monte|baisse|aumenta|abaixa|diminui|alza|abbassa) ")
-    private val destination = Regex(" (?:al|a|en|à|sur|em|no|para|pra) $")
+    // After a relative verb, "en" and "em" can specify the size of the
+    // change. Absolute settings like "coloque o volume em 20%" still work.
+    private val destination = Regex(" (?:al|a|à|sur|no|para|pra) $")
     private val digital = Regex("""(\d{1,2}) ?[:h] ?(\d{2})""")
 
     private class Language(

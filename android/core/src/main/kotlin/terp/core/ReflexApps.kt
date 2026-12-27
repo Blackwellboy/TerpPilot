@@ -10,7 +10,7 @@ object ReflexApps {
     private val play = pattern("play (.+?)(?: $PLAYER (spotify|you ?tube music|apple music|the music app))?")
     private val unknownPlayer = pattern("play (.+?) $PLAYER ([\\p{L}0-9'-]+(?: [\\p{L}0-9'-]+){0,3})")
     private val notMusic = pattern("""\b(?:$PLAYER|games?|chess|cards|videos?|voicemail|messages?|recordings?|next|previous|again|later|tomorrow|tonight|some|for|at|to|store|queue|louder|quieter|volume|pause|stop|back|button|alarm|timer)\b""")
-    private val qualifier = pattern("""\b(?:using|with|on|from|tomorrow|later|next|via|at|in)\b""")
+    private val qualifier = pattern("""\b(?:using|with|on|by|from|tomorrow|later|next|via|at|in)\b""")
     private val place = pattern("(?:show(?: me)?|find|locate) (.+?) (?:on|in) (?:(?:a|the) map|(?:google )?maps)")
     private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike) to (.+?)(?: (?:with|using|in|on) (?:google )?maps)?")
     private val inside = pattern("^search inside ")

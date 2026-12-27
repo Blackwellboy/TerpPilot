@@ -270,6 +270,41 @@ class GalaxyRequestsTest {
         assertTrue(Reflexes.launchOnly("open Maps"))
     }
 
+    @Test fun `keep the named maker in every language`() {
+        val apps = dualGalaxyApps().map { it.copy(preferred = it.pack == "com.google.android.apps.messaging") }
+        for (phrase in listOf("Abre Samsung Messages", "打开 Samsung Messages", "Open Samsung Messages")) {
+            val open = (read(phrase, apps) as Move.Do).steps.single()
+            assertEquals(phrase, "com.samsung.android.messaging", Words.app(open.string("app")!!, apps)?.pack)
+        }
+    }
+
+    @Test fun `an installed package name is not a web address`() {
+        val apps = dualGalaxyApps()
+        assertTrue(read("Open com.samsung.knox.securefolder", apps) is Move.Refuse)
+        val open = read("Open com.samsung.android.messaging", apps) as Move.Do
+        assertEquals("open", open.steps.single().string("do"))
+    }
+
+    @Test fun `leave the requested search scope intact`() {
+        for (text in listOf("Search for invoices inside Gmail", "Search for jazz via YouTube"))
+            assertNull(text, read(text, stockGalaxyApps()))
+    }
+
+    @Test fun `unsupported travel modes are not driving destinations`() {
+        assertNull(read("Get directions to Paris by train", stockGalaxyApps()))
+    }
+
+    @Test fun `do not turn a date into an alarm label`() {
+        assertNull(read("Set an alarm for 7 am for next Friday", stockGalaxyApps()))
+    }
+
+    @Test fun `a volume change is not an absolute setting`() {
+        for (text in listOf("Aumenta o volume em 20%", "Baja el volumen en 20%"))
+            assertNull(text, read(text, stockGalaxyApps()))
+        for (text in listOf("Coloque o volume em 20%", "Baja el volumen al 20%"))
+            assertTrue(text, read(text, stockGalaxyApps()) is Move.Do)
+    }
+
     @Test fun `phone defaults break duplicate label ties while explicit maker names override`() {
         val withDefaults = dualGalaxyApps().map { app ->
             val preferred = app.pack in setOf(

@@ -147,6 +147,6 @@ internal object ReflexLanguages {
         val target = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: return null
         if (target.length > 70 || unclear.containsMatchIn(target)) return null
         val app = Words.app(target, apps) ?: return null
-        return command("open", "app", app.name)
+        return command("open", "app", Reflexes.openTarget(target, app, apps))
     }
 }

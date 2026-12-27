@@ -12,11 +12,15 @@ internal object ReflexTimes {
     private val alarm = Regex("(?:$BEGIN(?:alarm|alarm clock) (?:for |at )?|wake me (?:up )?(?:at |by )?)(.+?)$LABEL")
     private val unclear = Regex("""\b(?:an?|the|my|all|timers?|alarms?|seconds?|minutes?|hours?|secs?|mins?|hrs?|at|in|for|to|from|on|then|or|and|but|not|don't|never|if|when|after|before|every|tomorrow|today|tonight|later|instead|please|now)\b""")
 
+    // An alarm step only carries a time and a label. A weekday cannot be
+    // represented by putting it in the label and ringing at the next 7:00.
+    private val schedule = Regex("""\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend)s?\b|\b(?:next|daily|weekly|monthly|yearly)\b""")
+
     fun read(text: String): Step? {
         if ("alarm" in text || text.startsWith("wake me ")) {
             val m = alarm.matchEntire(text) ?: return null
             val label = m.groupValues[2]
-            if (unclear.containsMatchIn(label)) return null
+            if (unclear.containsMatchIn(label) || schedule.containsMatchIn(label)) return null
             return Step("do" to "alarm", "time" to (clock(m.groupValues[1]) ?: return null), "for" to label)
         }
         if ("timer" !in text) return null
