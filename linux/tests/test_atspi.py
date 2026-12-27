@@ -6,7 +6,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from terp import atspi as S                                   # noqa: E402
-from terp.core import Rect, Trouble                           # noqa: E402
+from terp.core import Rect, Trouble, Unsure                   # noqa: E402
+from terp.fields import Checklist                             # noqa: E402
 
 ON = S.SHOWING | S.VISIBLE | S.ENABLED | S.SENSITIVE
 
@@ -901,6 +902,59 @@ def test_a_program_that_terp_started_is_not_terp_itself(monkeypatch):
     monkeypatch.setattr(S, "windows", lambda wait=.6: [(mine, os.getpid(), "TerpPilot", "TerpPilot marks", False)])
     monkeypatch.setattr(S, "_relatives", lambda pid: {os.getpid()})
     assert S.find(999, "Practice paint", "Python") is None and S.find(os.getpid(), "TerpPilot marks") == mine
+
+
+@pytest.mark.parametrize("extra", [0, S.CHECKED, S.PRESSED])
+def test_checklist_indeterminate_is_neither_on_nor_off(monkeypatch, extra):
+    box = Thing(7, "Item", states=ON | S.INDETERMINATE | extra, acts=["click"])
+    w = window(box)
+    Bus(monkeypatch, w, version="4.10")
+    s = S.AtspiScreen(w.acc)
+    s.pid = 42
+    row = rows(s)["Item"]
+    assert row.selected is None
+    assert Checklist.start(s, 1, lambda _: False) is None
+    for value in ("on", "off"):
+        with pytest.raises(Trouble):
+            s.set(row, value)
+    assert box.pressed == 0
+
+
+@pytest.mark.parametrize("change", ["mixed", "disabled", "already checked", "mixed after press", "checked"])
+def test_checklist_state_at_dispatch_and_readback(monkeypatch, change):
+    box = Thing(7, "Item", acts=["click"])
+    w = window(box)
+    bus = Bus(monkeypatch, w, version="4.10")
+    s = S.AtspiScreen(w.acc)
+    s.pid = 42
+    row = rows(s)["Item"]
+    checklist = Checklist.start(s, 1, lambda _: False)
+    assert checklist and checklist.remaining(row.id)
+    if change in ("mixed", "disabled", "already checked"):
+        # The state can change while fetching the available actions.
+        answer = bus.answer
+        def changed(a, iface, method, *args):
+            reply = answer(a, iface, method, *args)
+            if a == box.acc and method == "GetActions":
+                box.states = {"mixed": ON | S.CHECKED | S.INDETERMINATE, "disabled": S.VISIBLE | S.SHOWING,
+                              "already checked": ON | S.CHECKED}[change]
+            return reply
+        bus.answer = changed
+        with pytest.raises(Trouble):
+            s.press(row)
+        assert not box.pressed
+    else:
+        s.press(row)
+        assert box.pressed == 1 and box.states & S.CHECKED
+        if change == "mixed after press":
+            box.states |= S.INDETERMINATE
+        s.read()
+        if change == "checked":
+            assert checklist.check(s, row.id) and checklist.progress == 1
+        else:
+            with pytest.raises(Unsure):
+                checklist.check(s, row.id)
+            assert checklist.progress == 0
 
 
 def test_a_form_that_is_still_changing(monkeypatch):

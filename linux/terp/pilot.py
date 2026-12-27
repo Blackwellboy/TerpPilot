@@ -383,6 +383,7 @@ class Pilot:
         self._turn_ids = ()
         self._form: fields.Form | None = None
         self._checklist: fields.Checklist | None = None
+        self._checklist_window: tuple | None = None
         self.spoken = goal                                          # this goal, and with it what the user said before
         # What another program wants is its goal, and never something that the user said: the gate judges it like words from a window.
         self.words = "" if self.guest else " ".join([goal, *(t for t in talk if t.startswith("user:"))])
@@ -1515,6 +1516,8 @@ class Pilot:
                         if now is None:
                             raise Trouble("that box is not in the window any more")
                         if now.selected != was:
+                            if not now.enabled or now.selected is None or was is None:
+                                raise Trouble(fields.LIST_CHANGED)
                             s.press(now)
                     self.keep(back)
                 if not row.holds_text and not (self.typed and row.web):
@@ -2029,7 +2032,7 @@ class Pilot:
         except Halt:
             raise
         except Exception as e:
-            if self._form or self._game and self._game.target is not None:
+            if self._form or self._checklist_window is not None or self._game and self._game.target is not None:
                 raise Halt() from e
             s = self.screen
             now = self._front()
@@ -2387,9 +2390,12 @@ class Pilot:
 
     def _form_front(self, form: fields.Form | fields.Checklist | None = None) -> None:
         form = form or self._form
+        self._require_front(form.window)
+
+    def _require_front(self, window: tuple) -> None:
         self._check()
         f = self.desktop.current()
-        if not f or self._off(f) or fields.target(f) != form.window:
+        if not f or self._off(f) or fields.target(f) != window:
             raise Halt()
         self._check()
 
@@ -2509,6 +2515,14 @@ class Pilot:
                 return self._finish("ask", SIDE_PROMPT)
             elif board and board.colors and not (board.ours or board.theirs):
                 return self._finish("unproven", "I couldn't verify one live position. Please ask again with the side.")
+        count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
+        if count is not None:
+            # Never transfer a counted request to a newly focused window,
+            # even if it happens to show exactly the same number of boxes.
+            if s is None or isinstance(s, (Whole, Veil)) or hasattr(s, "bare"):
+                return self._finish("ask", "Please show me the native window containing this checklist.")
+            self._checklist_window = fields.target(s)
+            self._require_front(self._checklist_window)
         self.used_model = True
         self.emit("thinking")
         brain = self._patient(60, self.planner)
@@ -2525,10 +2539,11 @@ class Pilot:
             if not self._form and fields.explicit(goal, self.screen):
                 return self._finish("ask", "I couldn't match the whole request to one empty form. "
                                    "Please give the exact field count or one Label = value for every empty field.")
-        count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
         if count is not None:
-            if self.screen is not None and not isinstance(self.screen, (Whole, Veil)) and not hasattr(self.screen, "bare"):
-                self._checklist = fields.Checklist.start(self.screen, count, self.gate.is_shell)
+            self._require_front(self._checklist_window)
+            if not self.screen or isinstance(self.screen, (Whole, Veil)) or fields.target(self.screen) != self._checklist_window:
+                raise Halt()
+            self._checklist = fields.Checklist.start(self.screen, count, self.gate.is_shell)
             if not self._checklist:
                 return self._finish("ask", "I need one native window showing exactly that many identifiable checkboxes.")
             if len(self._checklist.checked) == count:

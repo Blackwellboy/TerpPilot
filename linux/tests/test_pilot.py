@@ -533,6 +533,29 @@ def test_checklist_progress_after_wait(monkeypatch, goal):
     assert 14 <= len(b.asked) <= 15
 
 
+@pytest.mark.parametrize("switch", ["closed", "pid", "window", "title"])
+def test_checklist_pins_the_original_before_the_first_read(switch):
+    original, other = checklist(), checklist()
+    other.key, other.pid = 23, 9901
+    d = FakeDesktop(original)
+    def replace(screen):
+        if switch == "title":
+            screen.title = "Other checklist"
+        else:
+            if switch == "pid":
+                other.key = screen.key
+            d.front = other
+        if switch == "closed":
+            raise RuntimeError("closed before the planner read")
+    original.on_read = replace
+    p, b = make(d, *ticks())
+    p._settle = lambda: None
+    result = p.run(CHECKLIST)
+    assert result.status in ("ask", "stopped", "unproven")
+    assert not b.asked and not original.pressed and not other.pressed
+    assert not other.reads
+
+
 def test_checklist_partial_claim():
     s = checklist()
     claim = "All 12 are checked."
@@ -646,6 +669,30 @@ def test_checklist_only_original_boxes(change):
     p, b = make(s, plan, words=True)
     p._settle = lambda: None
     assert p.run(CHECKLIST).status != "done" and b.asked and not s.did
+
+
+@pytest.mark.parametrize("change", ["enabled", "disabled", "mixed", "disabled unchecked"])
+def test_checklist_disabled_items_and_undo(change):
+    s = checklist()
+    for i in range(1, 12):
+        s.swap(i, selected=True, enabled=False)
+    if change == "disabled unchecked":
+        s.swap(12, enabled=False)
+    p, b = make(s, [CLICK(12), {"do": "look"}], words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    if change == "disabled unchecked":
+        assert out.status == "ask" and not b.asked and not s.pressed
+        return
+    assert out.status == "done" and s.pressed == [12] and all(r.selected for r in s.rows)
+    if change == "disabled":
+        s.swap(12, enabled=False)
+    if change == "mixed":
+        s.swap(12, selected=None)
+    if change == "enabled":
+        assert p.undo().status == "done" and s.pressed == [12, 12] and not s.row(12).selected
+    else:
+        assert p.undo().status == "fail" and s.pressed == [12]
 
 
 def test_checklist_guest_cannot_renew_the_normal_limit():
