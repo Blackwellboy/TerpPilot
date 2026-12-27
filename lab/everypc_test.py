@@ -790,15 +790,22 @@ def local_filenames():
             with patch.object(files, "filenames", unavailable):
                 assert "off the web" in ask('Open Notepad and then search my computer for "Budget" on Google')
         backup = ("Budget 42.xlsx.bak", "bak", 300, 1, 1)
+        quoted_stem = ('Search my PC for "Budget 42".xlsx, please.', 'Look for "Budget 42".xlsx on my computer.')
         with patch.object(files, "dirs", {"Accounts": [backup]}):
+            for request in quoted_stem:
+                assert "No matching filename" in ask(request)
             assert "No matching filename" in ask('Search for "Budget 42.xlsx" on my computer')
             assert "No matching filename" in ask("Search my PC for Budget 42.xlsx.")
             assert "No matching filename" in ask("Search my PC for Budget 42.xlsx, please.")
             assert "Budget 42.xlsx.bak" in ask("Search my files for Budget 42")
         with patch.object(files, "dirs", {"Accounts": [backup, rows[0]]}):
+            for request in quoted_stem:
+                hit = ask(request)
+                assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
             hit = ask('Search my computer for "Budget 42.XLSX"')
             assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
-        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1", "v1.2.3alpha2", "v2.0b3"):
+        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1", "v1.2.3alpha2", "v2.0b3",
+                        "v1.2post1", "9.9p2", "v1.3preview1", "v1.2rev3"):
             with patch.object(files, "dirs", {"Accounts": [(f"Budget {version}.xlsx", "xlsx", 300, 1, 1)]}):
                 assert f"Budget {version}.xlsx" in ask(f'Search my computer for "Budget {version}"')
         for name in ("Budget 42.7z", "Clip 42.3gp", "Clip 42.3g2", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
