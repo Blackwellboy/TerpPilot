@@ -2951,7 +2951,7 @@ class TerpPilot:
             # request into a standing order before its first status read.
             kind = horizon.watching(text) if local else ""
             self.tracking_sessions = kind == "sessions"
-            self.session_scope = horizon.project_scope(text) if self.tracking_sessions else None
+            self.session_scope = horizon.session_scope(text) if self.tracking_sessions else None
             if returning and getattr(returning, "scope", None):
                 self.session_scope = returning.scope if returning.goal == text else horizon.ProjectWatch("", None, False)
             if self.session_scope:

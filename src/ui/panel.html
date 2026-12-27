@@ -245,28 +245,30 @@ agents(){const out=el('div','page',head('Agents')),rank=w=>w.state==='needs_you'
  for(const a of apps.filter(a=>a.agents.length)){out.append(el('h3','',a.app));const box=el('div');out.append(box);
   const few=a.agents.filter((g,i)=>i<5||g.state==='needs_you'),more=rest(a.app,a.agents.length,few.length);
   for(const g of open.has(a.app)?a.agents:few){
-   const id=a.app+'/'+g.id,draft=g.view?id+'/'+g.view:id,hermes=a.app==='Hermes Agent',t3=a.app==='T3 Code',
+   const id=a.app+'/'+g.id,draft=agentDraft(id,g.view),key='to '+draft,hermes=a.app==='Hermes Agent',t3=a.app==='T3 Code',
+    current=(write,turn)=>{
+     if(sameAgent(a.app,g.id,g.view,write,turn))return true;
+     if(writing===draft)writing=null;
+     $('told').textContent='This chat changed. Choose the chat again.';draw();return false
+    },
     tell=(do_,more)=>send({t:'agent',do:do_,app:a.app,id:g.id,view:g.view,...more}),
-    compose=()=>{writing=writing===draft?null:draft;draw();if(writing===draft)alike_('to ').find(e=>e.dataset.k==='to '+draft)?.focus()},
-    show=!hermes&&(g.state==='needs_you'||t3)&&of(keyed(btn(g.state==='needs_you'?'Open '+a.app:'Open',()=>tell('open'),g.state==='needs_you'?'b ask':'b'),'show '+id),g.name),
-    message=hermes&&g.live?drop('Stop',id+' '+g.live,g.name,()=>tell('cancel',{turn:g.live})):keyed(btn(writing===draft?'Cancel':'Message',compose),'say '+id),
+    compose=()=>{if(!current(true))return;writing=writing===draft?null:draft;draw();if(writing===draft)alike_('to ').find(e=>e.dataset.k===key)?.focus()},
+    show=!hermes&&(g.state==='needs_you'||t3)&&of(keyed(btn(g.state==='needs_you'?'Open '+a.app:'Open',()=>current(false)&&tell('open'),g.state==='needs_you'?'b ask':'b'),'show '+id),g.name),
+    message=hermes&&g.live?drop('Stop',draft+' '+g.live,g.name,()=>current(false,g.live)&&tell('cancel',{turn:g.live})):keyed(btn(writing===draft?'Cancel':'Message',compose),'say '+id),
     act=el('div','do',was(id,g.name),show,g.closed?null:of(message,g.name)),
     say={working:'Working',needs_you:hermes?'Check this chat':'Waiting for you',done:'Done'}[g.state],
     context=[g.provider,t3||hermes&&g.about!=='hermes'?g.about:''].filter(Boolean).join(' · '),
     status=sent.get(id)||[g.closed?'Closed, open it to write to it':say,g.last].filter(Boolean).join(' · '),
     it=el('div','item'+(writing===draft?' open':''),state(g.state,say||'Quiet'),el('div','',el('div','t cut',g.name),el('div','o cut',[context,status].filter(Boolean).join(' · '))),act);
    if(writing===draft){
-    const key='to '+draft,i=keyed(el('input'),key),back=()=>{writing=null;draw();alike_('say ').find(e=>e.dataset.k==='say '+id)?.focus()};
-    i.value=typed.get(key)||'';i.oninput=()=>typed.set(key,i.value);i.placeholder='Message '+g.name;i.setAttribute('aria-label',i.placeholder);
+    const i=keyed(el('input'),key),back=()=>{writing=null;draw();alike_('say ').find(e=>e.dataset.k==='say '+id)?.focus()};
+    i.value=typed.get(key)||'';i.oninput=()=>{if(writing===draft)typed.set(key,i.value)};i.placeholder='Message '+g.name;i.setAttribute('aria-label',i.placeholder);
     const f=el('form','say',i,el('button','b go','Send'));
     f.onsubmit=e=>{
-     e.preventDefault();if(!i.value.trim())return;
-     const current=apps?.find(x=>x.app===a.app)?.agents.find(x=>x.id===g.id);
-     if(g.view&&current?.view!==g.view){$('told').textContent='This chat changed. Choose the chat again.';typed.delete(key);back();return}
+     e.preventDefault();if(!current(true)||writing!==draft||!i.value.trim())return;
      if(!ws||ws.readyState!==1){$('told').textContent='Not connected. Your message hasn’t been sent.';return}
      tell('send',{text:i.value.trim()});sent.set(id,'Sending');typed.delete(key);back()
-    };
-    f.onkeydown=e=>{if(e.key==='Escape')back()};it.append(f)
+    };f.onkeydown=e=>{if(e.key==='Escape')back()};it.append(f)
    }
    if(open.has('was '+id))it.append(past(id));box.append(it)}
   if(more)box.append(more)}
@@ -838,25 +840,43 @@ $('check').onclick=()=>{
 };
 $('update').onclick=()=>send({t:'type',text:'update yourself'});
 $('changes').onclick=()=>send({t:'type',text:"what's new in the new version"});
-/* A new provider may reuse the same thread ID. Neither a draft nor a reply belongs there. */
+// A session ID can be reused while the previous form is still on screen.
+const agentDraft=(id,view)=>view?id+'/'+view:id;
+function sameAgent(app,id,view,write=false,turn){
+ const row=apps?.find(a=>a.app===app)?.agents.find(r=>r.id===id);
+ if(!view&&!row?.view&&!['OMP','Tern','Hermes Agent','T3 Code'].includes(app))return true;
+ return !!view&&row?.view===view&&(!write||!row.closed&&!row.live)&&(turn===undefined||row.live===turn)
+}
 function agentList(next){
  for(const a of apps||[])for(const row of a.agents){
-  if(!row.view||next.find(x=>x.app===a.app)?.agents.some(x=>x.id===row.id&&x.view===row.view))continue;
-  const id=a.app+'/'+row.id;sent.delete(id);typed.delete('to '+id+'/'+row.view)
+  if(!row.view)continue;
+  const other=next.find(x=>x.app===a.app)?.agents.find(x=>x.id===row.id),id=a.app+'/'+row.id,draft=agentDraft(id,row.view);
+  if(writing===draft&&(other?.view!==row.view||other.closed||other.live)){
+   // The focused form may still receive Enter before redraw. Retire its draft
+   // now and let the stale submit explain the change, or redraw on blur.
+   const field=document.activeElement;
+   if(field?.dataset?.k==='to '+draft){
+    field.oninput=null;
+    field.onblur=()=>{if(writing===draft){writing=null;soon()}}
+   }else writing=null
+  }
+  if(other?.view===row.view)continue;
+  sent.delete(id);typed.delete('to '+draft);open.delete('was '+id);turns.delete(id)
  }
  apps=next
 }
 function agentEvent(m){
  if(m.do==='list')return agentList(m.apps);
- const id=m.app+'/'+m.id;
- if('view' in m&&(!m.view||!apps?.find(a=>a.app===m.app)?.agents.some(r=>r.id===m.id&&r.view===m.view))){
+ if(!sameAgent(m.app,m.id,m.view)){
   if(m.do==='sent'&&m.ok===false)$('told').textContent='This chat changed. Check it before sending again.';
   return
  }
+ const id=m.app+'/'+m.id;
  if(m.do==='trouble')sent.set(id,m.why||'It did not open');
  if(m.do==='sent'){
-  if(m.ok!==false&&sent.get(id)==='Sending')$('told').textContent='Delivered'+(m.name?' to '+m.name:'');
-  sent.set(id,m.ok===false?m.why||'Not delivered':'Delivered')
+  const passed=m.app==='Tern'&&m.dispatch_only===true,status=passed?'Passed to Tern':'Delivered';
+  if(m.ok!==false&&sent.get(id)==='Sending')$('told').textContent=status+(!passed&&m.name?' to '+m.name:'');
+  sent.set(id,m.ok===false?m.why||'Not delivered':status)
  }
  if(m.do==='answer'||m.do==='done')sent.set(id,String(m.text||'Answered').slice(0,240))
 }

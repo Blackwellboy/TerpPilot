@@ -4046,6 +4046,202 @@ class SlowSessions(unittest.TestCase):
         self.assertFalse(self.agent.sent)
 
 
+class ProviderWatches(unittest.TestCase):
+    def setUp(self):
+        import agents
+        from agent_connect.adapters.omp import OmpAdapter
+        from agent_connect.hub import Hub
+
+        self.now = 1000.
+        self.enterContext(patch.object(horizon, "time", Fake(monotonic=lambda: self.now, time=lambda: self.now)))
+        link = "a" * 32
+        def live(n, folder, title):
+            card = dict(id=f"00000000-0000-0000-0000-{n:012d}", title=title, cwd=folder, state="working",
+                        pid=n, began=1000, changed=2000, connection=link, target=str(n) * 32)
+            return OmpAdapter._live(card, 2)
+
+        self.target = live(1, r"C:\work\Atlas", "Compiler")
+        self.other = live(2, r"C:\work\Billing", "Atlas")
+        self.rows = [self.target, self.other]
+        self.unrelated = dict(app="claude", id="invoice", title="Unrelated invoice", state="needs_you",
+                              status="active", updated=3, extra=r"C:\work\Atlas")
+        def adapter(rows):
+            return Fake(list=Mock(side_effect=lambda limit: [dict(r) for r in rows]), read=Mock(return_value=[]),
+                        send=Mock(), close=lambda: None)
+        self.omp, self.claude = adapter(self.rows), adapter([self.unrelated])
+        self.omp.connection = lambda: link
+        self.p, self.desktop = planner(Stage(), lambda _: "look wait\n")
+        host = self.p.host = Fake(addons={}, push=Mock(), owner=lambda do: self.part if do == "agent" else None)
+        with patch.object(agents.parts, "stays", return_value=True):
+            self.part = agents.Agents(host, Hub(dict(omp=self.omp, claude=self.claude)))
+        self.addCleanup(self.part.close)
+        self.part.private = lambda *args: False
+        self.part.session_rules = lambda: ()
+        host.addons["agents"] = self.part
+        self.s = Fake(host=host, epoch=1, terppilot=self.p, pending=False, dictation=Fake(on=False), push=host.push)
+
+    def poll(self):
+        self.now += 10
+        self.s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+        return self.s.standing.next_job(self.s)
+
+    def test_omp_watch_ignores_cached_claude_and_alerts_locally(self):
+        self.part.look()  # A recent all-app panel already has a Claude question.
+        self.part.fresh = self.now
+        self.claude.list.reset_mock()
+        goal = "Watch my OMP sessions until I say stop"
+        result = self.p.run(goal, None, pilot.LOCAL_TURNS, self.desktop)
+        self.assertEqual((result["status"], result["calls"]), ("waiting", 0))
+        self.s.standing = watch = horizon.Watch(1, goal, horizon.watching(goal), self.s)
+        self.assertNotIn("waiting for you", watch.line)
+        self.unrelated.update(updated=4)
+        self.assertIsNone(self.poll())
+        self.target.update(state="needs_you", status="waiting", updated=5)
+        self.assertEqual(self.poll(), (1, goal, [], watch))
+        result = self.p.run(goal, None, pilot.LOCAL_TURNS, self.desktop, returning=watch)
+        self.assertEqual((result["status"], result["calls"]), ("waiting", 0))
+        self.assertIn("needs you", result["say"])
+        self.s.standing = horizon.Watch(1, goal, "sessions", self.s, watch)
+        self.assertIsNone(self.poll())
+        self.assertFalse(self.p.brain.prompts)
+        self.claude.list.assert_not_called()
+        for adapter in (self.omp, self.claude):
+            adapter.read.assert_not_called()
+            adapter.send.assert_not_called()
+
+    def test_omp_project_watch_alerts_only_for_the_live_folder(self):
+        for name in ("Atlas", "Claude"):
+            with self.subTest(project=name):
+                goal = f"Watch my OMP threads for project {name} until I say stop"
+                self.target.update(extra="C:\\work\\" + name, place=name, state="working", status="working")
+                self.other.update(title=name, state="working", status="working")
+                self.s.standing = watch = horizon.Watch(1, goal, horizon.watching(goal), self.s)
+                self.other.update(state="needs_you", status="waiting", updated=4)
+                self.assertIsNone(self.poll())
+                self.target.update(state="needs_you", status="waiting", updated=5)
+                self.assertEqual(self.poll(), (1, goal, [], watch))
+                self.assertIn("needs you", watch.announcement)
+                self.claude.list.assert_not_called()
+                self.omp.read.assert_not_called()
+                self.omp.send.assert_not_called()
+
+    def test_omp_project_watch_rejects_unverified_or_ambiguous_roots(self):
+        goal = "Watch my OMP threads for project Atlas until I say stop"
+        for reason, changes in (("disconnected", dict(status="not connected", _binding=None, _pid=0)),
+                                ("relative", dict(extra="Atlas")), ("two folders", {})):
+            with self.subTest(reason=reason):
+                self.omp.list.reset_mock()
+                self.rows[:] = [dict(self.target, **changes)]
+                if reason == "two folders":
+                    self.rows.append(dict(self.other, extra=r"D:\other\Atlas", place="Atlas"))
+                with self.assertRaises(LookupError):
+                    horizon.Watch(1, goal, horizon.watching(goal), self.s)
+                self.omp.list.assert_called()
+                self.claude.list.assert_not_called()
+                self.omp.read.assert_not_called()
+                self.omp.send.assert_not_called()
+
+    def test_provider_only_names_and_screen_requests(self):
+        for name, key in (("Claude Code", "claude"), ("Codex", "codex"), ("OMP", "omp"), ("Tern", "tern"),
+                          ("Antigravity", "agy"), ("T3 Code", "t3"), ("Tee three code", "t3"),
+                          ("Hermes", "hermes"), ("Hermes Agent", "hermes"), ("Grok Bot", "grok")):
+            for order in (f"Watch {name}", f"Watch my sessions in {name}", f"Monitor my active {name} sessions",
+                          f"Keep an eye on all of my {name} threads", f"Handle {name} sessions"):
+                with self.subTest(order=order):
+                    goal = order + " while I'm gone"
+                    self.assertEqual(horizon.watching(goal), "sessions")
+                    scope = horizon.session_scope(goal)
+                    self.assertEqual((scope.app, scope.manage), (key, order.startswith("Handle")))
+                    self.assertEqual(bool(horizon.remit("sessions", goal, dict(do="agent", act="send"))), not scope.manage)
+                    self.assertTrue(horizon.remit("sessions", goal, dict(do="agent", act="ask")))
+            for surface in ("window", "tab", "screen"):
+                order = f"Watch the {name} {surface} until I say stop"
+                self.assertEqual(horizon.watching(order), "window", order)
+        self.assertEqual(horizon.watching("Watch my T3 Chat window until I say stop"), "window")
+        project = horizon.session_scope("Watch my Codex sessions in OMP until I say stop")
+        self.assertEqual((project.app, project.name), ("codex", "OMP"))
+        self.assertIsNone(horizon.session_scope("Watch my sessions until I say stop"))
+        for mixed in ("OMP and Tern", "OMP or Codex", "OMP except Billing"):
+            scope = horizon.session_scope(f"Manage {mixed} until I say stop")
+            self.assertFalse(scope.name or scope.manage, mixed)
+
+    def test_unrelated_poll_and_pending_question_cannot_follow_into_an_omp_watch(self):
+        goal = "Watch OMP until I say stop"
+        cached = {"claude": frozenset({("old", "needs_you", 6)})}
+        self.p.first_sessions = self.p.session_report = self.part, cached
+        self.p.session_incomplete = {"claude"}
+        self.p.session_portions = {"claude": (cached["claude"], {"old"})}
+        self.s.standing = watch = horizon.Watch(1, goal, horizon.watching(goal), self.s)
+        self.assertEqual(set(watch.last), {"omp"})
+        self.assertNotIn("waiting for you", watch.line)
+        self.assertIn("OMP", watch.line)
+        self.assertFalse(watch.incomplete or watch.portions)
+        self.assertIsNone(self.poll())
+        self.claude.list.assert_not_called()
+
+    def test_an_absent_or_hidden_provider_does_not_mean_all_apps(self):
+        for goal in ("Watch Tern until I say stop", "Watch OMP sessions until I say stop"):
+            with self.subTest(goal=goal):
+                self.part.private = lambda app, *args: app == "omp"
+                with self.assertRaises(LookupError):
+                    horizon.Watch(1, goal, "sessions", self.s)
+        self.claude.list.assert_not_called()
+        self.omp.list.assert_not_called()
+
+    def test_temporary_loss_does_not_replace_an_omp_watch_with_claude(self):
+        goal = "Monitor my active OMP sessions while I'm gone"
+        self.s.standing = watch = horizon.Watch(1, goal, "sessions", self.s)
+        self.omp.list.side_effect = ConnectionError("offline")
+        with self.assertRaises(ConnectionError):
+            watch.seen(self.s)
+        self.omp.list.side_effect = lambda limit: [dict(r) for r in self.rows]
+        self.target.update(state="needs_you", status="waiting", updated=9)
+        self.assertEqual(self.poll(), (1, goal, [], watch))
+        self.claude.list.assert_not_called()
+
+    def test_no_message_to_a_terminal_question_during_management(self):
+        from pc import Trouble
+        self.target.update(state="needs_you", status="waiting", updated=5)
+        self.p.session_scope = scope = horizon.session_scope("Manage my OMP sessions while I am gone")
+        self.p.host.terppilot = self.p
+        self.part.allow = Mock()
+        report = self.part.serve(horizon.SessionRead(dict(do="agent", act="status"), scope=scope))
+        self.assertIn("Compiler in OMP", report)
+        self.assertNotIn("invoice", report)
+        with self.assertRaises(Trouble):
+            self.part.serve(horizon.SessionRead(dict(do="agent", act="send", to="Compiler in OMP", text="Go ahead"), scope=scope))
+        self.part.allow.assert_not_called()
+        self.omp.send.assert_not_called()
+        self.claude.list.assert_not_called()
+
+    def test_tern_watch_can_only_observe_a_bound_live_pane(self):
+        from agent_connect.adapters.tern import TernAdapter
+        terminal = TernAdapter()
+        row = terminal._conv("100-20", dict(pane=1, pid=11, title="Build", command="codex",
+                                              state="working", cwd=r"C:\work\Atlas"), "a" * 32)
+        tern = Fake(list=Mock(side_effect=lambda limit: [dict(row)]), read=Mock(), send=Mock(), close=lambda: None)
+        with patch.dict(self.part.hub.apps, tern=tern):
+            for phrase in ("Watch Tern", "Monitor Tern sessions for project Atlas"):
+                goal = phrase + " while I am gone"
+                row.update(state="working", status="working")
+                self.s.standing = watch = horizon.Watch(1, goal, "sessions", self.s)
+                row.update(state="needs_you", status="waiting_input", updated=8)
+                self.assertEqual(self.poll(), (1, goal, [], watch))
+                self.assertIn("needs you", watch.announcement)
+            row["_binding"] = None
+            with self.assertRaises(LookupError):
+                horizon.Watch(1, goal, "sessions", self.s)
+        self.omp.list.assert_not_called()
+        self.claude.list.assert_not_called()
+        tern.read.assert_not_called()
+        tern.send.assert_not_called()
+
+    def test_omp_project_watch_needs_an_explicit_duration(self):
+        request = "Watch my OMP threads for project Atlas"
+        self.assertFalse(horizon.watching(request))
+        self.assertEqual(horizon.watching(request + " until I say stop"), "sessions")
+
+
 class SessionCoverage(unittest.TestCase):
     """A short panel snapshot cannot answer a question about every session."""
     def setUp(self):
@@ -4971,7 +5167,7 @@ class Calls(unittest.TestCase):
                 part.hub = Fake(apps=["codex"], list=lambda **kw: [dict(app="codex", ok=True, rows=[dict(row)])])
                 part.private, part.veiled = lambda *args: False, lambda r: False
                 part.known, part.fresh = [], 0.
-                part.unheard = part.held = lambda: ""
+                part.answers, part.kept, part.lock = {}, [], threading.RLock()
                 part.asks = lambda r: ""
                 part.about_these = lambda rows: None
                 part.pool = Fake(map=map)
@@ -4987,6 +5183,7 @@ class Calls(unittest.TestCase):
                         return "look wait\n"
                     return [dict(do="agent", act=act), dict(do="look")]
                 s = self.begin(w, plan)
+                part.host = s.host
                 s.host.addons["agents"] = part
                 s.host.owner = lambda do: part if do == "agent" else None
                 s.terppilot.host = s.host
@@ -5196,6 +5393,37 @@ class Calls(unittest.TestCase):
             self.assertEqual(horizon.watching(phrase + " while I am gone"), "window")
         self.assertFalse(horizon.watching("Handle all in project Atlas"))
         self.assertFalse(horizon.watching("Type 'Handle all of my Atlas sessions while I am gone'"))
+
+    def test_provider_watch_distinguishes_sessions_from_the_app_window(self):
+        for app in ("OMP", "Tern", "Codex", "Claude Code", "T3 Code", "Antigravity"):
+            with self.subTest(app=app):
+                phrase = f"Watch my {app} sessions"
+                self.assertTrue(horizon.status_only(phrase, starting=True))
+                self.assertFalse(horizon.watching(phrase))
+                goal = phrase + " until I say stop"
+                self.assertEqual(horizon.watching(goal), "sessions")
+                self.assertIsNone(horizon.project_scope(goal))
+                self.assertFalse(horizon.status_only(goal))
+                self.assertFalse(horizon.watching(f'Type "{goal}"'))
+                self.assertIsNone(horizon.project_scope(f"Monitor my active {app} sessions while I'm gone"))
+                window = f"Watch the {app} window until I say stop"
+                self.assertFalse(horizon.status_only(window, starting=True))
+                self.assertEqual(horizon.watching(window), "window")
+                self.assertTrue(horizon.observing("window", window))
+                self.assertTrue(horizon.remit("window", window, dict(do="agent", act="status")))
+
+    def test_provider_names_can_still_name_a_project(self):
+        for app in ("OMP", "Tern"):
+            for phrase, name, provider in (
+                    (f"Watch my sessions for project {app}", app, None),
+                    (f"Watch my Codex sessions in {app}", app, "codex"),
+                    (f"Watch my Codex {app} sessions", app, "codex"),
+                    (f"Watch my {app} threads for project Atlas", "Atlas", app.lower())):
+                with self.subTest(phrase=phrase):
+                    goal = phrase + " until I say stop"
+                    self.assertEqual(horizon.watching(goal), "sessions")
+                    scope = horizon.project_scope(goal)
+                    self.assertEqual((scope.name, scope.app, scope.manage), (name, provider, False))
 
     def test_project_watch_polite_speech_keeps_the_verb_and_exact_name(self):
         send = dict(do="agent", act="send", to="Build", text="Continue.")
@@ -5871,7 +6099,7 @@ class Calls(unittest.TestCase):
                 part.hub = Fake(apps=["codex", "claude"], list=request)
                 part.private, part.veiled = lambda *args: False, lambda r: False
                 part.known, part.fresh = [], 0.
-                part.unheard = part.held = lambda: ""
+                part.answers, part.kept, part.lock = {}, [], threading.RLock()
                 part.asks = lambda r: ""
                 part.about_these = lambda rows: None
                 part.pool = Fake(map=map)
@@ -5881,6 +6109,7 @@ class Calls(unittest.TestCase):
                         return "look wait\n"
                     return [dict(do="agent", act=act), dict(do="look")]
                 s = self.begin(w, plan)
+                part.host = s.host
                 s.host.addons["agents"] = part
                 s.host.owner = lambda do: part if do == "agent" else None
                 s.terppilot.host = s.host
