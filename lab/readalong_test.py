@@ -126,10 +126,25 @@ for t in ("Read this web page and tell me the main point.", "Read the article ab
 H.goal = "Could you read this page and tell me the main point?"
 H.asked = reflex.parts(reflex.gist(H.goal))[0]
 check("the question needs a model, not the whole page read out", not quick(H.asked), quick(H.asked))
+for g in ("In the News tab. Read this web page aloud.", "In the other window. Read this web page aloud.", "On the News tab. Read this web page aloud.", "In Chrome. Read this web page aloud.", "In the News tab. Read this web page aloud. Bye."):
+    H.goal, H.asked = g, reflex.parts(reflex.gist(g))[0]
+    check(f"another tab or window before the sentence: {g}", not quick(H.asked), quick(H.asked))
+H.goal, H.asked = "Gotcha. Read this web page aloud.", "Read this web page aloud."
+check("harmless chatter before the sentence still works", quick(H.asked) == read(), quick(H.asked))
+H.goal, H.asked = "Open the News tab", "Read this web page aloud."
+check("a stale earlier goal does not block reading the page in front", quick(H.asked) == read(), quick(H.asked))
+for g in ("In the News tab. Read from here.", "In the other window. Read what is selected."):
+    H.goal, H.asked = g, reflex.parts(reflex.gist(g))[0]
+    check(f"other place before readalong: {g}", not quick(H.asked), quick(H.asked))
+H.goal, H.asked = "", "Read what is selected in the News tab."
+check("other place behind readalong", not quick(H.asked), quick(H.asked))
+vid = Win(); vid.video = True; H.goal, H.asked = "In the News tab. Summarize this video.", "Summarize this video."
+check("other place before video summary", not quick(H.asked, vid), quick(H.asked, vid))
 H.goal = ""
 for t, ok in (("Read the web page in the News tab.", False), ("Read this page in the other tab.", False), ("Read the article on that page.", False), ("Read the web page in Chrome.", False), ("Read the web page in the News tab. Bye.", False),
               ("Read the page in the News tab. Thank you for watching.", False), ("Read the page in the browser.", False), ("Read the page in the active tab.", False), ("Read the article there.", False), ("Read the page in ten minutes.", False),
-              ("Read this web page. Bye.", True), ("Read this web page, please.", True), ("Uh, could you please read this article to me now, thanks?", True), ("Read the whole page out loud. Thank you for watching.", True)):
+              ("Read this web page. Bye.", True), ("Read this web page, please.", True), ("Uh, could you please read this article to me now, thanks?", True), ("Read the whole page out loud. Thank you for watching.", True),
+              ("Read this web page aloud, Terp", True), ("Read this web page aloud right now", True), ("Read this web page aloud quickly", True), ("Read this web page aloud, Terp.", True)):
     H.asked = t
     check(f"{'the page in front' if ok else 'more than the page in front, so the model reads it'}: {t}", bool(quick(t)) == ok, quick(t))
 H.asked = ""
@@ -140,6 +155,54 @@ privacy.typed.update(("hunter-under-test", "BLUE MARKER"))
 got = " ".join(listen.Listen.open(L, one).rows); listen.whole, listen.main = was; privacy.typed.clear()
 check("a page read aloud leaves out what he typed into a password box, and keys", not re.search(r"hunter|sk-proj|987654|MADE_UP|MARKER|MIIE|kqhki", got) and privacy.GONE in got, got)
 check("and nothing else of it", got.count("then for the shop.") == 12 and "into the file." in got, got)
+split_page = (f"{long}\n\nYour verification code is:\n825914\nEnter this code on the sign-in screen within ten minutes to finish signing into your account.\n\n"
+              f"Authorization: Bearer\nMADE_UP_SPLIT_123456\nUse that header for the staging API when Priya tests the bakery checkout.\n\n"
+              f"Authorization: Bearer MADE_UP_HALF1_\nHALF2_789012\nKeep that token private on the staging server.\n\n"
+              f"Your verification code is:\ufffc734819. Keep it away from shared screens.\n"
+              f"Authorization: Bearer\ufffcMADE_UP_FFFC1_123456 is valid for one hour.\n"
+              f"Authorization: Bearer \ufffc MADE_UP_FFFC2_123456 is valid for one hour.\n"
+              f"Authorization: Bearer MADE_UP_\ufffcFFFC3_123456 is valid for one hour.\n"
+              f"Your verification code is:\n\ufffc\n619204\nTom checks the counter before opening each morning.\n\n"
+              f"554433\nis your verification code for the bakery portal today.\n\n"
+              f"Your password is:\nTulip 4 garden.\n\n"
+              f"4242 4242\n4242 4242\n\n"
+              f"-----BEGIN\nPRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----\n\n"
+              f"Mia is at the front desk when the doors open at seven.\n\n{long}")
+listen.whole, listen.main = lambda _: split_page, lambda _: []
+sb = listen.Listen.open(L, one); listen.whole, listen.main = was
+sgot = " ".join(sb.rows)
+check("split codes, split bearer values and U+FFFC secrets are hidden before Book", not re.search(r"825914|734819|619204|554433|Tulip|4242|MIIE|MADE_UP|HALF1|HALF2|FFFC", sgot) and sb.head("825914") is None and sb.head("619204") is None and privacy.GONE in sgot, (sgot, sb.heads))
+check("split-secret page keeps ordinary sentences around them", "Priya tests the bakery checkout." in sgot and "Tom checks the counter" in sgot and "front desk when the doors open at seven." in sgot, sgot)
+t_body = Win(); t_body.doc, t_body.title = object(), "Your verification code is: - Example"
+listen.whole, listen.main = lambda _: f"991122. Keep this message private on your desk.\n{long}", lambda _: []
+tb0 = listen.Listen.open(L, t_body); listen.whole, listen.main = was
+check("code split between title and first body row is hidden", "991122" not in " ".join(tb0.rows) and privacy.GONE in " ".join(tb0.rows), tb0.rows[:3])
+for label, ws in (("double space", "  "), ("no-break space", "\u00a0"), ("tab", "\t"), ("ideographic space", "\u3000")):
+    t_win = Win(); t_win.doc, t_win.title = object(), f"Authorization: Bearer{ws}MADE_UP_TITLE_123456 - Example - Google Chrome"
+    listen.whole, listen.main = lambda _: f"{long}\n\n{long}", lambda _: []
+    tb = listen.Listen.open(L, t_win); listen.whole, listen.main = was
+    check(f"title hides Bearer after {label}", "MADE_UP_TITLE" not in tb.title and "MADE_UP_TITLE" not in " ".join(tb.rows) and privacy.GONE in tb.title, (tb.title, tb.rows[:2]))
+ordinary = (f"Prices and fixtures for 2026\n\nCoffee costs $4.20, a grinder costs $1,299.00, and the budget is $4000 or €1999 for the cafe.\n"
+            f"Call the ticket office on 305 555 0142\nThe 2023 season tickets include all home matches on 2026-12-27 and 27/12/2026.\n"
+            f"Office line +61 7 3000 4000\n3000 4001 is the backup reception desk, or ring 0412 345 678.\n"
+            f"Football results: Arsenal 2-1 Chelsea, Liverpool 3-0 Everton, and the final score was 104-98 after 14-10 at half-time.\n"
+            f"The developers reviewed the source code.\nIn 2026 the team shipped faster builds.\n"
+            f"Posted on 2026-05-04\nStrong passwords keep your account safe when signing in from shared computers.\n\n"
+            f"Code\n4000 — Brisbane central business district covers the main post office and surrounding streets.\n"
+            f"Error code 404 means the requested web page could not be found on the server.\n"
+            f"Postcode 4000 is used across central Brisbane, and postcode 4001 covers post office boxes.\n")
+listen.whole, listen.main = lambda _: ordinary, lambda _: []
+ob = listen.Listen.open(L, one); listen.whole, listen.main = was
+ogot = " ".join(ob.rows)
+check("ordinary page keeps prices, phones, dates, scores and code tables", privacy.GONE not in ogot and all(w in ogot for w in ("$4.20", "$1,299.00", "$4000", "305 555 0142", "2023", "2026-12-27", "27/12/2026", "+61 7 3000 4000", "3000 4001", "0412 345 678", "2-1", "3-0", "104-98", "14-10", "In 2026", "2026-05-04", "Error code 404", "Postcode 4000", "4000 — Brisbane")), ogot)
+yt, seen_yt, was_yt = Win(), [], (L.script, L.ask)
+yt.url, yt.title = "https://www.youtube.com/watch?v=abcdefghijk", "Authorization: Bearer\u00a0MADE_UP_YT_99 - YouTube"
+L.script, L.ask = lambda window: "transcript", lambda q, *a: (seen_yt.append(q), "ok")[1]
+L.about(dict(ask="short version"), yt)
+check("YouTube video title hides Bearer after no-break space", "MADE_UP_YT" not in seen_yt[-1] and privacy.GONE in seen_yt[-1], seen_yt[-1])
+yt.title = "Secret code 1234 walkthrough - YouTube"; L.about(dict(ask="short version"), yt)
+check("ordinary YouTube video title stays intact", "Secret code 1234 walkthrough" in seen_yt[-1], seen_yt[-1])
+L.script, L.ask = was_yt
 serve(); over(); check("the whole page", said() == " ".join(rows), said())
 fresh(); serve(to="last sentence"); over(); check("the last sentence, and only that", said() == rows[9], said())
 fresh(); serve(to="previous paragraph"); over(); check("the paragraph before", said() == rows[7], said())
@@ -208,6 +271,16 @@ check("he clicked far above, and scrolled on: from what shows", there(Site(Text(
 check("in a box on the page: in the box", L.cursor(Site(Text(page_text, None, seen), Text("One. Two.", (5, 9)))) == ("One. ", "Two.", (True, True))); check("an empty search box: the page", there(Site(Text(page_text, None, seen), Text("", (0, 0))))[0] == "Another p")
 check("no text anywhere", "cannot see any text" in trouble(lambda: L.cursor(Site(Text("", None, [])))))
 L.book = None; fresh(); serve(Site(Text(page_text, None, seen)), from_="here"); over(); check("and that is what it reads", said() == page_text[a:].replace("\n", " "), said())
+pt = Win(False, 11); pt.title = "Authorization: Bearer\u00a0MADE_UP_PART_123456 - Google Chrome"
+L.book = None; L.cursor = lambda window: ("", "First line.\nYour verification code is:\n825914\nAuthorization: Bearer MADE_UP_HALF1_\nHALF2_789012\nLast line.", (True, True))
+fresh(); serve(pt, from_="here"); over()
+check("read from here hides split codes, split bearer values and title secrets", not re.search(r"825914|HALF1|HALF2|MADE_UP_PART", said() + " " + L.book.title + " " + L.around()) and "First line." in said() and "Last line." in said() and privacy.GONE in L.book.title, (said(), L.book.title))
+L.book = None; L.cursor = lambda window: ("Your verification code is:\n", "825914\nLast line.", (True, True))
+check("read this paragraph refuses a code whose cue is on the previous row", "password or a key" in trouble(lambda: serve(doc, to="this paragraph")))
+for label, raw in (("split code", "Your verification code is:\n825914"), ("split bearer", "Authorization: Bearer HALF1_\nHALF2_789012"), ("long split bearer", "Authorization: Bearer MADE_UP_HALF1_\nHALF2_789012"), ("U+FFFC between", "Authorization: Bearer\ufffcMADE_UP_MARK_123456")):
+    H.addons["system"].selected = lambda window, r=raw: r
+    check(f"read what is selected refuses {label}", "password or a key" in trouble(lambda: serve(doc, from_="marked")))
+L.cursor = real
 
 # ---- beside a screen reader -----------------------------------------------------------------
 b, was = access.beside, access.reads; access.reads = lambda: True; b.name = "NVDA"; long = listen.Book("Long", "", [(False, " ".join(f"This is sentence number {n} of a long page that goes on." for n in range(8)))]); begun = []
