@@ -1796,6 +1796,8 @@ TESTS += (replace_only_the_file_he_agreed_to,)
 TESTS += (a_close_follows_only_his_verified_opening, closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
 TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_in_no_language, keys_ask_under_any_name, a_click_counts_for_its_own_card,)
 TESTS += (voice_new_documents_need_a_new_yes,)
+TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_counts)
+TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
 TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
@@ -1803,8 +1805,6 @@ TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_n
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
-TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_counts)
-TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in CALLS if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side
