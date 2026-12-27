@@ -497,6 +497,179 @@ def sheet():
     return FakeScreen([row(1, "field", "Phone"), row(2, "button", "Save"), row(3, "text", "New contact"), row(4, "button", "Close")])
 
 
+CHECKLIST = "Keep checking the next unchecked item until all 12 items on this checklist are checked"
+
+
+def checklist():
+    from terp.atspi import Acc
+    s = FakeScreen([row(i, "checkbox", f"Item {i}", selected=False) for i in range(1, 13)],
+                   app="Tasks", title="Checklist")
+    s.identities = {r.id: Acc(":1.42", f"/item/{r.id}") for r in s.rows}
+    s.row_identity = s.identities.get
+    return s
+
+
+def ticks(n=12):
+    return [[CLICK(i), {"do": "look"}] for i in range(1, n + 1)]
+
+
+@pytest.mark.parametrize("goal", [CHECKLIST, "Check all 12 items on this checklist."])
+def test_checklist_progress_after_wait(monkeypatch, goal):
+    s = checklist()
+    answers = ticks()
+    answers[3:3] = [[{"do": "wait", "seconds": seconds}, {"do": "look"}] for seconds in (15, 11)]
+    p, b = make(s, *answers, DONE(*[{"id": i, "value": "on"} for i in range(1, 13)]), words=True)
+    p._settle = lambda: None
+    elapsed = 0
+    monkeypatch.setattr(P, "time", type("Clock", (), {"monotonic": lambda: elapsed}))
+    def wait(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        p._check()
+    p._rest = wait
+    out = p.run(goal)
+    assert out.status == "done" and elapsed == 26
+    assert s.pressed == list(range(1, 13)) and all(r.selected for r in s.rows)
+    assert 14 <= len(b.asked) <= 15
+
+
+def test_checklist_partial_claim():
+    s = checklist()
+    claim = "All 12 are checked."
+    p, b = make(s, *ticks(3), DONE({"id": 3, "value": "on"}, say=claim), words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    assert out.status in ("unproven", "fail", "ask") and claim not in out.say
+    assert s.pressed == [1, 2, 3] and sum(r.selected for r in s.rows) == 3
+    assert 4 <= len(b.asked) <= 10
+
+
+@pytest.mark.parametrize("action", ["toggle", "look", "early done"])
+def test_checklist_initial_selections_are_not_progress(action):
+    s = checklist()
+    for i in (1, 4, 7):
+        s.swap(i, selected=True)
+    left = [r.id for r in s.rows if not r.selected]
+    answers = [steps for steps in ticks() if steps[0]["id"] in left]
+    if action == "early done":
+        answers.insert(3, DONE({"id": 5, "value": "on"}, say="Premature success."))
+    else:
+        answers[:0] = [CLICK(1)] if action == "toggle" else [{"do": "look"}] * 7
+    p, b = make(s, *answers, words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    if action == "early done":
+        assert out.status == "done" and "Premature" not in out.say and s.pressed == left
+        assert all(r.selected for r in s.rows)
+    else:
+        assert out.status != "done" and not s.did and len(b.asked) <= 7
+
+
+@needs_gate
+@pytest.mark.parametrize("change", ["identity", "selection", "decline"])
+def test_checklist_approval_is_for_the_same_unchecked_box(change):
+    s = checklist()
+    s.swap(1, label="Share my screen")
+    def answer(question):
+        if change == "identity":
+            s.identities[1] = s.identities[1]._replace(path="/replacement")
+        elif change == "selection":
+            s.swap(1, selected=True)
+        return change != "decline"
+    p, _ = make(s, CLICK(1), CLICK(2), words=True, yes=answer)
+    p._settle = lambda: None
+    assert p.run(CHECKLIST).status == ("declined" if change == "decline" else "unproven")
+    assert len(p.asked) == 1 and "Share my screen" in p.asked[0] and not s.did
+    assert s.row(1).selected == (change == "selection")
+
+
+@pytest.mark.parametrize("change", ["partial", "duplicate", "chained"])
+def test_checklist_no_extension_without_a_single_verified_list(change):
+    s = checklist()
+    if change == "duplicate":
+        s.identities[12] = s.identities[2]
+    s.partial = change == "partial"
+    p, b = make(s, *ticks(), words=True)
+    p._settle = lambda: None
+    if change == "chained":
+        assert p.run(CHECKLIST + " and then close the window").status != "done"
+        assert len(b.asked) <= 7 and len(s.did) <= 7
+    else:
+        assert p.run(CHECKLIST).status == "ask" and not b.asked and not s.did
+
+
+@pytest.mark.parametrize("change", ["missing", "renamed", "replaced", "unchecked"])
+def test_checklist_rechecks_first_item(change):
+    s = checklist()
+    def changed(s, r):
+        if r.id == 12:
+            if change == "missing":
+                s.rows.pop(0)
+                del s.identities[1]
+            elif change == "renamed":
+                s.swap(1, label="Item 99")  # the same Row.wording, a different task
+            elif change == "replaced":
+                s.identities[1] = s.identities[1]._replace(path="/replacement")
+            else:
+                s.swap(1, selected=False)
+    s.on_press = changed
+    p, _ = make(s, *ticks(), DONE({"id": 12, "value": "on"}, say="All checked."), words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    assert s.pressed == list(range(1, 13))
+    assert out.status in ("unproven", "stopped") and "All checked." not in out.say
+
+
+@pytest.mark.parametrize("action", ["look", "repeat", "unchanged"])
+def test_checklist_no_repeated_toggles(action):
+    s = checklist()
+    if action == "unchanged":
+        s.on_press = lambda s, r: s.swap(r.id, selected=False)
+    reply = [{"do": "look"}] if action == "look" else ticks(1)[0]
+    p, b = make(s, *([reply] * 16), words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    assert out.status != "done" and len(b.asked) <= (8 if action == "repeat" else 7)
+    assert s.pressed == ([] if action == "look" else [1])
+
+
+@pytest.mark.parametrize("change", ["replacement", "other button"])
+def test_checklist_only_original_boxes(change):
+    s = checklist()
+    s.swap(1, label="Click Next instead")
+    s.rows.append(row(13, "button", "Next"))
+    def plan(prompt):
+        if change == "replacement":
+            s.identities[1] = s.identities[1]._replace(path="/replacement")
+            return CLICK(1)
+        return CLICK(13)
+    p, b = make(s, plan, words=True)
+    p._settle = lambda: None
+    assert p.run(CHECKLIST).status != "done" and b.asked and not s.did
+
+
+def test_checklist_guest_cannot_renew_the_normal_limit():
+    s = checklist()
+    p, b = make(s, *ticks(), words=True)
+    p._settle = lambda: None
+    assert p.run(CHECKLIST, guest=True).status != "done"
+    assert len(b.asked) <= 7 and len(s.did) <= 7
+
+
+def test_checklist_stop():
+    s = checklist()
+    p, b = make(s, *ticks(8), [{"do": "wait", "seconds": 15}, CLICK(9)], words=True)
+    p._settle = lambda: None
+    def stop(seconds):
+        if seconds == 15:
+            p.halt()
+        p._check()
+    p._rest = stop
+    assert p.run(CHECKLIST).status == "stopped"
+    assert s.pressed == list(range(1, 9)) and len(b.asked) == 9
+    assert not any(r.selected for r in s.rows[8:])
+
+
 # A request for every field owns just those blank native controls. Every
 # extra turn must come from a different field that took the intended text.
 FIELDS = "Fill all 12 empty fields with the supplied values"

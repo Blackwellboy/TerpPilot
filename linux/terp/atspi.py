@@ -2128,9 +2128,9 @@ class AtspiScreen:
         role = self._role(f) if f else None
         if role == SECRET:
             return None
-        # A GTK button keeps focus after each press. Asking it for selected
-        # text trips an ATK assertion in the other app on every observation.
-        tries = [f] if f and KIND.get(role) != "button" else []
+        # GTK buttons and toggles keep focus after a press. Asking them for
+        # selected text trips an ATK assertion in the other app.
+        tries = [f] if f and KIND.get(role) not in ("button", "checkbox", "radio") else []
         with self._lock:
             if any(r.secret and self._ids.get(f) == r.id for r in self.rows if f):
                 return None

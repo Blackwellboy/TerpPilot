@@ -379,6 +379,31 @@ def test_selection_after_square_press_skips_button_but_reads_labels(monkeypatch)
     assert button not in asked and status in asked
 
 
+@pytest.mark.parametrize("role", [7, 8, 130, 44, 45])
+@pytest.mark.parametrize("focus_toggle", [True, False])
+def test_selection_skips_toggles_but_reads_selected_text(monkeypatch, role, focus_toggle):
+    toggle = Thing(role, "Option", states=ON | S.FOCUSABLE, acts=["Click"])
+    field = Thing(61, "Editor", (5, 50, 200, 24), text="abcdef", states=ON | S.EDITABLE | S.FOCUSABLE)
+    focused = toggle if focus_toggle else field
+    focused.states |= S.FOCUSED
+    w = window(toggle, field)
+    bus = Bus(monkeypatch, w)
+    answer = bus.answer
+
+    def selection(a, iface, method, *args):
+        result = answer(a, iface, method, *args)
+        if a == field.acc and iface == S.TEXT:
+            return {"GetNSelections": 1, "GetSelection": (1, 4)}.get(method, result)
+        return result
+
+    monkeypatch.setattr(bus, "answer", selection)
+    s = S.AtspiScreen(w.acc)
+    rows(s)
+    bus.asked.clear()
+    assert s.selection() == "bcd"
+    assert (toggle, S.TEXT, "GetNSelections") not in bus.asked
+
+
 def test_watch_never_follows_a_sibling_or_its_label(monkeypatch):
     from terp.watch import Watch
     secret = Thing(29, "Build failed")

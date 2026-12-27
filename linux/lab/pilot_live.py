@@ -1,4 +1,4 @@
-"""The pilot in real windows, with a brain that reads its answers from a list: python lab/pilot_live.py [gtk3|gtk4|qt|followup]
+"""The pilot in real windows, with a brain that reads its answers from a list: python lab/pilot_live.py [checklist|gtk3|gtk4|qt|followup]
 
 It gets a screen of its own (lab/desks/x11.sh). Nothing of the user's own is touched, and no model is asked.
 """
@@ -121,6 +121,70 @@ def followup() -> int:
         pilot.halt()
         other.terminate()
         other.wait(5)
+
+
+def checklist(child=False) -> int:
+    """A dozen real GTK boxes on the isolated X11 desktop, with an early false finish."""
+    root = Path(os.environ.get("HOLD", ""))
+    if not (root.is_absolute() and root / "run" == Path(os.environ.get("XDG_RUNTIME_DIR", "")) and __debug__):
+        sys.exit("Run python3 lab/pilot_live.py checklist on the private lab desktop")
+    state = root / "checks"
+    os.environ["ACCESSIBILITY_ENABLED"] = "1"
+    os.environ.pop("NO_AT_BRIDGE", None)
+    if child:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+        window = Gtk.Window(title="Practice checklist")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        window.add(box)
+
+        def record(button):
+            with state.open("a") as log:
+                print(button.get_label(), button.get_active(), file=log)
+
+        for i in range(1, 13):
+            button = Gtk.CheckButton(label=f"Item {i}")
+            button.connect("toggled", record)
+            box.add(button)
+        window.show_all()
+        Gtk.main()
+        return 0
+
+    from fake import FakeBrain, FakeServices
+    from terp import gate, reflex
+    from terp.desktops import pick
+    from terp.pilot import Pilot
+    desk = pick()
+    brain = FakeBrain(name="scripted")
+    app = subprocess.Popen([sys.executable, "-B", str(HERE), "--checklist-window"])
+    pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain, gate=gate, reflex=reflex, approve=lambda q: False)
+    try:
+        end = time.monotonic() + 12
+        while time.monotonic() < end:
+            s = desk.current()
+            if s and s.pid == app.pid and s.title == "Practice checklist":
+                s.read()
+                ids = {r.label: r.id for r in s.rows if r.kind == "checkbox"}
+                if len(ids) == 12:
+                    break
+            time.sleep(.1)
+        else:
+            raise AssertionError("GTK did not expose twelve boxes")
+        brain.answers[:] = [[{"do": "click", "id": ids[f"Item {i}"]}, {"do": "look"}] for i in range(1, 13)]
+        brain.answers.insert(3, {"do": "done", "expect": [{"id": ids["Item 3"], "value": "on"}]})
+        result = pilot.run("Check all 12 items on this checklist.")
+        clicks = state.read_text().splitlines() if state.exists() else []
+        print(desk.name, type(s).__name__, len(brain.asked), "calls", result.status, result.say, clicks)
+        assert result.status == "done" and len(brain.asked) == 13
+        assert clicks == [f"Item {i} True" for i in range(1, 13)]
+        s.read()
+        assert {r.id for r in s.rows if r.kind == "checkbox" and r.selected} == set(ids.values())
+        return 0
+    finally:
+        pilot.halt()
+        app.terminate()
+        app.wait(5)
 
 
 def inside(kind: str) -> int:
@@ -310,8 +374,13 @@ def note(ok, what, got):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
+    if a == ["--checklist-window"]:
+        sys.exit(checklist(child=True))
     if a[:1] == ["--inside"]:
-        code = followup() if a[1] == "followup" else inside(a[1])
+        if a[1] == "checklist":
+            code = checklist()
+        else:
+            code = followup() if a[1] == "followup" else inside(a[1])
         sys.stdout.flush()
         os._exit(code)
     sys.exit(subprocess.run(["bash", str(HERE.parent / "desks" / "x11.sh"), "openbox", "--", sys.executable, str(HERE), "--inside", a[0] if a else "gtk3"], timeout=200).returncode)
