@@ -3020,9 +3020,16 @@ class TerpPilot:
                 met(other, here=False)
             return said
 
+        skill_pages = []
+        def remember_page(value):
+            if hasattr(value, "approved_for"):
+                skill_pages.append(value)
+            return value
+
         def fits(part, what):
             """What a part has to say about his words: the tools of connected servers that fit them, a skill."""
-            return door.ask(self.host, part, what, goal, other="", right=door.text)
+            value = door.ask(self.host, part, what, goal, other="", right=door.text)
+            return remember_page(value) if part == "skills" else value
 
         def ahead():
             if mode == "sessions":
@@ -3302,6 +3309,10 @@ class TerpPilot:
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
             put = time.perf_counter()
+            # A discarded answer can reuse its prompt. Keep the approval
+            # with the page only for requests which still include its text.
+            skill_pages[:] = [page for page in skill_pages if page in prompt]
+            lines.skill_pages = tuple(skill_pages)
             threading.Thread(target=self.think, args=(prompt, lines), daemon=True).start()
             if head:                        # it thinks while he may still be talking
                 real, sure = head(goal)
@@ -3340,6 +3351,8 @@ class TerpPilot:
                     break
                 if kind == "error" and self.halted:
                     return finish("stopped", "")
+                if kind == "skill_changed":
+                    return finish("stopped", "") if self.halted else finish("ask", "The skill changed or was switched off. Please review it before continuing.")
                 if kind == "error":
                     t = time.perf_counter()
                     try:
@@ -3560,6 +3573,8 @@ class TerpPilot:
                             self.served -= 1
                             if way.page:        # what came after it was written without knowing it
                                 opened, way.page, ending = way.page, "", dict(do="look")
+                                if way is skills:
+                                    remember_page(opened)
                             continue
                         self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
                     elif step.get("do") == "window" and not step.get("say") and step.get("window") in self.near:      # read already, so the brain goes straight on there
@@ -4781,6 +4796,9 @@ class TerpPilot:
                     told = self.shown           # "as described before"
                 if told and told[5] is not None and self.brain.forgets(told[5], getattr(self.brain, "weigh", len)(prompt + extra) + 6000 * bool(more)):       # to make room for this question it would forget the window that the changes belong to
                     prompt, told = f"{prompt}\nAll of the window, as it is now:\n{told[3]}\n", told[:4] + (0, None)
+                for page in getattr(lines, "skill_pages", ()):
+                    if not page.approved_for(getattr(self.host, "skills", None)):
+                        return lines.put(("skill_changed", None))
                 with self.posing:
                     if getattr(lines, "unwanted", False):
                         return lines.put(("end", 0))

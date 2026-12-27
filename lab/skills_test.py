@@ -152,6 +152,50 @@ def switch_failures():
             check(f"{route}: enabling after retry still needs a new yes", x.place not in s.off and "Only after review." not in s.guide(goal) and "Only after review." in s.hand(x.name)[0]["SKILL.md"] and len(asked) == 2)
 
 
+def reload_after_failed_off():
+    """Switch the whole add-on off and on in one running session, with the old grant still on disk."""
+    import choices
+    from host import Host
+    from unittest.mock import patch
+    x, disk, asked = lamp_skill(), {}, []
+    h = Host.__new__(Host)
+    h.data, h.addons, h.failed = x.folder, {}, {}
+    h.push = h.log = lambda *a, **k: None
+    h.approve = lambda what, *a, **k: asked.append(what) or True
+    # With the planner waiting offline, refit only builds the requested add-on.
+    h.s = Fake(host=h, terppilot=Fake(guest=None, open=False, goal="use my lamp note skill"), active=False,
+               limited=True, introduce=lambda: None, refresh=lambda: None, log=h.log)
+    def setup(on):
+        return dict(brain=dict(use="none"), thinker=dict(use="none"), ears=dict(use="off"), voice=dict(use="none"),
+                    addons=dict(use=["skills"], leave_out=["privacy"] + ([] if on else ["skills"])))
+    def toggle(on):
+        with patch.object(parts, "now", return_value=setup(not on)):
+            swap, _ = choices.refit(h.s, setup(on), lambda: False)
+            swap()
+    with patch.object(choices.extras, "switched", return_value={}), patch.object(parts, "asked", return_value=""), \
+            patch.object(skills, "data", side_effect=lambda path: json.loads(disk.get(path, "{}"))), \
+            patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: text})):
+        toggle(True)
+        before = h.skills
+        before.there = lambda: [x]
+        old = before.hand(x.name)[2]
+        with patch.object(pc, "keep", broken):
+            before.clicked(dict(t="skills", do="switch", id=x.place, on=False))
+            check("failed Off leaves a stale grant on disk but blocks it now", json.loads(disk[before.path])[x.place]["grant"] == old and why(lambda: before.check_hand(old)))
+            toggle(False)
+            check("Your skills was removed from the running host", "skills" not in h.addons)
+            toggle(True)
+        after = h.skills
+        after.there = lambda: [x]
+        check("reloading Your skills cannot restore a revoked worker grant", why(lambda: after.check_hand(old)) and x.place in after.off
+              and not after.known(x) and "Only after review." not in after.guide(h.goal) and len(asked) == 1)
+        after.clicked(dict(t="skills", do="switch", id=x.place, on=True))
+        check("turning the skill itself on still needs a fresh yes", not after.known(x) and why(lambda: after.check_hand(old)) and len(asked) == 1)
+        fresh = after.hand(x.name)[2]
+        check("a fresh yes after reloading authorizes only the new job", len(asked) == 2 and fresh != old
+              and not why(lambda: after.check_hand(fresh)) and why(lambda: after.check_hand(old)))
+
+
 def late_skill_answers():
     """Change Settings while the approval card is open. Return its old Yes only after the switch has finished."""
     from unittest.mock import patch
@@ -248,6 +292,7 @@ def switch_during_use():
 
 
 switch_failures()
+reload_after_failed_off()
 late_skill_answers()
 switch_during_use()
 keep, pc.keep = pc.keep, broken; put("late", "---\nname: late\n---\nHi."); s.looked = 0; check("a full disk: it works all the same", "Hi." in opened("late")); pc.keep = keep
@@ -467,7 +512,82 @@ def ask(soak, app, goal, steps, page, yes=True, **write):
     return out[0], [(p["what"], p["item"]) for p in held], [m["what"] for m in soak.got("claude")[n:] if "Warm up" not in m["what"]]
 
 
+def pending_skill_pages():
+    """Change a skill after the planner opened it, while the window settles before the next question."""
+    from unittest.mock import patch
+    from horizon_script import Script
+    from injection_test import Driver, Page
+    goal, old, new = "use my lamp note skill", "LAMP_REVIEWED_BODY", "LAMP_REPLACEMENT_BODY"
+    secondary = "LAMP_FORMAT_BODY"
+    for mode in ("unchanged", "format.md", "off", "replaced", "reapproved", "preapproved off", "preapproved removed"):
+        x, disk, asked, settled = lamp_skill(), {}, [], []
+        x.texts["SKILL.md"] = old
+        if mode == "format.md":
+            x.texts["SKILL.md"] += "\nSee format.md."
+            x.texts["format.md"] = secondary
+        # Each read gives a snapshot. Replacing the source must not change the approved copy in memory.
+        def snapshot():
+            # A prior snapshot has its own reader, but the same backing files.
+            if "SKILL.md" not in x.texts:
+                raise FileNotFoundError()
+            return Fake(**dict(vars(x), texts=x.texts.copy()))
+        x.read = snapshot
+        page = Page(dict(role="Text", label="Draft"), title="Notes")
+        desk = Fake(describe=lambda w: "", current=lambda: page, known=lambda n: page, windows=list, rolling=lambda: False)
+        def plan(text):
+            if len(brain.prompts) == 1:
+                return [dict(do="skill", name=x.name)]
+            if mode == "format.md" and len(brain.prompts) == 2:
+                return [dict(do="skill", name=x.name, file="format.md")]
+            return [dict(do="ask", say="What else?")]
+        brain = Script(plan)
+        def settle():
+            if not settled and x.place in s.yes:
+                settled.append(len(brain.prompts))
+                if mode in ("off", "reapproved"):
+                    first = s.yes[x.place]
+                    s.clicked(dict(t="skills", do="switch", id=x.place, on=False))
+                    if mode == "reapproved":
+                        s.clicked(dict(t="skills", do="switch", id=x.place, on=True))
+                        fresh = s.agree(x.name)  # a new yes for identical files, without opening another planner page
+                        check("the new yes is current and distinct from the pending page's yes",
+                              s.current(fresh) and fresh.approval is not first and fresh.mark == first["mark"] and fresh.texts == x.texts)
+                elif mode == "replaced":
+                    x.mark, x.texts["SKILL.md"] = "changed", new
+            return page
+        page.settle = settle
+        with patch.object(parts, "NOW", parts.read(said={})), patch.object(parts, "asked", return_value=""), \
+                patch.object(skills, "data", side_effect=lambda path: disk.get(path, {})), patch.object(pc, "keep", side_effect=lambda path, text: disk.update({path: json.loads(text)})):
+            p = pilot.TerpPilot(Driver(page), brain, lambda *a, **k: False)
+            host = p.host = Fake(data=x.folder, desktop=desk, terppilot=p, said=goal, quick=lambda *a: None, system=Fake(selected=lambda w: ""),
+                                 push=lambda **k: None, log=lambda *a, **k: None, approve=lambda what, *a, **k: asked.append(what) or True)
+            s = host.skills = skills.Skills(host)
+            s.there = lambda: [x]
+            host.owner = lambda do: s if do == "skill" else None
+            if mode.startswith("preapproved"):
+                s.agree(x.name)
+                think = p.think
+                def delayed(prompt, lines):
+                    if old in prompt:
+                        settled.append(len(brain.prompts))
+                        if mode == "preapproved off":
+                            s.clicked(dict(t="skills", do="switch", id=x.place, on=False))
+                        else:
+                            del x.texts["SKILL.md"]
+                    think(prompt, lines)
+                p.think = delayed
+            result = p.run(goal, page, 4, desk)
+        seen = [i for i, prompt in enumerate(brain.prompts, 1) if old in prompt]
+        formats = [i for i, prompt in enumerate(brain.prompts, 1) if secondary in prompt]
+        check(f"pending skill page, {mode}: only the still-approved text reaches the next planner question",
+              settled == ([0] if mode.startswith("preapproved") else [1]) and asked == ["Use your skill lamp note"] * (2 if mode == "reapproved" else 1) and not page.did
+              and seen == ([2] if mode in ("unchanged", "format.md") else []) and formats == ([3] if mode == "format.md" else [])
+              and not any(new in prompt for prompt in brain.prompts),
+              (settled, asked, seen, formats, page.did, result))
+
+
 def whole():
+    pending_skill_pages()
     import app as lib, soak_test as soak
     from injection_test import Page, box, button
     shutil.rmtree(A); shutil.rmtree(B)
