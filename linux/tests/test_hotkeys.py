@@ -658,3 +658,23 @@ def test_sway(tmp_path, monkeypatch):
     finally:
         p.terminate()
         p.wait(5)
+
+
+def test_long_hold_with_zero_argument_release():
+    from types import SimpleNamespace
+    from terp.app import Assistant
+
+    calls = []
+    voice = SimpleNamespace(start=lambda: calls.append("start"), press=lambda: calls.append("press"),
+                            release=lambda: calls.append("release"), stop=lambda: calls.append("stop"))
+    app = Assistant(SimpleNamespace(settings={"ready": True}, services=None, pilot=None, voice=voice,
+                                    deaf=lambda: "", later=lambda fn: None, brains=SimpleNamespace(warm=lambda: None)))
+    source = object()
+    app._key_down(source)
+    app.pressed -= 1
+    app._key_up(source)
+    app._key_up(source)
+    assert app.settling and calls == ["start", "press", "release"]
+    app.released -= 1
+    app._tick()
+    assert not app.open and calls == ["start", "press", "release", "stop"]

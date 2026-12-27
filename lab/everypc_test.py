@@ -139,6 +139,292 @@ def gone_home(why="held", readonly=False, by="book"):
 check("it goes back from another drive, and a program holds it there: there is one of it afterwards, so the next try can work", lambda: [gone_home(by=x) for x in ("book", "agent")] == [(True, False, True, True)] * 2)
 check("  a write-protected one too, and it keeps that", lambda: [gone_home(readonly=True, by=x) for x in ("book", "agent")] == [(True, False, True, False)] * 2)
 check("  somebody took the first one away meanwhile: the copy is all there is, and stays", lambda: [gone_home("gone", by=x) for x in ("book", "agent")] == [(False, True, False, False)] * 2)
+
+
+def dragged_back(change):
+    """Move, stop and reload the journal. Neither the drive nor the Recycle Bin is real."""
+    import json
+    folder = change.startswith("folder")
+    a, b = (r"C:\Inbox\Photos", r"C:\Archive\Photos") if folder else (r"C:\in\photo.png", r"C:\out\photo.png")
+    original = b"directory" if folder else (b"photo", 10, 20)
+    files, restored, attempts = {a: original, b: b"old"}, [], []
+    receipt, payload = "$I000001.png", "$R000001.png"
+    inbox, archive = os.path.dirname(a), os.path.dirname(b)
+    other = ["bin", os.path.join(archive, "other.png"), "$I000002.png"]
+    parents, size = {inbox: b"source", archive: b"target"}, 10
+    tree = {"summer": b"nested", r"summer\beach.jpg": (b"beach", 1, 2)}
+    scans = []
+    drive = Fake(GetDriveTypeW=lambda root: 3)
+    def opened(p, **kw):
+        stamp = parents.get(p, files.get(p))
+        for root in (a, b):
+            if p.startswith(root + "\\"):
+                stamp = tree[p[len(root) + 1:]]
+        return contextlib.nullcontext(Fake(path=p, stamp=stamp, moving=kw.get("removing")))
+
+    def scan(p):
+        root = a if a in files else b
+        assert p in (root, root + r"\summer")   # never descend into a link
+        if change == "folder scan" and p == b + r"\summer":
+            scans.append(p)
+            if len(scans) == 3:                 # during the last check, after listing Photos
+                tree["new.jpg"] = (b"new", 1, 2)
+        names = [Fake(name=os.path.basename(x)) for x in tree if os.path.dirname(x) == p[len(root) + 1:]]
+        return contextlib.nullcontext(names)
+
+    s = object.__new__(system.System)
+    s.host, s.files, s.kept, s.home, s.found, s.halt = Fake(), Fake(dirty=set()), dict(done=[]), None, [], False
+
+    @contextlib.contextmanager
+    def replace(host, src, dest, did, stop):
+        assert (src, dest) == (a, b)
+        files.pop(b)
+        yield original
+        did.append(["bin", b, receipt])
+
+    def rename(src, dest):
+        if src == b:
+            attempts.append(src)
+            if change == "bin parent":
+                s.halt = True
+            if change in ("folder late", "folder late conflict") and len(attempts) == 1:
+                tree[r"summer\new.jpg"] = (b"new", 1, 2)
+            if change in ("sharing", "stop", "folder retry", "parent retry") and len(attempts) == 1:
+                if change == "stop":
+                    s.halt = True
+                elif change == "parent retry":
+                    parents[inbox] = b"reused"
+                elif change == "folder retry":
+                    tree[r"summer\new.jpg"] = (b"new", 1, 2)
+                else:
+                    files[b] = (b"another", 10, 20)
+                raise PermissionError("temporarily open")
+        assert dest not in files
+        stamp = files.pop(src)
+        files[dest] = stamp if isinstance(stamp, bytes) else (*stamp[:2], stamp[2] + 1)
+
+    def by_handle(h, dest):
+        assert h.moving and h.stamp == files[h.path]
+        if dest in files:
+            raise FileExistsError()
+        rename(h.path, dest)
+        if change == "folder late conflict" and dest == a:
+            files[b] = b"new occupant"
+        h.path = dest
+        h.stamp = files[dest]
+
+    def binned(path, note):
+        if [path, note] == other[1:]:
+            if change == "bin mixed":
+                raise PermissionError("the second receipt is in use")
+            return note
+        assert path == b and note == receipt
+        if change == "bin busy":
+            raise PermissionError("receipt in use")
+        return None if change in ("bin receipt", "bin offline", "bin uncertain", "bin mixed") else note
+
+    def stat_entry(path):
+        if path == "C:\\":
+            if change == "bin offline":
+                raise FileNotFoundError("drive disconnected")
+            return Fake()
+        assert os.path.dirname(path) == r"C:\mock-bin" and os.path.basename(path) in (receipt, payload)
+        if change == "bin denied":
+            raise PermissionError("unreadable")
+        if change in ("bin receipt", "bin offline", "bin mixed") or change == "bin payload" and os.path.basename(path) == payload:
+            raise FileNotFoundError("removed")
+        return Fake()
+
+    def unbin(path, note):
+        if note is None or change in ("bin payload", "bin denied"):
+            return False
+        restored.append((path, note))
+        assert path not in files
+        files[path] = b"old"
+        return True
+
+    path = Fake(**vars(os.path))
+    path.exists = path.lexists = files.__contains__
+    path.realpath, path.getsize, path.isdir = str, lambda p: 10, lambda p: folder
+    disk = Fake(path=path, sep=os.sep, scandir=scan, lstat=stat_entry, stat=stat_entry)
+    if change == "legacy":
+        disk.rename, disk.makedirs = rename, lambda *a, **k: None
+    with instead((system, "os", disk), (system, "copy_identity", lambda p, **kw: files.get(p)),
+                 (system, "k", drive), (system, "copy_handle", opened), (system, "copy_stamp", lambda h, **kw: h.stamp),
+                 (system, "drag_size", lambda h: size), (system, "drag_rename", by_handle),
+                 (system, "replacing", replace), (system, "really_at", str), (system, "binned", binned), (system, "unbin", unbin),
+                 (system, "bin_folder", lambda drive: r"C:\mock-bin"), (undo, "his_order", lambda *a: None)):
+        step = {}
+        try:
+            with s.noting(step, "moved", verify_moves=change != "legacy") as did:
+                s.carry(a, b, True, did)
+                raise pc.Trouble("stopped")
+        except pc.Trouble as e:
+            assert str(e) == "stopped"
+        s.kept = json.loads(json.dumps(s.kept))
+        one, landed = s.kept["done"][0], files[b]
+        rows = [["bin", b, receipt], ["move", a, b]]
+        assert step["book"] == one["id"] and one["did"] == rows
+        if change == "legacy":
+            assert "move_ids" not in one
+        elif change == "bin parent":
+            assert s.returned(one) == ([], [], 1) and one["did"] == rows[:1] and not restored
+            parents[archive] = b"reused"
+            assert s.returned(one)[0] == [b] and s.held and not restored and one["did"] == rows[:1]
+            parents[archive] = b"target"
+            return s.returned(one) == ([], [], 1) and not s.kept["done"] and restored == [(b, receipt)]
+        elif change in ("bin receipt", "bin payload"):
+            if change == "bin payload":
+                why = s.do_put_back(step, None)
+                assert "Put back 1 file." in why
+            else:
+                why, = s.undone(one, ["photo.png"], Fake())
+            assert "old photo.png" in why and "Recycle Bin" in why
+            assert not s.held and not one["did"] and not s.kept["done"]
+            return files[a][:2] == original[:2] and b not in files and attempts == [b] and not restored
+        elif change == "bin mixed":
+            one["did"].insert(0, other)
+            one["move_ids"][other[1]] = dict(parents=one["move_ids"][b]["parents"])
+            try:
+                s.undone(one, ["photo.png", "other.png"])
+            except undo.Held as e:
+                assert "old photo.png" in str(e) and "other.png" in str(e)
+            else:
+                return False
+            assert one["did"] == [other] and s.kept["done"] == [one] and not restored
+            change = "retry"
+            return not s.undone(one, ["other.png"]) and not s.kept["done"] and attempts == [b] and restored == [tuple(other[1:])]
+        elif change in ("bin busy", "bin denied", "bin offline", "bin uncertain"):
+            try:
+                s.undone(one, ["photo.png"], Fake())
+            except undo.Held:
+                pass
+            else:
+                return False
+            assert one["did"] == rows[:1] and s.kept["done"] == [one] and not restored
+            change = "retry"
+            return not s.undone(one, ["photo.png"]) and not s.kept["done"] and attempts == [b] and restored == [(b, receipt)]
+        elif change != "folder unchanged":
+            key = one["move_ids"][b]
+            before, locations = tree.copy(), parents.copy()
+            if change == "missing":
+                del files[b]
+            elif change == "receipt":
+                one["move_ids"].clear()
+            elif change == "folder old receipt":
+                one["move_ids"][b] = original.hex()
+            elif change == "old receipt":
+                one["move_ids"][b] = system.move_key(landed)
+            elif change in ("parent", "folder parent"):
+                parents[inbox] = b"reused"
+            elif change in ("landing parent", "folder landing parent"):
+                parents[archive] = b"reused"
+            elif change == "retimed":
+                files[b] = (b"photo", 10, 99)
+            elif change == "size":
+                size = 42
+            elif change in ("folder added", "folder nested"):
+                tree["new.jpg" if change == "folder added" else r"summer\new.jpg"] = (b"new", 1, 2)
+            elif change == "folder replacement":
+                tree[r"summer\beach.jpg"] = (b"different", 1, 2)
+            elif change == "folder link":
+                tree["junction"] = None
+            elif change == "folder remote":
+                drive.GetDriveTypeW = lambda root: 4
+            elif change == "folder too large":
+                tree.update({f"{i}.jpg": (b"file", 1, 2) for i in range(4097)})
+            elif change not in ("sharing", "stop", "folder retry", "folder scan", "parent retry", "folder late", "folder late conflict"):
+                files[b] = {"folder": b"another", "replaced": (b"another", 10, 20), "edited": (b"photo", 11, 20), "unreadable": None}[change]
+            lost, why, count = s.returned(one)
+            if change == "folder late conflict":
+                return (len(lost) == count == 2 and s.held and one["did"] == rows and not restored
+                        and files == {a: landed, b: b"new occupant"} and "Check both folders" in why[0])
+            if change == "folder late":
+                assert files == {b: landed} and tree[r"summer\new.jpg"] == (b"new", 1, 2)
+            assert len(lost) == count == (1 if change == "stop" else 2) and s.held and one["did"] == rows and a not in files and not restored
+            assert len(attempts) == int(change in ("sharing", "stop", "folder retry", "parent retry", "folder late"))
+            parents, size = locations, 10
+            tree, drive.GetDriveTypeW = before, lambda root: 3
+            files[b], one["move_ids"][b] = landed, key
+        return (s.returned(one) == ([], [], 2) and not s.kept["done"] and restored == [(b, receipt)]
+                and files[b] == b"old" and (files[a] == original if folder else files[a][:2] == original[:2]))
+
+
+for change in ("replaced", "edited", "retimed", "size", "folder", "missing", "unreadable", "receipt",
+               "old receipt", "sharing", "stop", "parent", "landing parent", "parent retry"):
+    check(f"undo a drag after restart: {change} blocks the move and the bin until retry", lambda: dragged_back(change))
+check("a move saved before drag identities still goes back", lambda: dragged_back("legacy"))
+check("Stop between Undo and the bin: wait for the original parent before restoring", lambda: dragged_back("bin parent"))
+for change in ("receipt", "payload"):
+    check(f"Undo a replacement after the bin was emptied: report the missing {change} once", lambda: dragged_back("bin " + change))
+check("a lost photo and a busy one in one drag: retry only the busy entry", lambda: dragged_back("bin mixed"))
+for change in ("busy", "denied", "offline", "uncertain"):
+    check(f"Undo retries only the old photo when its bin entry is {change}", lambda: dragged_back("bin " + change))
+check("a dragged folder with the same children goes back", lambda: dragged_back("folder unchanged"))
+check("a child arrives during the rename: put the folder back for retry", lambda: dragged_back("folder late"))
+check("a child arrives and another folder takes its place: keep both and report it", lambda: dragged_back("folder late conflict"))
+for change in ("added", "nested", "replacement", "retry", "scan", "link", "remote", "too large", "old receipt", "parent", "landing parent"):
+    check(f"undo leaves a changed or unverifiable folder and its bin receipt alone: {change}", lambda: dragged_back("folder " + change))
+
+
+def dragged_forward(change):
+    """Windows refuses the first rename after replacement approval. The
+    second attempt still belongs to the approved source, not just its name."""
+    a, b = r"C:\in\photo.png", r"C:\out\photo.png"
+    approved, old = (b"photo", 10, 20), (b"old", 7, 8)
+    after = {"same": approved, "replaced": (b"other", 10, 20), "edited": (b"photo", 11, 21)}[change]
+    files, attempts, recycled, step = {a: approved, b: old}, [], {}, {}
+    s = object.__new__(system.System)
+    s.host, s.files, s.kept, s.home, s.found, s.halt = Host(), Fake(dirty=set()), dict(done=[]), None, [], False
+
+    def recycle(path, notes):
+        assert path == b and files[a] == approved and len(s.host.asked) == 1
+        recycled["receipt"] = files.pop(path)
+        notes[path] = "receipt"
+
+    def restore(path, note):
+        assert path == b and path not in files
+        files[path] = recycled.pop(note)
+        return True
+
+    parents = {os.path.dirname(a): b"source", os.path.dirname(b): b"target"}
+    def opened(p, **kw):
+        return contextlib.nullcontext(Fake(path=p, stamp=parents.get(p, files.get(p)), moving=kw.get("removing")))
+
+    def rename(h, dest):
+        assert h.moving and h.stamp == files[a] and (h.path, dest) == (a, b) and b not in files
+        attempts.append(files[a])
+        if len(attempts) == 1:
+            files[a] = after
+            raise PermissionError("temporarily open")
+        stamp = files.pop(a)
+        h.stamp = files[b] = (*stamp[:2], stamp[2] + 1)  # rename changes ChangeTime
+
+    path = Fake(**vars(os.path))
+    path.exists = path.lexists = files.__contains__
+    path.realpath, path.getsize, path.isdir = str, lambda p: 10, lambda p: False
+    disk = Fake(path=path, sep=os.sep)
+    with instead((system, "os", disk), (system, "copy_handle", opened), (system, "k", Fake(GetDriveTypeW=lambda root: 3)),
+                 (system, "drag_size", lambda h: 10), (system, "drag_rename", rename),
+                 (system, "copy_stamp", lambda h, **kw: h.stamp), (undo, "file_digest", lambda p, stopped: files[p][0]),
+                 (system, "bin_takes", lambda paths: None), (system, "recycle", recycle),
+                 (system, "binned", lambda p, note: note), (system, "unbin", restore)):
+        try:
+            with s.noting(step, "moved", verify_moves=True) as did:
+                s.carry(a, b, True, did)
+        except pc.Trouble:
+            return (change != "same" and attempts == [approved] and files == {a: after, b: old}
+                    and not recycled and not s.kept["done"] and "book" not in step)
+        return (change == "same" and attempts == [approved, approved] and a not in files and files[b][:2] == approved[:2]
+                and recycled == {"receipt": old} and did == [["bin", b, "receipt"], ["move", a, b]]
+                and s.kept["done"][0]["move_ids"][b] == dict(item=system.move_key(files[b]), size=10,
+                                                            parents=[b"target".hex(), b"source".hex()]))
+
+
+for change in ("replaced", "edited", "same"):
+    check(f"retry a drag after approval: {change} source", lambda: dragged_forward(change))
+
+
 def grows(far):
     """A log that a program goes on writing to while it is moved."""
     a, b, real = A / "app.log", B / "app.log", os.rename; b.exists() and b.unlink(); a.write_bytes(b"x" * 50); did = []
@@ -790,21 +1076,34 @@ def local_filenames():
             with patch.object(files, "filenames", unavailable):
                 assert "off the web" in ask('Open Notepad and then search my computer for "Budget" on Google')
         backup = ("Budget 42.xlsx.bak", "bak", 300, 1, 1)
+        quoted_stem = ('Search my PC for "Budget 42".xlsx, please.', 'Look for "Budget 42".xlsx on my computer.')
         with patch.object(files, "dirs", {"Accounts": [backup]}):
+            for request in quoted_stem:
+                assert "No matching filename" in ask(request)
             assert "No matching filename" in ask('Search for "Budget 42.xlsx" on my computer')
             assert "No matching filename" in ask("Search my PC for Budget 42.xlsx.")
             assert "No matching filename" in ask("Search my PC for Budget 42.xlsx, please.")
             assert "Budget 42.xlsx.bak" in ask("Search my files for Budget 42")
         with patch.object(files, "dirs", {"Accounts": [backup, rows[0]]}):
+            for request in quoted_stem:
+                hit = ask(request)
+                assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
             hit = ask('Search my computer for "Budget 42.XLSX"')
             assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
-        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1"):
+        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1", "v1.2.3alpha2", "v2.0b3",
+                        "v1.2post1", "9.9p2", "v1.3preview1", "v1.2rev3"):
             with patch.object(files, "dirs", {"Accounts": [(f"Budget {version}.xlsx", "xlsx", 300, 1, 1)]}):
                 assert f"Budget {version}.xlsx" in ask(f'Search my computer for "Budget {version}"')
-        for name in ("Budget 42.7z", "Clip 42.3gp", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
+        for name in ("Budget 42.7z", "Clip 42.3gp", "Clip 42.3g2", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
             with patch.object(files, "dirs", {"Accounts": [(name + ".bak", "bak", 300, 1, 1)]}):
                 assert "No matching filename" in ask(f'Search my computer for "{name}"')
                 assert "No matching filename" in ask(f"Search my computer for {name}")
+        for title in ("Invoice.pdf, original PDF", "Poster.jpg revised JPG"):
+            actual = title + ".zip"
+            with patch.object(files, "dirs", {"Accounts": [(actual, "zip", 300, 1, 1)]}):
+                assert actual in ask(f'Search my computer for "{title}"')
+                assert actual in ask(f'Search my computer for {title}')
+                assert actual in ask(f'Look for {title} on my computer')
         with patch.object(files, "filenames", unavailable):
             clause = "search my computer for Private"
             job.goal = job.spoken = "Open Notepad and then " + clause
