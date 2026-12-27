@@ -79,8 +79,12 @@ struct PlanProgress {
                 && screen.dialog == nil && screen.rows.lazy.filter { $0.id == row.id }.prefix(2).count == 1
         }
 
+        func samePage(_ s: Screen) -> Bool {
+            key == s.key && bundle == s.bundle && page == s.url && !s.isClosed
+        }
+
         func matches(_ s: Screen) -> Bool {
-            guard key == s.key, bundle == s.bundle, page == s.url, !s.isClosed,
+            guard samePage(s),
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
             if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
@@ -132,6 +136,7 @@ struct PlanProgress {
             let identity: Int, value: Int, label: Int
             let nameParts: [Row.NamePart]
             let radioGroup: Int?, selected: Bool?
+            let blankInput: Bool
 
             func sameName(as next: Field, except id: Int) -> Bool {
                 if nameParts == next.nameParts { return label == next.label }
@@ -145,7 +150,7 @@ struct PlanProgress {
 
         let key: Int, bundle: String, page: Int, title: Int, area: Int?
         let focus: Int?, selection: Int?, range: NSRange?
-        let fields: [Int: Field]
+        private(set) var fields: [Int: Field]
 
         init?(_ s: Screen, readingFill: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
@@ -172,13 +177,31 @@ struct PlanProgress {
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
                 let group = r.kind == .radio && r.web && !r.label.flat.isEmpty ? r.radioGroup : nil
                 visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
-                                      nameParts: r.nameParts, radioGroup: group, selected: r.selected)
+                                      nameParts: r.nameParts, radioGroup: group, selected: r.selected,
+                                      blankInput: !readingFill && r.kind == .field && r.web && r.enabled && r.value.isEmpty && r.clippedTextHash == nil &&
+                                          !r.label.flat.isEmpty && r.nameParts.isEmpty && r.selected == nil)
             }
             fields = visible
         }
 
         func sameWindow(_ next: Form) -> Bool {
             key == next.key && bundle == next.bundle && page == next.page && title == next.title && area == next.area
+        }
+
+        // A radio choice can rebuild a dependent text box. Rebind only one
+        // uniquely named, empty input. Callers still compare the entire form.
+        func rebindingBlank(to next: Form) -> Form? {
+            guard sameWindow(next), fields.count == next.fields.count,
+                  let old = fields.first(where: { next.fields[$0.key] == nil }),
+                  let new = next.fields.first(where: { fields[$0.key] == nil }),
+                  old.value.blankInput, old.value == new.value,
+                  old.key != focus, new.key != next.focus,
+                  fields.values.lazy.filter({ $0.label == old.value.label }).prefix(2).count == 1,
+                  next.fields.values.lazy.filter({ $0.label == new.value.label }).prefix(2).count == 1 else { return nil }
+            var adjusted = self
+            adjusted.fields[old.key] = nil
+            adjusted.fields[new.key] = old.value
+            return adjusted
         }
 
         func sameArea(afterScroll next: Form, known: [Int: Field]) -> Bool {
@@ -212,6 +235,51 @@ struct PlanProgress {
             }
             return true
         }
+    }
+
+    /// Keep the verified choice through the next planner turn. A delayed
+    /// redraw may change one empty input's number, never another selection,
+    /// the text in a field or the user's cursor.
+    struct Choice {
+        fileprivate let form: Form
+        let rebound: Bool
+        private let id: Int
+
+        init?(_ edit: inout Edit, on s: Screen) {
+            guard let before = edit.radioBefore, let now = Form(s) else { return nil }
+            form = now
+            id = edit.mark.control
+            if edit.matches(s) {
+                rebound = false
+            } else {
+                guard let adjusted = before.rebindingBlank(to: now) else { return nil }
+                edit.radioBefore = adjusted
+                guard edit.matches(s) else { return nil }
+                rebound = true
+            }
+        }
+
+        private init(_ form: Form, id: Int) {
+            self.form = form
+            self.id = id
+            rebound = true
+        }
+
+        func unchanged(_ s: Screen) -> Bool {
+            s.isBrowser && Form(s) == form && s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1
+        }
+
+        func repeats(_ step: Step) -> Bool { step.act == "click" && step.id == id }
+
+        func afterRedraw(_ s: Screen) -> Choice? {
+            guard !rebound, s.isBrowser, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  let now = Form(s), form.rebindingBlank(to: now) == now else { return nil }
+            return Choice(now, id: id)
+        }
+    }
+
+    mutating func redrawn(_ choice: Choice) {
+        if lastForm != nil { lastForm = choice.form }
     }
 
     /// The next viewport may no longer contain the field. Keep its exact

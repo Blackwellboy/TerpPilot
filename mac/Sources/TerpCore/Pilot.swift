@@ -2677,11 +2677,19 @@ public final class Pilot: @unchecked Sendable {
         let fill = guest || waits ? nil : PlanProgress.NumberedFill(goal)
         if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
+        var choice: PlanProgress.Choice?
         func matchesForm(read: Bool = false) -> Bool {
-            guard let live else { return true }
-            guard let s = screen, !read || (try? s.read()) != nil else { return false }
-            return desktop.current()?.key == s.key && live.unchanged(s)
-                && lock.withLock { version == pauseVersion && !self._halted }
+            guard live != nil || choice != nil else { return true }
+            guard let s = screen, !read || (try? s.read()) != nil, desktop.current()?.key == s.key else { return false }
+            if let choice { return !halted && choice.unchanged(s) }
+            return live?.unchanged(s) == true && lock.withLock { version == pauseVersion && !self._halted }
+        }
+        func radioRedrawn() -> Bool {
+            guard !halted, live == nil, let s = screen, desktop.current()?.key == s.key,
+                  let newer = choice?.afterRedraw(s) else { return false }
+            choice = newer
+            progress.redrawn(newer)
+            return true
         }
         func changedForm() -> Outcome {
             brain.stop()
@@ -2716,7 +2724,13 @@ public final class Pilot: @unchecked Sendable {
                     brain.stop()
                     return finish(.ask, "The text box changed. Click where you want me to write and ask again.")
                 }
-                guard matchesForm(read: true) else { return changedForm() }
+                guard matchesForm(read: true) else {
+                    guard radioRedrawn() else { return changedForm() }
+                    // A reply that refers to old numbers ends here.
+                    ending = Step(["do": "look"])
+                    continue
+                }
+                if choice?.repeats(step) == true { continue }   // still selected, no second press or credit
                 let switching = destination != nil && ["window", "open"].contains(step.act)
                 if !switching, !["ask", "fail", "look", "see", "answer", "think", "done"].contains(step.act) {
                     do { try stillThere() }
@@ -2752,7 +2766,7 @@ public final class Pilot: @unchecked Sendable {
                         let edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
                         // An already selected option produces no edit, so the usual
                         // replay check below cannot protect it on Continue.
-                        if live != nil, step.act == "click", edit == nil,
+                        if live != nil || choice != nil, step.act == "click", edit == nil,
                            screen?.rows.contains(where: { $0.id == step.id && $0.kind == .radio }) == true {
                             brain.stop()
                             return finish(.ask, "I can't verify a new choice here. Which option should I select?")
@@ -2791,6 +2805,7 @@ public final class Pilot: @unchecked Sendable {
                             if step.act == "type" { lostCursor = true }
                             throw error
                         }
+                        choice = nil
                         // A deliberate press on a numbered text field is a new
                         // destination only if that exact field got the cursor.
                         if step.act == "click", let id = step.id, screen?.row(id)?.kind.holdsText == true {
@@ -2819,11 +2834,15 @@ public final class Pilot: @unchecked Sendable {
                                 try check()
                                 guard let s = screen, (try? s.read()) != nil,
                                       desktop.current()?.key == s.key else { return changedForm() }
-                                if edit.matches(s) {
-                                    progress.observe([edit], on: s, turn: turn + 1, resumable: resumable)
+                                var checked = edit
+                                if let verified = PlanProgress.Choice(&checked, on: s) {
+                                    choice = verified
+                                    progress.observe([checked], on: s, turn: turn + 1, resumable: resumable)
+                                    if verified.rebound { ending = Step(["do": "look"]) }
                                 } else {
-                                    // A choice can reveal a different form. Get a fresh
-                                    // plan before any further action on that page.
+                                    // A new page needs a fresh plan. A changed draft
+                                    // on this page needs the user's input.
+                                    if edit.samePage(s) { return changedForm() }
                                     ending = Step(["do": "look"])
                                 }
                             } else { edits.append(edit) }
@@ -3012,6 +3031,8 @@ public final class Pilot: @unchecked Sendable {
             let old = window
             (window, shot) = await view(goal, brain)
             try check()
+            if Self.going.contains(kind) { choice = nil }
+            if choice != nil && !matchesForm() && !radioRedrawn() { return changedForm() }
             if let fill, let s = screen { progress.observeFill(fill, on: s) }
             if Self.going.contains(kind), trouble == nil, !lostCursor { typing = TypingPlace(screen) }
             if !edits.isEmpty, trouble == nil, asked == nil, let s = screen,
