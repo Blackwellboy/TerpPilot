@@ -410,6 +410,16 @@ import TerpCore
         check("cancel drops key edits and invalidates in-flight model discovery", t.pendingKey("anthropic") == nil && t.setupRemovals.isEmpty && lookupRevision != t.setupRevision)
         check("cancel restores the current setup", t.prefs == beforeSetup && t.setupOriginal == nil)
         t.restartSetup()
+        t.prefs.speechServer.ttsAddress = SpeechServer.grok
+        t.prefs.speechServer.ttsEnabled = true
+        t.stageKey(replySlot, "test-only")
+        t.stageKey("anthropic", "")
+        var attemptedSlots: [String] = []
+        t.completeSetup { slot, _ in attemptedSlots.append(slot); return slot != "anthropic" }
+        check("failed removal blocks voice activation", attemptedSlots == ["anthropic"] && t.setupError != nil && !t.prefs.ready)
+        t.cancelSetup()
+        check("failed confirmation can be discarded", t.prefs == beforeSetup && t.pendingKey(replySlot) == nil)
+        t.restartSetup()
         t.prefs.liveVoice = true
         t.completeSetup()
         check("confirm commits the new setup", t.prefs.ready && t.store.load("settings", Preferences()).liveVoice)

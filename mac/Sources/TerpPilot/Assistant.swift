@@ -1976,36 +1976,39 @@ struct MCPSession {
         setupError = nil
     }
 
-    func completeSetup() {
+    func completeSetup(save: (String, String) -> Bool = Keychain.set) {
         setupRevision = UUID()
-        guard setupOriginal != nil else { prefs.ready = true; return }
+        guard let original = setupOriginal else { prefs.ready = true; return }
         var chosen = prefs
         var slots: [String] = []
         if chosen.brain == .server { slots.append(Keychain.server(chosen.serverAddress)) }
         if chosen.brain == .anthropic { slots.append("anthropic") }
-        if chosen.speechServer.ttsEnabled { slots.append(Keychain.speechVoice(chosen.speechServer.effectiveTTSAddress)) }
+        let voiceSlot = Keychain.speechVoice(chosen.speechServer.effectiveTTSAddress)
         // Removing a reply key also disables its provider. Keep explicit deletions
         // shown on the confirmation page even when that provider is now off.
         let removals = setupRemovals
         slots.removeAll { removals.contains($0) }
         slots.append(contentsOf: removals)
+        // Write the selected voice credential last. A failed model change must
+        // never activate a draft speech destination, even briefly.
+        if chosen.speechServer.ttsEnabled && !removals.contains(voiceSlot) { slots.append(voiceSlot) }
+        let refreshVoice = chosen.speechServer.ttsEnabled && pendingKeys[voiceSlot] != nil && original.speechServer == chosen.speechServer
         var wrote = false
         for slot in slots {
             guard let value = pendingKeys[slot] else { continue }
-            guard Keychain.set(slot, value) else {
+            guard save(slot, value) else {
                 setupError = wrote ? "Some key changes were saved. Check Keychain access and retry the remaining changes." : "Could not save the key. Check Keychain access and try again."
                 return
             }
             pendingKeys[slot] = nil
             wrote = true
-            if slot.hasPrefix("speech-voice ") {
-                if chosen.speechServer.ttsEnabled { applySpeechServer() }
-            } else { renew() }
+            if !slot.hasPrefix("speech-voice ") { renew() }
         }
         // Compare against the pre-wizard settings and apply side effects only once.
         cancelSetup()
         chosen.ready = true
         prefs = chosen
+        if refreshVoice { applySpeechServer() }
     }
 
     private func cancelMCPStart() {
