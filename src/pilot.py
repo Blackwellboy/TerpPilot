@@ -3644,8 +3644,14 @@ class TerpPilot:
                         if guard:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
-                        counted_edit = (progress and not game and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
+                        # A console line goes through terminal approval. Git Bash
+                        # exposes a picture, with no focused field to reserve.
+                        counted_edit = (progress and not game
+                                        and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
                                         and counted_fields())
+                        if counted_edit and step["do"] == "type":
+                            counted_edit = not (getattr(self.window, "term", None)
+                                                or native.kind(self.window.at["window_id"]) == terminal.MINTTY)
                         prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_edit else None
                         if prior and progress.already_inserted(goal, step, prior, actions, observed_fields):
                             self.drop()
