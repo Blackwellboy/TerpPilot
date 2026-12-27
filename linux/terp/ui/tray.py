@@ -24,7 +24,7 @@ class Tray:
         self.item = lib.Indicator.new("terppilot", str(at), lib.IndicatorCategory.APPLICATION_STATUS)
         self.item.set_title("TerpPilot")
         menu = G.Menu()
-        for text, go in (("Talk", host.talk), ("Type instead", lambda: host.show("typing")), (None, None), ("Open TerpPilot", lambda: host.open_settings("home")), ("Settings", lambda: host.open_settings("brain")), (None, None), ("Quit", host.leave)):
+        for text, go in (("Talk", host.talk), ("Type instead", lambda: host.show("typing")), (None, None), ("Open TerpPilot", lambda: host.on_open()), ("Settings", lambda: host.open_settings("brain")), (None, None), ("Quit", host.leave)):
             i = G.MenuItem(label=text) if text else G.SeparatorMenuItem()
             if go:
                 i.connect("activate", lambda _w, go=go: go())

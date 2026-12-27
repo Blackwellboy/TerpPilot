@@ -177,6 +177,43 @@ def test_manual_approval_keeps_the_buttons(tmp_path):
     """, tmp_path)
 
 
+def test_talk_during_setup_keeps_the_current_step_until_done(tmp_path):
+    run("""
+        ui.first_start(); later()
+        w = ui._window
+        for step in (1, 2, 3):
+            ui._soon(w.next.clicked); later()
+            assert w.step == step
+        done = w.next
+        ui.first_start(); later()
+        assert w.page == "welcome" and w.next is done and not ui.get("ready")
+        ui._soon(w.win.close); later()
+        assert not ui.settings_open
+        ui.first_start(); later()
+        assert ui.settings_open and w.page == "welcome" and w.step == 3
+        ui._soon(w.next.clicked); ui.first_start(); later()  # queued before Done was saved
+        assert w.page == "home" and w.step == 0 and ui.get("ready")
+        assert ("ready", True) in told and ("talk",) not in told
+    """, tmp_path)
+
+
+def test_setup_for_typing_skips_the_talk_shortcut(tmp_path):
+    run("""
+        ui.settings["ears"] = "off"
+        ui.first_start(); later()
+        w = ui._window
+        for _ in range(3):
+            ui._soon(w.next.clicked); later()
+        def labels(widget):
+            if hasattr(widget, "get_text"):
+                yield widget.get_text()
+            if hasattr(widget, "get_children"):
+                for child in widget.get_children():
+                    yield from labels(child)
+        assert "Type your first request" in labels(w.scroll)
+    """, tmp_path)
+
+
 def test_from_many_threads_and_all_pages(tmp_path):
     run("""
         DATA.update(history=[dict(at=time.time() - 90000 * i, goal="g<b>%d" % i, say="s", status="done", ms=5, used_model=False, steps=["a"]) for i in range(5)],
