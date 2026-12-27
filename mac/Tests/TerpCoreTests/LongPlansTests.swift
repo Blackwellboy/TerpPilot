@@ -183,6 +183,25 @@ import Testing
         #expect(progress.verified == 0 && s.did.isEmpty)
     }
 
+    @Test(arguments: ["scrolled", "changed pane", "partial", "no second scroll", "missing first", "no anchor"])
+    func aSectionOfInstructionsIsNotAField(_ mode: String) throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Ada."))
+        let s = Fake([Row(id: 1, kind: .field, label: "Field 1", value: mode == "missing first" ? "" : "Ada")])
+        if mode != "no anchor" { s.scrollAnchor = 42 }
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        progress.observeFill(fill, on: s, beforeScroll: true)
+        s.rows = [Row(id: 21, kind: .text, label: "Continue below")]
+        s.partial = mode == "partial"
+        if mode == "changed pane" { s.scrollAnchor = 43 }
+        progress.observeFill(fill, on: s)
+        s.partial = false
+        if mode != "no second scroll" { progress.observeFill(fill, on: s, beforeScroll: true) }
+        s.rows = [Row(id: 2, kind: .field, label: "Field 2", value: "Ada")]
+        #expect((progress.missingField(fill, on: s) == nil) == (mode == "scrolled"))
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
     @Test(arguments: [true, false])
     func checkingTheLastRowDoesNotProveTheMiddle(_ allRows: Bool) async {
         let s = form()

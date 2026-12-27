@@ -310,7 +310,7 @@ struct PlanProgress {
 
         mutating func read(_ fill: NumberedFill, on s: Screen, view: View) {
             guard !changed else { return }
-            guard let now = Form(s, readingFill: true), !now.fields.isEmpty else {
+            guard let now = Form(s, readingFill: true) else {
                 // Keep the last complete viewport to check continuity when
                 // reading recovers. None of its values still count as evidence.
                 for id in cells.keys { cells[id]?.matches = false }
@@ -318,10 +318,14 @@ struct PlanProgress {
                 return
             }
             if let form {
-                // A disjoint viewport needs our own scroll in a stable pane.
-                guard form.sameWindow(now), (afterScroll && now.area != nil) || now.fields.keys.contains(where: {
-                    form.fields[$0] != nil && cells[$0] != nil
-                }) else { changed = true; return }
+                // Instructions between fields may fill the entire pane. A
+                // complete view of them proves no values but can be read again
+                // before the next scroll. Crossing into or out of that section
+                // still needs an intentional scroll and the same pane.
+                let gap = form.fields.isEmpty && now.fields.isEmpty
+                let scrolled = now.area != nil && (afterScroll || gap)
+                let overlap = now.fields.keys.contains { form.fields[$0] != nil && cells[$0] != nil }
+                guard form.sameWindow(now), scrolled || overlap else { changed = true; return }
             }
             form = now
             afterScroll = view == .beforeScroll
@@ -350,7 +354,7 @@ struct PlanProgress {
         }
 
         func missing(_ fill: NumberedFill) -> String? {
-            guard !changed, form != nil else { return "I need a complete view of the same form." }
+            guard !changed, let form, !form.fields.isEmpty else { return "I need a complete view of the same form." }
             if fill.unit == "field", !cells.values.contains(where: \.numbered) {
                 // "All three fields" may mean Name, Company and City. Require
                 // the whole set, with one unique, usable name per control.
