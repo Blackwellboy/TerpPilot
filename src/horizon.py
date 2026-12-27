@@ -2976,7 +2976,6 @@ class Progress:
                 # Ongoing watches can legitimately repeat a completed batch.
                 if receipt in self.receipts:
                     continue
-                self.receipts.append(receipt)
             elif action != "click":
                 # Retain one fingerprint per distinct effect for this run,
                 # never the text, window contents, or a list of past scenes.
@@ -2984,6 +2983,7 @@ class Progress:
                 if effect in self.edits:
                     continue
                 self.edits.add(effect)
+            self.receipts.append(receipt)
             self.limit = max(self.limit, calls + PATIENCE)
             earned = True
         return earned
