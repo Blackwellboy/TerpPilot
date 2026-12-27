@@ -12,7 +12,9 @@ import gaming
 import page as pages
 import pc
 import pilot
+import privacy
 import reflex
+import sent
 import undo
 import words
 from page import comtypes                   # through there, because it first says how this program uses threads
@@ -22,6 +24,17 @@ from pilot import Unsure
 undo.QUIET["tabs"] = None                   # what can go back is noted here, tab by tab
 
 # ---- his words ----------------------------------------------------------------
+NEW = re.compile(r"(?:(?:(?:can|could|would) you )?(?:please,? )?open (?:up )?(?:a )?(?:new|fresh|blank)|new) "
+                 r"(?:(?:google )?chrome tab|tab(?: in (?:google )?chrome)?)(?:,? please)?[.!?]*")
+
+
+def new_tab(said):
+    """Keep the browser he named. plain() takes off 'in Chrome', and the quotes round a title."""
+    text = " ".join(said.casefold().split())
+    if NEW.fullmatch(text):
+        return "chrome.exe" if "chrome" in text else ""
+
+
 SHUT = r"(?:close|shut|kill|get rid of)(?: out)?(?: of)?"
 ALLOF = r"(?:(?:all|both|every|any|each)(?: single)?(?: of)? )?(?:(?:the|my|these|those) )?"
 EXCEPT = r" (?:except(?: for)?|but(?: not)?|besides|apart from|other than|excluding) (?P<but>.+)"
@@ -337,7 +350,13 @@ class Tabkeeper:
 
     def quick(self, said, window):
         low = said.casefold()
-        if "tab" not in low and "this one" not in low or ONPAGE.search(low) or not (window is not None and hasattr(window, "tap") and str(window.app).casefold() in reflex.BROWSERS):
+        if "tab" not in low and "this one" not in low or ONPAGE.search(low):
+            return None
+        browser = hasattr(window, "tap") and str(window.app).casefold() in reflex.BROWSERS
+        target = new_tab(low)
+        if target is not None and (browser or target):
+            return dict(do="tabs", act="new", browser=target, more=True)  # wait for "and search for ..."
+        if not browser:
             return None
         step = asked(reflex.plain(said))
         if step and step["act"] == "open again" and self.mine():
@@ -350,6 +369,12 @@ class Tabkeeper:
 
     def serve(self, step, window):
         act = str(step.get("act") or "").replace("_", " ")
+        if act == "new":
+            target = new_tab(reflex.smooth(self.host.terppilot.goal))
+            # None means no permission. An empty string means the current browser.
+            if target is None or target != step.get("browser", ""):
+                raise Unsure("opening a tab was only part of the request")
+            return self.fresh(window, target)
         if window is None or not hasattr(window, "tap"):
             raise Trouble("there is no browser in front")
         if act in ("count", "list"):
@@ -359,6 +384,54 @@ class Tabkeeper:
         if act != "close":
             raise Trouble(f"there is no tabs step {act!r}")
         return self.close_many(step, window)
+
+    def fresh(self, page, target):
+        """One window, one key. A late or missing readback is never a reason to try another window."""
+        elsewhere = target == "chrome.exe" and str(getattr(page, "app", "")).casefold() != target
+        if elsewhere:
+            desk = self.host.desktop
+            choices = [x for x in desk.windows() if x["app_name"].casefold() == target and not gaming.closed(x["window_id"]) and not sent.BOOK.shut(x["window_id"])]
+            if len(choices) != 1:
+                raise Trouble("Bring the Chrome window you want to the front first.")
+            x = choices[0]
+            if gaming.owner(x["window_id"]) != x["pid"] or privacy.program(x["pid"]).casefold() != target:
+                raise Trouble("That Chrome window changed.")
+            self.check()
+            page = desk.front_of(x)
+            if page.at["window_id"] != x["window_id"] or page.at["pid"] != x["pid"]:
+                raise Trouble("That Chrome window changed.")
+        if not hasattr(page, "tap") or page.app.casefold() not in reflex.BROWSERS or target and page.app.casefold() != target:
+            raise Trouble("There is no matching browser window here.")
+        hwnd, pid, app = page.at["window_id"], page.at["pid"], page.app.casefold()
+
+        def same():
+            if shut := gaming.closed(hwnd):
+                raise Trouble(shut)
+            if (elsewhere and sent.BOOK.shut(hwnd)) or privacy.program(pid).casefold() != app or gaming.owner(hwnd) != pid:
+                raise Trouble("That browser window changed.")
+            self.check()
+
+        same()
+        before = {t["id"]: t["selected"] for t in pages.tabs(hwnd)}
+        if list(before.values()).count(True) != 1:
+            raise Trouble("I couldn't see the current tab in this browser.")
+
+        def stay():
+            if {t["id"]: t["selected"] for t in pages.tabs(hwnd)} != before:
+                raise Trouble("The tabs changed, so I left them alone.")
+            same()
+
+        def opened():
+            same()
+            now = {t["id"]: t["selected"] for t in pages.tabs(hwnd)}
+            return len(now) == len(before) + 1 and before.keys() < now.keys() and {i for i in now if now[i]} == now.keys() - before.keys()
+
+        page.chord("ctrl+t", stay=stay)
+        if not undo.until(opened, 2):
+            raise Trouble("I couldn't confirm a new tab, so I didn't try again.")
+        if elsewhere:
+            self.host.terppilot.window = page
+        return "Opened a new tab."
 
     # ---- looking ------------------------------------------------------------
     def tabs(self, page):

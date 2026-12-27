@@ -25,6 +25,12 @@ SMALL = 20              # billions of parameters. A 12B model got 13 of 22 with 
 class Which(Exception):
     """Two things fit equally well, so the user is asked. The text is the question."""
 
+    @classmethod
+    def control(cls, step):
+        # The label and the contents beside it can be private, especially when read aloud.
+        what = "fields" if step["do"] == "set" else "controls"
+        return cls(f"Several {what} have the same name. Which row or section do you mean?")
+
 
 # ---- the instructions ------------------------------------------------------
 RULES = """You control the apps on the user's Windows PC. You get a goal and the window as it is now. You answer with steps only: one JSON object per line. They run at once, from top to bottom.
@@ -490,6 +496,9 @@ class Guard:
         if len(fits) == 1:
             self.note(f"{step['do']} {step.get('id')} is not {step['name']!r}, but {fits[0]} is"[:200])
             step["id"] = fits[0]
+        elif len(fits) > 1 and not self.ran:
+            self.check()
+            raise Which.control(step)
         elif not row or not stems(want) & stems(has) or not codes(want) <= codes(has) or not words.same_numbers(want, has) or (step["do"] == "click" and row["role"] in ("Button", "SplitButton", "MenuItem") and
                                                          (saves.NAME.search(want) or saves.NAME.search(has)) and not (saves.names(step["name"]) and saves.names(row["label"]))):      # a shorter name will do, but not another number, and "Save as" is not "Save"
             there = ", ".join(f"{i} is {json.dumps(rows[i].get('label'), ensure_ascii=False)}" for i in (fits or [step.get("id")])[:4] if i in rows)

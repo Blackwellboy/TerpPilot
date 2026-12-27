@@ -284,7 +284,7 @@ class CodexAdapter(Adapter):
         if isinstance(current, str) and current:
             row["_live_turn"] = hash(current)    # never copy this proof from a previous poll
             if row["id"] not in self._pending or prior and current != prior:
-                key = current
+                key = uuid.uuid4().hex
             prior = current
         row["_pending"] = prior, key
         row["_request"] = tuple((kind, key) for kind in waiting)

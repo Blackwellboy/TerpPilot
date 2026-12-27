@@ -129,6 +129,10 @@ class Names:
             (window.steady if page else window.read)()
             look = lambda loose: self.on_page(step, window, new, me.steps, loose) if page else self.in_window(step, window, new, loose)
             box, hits, why = look(False)
+            if len(hits) > 1 and not me.steps and not why:
+                # Ambiguous on the first view. A newly opened dialog still gets its usual second look.
+                me.check()
+                raise small.Which.control(step)
             if not hits:                        # nothing has it to the letter
                 box, hits, more = look(True)
                 why = why or more

@@ -36,7 +36,7 @@ class Cells:
 
 
 def excel(kept):
-    sheet = Fake(Name="Data", Range=lambda at: Cells(kept, office.boxed(at)))
+    sheet = Fake(Name="Data", Visible=-1, Range=lambda at: Cells(kept, office.boxed(at)))
     return office.Excel(Fake(Parent=Fake(Worksheets=lambda n: sheet), ActiveSheet=sheet))
 
 

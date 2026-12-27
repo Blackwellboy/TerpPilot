@@ -772,8 +772,21 @@ def breaks_off(text):
 DRAWING = re.compile(r"(?<!do you )(?<!did you )(?<!\bi )(?<!the )(?<!a )(?<!\bmy )(?<!that )(?<!this )(?<!comedy )(?<!don't )(?<!not )(?<!can't )(?<!i can )(?<!he can )(?<!\bhe )(?<!she )(?<!they )(?<!likes to )(?<!i like to )(?<!you like to )(?<!love to )(?<!used to )\b(?:draw|sketch)\b(?! (?:a |your own |any |some |the )?(?:conclusions?|attention|line$|curtains?|cash|money|blood|breath|short straw))|\b(?:make|create|do|show|build|(?:give|put)(?! (?:\w+ )?(?:the|that|this|his|her|their)\b))\b(?: \w+){0,6}(?<! my) (?:diagram|flow ?chart|mind ?map|drawing|sketch)\b", re.I)
 
 
+_POST = r"(?:this|that|the) (?:open |selected |highlighted )?(?:tweet|(?:x |twitter )?post)"
+_PICTURE = r"(?:a )?(?:simple |quick )?(?:diagram|drawing|picture|sketch|flow ?chart)"
+_EXPLAINS = r"(?:explaining|to explain|that explains)"
+POST_DRAWING = re.compile(rf"(?:(?:please|can you|could you|would you|will you) )*(?:(?:draw|sketch)(?: me)? something (?:simple |quick )?{_EXPLAINS} {_POST}(?: to me)?|"
+                          rf"(?:draw|sketch|make|show|create)(?: me)? {_PICTURE} (?:{_EXPLAINS}|of|for|about) {_POST}|"
+                          rf"explain {_POST}(?: to me)? (?:with|using|in) {_PICTURE})(?: for me| please)?")
+
+
+def post_drawing(text):
+    """Only the whole request. 'Draw a diagram and post it' has another step."""
+    return len(text) <= 220 and not re.search(r"""["'“”‘’]""", text) and bool(POST_DRAWING.fullmatch(" ".join(clean(text))))
+
+
 def wants_drawing(text):
-    return bool(DRAWING.search(text.replace("\u2019", "'")))
+    return bool(DRAWING.search(text.replace("\u2019", "'"))) or post_drawing(text)
 
 
 # "In Chrome, open a new tab": where it is to be done comes first

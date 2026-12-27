@@ -4,6 +4,8 @@
 """
 import ctypes as c, json, subprocess, sys, time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 LAB = Path(__file__).resolve().parent; sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(LAB)]; sys.stdout.reconfigure(encoding="utf-8")
 import desk, native, tk
 from eyes import Eyes, Reader
@@ -22,15 +24,51 @@ def until(f, wait=2):
     return ok
 
 
+def practice_window(process, state, title, wait=20):
+    def find():
+        if process.poll() is not None:
+            raise RuntimeError(f"{title} exited before its window appeared ({process.returncode})")
+        if state.exists():
+            return next((h for h, pid, name in native.titles() if pid == process.pid and name == title), None)
+    hwnd = until(find, wait)
+    if not hwnd:
+        raise RuntimeError(f"{title} did not open in process {process.pid}")
+    return hwnd
+
+
+def launch_checks():
+    process = SimpleNamespace(pid=7, poll=lambda: None)
+    state = SimpleNamespace(exists=lambda: True)
+    with patch.object(native, "titles", return_value=[(21, 8, "Test"), (22, 7, "Other"), (23, 7, "Test")]):
+        check("the practice window belongs to the child", practice_window(process, state, "Test", 0) == 23)
+        process.pid = 9
+        for code in (None, 1):
+            process.returncode = code
+            process.poll = lambda: process.returncode
+            try:
+                practice_window(process, state, "Test", 0)
+            except RuntimeError as e:
+                check("a missing practice window stops before the driver", ("did not open" if code is None else "exited") in str(e), e)
+            else:
+                check("a missing practice window stops before the driver", False)
+
+
 class Tool:
     """One practice window."""
     def __init__(self, *how, title="Tk Practice", of="tk_window.py"):
         desk.SCRATCH.mkdir(parents=True, exist_ok=True); self.file = desk.SCRATCH / f"tk-{time.time_ns()}.json"
-        self.p = subprocess.Popen([sys.executable, str(LAB / of), str(self.file), *how], creationflags=0x08000000)
-        find = lambda: next((h for h, q, t in native.titles() if t == title and q == self.p.pid), None)
-        self.hwnd = until(lambda: self.file.exists() and find(), 20); time.sleep(.5)
+        # The Windows venv launcher delegates to another PID. Both practice scripts use only the standard library.
+        self.p = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-I", str(LAB / of), str(self.file), *how], creationflags=0x08000000)
+        try:
+            self.hwnd = practice_window(self.p, self.file, title)
+        except BaseException:
+            self.close()
+            raise
+        time.sleep(.5)
     def state(self): return json.loads(until(lambda: self.file.read_text("utf-8")))       # empty for the moment in which the window writes it
-    def close(self): self.p.kill(); self.p.wait(5); self.file.unlink(missing_ok=True)
+    def close(self):
+        if self.p.poll() is None: self.p.kill()
+        self.p.wait(5); self.file.unlink(missing_ok=True)
     def leave(self):
         """He works somewhere else: the window's own thread has no focus any more."""
         me, them = native.k.GetCurrentThreadId(), u.GetWindowThreadProcessId(self.hwnd, None)
@@ -39,6 +77,8 @@ class Tool:
 
 
 def main():
+    desk.aside.unseen()
+    launch_checks()
     h, eyes, asked, says = Hands("tklab"), Eyes(Reader()), [], [True]; h.call("set_agent_cursor_enabled", enabled=False)
     L = TerpPilot(h, None, lambda what, chosen: asked.append(what) or says[0], lambda k, **f: "-v" in sys.argv and print("     ", k, str(f)[:300], flush=True))
     def run(t, goal, *answers, yes=True):

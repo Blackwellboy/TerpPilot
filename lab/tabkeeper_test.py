@@ -17,6 +17,8 @@ def check(what, ok, more=""):
 
 
 CHROME = Fake(tap=1, app="chrome.exe", at=dict(window_id=1))
+OPEN = ("Open a new tab", "New tab")
+IN_CHROME = ("Open a fresh Chrome tab", "Open a new tab in Chrome", "New tab in Chrome")
 C = lambda which, **more: dict(do="tabs", act="close", which=which, **more)
 SAID = {
     "How many tabs do I have open?": dict(act="count"), "how many tabs are open right now": dict(act="count"), "Count my tabs please": dict(act="count"), "How many YouTube tabs do I have open?": dict(act="count", which=["youtube"]),
@@ -32,7 +34,9 @@ SAID = {
 ALONE = ("close this tab", "close the tab", "close the YouTube tab", "close the tabs", "close all tabs", "close all my tabs", "close everything", "close everything except Discord", "close everything except my mail", "close all the windows", "close the other window", "close the others", "close the tabs I don't need",
          "close the old tabs", "close all the shopping tabs", "close the last three tabs", "close the first two tabs", "close tabs", "close the tabs that are playing music", "close the tabs to the", "close the tabs except", "close all tabs except my mail and", "close all tabs except my", "close everything but the", "close all the other tabs and open YouTube",
          "close all the other tabs and tell me the news", "close the YouTube tabs then go to Reddit", "how many tabs can Chrome handle", "how many tabs", "how many tabs is too many", "how many guitar tabs are on this site", "how many tabs are there on this page", "close the other tabs on this page", "how many tabs are", "close everything except this one and Discord and", "what tabs should I close", "what is a tab", "what tabs", "which tab is playing music", "go to the tab with the invoice",
-         "open a new tab", "open the YouTube tab", "open the first tab", "next tab", "switch tabs", "move this tab to the other window", "pin this tab", "mute the other tabs", "bookmark all tabs", "don't close the other tabs", "should I close the other tabs", "I closed the other tabs", "why are so many tabs open", "press tab", "press control shift tab",
+         "open the new tab", "open the YouTube tab", "open the first tab", "next tab", "switch tabs", "move this tab to the other window", "pin this tab", "mute the other tabs", "bookmark all tabs", "don't close the other tabs", "should I close the other tabs", "I closed the other tabs", "why are so many tabs open", "press tab", "press control shift tab",
+         "open a new tab and search for cats", "don't open a new tab", "never open a fresh Chrome tab", "open two new tabs", "open a new tab in Chrome and close this one", "open a new tab.txt", "open the file new tab", "search for open a new tab", 'open "a new tab"', '"Open a new tab in Chrome"', "open a new tab on this page",
+         "new tab and search for cats", "new tab.txt", "type new tab", '"New tab"', "new tab in Chrome and close this one",
          "close the settings and the tab bar", "close the table", "close the tablet app", "open the last tab", "show me my tabs", "save my tabs", "reload all tabs", "close the new tabs", "group my tabs", "open all the tabs in a new window", "undo that", "bring back the page", "restore the window", "close the tabs in the sidebar on Figma", "how do I close duplicate tabs", "close the Reddit and not the YouTube tabs", "close the Reddit tabs and not the YouTube tabs", "close not the YouTube tabs", "close Reddit and leave the YouTube tabs", "please don't close the YouTube tabs", "never close the YouTube tabs", "sort my tabs", "compare these two tabs", "close the other tabs in all windows", "open that again")
 
 
@@ -185,6 +189,65 @@ class Session:
         except Exception as e: return e
 
 
+def fresh():
+    """The browser can disappear while it waits for a held key, or be slow to show a new tab."""
+    from unittest.mock import patch
+
+    def try_it(said, app="chrome.exe", fault="", whole=None, **planned):
+        keys, rows, pid = [], [dict(id=1, selected=True)], [70]
+        if fault == "no strip": rows.clear()
+        def press(hwnd, key, stay):
+            if fault == "reused": pid[0] += 1
+            if fault == "changed": rows[0]["id"] = 2
+            if fault == "stop": L.check = lambda: (_ for _ in ()).throw(pilot.Halt())
+            stay()
+            keys.append((hwnd, key))
+            if fault == "late": return
+            rows[0]["selected"] = fault == "background"
+            rows.append(dict(id=2, selected=not rows[0]["selected"]))
+
+        def window(h, name, p):
+            return Fake(app=name, at=dict(window_id=h, pid=p), tap=True, chord=lambda key, stay: press(h, key, stay))
+        chrome = window(7, "chrome.exe", 70)
+        current = chrome if app == chrome.app else window(9, app, 90)
+        choices = [dict(app_name="chrome.exe", **chrome.at)]
+        if fault == "ambiguous": choices.append(dict(app_name="chrome.exe", window_id=8, pid=80))
+        if fault == "absent": choices.clear()
+        L = Fake(check=lambda: None, goal=whole or said, window=current)
+        desk = Fake(windows=lambda: choices, front_of=lambda x: chrome)
+        K = tk.Tabkeeper(Fake(terppilot=L, desktop=desk))
+        step = K.quick(said, current)
+        if not step or not step.get("more"): return "missed", keys
+        step.update(planned)
+        with patch.multiple(tk, pages=Fake(tabs=lambda h: rows), undo=Fake(until=lambda test, wait: test() or test()),
+                            gaming=Fake(owner=lambda h: pid[0] if h == 7 else 90, closed=lambda h: None),
+                            sent=Fake(BOOK=Fake(shut=lambda h: fault == "private")),
+                            privacy=Fake(program=lambda p: "notepad.exe" if fault == "other app" else "chrome.exe" if p == 70 else app)):
+            try: return K.serve(step, current), keys
+            except (tk.Trouble, tk.Unsure, pilot.Halt) as e: return type(e), keys
+
+    for said in OPEN + IN_CHROME:
+        got = try_it(said)
+        check(said, got == ("Opened a new tab.", [(7, "ctrl+t")]), got)
+    for said in IN_CHROME:
+        got = try_it(said, "msedge.exe")
+        check("Chrome even with Edge in front: " + said, got == ("Opened a new tab.", [(7, "ctrl+t")]), got)
+    for said in OPEN:
+        got = try_it(said, "msedge.exe")
+        check("the current browser when none named: " + said, got == ("Opened a new tab.", [(9, "ctrl+t")]), got)
+    for said in IN_CHROME:
+        for fault in ("ambiguous", "absent", "private", "no strip", "reused", "changed", "other app", "stop", "late", "background"):
+            got = try_it(said, "notepad.exe", fault)
+            check(f"{said} from another app: {fault}", got == (pilot.Halt if fault == "stop" else tk.Trouble, [(7, "ctrl+t")] if fault in ("late", "background") else []), got)
+    for whole in ("Open a new tab and search for cats", '"Open a new tab"', "Never open a new tab", "How many tabs are open?", "New tab and search for cats", '"New tab"'):
+        for target in ("", None):
+            got = try_it(OPEN[0], whole=whole, browser=target)
+            check(f"the whole request counts even with browser={target!r}: {whole}", got == (tk.Unsure, []), got)
+    for asked, target in (("Open a new tab in Chrome", ""), ("New tab in Chrome", ""), ("New tab", "chrome.exe"), (OPEN[0], "chrome.exe")):
+        got = try_it(OPEN[0], "msedge.exe", whole=asked, browser=target)
+        check("the planner cannot change the browser he asked for", got == (tk.Unsure, []), got)
+
+
 def way():
     row = lambda: Browser(("lofi - YouTube - Audio playing", "https://yt.test/1"), ("Inbox - Gmail - Pinned", "https://mail.test/"), ("Kettle - Shop", "https://shop.test/k"), ("Descale - YouTube", "https://yt.test/2", "on"), ("Draft - Forum", "https://forum.test/new", "guards"), ("my secret bank", "https://bank.test/"), ("Black hole - Wikipedia", "https://w.test/"))
     s = Session(row()); r = s.say("how many tabs do I have open"); check("how many", r == "7 tabs are open in this window, 1 of them private.", r)
@@ -274,6 +337,11 @@ def pages_too():
         r = go("close the tabs to the right", g); right = len(names()); check("to the right", right < n and asked, names())
         r = go("close the other tabs", g); check("the others", len(names()) == 1 and names()[0].startswith("Invoice"), names())
         r = go("undo that", g); check("undo that", len(names()) == right, names())
+        for said in OPEN + IN_CHROME if lab.APP.casefold() == "chrome.exe" else OPEN:
+            before = {t["id"] for t in g.glance().tabs}
+            r = go(said, g)
+            now = g.glance().tabs
+            check(said, r["status"] == "done" and r["calls"] == 0 and len(now) == len(before) + 1 and any(t["selected"] and t["id"] not in before for t in now), r)
     finally: s.tab.close(); lab.lc.stop(); h.close()
 
 
@@ -282,6 +350,6 @@ if "page" in sys.argv:
     pages_too()
 else:
     real = page.tabs, page.box_of, page.client
-    words_alone(); which_ones(); says(); way(); crosses()
+    words_alone(); fresh(); which_ones(); says(); way(); crosses()
     page.tabs, page.box_of, page.client = real
 print("all good" if not bad else f"{len(bad)} wrong: {bad}"); sys.exit(bool(bad))
