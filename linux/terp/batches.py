@@ -15,12 +15,13 @@ class Batch:
     @classmethod
     def start(cls, goal, screen):
         match = _JOB.fullmatch(" ".join(goal.casefold().split()))
-        if match and screen and not screen.partial:
+        if match and screen:
             action, number, unit = match.groups()
             return cls(screen, "scan" if action == "scanning" else action.removesuffix("ing"), number, unit)
 
     def __init__(self, screen, action, number, unit):
         self.window, self.url = fields.target(screen), screen.url
+        self.browser, self.tab = screen.is_browser, self.selected_tab(screen)
         self.unit, self.total = unit, int(number)
         self.report = re.compile(rf"{_RESULT[action]} {unit}s? #?([0-9]{{1,8}})(?:(?: of | */ *)([0-9]{{1,8}}))?[.!]?")
         self.controls = {"adjust", "next", "advance", f"next {unit}", f"{action} next {unit}"}
@@ -29,19 +30,31 @@ class Batch:
         self.known = self.current is not None
         self.prompted = 0
 
+    @staticmethod
+    def selected_tab(screen):
+        if screen.is_browser and sum(r.kind == "tab" and not r.web and r.selected is True for r in screen.rows) == 1:
+            identify = getattr(screen, "tab_identity", None)
+            return identify() if identify else None
+
     def same(self, screen):
-        return bool(screen and fields.target(screen) == self.window and screen.url == self.url)
+        # A different tab may have the very same title, URL and row numbers.
+        return bool(screen and fields.target(screen) == self.window and screen.url == self.url
+                    and screen.is_browser == self.browser
+                    and (not self.browser or self.url and self.tab is not None and self.selected_tab(screen) == self.tab))
 
     def target(self, screen, row):
         if (not self.same(screen) or screen.partial or screen.dialog is not None
                 or not row or row.secret or not row.enabled or sum(r.id == row.id for r in screen.rows) != 1):
             return None
-        identity = screen.row_identity(row.id) if hasattr(screen, "row_identity") else None
+        identify = getattr(screen, "row_identity", None)
+        identity = identify(row.id) if identify else None
+        if identify and identity is None:
+            return None
         return row.id, row.kind, row.label, row.hint, row.value, row.url, row.selected, identity
 
     def read(self, screen):
         """None for no matching report. A conflicting report must never earn a turn."""
-        if not self.same(screen) or screen.partial or screen.dialog is not None:
+        if not self.same(screen):
             return None
         seen = set()
         for row in screen.rows:
@@ -49,7 +62,8 @@ class Batch:
                 seen.add((int(m[1]), int(m[2]) if m[2] else None))
         if not seen:
             return None
-        if len(seen) == 1:
+        # An incomplete view can expose a counter but may hide a conflicting one.
+        if len(seen) == 1 and not screen.partial and screen.dialog is None:
             n, total = seen.pop()
             if n <= self.total and total in (None, self.total):
                 return n
@@ -60,7 +74,10 @@ class Batch:
         self.known |= self.current is not None
         if (control in self.controls and old is not None and old >= 0
                 and self.current == old + 1 and self.current > self.high):
-            self.high, self.last = self.current, turn
+            self.last = turn
+        # A jump is evidence of where we have been, even when it earns no turn.
+        if self.current is not None:
+            self.high = max(self.high, self.current)
 
     def gap(self):
         if self.known and self.current != self.total:

@@ -1,7 +1,7 @@
 """A fresh counter can show progress without proving that the whole batch finished."""
 import pytest
 
-from fake import FakeBrain, FakeDesktop, FakeScreen, row
+from fake import FakeBrain, FakeDesktop, FakeScreen, FakeSight, row
 from terp.pilot import Pilot
 
 
@@ -88,6 +88,71 @@ def test_unrelated_navigation_can_still_finish():
     assert result.status == "done" and result.say == reply["say"]
 
 
+@pytest.mark.parametrize("mode", ["queued", "already", "ordinary"])
+def test_point_after_final_click_cannot_press_adjust_again(mode):
+    final = "Rendered layers 12/12"
+    current = final if mode == "already" else "Rendered layers 11/12"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", current)])
+    screen.on_press = lambda s, _: s.swap(2, label=final)
+    point = {"do": "point", "x": 62, "y": 70, "on": "Adjust"}  # center of button 1
+    actions = [CLICK, point, LOOK] if mode == "queued" else [point, LOOK]
+    brain = FakeBrain({"do": "see"}, actions, done(final))
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot.sight = lambda s: FakeSight([("Adjust", 62, 70)], frame=s.frame)
+    pilot._settle = lambda: None
+    if mode != "ordinary":
+        pilot.run(GOAL)
+        assert screen.pressed == ([1] if mode == "queued" else []) and not screen.touched
+    else:
+        screen.on_touch = lambda s, _: s.swap(2, label=final)
+        result = pilot.run("Press Adjust")
+        assert result.status == "done" and not screen.pressed and len(screen.touched) == 1
+
+
+@pytest.mark.parametrize("mode", ["stable", "before-press", "before-proof", "missing", "two-selected"])
+def test_batch_stays_on_the_original_browser_tab(mode):
+    final = "Rendered layers 12/12"
+    screen = FakeScreen([
+        row(1, "button", "Adjust", web=True), row(2, "text", "Rendered layers 11/12", web=True),
+        row(3, "tab", "Rendering", selected=True), row(4, "tab", "Rendering", selected=mode == "two-selected"),
+    ], app="Browser", browser=True, title="Rendering", url="https://render.invalid/job")
+    # A second tab can reuse the URL, title, selected row number and all the page labels.
+    identities = {1: ("bus", "adjust"), 2: ("bus", "count"), 3: ("bus", "first"), 4: ("bus", "second")}
+    screen.row_identity = identities.get
+    screen.tab_identity = lambda: None if mode == "missing" else identities[3]
+
+    def emit(kind, **details):
+        if kind == "touch" and mode == "before-press":
+            identities[3], identities[4] = identities[4], identities[3]
+
+    def progress(s, button):
+        if mode == "before-proof":
+            identities[3], identities[4] = identities[4], identities[3]
+        s.swap(2, label=final)
+
+    screen.on_press = progress
+    brain = FakeBrain([CLICK, done(final)])
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None, emit=emit)
+    result = pilot.run(GOAL)
+    assert screen.pressed == ([1] if mode in ("stable", "before-proof") else [])
+    if mode == "stable":
+        assert result.status == "done"
+    else:
+        assert result.status in ("unproven", "stopped") and "Finished." not in result.say
+
+
+def test_partial_screen_selection_change_does_not_prove_completion():
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layers 3/12"),
+                         row(3, "text", "Selection A")])
+    screen.partial = True
+    screen.on_press = lambda s, _: s.swap(3, label="Selection B")
+    claim = "All 12 layers rendered."
+    brain = FakeBrain([CLICK, dict(done("Selection B"), say=claim)])
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    result = pilot.run(GOAL)
+    assert result.status == "unproven" and claim not in result.say
+
+
 @pytest.mark.parametrize("key", ["enter", "space"])
 @pytest.mark.parametrize("mode", ["already", "queued", "valid"])
 def test_activation_keys_obey_the_visible_count(key, mode):
@@ -142,6 +207,13 @@ def test_a_jump_is_not_permission_for_another_press():
     labels = ["Rendered layers 0/12", "Rendered layers 3/12", "Rendered layers 12/12"]
     result, presses, calls = run([[CLICK, done()], [CLICK, done(labels[-1])]], labels.__getitem__)
     assert result.status == "unproven" and presses == calls == 1
+
+
+def test_recovering_a_previous_jump_does_not_earn_a_retry():
+    counts = [0, 8, 7, 8, 12]
+    plan = [[CLICK, LOOK], [CLICK, LOOK], [CLICK, done()], [CLICK, done("Rendered layers 12/12")]]
+    result, presses, calls = run(plan, lambda n: f"Rendered layers {counts[n]}/12")
+    assert result.status == "unproven" and presses == calls == 3
 
 
 def test_one_verified_layer_per_reply_can_finish_a_long_batch():

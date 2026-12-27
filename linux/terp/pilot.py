@@ -2031,7 +2031,7 @@ class Pilot:
         hits = [r for r in s.rows if r.frame and r.frame.holds(*p) and r.name] if s.frame else []
         return [min(hits, key=lambda r: r.frame.w * r.frame.h).name] if hits else []
 
-    def _reach(self, step: Step) -> None:
+    def _reach(self, step: Step, batch: batches.Batch | None = None) -> None:
         self._check()
         if step.act == "wait":
             self._rest(max(.05, min(15, number(step.get("seconds")) or 1)))
@@ -2094,6 +2094,12 @@ class Pilot:
         self._same_game(dispatch=True)
         if step.act == "hold" and activates(act["keys"]):
             self._keyboard_target(s)
+        if batch and pressing:
+            # A coordinate cannot identify the same control across two reads.
+            self._require_front(batch.window)
+            if batch.known or not batch.same(s) or not self._reads(s) or not batch.same(s) or batch.read(s) is not None:
+                raise Unsure("I need the numbered control to check a press against this count")
+            self._require_front(batch.window)
         try:
             s.touch(act)
         except BaseException as e:
@@ -2338,7 +2344,7 @@ class Pilot:
         if a in ACTIONS:
             self._act(step, batch=batch)
         elif a in REACHING:
-            self._reach(step)
+            self._reach(step, batch=batch)
         else:
             self._host(step)
 
@@ -2903,7 +2909,8 @@ class Pilot:
                             self._read(self.screen)
                             proof.before_scroll(self.screen, self._check)
                             self._form_front(proof)
-                        if batch and self.screen and (a == "click" or a in ("key", "hold") and activates(str(step.get("keys", "")))):
+                        press = a in ("click", "drag") or a == "point" and step.get("how") != "hover"
+                        if batch and self.screen and (press or a in ("key", "hold") and activates(str(step.get("keys", "")))):
                             if len(self.ran) > had:
                                 ending = Step(do="look")  # Even a first press can reveal the total.
                                 continue
