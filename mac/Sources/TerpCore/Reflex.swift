@@ -276,12 +276,20 @@ public enum Reflexes {
     private static let inBox = "(?: (?:in|on|with|using) (?:the |this |that )?search (?:box|bar|field))?", boxed = Rule(#"\bsearch (?:box|bar|field)\b"#)
     private static let trails = Rule(#"(?:\.\.+|…)\W*$|\b(?:for|some|a|an|the|to|and|or|like|uh|um|uhm)\W*$"#, .caseInsensitive)
     private static let hunt = Rule("(?:search|look)(?: up)?(?: (?:on )?(\(whereTo)))?\(inBox) for (.+?)\(inBox)(?: on (\(whereTo)))?|search(?: up)? (?!for\\b)(.+?)\(inBox)(?: on (\(whereTo)))?|look up (.+?) on (\(whereTo))|(google) (.+)")
-    // A location is not a search topic. A trailing site doesn't override it.
-    // "Great moments in history" and whole quoted topics are still searches.
-    private static let localSource = "(?:(?:all|of|my|our|the|this|that|these|those|current|local|saved|browser|browsing|chat|search|command|system|terminal|error|server|recent|obsidian) ){0,5}"
-        + "(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|history|vaults?|chats?|e ?mails?|messages?|"
-        + "inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase)"
-    private static let localQuery = Rule(#"^(?:here for )?(?:(?:in|through|across|inside|on) )?\#(localSource)(?: for\b|$)|\b(?:in|inside|on|from|through|across) (?!history$)\#(localSource)$"#)
+    // "Project Atlas logs for X" and "X in my logs from yesterday" have
+    // a local source. "Lectures on databases" is an ordinary search topic.
+    private static let localSource = "(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|notebooks?|history|vaults?|chats?|"
+        + "e ?mails?|messages?|inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase|"
+        + "obsidian|one ?note|notion|evernote|notepad(?: plus plus)?)"
+    private static let sourceName = #"(?:(?!(?:for|in|on|from|to|about|inside|through|across|or|and) )\w+ ){0,10}"#
+    private static let sourceFirst = "^(?:here for )?(?:(?:in|inside|through|across|on) )?"
+    private static let sourceIn = #"\b(?:in|inside|from|through|across|within|under) "#
+    private static let localQuery = Rule(
+        #"\#(sourceFirst)\#(sourceName)\#(localSource) for\b|"#
+        + #"(?:\#(sourceFirst)|\#(sourceIn)|\bon )(?:my|our|this|that|these|those|local|saved|private) \#(sourceName)\#(localSource)\b|"#
+        + #"(?:\#(sourceFirst)|\#(sourceIn)(?!history$))"#
+        + "(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){0,5}"
+        + #"\#(localSource)(?:$| (?:from|since|before|after|dated|without|yesterday|today|last)\b)"#)
     private static let odd = Rule(#"[+#@$%&/\\*=<>]"#)           // "C++" does not survive being cut to plain words
     private static let question = Rule(#"^(?:what|who|how|why|where|when|which|is|are|do|does|did|can|could|will|would|should|tell|read)\b"#)
     private static let spelledOut = Rule(#"^\W*(?:(?:hey|terp|can you|could you|please|just|now|ok|okay)[ ,]+)*(?:open|go to|take me to|bring up|pull up)(?: up)? ((?:[a-z0-9-]+(?:\.| dot ))+(?:com|org|net|io|ai|gg|dev|app|fun|tv|xyz|co|so|us|uk|edu|gov))(?: (?:for me|please))*\W*$"#, .caseInsensitive)

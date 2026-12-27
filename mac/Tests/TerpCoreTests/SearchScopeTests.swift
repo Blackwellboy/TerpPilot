@@ -20,6 +20,12 @@ import Testing
         "Search the log for how to render all 12 layers",
         "Search saved notes for Project Canary",
         "Search browser history for Project Canary",
+        "Search for Project Canary in my logs from yesterday",
+        "Search for Project Canary in my app logs",
+        #"Search OneNote notes for "Project Canary" without using Obsidian"#,
+        #"Search my OneNote notes for "Project Canary" on Google"#,
+        "Search my crash logs for Project Canary",
+        "Search for launch dates in my Atlas project notes",
         "Search that log for rent", "Search for rent in my chat history",
         "Search here for logs for rent", "Search here for my notes for rent",
         "Search the log",
@@ -49,6 +55,12 @@ import Testing
         #expect(reflex(goal, page("default")) == .search(nil, query, "https://www.google.com/search?q=" + encoded))
         #expect(reflex(goal, page("site")) == .search(nil, query, youtube))
         #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
+    }
+
+    @Test func anOrdinaryTopicCanStillChooseADestinationAtTheEnd() {
+        let words = "lectures on databases"
+        let url = "https://www.youtube.com/results?search_query=" + Reflexes.query(words)
+        #expect(reflex("Search for lectures on databases on YouTube", page("default")) == .search(nil, words, url))
     }
 
     @Test(arguments: ["history of Rome", "saved notes"])
