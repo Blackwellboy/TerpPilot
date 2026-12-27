@@ -2,6 +2,7 @@
 
     python lab/aside.py lab/across_test.py                    without a model: what is read, what is written, what is refused
     python lab/aside.py lab/across_test.py notes              only synthetic windows, no browser or model
+    python lab/across_test.py note-planner                   only the planner with synthetic windows
     python lab/aside.py lab/across_test.py claude [names]     goals in plain words, scored from what the pages themselves hold
     python lab/aside.py lab/across_test.py before [names]     the same goals without across.py
 """
@@ -211,6 +212,73 @@ def note_sources():
     expect("Compare my notes in Obsidian with OneNote", [], ask=True)
 
 
+def note_planner():
+    """Exercise the first prompt and every later one, including direct steps from a mistaken planner."""
+    import injection_test as rig
+    from across import Across
+    from horizon_script import Script as Planner
+    goal = "Use my OneNote notes, not my Obsidian notes"
+    secret, allowed, ordinary = "VAULT_BODY_3259", "ALLOWED_BODY_8126", "EDITOR_BODY_2754"
+
+    def case(name, first, step=None, replace=False, request=goal, expected=()):
+        reads = []
+
+        class Window(rig.Native):
+            def read(self):
+                reads.append(self.words)
+                return self
+            look = steady = filled = glance = settle = read
+
+        def make(n, app, body):
+            row = dict(window_id=100 + n, pid=200 + n, app_name=app + ".exe", title=app, minimized=False)
+            return Window(dict(role="Text", label=body), text=body, title=app, url="", app=row["app_name"], at=row)
+
+        windows = {1: make(1, "Editor", ordinary), 2: make(2, "OneNote", allowed), 3: make(3, "Obsidian", secret)}
+        if request != "What is this?":
+            windows[3].at["title"] = "Obsidian " + secret
+        front = windows[first]
+        by_id = {w.at["window_id"]: w for w in windows.values()}
+        d = Fake(current=lambda: front, known=by_id.get, at=lambda row: by_id[row["window_id"]],
+                 view=lambda n, show=False: windows[n], numbers={w.at["window_id"]: n for n, w in windows.items()},
+                 windows=lambda age=2: [w.at for w in windows.values()], seen=[], shy=lambda hwnd: False,
+                 describe=lambda w: "Open windows: 1 Editor, 2 OneNote, 3 " + windows[3].at["title"])
+
+        def plan(prompt):
+            if step and len(brain.prompts) == 1:
+                if replace:
+                    # A near window number still exists but now belongs to a different process.
+                    old = windows[2]
+                    old.app, old.title, old.words = "Obsidian.exe", "Obsidian", secret
+                    old.at.update(app_name=old.app, title=old.title, pid=909)
+                    old.rows[1]["label"] = secret
+                return [step, dict(do="look")] if step["do"] == "peek" or replace else [step]
+            return [dict(do="ask", say="What else?")]
+
+        brain = Planner(plan)
+        p = TerpPilot(rig.Driver(front), brain, lambda *a, **kw: False)
+        h = p.host = Fake(desktop=d, terppilot=p, quick=lambda *a: None, system=Fake(selected=lambda w: ""))
+        h.across = Across(h)
+        h.across.more = lambda *args, **kw: ""
+        h.owner = lambda do: h.across if do in h.across.DO else None
+        got = p.run(request, front, 4, d)
+        leaks = [i for i, prompt in enumerate(brain.prompts, 1) if secret in prompt]
+        check(name, got["status"] == "ask" and got["say"] and not leaks and secret not in reads
+              and all(marker in brain.prompts[0] for marker in expected if brain.prompts)
+              and (not expected or brain.prompts and got["say"] == "What else?"),
+              (got["status"], got["say"], reads, "prompts with excluded text", leaks))
+
+    case("excluded foreground before the first prompt", 3)
+    case("excluded later window", 1, dict(do="window", window=3))
+    case("excluded peek", 1, dict(do="peek", window=3))
+    case("exclude the source even when opening the app directly", 1, dict(do="open", app="Obsidian"))
+    case("an unnamed note exclusion includes the active vault", 3, request="Summarize this without using my notes")
+    case("a malformed window step cannot bypass the exclusion", 1, dict(do="peek", window=[3]))
+    case("a near window changed owners", 1, dict(do="window", window=2), replace=True)
+    case("the named source and unrelated foreground are still available", 1, expected=(ordinary, allowed))
+    case("the allowed note in front", 2, expected=(allowed,))
+    case("an unrelated request in the editor", 1, request="What is this?", expected=(ordinary,))
+
+
 def without_model(R):
     note_sources()
     a, clip, front = R.a, u.GetClipboardSequenceNumber(), u.GetForegroundWindow()
@@ -326,8 +394,10 @@ def goals(R, names, plain):
     brain.close()
 
 
-if "notes" in sys.argv:
-    note_sources()
+if "notes" in sys.argv or "note-planner" in sys.argv:
+    if "notes" in sys.argv:
+        note_sources()
+    note_planner()
     sys.exit(0 if all(good) else 1)
 R = Room("before" in sys.argv); code = 1
 if "time" in sys.argv:

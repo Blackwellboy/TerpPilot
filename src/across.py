@@ -21,7 +21,7 @@ import words
 from desktop import BROWSERS
 from page import U, clean, client
 from pc import Declined, Trouble
-from pilot import Halt
+from pilot import Halt, Stop
 
 GRID, ITEM, ROW, COLUMN, TAKES, READONLY = 30030, 30029, 30064, 30065, 30043, 30046
 SPANS = re.compile(r"\b(?:cop(?:y|ies)|put|paste|enter|fill|transfer|carry|move|bring|take|pull|get|grab|use|reply|respond|answer|write|type|add|note|list|look up|compare|comparison|match(?:es)?|check|differ\w*|same|versus|vs|against|between|cheaper|better)\b", re.I)
@@ -77,6 +77,49 @@ def omitted_notes(goal):
         clause = NOTE_BREAK.split(text[m.end():], 1)[0]
         omitted.update([name.replace(" plus plus", "++") + ".exe" for name in NOTE_APP.findall(clause)] or [""])
     return omitted
+
+
+EXCLUDED = "I left the excluded notes alone. Please bring a window I can use to the front."
+
+
+class NoteScope:
+    """A named exclusion applies to the foreground and later planner steps, too."""
+    def __init__(self, goal, desktop):
+        self.desktop = desktop
+        self.omitted = omitted_notes(goal) if goal else set()
+
+    def excludes(self, app, title=""):
+        name = app.casefold().removesuffix(".exe")
+        return name + ".exe" in self.omitted or "" in self.omitted and bool(
+            NOTE_APP.fullmatch(name) or NOTES.search(title.casefold()))
+
+    def windows(self):
+        # Window numbers and cached rows can outlive the process that owned them.
+        try:
+            return [x for x in self.desktop.windows(age=0) if not self.excludes(x["app_name"], x.get("title", ""))]
+        except (Stop, RuntimeError, OSError, KeyError):
+            return []
+
+    def allows(self, window=None, number=None):
+        if not self.omitted or window is None and number is None:
+            return True
+        if window and self.excludes(getattr(window, "app", ""), getattr(window, "title", "")):
+            return False
+        if not self.desktop:
+            return window is not None and bool(getattr(window, "app", ""))
+        try:
+            choices = [x for x in self.windows()
+                       if (number is None or self.desktop.numbers.get(x["window_id"]) == number)
+                       and (window is None or (x["window_id"], x["pid"]) == (window.at["window_id"], window.at["pid"]))]
+        except (Stop, RuntimeError, OSError, KeyError):
+            return False
+        return len(choices) == 1
+
+    def describe(self):
+        # Don't send a private window's title or enumerate its tabs in the prompt.
+        return "Open windows:\n" + "\n".join(
+            json.dumps(dict(window=self.desktop.numbers[x["window_id"]], app=x["app_name"]), ensure_ascii=False)
+            for x in self.windows()[:30])
 
 
 def note_apps(goal):
@@ -413,7 +456,12 @@ class Across:
     def peek(self, step, window):
         d, number = self.host.desktop, step.get("window")
         mine = window is not None and (number is None or d.numbers.get(window.at["window_id"]) == number)
+        scope = NoteScope(getattr(getattr(self.host, "terppilot", None), "goal", ""), d)
+        if not scope.allows(window if mine else None, number):
+            raise Trouble(EXCLUDED)
         other, where = window if mine else d.view(number), "this window" if mine else f"window {number}"
+        if not scope.allows(other, number):
+            raise Trouble(EXCLUDED)
         if step.get("tab") is not None:
             tab = next((t for t in page.tabs(other.at["window_id"]) if t["id"] == step["tab"]), None)
             if tab is None:
@@ -545,7 +593,10 @@ class Across:
         for s in spots:
             n = d.numbers[s["window"]["window_id"]]
             if not s["tab"]:
-                other = d.at(s["window"]).look()
+                other = d.at(s["window"])
+                if omitted and not NoteScope(goal, d).allows(other, n):
+                    return None
+                other = other.look()
                 if s.get("note") and (other.app.casefold() != s["window"]["app_name"].casefold() or d.shy(s["window"]["window_id"])):
                     return None
                 near[n] = other

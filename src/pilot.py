@@ -2784,9 +2784,15 @@ class TerpPilot:
                                        or horizon.requires_approval(text, self.window, talk))
 
         source = {}
+        scope = across.NoteScope(goal, desktop)
 
         def notes(text):
+            nonlocal scope
             source.clear()
+            scope = across.NoteScope(text, desktop)
+            if not scope.allows(self.window):
+                self.near.clear()
+                return across.EXCLUDED
             if not (text and desktop and not self.guest and across.note_apps(text)):
                 return ""
             reason = door.ask(self.host, "across", "note_question", text, self.window,
@@ -2949,6 +2955,9 @@ class TerpPilot:
             if self.window is None:
                 return "No window is open in front."
             w = self.window
+            if not scope.allows(w):
+                source["question"] = across.EXCLUDED
+                raise Stop(across.EXCLUDED)
             getattr(w, "recent", w.read)()
             if watched_page is not None and horizon.target(w) != watched_page:
                 raise Stop("the watched page changed")
@@ -3016,6 +3025,10 @@ class TerpPilot:
             if check:
                 source["question"] = check["question"] if reply else across.NOTE_QUESTION
             said, self.near = reply or ("", {})
+            if scope.omitted and any(not scope.allows(w, n) for n, w in self.near.items()):
+                self.near.clear()
+                source["question"] = across.EXCLUDED
+                return ""
             for other in self.near.values():
                 met(other, here=False)
             return said
@@ -3040,7 +3053,10 @@ class TerpPilot:
                     fits("servers", "fitting") + fits("skills", "guide") + fits("mailweb", "fits"))
 
         peek, skills = False, getattr(self.host, "skills", None)        # does the brain want to see it
-        places = lambda: "\n" + desktop.describe(self.window) if mode != "sessions" and not horizon.observing(mode, goal) and desktop and not getattr(self.brain, "given", False) else ""
+        def places():
+            if mode == "sessions" or horizon.observing(mode, goal) or not desktop or getattr(self.brain, "given", False):
+                return ""
+            return "\n" + (scope.describe() if scope.omitted else desktop.describe(self.window))
         said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk else ""
         try:
             view = look()
@@ -3375,6 +3391,14 @@ class TerpPilot:
                         misheard, more = (None, heard) if acted else (heard, None)
                         kept = self.drop()      # what it is still writing was meant for the half of it
                         continue
+                if scope.omitted:
+                    number = item.get("window") if item.get("do") in ("window", "peek", "tab") else None
+                    if (not scope.allows(self.window)
+                            or number is not None and (type(number) is not int or not scope.allows(self.near.get(number), number))
+                            or item.get("do") == "open" and scope.excludes(str(item.get("app", "")))):
+                        self.near.clear()
+                        self.drop()
+                        return clarify(across.EXCLUDED, calls)
                 if basis and item.get("do") not in ("look", "done"):       # those two look again themselves, and what a small model writes behind its look is checked
                     try:
                         stale = basis[0] is self.window and self.window.outdated(*basis[1:], self.check)
@@ -3751,6 +3775,9 @@ class TerpPilot:
                     else:
                         self.window = desktop.view(ending.get("window"), bool(ending.get("say")))
                         name = getattr(self.window, "title", "") or native.title(self.window.at["window_id"])      # a normal window has not been read yet
+                    if not scope.allows(self.window):
+                        self.near.clear()
+                        return clarify(across.EXCLUDED, calls)
                     self.stuck = None
                     self.lap("steps")
                     self.steps.append(dict({k: v for k, v in ending.items() if k != "say"}, ms=round(1000 * (time.perf_counter() - t))))
