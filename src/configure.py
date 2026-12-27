@@ -39,8 +39,9 @@ BEST = ((23, "qwen3.8:27b-q4_K_M", 18, "the best one measured so far"),         
         (12, "gemma4:12b-it-qat", 7.2, "it gets most things right, and you wait for it"))
 SMALL = "holds a small model, but none of those is reliable enough yet"         # from 8 GB on. docs/LOCAL.md says the same
 OWN = "terppilot-"              # what the copies that this program makes in Ollama are called
-SERVICES = dict(XAI="https://api.grok.com/v1", OPENROUTER="https://openrouter.ai/api/v1", GROQ="https://api.groq.com/openai/v1", MISTRAL="https://api.mistral.ai/v1",
-                DEEPSEEK="https://api.deepseek.com/v1", GEMINI="https://generativelanguage.googleapis.com/v1beta/openai", AIMLAPI="https://api.aimlapi.com/v1")      # by the name of the key
+SERVICES = dict(OPENROUTER="https://openrouter.ai/api/v1", GROQ="https://api.groq.com/openai/v1", MISTRAL="https://api.mistral.ai/v1",
+                DEEPSEEK="https://api.deepseek.com/v1", GEMINI="https://generativelanguage.googleapis.com/v1beta/openai", AIMLAPI="https://api.aimlapi.com/v1",
+                XAI="https://api.grok.com/v1")      # by the name of the key
 WEIGHT = {"distil-large-v3": "1.5 GB", "small.en": "480 MB", "base.en": "145 MB", "tiny.en": "75 MB",
           "large-v3-turbo": "1.6 GB", "small": "480 MB", "tiny": "75 MB"}
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))           # a company's proxy cannot reach this PC itself, nor a server at home
