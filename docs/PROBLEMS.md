@@ -196,8 +196,8 @@ Open Settings from the icon next to the clock. Under "What it runs on", open the
 **It says that a limit is reached, or that the voice is used up.**
 That is the limit of your own plan. The page **Usage** shows how much is used and when it starts again, if the service says so. Until then, choose something else in Settings under "What it runs on". For the voice, the one on this PC needs no plan.
 
-**A message to Claude, Codex, Antigravity or T3 Code did not arrive.**
-The app has to be open. Most of these apps have no official door for this, so an update of theirs can break it. Please report it with the app's version.
+**A message to Claude, Codex, Antigravity, OMP or T3 Code did not arrive.**
+The app has to be open. OMP is [connected once](TEAM.md#omp), and a session that was open before that has to be opened again. Most of these apps have no official door for this, so an update of theirs can break it. Please report it with the app's version.
 
 **Cutting a clip does not work.**
 That needs [ffmpeg](https://ffmpeg.org) on this PC. Say "install ffmpeg", or install it yourself, then quit TerpPilot and start it again so that it finds it.

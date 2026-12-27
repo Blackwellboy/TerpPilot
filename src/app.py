@@ -869,7 +869,7 @@ class Session:
         """What it gets asked about most, and got wrong. As facts at the start of a call, because at the end of its instructions they are overlooked."""
         out = ""
         if "agents" in self.host.addons:
-            out += "\nYou can message their agents in Claude, Codex, Antigravity and T3 Code directly, in the background, without opening those apps. When they ask for it, hand it over." + door.ask(self.host, "agents", "missed", other="", right=door.text)
+            out += "\nYou can message their agents in Claude, Codex, Antigravity, OMP and T3 Code directly, in the background, without opening those apps. When they ask for it, hand it over." + door.ask(self.host, "agents", "missed", other="", right=door.text)
         if "listen" in self.host.addons:
             on = door.ask(self.host, "listen", "on")
             out += "\nYou hear their microphone" + (", and through a switch in the settings that is on now, also what the PC plays." if on else ". What the PC plays you do not hear: the switch for that, Hear what the PC plays, is off in the settings.")

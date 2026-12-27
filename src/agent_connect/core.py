@@ -235,9 +235,10 @@ _APPS: Dict[str, str] = {
     "agy": "agent_connect.adapters.agy:AgyAdapter",
     "claude": "agent_connect.adapters.claude:ClaudeAdapter",
     "codex": "agent_connect.adapters.codex:CodexAdapter",
+    "omp": "agent_connect.adapters.omp:OmpAdapter",
     "t3": "agent_connect.adapters.t3:T3Adapter",
 }
-_ALIASES = {"antigravity": "agy", "t3code": "t3", "t3-code": "t3"}
+_ALIASES = {"antigravity": "agy", "t3code": "t3", "t3-code": "t3", "oh-my-pi": "omp", "ohmypi": "omp"}
 
 
 def app_names() -> List[str]:

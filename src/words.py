@@ -23,7 +23,7 @@ AFTER_YES = {"yes", "yeah", "yep", "do", "it", "go", "ahead", "for", "that", "th
 AGAINST = {"no", "nope", "nah", "not", "don't", "dont", "stop", "cancel", "never", "wait", "hold", "actually", "but", "leave", "skip",
            "forget", "abort", "undo", "instead", "naw", "nevermind"}
 # Some of what is heard is also an ordinary word: "cloud", "codecs", "this cord". Those are mended only where nothing but an app fits: opened, asked for something, greeted, or in a row with another one.
-_AI = r"(?:claude|cloud code|codex|codecs|chat[ -]?gpt|grok(?:bot)?|grock|gemini|antigravity|copilot)"
+_AI = r"(?:claude|cloud code|codex|codecs|chat[ -]?gpt|grok(?:bot)?|grock|gemini|antigravity|copilot|omp)"
 _OPEN = r"((?:^\W*|[.!?,;:]\s*|\b(?:you|please|and|then|just|now|terp|terppilot|hey|ok|okay|um|uh|so|no|wait|actually|well) )(?:open(?: up)?|launch|close|quit|pull up|bring up|go to|take me to) )"
 _ASK = r"(\b(?:ask|tell|message|brief|ping|prompt) )"
 _SHUT = r"(?=\s*[.!?,;](?!\w)|\s+(?:for me|please|again|now|and (?:then )?(?:tell|ask|type|start|search|find|look|go|open|click|play|make|write|check|show|see|say|create|paste|mute|send|read|text|message|call|turn)\b))"        # the name ends here. "Open cloud" may still become "open cloud storage"
