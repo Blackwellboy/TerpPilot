@@ -467,10 +467,15 @@ def ended(said):
     return said if not m or HUSHES.match(EASY.sub("", said)) and re.search(r"\b(?:chrome|browser)\b", m[0]) else said[:m.start()]
 
 
-def elsewhere(said, app=""):
-    """Did he name a place that plain() leaves out, as in "read the page in the News tab"? Then a rule about what is in front of him must not answer. app: the program in front."""
-    m = END.search(" ".join(words.clean(str(said))))
-    return bool(m and (re.search(r"\b(?:tab|that (?:page|screen|site|website))\b", m[0]) or "chrome" in m[0] and (app or "").casefold() != "chrome.exe"))
+OTHER_PLACE = re.compile(r"\b(?:(?!(?:this|current|active) )[\w'-]+ tab|that (?:page|screen|site|website))\b")
+
+
+def elsewhere(said, app="", here=True):
+    """Did he name another place than the one in front of him, as in "read the page in the News tab"? plain() leaves it out, and a rule that sees only its words would answer for the wrong one.
+    app: the program in front. here: is it about what is in front at all? If not, "on this page" is another place too."""
+    said = " ".join(words.clean(str(said)))         # all of it: more can stand behind the place
+    return bool(OTHER_PLACE.search(said) or not here and re.search(r"\b(?:on|in) (?:this|the) (?:page|screen|site|website|tab)\b", said)
+                or re.search(r"\bchrome\b", said) and app.casefold() != "chrome.exe" or re.search(r"\bbrowser\b", said) and app.casefold() not in BROWSERS)
 
 
 # "Turn it down, I can't hear myself think": why he wants it, and nothing that changes what he wants. Only what is all understood: "turn it down, it's fine", "mute it, my phone I mean" and "pause it, I'm kidding" are something else

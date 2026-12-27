@@ -659,7 +659,7 @@ class Agenda:
                 if not when or span(when, now):
                     if act == "free" and (host := getattr(self, "host", None)):
                         pieces = reflex.parts(reflex.gist(reflex.smooth(getattr(host, "goal", "") or "")))
-                        if getattr(host, "asked", text) in pieces[:-1] or reflex.elsewhere(getattr(host, "asked", text), "chrome.exe"):
+                        if getattr(host, "asked", text) in pieces[:-1] or reflex.elsewhere(getattr(host, "asked", text), here=False):
                             return None         # "check if I'm free tomorrow and send Sam an invite": the answer would end the request. "... in the Team tab": that is another calendar
                     # "Am I free" may go on, "on Friday": then it is not begun while he takes a breath
                     return dict(do="agenda", act="free" if act == "when" else act, when=when or ("today" if act == "when" else ""), aloud=True, **(dict(more=True) if not when and act in ("free", "when", "read") else {}))

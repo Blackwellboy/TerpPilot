@@ -3785,7 +3785,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return dict(do="sys", act="pc", about={"processor": "cpu", "ram": "memory", "graphics card": "gpu", "graphics": "gpu"}.get(x := m[1] or m[2] or m[3], x))
         if (m := OUTPUT.fullmatch(t)) and not (NO_SPEAKER.fullmatch(to := m[1] or m[2]) or reflex.loudness(t) or reflex.number(to.removesuffix(" percent")) is not None):
             return dict(do="sys", act="output", to=to)
-        if (level := reflex.brightness(t)) and not (t.startswith("make ") and reflex.elsewhere(getattr(self.host, "asked", ""))):         # "make the screen brighter in the photo tab": what is shown there
+        if (level := reflex.brightness(t)) and not (t.startswith("make ") and reflex.elsewhere(getattr(self.host, "asked", ""), here=False)):         # "make the screen brighter in the photo tab": what is shown there
             return dict(do="sys", **level)
         if (m := SETTING.fullmatch(t)) and (name := next((x for x in (m[2], m[2].removesuffix("s")) if x in PAGES), None)) and (m[1] or name in PLAIN):
             return dict(do="sys", act="settings", to=m[2])
