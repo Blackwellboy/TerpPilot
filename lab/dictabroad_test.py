@@ -124,6 +124,17 @@ def mandarin():
         "你好. 换行, 明天见": "你好.\n明天见", "他说“你好，换行，明天见。”，换行，再见": "他说“你好，换行，明天见。”\n再见",
     }
     d = dictate.Dictation(Fake(desktop=Fake(front=None)))
+    for label in ("保存用 Ctrl+S", "儲存用「⌘S」"):
+        for commands, marks in (("换行换行", "\n\n"), ("換行，換行", "\n\n"), ("换行 另起一段", "\n\n\n")):
+            d.old = dictate.written(label)
+            more = commands + "，撤销用 Ctrl+Z。"
+            expected = label + marks + "撤销用 Ctrl+Z。"
+            check("repeated after a pause: " + label, d.all(more), expected)
+            cases[label + " " + more] = expected
+        cases[label + " 换行，换行符会被保留。"] = None
+    for label in ("用组合键“Shift+Enter”", "请按 Shift+Enter", "按键说明：Ctrl+S"):
+        cases[label + " 换行换行，继续。"] = label + " 换行\n继续。"
+    cases["用“Shift+Enter”换行换行，继续。"] = "用“Shift+Enter”换行\n继续。"
     for key in ("Shift+Enter", "“Shift+Enter”", "「Shift+回車」鍵", "⌘.", "Ctrl+."):
         for context in ("用组合键", "可以透過組合鍵 ", "按键说明：", "请使用 "):
             label = context + key

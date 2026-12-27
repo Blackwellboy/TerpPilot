@@ -854,9 +854,10 @@ def mandarin_breaks(text, w):
     shortcut = re.compile(chord + key_suffix, re.I)
     unquoted = re.compile(rf"(?:{chord}|{named}){key_suffix}", re.I)
 
-    def key_label(start, end, *, paused=False):
+    def key_label(start, end, *, following=None):
         # The instruction or field names a key. The label itself can just as
         # well be a book title (书名：《Enter》), or a user-defined shortcut.
+        paused = following is not None and following.start(1) > following.start()
         before = text[max(0, start - 32):start].rstrip(" \t")
         lead = before.rstrip(" \t:：,，、;；—-")
         if lead.endswith(("按", "按下", "按住", "按一下", "敲", "敲击", "敲擊")):
@@ -882,7 +883,9 @@ def mandarin_breaks(text, w):
                 label = label[1:-1].strip()
                 if label and label[-1] in endings:
                     return False    # a quoted sentence still ends here without an explicit key label
-            return bool(shortcut.fullmatch(label))
+            # A chord alone is weaker evidence than a press instruction.
+            # After a pause, a run of commands belongs to the next phrase.
+            return bool(shortcut.fullmatch(label)) and not (paused and repeated(following))
         return False
 
     def letter(i):
@@ -935,6 +938,15 @@ def mandarin_breaks(text, w):
                 return True       # incomplete annotation: keep the literal choice
             i = annotations[i]
 
+    def repeated(m, *, title=False):
+        # Require a complete second command, not the start of 换行符.
+        if not w.break_word.fullmatch(m[1]):
+            return True
+        if not title and text[m.end(1):m.end()].strip(" \t,，、"):
+            return False   # Only a standalone 《title》 permits a run across a sentence ending.
+        more = w.break_run.match(text, m.end())
+        return bool(more and more[1] and not literal(more))
+
     def attached_verb(m):
         # A separating comma ends the label's reach, even for a keyboard instruction.
         i = m.start()
@@ -943,10 +955,10 @@ def mandarin_breaks(text, w):
         if text[i - 1] not in ZH_QUOTES.values():
             # In 按“Enter”键 the word for "key" is outside the quotation.
             if key_end is not None and 0 < i - key_end <= 8 and text[key_end:i].strip(" \t") in ("键", "鍵"):
-                return key_label(key_start - 1, key_end, paused=m.start(1) > i)
+                return key_label(key_start - 1, key_end, following=m)
             key = unquoted.search(text, max(0, i - 64), i)
-            return bool(key and key_label(key.start(), i, paused=m.start(1) > i))
-        if i == key_end and m.start(1) > i and not key_label(key_start - 1, key_end, paused=True):
+            return bool(key and key_label(key.start(), i, following=m))
+        if i == key_end and m.start(1) > i and not key_label(key_start - 1, key_end, following=m):
             return False
         while i and text[i - 1] in ZH_QUOTES.values():
             i -= 1
@@ -956,16 +968,7 @@ def mandarin_breaks(text, w):
             return m.start() == key_end and bool(punctuation_key.fullmatch(text[key_start:key_end - 1].strip()))
         if m.start() == key_end:
             return True
-        # A repeated instruction can follow a quoted title. Require a whole
-        # second command, not the start of a noun such as 换行符.
-        if not w.break_word.fullmatch(m[1]):
-            return False
-        more = w.break_run.match(text, m.end())
-        if more and more[1] and not literal(more):
-            # Only a standalone 《title》 permits a run across a sentence ending.
-            if m.start() == title_end or not text[m.end(1):m.end()].strip(" \t,，、"):
-                return False
-        return True
+        return not repeated(m, title=m.start() == title_end)
 
     def literal(m):
         i = m.start()
