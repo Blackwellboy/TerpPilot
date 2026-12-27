@@ -833,12 +833,12 @@ More: jump in the video, read on or from a part.'''
         if not window.doc:
             raise Trouble("there is no page to read out here")
         size = lambda blocks: sum(len(t) for head, t in blocks if not head)
-        best = article(whole(window.doc))
-        best = next((x for x in map(article, main(window.doc)) if size(x) > .35 * size(best)), best)        # what the page itself calls the article, if it holds enough of it
+        text = lambda x: article(privacy.scrub(x))         # a password, a key or a code is not said out loud, as in marked text: in a call the voice would take it off this PC. Before it is cut up, because a key can have many lines
+        best = text(whole(window.doc))
+        best = next((x for x in map(text, main(window.doc)) if size(x) > .35 * size(best)), best)        # what the page itself calls the article, if it holds enough of it
         if size(best) < 200:
             raise Trouble("there is no article on this page to read out")
-        best = [(head, privacy.sure(t)) for head, t in best]        # a key or a password is not said out loud, and in a call the voice would take it off this PC. Only what is one for certain: this is somebody's article
-        title = privacy.sure(re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title)))
+        title = privacy.scrub(re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title)))
         book = Book(title, window.url, best if best[0][0] and best[0][1].casefold() in title.casefold() else [(True, title)] + best)
         book.hwnd = window.at["window_id"]
         return book

@@ -3,7 +3,7 @@
     python lab/readalong_test.py        no sound, no window, no model. The voice, the pages and the text boxes are pretend ones
 """
 from here import LAB, ROOT, SCRATCH
-import sys, tempfile, threading, time, types
+import re, sys, tempfile, threading, time, types
 from pathlib import Path
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
@@ -128,17 +128,19 @@ H.asked = reflex.parts(reflex.gist(H.goal))[0]
 check("the question needs a model, not the whole page read out", not quick(H.asked), quick(H.asked))
 H.goal = ""
 for t, app, ok in (("Read the web page in the News tab.", "chrome.exe", False), ("Read this page in the other tab.", "chrome.exe", False), ("Read the article on that page.", "chrome.exe", False), ("Read the web page in Chrome.", "msedge.exe", False),
+                   ("Read the web page in the News tab. Bye.", "chrome.exe", False), ("Read the page in the News tab. Thank you for watching.", "chrome.exe", False), ("Read the page in the browser.", "slack.exe", False),
+                   ("Read the page in the current tab.", "chrome.exe", True), ("Read the page in my browser.", "msedge.exe", True), ("Read this web page. Bye.", "msedge.exe", True),
                    ("Read the web page in Chrome.", "chrome.exe", True), ("Read this web page, please.", "msedge.exe", True)):
     web.app, H.asked = app, t
     check(f"{'the page in front' if ok else 'not the page in front'}: {t} {app}", bool(quick(t)) == ok, quick(t))
 H.asked = ""; del web.app
 one = Win(); one.doc, one.title = object(), "Set up the coffee app - Example"
-key, long = "sk-proj-" + "a1B2c3D4" * 5, "The app asks for a name first, then for the shop. " * 6
-listen.whole, listen.main, was = lambda _: f"{long}\n\nThe secret one is hunter-under-test here. Then put API_KEY={key} into the file. The password is chosen by you.\n\n{long}", lambda _: [], (listen.whole, listen.main)
+key, pem, long = "sk-proj-" + "a1B2c3D4" * 5, "MIIEvQIBADANBg" * 5 + "\n" + "kqhkiG9w0BAQEF" * 5, "The app asks for a name first, then for the shop. " * 6
+listen.whole, listen.main, was = lambda _: f"{long}\n\nThe secret one is hunter-under-test here. Then put API_KEY={key} into the file.\n\nYour verification code is 987654.\n-----BEGIN PRIVATE KEY-----\n{pem}\n-----END PRIVATE KEY-----\n\n{long}", lambda _: [], (listen.whole, listen.main)
 privacy.typed.add("hunter-under-test")
 got = " ".join(listen.Listen.open(L, one).rows); listen.whole, listen.main = was; privacy.typed.clear()
-check("a page read aloud leaves out what he typed into a password box, and keys", "hunter" not in got and key not in got and privacy.GONE in got, got)
-check("and nothing else of it", "then for the shop." in got and "The password is chosen by you." in got, got)
+check("a page read aloud leaves out what he typed into a password box, and keys", not re.search(r"hunter|sk-proj|987654|MIIE|kqhki", got) and privacy.GONE in got, got)
+check("and nothing else of it", got.count("then for the shop.") == 12 and "into the file." in got, got)
 serve(); over(); check("the whole page", said() == " ".join(rows), said())
 fresh(); serve(to="last sentence"); over(); check("the last sentence, and only that", said() == rows[9], said())
 fresh(); serve(to="previous paragraph"); over(); check("the paragraph before", said() == rows[7], said())
