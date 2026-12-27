@@ -989,6 +989,22 @@ import Testing
         #expect(highRMS < speechRMS * 0.10)
     }
 
+    @Test func sustainedSpeechDoesNotBecomeRoomNoise() throws {
+        let buffer = ServerSpeechBuffer(tailPadSeconds: 0.25)
+        let voice = [Float](repeating: 0.06, count: 320) // 20 ms at 16 kHz
+        let quiet = [Float](repeating: 0.004, count: 320)
+        #expect(buffer.append(quiet) == nil)
+        for _ in 0..<250 { try #require(buffer.append(voice) == nil) } // five seconds, uninterrupted
+        for _ in 0..<18 { #expect(buffer.append(quiet) == nil) }
+        let utterance = try #require(buffer.append(quiet)) // 380 ms of silence
+        #expect(utterance.count == quiet.count + 250 * voice.count + 4000)
+        #expect(!buffer.hasSpeech)
+
+        let softer = [Float](repeating: 0.02, count: 320)
+        for _ in 0..<10 { #expect(buffer.append(softer) == nil) }
+        #expect(buffer.flush()?.count == 10 * softer.count)
+    }
+
     @Test func speechBufferAdaptsToNoiseFloorRejectsImpulsesAndTrimsTailPad() {
         // 1. Adaptive noise floor: quiet baseline followed by 0.05 RMS floor prevents 0.06 RMS from triggering.
         let adaptive = ServerSpeechBuffer(

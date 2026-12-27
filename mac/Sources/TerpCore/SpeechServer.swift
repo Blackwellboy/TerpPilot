@@ -562,13 +562,6 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
                 ? max(speechThreshold, noiseFloor * noiseMultiplier)
                 : speechThreshold
             let voiced = rms >= threshold
-            if adaptiveNoiseFloor {
-                if !voiced {
-                    noiseFloor = noiseFloor == 0 ? rms : min(0.15, noiseFloor * 0.88 + rms * 0.12)
-                } else if inSpeech {
-                    noiseFloor = min(0.15, noiseFloor * 0.996 + rms * 0.004)
-                }
-            }
             if !inSpeech {
                 if voiced {
                     inSpeech = true
@@ -577,6 +570,10 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
                     active = preRoll + samples
                     preRoll = []
                 } else {
+                    // Learn room noise only while idle. A sustained voice must never raise its own threshold.
+                    if adaptiveNoiseFloor {
+                        noiseFloor = noiseFloor == 0 ? rms : min(0.15, noiseFloor * 0.88 + rms * 0.12)
+                    }
                     preRoll.append(contentsOf: samples)
                     if preRoll.count > preRollSamples {
                         preRoll.removeFirst(preRoll.count - preRollSamples)
