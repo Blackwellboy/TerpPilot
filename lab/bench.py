@@ -172,6 +172,23 @@ class Nobody:
     def close(self): pass
 
 
+def update_dialog(desk, process):
+    """Albums posts its dialog after saving its initial state. Wait for the
+    driver's native controls so the first click cannot start on an OCR row."""
+    end = time.monotonic() + 5
+    while process.poll() is None and time.monotonic() < end:
+        dialogs = [x for x in desk.windows() if x["pid"] == process.pid and x["title"] == "Update available" and not x["minimized"]]
+        if len(dialogs) == 1 and time.monotonic() < end:
+            window = desk.at(dialogs[0]).read()
+            buttons = {r.get("label") for r in window.rows.values()
+                       if r["role"] == "Button" and r.get("enabled") is True and not r.get("seen")}
+            if process.poll() is not None or time.monotonic() >= end: break
+            if window.title == "Update available" and {"Install now", "Later"} <= buttons:
+                return dialogs[0]["window_id"]
+        time.sleep(.05)
+    raise RuntimeError("the practice Update available dialog did not show both enabled buttons: Install now and Later")
+
+
 class Planner(Nobody):
     """TerpPilot's planner and hands, with every window but the practice windows out of reach."""
     def __init__(self, about, brain):
@@ -183,7 +200,11 @@ class Planner(Nobody):
     def ready(self, task, office):
         from desktop import Desktop
         from pilot import TerpPilot, Stop
-        d = self.desk = Desktop(self.hands, eyes=self.eyes, only={w["pid"] for w in office.windows}); find, visit = d.running, d.go; self.talk = []
+        update = task["windows"] == ["albums:nag"] and task.get("front") == "Update available"
+        process = next(p for name, _, p in office.opened if name == "albums") if update else None
+        only = {process.pid} if update else {w["pid"] for w in office.windows}
+        self.brain = None
+        d = self.desk = Desktop(self.hands, eyes=self.eyes, only=only); find, visit = d.running, d.go; self.talk = []
         d.front_of = lambda x: (setattr(d, "front", x["window_id"]), d.at(x))[1]
         def opens(name):
             x = find(name)
@@ -194,7 +215,7 @@ class Planner(Nobody):
             return visit(url, *more)
         d.open, d.go, d.opener = opens, go, office.chrome.tab
         front = task.get("front") or (None if task["windows"][0].startswith("web ") else next(p.pid for n, _, p in office.opened if n == task["windows"][0].partition(":")[0]))
-        d.front = next(x["window_id"] for x in d.windows() if front in (None, x["title"], x["pid"]))
+        d.front = update_dialog(d, process) if update else next(x["window_id"] for x in d.windows() if front in (None, x["title"], x["pid"]))
         def pc(step, window):
             if str(step.get("act")).replace("_", " ") not in ("close", "close tab", "back", "forward", "reload", "minimize", "maximize", "restore"): raise Stop("sound and screens are not part of this test")
             self.pc(step, window)
@@ -210,7 +231,10 @@ class Planner(Nobody):
         self.talk = (self.talk + [f"user: {goal}", f"assistant: {r['say']}"])[-6:]
         return dict(end=r["status"], say=r["say"], steps=[{k: v for k, v in s.items() if k != "ms"} for s in r["steps"]], calls=r["calls"], repairs=r["repairs"], trouble=self.trouble, own_first_ms=r["first_action_ms"], own_total_ms=r["total_ms"], **({"why": r["why"]} if r.get("why") else {}))
     def over(self):
-        if getattr(self, "desk", None): self.desk.watching = False; self.brain.close(); self.desk = None
+        if getattr(self, "desk", None):
+            self.desk.watching = False
+            if self.brain is not None: self.brain.close()
+            self.desk = None
     def close(self): self.hands.close()
 
 
