@@ -540,7 +540,7 @@ def rules():
         def __init__(self, name): self.name, self.shut = name, False
         def close(self): self.shut = True
     made, new = [], lambda: (made.append(Mind(parts.now()["brain"]["model"])), time.sleep(.4), made[-1])[-1]
-    s = type("S", (), dict(terppilot=type("L", (), dict(busy=threading.Lock(), brain=Mind("old"), sent=0))(), host=type("H", (), dict(addons={}))(), goals=0, pondering=False, rests=lambda _: None, thinker=Mind("old"), searcher=None, log=lambda *_, **k: None, new_brain=lambda _: new(), new_thinker=lambda _: new(), search_brain=lambda _: new()))()
+    s = type("S", (), dict(terppilot=type("L", (), dict(busy=threading.Lock(), brain=Mind("old"), sent=0))(), host=type("H", (), dict(addons={}))(), goals=0, pondering=False, rests=lambda _: None, thinker=Mind("old"), searcher=None, searching=threading.Lock(), gone=False, log=lambda *_, **k: None, new_brain=lambda _: new(), new_thinker=lambda _: new(), search_brain=lambda _: new()))()
     for do, now in ((app.Session.refresh, lambda: s.terppilot.brain.name), (app.Session.renew, lambda: s.thinker.name), (app.Session.warm_search, lambda: s.searcher and s.searcher.name)):
         parts.NOW = parts.read(said=dict(brain=dict(use="claude"))); made.clear(); t = threading.Thread(target=do, args=(s,)); t.start(); until(lambda: made); parts.NOW = parts.read(said=dict(brain=dict(use="local", model="mine"))); until(lambda: made[0].shut and now() in ("mine", None)); time.sleep(.2); t.join()
         check(f"{do.__name__}: the model he left does not come back", now() in ("mine", None) and made[0].shut, (now(), [(m.name, m.shut) for m in made]))
