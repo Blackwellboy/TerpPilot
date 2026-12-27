@@ -56,6 +56,20 @@ def rules():
     check("0 and O, 1 and l are the same in a picture", sight.loose("Bin: O I1") == sight.loose("bin: 0 il") or sight.loose("Count: 10") == sight.loose("Count: lO"))
     w = Window(None, 0, 0); w.painted = w.rows = {n: dict(id=n, role=r, label=t, value="", seen=True, look=0) for n, (r, t) in enumerate([("Button", "Send"), ("Text", "Delete"), ("Text", "Ada"), ("Icon", ""), ("Edit", "Send to")])}
     L = TerpPilot(None, None, None); L.typed = None; w.at = dict(window_id=0); w.app = "x"
+    # Native controls can become readable while an approval is on screen.
+    # A vanished OCR number is not permission to guess a coordinate.
+    view = sight.Sight()
+    popup = Fake(painted=dict(w.painted), body=[])
+    for command in (dict(do="click", id=0), dict(do="point", id=0, target="Send", at=[10, 20])):
+        popup.painted[0] = w.painted[0]
+        check("the question has a visible target", view.scene(command, popup)[0][:2] == ["Button", "Send"])
+        popup.painted.pop(0)
+        try:
+            view.scene(command, popup)
+        except ValueError as e:
+            check("a missing target invalidates the question", "changed" in str(e) and "look again" in str(e), e)
+        else:
+            check("a missing target cannot become a point", False)
     ask = lambda **s: bool(L.risk(s, w))
     check("painted words that send or delete ask first", ask(do="click", id=0) and ask(do="click", id=1) and not ask(do="click", id=2) and not ask(do="click", id=4))
     check("so do icons, by what the brain calls them", all(ask(do="point", id=3, target=t) for t in ("the bin", "the trash can", "the paper plane", "the arrow that sends", "the cross that removes Ada", "the shopping cart to check out")) and not ask(do="point", id=3, target="the gear"))
