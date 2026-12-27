@@ -199,6 +199,11 @@ public enum Gate {
                 [.radio, .popup, .checkbox, .slider].contains($0.kind) || $0.kind.holdsText && !searches($0.name, $0.hint)
             }
         }
+        // A link can submit through a page handler even with a destination.
+        // Re-rendering the action as a link must not bypass an earlier receipt.
+        func submits(_ row: Row) -> Bool {
+            (row.kind == .button || row.kind == .link || row.web && row.kind == .text) && creation(row.name)
+        }
         if step.act == "point" && step.string("how") != "hover" || step.act == "drag" {
             return (seen + [step.string("on") ?? ""]).first(where: creation)?.flat.cut(100)
         }
@@ -210,11 +215,11 @@ public enum Gate {
             // default button. The model must target Create explicitly.
             if let row, row.kind == .field, !searches(row.name, row.hint),
                chords(step).contains(where: { $0.key == "return" }),
-               let button = s.rows.first(where: { $0.kind == .button && $0.enabled && creation($0.name) }) {
+               let button = s.rows.first(where: { $0.enabled && submits($0) }) {
                 return button.name.flat.cut(100)
             }
         } else { return nil }
-        guard let row, row.kind == .button, creation(row.name) else { return nil }
+        guard let row, submits(row) else { return nil }
         return row.name.flat.cut(100)
     }
 
@@ -415,7 +420,7 @@ public enum Gate {
             guard let named = press(r, nil) ?? creation.map({ "Submit this form with “\($0)” in \(app)" }) else { return opens(r, s) }
             var what = named
             // The question says what it is about: everything written that would go out, as the window has it now, or what is selected.
-            if ![.link, .row, .tab].contains(r.kind) {
+            if creation != nil || ![.link, .row, .tab].contains(r.kind) {
                 let chosen = s.rows.filter { $0.kind == .row && $0.selected == true && !$0.label.isEmpty }
                 let written = s.rows.filter { $0.kind.holdsText && !$0.value.isEmpty && !searches($0.name, $0.hint) }
                 let goes = creation != nil || sends.has(what) || GermanControls.sends.has(what)

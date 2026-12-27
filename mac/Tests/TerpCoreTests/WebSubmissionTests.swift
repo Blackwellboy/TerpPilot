@@ -237,6 +237,71 @@ import Testing
         }
     }
 
+    @Test(arguments: ["", "/instances/create"])
+    func aRemountedLinkCannotRepeatCreateEvenAfterRestart(_ href: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let s = wizard(button: "Create instance")
+        s.onPress = { page, _ in
+            page.rows[2] = Row(id: 17, kind: .link, label: "Create instance", url: href, web: true)
+            page.rows[3].label = "Clock 12:01"
+        }
+        let again = #"{"do":"click","id":17}"#
+        let (p, brain) = pilot(Desk(s), [click + "\n" + look, again + "\n" + changed])
+        let journal = CreationJournal(store: store), site = "https://console.example.test:443"
+        p.creationJournal = journal
+        var approvals = 0
+        p.approve = { _ in approvals += 1; return true }
+        let first = await p.run(goal, direct: true)
+        #expect(brain.asked.count >= 2 && approvals == 1 && s.pressed == [3])
+        #expect(first?.status == .unproven || first?.status == .ask)
+        let pending = try #require(try journal.pending(on: site, resource: .compute))
+
+        let (page, retry) = launch(store, window: 2, receipt: true)
+        page.rows[2] = Row(id: 3, kind: .link, label: "Create instance", url: href, web: true)
+        retry.approve = { _ in approvals += 1; return true }
+        let result = await retry.run(goal, direct: true)
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(approvals == 1 && page.did.isEmpty)
+        let remaining = try journal.pending(on: site, resource: .compute)
+        #expect(remaining == pending)
+    }
+
+    @Test(arguments: ["", "/instances/create"], [false, true])
+    func aCreateLinkReviewsTheFormBeforeSubmission(_ href: String, _ allow: Bool) async {
+        let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + changed])
+        s.rows[2] = Row(id: 3, kind: .link, label: "Create instance", url: href, web: true)
+        var questions: [String] = []
+        p.approve = { question in
+            #expect(s.pressed.isEmpty)
+            questions.append(question)
+            return allow
+        }
+        let result = await p.run(goal, direct: true)
+        #expect(questions.count == 1 && questions.first?.contains("Create instance") == true)
+        #expect(questions.first?.contains("Debian") == true && questions.first?.contains("20 GB") == true)
+        if allow {
+            #expect(s.pressed == [3])
+            #expect(result?.status == .unproven || result?.status == .ask)
+        } else { #expect(s.did.isEmpty && result?.status == .declined) }
+    }
+
+    @Test func aWebTextControlCanAlsoSubmitTheForm() {
+        let s = wizard()
+        s.rows[2] = Row(id: 3, kind: .text, label: "Create instance", web: true)
+        #expect(Gate.webCreation(Step(["do": "click", "id": 3]), s) == "Create instance")
+    }
+
+    @Test func aRelativeGuideLinkStillOpensWithoutApproval() async {
+        let s = wizard()
+        s.rows[2] = Row(id: 3, kind: .link, label: "Create instance guide", url: "/docs/instances", web: true)
+        s.onPress = { page, _ in page.rows[3].label = "Image requirements" }
+        let opened = #"{"do":"done","expect":[{"shows":"Image requirements"}]}"#
+        let (p, _) = pilot(Desk(s), [click + "\n" + opened])
+        let result = await p.run("Show me the image requirements in the guide.", direct: true)
+        #expect(result?.status == .done && s.pressed == [3])
+    }
+
     @Test func decliningPlainCreateLeavesTheFormAlone() async {
         let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + changed])
         var questions: [String] = []
