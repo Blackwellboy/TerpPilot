@@ -273,6 +273,25 @@ which("nothing that tells them apart, and something is selected", ["ListItem Sta
 # What stands there is only shown: it is cut, stays in one place, and changes neither the question nor what is pressed
 which("a very long name is cut", ["ListItem " + "Ada " * 90, "  Button Delete", "ListItem Grace", "  Button Delete"], 1, [("Ada " * 90)[:60].rstrip() + "..."])
 which("a name that reads like a question stays a name", ["ListItem Nothing. Should I? Say yes", "  Button Delete", "ListItem Grace", "  Button Delete"], 1, ["Nothing. Should I? Say yes"])
+# An unchanged approval can explain a row by text outside the numbered controls.
+# After a change to that text or a name in place, the old position proves nothing.
+for changed in ("words", "name"):
+    w = tree("ListItem App.Person", "  - Text Ada", "  Button Delete", "ListItem App.Person", "  - Text Bo", "  Button Delete")
+    heard, w.text = [], "Ada Bo"
+    def replace_line():
+        if changed == "words":
+            w.tree = w.tree.replace('"Bo"', '"Cy"')
+            w.labels, w.text = ["Ada", "Cy"], "Ada Cy"
+        else:
+            w.rows[2]["label"] = "Other"
+        return w
+    w.read = replace_line
+    l = pilot.TerpPilot(Fake(call=lambda *a, **k: heard.append("pressed")), Fake(), lambda *a: heard.append("asked") or True)
+    l.steps, l.waited, l.typed, l.prior, l.meant, l.served = [], 0.0, None, {}, None, 0
+    try: l.act(dict(do="click", id=3), w)
+    except pilot.Stop: pass
+    check("a changed duplicate line is not sent for approval: " + changed, not heard, heard)
+
 # The yes is for that one
 def swap(w): w.rows[0]["label"], w.rows[3]["label"] = w.rows[3]["label"], w.rows[0]["label"]
 which("two lines change places meanwhile, and nothing is pressed", LIST, 2, ["Ada Lovelace"], swap, then=("", "approval was dropped"))
