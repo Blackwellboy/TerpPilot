@@ -663,6 +663,54 @@ import Testing
         }
     }
 
+    @Test func aPriorWarningDoesNotSpendThePendingImageChoice() async {
+        let s = instanceForm()
+        s.rows.append(Row(id: 6, kind: .button, label: "Preview", web: true))
+        s.onPress = { page, row in
+            if row.id == 6 { page.rows.append(Row(id: 7, kind: .text, label: "An image is required.", web: true)) }
+            if row.id == 2 {
+                page.rows[1].selected = true
+                page.rows.removeAll { $0.id == 7 }
+            }
+        }
+        let preview = #"{"do":"click","id":6,"on":"Preview"}"#
+        let image = #"{"do":"click","id":2,"on":"Ubuntu"}"# + "\n" + #"{"do":"look"}"#
+        let done = #"{"do":"done","expect":[{"id":2,"selected":true}]}"#
+        let (p, b) = pilot(Desk(s), [preview + "\n" + image, image, done])
+        let result = await p.run("Preview the draft instance and select Ubuntu. Do not submit.", direct: true)
+        #expect(b.asked.dropFirst().first?.contains("The steps after it did not run") == true)
+        #expect(result?.status == .done && s.pressed == [6, 2] && s.rows[1].selected == true)
+    }
+
+    @Test func aStaleApprovalRequiresANewQuestionBeforeTheRadioPress() async {
+        let s = instanceForm()
+        s.rows[1].label = "Public"
+        let choose = #"{"do":"click","id":2,"on":"Public"}"#
+        let (p, _) = pilot(Desk(s), [choose, choose])
+        var questions = 0
+        p.approve = { _ in
+            questions += 1
+            if questions == 1 { s.rows[0].value = "another draft"; return true }
+            return false
+        }
+        let result = await p.run("Prepare the draft instance with Public visibility. Do not submit.", direct: true)
+        #expect(result?.status == .declined && questions == 2 && s.pressed.isEmpty)
+    }
+
+    @Test func anAttemptedRadioPressIsSpentEvenIfAccessibilityThrows() async {
+        let s = instanceForm()
+        s.failing = Trouble("No acknowledgement")
+        let image = #"{"do":"click","id":2,"on":"Ubuntu"}"#
+        let (p, b) = pilot(Desk(s), [image, image])
+        var failures = 0
+        p.emit = { event in
+            if case .step(_, false, _) = event { failures += 1; s.failing = nil }
+        }
+        let result = await p.run("Prepare the draft instance with Ubuntu. Do not submit.", direct: true)
+        #expect(result?.status == .ask && b.asked.count == 2 && failures == 1)
+        #expect(s.pressed.isEmpty && s.rows[1].selected == false)
+    }
+
     @Test(arguments: ["restore", "resume", "cycle", "stall", "unverified", "replaced", "disabled", "unknown group"])
     func aVerifiedShippingChoiceCanBeRestoredOnceWithoutRenewingTheBudget(_ mode: String) async {
         let s = instanceForm()
