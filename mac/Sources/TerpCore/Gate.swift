@@ -176,6 +176,9 @@ public enum Gate {
               row.url.isEmpty, row.enabled, Words.joined(row.label) == "archive" else { return false }
         return openArchive.has(Words.joined(goal))
     }
+    static func activatesControl(_ step: Step) -> Bool {
+        chords(step).contains(where: activatesFocus)
+    }
     private static func activatesFocus(_ c: Chord) -> Bool {
         (c.key == "return" || c.key == "space") && c.mods.isSubset(of: [.shift, .alt])
     }

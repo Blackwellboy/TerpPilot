@@ -2765,24 +2765,31 @@ public final class Pilot: @unchecked Sendable {
                         throw Trouble("search only the local skill index with the skill step, or ask for clarification")
                     }
                     if waits, Self.actions.subtracting(["scroll", "mark"]).union(Self.reaching).union(["run", "play", "shortcut", "each"]).contains(step.act) || step.act == "pc" || step.act == "mcp" || step.act == "skill" { throw Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask") }
+                    let activation = batch != nil && Gate.activatesControl(step)
+                    if activation && step.act == "hold", batch?.known == true {
+                        brain.stop()
+                        return finish(.unproven, "I can't verify a count between repeated keypresses.")
+                    }
                     if Self.actions.contains(step.act) {
-                        if batch != nil, step.act == "click", let s = screen {
+                        let checkBatch = step.act == "click" || activation ? batch : nil
+                        var expected: Row?
+                        if let checkBatch, let s = screen {
                             if ran.count > start {
                                 ending = Step(["do": "look"])
                                 continue
                             }
-                            if batch?.known == true {
-                                guard batch?.same(s) == true, desktop.current()?.key == s.key,
+                            expected = activation ? s.focused() : s.row(step.id)
+                            if checkBatch.known {
+                                guard checkBatch.same(s), desktop.current()?.key == s.key,
                                       (try? s.read()) != nil else { return changedForm() }
                                 try check()
-                                guard batch?.unchanged(s) == true else {
+                                guard checkBatch.unchanged(s), let expected, expected.enabled,
+                                      expected == (activation ? s.focused() : s.row(step.id)) else {
                                     brain.stop()
-                                    return finish(.unproven, "The count changed or reached its target. I stopped before another press.")
+                                    return finish(.unproven, "The count or control changed, or the job reached its target. I stopped before another press.")
                                 }
                             }
-                            if let id = step.id, let row = s.row(id), row.kind == .button {
-                                control = row.label.flat.lowercased()
-                            }
+                            if let expected, expected.kind == .button { control = expected.label.flat.lowercased() }
                         }
                         let counted = append != nil && ["set", "type", "replace"].contains(step.act)
                         if counted {
@@ -2833,7 +2840,6 @@ public final class Pilot: @unchecked Sendable {
                                 } else if fill != nil { return changedForm() }
                             }
                         }
-                        let checkBatch = step.act == "click" ? batch : nil
                         do {
                             try await act(step, typing: typing, checkingTab: requiredTab, stillValid: {
                                 guard matchesForm() else { return false }
@@ -2844,7 +2850,19 @@ public final class Pilot: @unchecked Sendable {
                                 guard let edit, edit.isRadio else { return true }
                                 guard let s = self.screen else { return false }
                                 return edit.unchangedRadio(s) && s.currentPage == s.url
-                            }, stillHere: stillThere, willPress: { s, row in
+                            }, stillHere: {
+                                try stillThere()
+                                // Approval or the highlight can outlive both the count and the button.
+                                guard let checkBatch, checkBatch.known else { return }
+                                guard let s = self.screen else { throw Unsure("I lost the window before the press") }
+                                let read = (try? s.read()) != nil
+                                try self.check()
+                                guard read, self.desktop.current()?.key == s.key, checkBatch.same(s),
+                                      checkBatch.unchanged(s), let expected,
+                                      expected == (activation ? s.focused() : s.row(step.id)) else {
+                                    throw Unsure("The count or control changed before I could press it")
+                                }
+                            }, willPress: { s, row in
                                 if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
                             })
                         } catch {
@@ -2952,7 +2970,7 @@ public final class Pilot: @unchecked Sendable {
             try check()
 
             var kind = ending?.act ?? ""
-            if batch != nil, trouble == nil, ["done", "answer", "think"].contains(kind) {
+            if batch != nil, trouble == nil, Self.going.contains(kind) || ["done", "answer", "think"].contains(kind) {
                 guard let s = screen, batch?.same(s) == true, desktop.current()?.key == s.key,
                       (try? s.read()) != nil else { return finish(.unproven, "I couldn't check the count in the original window.") }
                 try check()

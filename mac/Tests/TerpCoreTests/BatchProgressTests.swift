@@ -103,6 +103,89 @@ import Testing
         #expect(s.pressed == [1] && result?.status == .done)
     }
 
+    @Test(arguments: [0, 3], [
+        #"{"do":"go","url":"https://example.org/","say":"Finished"}"#,
+        #"{"do":"open","app":"Calculator","say":"Finished"}"#,
+        #"{"do":"window","window":2,"say":"Finished"}"#
+    ])
+    func navigationCannotFinishAPartialBatch(_ presses: Int, _ move: String) async {
+        let s = renderer { "Rendered layer \(3 - presses + $0) of 12" }
+        let desk = Desk(s), other = Fake([])
+        other.key = 2
+        other.title = "Inbox"
+        // Desk.view records a switch only when the target really exists.
+        desk.possible = [s, other]
+        let (p, _) = pilot(desk, Array(repeating: advance, count: presses) + [move])
+        let result = await p.run("Render 12 layers")
+        #expect(s.pressed.count == presses && s.rows[1].label == "Rendered layer 3 of 12")
+        #expect(desk.did.isEmpty && desk.current()?.key == s.key)
+        #expect(result != nil && result?.status != .done && result?.status != .answer)
+        #expect(result?.say.contains("Finished") == false)
+    }
+
+    @Test func anAlreadyVisiblePartialCountIsNotSuccess() async {
+        let s = renderer { _ in "Rendered layer 3 of 12" }
+        let proof = #"{"do":"done","say":"Finished","expect":[{"shows":"Rendered layer 3 of 12"}]}"#
+        let (p, _) = pilot(Desk(s), [proof])
+        let result = await p.run("Render 12 layers")
+        #expect(result != nil && result?.status != .done && result?.status != .answer)
+        #expect(result?.say.contains("Finished") == false && s.did.isEmpty)
+    }
+
+    @Test(arguments: ["enter", "space"], ["after click", "final read", "key alone"])
+    func aFocusedButtonAdvancesOnlyWhileWorkRemains(_ key: String, _ mode: String) async {
+        let s = renderer { "Rendered layer \(11 + $0) of 12" }
+        s.isBrowser = true
+        s.app = "Safari"
+        s.bundle = "com.apple.Safari"
+        s.url = "https://example.org/render"
+        s.rows[0].web = true
+        s.at = 1
+        let finished = "Rendered layer 12 of 12"
+        s.onKey = { page, _ in
+            page.rows[1].label = page.rows[1].label == finished ? "Rendered layer 13 of 12" : finished
+        }
+        let activate = #"{"do":"key","keys":"\#(key)"}"# + "\n" + #"{"do":"look"}"#
+        let reply = mode == "after click" ? click + "\n" + activate : activate
+        let (p, b) = pilot(Desk(s), [reply, done(finished)])
+        var reads = 0
+        if mode == "final read" {
+            // The first check still shows 11. The renderer finishes before dispatch.
+            s.onRead = { page in
+                guard !b.asked.isEmpty else { return }
+                reads += 1
+                if reads == 2 { page.rows[1].label = finished }
+            }
+        }
+        let result = await p.run("Render 12 layers")
+        #expect(s.rows[1].label == finished)
+        switch mode {
+        case "after click": #expect(s.did == ["press Adjust"])
+        case "final read": #expect(reads >= 2 && s.did.isEmpty)
+        default: #expect(s.did == ["key \(key)"] && result?.status == .done)
+        }
+    }
+
+    @Test(arguments: ["changed button", "reached target", "stop"])
+    func aHighlightCannotOutliveThePress(_ change: String) async {
+        let s = renderer { _ in "Rendered layer 11 of 12" }
+        let (p, _) = pilot(Desk(s), [advance])
+        var highlighted = false
+        p.emit = { event in
+            guard case .touch(_, false) = event else { return }
+            highlighted = true
+            switch change {
+            case "changed button": s.rows[0].label = "Publish"
+            case "reached target": s.rows[1].label = "Rendered layer 12 of 12"
+            default: p.halt()
+            }
+        }
+        let result = await p.run("Render 12 layers")
+        #expect(highlighted && s.did.isEmpty)
+        if change == "stop" { #expect(result?.status == .stopped) }
+        else { #expect(result?.status == .unproven) }
+    }
+
     @Test(arguments: [513, 1026])
     func aFieldDoesNotEarnCreditAgainAfter512OtherEdits(_ distinct: Int) throws {
         let s = Fake([Row(id: 1, kind: .field, label: "Draft")])
