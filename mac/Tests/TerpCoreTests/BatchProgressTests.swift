@@ -233,7 +233,7 @@ import Testing
         #expect(result?.say.contains("Finished") == false && s.did.isEmpty)
     }
 
-    @Test(arguments: ["enter", "space"], ["after click", "final read", "key alone"])
+    @Test(arguments: ["enter", "space"], ["after click", "final read", "key alone", "no tab read"])
     func aFocusedButtonAdvancesOnlyWhileWorkRemains(_ key: String, _ mode: String) async {
         let s = renderer { "Rendered layer \(11 + $0) of 12" }
         s.isBrowser = true
@@ -242,6 +242,9 @@ import Testing
         s.url = "https://example.org/render"
         s.rows[0].web = true
         s.at = 1
+        // A complete scan of a standalone window returns an empty strip.
+        // A failed scan (Fake's default) must still prevent every activation.
+        if mode != "no tab read" { s.onNativeTabs = { $0.tabs } }
         let finished = "Rendered layer 12 of 12"
         s.onKey = { page, _ in
             page.rows[1].label = page.rows[1].label == finished ? "Rendered layer 13 of 12" : finished
@@ -259,6 +262,11 @@ import Testing
             }
         }
         let result = await p.run("Render 12 layers")
+        if mode == "no tab read" {
+            #expect(s.rows[1].label == "Rendered layer 11 of 12" && s.did.isEmpty)
+            #expect(result?.status == .unproven || result?.status == .ask)
+            return
+        }
         #expect(s.rows[1].label == finished)
         switch mode {
         case "after click": #expect(s.did == ["press Adjust"])
