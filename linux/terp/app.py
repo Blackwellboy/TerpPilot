@@ -345,7 +345,7 @@ class Assistant:
     def clear_history(self) -> None:
         def go() -> None:
             self.talk_ = []
-            self._forget_search()
+            self.begun = None
             self.chess_report = ""
             self._report_job = None
             if self.parts.pilot:
@@ -419,7 +419,7 @@ class Assistant:
                 self.sub = BY_HAND
             if any(BRAIN.fullmatch(n) for n in names):
                 self.talk_ = []                             # what was said to one brain is not passed on to another
-                self._forget_search()
+                self.begun = None
             if "speaks" in names and not self.settings.get("speaks"):
                 self._voice("hush")
         self._do(go)
@@ -586,6 +586,10 @@ class Assistant:
         now = time.monotonic()
         if not self.open or self.muted or not self.discarded < began <= now:
             return
+        # Compare the first retained speech window with the deadline before
+        # either a preview or a final can act, using the same monotonic clock.
+        if self.begun and not self.begun[2] and began >= self.begun[1] + CONTINUE:
+            self.begun = None
         # The other inputs use wall time. A clock change still cannot turn old speech into an answer.
         at = time.time() - (now - began)
         self.began = min(at, self.asked_at) if self.phase == "holding" and began <= self.voice_after else at
@@ -675,7 +679,7 @@ class Assistant:
         if not p or words.mode(text) or words.is_goodbye(text) or self.parts.routine(text):
             return
         if p.chooses(text) or not p.may_choose(text) and reflex.shaped(text):
-            self._forget_search()
+            self.begun = None
             self.tried = text
             self._begin(Next(text), quick=True)
 
@@ -702,20 +706,13 @@ class Assistant:
                 return re.sub(r"^\W*(?:(?:and|then|also)\b\W*)*", "", " ".join(now[n:]), flags=re.I)
         return text
 
-    def _forget_search(self) -> None:
-        """Don't carry unfinished search terms across a change of context."""
-        from . import words
-        if self.begun and words.search_fragment(self.begun[0]):
-            self.begun = None
-
     def _begun(self, text: str, typed: bool = False, at: float = 0.0) -> str:
         """ "Open", a pause, "the browser": one request."""
         from . import words
         if self.begun and typed == self.begun[2]:
             elapsed = time.monotonic() - self.begun[1]
             # Count the pause, not time spent speaking or transcribing the reply.
-            if (not typed and (start := at or self.began)
-                    and (words.typing_start(self.begun[0]) or words.search_fragment(self.begun[0]))):
+            if not typed and (start := at or self.began):
                 elapsed -= max(0, time.time() - start)
             if elapsed < CONTINUE:
                 return words.whole(self.begun[0], text)
@@ -805,7 +802,7 @@ class Assistant:
 
     def _request(self, n: Next) -> None:
         if not n.direct:
-            self._forget_search()
+            self.begun = None
         if self.phase == "holding" and n.source == "you" and not n.done:
             return
         if self.dictating and n.source == "you":
@@ -1255,7 +1252,7 @@ class Assistant:
     def _ask(self, question: str, reply: Callable[[bool], None]) -> None:
         if self.halting or self.closing or self.locked or not self.job:
             return reply(False)
-        self._forget_search()
+        self.begun = None
         if self.job.source != "you":
             question = f"Another program on this PC ({cut(flat(self.job.source), 30)}) asked for this. {question}"
         if self.trial:
@@ -1301,7 +1298,9 @@ class Assistant:
 
     def _tick(self) -> None:
         now, wall = time.monotonic(), time.time()
-        if self.begun and not self.began and not self.partial and now - self.begun[1] >= CONTINUE:
+        # Hearing can be announced after the reply deadline even when speech
+        # began before it. Only a typed prefix can expire on a timer alone.
+        if self.begun and self.begun[2] and now - self.begun[1] >= CONTINUE:
             self.begun = None
         if self.watches and not self.looking and not self.locked and now - self.looked_at > 2:
             self._look_out()

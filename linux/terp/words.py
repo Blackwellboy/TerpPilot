@@ -81,7 +81,7 @@ def is_stop(text: str) -> bool:
         return False
     # A pause can leave both sentences in one transcript. "Can you cancel"
     # without a break may still be the beginning of "Can you cancel the timer?".
-    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:stop|cancel|never ?mind)[.!… ]*$", text):
+    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:please\s+)?(?:stop|cancel(?:\s+(?:it|that))?|never ?mind)[.!… ]*$", text):
         if waiting_for_more(text[:m.start()]):
             return True
     if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
@@ -199,13 +199,14 @@ _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
 _FRAME = r"(?:(?:can|could|would|will) you|are you able to|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
 _QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
-_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|are you (?:still )?there$|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
-_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
+_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|shut (?:it )?down|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
+_REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel"}
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
 _TINY = frozenset("hi no ok up go on in so do yo ya me we it ai tv pc hm x ja si oui".split())
@@ -286,17 +287,27 @@ def whole(begun: str, rest: str) -> str:
     if waiting_for_more(begun):
         lookup = search_fragment(begun)
         missing = _MISSING.fullmatch(before)
+        if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
+            return first + " " + rest.strip()       # a title can start with "What" or "No"
+        if not after or is_stop(rest) or is_goodbye(rest):
+            return rest
+        # "Send it" and "delete it" can sound like approval. In a reminder
+        # they name the future action. A correction starts with its own words.
+        reminder = bool(missing and missing["reminder"])
+        if reminder:
+            action = re.sub(r"^(?:(?:please|just) )+", "", after)
+            if action.startswith("to "):
+                return first + " " + rest.strip()
+            if action.partition(" ")[0] in _REMINDER_ACTIONS:
+                return first + " to " + rest.strip()
         # Remove only the comparison connector. A separate "no" or
         # "instead, open Files" still cancels the incomplete search.
         answer = re.sub(r"(?i)\s+instead\s+of\s+", " ", rest) if lookup else rest
-        if not after or is_stop(rest) or is_goodbye(rest) or verdict(answer):
+        if verdict(answer):
             return rest
-        # A verb after "Remind me tomorrow" is normally the reminder,
-        # not permission to call, send, or delete something right now.
-        reminder = bool(missing and missing["reminder"])
         if _RESTART.match(after) and not (reminder and re.match(r"^(?:type|write)\b", after)):
             return rest
-        if lookup and (re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
+        if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
             return first + " " + rest.strip()
         modifier = lookup and _NEEDS_NOUN.search(before)
         # "Doing a basic search on ..." uses search as a noun. An explicit

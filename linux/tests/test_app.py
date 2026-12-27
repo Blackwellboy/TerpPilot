@@ -909,6 +909,44 @@ def test_thinking_pauses_keep_only_this_request(monkeypatch, change):
     assert sent == [(expected if change in ("none", "slow final") else rest, False)] and not a.begun
 
 
+@pytest.mark.parametrize("lead,rest,joined", [
+    ("Find a specific", "GPU", "Find a specific GPU"),
+    ("Play music by", "Adele", "Play music by Adele"),
+    ("Remind me tomorrow", "send the invoice", "Remind me tomorrow to send the invoice"),
+    ("Remind me tomorrow", "send it", "Remind me tomorrow to send it"),
+    ("Remind me tomorrow", "Open Files", "Remind me tomorrow to Open Files"),
+    ("Type", "Open Files", "Type Open Files"),
+])
+@pytest.mark.parametrize("onset", [110., 111.9, 112., 112.1])
+def test_reply_deadline_uses_first_speech_window(monkeypatch, lead, rest, joined, onset):
+    from types import SimpleNamespace
+    from terp import app
+
+    now = 100.
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=Pilot(), routine=lambda _: None))
+    a.open, a.phase = True, "listening"
+    sent = []
+    a._begin = lambda n, quick=False: sent.append((n.goal, quick, bool(n.typing)))
+    a._captured(lead, True, 99.)
+    assert a.begun and not sent
+    if onset > 111.8:
+        # The assistant ticks before seven loud 32 ms windows confirm the reply.
+        now = 112.05
+        a._tick()
+    now = onset + .224
+    a._voice_is("hearing", now)
+    now = 115.
+    a._tick()
+    a._captured(rest, False, onset)
+    if onset < 112.:
+        assert not sent
+    now += 1
+    a._captured(rest, True, onset)
+    expected = (joined, False, lead == "Type") if onset < 112. else (rest, rest == "Open Files", False)
+    assert sent == [expected] and not a.begun
+
+
 def test_two_pauses_before_the_app_name(terp):
     call(terp)
     say(terp, "I want you")

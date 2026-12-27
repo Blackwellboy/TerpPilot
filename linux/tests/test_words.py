@@ -165,10 +165,20 @@ def test_unfinished_requests_keep_listening(lead):
     assert not words.continuable(f"“{lead}”")
 
 
-@pytest.mark.parametrize("action", ["call Ada", "send the invoice", "delete the draft", "write the report", "lock the PC"])
+@pytest.mark.parametrize("action", ["call Ada", "send the invoice", "delete the draft", "write the report", "lock the PC",
+                                    "send it", "Please send it.", "delete it", "Please just delete it.", "pay the bill", "cancel my subscription", "shut it down"])
 def test_a_reminder_does_not_become_an_immediate_command(action):
     assert words.whole("Remind me tomorrow.", action) == "Remind me tomorrow to " + action
     assert words.whole("Remind me tomorrow.", "Actually, " + action) == "Actually, " + action
+
+
+def test_a_reminder_still_accepts_resets_and_distinct_answers():
+    for rest in ("Please stop!", "Cancel that.", "Never mind.", "No, send it", "Don't send it", "yes", "What time is it?"):
+        assert words.whole("Remind me tomorrow", rest) == rest
+    for action in ("to send it", "to cancel the order", "to not send it"):
+        assert words.whole("Remind me tonight", action) == "Remind me tonight " + action
+    assert words.whole("Type", "send it") == "Type send it"
+    assert words.verdict("send it", "Send this message?") == "yes"
 
 
 @pytest.mark.parametrize("start", ["Are you able to find?", "Please find me a specific…", "Could you look up a particular",
@@ -190,9 +200,9 @@ def test_finished_or_unrelated_search(text):
 
 def test_search_continuations_are_distinct_from_new_orders():
     for lead in ("Find a specific", "Can you find"):
-        for description in ('“Open Files”', 'Open-source GPU driver', 'GPU instead of a laptop'):
+        for description in ('“Open Files”', '"What is Love?"', '“What is Love?”', 'Open-source GPU driver', 'GPU instead of a laptop'):
             assert words.whole(lead, description) == lead + " " + description
-        for order in ("Search for tickets", "Open Files", "Stop", "No, open Notes instead of Files"):
+        for order in ("Search for tickets", "Open Files", "Stop", "No, open Notes instead of Files", "Are you there?", "Hey, are you still there?", "Shut it down"):
             assert words.whole(lead, order) == order
     for title in ("Find a file named The Basic.", "Find a book called A Simple", "Look up the article titled The Specific"):
         assert not words.continuable(title)
@@ -244,6 +254,15 @@ def test_stop_can_be_heard_with_the_lead_in():
         assert words.is_stop(t)
     for t in ("How about stop the music?", "I want you to type stop", "Can you cancel", "Can you cancel the meeting?", "How about 'stop'?", "How about “stop”"):
         assert not words.is_stop(t)
+
+
+@pytest.mark.parametrize("lead", ["Find a specific", "Play a song by", "Remind me tomorrow", "Would you mind"])
+def test_explicit_stop_after_a_pause(lead):
+    for end in ("Please stop!", "Cancel that.", "Please cancel it!"):
+        assert words.is_stop(f"{lead}. {end}")
+        assert not words.is_stop(f'Type {lead}. {end}')
+        assert not words.is_stop(f'{lead}. "{end}"')
+    assert not words.is_stop(f"{lead}. Cancel that meeting.")
 
 
 @pytest.mark.parametrize("t", ["Can you", "I want you", "How about"])
