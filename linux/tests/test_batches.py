@@ -94,6 +94,35 @@ def test_batch_completion_must_come_from_the_original_counter(source):
         assert result.status == "done"
 
 
+@pytest.mark.parametrize("source", ["rendering", "chat"])
+def test_chat_cannot_supply_the_first_render_count(source):
+    final = "Rendered layer 12"
+    screen = FakeScreen([
+        row(1, "button", "Adjust"),
+        row(2, "text", "Ready", hint="Rendering", frame=Rect(10, 70, 180, 24)),
+        row(3, "text", "Hello", hint="Chat", frame=Rect(580, 510, 180, 24)),
+    ], title="Rendering")
+    screen.row_identity = {1: ("bus", "adjust"), 2: ("bus", "counter"), 3: ("bus", "chat")}.get
+
+    def update(s, button):
+        if source == "chat":
+            s.swap(2, label="Saving preview")
+            s.swap(3, label=final)
+        else:
+            s.swap(2, label=final)
+
+    screen.on_press = update
+    brain = FakeBrain([CLICK, done(final)])
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert screen.pressed == [1]
+    if source == "chat":
+        assert result.status == "unproven" and "Finished." not in result.say
+    else:
+        assert result.status == "done"
+
+
 @pytest.mark.parametrize("label", ["Rendered layers 3/12", "Rendered layers 13/12"])
 @pytest.mark.parametrize("ending", ["done", "answer"])
 def test_incomplete_or_conflicting_count_before_any_press(label, ending):
@@ -130,6 +159,84 @@ def test_unrelated_navigation_can_still_finish():
     result, presses, moves = navigate("Open Calculator", reply)
     assert not presses and moves == ["open Calculator"]
     assert result.status == "done" and result.say == reply["say"]
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_renderer_can_be_opened_before_the_first_batch_press(swap):
+    final = "Rendered layers 12/12"
+    launcher = FakeScreen([row(1, "text", "Applications")], app="Launcher", title="Apps")
+    renderer = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layers 11/12")],
+                          key=2, pid=22, app="Renderer", title="Rendering")
+    desktop = FakeDesktop(launcher, apps=("Renderer",), renderer=renderer)
+
+    def advance(s, button):
+        s.swap(2, label=final)
+        if swap:
+            desktop.front = FakeScreen(list(s.rows), key=3, pid=22, app=s.app, title=s.title)
+
+    renderer.on_press = advance
+    brain = FakeBrain({"do": "open", "app": "Renderer"}, [CLICK, done(final)])
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert desktop.did == ["open Renderer"] and not launcher.did and renderer.pressed == [1]
+    if swap:
+        assert result.status in ("unproven", "stopped") and "Finished." not in result.say
+    else:
+        assert result.status == "done"
+
+
+def test_named_relative_batch_starts_in_the_opened_app():
+    launcher = FakeScreen([], app="Desktop", title="Desktop")
+    practice = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layer 2 of 12")],
+                          key=2, pid=22, app="Practice", title="Practice")
+    desktop = FakeDesktop(launcher, apps=("Practice",), practice=practice)
+    practice.on_press = lambda s, _: s.swap(2, label=f"Rendered layer {2 + len(s.pressed)} of 12")
+    final = "Rendered layer 5 of 12"
+    brain = FakeBrain({"do": "open", "app": "Practice"}, [CLICK, LOOK], [CLICK, LOOK], [CLICK, done(final)])
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run("Render another 3 layers in Practice")
+    assert desktop.did == ["open Practice"] and not launcher.did
+    assert practice.pressed == [1, 1, 1] and practice.row(2).label == final and result.status == "done"
+
+
+@pytest.mark.parametrize("claim", ["say", "done", "ready", "answer"])
+def test_opening_an_app_is_not_layer_proof(claim):
+    launcher = FakeScreen([row(1, "text", "Applications")], app="Launcher", title="Apps")
+    renderer = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Ready")],
+                          key=2, pid=22, app="Renderer", title="Rendering")
+    desktop = FakeDesktop(launcher, apps=("Renderer",), renderer=renderer)
+    opening = {"do": "open", "app": "Renderer"}
+    if claim == "say":
+        opening["say"] = "Finished."
+    ending = done("Ready") if claim == "ready" else {"do": "answer" if claim == "answer" else "done", "say": "Finished."}
+    brain = FakeBrain(opening, ending)
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert desktop.did == ["open Renderer"] and not launcher.did and not renderer.did
+    assert result.status not in ("done", "answer") and "Finished." not in result.say
+
+
+def test_count_appearing_during_planning_prevents_launch():
+    original = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Loading")], title="Current job")
+    other = FakeScreen([row(1, "text", "Rendered layers 12/12")], key=2, pid=22, app="Renderer")
+    desktop = FakeDesktop(original, apps=("Renderer",), renderer=other)
+
+    def plan(prompt):
+        assert "Loading" in prompt
+        # The screen reader still has the old rows until the next refresh.
+        original.on_read = lambda s: s.swap(2, label="Rendered layers 2/12")
+        return {"do": "open", "app": "Renderer"}
+
+    brain = FakeBrain(plan, done("Rendered layers 12/12"))
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert original.row(2).label == "Rendered layers 2/12"
+    assert not desktop.did and not original.did and not other.did
+    assert result.status in ("unproven", "stopped", "ask") and "Finished." not in result.say
 
 
 @pytest.mark.parametrize("mode", ["queued", "already", "ordinary"])
@@ -254,6 +361,77 @@ def test_enter_must_still_be_approved_and_rechecked():
         assert asked and not screen.did and result.status in ("declined", "stopped", "unproven", "ask")
 
 
+@pytest.mark.parametrize("aggregate", [False, True])
+def test_item_number_is_not_a_completed_count(aggregate):
+    item, total = "Rendered layer #12", "Rendered 12 of 12 layers"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Ready")], title="Rendering")
+    screen.on_press = lambda s, _: s.swap(2, label=item)
+
+    def redraw(prompt):
+        assert item in prompt
+        screen.swap(2, label=total)
+        return LOOK
+
+    ending = [redraw, done(total)] if aggregate else [done(item)]
+    brain = FakeBrain([CLICK, LOOK], *ending)
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert screen.pressed == [1] and item in brain.asked[1]
+    if aggregate:
+        assert result.status == "done" and total in brain.asked[2]
+    else:
+        assert result.status == "unproven" and "Finished." not in result.say
+
+
+@pytest.mark.parametrize("updates", [True, False])
+def test_final_count_can_settle_after_the_press(updates):
+    final = "Rendered layers 12/12"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layers 11/12")])
+    after = []
+
+    def read(s):
+        if s.pressed:
+            after.append(s.row(2).label)
+            if updates and len(after) == 2:
+                s.swap(2, label=final)
+
+    screen.on_read = read
+    brain = FakeBrain([CLICK, done(final)])
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot.PROOF = (.1, .1)
+    result = pilot.run(GOAL)
+    assert screen.pressed == [1] and len(brain.asked) == 1
+    assert after and after[0] == "Rendered layers 11/12"
+    if updates:
+        assert len(after) >= 2 and result.status == "done"
+    else:
+        assert result.status == "unproven" and "Finished." not in result.say
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_first_approval_does_not_consume_later_batch_credit(allow):
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layers 0/12")])
+    screen.at = 1
+    screen.on_key = screen.on_press = lambda s, _: s.swap(2, label=f"Rendered layers {len(s.did)}/12")
+    approvals = []
+
+    def approve(question):
+        approvals.append((question, len(screen.did)))
+        return allow
+
+    brain = FakeBrain([{"do": "key", "keys": "enter"}, LOOK], *([[CLICK, LOOK]] * 11),
+                      done("Rendered layers 12/12"))
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None, approve=approve)
+    pilot._settle = lambda: None
+    result = pilot.run(GOAL)
+    assert pilot.approval_count == len(approvals) == 1 and approvals[0][0] and approvals[0][1] == 0
+    if not allow:
+        assert result.status == "declined" and not screen.did
+        return
+    assert screen.did == ["key enter"] + ["press Adjust"] * 11 and result.status == "done"
+
+
 def test_a_scanning_request_checks_scanned_pages():
     label = "Scanned pages 3/12"
     result, presses, _ = run([done(label)], lambda n: label, "Finish scanning all 12 pages")
@@ -266,10 +444,49 @@ def test_click_and_changed_in_one_reply_need_the_final_count():
     assert result.status == "done" and presses == calls == 2
 
 
-def test_another_three_layers_counts_from_the_initial_two():
+@pytest.mark.parametrize("goal", [
+    "Render another 3 layers",
+    "Render another 3 layers in Rendering",
+    'Render 3 more layers in "Rendering"',
+])
+def test_another_three_layers_counts_from_the_initial_two(goal):
     plan = [[CLICK, done("Rendered layer 3")], [CLICK, LOOK], [CLICK, done("Rendered layer 5")]]
-    result, presses, calls = run(plan, lambda n: f"Rendered layer {2+n}", "Render another 3 layers")
+    result, presses, calls = run(plan, lambda n: f"Rendered layer {2+n}", goal)
     assert result.status == "done" and presses == calls == 3
+
+
+@pytest.mark.parametrize("change", ["none", "wrong title", "renamed", "other window", "duplicate", "reused"])
+def test_named_batch_needs_the_same_window_and_one_original_counter(change):
+    title = "Rendering Preview" if change == "wrong title" else "Rendering"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layer 2")], title=title)
+    desktop = FakeDesktop(screen)
+    identities = {1: ("bus", "adjust"), 2: ("bus", "counter"), 3: ("bus", "chat")}
+    screen.row_identity = identities.get
+    final = "Rendered layer 5"
+
+    def progress(s, button):
+        s.swap(2, label=f"Rendered layer {2 + len(s.pressed)}")
+        if len(s.pressed) != 3:
+            return
+        if change == "renamed":
+            s.title = "Rendering Preview"
+        elif change == "other window":
+            desktop.front = FakeScreen(list(s.rows), key=2, title=title)
+        elif change == "duplicate":
+            s.rows.append(row(3, "text", final, hint="Chat"))
+        elif change == "reused":
+            identities[2] = identities[3]
+
+    screen.on_press = progress
+    brain = FakeBrain([CLICK, LOOK], [CLICK, LOOK], [CLICK, done(final)])
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run('Render 3 more layers in "Rendering"')
+    assert screen.pressed == ([] if change == "wrong title" else [1, 1, 1])
+    if change == "none":
+        assert result.status == "done"
+    else:
+        assert result.status in ("unproven", "stopped", "ask") and "Finished." not in result.say
 
 
 @pytest.mark.parametrize("goal", ["Render another 3 layers", "Render the next 3 layers", "Render 3 more layers"])
@@ -320,6 +537,49 @@ def test_missing_layer_count_can_return_without_another_press():
     pilot._settle = lambda: None
     result = pilot.run("Render 12 layers")
     assert result.status == "done" and screen.pressed == [1] and len(brain.asked) == 3
+
+
+@pytest.mark.parametrize("extra", [3, 4])
+def test_a_completed_relative_batch_cannot_restart_after_a_redraw(extra):
+    final = "Rendered layer 5 of 12"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layer 2 of 12"),
+                         row(3, "button", "Next layer")], title="Rendering")
+    screen.row_identity = {1: ("bus", "adjust"), 2: ("bus", "counter"), 3: ("bus", "next")}.get
+
+    def advance(s, button):
+        current = int(s.row(2).label.split()[2])
+        s.swap(2, label=f"Rendered layer {current + 1} of 12")
+
+    def preview(prompt):
+        screen.swap(2, label="Saving preview")
+        return LOOK
+
+    def rollback(prompt):
+        screen.swap(2, label="Rendered layer 4 of 12")
+        return LOOK
+
+    screen.on_press = advance
+    # A different control avoids the ordinary duplicate-press guard when the
+    # redraw restores exactly what Adjust saw before the third press.
+    advance_again = {"do": "click", "id": 3}
+    brain = FakeBrain([CLICK, LOOK], [CLICK, LOOK], [CLICK, advance_again, LOOK], preview, rollback,
+                      [advance_again, LOOK], [advance_again, done("Rendered layer 6 of 12")])
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    pilot._settle = lambda: None
+    result = pilot.run(f"Render another {extra} layers")
+    assert final in brain.asked[3] and "Saving preview" in brain.asked[4]
+    assert "Rendered layer 4 of 12" in brain.asked[5]
+    if extra == 3:
+        assert screen.pressed == [1, 1, 1]
+    else:
+        assert screen.pressed == [1, 1, 1, 3, 3] and result.status == "done"
+
+
+def test_redraw_before_the_goal_still_allows_progress():
+    counts = [96, 97, 95, 96, 97, 98]
+    plan = [[CLICK, LOOK]] * 4 + [[CLICK, done("Rendered layer 98 of 98")]]
+    result, presses, _ = run(plan, lambda n: f"Rendered layer {counts[n]} of 98", "Render all 98 layers")
+    assert result.status == "done" and presses == 5
 
 
 def test_a_jump_is_not_permission_for_another_press():
@@ -425,6 +685,8 @@ def test_stop_interrupts_a_progressing_batch():
     (GOAL, "frames"),
     ('Search for "Render all 12 layers"', "layers"),
     ('Type "Render all 12 layers"', "layers"),
+    ('Search for "Render another 3 layers in Rendering"', "layers"),
+    ('Type "Render 3 more layers in Rendering"', "layers"),
 ])
 def test_unrelated_counters_do_not_override_ordinary_checks(goal, unit):
     label = lambda n: f"Rendered {unit} {n}/12"
