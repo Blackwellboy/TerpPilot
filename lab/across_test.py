@@ -180,7 +180,34 @@ def note_sources():
     rows.extend([sheet, one])
     expect("Compare my Obsidian notes with the spreadsheet", [3, 6])
     expect("Compare my notes in Obsidian with OneNote", [3, 7])
+    visits.clear()
+    for text in ("Answer this without using my Obsidian notes", "Do not use my Obsidian notes to answer this",
+                 "Don't read my notes from Obsidian", "Answer this without my notes", "Ignore my notes and answer this",
+                 "Do not use my notes to answer this", "Answer this without using Notepad", "Do not use my Obsidian or OneNote notes",
+                 "Use my notes, but not my Obsidian notes", "Use my OneNote notes, not my OneNote notes",
+                 "Use my Notepad++ notes, not my Notepad plus plus notes", "Do not use my private work notes",
+                 "Answer this without referring to my meeting notes", "Do not read from my Obsidian notes",
+                 "I don't want you to use my Obsidian notes", "Do not pull any data from my notes",
+                 "I do not want you to read anything in OneNote", "Use no notes to answer this",
+                 "Answer without reading the content of my notes"):
+        expect(text, [])
+    check("excluded notes do not even list other windows", not visits, visits)
+    expect("Use my OneNote notes, not my Obsidian notes", [7])
+    expect("Use my OneNote notes to answer this, but do not use my Obsidian notes", [7])
+    expect("Do not use my Obsidian notes, use my OneNote notes", [7])
+    expect("Use my notes, do not send it", [2])
+    expect("Ignore my email and use my Obsidian notes", [3])
+    expect("Don't send it. Use my Obsidian notes to answer this", [3])
+    expect("Use my Notepad notes to answer this", [2])
+    extra = []
+    a.more = lambda window, *args, **kw: extra.append(window.at["window_id"]) or ""
+    expect("Use my OneNote notes, not my Obsidian notes", [7], first=vault)
+    check("the excluded foreground app contributes no extra text", extra == [7], extra)
+    private.add(3)
+    expect("Use my OneNote notes, not my Obsidian notes", [7])
+    private.clear()
     private.add(7)
+    expect("Use my OneNote notes, not my Obsidian notes", [], ask=True)
     expect("Compare my notes in Obsidian with OneNote", [], ask=True)
 
 
