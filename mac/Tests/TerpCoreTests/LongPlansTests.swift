@@ -21,6 +21,86 @@ import Testing
         #expect(b.asked.last?.contains(goal) == true && b.asked.last?.contains("Row 16") == true)
     }
 
+    @Test(arguments: ["once", "twice", "both"])
+    func appendingTheSameWordsBeforeAnyPause(_ mode: String) async {
+        let s = form(2)
+        // Use the full AX append rule, including the space between insertions.
+        s.liveText = [1: "", 2: ""]
+        func append(_ id: Int) -> String {
+            #"{"do":"set","id":\#(id),"value":"Ada","add":true}"# + "\n" + #"{"do":"look"}"#
+        }
+        let both = mode == "both"
+        let request = both ? "In the form, append Ada to row 1 and row 2, once per row."
+            : "In the form, append Ada to row 1 " + (mode == "twice" ? "twice." : "exactly once.")
+        let proof = both
+            ? #"{"do":"done","expect":[{"id":1,"value":"Ada"},{"id":2,"value":"Ada"}]}"#
+            : #"{"do":"done","expect":[{"id":1,"value":"Ada Ada"}]}"#
+        let (p, _) = pilot(Desk(s), [append(1), append(both ? 2 : 1), proof])
+        let result = await p.run(request, direct: true)
+        if mode == "once" {
+            #expect(result?.status == .ask || result?.status == .unproven)
+            #expect(s.did == ["set Row 1=Ada"])
+        } else {
+            #expect(result?.status == .done && s.did.count == 2)
+        }
+        #expect(s.liveText[1] == (mode == "twice" ? "Ada Ada" : "Ada"))
+        #expect(s.liveText[2] == (both ? "Ada" : ""))
+    }
+
+    @Test(arguments: ["same plan", "after look", "other text"])
+    func oneInsertionIncludesTheTypedSeparator(_ mode: String) async {
+        let s = form(1)
+        s.liveText = [1: ""]
+        let add = #"{"do":"set","id":1,"value":"Ada","add":true}"#
+        let other = mode == "other text"
+        let second = other ? #"{"do":"set","id":1,"value":"Lee","add":true}"# : #"{"do":"type","text":" Ada"}"#
+        let read = #"{"do":"look"}"#
+        let proof = #"{"do":"done","expect":[{"id":1,"value":"Ada Lee"}]}"#
+        let requests = mode == "same plan" ? [add + "\n" + second, proof] : [add + "\n" + read, second + "\n" + read, proof]
+        let (p, _) = pilot(Desk(s), requests)
+        let result = await p.run(other ? "Append Ada and Lee to row 1 once." : "Append Ada to row 1 once.", direct: true)
+        if other {
+            #expect(s.liveText[1] == "Ada Lee" && result?.status == .done)
+        } else {
+            #expect(s.did == ["set Row 1=Ada"])
+            #expect(result?.status == .ask || result?.status == .unproven)
+        }
+    }
+
+    @Test func aWholeFormCheckUsesFreshCompleteValues() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(3), progress = PlanProgress()
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        #expect(progress.missingField(fill, on: s) == nil)
+        s.liveText[2] = "Ada Ada"
+        #expect(progress.missingField(fill, on: s)?.contains("row 2") == true)
+        s.liveText[2] = nil
+        s.partial = true
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.partial = false
+        s.rows.append(Row(id: 4, kind: .field, label: "Row 2", value: "Ada"))
+        #expect(progress.missingField(fill, on: s) != nil)
+        #expect(PlanProgress.NumberedFill("Fill only row 1 and row 3 with Ada.") == nil)
+        #expect(PlanProgress.NumberedFill("Fill all three rows with different names.") == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func checkingTheLastRowDoesNotProveTheMiddle(_ allRows: Bool) async {
+        let s = form()
+        let request = allRows ? goal : "Fill only row 1 and row 16 with Ada."
+        // Even repeated fresh evidence for row 16 says nothing about rows 2–15.
+        let (p, _) = pilot(Desk(s), [edits[0], edits[15]] + Array(repeating: done, count: 4))
+        let result = await p.run(request, direct: true)
+        #expect(s.did == ["set Row 1=Ada", "set Row 16=Ada"])
+        #expect(s.rows[0].value == "Ada" && s.rows[15].value == "Ada")
+        #expect(s.rows[1...14].allSatisfy { $0.value.isEmpty })
+        if allRows {
+            #expect(result?.status == .ask || result?.status == .unproven)
+        } else {
+            #expect(result?.status == .done)
+        }
+    }
+
     @Test(arguments: ["complete", "picture", "guest", "stop", "changed window"])
     func freshSetAndScroll(_ mode: String) async {
         let s = form(4)

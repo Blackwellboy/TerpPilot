@@ -2654,6 +2654,8 @@ public final class Pilot: @unchecked Sendable {
 
         let resumable = version != nil && already.isEmpty && !waits && !guest && fix == nil && after == nil
         var turn = -1, progress = PlanProgress(resuming: previous)
+        let oneTime = !guest && !waits && PlanProgress.oneTime(goal)
+        let fill = guest || waits ? nil : PlanProgress.NumberedFill(goal)
         var live = previous.map(PlanProgress.LiveForm.init)
         func matchesForm(read: Bool = false) -> Bool {
             guard let live else { return true }
@@ -2731,6 +2733,10 @@ public final class Pilot: @unchecked Sendable {
                         if step.act == "type", live?.canAppend(screen) == false {
                             brain.stop()
                             return finish(.ask, "I can't verify the cursor is at the end. Where should the text go?")
+                        }
+                        if oneTime, let edit, !progress.reserveInsertion(edit, step) {
+                            brain.stop()
+                            return finish(.ask, "You asked for this text once. I stopped before a possible repeat. What still needs doing?")
                         }
                         if let edit, live?.repeats(edit) == true {
                             brain.stop()
@@ -2846,6 +2852,11 @@ public final class Pilot: @unchecked Sendable {
             }
             if kind == "answer", trouble == nil, ran.count > served, !tongue.wantsWords(goal), !failed { trouble = "you did something, so end with done and a check that shows it worked" }
             if kind == "answer" && failed && trouble == nil { trouble = "you said this was done and the check failed, so end with done and a check that holds now, or with fail" }
+            if let fill, trouble == nil, kind == "done" || kind == "answer" {
+                guard let s = screen, (try? s.read()) != nil, desktop.current()?.key == s.key else { return changedForm() }
+                try check()
+                trouble = progress.missingField(fill, on: s)
+            }
             if kind == "done", trouble == nil, halves, one {
                 halves = false; asked = "only one step was done so far, and the goal has more than one part. Do the rest now. If that step was all of it, end the same way again"
             } else if trouble == nil, let e = ending {
@@ -2951,7 +2962,7 @@ public final class Pilot: @unchecked Sendable {
             if !edits.isEmpty, trouble == nil, asked == nil, let s = screen,
                scroll == nil || (try? s.read()) != nil, desktop.current()?.key == s.key {
                 try check()
-                progress.observe(edits, on: s, turn: turn + 1, resumable: resumable, scroll: scroll)
+                progress.observe(edits, on: s, turn: turn + 1, resumable: resumable || fill != nil, scroll: scroll)
             }
             // A new verified field breaks a run of recoverable mistakes.
             // Failed proof and prior approvals never qualify, even after a good edit.

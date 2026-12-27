@@ -94,6 +94,7 @@ struct PlanProgress {
         let expires: Date
         fileprivate let form: Form
         fileprivate let marks: [Mark]
+        fileprivate let insertions: Set<Mark>
         fileprivate let known: [Int: Form.Field]
 
         func stillApplies(_ screen: Screen?, now: Date = Date()) -> Bool {
@@ -230,6 +231,70 @@ struct PlanProgress {
         }
     }
 
+    // A one-time insertion is spent before dispatch. A delayed read or a
+    // switch between AX append and typing must not allow the same write twice.
+    private var insertions: Set<Mark> = []
+    private static let once = Rule(#"(?i)\b(?:append|add|type|insert|paste|write)\b.+\bonce(?: per (?:row|field))?[.!?]*"#)
+    static func oneTime(_ goal: String) -> Bool {
+        guard goal.count <= 1200 else { return false }
+        let text = goal.flat
+        return once.find(text)?.range.upperBound == text.endIndex
+    }
+
+    mutating func reserveInsertion(_ edit: Edit, _ step: Step) -> Bool {
+        let typing = step.act == "type"
+        guard typing || step.act == "set" && step.bool("add"),
+              let text = step.string(typing ? "text" : "value") else { return true }
+        let m = edit.mark
+        let literal = String(text.drop(while: { $0 == " " }))
+        let key = Mark(window: m.window, page: m.page, control: m.control, label: m.label,
+                       change: (literal.isEmpty ? text : literal).hashValue)
+        return insertions.count < 512 && insertions.insert(key).inserted
+    }
+
+    /// A narrow completion check, never a source of additional actions.
+    struct NumberedFill {
+        private static let all = Rule(#"(?i)(?:please )?(?:fill|populate) (?:each of (?:the )?|all (?:the )?|the )?([a-z]+|[0-9]{1,3}) (row|field)s with (?:"([^"]+)"|“([^”]+)”|([\p{L}\p{N}_-]+))(?:,? one (?:row|field) at a time)?[.!]?"#)
+        let count: Int, unit: String, value: String
+
+        init?(_ goal: String) {
+            guard goal.count <= 1200, let m = Self.all.full(goal), let n = m[1],
+                  let count = Int(n) ?? ListsWords.numbers[n.lowercased()], (2...512).contains(count),
+                  let unit = m[2], let value = m[3] ?? m[4] ?? m[5] else { return nil }
+            self.count = count; self.unit = unit.lowercased(); self.value = value
+        }
+    }
+
+    func missingField(_ fill: NumberedFill, on s: Screen) -> String? {
+        guard let now = Form(s) else { return "I need a complete view of the same form." }
+        // Fresh visible values override any earlier receipt, even on a resumed plan.
+        var visible: [String: [Row]] = [:]
+        for row in s.rows where row.kind.holdsText {
+            visible[row.label.lowercased(), default: []].append(row)
+        }
+        var checkedOffscreen: [Int: Set<Int>] = [:]
+        if let lastForm, lastForm.sameWindow(now) {
+            var expected = Hasher()
+            expected.combine(nil as Bool?)
+            expected.combine(fill.value)
+            let value = expected.finalize()
+            for mark in order where mark.window == now.key && mark.page == now.page && mark.choice == nil
+                && mark.change == fill.value.hashValue && now.fields[mark.control] == nil {
+                guard let old = earlier[mark.control], old.label == mark.label, old.value == value else { continue }
+                checkedOffscreen[mark.label, default: []].insert(mark.control)
+            }
+        }
+        for i in 1...fill.count {
+            let label = "\(fill.unit) \(i)"
+            let hidden = (checkedOffscreen[label.hashValue] ?? []).union(checkedOffscreen[label.capitalized.hashValue] ?? [])
+            if let fields = visible[label] {
+                if fields.count == 1 && hidden.isEmpty && s.whole(fields[0]) == fill.value { continue }
+            } else if hidden.count == 1 { continue }
+            return "I couldn't verify \(label). Check that field and finish the requested edits before saying done."
+        }
+        return nil
+    }
+
     private var lastForm: Form?
     private var earlier: [Int: Form.Field] = [:]
 
@@ -243,6 +308,9 @@ struct PlanProgress {
     init(resuming pause: Pause? = nil) {
         // Do not pay for the same change twice, even across an explicit restart.
         order = pause?.marks ?? []
+        insertions = pause?.insertions ?? []
+        earlier = pause?.known ?? [:]
+        lastForm = pause?.form
         recent = Set(order.map(\.credit))
     }
 
@@ -255,7 +323,8 @@ struct PlanProgress {
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
         guard verified > 0, let lastForm, let screen, Form(screen) == lastForm, onlyCheckedEdits(ran) else { return nil }
         return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
-                     expires: now.addingTimeInterval(300), form: lastForm, marks: order, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }))
+                     expires: now.addingTimeInterval(300), form: lastForm, marks: order,
+                     insertions: insertions, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }))
     }
 
     private var recent: Set<Mark> = []
@@ -322,7 +391,9 @@ struct PlanProgress {
             }
         }
         if resumable && checked > before {
-            lastForm = Form(screen)
+            let current = Form(screen)
+            if let lastForm, current.map({ lastForm.sameWindow($0) }) != true { earlier.removeAll() }
+            lastForm = current
             if let lastForm {
                 for edit in visible { remember(edit, in: lastForm) }
             }
