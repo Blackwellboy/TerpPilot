@@ -347,11 +347,13 @@ def session(chess=False):
             turns = clicks(len(Model.got))
             # The check really holds after three moves, but the game isn't over.
             turns.insert(6, steps(dict(do="done", expect=[dict(shows="Your turn")], say="Game over.")))
-            turns.append(steps(dict(do="done", expect=[dict(shows=board.MATE)], say="White won.")))
+            # The last press proves mate on the board. No extra planner call should be needed to announce it.
             type_in(GAME, *turns)
             wait("checkmate", lambda: results() and not s.active, 90)
             board.verify(tab, stopped=False)
-            check("34 presses and 33 plies to mate, despite a false finish", results() == ["done"] and len(Model.got) == len(turns) and "a move is not the end of the game" in Model.got[7][0], (results(), len(Model.got)))
+            check("34 presses and 33 plies to mate, despite a false finish",
+                  results() == ["done"] and len(Model.got) == len(turns) == 35 and not Model.says
+                  and "a move is not the end of the game" in Model.got[7][0], (results(), len(Model.got), len(Model.says)))
             tab.js("location.assign('/again')")
             wait("a new board", lambda: heading() == "Your turn")
             replay = clicks(len(Model.got))

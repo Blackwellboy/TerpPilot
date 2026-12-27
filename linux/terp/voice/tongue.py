@@ -74,7 +74,7 @@ class Neural:
         if not shutil.which("espeak-ng"):
             raise core.Down("espeak-ng is missing, and the voice needs it to pronounce words")
         m, f = models.CATALOG[what], lambda *p: models.find(what, *p)
-        self.name, self.so = what, so
+        self.name, self.so, self.lock = what, so, threading.Lock()
         if m.kind == "kokoro":
             model = so.OfflineTtsModelConfig(kokoro=so.OfflineTtsKokoroModelConfig(model=f("model.int8.onnx", "model.onnx"), voices=f("voices.bin"), tokens=f("tokens.txt")), num_threads=threads())
         else:
@@ -85,7 +85,8 @@ class Neural:
     def sound(self, text: str, speed: float) -> tuple[bytes, int]:
         how = self.so.GenerationConfig()
         how.speed, how.phoneme_codepoints = speed, [[ord(c) for c in phonemes(text, self.voice)]]
-        got = self.model.generate("", how)
+        with self.lock:                     # the sound check, a timer and the next sentence may all want it at once
+            got = self.model.generate("", how)
         x = np.asarray(got.samples, np.float32)
         if not len(x):
             raise core.Down("the voice gave no sound")
@@ -341,6 +342,13 @@ class Speaker:
             threading.Thread(target=later, daemon=True).start()
 
 
+def softer(raw: bytes, percent: int) -> bytes:
+    """As a volume slider does it: 60 is about half as loud to the ear."""
+    if np is None or percent >= 100:
+        return raw
+    return (np.frombuffer(raw, "<i2") * (max(0, percent) / 100) ** 3).astype("<i2").tobytes()
+
+
 def loud(raw: bytes) -> float:
     if np is not None:
         x = np.frombuffer(raw, "<i2").astype(np.float32)
@@ -469,6 +477,7 @@ class Tongue:
 
                         def go():
                             return self._state(n)
+                        raw = softer(raw, int(self.settings.get("voice_level") or 100))
                         got = self.speaker.play(raw, rate, go, n)
                         if got < len(raw):
                             self._end()

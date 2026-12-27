@@ -539,7 +539,8 @@ WANTS = re.compile(r"\b(?:agents?|background|team|swarm|research|look into|find 
 class Worker:
     def __init__(self, team, name, ask, light=False, folder=None, lead=False, boss=None, said="", guide=({}, ""), looks=None):
         self.team, self.name, self.ask, self.light, self.lead, self.boss, self.said = team, name, ask, light, lead, boss, said
-        self.guide = guide                          # the texts of a skill he wants it done by, and what to know about them, see skills.py
+        self.guide = guide[:2]                      # the texts and the instructions
+        self.grant = guide[2] if len(guide) > 2 else None
         self.id, self.state, self.step, self.result, self.details, self.files = uuid.uuid4().hex[:8], "queued", "Waiting for a free place", "", "", []
         self.named, self.begun, self.ended, self.first, self.resting, self.nudged, self.killed = folder, None, None, None, False, False, False
         self.looks, self.runs = looks, []               # looks: it only checks another agent's work. Its runs are what is believed about the tests
@@ -599,7 +600,7 @@ class Worker:
         try:
             with self.saving:                           # looked up in here too, or an older state could be written over a newer one
                 d = {n: getattr(self, n) for n in "id name ask said light lead looks state result details begun ended tries".split()}
-                d.update(guide=self.guide[1], folder=str(self.named or ""), own=str(self.own), files=[str(f) for f in self.files], changed=[str(f) for f in self.changed], kept=[[str(a), str(b or "")] for a, b in list(self.kept.items())],
+                d.update(grant=self.grant, guide=self.guide[1], folder=str(self.named or ""), own=str(self.own), files=[str(f) for f in self.files], changed=[str(f) for f in self.changed], kept=[[str(a), str(b or "")] for a, b in list(self.kept.items())],
                          had=self.had + [x.report() for x in self.kids if x.state == "done"], did=self.did + [x for kid in self.kids for x in kid.did], by=self.team.me, home=self.team.home, shut=self.shut or self.log.shut,
                          open=[[str(x.own), claude.box.text] for x in [self, *self.kids] if (claude := x.claude) and claude.box])
                 if self.private:
@@ -616,7 +617,7 @@ class Worker:
             folder = place(d["folder"]) if d["folder"] else None
         except pc.Trouble:                              # gone meanwhile
             folder, d["tries"] = None, 1
-        x = cls(team, d["name"], d["ask"], light=d["light"], folder=folder, lead=d["lead"], said=d["said"], guide=({}, d.get("guide") or ""), looks=d.get("looks"))
+        x = cls(team, d["name"], d["ask"], light=d["light"], folder=folder, lead=d["lead"], said=d["said"], guide=({}, d.get("guide") or "", d.get("grant")), looks=d.get("looks"))
         for n in "id state result details begun ended tries had did".split():
             setattr(x, n, d[n])
         x.private = bool(d.get("private"))
@@ -672,6 +673,7 @@ class Worker:
     # -- its life --
     def begin(self):
         try:
+            self.check_skill()
             self.own.mkdir(parents=True, exist_ok=True)
             if self.named and not self.said_folder() and not self.ask_him(*self.enters()):
                 return self.close_with("stopped", "You said no to the folder.")
@@ -704,18 +706,30 @@ class Worker:
                     order += "Already done, never a second time: " + "; ".join(self.did[-30:]) + "\n"
                 if self.had:
                     order += "Parts that are finished; hand out only what is missing, if anything:\n" + "\n\n".join(self.had) + "\n"
+            self.check_skill()
             claude.tell(order + time.strftime("Today is %A, %B %d, %Y."))
         except Exception as e:
             self.team.log(f"{self.known}: {type(e).__name__ if self.private else repr(e)}")
             self.fail(big(str(e)) + "." if type(e) in (RuntimeError, pc.Trouble) and str(e) else sorry(e))
 
+    def check_skill(self):
+        # A queued task or warm follow-up must not spend a withdrawn approval.
+        job = self.boss or self
+        if job.grant or any(job.guide):
+            skills = getattr(self.team.host, "skills", None)
+            if not skills or not job.grant:
+                raise pc.Trouble("That job has no current skill approval. Please start a new one")
+            skills.check_hand(job.grant)
+            return skills
+
     def taught(self):
         """Puts the skill he wants it done by into its folder, and says what it is. After a crash the texts lie there already."""
+        skills = self.check_skill()
         texts, about = self.guide
         for name, text in texts.items():
             to = self.own / "skill" / name
             to.parent.mkdir(parents=True, exist_ok=True)
-            to.write_text(text, "utf-8")
+            skills.stage(self.grant, to, text)
         return about
 
     def revive(self, claude):
@@ -867,6 +881,7 @@ class Worker:
     def tell(self, text):
         if not self.ask:
             raise pc.Trouble(LOST)
+        self.check_skill()
         self.heard = time.time()
         for kid in self.kids:
             if kid.state in BUSY:
@@ -897,6 +912,7 @@ class Worker:
         self.save()
         self.card()
         if claude:
+            self.check_skill()
             claude.tell(f"He says: {text}\nThen end with finish again.")
         elif again:
             threading.Thread(target=self.begin, daemon=True).start()

@@ -1,5 +1,6 @@
 """The pilot with a window of plain values and a brain that writes what the test gives it. Ported from mac/Tests/TerpCoreTests."""
 import json
+import re
 import threading
 import time
 
@@ -42,6 +43,83 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
         return yes(q) if callable(yes) else bool(yes)
     p.approve = approve
     return p, b
+
+
+@needs_reflex
+@pytest.mark.parametrize("text", [
+    "Search that log for rent", "Search for rent in my chat history",
+    "Search here for logs for rent", "Search here for my notes for rent",
+    'Search the log for "Project Canary" on Google',
+    "Search for Project Canary in my logs from yesterday",
+    "Search for Project Canary in my app logs",
+    'Search OneNote notes for "Project Canary" without using Obsidian',
+    'Search my OneNote notes for "Project Canary" on Google',
+    "Search my Desktop for Project Canary",
+    "Search Desktop for Project Canary",
+    "Search for Project Canary in Finder",
+    "Search for Project Canary on the desktop",
+    "Search for Project Canary in File Explorer",
+    "Search for Project Canary in my OneDrive folder",
+    "Search for rent in my notes on Google",
+    "Search in the search box for Project Canary in my notebooks",
+    "Search for songs from my notebook on YouTube",
+    "Search for songs from the Project Canary notebook on YouTube",
+    "Search for 'Project Canary' in my notes",
+    "Search for ‘Project Canary’ in Finder on Google",
+    "Search for rent in our databases on YouTube",
+    "Search for rent in saved notes in databases on YouTube",
+    "Search my crash logs for Project Canary",
+    "Search for launch dates in my Atlas project notes",
+    "Search for rent in Chrome history",
+    "Search for rent in Safari history on Google",
+    "Search for budget in the files I downloaded",
+    "Search for rent in the notes I took yesterday",
+    "Search for Apollo in the Project Atlas logs",
+    "Search for rent in Apple Notes",
+    "Search for Project Canary on Apple Notes",
+    "Search meeting notes from yesterday for Project Canary",
+    "Search for Project Canary in my handwritten meeting notes",
+    "Search yesterday's logs for Apollo",
+    "Search yesterday’s logs for Apollo",
+])
+@pytest.mark.parametrize("quick", [True, False], ids=["quick", "planner"])
+@pytest.mark.parametrize("destination", ["default", "youtube", "box"])
+def test_local_search_does_not_launch_a_browser(text, quick, destination):
+    url = {"default": "", "youtube": "https://www.youtube.com/", "box": "https://example.invalid/"}[destination]
+    control = row(1, "field", "Search", web=True) if destination == "box" else row(1, "text", "Draft")
+    s = FakeScreen([control], browser=bool(url), url=url)
+    d = FakeDesktop(s)
+    question = "Which local source should I search?"
+    p, b = make(d, {"do": "ask", "say": question}, words=True)
+    result = p.run(text, quick=quick)
+    assert not (d.did or s.did or s.touched or p.asked)
+    if quick:
+        assert result is None and not b.asked
+    else:
+        assert result.status == "ask" and result.say == question and len(b.asked) == 1
+
+
+@needs_reflex
+@pytest.mark.parametrize("quick", [True, False])
+@pytest.mark.parametrize("text, url", [
+    ("Search for lectures on databases on YouTube", "https://www.youtube.com/results?search_query=lectures+on+databases"),
+    ("Search for piano notes for beginners on YouTube", "https://www.youtube.com/results?search_query=piano+notes+for+beginners"),
+    ("Search for tips on Apple Notes on YouTube", "https://www.youtube.com/results?search_query=tips+on+Apple+Notes"),
+    ("Search for songs from The Notebook on YouTube", "https://www.youtube.com/results?search_query=songs+from+The+Notebook"),
+    ("Search for indexing in databases on YouTube", "https://www.youtube.com/results?search_query=indexing+in+databases"),
+    ("Search for 'indexing in databases'", "https://www.google.com/search?q=indexing+in+databases"),
+    ("Search for ‘rent in saved notes’", "https://www.google.com/search?q=rent+in+saved+notes"),
+    ("Search for 'rent in my notes' on YouTube", "https://www.youtube.com/results?search_query=rent+in+my+notes"),
+    ("Search for meeting notes templates", "https://www.google.com/search?q=meeting+notes+templates"),
+    ("Search for great moments in history", "https://www.google.com/search?q=great+moments+in+history"),
+])
+def test_web_search_preserves_the_topic_and_destination(text, url, quick):
+    s = FakeScreen([row(1, "text", "Draft")])
+    d = FakeDesktop(s)
+    p, b = make(d, words=True)
+    result = p.run(text, quick=quick)
+    assert result.status == "done" and d.did == ["go " + url]
+    assert not (s.did or s.touched or b.asked or p.asked)
 
 
 # ---- the gate and the yes ----
@@ -1300,6 +1378,142 @@ def test_opening_is_not_all_of_it():
     assert p.run("could you get notes up for me").say == "Notes is open." and len(b.asked) == 1
 
 
+def two_windows():
+    s = FakeScreen()
+    return s, FakeDesktop(s, contacts=FakeScreen(app="Contacts", title="Contacts", key=2))
+
+
+def to(app, say):
+    return lambda asked: json.dumps({"do": "window", "window": int(re.search(rf'^(\d+)\. "{app}"', asked, re.M)[1]), "say": say})
+
+
+def test_back_at_the_form_is_not_the_form_filled_in():
+    s, d = two_windows()
+    p, b = make(d, to("Contacts", "Here are the contacts."), to("Notes", "Back to the note."), [TYPED, SAID])
+    assert p.run("The message has to be his number from the contacts.").say == "Typed and saved."
+    assert s.did == ["set Message=hello"] and "only brought up a window" in b.asked[1] and "only brought up a window" in b.asked[2]
+
+
+@pytest.mark.parametrize("goal, turns", [("could you switch over to my contacts", 1), ("I need my contacts in front", 2)])
+def test_being_there_can_be_all_of_it(goal, turns):
+    _, d = two_windows()
+    p, b = make(d, *[to("Contacts", "Here are the contacts.")] * 2)
+    o = p.run(goal)
+    assert o.status == "done" and o.say == "Here are the contacts." and len(b.asked) == turns
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_last_line_without_an_end_counts_only_in_a_whole_answer(ended):
+    s, d = two_windows()
+    p, b = make(d, "window 2", [TYPED, SAID])
+    b.ended = ended
+    p.run("put his number from the contacts in here")
+    assert ("view 2" in d.did) is ended and ("could not be read" in b.asked[1]) is not ended
+
+
+@pytest.mark.parametrize("fragment, final, ended, pressed", [
+    ("click 1", "click 12", True, []), ("click 1", "click 1", False, []),
+    ("click 12", "click 12", True, [12]), ("", "click 12", True, [12]),
+    ('open "Notes"', 'open "Notes"', False, []),
+])
+def test_only_a_matching_complete_command_can_omit_the_newline(fragment, final, ended, pressed):
+    s = FakeScreen([row(1, "button", "Sort"), row(12, "button", "Preview")])
+    p, b = make(s)
+    b.ended = ended
+
+    def reply(q, shot, hear):
+        b.asked.append(q)
+        if len(b.asked) > 1:
+            return lines({"do": "fail", "say": "Stop here."})
+        if fragment:
+            hear(fragment)
+        return final
+
+    b.ask = reply
+    out = p.run("Click Preview.")
+    assert s.pressed == pressed and not p.desktop.did
+    if fragment and fragment != final:
+        assert out.status == "unproven" and len(b.asked) == 1
+
+
+@pytest.mark.parametrize("ending", ["repeat", "open", "done", "answer"])
+def test_a_navigation_claim_does_not_finish_a_requested_edit(ending):
+    s, d = two_windows()
+    contacts = to("Contacts", "Here are the contacts.")
+    back = to("Notes", "Back to the note.")
+    plan = {"repeat": [contacts, back, back], "open": [{"do": "open", "app": "Contacts", "say": "Opened."}, back],
+            "done": [contacts, back, DONE(say="Already entered.")],
+            "answer": [contacts, back, {"do": "answer", "say": "Already entered."}]}[ending]
+    p, b = make(d, *plan, [TYPED, SAID])
+    p._settle = lambda: None
+    out = p.run("Fill in Sam's phone number from my contacts.")
+    assert out.status == "done" and out.say == "Typed and saved." and s.did == ["set Message=hello"]
+    assert len(b.asked) == len(plan) + 1
+
+
+def test_a_named_append_cannot_be_finished_by_showing_another_window():
+    s, d = two_windows()
+    p, _ = make(d, to("Contacts", "All three done."))
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    assert out.status == "unproven" and not d.did and not s.did and "All three done" not in out.say
+
+
+@pytest.mark.parametrize("change", ["none", "url", "same url different tab", "unknown tab", "after return", "new front", "window", "source",
+                                    "cached", "no active window", "behind TerpPilot"])
+def test_here_stays_bound_to_the_original_record(change):
+    s = FakeScreen([row(1, "field", "Phone", web=True), row(2, "tab", "Contact card", selected=True)],
+                   browser=True, app="Browser", title="Contact card", url="https://example.org/card/1")
+    tab = object()
+    s.tab_identity = lambda: None if change == "unknown tab" else tab
+    contacts = FakeScreen([row(1, "field", "Phone"), row(2, "text", "Sam: 555-0100")], app="Contacts", key=2)
+    d = FakeDesktop(s, contacts=contacts)
+
+    def back(q):
+        nonlocal tab
+        if change == "url":
+            s.url = "https://example.org/card/2"
+        if change == "same url different tab":
+            tab = object()
+        if change == "window":
+            s.key = 3
+        return to("Browser", "Back to the card.")(q)
+
+    def update(q):
+        if change in ("cached", "no active window", "behind TerpPilot"):
+            from types import SimpleNamespace
+            from terp.desktops import LinuxDesktop
+            # LinuxDesktop.current() can return the same populated screen
+            # even when the compositor no longer calls that window active.
+            desk = LinuxDesktop(apps=SimpleNamespace(), spi=False)
+            win = next(w for w in d.windows() if w.handle is s)
+            desk.stack = d.stack = lambda: [win]
+            desk._made[desk._id(win)] = s, time.monotonic()
+            desk._keys[desk._id(win)] = s.key
+            d.current = desk.current
+            assert d.current() is s
+            win.current = change != "no active window"
+            win.behind_terppilot = change == "behind TerpPilot"
+            assert d.current() is s
+        if change == "after return":
+            s.url = "https://example.org/card/2"
+        if change == "new front":
+            d.front = FakeScreen(s.rows, browser=True, app=s.app, title=s.title, key=s.key, url="https://example.org/card/2")
+            d.front.tab_identity = s.tab_identity
+        return lines(SET(1, "555-0100"), DONE({"id": 1, "value": "555-0100"}, say="Filled in."))
+
+    plan = [to("Contacts", "Here are the contacts.")]
+    if change != "source":
+        plan.append(back)
+    p, _ = make(d, *plan, update)
+    p._settle = lambda: None
+    out = p.run("Fill in the phone field here with Sam's number from my contacts.")
+    assert not contacts.did
+    if change in ("none", "cached"):
+        assert out.status == "done" and s.did == ["set Phone=555-0100"]
+    else:
+        assert out.status in ("stopped", "unproven", "ask") and not s.did
+
+
 # ---- the selection ----
 
 CHANGE = [{"do": "replace", "text": "Good day."}, {"do": "done", "say": "Made it formal"}]
@@ -1517,10 +1731,157 @@ def test_chess_move_permission_precedes_any_dispatch(goal):
     assert not s.pressed and not s.did
 
 
+@pytest.mark.parametrize("goal", [
+    "Play chess. Let me approve each move.",
+    "Play chess. Don't make any moves before I've approved them.",
+    "Let me confirm every move.",
+])
+def test_chess_owner_approval_blocks_the_whole_plan(goal):
+    s = chessboard()
+    s.rows.append(row(5, "button", "Rematch"))
+    p, b = make(s, [CLICK(1), CLICK(5), {"do": "open", "app": "Notes"}], words=True)
+    assert p.run(goal, quick=True) is None
+    assert p.run(goal).status == "ask"
+    assert p.run("Yes, play it.").status == "ask"
+    assert not b.asked and not s.pressed and not s.did and not p.desktop.did
+
+
 def chessboard():
     return FakeScreen([row(1, "button", "Square e4", frame=Rect(180, 280, 42, 42)), row(2, "text", "Your turn"),
                        row(3, "text", "Move 1"), row(4, "text", "05:00")], app="Chess", title="Board",
                       url="https://chess.invalid/one", browser=True, frame=ROOM)
+
+
+@pytest.mark.parametrize("mode", ["open", "launch", "stop", "decline", "different tab", "lost proof",
+                                  "unavailable", "wrong window", "unknown winner", "unverified score"])
+def test_chess_open_after_a_verified_report(mode):
+    s = chessboard()
+    notes = FakeScreen(app="Practice Notes", bundle="notes", pid=123, key=9)
+    d = FakeDesktop(s, apps=() if mode == "unavailable" else ("Practice Notes",))
+    if mode != "wrong window":
+        d.others["practice notes"] = notes
+    result = "Game over" if mode == "unknown winner" else "White won"
+    s.on_press = lambda s, r: s.swap(2, label=result)
+
+    class Ask(FakeGate):
+        def question(self, step, screen, spoken, ctx=None):
+            if step.act == "open":
+                assert screen is s and s.pressed == [1] and "Practice Notes" in spoken
+                return "Open Practice Notes?"
+
+    def approve(what):
+        if mode == "stop":
+            p.halt()
+        if mode == "different tab":
+            s.url += "/other"
+        if mode == "lost proof":
+            s.swap(2, label="Your turn")
+        return mode != "decline"
+
+    p, brain = make(d, [CLICK(1), CLICK(1)], gate=Ask(), yes=approve, words=True)
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    report = "tell me the final score" if mode == "unverified score" else "tell me who won"
+    then = ". Then launch" if mode == "launch" else ", then open"
+    out = p.run("Play chess, " + report + then + " Practice Notes.")
+    assert s.pressed == [1] and len(brain.asked) == 1
+    assert "Then launch Practice Notes" not in brain.asked[0] and "then open Practice Notes" not in brain.asked[0]
+    assert not out.on_return
+    no_action = mode in ("unknown winner", "unverified score", "unavailable")
+    assert p.asked == ([] if no_action else ["Open Practice Notes?"])
+    assert d.did == (["open Practice Notes"] if mode in ("launch", "open", "wrong window") else [])
+    if mode in ("open", "launch"):
+        assert out.status == "done" and "White won" in out.say and "Practice Notes" in out.say
+        assert len(out.steps) == 2 and d.current() is notes
+    elif mode in ("stop", "different tab"):
+        assert out.status == "stopped"
+    else:
+        assert out.status == ("declined" if mode == "decline" else "unproven")
+
+
+@pytest.mark.parametrize("suffix", ["Practice Notes if I win", "Practice Notes and then Music", "a rematch",
+                                    "Practice Notes later", "Practice Notes in 5 minutes", "Practice Notes or Music"])
+def test_chess_open_never_translates_a_condition_or_second_action(suffix):
+    s = chessboard()
+    d = FakeDesktop(s, apps=(suffix,))
+    s.on_press = lambda s, r: s.swap(2, label="Black won")
+    p, brain = make(d, [CLICK(1), {"do": "open", "app": suffix}])
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    out = p.run("Play chess, tell me who won, then open " + suffix)
+    assert out.status == "unproven" and not d.did and not p.asked and len(brain.asked) == 1
+
+
+@pytest.mark.parametrize("mode", ["app", "title", "host", "my notes", "named app", "other game", "no position",
+                                  "old score", "two turns", "two counters", "stale", "stop", "conflict", "rematch"])
+def test_finish_this_game_needs_one_live_chess_position_before_any_input(mode):
+    s = chessboard()
+    if mode != "host":
+        s.is_browser, s.url = False, ""
+    if mode in ("title", "host", "other game"):
+        s.app = "Browser" if mode == "host" else "Games"
+        s.title = "Chess — Practice" if mode == "title" else "Solitaire" if mode == "other game" else "Board"
+    if mode == "no position":
+        s.rows.remove(s.row(1))
+    if mode in ("two turns", "old score"):
+        s.swap(4, label="Black to move" if mode == "two turns" else "1-0")
+    if mode == "two counters":
+        s.swap(4, label="Move 3")
+    s.rows.append(row(5, "button", "Rematch"))
+    s.swap(3, label="Move 18")
+    d = FakeDesktop(s, apps=("Notes",), notes=FakeScreen(app="Notes", bundle="notes", pid=99, key=9))
+    if mode in ("my notes", "named app"):
+        d.has = lambda app: True  # Linux also says yes for ambiguous names
+        d.named = lambda app: ("Notes", "notes") if mode == "named app" else None
+        d.open_identified = lambda app: (d.open("Notes"), "Notes")
+    def answer(_):
+        if mode == "stale":
+            s.swap(3, label="Move 1")
+        return [CLICK(1), CLICK(5), {"do": "open", "app": "Notes", "say": "Sent."}]
+    def move(s, r):
+        s.swap(2, label="Opponent is thinking" if mode in ("stop", "rematch") else "White won")
+        if mode == "conflict":
+            s.swap(4, label="0-1")
+    p, b = make(d, answer, CLICK(5), words=True)
+    def wait(seconds):
+        if mode == "stop":
+            p.halt()
+        if mode == "rematch":
+            s.swap(2, label="Your turn")
+            s.swap(3, label="Move 1")
+        p._check()
+    s.on_press, p._settle, p._rest = move, lambda: None, wait
+    goal = "finish this game, tell me who won, then open " + ("my notes" if mode in ("my notes", "named app") else "Notes")
+    assert p.run(goal, quick=True) is None and not b.asked and not d.did and not s.did
+    out = p.run(goal)
+    if mode in ("other game", "no position", "old score", "two turns", "two counters"):
+        assert out.status == "ask" and not s.pressed and not d.did and not b.asked
+        return
+    assert len(b.asked) == 1 and "then open" not in b.asked[0] and "Sent." not in out.say
+    assert s.pressed == ([] if mode == "stale" else [1])
+    if mode in ("app", "title", "host", "named app"):
+        assert out.status == "done" and "White won" in out.say and d.did == ["open Notes"]
+    else:
+        assert out.status == ("stopped" if mode in ("stale", "stop") else "unproven") and not d.did
+        assert ("White won" in out.say) == (mode == "my notes")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_finish_this_match_keeps_the_side_question_bound_to_the_position(stale):
+    s = chessboard()
+    s.swap(2, label="White to move")
+    s.on_press = lambda s, r: s.swap(2, label="Black won")
+    d = FakeDesktop(s, apps=("Notes",), notes=FakeScreen(app="Notes", bundle="notes", pid=99, key=9))
+    p, brain = make(d, CLICK(1), words=True)
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    assert p.run("Please finish this match. Tell me who won. Then open Notes.").status == "ask"
+    assert not s.pressed and not d.did and not brain.asked
+    if stale:
+        s.swap(3, label="Move 2")
+    out = p.run("White")
+    if stale:
+        assert out.status == "unproven" and not s.pressed and not d.did and not brain.asked
+    else:
+        assert out.status == "done" and "Black won" in out.say and d.did == ["open Notes"]
+        assert s.pressed == [1] and len(brain.asked) == 1
 
 
 def test_chess_without_asking_preserves_the_app_gate():
@@ -1991,6 +2352,19 @@ def test_chess_displaced_panel_never_supplies_a_deferred_report(mode):
     ("Play chess until we win or draw, whichever comes first.", "stalemate", True),
     ("Play chess till we win or draw, whichever comes first.", "stalemate", True),
     ("Play chess against the computer till you win or draw. Tell me who won.", "game drawn", True),
+    ("Play chess and win or draw against the computer.", "game drawn", True),
+    ("Play chess and win or draw against the computer.", "you lost", False),
+    ("Play chess as White and win or draw versus Stockfish.", "black won", False),
+    ("Play chess. Win or draw against Ada Jones.", "stalemate", True),
+    ("Play chess and win or draw by repetition against Stockfish.", "draw by repetition", True),
+    ("Play chess and win or draw by repetition against Stockfish.", "draw by agreement", False),
+    ("Play chess and win or draw against the computer by repetition.", "draw by agreement", False),
+    ("Play chess and win or draw against the computer only by repetition.", "draw by repetition", True),
+    ("Play chess and win or draw by repetition against the computer by agreement.", "draw by repetition", False),
+    ("Play chess and win or draw against the computer, but don't draw.", "stalemate", False),
+    ("Play chess and win against a bot trained to win or draw.", "game drawn", False),
+    ("Play chess against a bot trained to win or draw.", "you lost", True),
+    ("Play chess against an opponent who wants to win or draw.", "stalemate", True),
     ("Play chess till you win or draw. Tell me who won.", "you lost", False),
     ("Play chess and win or draw. Don’t coach me.", "stalemate", True),
     ("Play chess and win or draw. Don’t coach me.", "you lost", False),
@@ -2117,6 +2491,18 @@ def test_chess_displaced_panel_never_supplies_a_deferred_report(mode):
 ])
 def test_chess_does_not_infer_the_opponents_side(goal, result, ok):
     assert P.chess_game.win_shown(goal, result) == ok
+
+
+@pytest.mark.parametrize("result,status", [("Game drawn", "done"), ("1/2-1/2", "done"), ("You lost", "unproven")])
+def test_chess_terminal_choice_before_the_opponent(result, status):
+    s = chessboard()
+    s.rows.append(row(5, "button", "Rematch"))
+    s.on_press = lambda s, _: s.swap(2, label=result)
+    p, b = make(s, [CLICK(1), CLICK(5), DONE(CHANGED, say="You won.")], words=True)
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    out = p.run("Play chess and win or draw against the computer.")
+    assert out.status == status and result in out.say and "You won" not in out.say
+    assert s.pressed == [1] and len(b.asked) == 1
 
 
 @pytest.mark.parametrize("table", ["new", "mixed", "trailing", "nearby", "separate", "frozen", "other game", "distant", "squares", "private"])
@@ -2488,6 +2874,47 @@ def test_chess_frameless_result_before_dispatch(change):
         assert out.status == "done" and s.pressed == [1] and "Black won" in out.on_return
 
 
+@pytest.mark.parametrize("browser", [False, True])
+@pytest.mark.parametrize("mode", ["source and destination", "same square", "stop", "focus"])
+def test_chess_last_move_before_delayed_mate(monkeypatch, browser, mode):
+    s = chessboard()
+    if not browser:
+        s.is_browser, s.url = False, ""
+    s.rows.extend([row(5, "button", "Square f5", frame=Rect(222, 238, 42, 42)),
+                   row(6, "button", "Square g6", frame=Rect(264, 196, 42, 42))])
+    moves = [1, 5] if mode == "source and destination" else [1]
+    # Separate replies. The final one is stale even if the clock ticked.
+    p, b = make(s, *map(CLICK, moves), CLICK(1 if mode == "same square" else 6), {"do": "look"})
+    elapsed, mate = 0, None
+    monkeypatch.setattr(P, "time", type("Clock", (), {"monotonic": lambda: elapsed}))
+    def press(s, r):
+        nonlocal mate
+        if s.pressed == moves:
+            mate = elapsed
+            s.swap(4, label="04:59")
+        if len(moves) == 2:
+            s.swap(1, selected=len(s.pressed) == 1)
+    def wait(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        assert elapsed < 10
+        if mate is not None and elapsed - mate >= .55:
+            if mode == "stop":
+                p.halt()
+            elif mode == "focus":
+                p.desktop.front = FakeScreen(key=2)
+            elif elapsed - mate >= .71:
+                s.swap(2, label="White won by checkmate")
+        p._check()
+    s.on_press, p._rest = press, wait
+    out = p.run("Play a full game of chess.")
+    assert s.pressed == moves and len(b.asked) == len(moves)
+    if mode in ("stop", "focus"):
+        assert out.status == "stopped" and not out.on_return
+    else:
+        assert out.status == "done" and "White won by checkmate" in out.say
+
+
 def test_chess_no_inputs_or_model_calls_during_a_long_opponent_turn(monkeypatch):
     s, elapsed = chessboard(), [0]
     s.swap(2, label="Opponent is thinking")
@@ -2527,6 +2954,50 @@ def test_chess_result_at_opponent_wait_limit(monkeypatch, mode, status, evidence
     o = p.run("Play chess")
     assert (o.status, s.pressed, len(b.asked)) == (status, [1], 1)
     assert elapsed[0] > 3600 and evidence in o.say
+
+
+@pytest.mark.parametrize("mode", ["review", "rematch", "stop", "recover", "advance", "timeout", "final check"])
+def test_chess_move_counter_after_a_long_wait(monkeypatch, mode):
+    s, elapsed = chessboard(), [0]
+    s.swap(3, label="Move 18")
+    s.rows.extend([row(5, "button", "Square f5"), row(6, "button", "Rematch"),
+                   row(7, "text", "Move 1", frame=Rect(900, 80, 100, 25))])
+    p, b = make(s, CLICK(1), CLICK(5), CLICK(6))
+    monkeypatch.setattr(P, "time", type("Clock", (), {"monotonic": lambda: elapsed[0]}))
+    def press(s, r):
+        s.swap(2, label="Opponent is thinking" if r.id == 1 else "Black resigned")
+    def wait(seconds):
+        if not elapsed[0]:
+            elapsed[0] = 3300
+            s.swap(2, label="Your turn" if mode in ("rematch", "advance") else "White won on time")
+            if mode == "timeout":
+                s.rows.remove(s.row(3))  # a real result can replace the entire move display
+            elif mode == "advance":
+                s.swap(3, label="Move 19")
+            elif mode != "final check":
+                s.swap(3, label="Move 1")
+        else:
+            elapsed[0] += seconds
+            assert elapsed[0] < 3305
+            if mode == "recover" and len(s.pressed) == 1:
+                s.swap(2, label="Your turn")
+                s.swap(3, label="Move 19")
+            if mode == "stop":
+                p.halt()
+        p._check()
+    def twin():
+        if mode == "final check" and elapsed[0]:
+            s.swap(3, label="Move 1")
+        return s
+    s.on_press, s.twin, p._settle, p._rest = press, twin, lambda: None, wait
+    out = p.run("Play chess as White. Tell me who won when I get back.")
+    again = mode in ("advance", "recover")
+    assert s.pressed == ([1, 5] if again else [1]) and len(b.asked) == len(s.pressed)
+    if again or mode == "timeout":
+        assert out.status == "done" and ("Black resigned" if again else "White won on time") in out.on_return
+    else:
+        assert out.status == ("stopped" if mode == "stop" else "unproven")
+        assert not out.on_return and "White won" not in out.say
 
 
 def test_chess_opponent_wait_limit_is_per_turn(monkeypatch):

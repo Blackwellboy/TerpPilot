@@ -319,6 +319,10 @@ snooze = ["αναβολή [ξυπνητηριού]", "(ξύπνα|ξύπνησέ
 "leave the call" = ["(φύγε|βγες) από (την κλήση|τη συνάντηση)"]
 
 [el.says]
+"I asked Hermes to stop. Work already done may remain." = "Ζήτησα από το Hermes να σταματήσει. Ό,τι έχει ήδη γίνει μπορεί να παραμείνει."
+"Hermes is still working." = "Το Hermes δουλεύει ακόμα."
+"Hermes had already finished." = "Το Hermes είχε ήδη τελειώσει."
+"There is no active Hermes turn here to stop." = "Εδώ δεν εκτελείται κάποια εργασία του Hermes που να μπορώ να σταματήσω."
 "You have a reminder." = "Έχεις μια υπενθύμιση."
 "While others saw your screen: {}" = "Όσο άλλοι έβλεπαν την οθόνη σου: {}"
 "This comes from your phone." = "Αυτό έρχεται από το κινητό σου."
@@ -677,6 +681,11 @@ blank = "κενό"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Η ζωντανή φωνή του πλάνου σου εξαντλήθηκε προς το παρόν, γι' αυτό η κλήση χρησιμοποιεί τη φωνή του ίδιου του υπολογιστή."
 
 [el.cards]
+"Send to Hermes in T3 Code" = "Αποστολή στο Hermes στο T3 Code"
+"Send to Hermes Agent" = "Αποστολή στο Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Έναρξη νήματος με το Hermes στο T3 Code"
+"Start a chat in Hermes Agent" = "Έναρξη συνομιλίας στο Hermes Agent"
+"Stop Hermes in {}" = "Διακοπή του Hermes στο {}"
 "Send excerpts from {} to your model for a summary" = "Αποστολή αποσπασμάτων από {} στο μοντέλο σου για σύνοψη"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Αποστολή στο μοντέλο σου για σύνοψη αποσπασμάτων από {} μετά το τελευταίο μήνυμα που έγραψες σε κάθε συνομιλία"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Αποστολή αποσπασμάτων από όλες τις συνομιλίες των πρακτόρων σου {} στο μοντέλο σου για σύνοψη"
@@ -904,6 +913,8 @@ blank = "κενό"
 "Copy a table with the formula \"{}\" in it" = "Να αντιγράψω έναν πίνακα με τον τύπο \"{}\""
 
 [el.about]
+"Hermes can use its own tools in this folder." = "Το Hermes μπορεί να χρησιμοποιήσει τα δικά του εργαλεία σε αυτόν τον φάκελο."
+"Work already done will remain" = "Ό,τι έχει ήδη γίνει θα παραμείνει"
 "Corrections: {}" = "Διορθώσεις: {}"
 "Quick ways: {}" = "Γρήγοροι τρόποι: {}"
 "What you told me to remember stays" = "Όσα μου ζήτησες να θυμάμαι μένουν"

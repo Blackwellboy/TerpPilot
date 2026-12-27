@@ -141,8 +141,19 @@ def own(window, row, kind=""):
 
 def under(hwnd, x, y):
     """The innermost visible part of this window at a point, whatever lies over the window."""
-    hits = [h for h in children(hwnd) if u.IsWindowVisible(h) and (lambda r: r[0] <= x < r[2] and r[1] <= y < r[3])(rect(h))]
-    return min(hits, key=lambda h: (lambda r: (r[2] - r[0]) * (r[3] - r[1]))(rect(h)), default=hwnd)
+    best, bounds, area = hwnd, None, None
+    for h in children(hwnd):
+        if not u.IsWindowVisible(h):
+            continue
+        box = left, top, right, bottom = rect(h)
+        if not (left <= x < right and top <= y < bottom):
+            continue
+        size = (right - left) * (bottom - top)
+        # A Tk canvas can fill its parent exactly. Deliver to that child,
+        # preserving the original order for overlapping sibling windows.
+        if area is None or size < area or (box == bounds and u.IsChild(w.HWND(best), w.HWND(h))):
+            best, bounds, area = h, box, size
+    return best
 
 
 def tap(hwnd, x, y):

@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable
 
 from . import __version__, login
-from .core import Trouble
+from .core import Down, Halt, Trouble
 from .app import Assistant, sentence, trace
 
 log = logging.getLogger("terp")
@@ -36,10 +36,12 @@ class Face:
             from .ui import Ui
             ui = Ui(self.names, look=self.look, do=self.do)
         self.ui, self.up = ui, True
+        self.checking, self.before = threading.Lock(), None     # the sound check, and the microphone and the loudness of the voice before the last one
         self.asked = 0.0
         self.now: tuple = ()
         self.loud = self.speaking = False
         ui.on_submit, ui.on_stop, ui.on_talk, ui.on_quit = app.said, app.stop, app.toggle, app.quit
+        ui.on_open = lambda: app.show("home")
         ui.on_setting = self.setting
         ui.on_require_manual = app.require_manual
         app.watch(self.sync)
@@ -50,7 +52,7 @@ class Face:
 
     def run(self) -> None:
         try:
-            if not self.app.settings.get("ready") and not self.app.parts.tests:
+            if self.app.needs_setup:
                 self.ui.first_start()
             elif not self.quiet:
                 self.ui.open_settings("home")
@@ -69,8 +71,14 @@ class Face:
             if self.app.state()["phase"] == "holding" and self.app.manual_approval.is_set():
                 return                                    # keep the approval buttons available
             self.ui.show("typing")
+        elif page == "settings":
+            self.ui.open_settings("brain")              # the tray's Settings entry, even before Done
+        elif page in ("brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about"):
+            self.ui.open_settings(page)
+        elif self.app.needs_setup:
+            self.ui.first_start()                       # Talk or a second launch before Done
         else:
-            self.ui.open_settings(page if page in ("home", "brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about") else "home")
+            self.ui.open_settings("home")
 
     def sync(self) -> None:
         s = self.app.state()
@@ -180,6 +188,8 @@ class Face:
             from .voice import ears
             here = ears.installed()
             return [dict(id="", title="What suits this PC" if here else "None yet: choose one to download")] + [dict(id=e, title=self.title(ears, e)) for e in here] + self.others(ears, here) + [dict(id="off", title="None: I only type")]
+        if what == "sound_before":
+            return bool(self.before)
         if what == "mics":
             from .voice import mic
             return [dict(id="", title="The one the system uses")] + [dict(id=m.name, title=m.title) for m in mic.devices()]
@@ -260,7 +270,6 @@ class Face:
         except Trouble as e:
             return sentence(e)
         except Exception as e:
-            from .core import Down
             if isinstance(e, Down):
                 return sentence(e)
             log.error("window %s: %s", what, trace(e))
@@ -299,6 +308,10 @@ class Face:
             from .wiring import voice_settings
             v.change(**dict(voice_settings(app.settings), voice_name=str(m.get("voice") or "")))
             v.say("Hi, this is how I sound.")
+        elif what == "sound_check":
+            return self.sound_check()
+        elif what == "sound_back":
+            return self.sound_back()
         elif what == "set_key":
             from .brains import keys
             slot = self.slot(m["slot"])
@@ -310,9 +323,9 @@ class Face:
             from . import brains
             from .brains import keys
             at, found = brains.models(m["address"], keys.key_get(self.slot("server")) if keys.key_where(self.slot("server")) else "")
-            if at != m["address"]:
-                self.names.set("server_address", at)
-            return [x["id"] for x in found] or "There is a server, but no model on it."
+            # The settings page may have changed while the server answered.
+            # Let that page decide whether this address still belongs to it.
+            return dict(address=at, names=[x["id"] for x in found]) if found else "There is a server, but no model on it."
         elif what == "sign_in":
             from . import brains
             if not brains.sign_in(m["brain"]):
@@ -325,6 +338,94 @@ class Face:
         else:
             return "That is not possible here."
         return ""
+
+    def sound_back(self) -> dict | str:
+        if not self.checking.acquire(blocking=False):
+            return "Please wait for the current sound check to finish."
+        try:
+            if not self.before:
+                return ""
+            if self.app.open or self.app.closing or self.app._nobody():
+                return "Please finish the call and unlock the screen before putting the level back."
+            source, original, applied = self.before
+            source.back()
+            if applied != original:
+                self.app.settings.set_if({"voice_level": applied}, voice_level=original)
+            self.before = None
+            return dict(voice=self.app.settings.get("voice_level", 100))
+        finally:
+            self.checking.release()
+
+    def sound_check(self) -> dict | str:
+        """Only commit a check that still owns the microphone, voice and cancellation ticket."""
+        from .voice import check
+        app, v = self.app, self.app.parts.voice
+        if not v:
+            return app.parts.why("voice") or "There is no voice here."
+        if app.open:
+            return "Hang up first, then try again."
+        if not self.checking.acquire(blocking=False):
+            return "It is running already."
+        ticket = source = None
+        returned = False
+        try:
+            ticket = app.begin_sound_check()
+            mic, voice = app.settings.get("mic", ""), app.settings.get("voice_level", 100)
+            applied = voice
+
+            def busy():
+                return (ticket.is_set() or app.open or app.busy or app.locked or app.closing or app.over.is_set()
+                        or v is not app.parts.voice or v.speaking or v.pending or app.settings.get("mic", "") != mic)
+
+            if app._nobody() or busy():
+                raise Halt()
+            end = time.monotonic() + 30
+            while not v.tongue.up.wait(.05):
+                if busy():
+                    raise Halt()
+                if time.monotonic() >= end:
+                    return "The voice is still starting. Please try again later."
+            source = check.Source(mic)
+            got = check.run(v.tongue.engine, source, voice, stopped=busy)
+            returned = True
+            if busy() or app.settings.get("voice_level", 100) != voice:
+                raise Halt()
+            if got.voice != voice:
+                app.settings.set_if(dict(mic=mic, voice_level=voice), voice_level=got.voice)
+                applied = got.voice
+            if busy():
+                raise Halt()
+            app.end_sound_check(ticket, commit=True)
+            if got.changed:
+                self.before = source, voice, applied
+            return dict(say=got.say, back=bool(self.before), voice=got.voice)
+        except Exception as e:
+            # check.run handles its own rollback. A later cancellation or a
+            # failed settings write means the successful result also needs one.
+            if source is not None and (source.changed or applied != voice):
+                if returned:
+                    try:
+                        source.back()
+                    except (Down, Trouble) as failure:
+                        e = failure
+                    if applied != voice:
+                        try:
+                            app.settings.set_if(dict(voice_level=applied), voice_level=voice)
+                            applied = voice
+                        except Trouble as failure:
+                            e = failure
+                if source.changed or applied != voice:
+                    self.before = source, voice, applied
+                    return dict(say="I couldn’t put the sound settings back. Please check them or try Put it back.", back=True)
+            if isinstance(e, Halt):
+                return "The sound check stopped. I kept no changes."
+            if isinstance(e, (Down, Trouble)):
+                return sentence(e)
+            raise
+        finally:
+            if ticket is not None:
+                app.end_sound_check(ticket)
+            self.checking.release()
 
     def try_brain(self) -> str:
         """Does it answer? With a brain of its own, so that a job that runs is not disturbed."""

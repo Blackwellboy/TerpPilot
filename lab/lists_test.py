@@ -259,21 +259,28 @@ def brain():
 def app_():
     """Through the real session: the queue, the planner, the yes, the answer."""
     import soak_test as soak, app, parts
+    from contextlib import closing, contextmanager
+    @contextmanager
     def session():
         soak.how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = "none", "off", ["lists", "memory", "privacy"]
-        s = app.Session(soak.push, set(), soak.OUT / "data/calls"); s.desktop.current = lambda: None; s.told_ = []; real = s.tell; s.tell = lambda text: (s.told_.append(text), real(text)); return s
-    s = session(); ask = lambda text: soak.ask(s, text)[:2]; f = soak.OUT / "data/lists/Shopping list.txt"; calls = lambda: len([m for m in soak.got("claude") if "Warm up" not in m["what"]]); was = calls()
-    check("added, and said out loud", ask("Add milk and eggs to my shopping list.") == ("done", "Added milk and eggs to your shopping list.") and s.told_ == ["Added milk and eggs to your shopping list."] and f.read_bytes() == b"milk\r\neggs\r\n", s.told_)
-    check("the ears know it is finished", reflex.shaped("add milk to my shopping list") and not reflex.shaped("take a note: call the plumber")); check("read", ask("what's on it?")[1] == "2 things on your shopping list: milk and eggs.")
-    log = next((soak.OUT / "data/calls").glob("*.jsonl")).read_text("utf-8"); check("what is on it is not in the log of the answer", "2 things on your" not in log and "Looked at your shopping list" in log, log[-600:])
-    r = soak.later(s, "clear the list"); check("clearing puts the question on the card", soak.until(lambda: s.pending) and "Clear your shopping list" in s.pending["what"] and "milk\neggs" in s.pending["item"], s.pending); s.answer(False, "click"); check("no", r(10)[1] == "Okay, I left your shopping list alone." and f.read_bytes() == b"milk\r\neggs\r\n")
-    r = soak.later(s, "clear the list"); soak.until(lambda: s.pending); s.answer(True, "click"); check("yes", r(10)[1] == "Cleared your shopping list." and f.read_bytes() == b""); check("undo that", ask("undo that")[0] == "done" and f.read_bytes() == b"milk\r\neggs\r\n", f.read_bytes())
-    check("all of it without a model", calls() == was, calls() - was)
-    soak.how(steps=[dict(do="list", act="add", list="shopping", items=["flour", "sugar"]), dict(do="done", say="They are on it.")]); check("the model's own step", ask("put what I need for pancakes on my shopping list")[1] == "They are on it." and f.read_bytes().endswith(b"flour\r\nsugar\r\n"), f.read_bytes())
-    check("and it was told which lists there are", any("His lists: shopping (2)" in m["what"] for m in soak.got("claude"))); soak.how()
-    check("an answer and then something else: the second half is not lost", ask("What's on my shopping list and tell me a joke")[1] == "Fine.")
-    check("both halves", ask("add tea to my shopping list and tell me a joke")[1] == "Fine." and b"tea" in f.read_bytes()); check("after a restart it is all there", (s := (s.close(), session())[1]) and s.host.addons["lists"].items("shopping") == ["milk", "eggs", "flour", "sugar", "tea"], f.read_bytes())
-    ask("add rum to my shopping list"); held = s.host.addons["privacy"].lately(time.time() - 5); check("forget the last minutes, through the real part for it", not held and b"rum" not in f.read_bytes() and b"milk" in f.read_bytes(), (held, f.read_bytes()))
+        with closing(app.Session(soak.push, set(), soak.OUT / "data/calls")) as s:
+            s.desktop.current = lambda: None; s.told_ = []; real = s.tell; s.tell = lambda text: (s.told_.append(text), real(text))
+            yield s
+    with session() as s:
+        ask = lambda text: soak.ask(s, text)[:2]; f = soak.OUT / "data/lists/Shopping list.txt"; calls = lambda: len([m for m in soak.got("claude") if "Warm up" not in m["what"]]); was = calls()
+        check("added, and said out loud", ask("Add milk and eggs to my shopping list.") == ("done", "Added milk and eggs to your shopping list.") and s.told_ == ["Added milk and eggs to your shopping list."] and f.read_bytes() == b"milk\r\neggs\r\n", s.told_)
+        check("the ears know it is finished", reflex.shaped("add milk to my shopping list") and not reflex.shaped("take a note: call the plumber")); check("read", ask("what's on it?")[1] == "2 things on your shopping list: milk and eggs.")
+        log = next((soak.OUT / "data/calls").glob("*.jsonl")).read_text("utf-8"); check("what is on it is not in the log of the answer", "2 things on your" not in log and "Looked at your shopping list" in log, log[-600:])
+        r = soak.later(s, "clear the list"); check("clearing puts the question on the card", soak.until(lambda: s.pending) and "Clear your shopping list" in s.pending["what"] and "milk\neggs" in s.pending["item"], s.pending); s.answer(False, "click"); check("no", r(10)[1] == "Okay, I left your shopping list alone." and f.read_bytes() == b"milk\r\neggs\r\n")
+        r = soak.later(s, "clear the list"); soak.until(lambda: s.pending); s.answer(True, "click"); check("yes", r(10)[1] == "Cleared your shopping list." and f.read_bytes() == b""); check("undo that", ask("undo that")[0] == "done" and f.read_bytes() == b"milk\r\neggs\r\n", f.read_bytes())
+        check("all of it without a model", calls() == was, calls() - was)
+        soak.how(steps=[dict(do="list", act="add", list="shopping", items=["flour", "sugar"]), dict(do="done", say="They are on it.")]); check("the model's own step", ask("put what I need for pancakes on my shopping list")[1] == "They are on it." and f.read_bytes().endswith(b"flour\r\nsugar\r\n"), f.read_bytes())
+        check("and it was told which lists there are", any("His lists: shopping (2)" in m["what"] for m in soak.got("claude"))); soak.how()
+        check("an answer and then something else: the second half is not lost", ask("What's on my shopping list and tell me a joke")[1] == "Fine.")
+        check("both halves", ask("add tea to my shopping list and tell me a joke")[1] == "Fine." and b"tea" in f.read_bytes())
+    with session() as s:
+        check("after a restart it is all there", s.host.addons["lists"].items("shopping") == ["milk", "eggs", "flour", "sugar", "tea"], f.read_bytes())
+        soak.ask(s, "add rum to my shopping list"); held = s.host.addons["privacy"].lately(time.time() - 5); check("forget the last minutes, through the real part for it", not held and b"rum" not in f.read_bytes() and b"milk" in f.read_bytes(), (held, f.read_bytes()))
     check("no thread died", not soak.died, soak.died)
 
 

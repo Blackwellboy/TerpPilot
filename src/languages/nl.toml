@@ -263,6 +263,10 @@ snooze = ["sluimeren", "snooze", "snoozen", "(later|straks) (weer|nog eens|nog e
 "leave the call" = ["verlaat het gesprek", "verlaat de vergadering"]
 
 [nl.says]
+"I asked Hermes to stop. Work already done may remain." = "Ik heb Hermes gevraagd te stoppen. Wat al gedaan is, blijft mogelijk behouden."
+"Hermes is still working." = "Hermes is nog bezig."
+"Hermes had already finished." = "Hermes was al klaar."
+"There is no active Hermes turn here to stop." = "Hier is geen Hermes-taak bezig die ik kan stoppen."
 "You have a reminder." = "Je hebt een herinnering."
 "While others saw your screen: {}" = "Terwijl anderen je scherm zagen: {}"
 "This comes from your phone." = "Dit komt van je telefoon."
@@ -621,6 +625,11 @@ blank = "leeg vak"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "De live stem van je abonnement is voorlopig op, dus dit gesprek gebruikt de eigen stem van deze pc."
 
 [nl.cards]
+"Send to Hermes in T3 Code" = "Naar Hermes in T3 Code sturen"
+"Send to Hermes Agent" = "Naar Hermes Agent sturen"
+"Start a Hermes thread in T3 Code" = "Een thread met Hermes starten in T3 Code"
+"Start a chat in Hermes Agent" = "Een chat starten in Hermes Agent"
+"Stop Hermes in {}" = "Hermes stoppen in {}"
 "Send excerpts from {} to your model for a summary" = "Fragmenten uit {} naar je model sturen voor een samenvatting"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Fragmenten uit {} sinds je laatste bericht in elke chat naar je model sturen voor een samenvatting"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Fragmenten uit alle chats van je agenten {} naar je model sturen voor een samenvatting"
@@ -848,6 +857,8 @@ blank = "leeg vak"
 "Copy a table with the formula \"{}\" in it" = "Een tabel met de formule \"{}\" kopiëren"
 
 [nl.about]
+"Hermes can use its own tools in this folder." = "Hermes kan in deze map zijn eigen hulpmiddelen gebruiken."
+"Work already done will remain" = "Wat al gedaan is, blijft behouden"
 "Corrections: {}" = "Correcties: {}"
 "Quick ways: {}" = "Snelle manieren: {}"
 "What you told me to remember stays" = "Wat ik van je moest onthouden, blijft"

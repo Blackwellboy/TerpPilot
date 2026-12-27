@@ -473,6 +473,10 @@ snooze = ["(отложи|отложиш) [малко ](алармата|буди
 "leave the call" = ["(напусни|излез от) (разговора|срещата|обаждането)"]
 
 [bg.says]
+"I asked Hermes to stop. Work already done may remain." = "Помолих Hermes да спре. Вече свършената работа може да се запази."
+"Hermes is still working." = "Hermes още работи."
+"Hermes had already finished." = "Hermes вече беше приключил."
+"There is no active Hermes turn here to stop." = "Тук няма активна задача на Hermes, която да спра."
 "You have a reminder." = "Имаш напомняне."
 "While others saw your screen: {}" = "Докато други виждаха екрана ти: {}"
 "This comes from your phone." = "Това идва от телефона ти."
@@ -831,6 +835,11 @@ blank = "празно място"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Живият глас от твоя план засега е изчерпан, затова този разговор използва собствения глас на компютъра."
 
 [bg.cards]
+"Send to Hermes in T3 Code" = "Изпращане до Hermes в T3 Code"
+"Send to Hermes Agent" = "Изпращане до Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Започване на нова тема с Hermes в T3 Code"
+"Start a chat in Hermes Agent" = "Започване на чат в Hermes Agent"
+"Stop Hermes in {}" = "Спиране на Hermes в {}"
 "Send excerpts from {} to your model for a summary" = "Изпращане до твоя модел на откъси от {}, за да ги обобщи"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Изпращане до твоя модел на откъси от {} след последното ти съобщение във всеки чат, за да ги обобщи"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Изпращане до твоя модел на откъси от всички чатове на твоите агенти {}, за да ги обобщи"
@@ -1058,6 +1067,8 @@ blank = "празно място"
 "Copy a table with the formula \"{}\" in it" = "Копиране на таблица с формулата \"{}\""
 
 [bg.about]
+"Hermes can use its own tools in this folder." = "Hermes може да използва собствените си инструменти в тази папка."
+"Work already done will remain" = "Вече свършената работа ще се запази"
 "Corrections: {}" = "Поправки: {}"
 "Quick ways: {}" = "Бързи начини: {}"
 "What you told me to remember stays" = "Това, което ме помоли да запомня, остава"
