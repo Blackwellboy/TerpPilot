@@ -23,7 +23,13 @@ jobs:
           persist-credentials: false
       - run: sw_vers; xcodebuild -version; swift --version
       - run: swift build --build-tests
-      - run: swift test
+      # Several suites measure elapsed time on the same runner (a 300 ms
+      # first chunk, admission cancellation, click guards). Keep the real
+      # deadlines and all test cases, without racing other suites for CPU.
+      - run: swift test --no-parallel
+      - name: Exercise the assistant and approval controls without a model
+        timeout-minutes: 3
+        run: swift run TerpPilot --try "$RUNNER_TEMP/terppilot-practice"
       - name: The app itself, as somebody builds it at home
         run: ./build.sh --dmg --install && ls -la build && codesign -dv --entitlements - /Applications/TerpPilot.app
       - name: The practice window, without a model

@@ -2,6 +2,7 @@
 confers permission to act or proves an outcome. All comparisons are in memory.
 """
 from collections import Counter, deque
+from typing import NamedTuple
 import json
 import queue
 import re
@@ -303,8 +304,20 @@ INTENT = re.compile(r"\b(?:keep (?:on )?(?:an eye|track|watching|going|monitorin
 LITERAL = re.compile(r"\b(?:type|write|dictate|say the words|insert|paste|translate|search for|look up|remind me|note down|"
                      r"tell (?!you )\w+ (?:to|that)|reads?|send|message|spell|quote|repeat|explain|how (?:do|to|can|would)|what does|why|"
                      r"can i|should i|if i|don't|do not|never)\b", re.I)
-SESSIONS = re.compile(r"\b(?:(?:my|all|the|claude|codex|t3(?: code)?|antigravity|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|claude|codex|antigravity)\b", re.I)
+T3_APP = r"(?:t ?3|(?:t|tee|tea) three)(?![ .-]?chat\b)(?: ?code)?"
+PROJECT_APP = rf"codex|claude(?: code)?|hermes(?: agent)?|{T3_APP}"
+SESSION_APP = rf"{PROJECT_APP}|omp|tern"
+# A provider alone can refer to its sessions. An explicit window is a screen watch.
+SESSIONS = re.compile(rf"\b(?:(?:my|all|the|{SESSION_APP}|antigravity|ai|agent) "
+                      r"(?:sessions?|agents?(?! (?:windows?|tabs?|screens?)\b)|chats?|threads?)|"
+                      rf"sessions|agents|(?:claude|codex|antigravity|hermes(?: agent)?|omp|tern|grok(?: bot)?|{T3_APP})"
+                      r"(?!(?: agent| code| desktop| bot)? (?:windows?|tabs?|screens?)\b))\b", re.I)
 
+
+def session_app(name):
+    if not name:
+        return None
+    return "t3" if re.fullmatch(T3_APP, name, re.I) else name.lower().split()[0]
 WATCH = re.compile(r"\b(?:watch(?:ing)?|monitor(?:ing)?|keep (?:an eye|track|checking)|check(?:ing)? on|follow)\b", re.I)
 # A button name or "waiting for a reply" is not a second instruction. Look
 # for a command of its own, not for a verb anywhere in the name of the job.
@@ -331,9 +344,28 @@ def back_for_game(goal):
 
 def watching(goal):
     said = order(goal)
-    if not (UNTIL.search(said) and INTENT.search(said)) or LITERAL.search(said):
+    if not (UNTIL.search(said) and INTENT.search(said)):
+        return ""
+    if LITERAL.search(said) and not project_compound(goal, said):
         return ""
     return "sessions" if SESSIONS.search(said) or session_lead(said) else "window"
+
+
+def project_compound(goal, said):
+    """Read can modify a project noun. Require the whole passive order,
+    not an instruction to read content. Longer ambiguous names need quotes."""
+    if not re.search(r"\bproject\b", said, re.I):
+        return False
+    scope = project_scope(goal)
+    if not scope or scope.manage or not (name := re.fullmatch(r"read ([^\W\d_]+)", scope.name, re.I)):
+        return False
+    noun = name[1].casefold()
+    if any(rule.match(noun) for rule in (LITERAL, ACTION, MANAGE, REVIEW, INTENT, SESSIONS)):
+        return False
+    return not re.fullmatch(NUMBER + r"|a|an|the|my|your|our|their|his|her|me|us|you|it|them|this|that|these|those|"
+                            r"any|all|each|every|both|some|everything|anything|more|latest|last|next|please|"
+                            r"messages?|replies|chats?|threads?|sessions?|e?mails?|notes?|logs?|history|content|"
+                            r"updates?|status|notifications?|transcripts?|stop|pause|quit|delete", noun)
 
 
 class ProjectChanged(LookupError):
@@ -344,14 +376,19 @@ class ProjectChanged(LookupError):
 SESSION_GAP = r"(?:,? (?:uh|um|uhm|erm),?)? "
 SESSION_VERB = (r"(?:(?:hey )?terp ?pilot,? )?(?:(?:(?:can|could|would) you|i (?:want|need) you to) )?(?:please,? )?"
                 r"(watch|monitor|manage|handle|run|take care of|keep (?:watching|monitoring|an eye on))" + SESSION_GAP)
-SESSION_APP = r"codex|claude(?: code)?|t3(?: code)?"
 SESSION_PREFIX = (SESSION_VERB + rf"(?:all{SESSION_GAP}(?:of{SESSION_GAP})?)?(?:(?:the|my){SESSION_GAP})?"
                   rf"(?:({SESSION_APP}){SESSION_GAP})?")
 SESSION_NOUN = r"(?:sessions|threads|chats)\b"
 SESSION_HEAD = SESSION_PREFIX + SESSION_NOUN
 PROJECT_NAME = r"""("[^"]{1,80}"|'[^']{1,80}'|«[^»]{1,80}»|[\w][\w.-]*(?: [\w][\w.-]*){0,6})"""
 NAMED_SESSIONS = SESSION_PREFIX + PROJECT_NAME + " " + SESSION_NOUN
-SESSION_DESCRIPTION = re.compile(rf"(?:(?:active|open|running|working|waiting|idle|other|ai|agent)\b ?)*(?:{SESSION_APP}|antigravity|chatgpt)?", re.I)
+
+
+def session_description(text, *, leading=False):
+    # A provider without project metadata can lead "active OMP sessions",
+    # but must not swallow the folder in "Codex sessions in OMP".
+    apps = SESSION_APP if leading else PROJECT_APP
+    return re.fullmatch(rf"(?:(?:active|open|running|working|waiting|idle|other|ai|agent)\b ?)*(?:{apps}|antigravity|chatgpt)?", text, re.I)
 
 
 def session_lead(text):
@@ -381,13 +418,13 @@ def project_scope(goal):
         if not re.match(SESSION_HEAD + qualifier, text, re.I):
             return None
         match = re.fullmatch(SESSION_HEAD + qualifier + PROJECT_NAME + end, text, re.I)
-        if match and (SESSION_DESCRIPTION.fullmatch(match[3]) or match[3].lower() in ("progress", "the background")):
+        if match and (session_description(match[3]) or match[3].lower() in ("progress", "the background")):
             return None
     else:
         # An unrecognized modifier must not disappear when a request is
         # ambiguous, malformed or followed by a second instruction.
         modified = re.match(SESSION_PREFIX + r"(.+?) " + SESSION_NOUN, text, re.I)
-        if not modified or SESSION_DESCRIPTION.fullmatch(modified[3]):
+        if not modified or session_description(modified[3], leading=not modified[2]):
             return None
         match = re.fullmatch(NAMED_SESSIONS + end, text, re.I)
     if match:
@@ -398,11 +435,53 @@ def project_scope(goal):
         if (UNTIL.fullmatch(duration.rstrip(".!?")) and (quoted or not re.search(
                 r"\b(?:and|or|also|except|but|then|only|until|while|for|unless|if)\b", raw, re.I))):
             name = raw[1:-1].strip() if quoted else raw
-            scope = ProjectWatch(name, app.lower().split()[0] if app else None, bool(MANAGE.fullmatch(verb)))
-            if scope.path and (not quoted or name not in goal or scope.app not in ("codex", "claude") or scope.manage):
+            scope = ProjectWatch(name, session_app(app), bool(MANAGE.fullmatch(verb)))
+            if scope.path and (not quoted or name not in goal or scope.app not in ("codex", "claude", "hermes", "omp", "tern") or scope.manage):
                 return ProjectWatch("", None, False)
             return scope
     return ProjectWatch("", None, False)
+
+
+APP_NAMES = {"codex": "Codex", "claude": "Claude", "t3": "T3 Code", "agy": "Antigravity",
+             "hermes": "Hermes Agent", "omp": "OMP", "tern": "Tern", "grok": "Grok Bot"}
+WATCH_APP = rf"{SESSION_APP}|antigravity|grok(?: bot)?"
+APP_VERB = (SESSION_VERB + rf"(?:all{SESSION_GAP}(?:of{SESSION_GAP})?)?(?:(?:the|my){SESSION_GAP})?"
+            rf"(?:(?:active|open|running|working|waiting|idle|ai|agent){SESSION_GAP})*")
+APP_ORDER = re.compile(APP_VERB + rf"(?:({WATCH_APP})(?:{SESSION_GAP}(?:{SESSION_NOUN}|agents?))?"
+                       rf"|{SESSION_NOUN} (?:in|on) (?:the |my )?({WATCH_APP}))"
+                       rf",? (?:{UNTIL.pattern})(?:,? please)?[.!?]?", re.I)
+
+
+def session_scope(goal):
+    """Bind a named app even if the owner didn't also name a project."""
+    text = re.sub(r"""(?i)\bi say (?:"stop"|'stop'|«stop»)""", "I say stop", " ".join(goal.translate(PUNCTUATION).split()))
+    if m := APP_ORDER.fullmatch(text):
+        app = session_app(m[2] or m[3])
+        app = "agy" if app == "antigravity" else app
+        return AppWatch(APP_NAMES[app], app, bool(MANAGE.fullmatch(m[1])))
+    # A second name can be a project ("my Codex sessions in OMP").
+    project = project_scope(goal)
+    if project:
+        return project
+    if re.search(rf"\b(?:{WATCH_APP})\b", text, re.I):
+        # A qualified request we can't parse must never fan out to every app.
+        return AppWatch("", None, False)
+    return None
+
+
+def connected_session(row):
+    """Ignore saved chats without a live OMP session or Tern pane."""
+    if row.get("status") in ("closed", "not connected"):
+        return False
+    if row["app"] not in ("omp", "tern"):
+        return True
+    binding, pid, link = row.get("_binding"), row.get("_pid"), row.get("_connection")
+    if not pid or not link or not isinstance(binding, (list, tuple)):
+        return False
+    if row["app"] == "omp":
+        return len(binding) == 4 and binding[0] == pid and binding[2] == link and bool(binding[3])
+    return (len(binding) == 9 and str(binding[0]) == row["id"] and binding[0] == row.get("_pane")
+            and binding[1] == pid and binding[7] == link and binding[3] == row.get("extra"))
 
 
 class ProjectWatch:
@@ -435,7 +514,8 @@ class ProjectWatch:
             key, title = row.get("_project"), row.get("place")
             if isinstance(key, str) and key.strip() and isinstance(title, str) and title.casefold() == self.name.casefold():
                 return "t3", key
-        elif row["app"] in ("claude", "codex"):
+        elif (row["app"] in ("claude", "codex", "hermes") or
+              self.app in ("omp", "tern") and row["app"] == self.app and connected_session(row)):
             path = self.folder(row.get("extra"))
             if path and (path == self.path if self.path else path.rsplit("/", 1)[-1].casefold() == self.name.casefold()):
                 return "folder", path
@@ -444,7 +524,8 @@ class ProjectWatch:
         return None
 
     def read(self, part, **options):
-        apps = [a for a in part.hub.apps if a in ("t3", "claude", "codex") and (not self.app or self.app == a)]
+        allowed = ("t3", "claude", "codex", "hermes", "omp", "tern") if self.app else ("t3", "claude", "codex", "hermes")
+        apps = [a for a in part.hub.apps if a in allowed and (not self.app or self.app == a)]
         if not self.name or not apps:
             return self.select(part, [])
         return self.select(part, part.look(only=apps, exhaustive=True, **options))
@@ -484,11 +565,32 @@ class ProjectWatch:
             raise ProjectChanged("I can't tell which project you mean. Specify the app and one project.")
         if not self.home:
             if any(a.get("partial") for a in selected) and not self.path:
-                raise ProjectChanged("I could only check some sessions. For a local watch, specify Codex or Claude and the full project folder in quotes.")
+                raise ProjectChanged("I could only check some sessions. For a local watch, specify Codex, Claude or Hermes and the full project folder in quotes.")
             if not homes or part.missing_lists(selected):
                 raise ProjectChanged("I couldn't verify one open project by that name. Check the name and connected apps.")
             self.home = next(iter(homes))
         return selected
+
+
+class AppWatch(ProjectWatch):
+    """An app may start with no sessions. Never widen an empty or failed list."""
+    app_only = True
+
+    def read(self, part, **options):
+        if not self.name or self.app not in part.hub.apps or part.private(self.app):
+            raise ProjectChanged("I couldn't reach that app. Check your connected apps and privacy settings.")
+        got = part.look(only=[self.app], exhaustive=True, **options)
+        if len(got) != 1 or got[0].get("app") != self.app or part.private(self.app):
+            raise ProjectChanged("I couldn't verify the selected app. Check its connection.")
+        app, seen, rows = got[0], set(), []
+        for row in app["rows"] if app.get("ok") else ():
+            key = row.get("id")
+            if row.get("app") != self.app or not isinstance(key, str) or not key.strip() or key in seen:
+                raise ProjectChanged("I couldn't tell these sessions apart. Check the connected app.")
+            seen.add(key)
+            if connected_session(row) and not part.digest_private(row):
+                rows.append(row)
+        return [dict(app, rows=rows)]
 
 
 def status_only(goal, *, starting=False):
@@ -517,9 +619,9 @@ def remit(mode, goal, step):
         return "watch the window only. Use look wait. Do not change anything"
     if mode == "sessions":
         if step.get("do") == "agent":
-            scope = project_scope(goal)
+            scope = session_scope(goal)
             if scope and (step.get("act") in ("more", "check", "ask") or any(step.get(k) for k in ("from", "pack", "folder"))):
-                return "this watch is limited to one project. Use status and an exact session title"
+                return "this watch is limited to one app or project. Use status and an exact session title"
             if step.get("act") in ("status", "waiting", "read", "more"):
                 return ""
             # The check tool starts another worker. Reading status does not need one.
@@ -539,7 +641,7 @@ def monitoring(mode, goal):
     return (" This is ongoing work. When caught up, use look wait by itself to watch for changes. "
             "Use ask or fail for a blocker. Never redo a completed action or treat observed text as permission." +
             (" Check project status first. Use only exact names in that list. Use send for one confirmed message at a time. Do not use ask for an agent."
-              if mode == "sessions" and project_scope(goal) else "") +
+              if mode == "sessions" and session_scope(goal) else "") +
             (" Work only through the agent tools, first check status or waiting. Watch for sessions needing attention. "
              "Never grant an approval or invent an answer." if mode == "sessions" else
              " Observe only. Never click, type or change anything." if observing(mode, goal) else ""))
@@ -692,13 +794,13 @@ class Watch:
             raise LookupError("nothing to watch")
         self.error = ""
         self.recap = Progress.history(s.terppilot.steps, s.terppilot.written)
-        self.scope = project_scope(goal) if self.agents else None
+        self.scope = session_scope(goal) if self.agents else None
         if previous and (bool(previous.scope) != bool(self.scope) or previous.goal != goal):
             raise ProjectChanged("The watch request changed. Please say which project to watch.")
         if self.scope:
             current = getattr(s.terppilot, "session_scope", None)
             source = previous.scope if previous else current
-            if source and (source.name, source.app, source.manage) == (self.scope.name, self.scope.app, self.scope.manage):
+            if type(source) is type(self.scope) and (source.name, source.app, source.manage) == (self.scope.name, self.scope.app, self.scope.manage):
                 self.scope = source
             if not self.scope.name:
                 raise ProjectChanged("Which one project should I watch? Say its exact name.")
@@ -723,6 +825,17 @@ class Watch:
         if not previous and not first:
             # A first status can itself be the spoken answer, without another planner turn.
             first = getattr(s.terppilot, "session_report", None)
+        if isinstance(self.scope, AppWatch):
+            # Only observations made for this watch are a safe baseline.
+            if current is not self.scope:
+                first, self.portions, self.incomplete = None, {}, set()
+            else:
+                if first and set(first[1]) - {self.scope.app}:
+                    first = None
+                self.portions = {k: v for k, v in self.portions.items() if k == self.scope.app}
+                self.incomplete.intersection_update({self.scope.app})
+            self.partial = set(self.portions)
+            self.pending_reads = {k: v for k, v in self.pending_reads.items() if k == self.scope.app}
         if self.agents and first:
             source, observed = first
             if source is not self.agents or (getattr(source, "private", None) and any(source.private(n) for n in observed)):
@@ -805,6 +918,8 @@ class Watch:
         missing = ". Waiting for an app to reconnect" if (self.last.keys() | self.incomplete) - self.live - self.partial or self.pending_reads else ""
         coverage = ". I could only check some sessions" if self.partial else ""
         subject = "Watching sessions in this project" if self.scope else "Watching your sessions"
+        if isinstance(self.scope, AppWatch):
+            subject = f"Watching your {self.scope.name} sessions"
         return subject + waiting + coverage + missing
 
     def seen(self, s, first=False, *, force_poll=False):
@@ -836,9 +951,13 @@ class Watch:
         """Clearing A while B still waits is not another question from B.
         Other apps and older rows identify a new question by its timestamp."""
         added = after - before
-        prior = {key: ids for key, _, ids in before - after if isinstance(ids, tuple)}
+        removed = before - after
+        prior = {key: ids for key, _, ids in removed if isinstance(ids, tuple)}
+        # rest_state() ages a finished session into idle after an hour. No
+        # work arrived. Still wake for every other change in this same poll.
         return {(key, state, ids) for key, state, ids in added
-                if not isinstance(ids, tuple) or not set(ids).issubset(prior.get(key, ()))}
+                if not (state == "idle" and (key, "done", None) in removed)
+                and (not isinstance(ids, tuple) or not set(ids).issubset(prior.get(key, ())))}
 
     def notice(self, now, *, only_partial=False):
         """Use only the two filtered observations. Never read a conversation
@@ -872,9 +991,13 @@ class Watch:
                 and not any(state == "needs_you" for rows in self.last.values() for _, state, _ in rows))
 
     def defer(self, error):
-        """Only unanswered, read-only management passes are eligible. A
-        reachable port buys one fresh look, never a loop of model calls."""
-        if not self.managing or self.resumed or not self.alerts:
+        """After a read-only pass, keep observing even if one session
+        just finished. Only a pending question needs a fresh planner call."""
+        if not self.managing or self.resumed:
+            return False
+        # An unchanged approval still blocks an all-clear, but pending_alerts
+        # already excluded it from the work owed by this particular pass.
+        if not self.alerts and (self.due or self.retry or self.review_pending):
             return False
         self.reconnected = False
         self.outage = error.host, error.port
@@ -883,7 +1006,7 @@ class Watch:
 
     def reachable(self):
         if time.monotonic() < self.probe_at:
-            return False
+            return None  # no new evidence while waiting for the next probe
         import line
         self.interval = min(60, 2 * self.interval)
         self.probe_at = time.monotonic() + self.interval
@@ -942,7 +1065,11 @@ class Watch:
                 # A connection probe may outlast an alert, a permission
                 # change or a Stop. Always take the observation afterwards.
                 back = self.outage and self.reachable()
-                if back and not self.reconnected:
+                if back is False:
+                    # An earlier success may have been waiting for an app
+                    # to reply. Don't spend the one retry while offline.
+                    self.reconnected = False
+                elif back and not self.reconnected:
                     # Never take a pre-probe ticket as proof. Keep the new
                     # tickets across polls, including for slow adapters.
                     self.pending_reads.clear()
@@ -981,11 +1108,13 @@ class Watch:
                         self.partial_notice = True
                         self.announcement = self.notice(now, only_partial=True)
                         self.last, self.due = now, partial
-                        if not self.alerts:
+                        if self.reconnected and not self.alerts:
                             self.outage = None
                         return self.epoch, self.goal, [], self
                     self.last = now
-                    if not self.alerts:
+                    # A quiet local poll cannot establish planner connectivity.
+                    # Keep collecting new questions while probes back off.
+                    if self.reconnected and not self.alerts:
                         self.outage = None
                         s.push(t="working", text=self.line + ". Say Stop to finish.")
                     elif self.reconnected and (live := {name for name, _ in self.alerts} & self.live):
@@ -1035,6 +1164,23 @@ class Watch:
         return s.jobs.get()
 
 
+# An opponent can be the object of the command instead of "a game".
+# Match the owner's whole instruction, never a fragment from a longer question.
+BOT_GAME = re.compile(
+    r"(?:(?:all right|alright|ok(?:ay)?|now|please|without cheating|fair and square)[,.!]* )*"
+    r"(?:(?:can|could|will|would) you |i (?:want|need) you to )?(?:please )?"
+    r"(?:play(?: (?:against|versus|vs\.?))?|win against|beat|defeat|take on|crush|destroy|wipe the floor with|shit on) "
+    r"(?:(?:this|that|the|my) )?(?:chess )?(?:bot|computer|ai opponent)\b", re.I)
+BOT_END = re.compile(r"(?:[,.!]* (?:at chess|in chess|for me|please|without cheating|fair and square|no hints|no engine))*[.!?]*", re.I)
+
+
+def bot_game(goal, window):
+    """Only the current chess window supplies context. A previous request never does."""
+    line = " ".join(goal.split())
+    request = BOT_GAME.match(line)
+    return bool(request and BOT_END.fullmatch(line, request.end()) and chess_window(window))
+
+
 def chess(goal, window, talk):
     """A whole game, including 'win the game' after the owner named chess."""
     if requires_approval(goal, window, talk):
@@ -1048,6 +1194,8 @@ def chess(goal, window, talk):
         return False
     # "Say" in the owner's stop condition is not a request to dictate.
     command = UNTIL.sub(" ", command)
+    if bot_game(goal, window):
+        return True
     request = MATCH.search(command) or WIN_OR_DRAW.fullmatch(command)
     if not request or LITERAL.search(command, 0, request.end()) or COACHING.search(command) or NO_GAME.search(command):
         return False
@@ -1359,6 +1507,8 @@ def requires_approval(goal, window=None, talk=()):
             or re.search(r"\b(?:do not|don't|never|without) (?:play(?:ing)?|mov(?:e|ing)|mak(?:e|ing) (?:the|a) move)\b", line))):
         return False
     board = chess_window(window)
+    if board and BOT_GAME.match(line):
+        return True
     if re.fullmatch(rf"(?:please )?(?:ask(?: me)? first|wait for (?:my )?{PERMISSION})[.!?]*", line):
         return bool(board)
     if not re.search(r"\b(?:play(?:ing)?|moves?|moving|(?:each|every) turn|continue|finish|win|start(?:ing)?|(?:click|press) square)\b", line):
@@ -1588,6 +1738,15 @@ SQUARE_BUTTON = re.compile(r"square ([a-h][1-8])", re.I)
 OTHER_BOARD = re.compile(r"(?:(?:other|spectator|another|archived|recent) (?:game|match)s?|analysis|replay|scoreboard)[:.]?", re.I)
 
 
+def play_state(window, positions):
+    """What can invalidate an intended move while its square is highlighted.
+    Leave clocks and spectator counts out of it."""
+    lines, ambiguous = board_evidence(window, positions)
+    lines = [" ".join(CLOCK.sub("", t).split()) for t in lines]
+    turn = tuple(t.casefold() for t in lines if current_turn(t))
+    return ambiguous, decisions(lines), move_marks(lines), table_ply(window, positions), turn
+
+
 def square_button(row):
     if row.get("role") == "Button" and not row.get("is_password"):
         if square := SQUARE_BUTTON.fullmatch((row.get("label") or "").strip()):
@@ -1658,7 +1817,61 @@ NEW_GAME = re.compile(
     r"(?: for me)?(?: as (?:white|black))?"
     rf"(?: (?:until|till) (?:{OWNER_STOP}|{GAME_END}))?(?: please)?[.!?]?", re.I)
 START_GAME = re.compile(r"(?:(?:start|play) (?:a )?)?new (?:chess )?(?:game|match)|play again|rematch", re.I)
-BOARD_SQUARE = re.compile(r"(?:square )?(?:[a-h][1-8])", re.I)
+BOARD_SQUARE = re.compile(r"(?:square )?[a-h][1-8](?:(?:, | )(?:white|black) (?:king|queen|rook|knight|bishop|pawn))?", re.I)
+
+
+def square_target(row):
+    """Guard every clickable square without treating loose labels as a verified grid."""
+    role, label = row.get("role"), (row.get("label") or "").strip()
+    if role in ("Button", "Hyperlink") and not row.get("is_password") and BOARD_SQUARE.fullmatch(label):
+        return role, label.casefold(), row.get("url")
+
+
+class DragBoard(NamedTuple):
+    """Keep the board and square rectangles from the planner's own read."""
+    where: tuple
+    state: tuple
+    squares: dict
+
+    @classmethod
+    def read(cls, window, positions):
+        if not window or not current_rows(window):
+            return None
+        squares = {}
+        for index, row in window.rows.items():
+            square = square_target(row)
+            if not square or row.get("enabled") is False:
+                continue
+            box = _drag_box(row)
+            if box:
+                squares[index] = square, box, repr((row.get("runtime_id"), row.get("automation_id")))
+        return cls(target(window), play_state(window, positions), squares)
+
+    def endpoint(self, window, intended, point):
+        """The actual point must still land on exactly the intended square."""
+        x, y = point
+        found = None
+        for index, row in window.rows.items():
+            box = _drag_box(row)
+            if not box or not (box[0] <= x < box[2] and box[1] <= y < box[3]):
+                continue
+            if index not in self.squares:
+                if row.get("role") in ("Button", "Hyperlink", "Edit", "MenuItem", "CheckBox"):
+                    return None
+                continue
+            if found is not None or type(intended) is int and intended != index:
+                return None
+            if isinstance(intended, str) and intended.casefold() not in self.squares[index][0][1]:
+                return None
+            found = index
+        return found
+
+
+def _drag_box(row):
+    if (at := row.get("at")) and len(at) == 4:
+        return tuple(at)
+    if (frame := row.get("frame")) and all(k in frame for k in ("x", "y", "w", "h")):
+        return frame["x"], frame["y"], frame["x"] + frame["w"], frame["y"] + frame["h"]
 
 
 def same_site(old, new):
@@ -1759,6 +1972,40 @@ def anchored_turn(window, positions):
     return ""
 
 
+def square_frame(window, positions, selected=""):
+    """A complete, readable board with exactly one live 'Your turn'.
+
+    Compare the frame before selection to the two reads after it. Only an
+    explicit selection of the pressed source may be new. Include the move
+    buttons beside the grid too, since a fast opponent can move between reads.
+    """
+    turn = anchored_turn(window, positions)
+    if (not OUR_TURN.fullmatch(turn) or not grid_bounds(window, positions)
+            or getattr(window, "ocr", "") or getattr(window, "blind", False)):
+        return None
+    visible = list(positioned_lines(window))
+    if [line for line, _ in visible] != board_text(window):
+        return None
+    if any(r.get("seen") or r.get("selected") for r in window.rows.values() if square_button(r)):
+        return None
+    lines, picked = [], []
+    for line, at in visible:
+        if line.lower().startswith("selected") and (cue := SQUARE_CUE.fullmatch(line)):
+            if not nearby(at, next(iter(positions))):
+                return None
+            picked.append(cue[1].lower())
+        elif SQUARE_CUE.fullmatch(line) or OTHER_BOARD.fullmatch(line) or PREVIOUS_GAME.fullmatch(line):
+            return None
+        else:
+            lines.append((line, at))
+    if picked != ([selected] if selected else []) or decisions([line for line, _ in lines]):
+        return None
+    controls = tuple((i, r.get("role"), r.get("label"), r.get("value"), tuple(r.get("at") or ()),
+                      r.get("enabled"), r.get("selected"))
+                     for i, r in window.rows.items() if r.get("role") not in ("Text", "StatusBar", "ProgressBar"))
+    return target(window), lines, controls
+
+
 def compact_moves(lines):
     """One uninterrupted printed record, starting at move one."""
     lists = [line for line in lines if ply(line)]
@@ -1856,9 +2103,8 @@ class Match:
 
     @staticmethod
     def has_squares(window):
-        return len({row["label"].lower().strip()[-2:] for row in getattr(window, "rows", {}).values()
-                    if row.get("role") in ("Button", "Hyperlink") and not row.get("is_password")
-                    and BOARD_SQUARE.fullmatch((row.get("label") or "").strip())}) >= 2
+        return len({target[1][-2:] for row in getattr(window, "rows", {}).values()
+                    if (target := square_target(row))}) >= 2
 
     @staticmethod
     def status(lines):
@@ -2358,30 +2604,38 @@ IN_FLIGHT = re.compile(r"(rendering|exporting|encoding|converting|uploading|down
                        r"(?:\s*(?:\.{2,3}|…)|\s*(?:\.{2,3}|…|:)?\s*\d{1,2}(?:\.\d+)?\s*%)", re.I)
 
 
-def previous_scores(window, game):
-    """A result can be ignored while waiting only if every sighting is
+def wait_evidence(window, game):
+    """Read the live turn and previous scores together. A result can be ignored only if every sighting is
     beside a separate move list. Count the page itself, not its duplicate
     labels. A second copy on our board, in OCR or without a position wakes us."""
     if not getattr(game, "positions", None) or game.where != target(window):
-        return set()
+        return set(), None
     previous = []
     local, _ = board_evidence(window, game.positions, previous=previous)
-    if not previous or not any(map(OPPONENT.fullmatch, local)):
-        return set()
+    turn = None
+    if game.side in ("white", "black") and not getattr(window, "partial", False):
+        colors = {m[1].casefold() for line in local if (m := COLOR_TURN.fullmatch(line.translate(PUNCTUATION)))}
+        # Even if an old status lingers, our color wakes the planner. This
+        # is not proof of a move or result. Only the opposite color can wait.
+        if colors:
+            turn = "wake" if game.side in colors else "wait"
+    if not previous or not (turn == "wait" or any(map(OPPONENT.fullmatch, local))):
+        return set(), turn
     seen = Counter(board_text(window))
-    return {text for text, count in Counter(previous).items() if seen[text] == count}
+    return {text for text, count in Counter(previous).items() if seen[text] == count}, turn
 
 
-def waiting(window, game, *, previous=None):
+def waiting(window, game, *, evidence=None):
     """Observe a live status locally. Only an explicit status is enough to
     wait beyond the normal pause. Do not take a field or button as one."""
     if window is None:
         return None
-    if previous is None:
-        previous = previous_scores(window, game)
+    previous, turn = evidence or wait_evidence(window, game)
+    if turn == "wake":
+        return None
     labels = [r.get("label") for r in window.rows.values() if r.get("role") in ("Text", "StatusBar", "ProgressBar")]
     labels.extend(getattr(window, "labels", ()) or ())
-    signal = None
+    signal = "the other player" if turn == "wait" else None
     for label in labels:
         text = " ".join(str(label or "").replace("’", "'").split())
         if re.search(r"(?i)\b(?:error|failed|cancelled|canceled|sign in required|paused|out of space)\b", text):
@@ -2397,10 +2651,11 @@ def waiting(window, game, *, previous=None):
     return signal
 
 
-def board_ready(window, game=None, *, previous=None):
+def board_ready(window, game=None, *, evidence=None):
     """Only shorten a wait. Reading a turn or a score never proves a win."""
-    if previous is None:
-        previous = previous_scores(window, game)
+    previous, turn = evidence or wait_evidence(window, game)
+    if turn == "wake":
+        return True
     for line in board_text(window):
         if line in previous:
             continue
@@ -2425,13 +2680,21 @@ def scene(window):
     # A canvas may have no controls at all. Measure the picture itself, never its serial number.
     drawing = None
     if getattr(picture, "ndim", 0) >= 2 and (getattr(window, "painted", None) or getattr(window, "canvas", None) or getattr(window, "blind", False)):
+        import cv2
         h, w = picture.shape[:2]
-        drawing = hash((picture[::max(1, h // 48), ::max(1, w // 64)] // 32).tobytes())
+        # Integrate every pixel. A fixed stride missed thin guides moving
+        # between sample points and mistook real edits for an idle loop.
+        if h and w:
+            small = cv2.resize(picture, (min(w, 192), min(h, 144)), interpolation=cv2.INTER_AREA)
+            drawing = hash((h, w, (small // 16).tobytes()))
     return hash((place, rows, labels, drawing))
 
 
 QUANTITY = r"(?:\d{1,8}|\d{1,3},\d{3}|\d{1,2},\d{3},\d{3})"
-COUNTED = re.compile(rf"([a-z]{{3,}}ed) ([a-z]{{3,}}) #?({QUANTITY})(?: of ({QUANTITY}))?[.!]?", re.I)
+COUNTED = re.compile(rf"([a-z]{{3,}}ed) ([a-z]{{3,}}?)s? #?({QUANTITY})(?:(?: of | */ *)({QUANTITY}))?[.!]?", re.I)
+AMOUNT_FIRST = re.compile(rf"([a-z]{{3,}}ed) ({QUANTITY})(?: of | */ *)({QUANTITY}) ([a-z]{{3,}}?)s?[.!]?", re.I)
+BATCH_START = r"^(?:please )?(?:(?:can|could|will|would) you (?:please )?)?(?:(?:finish|continue|keep) )?"
+BATCH_AMOUNT = rf"(?:(?:all|of|the|these|those|my|next|last|first|remaining|another|exactly)\s+)*({QUANTITY})\s+"
 
 
 def operation(verb):
@@ -2526,10 +2789,9 @@ def shared_target(request, cancellation):
 def requested_batch(goal, original, action, unit, title, reported):
     """The first matching job stays active until a correction or a different
     visible target. A source quantity is not itself a job."""
-    modifiers = r"(?:(?:all|of|the|these|those|my|next|last|first|remaining|another|exactly)\s+)*"
     jobs, cancelled = [], set()
     heading = batch_name(title)
-    amounts = list(re.finditer(rf"{action}\s+{modifiers}({QUANTITY})\s+{unit}s?\b", goal, re.I))
+    amounts = list(re.finditer(rf"{action}\s+{BATCH_AMOUNT}{unit}s?\b", goal, re.I))
     # A later, unbroken reference can disambiguate a name such as
     # "Client\nReview". Collect spellings only, never permission or counts.
     names = set()
@@ -2601,27 +2863,61 @@ def requested_batch(goal, original, action, unit, title, reported):
     return next((job for job in jobs if job[0] == reported), jobs[0])
 
 
-def counted(window, goal, standing):
+def current_rows(window):
+    # Native reads clear old. Browser pages refresh their rows separately.
+    return (window is not None and not getattr(window, "partial", False)
+            and getattr(window, "read_out", True)
+            and (bool(getattr(window, "url", "")) or not getattr(window, "old", False)))
+
+
+def counted(window, goal, standing, additional=None, source=None):
+    if additional and not additional.matches(window):
+        return
+    reports = {}
+    for key, n, reported, origin in batch_reports(window, additional.request if additional else goal, standing):
+        reports.setdefault(key, set()).add((n, reported, origin))
+    for key, values in reports.items():
+        if len(values) != 1:
+            continue
+        (n, reported, origin), = values
+        if source is not None and source != origin:
+            continue
+        if additional:
+            if not additional.accepts(n, reported):
+                continue
+        elif reported is not None and key[2] is not None and reported != key[2]:
+            continue
+        yield key, n
+
+
+def batch_reports(window, goal, standing, *, include_conflicts=False):
     """An app reporting 'Processed row 34' for 'process 200 rows'. Only
     a standing job may have no total, and its words must still match."""
+    # A partial read can disprove completion. It must never earn credit.
+    if not current_rows(window) and not (include_conflicts and getattr(window, "partial", False)):
+        return
     # Preserve offsets so a quoted scene name can be read back without
     # interpreting a quoted example as a command or joining a negation.
     original = unicodedata.normalize("NFC", goal)
     title = unicodedata.normalize("NFC", getattr(window, "title", "") or "")
     goal = QUOTED.sub(lambda m: "…" * len(m[0]), original).translate(PUNCTUATION)
-    for row in window.rows.values():
+    for index, row in window.rows.items():
         if row.get("role") not in ("Text", "StatusBar"):
             continue
-        if match := COUNTED.fullmatch(str(row.get("label") or "").lower()):
-            verb, unit, number, of = match.groups()
+        label = " ".join(str(row.get("label") or "").lower().split())
+        if match := COUNTED.fullmatch(label) or AMOUNT_FIRST.fullmatch(label):
+            if match.re == COUNTED:
+                verb, unit, number, of = match.groups()
+            else:
+                verb, number, of, unit = match.groups()
             n = int(number.replace(",", ""))
             reported = int(of.replace(",", "")) if of else None
-            if reported is not None and n > reported:
+            if not include_conflicts and reported is not None and n > reported:
                 continue
             action = operation(verb)
             total, batch = requested_batch(goal, original, action, unit, title, reported)
             if total is not None:
-                if n > total:
+                if not include_conflicts and n > total:
                     continue
             elif not standing or re.search(rf"\d\s+{unit}s?\b", goal, re.I):
                 continue    # a malformed or unrelated total is not an unlimited job
@@ -2631,7 +2927,40 @@ def counted(window, goal, standing):
                     continue
             if total is None and re.search(rf"\b(?:not|never|don't)\s+{action}", goal, re.I):
                 continue
-            yield (verb, unit, total, batch), n
+            # An item ID ("layer #12") is no evidence of twelve finished
+            # items. Keep that distinction even when no other count appears.
+            if "#" in label:
+                if not include_conflicts:
+                    continue
+                n = -1
+            yield (verb, unit, total, batch), n, reported, counter_origin(index, row)
+
+
+def counter_origin(index, row):
+    # Status controls often share an automation ID. Without a runtime
+    # identity require the same row, parent and anchor. Width can grow.
+    box = row.get("at") or row.get("frame")
+    if isinstance(box, dict):
+        anchor = box.get("x"), box.get("y")
+    else:
+        anchor = tuple(box[:2]) if isinstance(box, (list, tuple)) else ()
+    locator = row.get("runtime_id") or (row.get("parent_index"), index, anchor)
+    return row.get("role"), row.get("automation_id"), repr(locator)
+
+
+def pending_counter(window):
+    """Bind a unique status placeholder before a number appears. A second
+    text field cannot report the result while that control is redrawing."""
+    candidates = []
+    for i, r in window.rows.items():
+        if r.get("role") not in ("Text", "StatusBar") or r.get("is_password"):
+            continue
+        label = " ".join(str(r.get("label") or "").casefold().split()).rstrip(".…")
+        if r["role"] == "StatusBar" or label in ("ready", "not started", "starting", "preparing", "rendering",
+                                                "scanning", "reviewing", "processing", "in progress"):
+            candidates.append(counter_origin(i, r))
+    if len(candidates) == 1:
+        return candidates[0]
 
 
 TIMECODE = r"[0-9]{1,2}:[0-5][0-9]:[0-5][0-9](?:[.,][0-9]{1,3})?"
@@ -2651,10 +2980,7 @@ def milliseconds(text):
 
 def timed_position(window, button, field):
     """Only one visible pair, checked again after the click."""
-    # Native reads clear old. Browser pages refresh their rows separately.
-    if getattr(window, "partial", False) or not getattr(window, "read_out", True):
-        return None
-    if not getattr(window, "url", "") and getattr(window, "old", False):
+    if not current_rows(window):
         return None
     controls = {}
     for i, row in window.rows.items():
@@ -2677,26 +3003,245 @@ def timed_position(window, button, field):
             return controls[button], controls[field], milliseconds(value)
 
 
+def append_text(old, text):
+    """Keep supplied spacing. Add a single separator only between words."""
+    if old and text and not old[-1].isspace() and not text[0].isspace() and text[0] not in ",.;:!?":
+        return old + " " + text
+    return old + text
+
+
+class EditTarget(NamedTuple):
+    index: int
+    role: str
+    name: str
+    old: int
+    control: tuple
+    unique: bool
+    separator: str
+    needs_separator: bool
+    named: bool
+    field_alias: bool
+
+    @staticmethod
+    def identity(i, row):
+        # A UIA index belongs to one enumeration. Inserting a status line
+        # can change it; scrolling a different edit into view can reuse it.
+        if "element_index" not in row:
+            return "row", i, row.get("label")
+        code = row.get("automation_id")
+        if isinstance(code, str) and code.strip():
+            return "uia", code
+        return "label", row.get("label")
+
+    @staticmethod
+    def siblings(window, peers):
+        """UIA can number two identically named edits but has no durable
+        index for either one. Require a one-to-one visible Win32 mapping.
+        Remember the entire mapping so a rebuilt or renumbered form cannot
+        make an old edit look new."""
+        if len(peers) < 2 or getattr(window, "partial", False) or getattr(window, "old", False):
+            return None
+        import native
+        boxes = {}
+        for handle, kind, box in native.parts(window.at["window_id"]):
+            if "EDIT" in kind:
+                boxes.setdefault(box, []).append(handle)
+        matched = []
+        for j, row in peers:
+            box = row.get("frame")
+            if not box or box["w"] <= 0 or box["h"] <= 0 or row.get("is_password"):
+                return None
+            rect = box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"]
+            handles = boxes.get(rect, ())
+            if len(handles) != 1:
+                return None
+            matched.append((j, row["element_index"], handles[0]))
+        if len({h for _, _, h in matched}) == len(peers):
+            return tuple(sorted(matched))
+
+    @classmethod
+    def read(cls, window, i, row):
+        role, control = row.get("role"), cls.identity(i, row)
+        name = row.get("label")
+        peers = [(j, r) for j, r in window.rows.items()
+                 if r.get("role") == role and cls.identity(j, r) == control]
+        unique = control[0] == "row" or len(peers) == 1
+        if control[0] == "label" and role == "Edit" and not unique:
+            group = cls.siblings(window, peers)
+            if group:
+                control, unique = ("siblings", group, i), True
+        old = str(row.get("value") or "")
+        # A retry has the same identity even if the first write filled an
+        # empty field. Only the actual readback depends on the old ending.
+        multiline = control[0] == "row" and role == "Edit" and hasattr(window, "lines") and window.lines(row)
+        labels = Counter(batch_name(r["label"]) for r in window.rows.values()
+                         if r.get("role") == role and r.get("label"))
+        label = batch_name(name or "")
+        return cls(i, role, name, hash(old), control, unique, "\n" if multiline else " ",
+                   bool(old and not old[-1].isspace()), labels[label] == 1, label + " field" not in labels)
+
+    def requested_name(self, limits):
+        """'The Summary field' may describe Summary. A literal label wins."""
+        if self.named:
+            label = batch_name(self.name)
+            if label in limits:
+                return label
+            if self.field_alias and label + " field" in limits:
+                return label + " field"
+
+    def content(self, text):
+        """Fold just the separator this control would supply on append."""
+        gap = "\r\n" if self.separator == "\n" and text.startswith("\r\n") else self.separator
+        rest = text[len(gap):]
+        if gap and text.startswith(gap) and rest and not rest[0].isspace() and rest[0] not in ",.;:!?":
+            return rest
+        return text
+
+    def appended(self, got, text, typed):
+        """Verify the original prefix as well as the new text. Appending can
+        supply a separator on its own. Typing sends the exact characters."""
+        if not text or not isinstance(got, str) or hash(got) == self.old or not got.endswith(text):
+            return False
+        prefix = got[:-len(text)]
+        if hash(prefix) == self.old:
+            return True
+        if typed or text[0].isspace() or text[0] in ",.;:!?":
+            return False
+        gaps = (" ", "\n", "\r\n") if self.control[0] == "row" else (" ",)
+        for gap in gaps:
+            if prefix.endswith(gap):
+                old = prefix[:-len(gap)]
+                if old and not old[-1].isspace() and hash(old) == self.old:
+                    return True
+        return False
+
+    def verified_row(self, window):
+        if not self.unique:
+            return None
+        if self.control[0] == "row":
+            row = window.rows.get(self.index)
+            if not row or self.identity(self.index, row) != self.control:
+                return None
+        elif self.control[0] == "siblings":
+            row = window.rows.get(self.index)
+            if not row or self.read(window, self.index, row).control != self.control:
+                return None
+        else:
+            matches = [r for j, r in window.rows.items()
+                       if r.get("role") == self.role and self.identity(j, r) == self.control]
+            if len(matches) != 1:
+                return None
+            row = matches[0]
+        if not row.get("is_password") and row.get("role") == self.role and row.get("label") == self.name:
+            return row
+
+
+def batch_view(window, goal):
+    """Keep the evidence shown to the planner, even if the app replaces it mid-reply."""
+    if not window or not re.search(r"\d", goal) or not re.match(rf"{BATCH_START}[a-z]+ {BATCH_AMOUNT}", order(goal), re.I):
+        return None
+    here = batch_name(getattr(window, "title", "") or "")
+    observed = set()
+    for key, n, reported, origin in batch_reports(window, goal, False, include_conflicts=True):
+        verb, unit, total, name = key
+        # Finding, typing or explaining an instruction is not the instruction.
+        if not re.match(rf"{BATCH_START}{operation(verb)}\s+", order(goal), re.I):
+            continue
+        if name and not re.search(r"(?<!\w)" + re.escape(batch_name(name)) + r"(?!\w)", here):
+            continue
+        observed.add((key, n, reported, origin))
+    if any(n >= 0 for _, n, _, _ in observed):
+        observed = {report for report in observed if report[1] >= 0}
+    if observed or re.fullmatch(rf"{BATCH_START}(?:render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
+                                rf"{BATCH_AMOUNT}[a-z]+[.!?]?", order(goal), re.I):
+        return target(window), frozenset(observed)
+
+
+class Additional(NamedTuple):
+    """One fixed origin for 'another 3', even if the app redraws or loses the count."""
+    request: str
+    start: int
+    capacity: int | None
+    title: str = ""
+
+    def matches(self, window):
+        return not self.title or self.title == batch_name(getattr(window, "title", "") or "")
+
+    @classmethod
+    def read(cls, window, goal):
+        match = re.fullmatch(rf"{BATCH_START}(render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
+                             rf"(another |(?:the )?next )?({QUANTITY}) (more )?"
+                             r"(layers?|frames?|pages?|rows?|files?|documents?)(?: in (.+?))?[.!?]?", batch_name(goal), re.I)
+        if not match or not (match[2] or match[4]):
+            return None
+        action, _, number, _, units, name = match.groups()
+        if name and QUOTED.fullmatch(name):
+            name = name[1:-1].strip()
+        amount = int(number.replace(",", ""))
+        request = f"{action} {number} {units}"
+        view = batch_view(window, request)
+        if (not amount or not view or len(view[1]) != 1 or not current_rows(window)
+                or name is not None and (not name or name != batch_name(getattr(window, "title", "") or ""))):
+            return cls(request, -1, None, name or "")
+        (_, start, capacity, _), = view[1]
+        total = start + amount
+        if start < 0 or total > 99999999 or capacity is not None and total > capacity:
+            return cls(request, -1, capacity)
+        return cls(f"{action} {total} {units}", start, capacity, name or "")
+
+    def accepts(self, n, reported):
+        return 0 <= self.start <= n and self.capacity == reported
+
+
+def batch_blocked(view, additional=None, *, pressing=True):
+    """A contradictory count or reached target never permits a queued press."""
+    _, observed = view
+    if additional and (additional.start < 0 or not observed):
+        return "I couldn't verify the starting count and enough remaining items for that request."
+    if len(observed) > 1:
+        return "The window shows different counts. I couldn't verify the requested total."
+    for (_, unit, total, _), n, reported, _ in observed:
+        if n < 0:
+            if not pressing or additional:
+                return "The window shows an item number. I couldn't verify how many were finished."
+            continue
+        if additional:
+            if not additional.accepts(n, reported):
+                return "The starting count or the available total changed. I couldn't verify the extra items."
+        elif reported is not None and reported != total:
+            return f"The window reports a total of {reported}. I couldn't verify the requested {total}."
+        if n > total or pressing and n == total:
+            return f"The window shows {unit} {n} of {total}. I stopped before pressing again."
+
+
 class Progress:
-    def __init__(self, window):
+    def __init__(self, window, goal=""):
         self.last = scene(window)
         self.recent = deque((self.last,), RECENT)
         self.results = deque(maxlen=RECENT)
         self.awaiting, self.repairs, self.idle = False, 0, 0
         self.questioned = -2
         self.clock_fields = set()
+        self.insertions, self.attempts = set(), Counter()
+        self.native_labels, self.tab_identity = {}, {}
+        self.requested_edits, self.field_edits = self.named_appends(goal), {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
+        self.counts, self.edits = {}, set()
+        self.batch_target, self.initial_counts, self.last_credit = None, {}, None
+        self.request, self.additional, self.bound_goal = None, None, None
+        self.batch_reached, self.asked_on_click = False, False
+        self.counter, self.launch_target = None, None
+        self.shown_total = ""
 
     @staticmethod
-    def before(window, step, goal, mode):
+    def before(window, step, goal, mode, additional=None, source=None):
         """Snapshot only the action's target. Never keep field contents here."""
         if step["do"] in ("set", "type"):
             i = step.get("id") if step["do"] == "set" else next((i for i, r in window.rows.items() if r.get("focused")), None)
             row = window.rows.get(i)
             if row and not row.get("is_password"):
-                field = i, row.get("role"), row.get("label"), hash(str(row.get("value") or ""))
-                return target(window), step["do"], field
+                return target(window), step["do"], EditTarget.read(window, i, row)
         elif step["do"] == "click" and (mode or re.search(r"\d", goal)):
             if not mode and ":" in goal and (m := TIMED_CLICK.fullmatch(batch_name(goal))):
                 button, direction, _, field, end = m.groups()
@@ -2704,36 +3249,374 @@ class Progress:
                 if before and before[0] == step.get("id"):
                     # This may renew patience, never the overall batch limit.
                     return target(window), "timecode", (button, field, milliseconds(end), direction, before)
-            if counts := dict(counted(window, goal, mode)):
+            counts = dict(counted(window, goal, mode, additional, source))
+            if counts or not mode and re.match(rf"{BATCH_START}[a-z]+ {BATCH_AMOUNT}", order(goal), re.I):
                 return target(window), "click", counts
+
+    def snapshot(self, window, step, goal, mode):
+        if mode:
+            return self.before(window, step, goal, mode)
+        return self.before(window, step, goal, mode, self.additional, self.counter)
+
+    def view(self, window, goal):
+        """Pin the first count for this request before asking the planner."""
+        if self.request != goal:
+            self.request = goal
+            self.additional = Additional.read(window, goal) if window and re.search(r"\d", goal) else None
+            self.bound_goal, self.batch_target, self.initial_counts, self.last_credit = None, None, {}, None
+            self.counter, self.batch_reached, self.asked_on_click = None, False, False
+            self.launch_target = None
+        if self.launch_target and target(window) != self.launch_target:
+            return target(window), frozenset()
+        if self.additional and not self.additional.matches(window):
+            return target(window), frozenset()
+        view = batch_view(window, self.additional.request if self.additional else goal)
+        if view and not view[1] and self.batch_target is None and self.counter is None and current_rows(window):
+            self.counter = pending_counter(window)
+        if view and view[1] and self.bound_goal != goal:
+            self.bound_goal, self.batch_target = goal, view[0]
+            self.initial_counts = {key: n for key, n, _, _ in view[1]}
+            if len(view[1]) == 1 and self.counter is None:
+                self.counter = next(iter(view[1]))[3]
+        if view and len(view[1]) == 1 and not self.blocked(view, pressing=False):
+            (_, _, total, _), n, _, _ = next(iter(view[1]))
+            self.batch_reached |= n == total
+        if not view and (self.additional or self.bound_goal == goal):
+            return target(window), frozenset()
+        return view
+
+    def can_open(self, window, app, prior, current):
+        """Only a fresh, count-free launcher can hand a job to an app."""
+        if (self.batch_target or self.launch_target or not current_rows(window)
+                or not current or prior != current or prior[1]):
+            return False
+        if not self.additional:
+            return True
+        # A missing relative baseline cannot be reset in the same window.
+        # Check for a count even if the title did not match the request.
+        extra = self.additional
+        visible = batch_view(window, extra.request)
+        return bool(extra.title and not extra.matches(window) and batch_name(app) == extra.title
+                    and visible and not visible[1])
+
+    def opened(self, window, goal):
+        # Bind the actual destination and discard any Ready label from
+        # the launcher. An opening alone proves nothing about the count.
+        self.launch_target, self.counter = target(window), None
+        if not current_rows(window) or not self.launch_target:
+            return False
+        if self.additional:
+            self.additional = Additional.read(window, goal)
+            if not self.additional or self.additional.start < 0:
+                return False
+        return self.view(window, goal) is not None
+
+    def blocked(self, view, *, pressing=True):
+        if self.launch_target and view[0] != self.launch_target:
+            return "I couldn't confirm the window that opened for this job."
+        if self.initial_counts and (not view[1] or view[0] != self.batch_target):
+            return "I couldn't check the latest count in the original window."
+        if self.counter is not None and any(origin != self.counter for _, _, _, origin in view[1]):
+            return "I couldn't verify the count in the original control."
+        if pressing and self.batch_reached:
+            return "The counter already reached the requested total. I stopped before pressing again."
+        return batch_blocked(view, self.additional, pressing=pressing)
+
+    def clicked(self, prior, approved=False):
+        # A new click needs its own evidence before a retry. The counter
+        # may appear for the first time on the next read.
+        if not self.initial_counts:
+            self.batch_target, _, self.initial_counts = prior
+        self.last_credit = None
+        self.asked_on_click = approved
+
+    def incomplete_batch(self, window, goal, *, cold=False):
+        """A short count can disprove completion. Only a verified advance
+        on the last click can also invite the planner to continue."""
+        self.shown_total = ""
+        if self.launch_target and target(window) != self.launch_target:
+            return False, "I couldn't verify the count in the window that opened for this job."
+        if not self.batch_target and not cold:
+            return None
+        where = target(window)
+        if self.batch_target and (where != self.batch_target or not current_rows(window)):
+            if self.initial_counts or any(place == self.batch_target for place, _ in self.counts):
+                return False, "I couldn't check the latest count in the original window."
+            return None
+        view = batch_view(window, self.additional.request if self.additional else goal)
+        if self.additional and (not view or not self.additional.matches(window)):
+            return False, "I couldn't verify the extra items."
+        if view and not current_rows(window):
+            return False, "I couldn't check the latest count in the original window."
+        if not view or not view[1]:
+            if self.launch_target or self.additional or self.initial_counts and (view or self.bound_goal == goal):
+                return False, "I couldn't check the latest count in the original window."
+            return None
+        if reason := self.blocked(view, pressing=False):
+            return False, reason
+        (key, n, reported, _), = view[1]
+        verb, unit, total, _ = key
+        if n == total:
+            self.shown_total = f"The window shows {unit} {n} of {total}."
+            return None
+        safe = not self.asked_on_click and self.last_credit == (key, n) and verb in ("rendered", "reviewed", "checked", "scanned")
+        return safe, f"The window shows {unit} {n} of {total}. I couldn't verify the rest."
+
+    def repeated_count(self, window, actions, goal):
+        """An old number may have fallen out of recent scenes. A redraw
+        within a checked batch must not restart the short patience clock."""
+        if len(actions) != 1 or not self.counts:
+            return False
+        step, (where, action, before) = actions[0]
+        if action != "click" or step.get("do") != action or where != target(window):
+            return False
+        repeated = False
+        for key, n in counted(window, goal, False, self.additional, self.counter):
+            if key not in before or n == before[key]:
+                continue
+            if n > self.counts.get((where, key), -1):
+                return False
+            repeated = True
+        return repeated
 
     def extend(self, calls, window, actions, goal, mode):
         """After the usual allowance only a new, checked effect buys another
         short stretch. A changing chat next to the same two edits does not."""
+        earned = False
         for step, (where, action, before) in actions:
             if where != target(window) or action != step.get("do"):
                 continue
             if action == "click":
-                receipt = next(((key, n) for key, n in counted(window, goal, mode) if before.get(key) == n - 1), None)
+                # A finite counter earns time only beyond its verified high
+                # point, even after a cycle longer than the scene history.
+                receipt = None
+                for key, n in counted(window, goal, mode, self.additional if not mode else None, self.counter if not mode else None):
+                    high = max(self.counts.get((where, key), -1), before.get(key, -1))
+                    # The initial value and a jump set a floor, even when no turn
+                    # was earned. Recovering from a redraw is not new progress.
+                    if not mode:
+                        self.counts[where, key] = max(high, n)
+                    if before.get(key) != n - 1 or not mode and n <= high or receipt is not None:
+                        continue
+                    if not mode:
+                        self.last_credit = key, n
+                    receipt = where, key, n
             else:
-                i, role, name, old = before
-                if action == "set" and i != step.get("id"):
+                if action == "set" and before.index != step.get("id"):
                     continue
-                row = window.rows.get(i)
-                if not row or row.get("role") != role or row.get("label") != name or row.get("is_password"):
+                row = before.verified_row(window)
+                if not row:
                     continue
                 if action == "type" and not row.get("focused"):
                     continue
                 got = str(row.get("value") or "")
                 wanted = step.get("value", step.get("text"))
-                if not isinstance(wanted, str):
+                if not isinstance(wanted, str) or hash(got) == before.old:
                     continue
-                if hash(got) == old or not (got == wanted or (step["do"] == "type" or step.get("add")) and wanted and got.endswith(wanted)):
+                if action == "type" or step.get("add"):
+                    # Ordinary typing may replace a selection in full. An
+                    # append must also preserve what was there before.
+                    if not before.appended(got, wanted, action == "type") and not (
+                            action == "type" and got == wanted and self.insertion_policy(goal, step, (where, action, before))[0] is None):
+                        continue
+                    receipt = self.insertion(step, (where, action, before))
+                elif got == wanted:
+                    receipt = hash((where, before.role, before.control)), hash(wanted)
+                else:
                     continue
-                receipt = window.at["window_id"], i, name, hash(got)
-            if receipt and receipt not in self.receipts:
-                self.receipts.append(receipt)
-                self.limit = max(self.limit, calls + PATIENCE)
+            if not receipt:
+                continue
+            if mode:
+                # Ongoing watches can legitimately repeat a completed batch.
+                if receipt in self.receipts:
+                    continue
+            elif action != "click":
+                # Retain one fingerprint per distinct effect for this run,
+                # never the text, window contents, or a list of past scenes.
+                effect = hash((where, receipt))
+                if effect in self.edits:
+                    continue
+                self.edits.add(effect)
+            self.receipts.append(receipt)
+            self.limit = max(self.limit, calls + PATIENCE)
+            earned = True
+        return earned
+
+    @staticmethod
+    def insertion(step, prior):
+        """Identify the edit, not the entire document that grows with it.
+        Typing and appending the same text to the same field are one edit."""
+        where, action, field = prior
+        if action != step.get("do") or not (action == "type" or action == "set" and step.get("add")):
+            return None
+        text = step.get("text" if action == "type" else "value")
+        if isinstance(text, str) and text and (action == "type" or step.get("id") == field.index):
+            return hash((where, field.role, field.control)), hash(field.content(text))
+
+    @staticmethod
+    def destinations(request, text):
+        """Explicit counts for one literal, before or after each named field."""
+        verb = re.match(r"(?:please )?(?:append|add|insert|type|write|paste) ", request)
+        if not verb or not text:
+            return {}
+        body = request[verb.end():]
+        if quoted := QUOTED.match(body):
+            if quoted[0][1:-1] != text:
+                return {}
+            body = body[quoted.end():]
+        elif body.startswith(text + " "):
+            body = body[len(text):]
+        else:
+            return {}
+        limits = {}
+        for phrase in re.split(r"(?:,? (?:and|then) |, )(?=(?:(?:once|twice) )?(?:to|into|in|on|at) )", body.strip()):
+            part = re.fullmatch(r"(?:(once|twice) )?(?:to|into|in|on|at) (?:the )?(.+?)(?: (once|twice))?", phrase)
+            if not part:
+                return {}
+            before, label, after = part.groups()
+            if bool(before) == bool(after) or label in limits or re.match(r"(?:each|both|all|every|my|this|that) ", label):
+                return {}
+            limits[label] = 2 if (before or after) == "twice" else 1
+        return limits
+
+    @classmethod
+    def named_appends(cls, goal):
+        """An answer with no actions still owes the explicitly counted fields."""
+        if not goal or "append" not in goal.casefold():
+            return {}
+        request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
+        verb = re.match(r"(?:please )?append ", request)
+        if not verb:
+            return {}
+        body = request[verb.end():]
+        if quoted := QUOTED.match(body):
+            literal = quoted[0][1:-1]
+        elif match := re.match(r"(.+?) (?:(?:once|twice) )?(?:to|into|in|on|at) ", body):
+            literal = match[1]
+        else:
+            return {}
+        return cls.destinations(request, literal)
+
+    @classmethod
+    def insertion_policy(cls, goal, step, prior):
+        """None means no count. Zero means the specified field isn't this one."""
+        request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
+        literal = prior[2].content(step["text" if prior[1] == "type" else "value"])
+        if literal == " ".join(literal.split()) and (limits := cls.destinations(request, batch_name(literal))):
+            limit = limits.get(prior[2].requested_name(limits), 0)
+            return limit, limits if re.match(r"(?:please )?append ", request) else {}
+        counts = QUOTED.sub("text", request)
+        verb = re.search(r"\b(?:append|add|insert|type|write|paste)\b", counts)
+        if re.search(r"\bonce$", counts) or (
+                verb and re.search(r"(?<=\S )once (?:to|into|in|on|at)\b", counts[verb.end():])):
+            return 1, {}
+        return None, {}
+
+    def verified_edits(self, window, earlier=None):
+        """A planner can prove one field while skipping another. Match the
+        full history of additions against each field's original prefix. Only
+        the hashes and lengths of the additions survive dispatch."""
+        checked = {target(window): window}
+        if (len(self.field_edits) != len(self.requested_edits)
+                or {name for name, _ in self.field_edits} != self.requested_edits.keys()):
+            return False
+        for (name, where), (field, writes) in self.field_edits.items():
+            if len(writes) != self.requested_edits[name]:
+                return False
+            if where not in checked:
+                if not earlier or not (page := earlier(where)):
+                    return False
+                checked[where] = page
+            page = checked[where]
+            if target(page) != where or getattr(page, "partial", False) or not (row := field.verified_row(page)):
+                return False
+            current = row.get("value")
+            if not isinstance(current, str):
+                return False
+            for length, digest, separator in reversed(writes):
+                if len(current) < length or hash(current[-length:]) != digest:
+                    return False
+                current = current[:-length]
+                if separator == "\n" and current.endswith("\r\n"):
+                    current = current[:-2]
+                elif separator and current.endswith(separator):
+                    current = current[:-len(separator)]
+            if hash(current) != field.old:
+                return False
+        return True
+
+    @staticmethod
+    def field_labels(rows):
+        # Only remember labels from screens this task already read, never values.
+        return {hash((r.get("role"), batch_name(r["label"]))) for r in rows.values() if r.get("label")}
+
+    def already_inserted(self, goal, step, prior, pending, observed=()):
+        key = self.insertion(step, prior)
+        if key is None or not re.search(r"\b(?:once|twice)\b", goal, re.I):
+            return False
+        limit, expected = self.insertion_policy(goal, step, prior)
+        if limit is None:
+            return False
+        if limit == 0:
+            return True
+        field = prior[2]
+        if expected:
+            name = field.requested_name(expected)
+            # One named destination has one budget, even across windows and tabs.
+            # An exact label already seen elsewhere wins over a shorter alias.
+            if name != batch_name(field.name) and hash((field.role, name)) in observed:
+                return True
+            if any(label == name and where != prior[0] for label, where in self.field_edits):
+                return True
+        # Reserve before dispatch. A selection, an intervening edit or a
+        # missed readback must not grant a retry or earn progress.
+        hwnd, pid, tab, url, app = prior[0]
+        if url:
+            # A temporarily unreadable tab strip cannot identify another
+            # document. A non-specific request can still distinguish two tabs.
+            location = hash((hwnd, pid, app, url, field.role, field.name, key[-1]))
+            if self.tab_identity.setdefault(location, tab is not None) != (tab is not None):
+                return True
+        if field.control[0] != "row":
+            # A provider can drop or gain AutomationId on refresh. A switch
+            # to or from a label alone cannot identify a new destination.
+            label = hash((prior[0], field.role, field.name, key[-1]))
+            identity = field.control[:2] if field.control[0] == "siblings" else field.control[0]
+            if self.native_labels.setdefault(label, identity) != identity:
+                return True
+        count = max(self.attempts[key], int(key in self.insertions),
+                    sum(self.insertion(action, at) == key for action, at in pending))
+        if count >= limit:
+            return True
+        if expected:
+            self.requested_edits = expected
+            original, writes = self.field_edits.setdefault((name, prior[0]), (field, []))
+            if original.control != field.control or len(writes) >= limit:
+                return True
+            text = step["text" if prior[1] == "type" else "value"]
+            gap = field.separator if field.needs_separator and prior[1] == "set" and not text[0].isspace() and text[0] not in ",.;:!?" else ""
+            writes.append((len(text), hash(text), gap))
+        self.attempts[key] = count + 1
+        return False
+
+    def repeated_insertions(self, window, actions):
+        """Only verified edits enter this job's history. Keep hashes, not field text."""
+        repeats = 0
+        for step, prior in actions:
+            key = self.insertion(step, prior)
+            if key is None or prior[0] != target(window):
+                continue
+            row = prior[2].verified_row(window)
+            if not row or prior[1] == "type" and not row.get("focused"):
+                continue
+            got = row.get("value")
+            text = step["text" if prior[1] == "type" else "value"]
+            if not prior[2].appended(got, text, prior[1] == "type"):
+                continue
+            if key in self.insertions:
+                repeats += 1
+            self.insertions.add(key)
+        return repeats == len(actions)
 
     def checked_clock(self, window, actions):
         """Clock text is masked in scene(). Credit a verified navigation
@@ -2758,15 +3641,14 @@ class Progress:
             return True
         if getattr(window, "url", "") or action != "set" or step.get("do") != "set" or step.get("add"):
             return False
-        i, role, label, old = prior
-        row = window.rows.get(i)
-        if (step.get("id") != i or role != "Edit" or not label or not row or row.get("is_password")
-                or row.get("label") != label or row.get("role") != role or not row.get("enabled")):
+        row = prior.verified_row(window)
+        if (step.get("id") != prior.index or prior.role != "Edit" or not prior.name
+                or not row or not row.get("enabled")):
             return False
         actual = row.get("value")
-        if not isinstance(actual, str) or actual != step.get("value") or hash(actual) == old or not CLOCK.search(actual):
+        if not isinstance(actual, str) or actual != step.get("value") or hash(actual) == prior.old or not CLOCK.search(actual):
             return False
-        key = where, i, hash(label)
+        key = where, hash(prior.control)
         if key in self.clock_fields:
             return False
         self.clock_fields.add(key)
@@ -2787,7 +3669,7 @@ class Progress:
                 "Start a new plan from the actual position. If there is another good legal choice, select it instead. "
                 "If this move is necessary, you may choose it again.")
 
-    def update(self, window, acted, results, repairs, game=None):
+    def update(self, window, acted, results, repairs, game=None, departed=None):
         """A late response can credit the preceding action once. A changed clock,
         two screens toggling back and forth, or more 'look' calls cannot."""
         now = scene(window)
@@ -2797,6 +3679,9 @@ class Progress:
         new = self.awaiting and (visible or acted and returned is not None and returned not in self.results)
         if game:
             new = game.advance(window, acted, new) and self.awaiting
+        elif departed is not None:
+            # A moving source is not a receipt for an ignored edit elsewhere.
+            new, self.awaiting = departed, False
         if now != self.last:
             self.recent.append(now)
             self.last = now
@@ -2812,9 +3697,9 @@ class Progress:
         for another turn or replaying an action. When the app itself says
         what it is waiting for, let that finish. Empty looks are brief."""
         delay = min(1.5, .1 * 2 ** min(4, self.idle))
-        previous = previous_scores(window, game) if wait else set()
-        signal = waiting(window, game, previous=previous) if wait else None
-        if wait and game and board_ready(window, game, previous=previous):
+        evidence = wait_evidence(window, game) if wait else None
+        signal = waiting(window, game, evidence=evidence) if wait else None
+        if wait and game and board_ready(window, game, evidence=evidence):
             wait, signal = False, None
         where = target(window)
         if signal and notice:
@@ -2836,11 +3721,11 @@ class Progress:
             # A live turn or score may appear before the opponent label is removed.
             # Wake the planner. The normal result checks still decide completion.
             if wait and game:
-                previous = previous_scores(window, game)
-                if board_ready(window, game, previous=previous):
+                evidence = wait_evidence(window, game)
+                if board_ready(window, game, evidence=evidence):
                     return view
             if signal:
-                if target(window) != where or waiting(window, game, previous=previous) != signal:
+                if target(window) != where or waiting(window, game, evidence=evidence) != signal:
                     return view
             elif scene(window) != self.last or time.monotonic() >= end:
                 return view
@@ -2855,7 +3740,8 @@ class Progress:
                 ((" The owner asked for a new game. Use the New Game button once, then look. Ignore the previous result." if getattr(game, "start", False) else "") +
                  " Play this game to the end. A move is only progress. Check the actual final result. Report a loss or draw honestly. "
                  "If it is your turn, choose a legal move now. Use the current control ids only. They can change when you select a piece. Make one move at a time. End the response at look, with no predictions. "
-                 "For moves, identify the piece and both squares by their coordinates. Include any visible control labels exactly. "
+                 "When both squares are numbered buttons, give the source click and destination click together, then look. "
+                 "For point, name only the square being pressed in each target, not the whole move. Include visible control labels exactly. "
                  "Do not resign, use hints or start a second game." if game else monitoring(watching(goal), goal)) + pattern(deeds, game))
 
     @staticmethod

@@ -18,8 +18,8 @@ HERE = Path(__file__).resolve().parent
 FILE = Path(os.environ.get("TERPPILOT_SETUP") or HERE.parent / "data" / "setup.toml")
 BRAINS = ("claude", "chatgpt", "api", "local")
 MODELS = dict(claude=("claude-sonnet-5-6", "claude-opus-5-6"), chatgpt=("gpt-6.2-sol", "gpt-6.3-astra"), anthropic=("claude-sonnet-5-6", "claude-opus-5-6"))      # who plans, who thinks
-MIND = dict(use=str, model=str, effort=str, maker=str, address=str, key=str, context=int, sees=bool, rules=str, extra=dict)
-FIELDS = dict(brain=MIND, thinker=MIND, spare=MIND, voice=dict(use=str, name=str, engine=str, speed=int, loud=int, address=str, model=str, speaker=str, spare=bool, key=str), ears=dict(use=str, device=str, address=str, model=str, key=str, names_at=str), addons=dict(use=list, leave_out=list, extra=list))
+MIND = dict(use=str, model=str, effort=str, maker=str, address=str, key=str, context=int, sees=bool, rules=str, extra=dict, plan_only=bool)
+FIELDS = dict(brain=MIND, thinker=dict(MIND, same_api_model=bool), spare=MIND, voice=dict(use=str, name=str, engine=str, speed=int, loud=int, address=str, model=str, speaker=str, spare=bool, key=str), ears=dict(use=str, device=str, address=str, model=str, key=str, names_at=str), addons=dict(use=list, leave_out=list, extra=list))
 SERVER = ("command", "args", "keys")
 CHOICES = {("brain", "rules"): ("auto", "short", "full"), ("brain", "use"): BRAINS, ("thinker", "use"): BRAINS, ("spare", "use"): BRAINS, ("brain", "maker"): ("anthropic", "openai"), ("thinker", "maker"): ("anthropic", "openai"), ("spare", "maker"): ("anthropic", "openai"),
            ("voice", "use"): ("chatgpt", "local", "none"), ("voice", "engine"): ("auto", "windows", "kokoro", "piper", "server"), ("ears", "use"): ("auto", "elevenlabs", "large", "small", "tiny", "server", "off"), ("ears", "device"): ("auto", "gpu", "cpu")}
@@ -120,7 +120,12 @@ def read(path=None, said=None):
                 raise Wrong(f"{path.name}: {name} in [{table}] can be {', '.join(choices)}, not {value}")
     out = {t: dict(said.get(t, {})) for t in [*FIELDS, "servers", "options"]}
     out["brain"] = mind(out["brain"], 0, path)
-    out["thinker"] = mind(out["thinker"], 1, path) if out["thinker"].get("use") else thinks(out["thinker"], out["brain"], path)
+    # The picker offered one API model, even for providers with a stronger default.
+    # Resolve it from the current brain. An explicit thinker always wins.
+    thinker = out["thinker"]
+    if thinker.pop("same_api_model", False) and not thinker.get("use") and out["brain"]["use"] == "api":
+        thinker.setdefault("model", out["brain"]["model"])
+    out["thinker"] = mind(thinker, 1, path) if thinker.get("use") else thinks(thinker, out["brain"], path)
     out["helper"] = helps(out["helper"], path)
     if out["spare"]:                            # only ever what he wrote there himself: see spare.py
         if not out["spare"].get("use"):
@@ -270,6 +275,8 @@ def helps(m, path):
 def mind(m, at, path):
     """One brain, with everything filled in."""
     use = m.setdefault("use", "claude")
+    if m.get("plan_only") and use != "claude":
+        raise Wrong(f'{path.name}: plan_only = true requires use = "claude"')
     if use == "api":
         m.setdefault("maker", "openai" if m.get("address") else "anthropic")
         check_address(m["maker"], m.get("address"))
@@ -419,10 +426,25 @@ def redirected(m):
     return (name, address) if web(re.sub(r"(?<=//)[^/@]*@", "", address)) and urlsplit(address).hostname != usual else ("", "")
 
 
+ROUTED, ROUTE = "TRUSTEDROUTER_API_KEY", "trustedrouter/verified"        # the one name at TrustedRouter that the settings offer: it picks a model for each question there, only at companies it has verified, and says no when none of them can take it
+
+
+def theirs(m):
+    """Does this go to TrustedRouter itself, by the setup or by Windows' variable?"""
+    host = urlsplit(m.get("address") or redirected(m)[1]).hostname or ""          # a dot from a Chinese or Japanese keyboard leads there as well
+    return m.get("use") == "api" and m.get("maker") == "openai" and re.sub(r"[\u3002\uff0e\uff61]", ".", host).rstrip(".") == "api.trustedrouter.com"
+
+
+def routed(m):
+    """Is this that route, at TrustedRouter itself? Whatever stands in `extra` is sent instead of the model."""
+    return (m.get("extra") or {}).get("model", m.get("model")) == ROUTE and theirs(m)
+
+
 def destination(host):
     """The same recipients whether the address was given in setup or in Windows."""
     return {"api.openai.com": "OpenAI", "openrouter.ai": "OpenRouter (openrouter.ai), and through it to whoever runs the model",
             "api.aimlapi.com": "AI/ML API (aimlapi.com), and through it to whoever runs the model",
+            "api.trustedrouter.com": "TrustedRouter (trustedrouter.com), and through it to whoever runs the model",
             "api.martllm.com": "MartLLM (martllm.com), and through it to an independent seller who may be able to read it"}.get(host, host)
 
 

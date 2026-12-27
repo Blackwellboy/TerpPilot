@@ -151,6 +151,19 @@ def test_every_setting_takes_its_default(tmp_path):
     assert not s.wrong and Settings(Store(tmp_path)).all() == s.all()
 
 
+def test_only_restore_the_voice_level_this_check_applied(tmp_path):
+    a, b = Settings(Store(tmp_path)), Settings(Store(tmp_path))
+    assert a.set_if(dict(mic="", voice_level=100), voice_level=80) == {"voice_level"}
+    b.set(voice_level=40)
+    with pytest.raises(Trouble):
+        a.set_if(dict(voice_level=80), voice_level=100)
+    assert Settings(Store(tmp_path)).voice_level == 40
+    b.set(mic="another")
+    with pytest.raises(Trouble):
+        a.set_if(dict(mic="", voice_level=40), voice_level=20)
+    assert Settings(Store(tmp_path)).voice_level == 40
+
+
 def test_settings(tmp_path):
     a, b, told = Settings(Store(tmp_path)), Settings(Store(tmp_path)), []
     b.on_change(told.append)

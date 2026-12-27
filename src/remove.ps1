@@ -62,6 +62,19 @@ $work = Join-Path $env:USERPROFILE 'TerpPilot'          # what background agents
 $tools = @('.tools', '.tools-new' | ForEach-Object { Join-Path $work $_ } | Where-Object { Test-Path -LiteralPath $_ })
 if ($tools -and -not (Ask-Yes 'Delete the copies of Python and Node that background agents worked with? What the agents made for you stays')) { $tools = @() }
 
+# These source folders can also hold local builds, signing keys or unrelated work.
+# Never assume ownership from the folder name or the answer about call history.
+foreach ($platform in 'linux', 'android') {
+    if (-not (Test-In $platform)) { continue }
+    $path = Join-Path $Root $platform
+    if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -or
+        -not (Ask-Yes "Also delete the whole $path folder, including any local projects and signing keys inside it?")) {
+        Note "Kept $path"
+    } else {
+        $Ours = @($platform) + $Ours
+    }
+}
+
 Say 'Removing'
 try {                           # backups and the like in Windows' scheduler: only those that start this copy
     $clock = New-Object -ComObject Schedule.Service; $clock.Connect(); $tasks = $clock.GetFolder('\TerpPilot')

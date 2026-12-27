@@ -167,6 +167,7 @@ class Web:
     """What they have in common: the conversation is kept here, and each question sends all of it."""
     sees = True
     patience = 180                      # seconds without a word. A local model may have to be loaded first
+    ended = False
     most = 900                          # seconds for one answer
 
     def __init__(self, address: str, key: Callable[[], str] | str, model: str, rules: str, room: int = 48_000):
@@ -464,7 +465,7 @@ class Web:
             with self.lock:
                 if self.stops != mine:
                     raise core.Halt()
-                self.job, age = job, self.age
+                self.job, age, self.ended = job, self.age, False
                 self._room(len(text) + (6000 if picture else 0))
             out: list[str] = []
 
@@ -501,6 +502,7 @@ class Web:
                         raise v
                     elif kind == "done":
                         self._remember(age, v["asked"], v["said"])
+                        self.ended = v["ended"]
                         return v["text"]
             except core.Halt:
                 self._remember(age, self.question(text, None), "".join(out).strip() or "...")      # the question stays: what comes next may be about it
@@ -573,7 +575,7 @@ class AnthropicBrain(Web):
         words = "".join(b.get("text", "") for b in said[at + 1:] if b.get("type") == "text")
         if not words.strip():
             raise core.Down("That was too much for Claude to read at once." if why == "model_context_window_exceeded" else "Claude gave no answer" + (" before it ran out of room." if why == "max_tokens" else ". Ask me once more."))
-        return dict(asked=asked, said=said, text=words)
+        return dict(asked=asked, said=said, text=words, ended=why == "end_turn")
 
     def _one(self, job: Job, talk: list[dict]) -> tuple[list[dict], str]:
         c, r = self._open(job, "/v1/messages", self.body(talk))
@@ -845,7 +847,7 @@ class OpenBrain(Web):
                 raise core.Down(f"{self.name} only read a part of what I sent. Give it a longer context, 32,000 tokens or more.")
         if not words.strip() and not aside:
             raise core.Down(f"{self.name} gave no answer" + (" before it ran out of room." if why == "length" else ", only thoughts. Ask me once more." if thoughts else ". Ask me once more."))
-        return dict(said=words, text=words)
+        return dict(said=words, text=words, ended=why == "stop")
 
     warmed = 0.0
 

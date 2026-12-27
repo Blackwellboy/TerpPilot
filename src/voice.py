@@ -79,7 +79,7 @@ CAN = {
     "draw": "You draw anywhere on the screen: circle or point at things, and explain a topic with diagrams, charts and formulas while you talk.",
     "menuing": "You open a menu by name and read out what is in it, take the third one, right-click a thing by its name, open and close a tree, and go through a list or select the first three in it. Hand all of that over, also just the third one or next item.",
     "strokes": "You drag, move sliders, pan, and draw inside apps such as Excalidraw, with a pointer of your own.",
-    "agents": "You message their agents in Claude, Codex, Antigravity and T3 Code directly, as another agent would, read and compare what they answer, pass it on, brief one on another's work, have finished work checked and its tests run, and say who is working or waiting for them.",
+    "agents": "You message their agents in Claude, Codex, Antigravity, OMP, Hermes Agent and T3 Code, and in the terminal Tern, directly, as another agent would, read and compare what they answer, pass it on, brief one on another's work, have finished work checked and its tests run, and say who is working or waiting for them.",
     "workers": "You start agents of your own that research, write, code or sort files in the background while you two keep talking.",
     "system": "You arrange windows and remember layouts by name, find, open and tidy files, take screenshots, handle the clipboard, sound devices and Windows settings, and know what slows the PC down.",
     "meetings": "In their own Zoom, Teams, Meet, Discord or Slack call you mute them, switch the camera, raise the hand and leave it. While they are in a call, live or presenting, you write what comes in instead of saying it.",
@@ -188,6 +188,7 @@ class Voice:
 
     def __init__(self, on_event):
         self.on_event, self.about, self.p = on_event, "", None
+        self.spent_turn, self.spent_prefix = None, ""
         self.n, self.lock, self.waiting = 0, threading.Lock(), {}
         self.answers, self.live, self.stopped_turns = queue.Queue(), False, 0
         self.turn, self.thread = dict(user="", assistant=""), None
@@ -236,6 +237,7 @@ class Voice:
         while not self.answers.empty():
             self.answers.get()
         self.turn = dict(user="", assistant="")
+        self.spent_prefix = ""
         request = dict(threadId=self.thread, outputModality="audio", transport=dict(type="webrtc", sdp=sdp), version="v3",
                        includeStartupContext=False, clientManagedHandoffs=True, prompt=PERSONA + self.about, delegationAckFiller=False,
                        initialItems=[dict(role=r, text=t) for r, t in items])
@@ -387,10 +389,25 @@ class Voice:
                 self.on_event("ended", p.get("reason") or "the call ended")
         elif kind in ("transcript/delta", "transcript/done"):
             role, final = p["role"], kind.endswith("done")
-            self.turn[role] = p["text"] if final else self.turn[role] + p["delta"]
-            self.on_event("heard" if role == "user" else "said", dict(text=self.turn[role].strip(), final=final))
-            if final:
-                self.turn[role] = ""
+            previous = self.turn[role]
+            text = p["text"] if final else p["delta"]
+            if role == "user":
+                # A handoff may have spent this whole input without a matching
+                # done. Only the session knows whether a new utterance began.
+                if previous and self.spent_turn and self.spent_turn(previous, text if final else None):
+                    self.spent_prefix = previous.strip()
+                    previous = ""
+                if final and self.spent_prefix:
+                    if text.strip() == self.spent_prefix and previous.strip() != self.spent_prefix:
+                        return    # the old done arrived after the next input began
+                    prefix, self.spent_prefix = self.spent_prefix, ""
+                    # Some finals cover both inputs, others only the new one.
+                    # A freshly repeated command is still a new command.
+                    if text.startswith(prefix) and not previous.lstrip().startswith(prefix) and text[len(prefix):].strip():
+                        text = text[len(prefix):]
+            text = text if final else previous + text
+            self.turn[role] = "" if final else text
+            self.on_event("heard" if role == "user" else "said", dict(text=text.strip(), final=final))
         elif kind == "itemAdded" and p["item"].get("type") == "handoff_request":
             i = p["item"]
             talk = [(t.get("role"), (t.get("text") or "").strip()) for t in i.get("active_transcript") or []]

@@ -79,6 +79,10 @@ def known(setup):
     for m in (*had, setup["thinker"], dict(use="claude"), dict(use="chatgpt")):
         try:
             m = parts.mind(dict(m), 0, parts.FILE)
+            # This offer explicitly promises a subscription, even for a
+            # previously configured CLI. Recheck it whenever a process starts.
+            if m["use"] == "claude":
+                m["plan_only"] = True
         except (parts.Wrong, LookupError, TypeError, AttributeError, ValueError):
             continue
         if m["use"] in parts.BRAINS and not any(m["use"] == x["use"] and (m["use"] in accounts.NAMES or parts.where(m) == parts.where(x)) for x in out):
@@ -89,8 +93,8 @@ def known(setup):
 def answers(m):
     """Could it be used right now? Nothing of his goes there to find that out."""
     try:
-        if m["use"] == "claude" and os.environ.get("ANTHROPIC_API_KEY"):
-            return False                        # Claude Code would take that key and bill it, see accounts.billed
+        if m["use"] == "claude":
+            return accounts.claude_plan() == "in"
         if m["use"] in accounts.NAMES:
             return accounts.state(m["use"]) == "in"
         if m["use"] == "api":
@@ -102,6 +106,12 @@ def answers(m):
         return False
 
 
+def pictures(setup, use, m):
+    """Only roles on the exhausted plan move. Each keeps its own restriction."""
+    return {r: setup[r]["sees"] is True and m["sees"] is True
+            for r in ("brain", "thinker") if setup[r]["use"] == use}
+
+
 class Spare:
     """The brain that stands in, for one session."""
 
@@ -111,11 +121,12 @@ class Spare:
 
     def question(self, use, at, m):
         """(what, the line under it, how it is said)."""
-        plan, now = accounts.NAMES[use], parts.now()["brain"]
+        plan = accounts.NAMES[use]
         first = f"Your {plan} plan is used up" + (f" until {when.clock(at)}" if at else " for now")
         more, to = [], parts.goes(m)
         if to and to != parts.goes(dict(use=use)):
-            more.append(f"Until the {plan} plan is back, what you ask, the text or a picture of the window it is about, and what I remember about you go to {to}.")
+            content = "the text or a picture" if any(pictures(parts.now(), use, m).values()) else "the text"
+            more.append(f"Until the {plan} plan is back, what you ask, {content} of the window it is about, and what I remember about you go to {to}.")
         if m["use"] == "api":
             more.append("Every question costs money on that key.")
         return f"Go on with {name(m)}", " ".join([first + ".", *more]), " ".join([first + ".", *more, f"Go on with {name(m)}?"])
@@ -133,8 +144,17 @@ class Spare:
         if self.quiet.get(use, 0) > now_s:
             return None
         m = next((m for m in known(now) if m["use"] != use and self.full.get(m["use"], 0) < time.time() and answers(m)), None)
-        if m is None or s.terppilot.halted:
+        if m is None or s.terppilot.halted or parts.now() is not now:
             return None
+        m = dict(m)
+        previous = {r: dict(now[r]) for r in ("brain", "thinker")}
+        route = parts.redirected(m)
+
+        def current():
+            return (parts.now() is now and all(now[r] == old for r, old in previous.items())
+                    and parts.redirected(m) == route and not self.over.is_set()
+                    and not s.terppilot.halted and not s.terppilot.guest)
+
         what, item, ask = self.question(use, at if at > time.time() else 0, m)
         yes = s.wanted(what, item, ask=ask, once=True)
         if s.terppilot.halted:
@@ -148,23 +168,29 @@ class Spare:
             else:
                 self.quiet[use] = answered + QUIET
             return None
-        s.push(t="step", text=f"Going on with {name(m)}", ok=True)
+        if not current():
+            return None
         try:
-            return self.take(use, m)
+            return self.take(use, m, now, current)
         except Exception as no:
             self.quiet[use] = time.time() + QUIET
             s.log("note", text=f"no stand-in: {no!r}"[:300])
             raise brains.Down(f"Your {accounts.NAMES[use]} plan is used up, and {name(m)} did not start. {brains.plainly(no)}") from no
 
-    def take(self, use, m):
-        was = parts.now()
-        mine = {r: m if r == "brain" else parts.thinks({}, m, parts.FILE) for r in ("brain", "thinker") if was[r]["use"] == use}
+    def take(self, use, m, was, current):
+        mine = {r: dict(m if r == "brain" else parts.thinks({}, m, parts.FILE), sees=sees)
+                for r, sees in pictures(was, use, m).items()}
         new = {**was, **mine, "away": [*was.get("away", ()), use]}           # its agents are still there, and still ask Claude
         planner = self.s.new_brain(new) if "brain" in mine else None
+        if not current():
+            if planner:
+                planner.close()
+            return None
         if self.home is None:
             self.home = {r: was[r] for r in ("brain", "thinker")} | dict(of=use)
             threading.Thread(target=self.back, args=(self.home,), daemon=True, name="fallback").start()
         self.use(new)
+        self.s.push(t="step", text=f"Going on with {name(m)}", ok=True)
         return planner or True
 
     def use(self, new):

@@ -161,13 +161,14 @@ def words():
         try: got = [act(tongue.en(x)) for x in (look, news, update)]
         finally: tongue.use("en")
         check(f"in {code} as well", got == ["look", "news", "update"], got)
-    seen = []; busy = Fake(jobs=[Fake(state="working")]); app = Fake(live=True, addons=dict(media=busy), approve=lambda what, item: seen.append(item) and False); me = Fake(home=OUT / "none", at_work=threading.Lock(), clone=lambda: False, ask=lambda: ("99.0.0", ""), host=app)
+    seen = []; busy = Fake(jobs=[Fake(state="working")]); app = Fake(live=True, addons=dict(media=busy), approve=lambda what, item: seen.append(item) and False); me = Fake(home=OUT / "none", at_work=threading.Lock(), clone=lambda: False, ask=mock.Mock(return_value=("99.0.0", "")), host=app)
     with mock.patch.object(renew, "ROOT", OUT), mock.patch.object(renew.swap, "read", lambda home: None):
         for state, addons in (("working", dict(media=busy)), ("done", dict(media=busy)), ("done", {})): busy.jobs[0].state, app.addons = state, addons; renew.Renew.update(me)
     check("a video in the making is named in the question; one that is done is not", ["The video or file I am still making stops, and you have to ask for it again. Your settings" in x for x in seen] == [True, False, False], seen)
     import programs; twelve = programs.Job(None, "update", [dict(id=f"Practice.{n}", name=f"Practice {n}") for n in range(12)]); app.addons = dict(media=busy, programs=Fake(jobs=[twelve])); busy.jobs[0].state = "working"
     with mock.patch.object(renew, "ROOT", OUT), mock.patch.object(renew.swap, "read", lambda home: None):
         for twelve.state, twelve.at, twelve.halted in (("working", 3, False), ("queued", 0, False), ("working", 12, False), ("working", 3, True), ("stopped", 3, False)): renew.Renew.update(me)
+    check("each update checks for a release at his request", me.ask.call_args_list == [mock.call(requested=True)] * len(seen), me.ask.call_args_list)
     check("programs he said yes to and that have not begun are named as well; not the last one, nor what he stopped", ["ask for it again. The program I am on now finishes, but the others I have not begun stay as they are, and you have to ask for them again. Your settings" in x for x in seen[3:]] == [True, True, False, False, False], seen[3:])
     twelve.home, twelve.halted, began = Fake(closed=False, host=Fake(log=lambda *a, **k: None, push=lambda **m: None)), False, []; twelve.go, twelve.look = lambda row, lead: began.append((row["id"], twelve.at)) or setattr(twelve.home, "closed", len(began) == 3) or 0, lambda row, code: ""; twelve.run()
     check("  a job knows how many of them it has begun with", began == [(f"Practice.{n}", n + 1) for n in range(3)] and twelve.at == 3, (began, twelve.at))

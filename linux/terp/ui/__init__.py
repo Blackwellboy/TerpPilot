@@ -18,6 +18,7 @@ class Ui:
         self.settings, self._look, self._do = settings if settings is not None else {}, look, do
         self._mine: dict = {}                           # changed here, until the settings say the same
         self.on_submit = self.on_stop = self.on_talk = self.on_setting = self.on_quit = lambda *a, **k: None
+        self.on_open = lambda: self.open_settings("home")
         self.on_require_manual = lambda saving: None
         self._jobs: queue.SimpleQueue = queue.SimpleQueue()
         self._loop, self._level, self._window, self._over = None, None, None, False
@@ -47,7 +48,7 @@ class Ui:
     def unmark(self) -> None: self._soon(self._overlay.unmark)
     def numbers(self, frames: list) -> None: self._soon(self._overlay.numbers, list(frames))
     def open_settings(self, page: str = "") -> None: self._soon(self._open, page)
-    def first_start(self) -> None: self._soon(self._open, "welcome")
+    def first_start(self) -> None: self._soon(self._first_start)
     def refresh(self, what: str = "") -> None: self._soon(self._fresh, what)
     def quit(self) -> None: self._soon(self._quit)
 
@@ -98,6 +99,10 @@ class Ui:
         self._bar.mark.hear(x or 0)
         if self._window:
             self._window.hear(x or 0)
+
+    def _first_start(self):
+        if not self.get("ready"):                      # Done may have been clicked since Talk
+            self._open("welcome")
 
     def _open(self, page):
         from .settings import Window

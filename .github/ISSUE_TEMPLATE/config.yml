@@ -1,8 +1,14 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Problems and answers
+  - name: Windows problems and answers
     url: https://github.com/OnlyTerp/TerpPilot/blob/main/docs/PROBLEMS.md
     about: Antivirus, sign-in, microphone, slow or wrong. Maybe it is answered already.
+  - name: Mac problems and answers
+    url: https://github.com/OnlyTerp/TerpPilot/blob/main/mac/docs/PROBLEMS.md
+    about: Opening the app, permissions, sign-in and the Mac report.
+  - name: Linux preview on next
+    url: https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install
+    about: Setup, desktop support and checks for the Linux preview.
   - name: A security hole
     url: https://github.com/OnlyTerp/TerpPilot/security/advisories/new
     about: Report it privately, not in a public issue.

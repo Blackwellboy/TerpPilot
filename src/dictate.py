@@ -966,7 +966,12 @@ class Box:
         if self.many or self.style != "mail":
             text = safely(styles.shape, text, self.style, self.own, self.first)
         if not self.many:
+            # "Scratch that" can leave a spoken line break at the end. In a native
+            # single-line box it still separates the next words, even typed by hand.
+            end_break = whole and not self.page and not self.then and text.endswith("\n")
             text = " ".join(text.split())
+            if end_break and text:
+                text += " "
             if self.page and len(re.findall(r"[.!?](?=\s|$)", text)) == 1 and text.endswith("."):
                 text = text[:-1]
         if self.inner:
@@ -2305,12 +2310,34 @@ class Dictation:
             self.latest = key, sound, hear(self.model, sound)
         return self.latest[2]
 
+    def rested(self, frames):
+        """A pause after a complete sentence in a native writing field."""
+        box = self.box
+        # still starts after BREATH and includes two frames of the next voice.
+        if frames + BREATH - 2 < round((2 + words.extra()) * RATE / FRAME):
+            return False
+        if (tongue.code != "en" or self.key or self.mark or self.picked or self.refused or
+                not box or box.page or not box.at_once or not box.reads or box.style != "plain"):
+            return False
+        line = self.text.rsplit("\n", 1)[-1]
+        return (not self.dashed and self.literal_end < len(self.text) and not outline.ITEM.match(line)
+                and line.endswith((".", "?", "!")) and not line.endswith("..") and not TITLE.search(line)
+                and len(line.split()) >= 3 and not words.lacks(line))
+
+    def fresh_sentence(self, text):
+        """Keep continuations and edits with the words they belong to."""
+        return (text and text[0].isupper() and len(text.split()) >= 3
+                and not re.match(r"(?:and|but|or|so|because|while|which|who|that|with|at|in|for|from|by|to|of|if|when|then|no|sorry|actually|rather|i mean|make that|new line|new paragraph|scratch that)\b", text, re.I)
+                and not words.lacks(text))
+
     def breath(self, loud):
         """He took a breath. Everything since the last settled sentence is read once more, all of it together, so a pause in the middle makes no full stop."""
         self.s.moved = time.time()              # the call stays open while he dictates
         piece, short = self.cur[-1][1], self.picked or len(self.cur[-1][1]) < 2.8 * RATE
         long = not short and self.speller.wants(self.reading)                # ten letters take longer than any other command
-        alone = self.heard(piece) if short or long or len(self.cur) == 1 else None
+        gap = self.cur[-1][0]
+        rested = self.rested(gap)
+        alone = self.heard(piece) if short or long or len(self.cur) == 1 or rested else None
         long = long or not short and self.speller.wants(alone)
         if alone == "" or alone and loud < 9 and (NOTHING.fullmatch(alone) or tongue.has("nothing", alone)):          # out of silence or a cough it hears "Thank you."
             self.sofar = ""
@@ -2320,6 +2347,11 @@ class Dictation:
             if self.command(alone):
                 return
             self.cur.append([0, piece])
+        if rested and self.fresh_sentence(alone):
+            # Keep the last complete thought out of the next joint reading. The break is
+            # part of the same editable text, never an Enter key or a separate write.
+            self.old = self.text + ("\n" if self.box.many else "")
+            self.cur = [[0, piece]]
         if len(self.cur) > 1 and sum(len(p[1]) for p in self.cur) > LONG:           # two halves are read, so nobody needs all of it in one
             cut = max(range(1, len(self.cur)), key=lambda k: self.cur[k][0])        # at the longest pause
             left = self.cur[cut:]

@@ -5,6 +5,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -430,6 +431,9 @@ def speech_pc(monkeypatch):
     chosen, here, packages = {}, set(), {"sherpa_onnx"}
     monkeypatch.setattr(d, "settings", lambda: chosen)
     monkeypatch.setattr(models, "have", here.__contains__)
+    monkeypatch.setattr(models, "place", lambda name: name)
+    vad = SimpleNamespace(create=lambda config: SimpleNamespace(is_speech=lambda w: True, reset=lambda: None))
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace(VadModel=vad, VadModelConfig=dict, SileroVadModelConfig=dict))
     monkeypatch.setattr(ears, "np", object())
     monkeypatch.setattr(d.importlib.util, "find_spec", packages.__contains__)
     monkeypatch.setattr(d.shutil, "which", lambda _: None)
@@ -500,6 +504,28 @@ def test_doctor_reports_the_actual_local_choice(speech_pc):
     here.add("moonshine-base")
     assert d.speech()[0]["detail"] == "English, half the size"
     assert d.wanted() == ["vad", "stop"]
+
+
+@pytest.mark.parametrize("source", ["local", "server"])
+def test_broken_detector_is_separate_from_recognition(speech_pc, monkeypatch, source):
+    chosen, here, _ = speech_pc
+    chosen.update(ears=source, speaks=False)
+    if source == "server":
+        chosen["ears_address"] = "https://private.example/hear"
+    here.update(["vad", "parakeet"])
+    recognition, = d.speech()
+    assert recognition["ok"]
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", None)
+    rec, warning = d.speech()
+    assert rec == recognition and not warning["ok"] and not warning["needed"]
+    assert "hands-free" in warning["detail"].lower() and "hold" in warning["fix"].lower()
+    assert "private" not in str(warning)
+    here.remove("vad")
+    assert d.speech() == [recognition]
+    here.add("vad")
+    chosen.update(ears="off")
+    typed, = d.speech()
+    assert typed["ok"] and "type" in typed["detail"]
 
 
 def test_wanted_models_are_ones_everybody_may_use(monkeypatch, speech_pc):

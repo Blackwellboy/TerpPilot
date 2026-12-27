@@ -279,6 +279,10 @@ snooze = ["(lát nữa|chút nữa|tí nữa) (nhắc|báo|gọi) lại", "(nh�
 "leave the call" = ["(rời|thoát khỏi|rời khỏi) (cuộc gọi|cuộc họp)"]
 
 [vi.says]
+"I asked Hermes to stop. Work already done may remain." = "Tôi đã yêu cầu Hermes dừng lại. Phần việc đã làm có thể vẫn được giữ nguyên."
+"Hermes is still working." = "Hermes vẫn đang làm việc."
+"Hermes had already finished." = "Hermes đã làm xong từ trước rồi."
+"There is no active Hermes turn here to stop." = "Ở đây không có tác vụ nào của Hermes đang chạy để dừng."
 "You have a reminder." = "Bạn có một lời nhắc."
 "While others saw your screen: {}" = "Khi người khác đang thấy màn hình của bạn: {}"
 "This comes from your phone." = "Cái này đến từ điện thoại của bạn."
@@ -637,6 +641,11 @@ blank = "chỗ trống"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Giọng trực tiếp trong gói của bạn tạm thời đã hết, nên cuộc gọi này dùng giọng của chính máy tính này."
 
 [vi.cards]
+"Send to Hermes in T3 Code" = "Gửi cho Hermes trong T3 Code"
+"Send to Hermes Agent" = "Gửi cho Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Bắt đầu một luồng trò chuyện với Hermes trong T3 Code"
+"Start a chat in Hermes Agent" = "Bắt đầu trò chuyện trong Hermes Agent"
+"Stop Hermes in {}" = "Dừng Hermes trong {}"
 "Send excerpts from {} to your model for a summary" = "Gửi các đoạn trích từ {} cho mô hình của bạn để tóm tắt"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Gửi các đoạn trích từ {} kể từ tin nhắn cuối cùng bạn gửi trong từng cuộc trò chuyện cho mô hình của bạn để tóm tắt"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Gửi các đoạn trích từ tất cả cuộc trò chuyện của các agent của bạn {} cho mô hình của bạn để tóm tắt"
@@ -864,6 +873,8 @@ blank = "chỗ trống"
 "Copy a table with the formula \"{}\" in it" = "Sao chép một bảng có công thức \"{}\""
 
 [vi.about]
+"Hermes can use its own tools in this folder." = "Hermes có thể dùng các công cụ riêng của mình trong thư mục này."
+"Work already done will remain" = "Phần việc đã làm sẽ được giữ nguyên"
 "Corrections: {}" = "Chỉnh sửa: {}"
 "Quick ways: {}" = "Cách nhanh: {}"
 "What you told me to remember stays" = "Những gì bạn bảo tôi nhớ vẫn còn"

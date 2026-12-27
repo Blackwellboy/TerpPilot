@@ -14,10 +14,26 @@ real = subprocess.Popen
 
 def popen(cmd, *a, **k):
     kind = {"fake-claude": "claude", "fake-codex": "codex", str(hands.DRIVER): "driver"}.get(str(cmd[0])) if isinstance(cmd, list) else None
-    return real([sys.executable, str(Path(__file__).with_name("standin.py")), kind, str(MODE)], *a, **{**k, "cwd": os.getcwd()}) if kind else real(cmd, *a, **k)
+    if not kind:
+        return real(cmd, *a, **k)
+    command = [sys.executable, str(Path(__file__).with_name("standin.py")), kind, str(MODE)]
+    k["cwd"] = os.getcwd()
+    if sys.platform != "win32":
+        return real(command, *a, **k)
+    # Give just this stand-in a wait-only handle to this test, even through a venv launcher.
+    import _winapi as win
+    me = win.GetCurrentProcess()
+    owner = win.DuplicateHandle(me, me, me, win.SYNCHRONIZE, True, 0)
+    try:
+        command.insert(2, str(owner))
+        k["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [owner]})
+        return real(command, *a, **k)
+    finally:
+        win.CloseHandle(owner)
 subprocess.Popen = popen
 accounts.program = lambda who: "fake-" + dict(claude="claude", chatgpt="codex")[who]
 chatgpt.shutil = Fake(which=lambda n: "fake-codex"); chatgpt.servers = lambda: []
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 pc.playing, pc.volume = lambda: {}, lambda: None
 LOCKED = [False]; native.locked = lambda: LOCKED[0]
 
@@ -152,9 +168,11 @@ def without():
 
 def handless():
     """Setup lets him leave Cua Driver out: "TerpPilot can talk, but not press"."""
-    was, hands.subprocess = hands.subprocess, Fake(PIPE=-1, DEVNULL=-3, Popen=lambda *a, **k: real([str(OUT / "no-such-driver.exe")])); s = None
+    # Ready checks the file it was given. A real installation on this PC
+    # would make a mocked launch failure look like a broken driver.
+    was, app.Hands = app.Hands, lambda session: hands.Ready(session, driver=OUT / "no-such-driver.exe")
     try: s = session(); r = ask(s); check("without Cua Driver it starts, and a question gets its answer", r[1] == "Fine.", r); check("he is told once what is missing", len(x := [t for t in texts("note") if hands.MISSING in t]) == 1 and x[0] in s.host.unsaid, texts("note")); return s
-    finally: hands.subprocess = was
+    finally: app.Hands = was
 
 
 def disk():
