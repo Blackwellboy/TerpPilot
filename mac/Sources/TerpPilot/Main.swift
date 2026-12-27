@@ -178,14 +178,8 @@ private struct HoldCard: View {
 /// Things to say, for the first days.
 private struct Tries: View {
     var terp: Assistant, more: () -> Void
-    private let all: [(command: String, french: String)] = [
-        ("Open Calculator", "Ouvre Calculette"),
-        ("Search YouTube for lofi", "Cherche « lofi » sur YouTube"),
-        ("Turn the volume to 30", "Mets le volume à 30"),
-        ("Safari left, Notes right", "Safari à gauche, Notes à droite"),
-        ("Show numbers", "Affiche les numéros"),
-        ("Tell me when this is done", "Préviens-moi quand ce sera fini")
-    ]
+    private let all = ["Open Calculator", "Search YouTube for lofi", "Turn the volume to 30",
+                       "Safari left, Notes right", "Show numbers", "Tell me when this is done"]
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -196,7 +190,7 @@ private struct Tries: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 0) {
                 ForEach(all.indices, id: \.self) { i in
                     let item = all[i]
-                    TryRow(text: interfaceText(item.command, item.french)) { terp.request(item.command) }
+                    TryRow(text: Sayings.label(item, language: InterfaceLanguage.shared.language)) { terp.request(item) }
                 }
             }.padding(.horizontal, 8)
         }
@@ -355,7 +349,7 @@ struct SayPage: View {
     var nav: Nav
     @State private var find = ""
     var body: some View {
-        let groups: [Sayings.Group] = Sayings.with(find)
+        let groups: [Sayings.Group] = Sayings.with(find, language: InterfaceLanguage.shared.language)
         Page(title: interfaceText("What you can say", "Exemples de commandes")) { SearchBox(text: $find, name: interfaceText("Search the examples", "Rechercher un exemple")) } content: {
             Text(interfaceText("Say these in your own words. Press one to put it in the text box and change it.", "Utilisez vos propres mots. Cliquez sur un exemple pour le modifier dans le champ de saisie.")).font(.system(size: 14)).foregroundStyle(Look.dim).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             Label(interfaceText("Done by the app itself, without a model", "Exécuté par l’app, sans modèle"), systemImage: "bolt.fill").font(.system(size: 13)).foregroundStyle(Look.dim).padding(.top, 6)

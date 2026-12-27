@@ -1244,6 +1244,7 @@ struct MCPSession {
             }
             t = whole
         } else { beginning.clear() }
+        t = Sayings.resolve(t, language: tongue)
         if Reflexes.wantsCountOnScreen(t),
            pendingCount.map({ ContinuousClock.now < $0.until }) == true || services.routine(for: t) == nil {
             showLastCount()
