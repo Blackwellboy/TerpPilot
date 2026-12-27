@@ -2562,7 +2562,7 @@ class TerpPilot:
                     self.brought = [x for x in self.brought if x[1] != back[:6000]][-63:] + [(time.time(), back[:6000])]
                 self.unseen = self.unseen or getattr(extra, "UNSEEN", False)
             self.left = " ".join(x for x in (step["do"] == "tweak" and self.left, back) if x) if isinstance(back, str) and (step["do"] in ("pick", "tweak") or step["do"] == "agent" and step.get("act") in ("brief", "check")) else ""
-        except (Halt, No, Unsure):
+        except (Halt, No, Unsure, BoardChanged):
             raise
         except door.Lost:
             raise Halt()
@@ -3542,6 +3542,8 @@ class TerpPilot:
             lines, trouble, ending, misheard, more, opened, fault, stale = queue.Queue(), None, None, None, None, "", True, False        # opened: the text of a skill, for the next look; stale: this answer is about a page that is gone
             glance, had, rethink = None, len(self.steps), False
             source_square, before_square = "", None
+            drag_window = self.window if game else None
+            drag_board = horizon.DragBoard.read(drag_window, game.positions) if game else None
             actions = []
             batch = horizon.batch_view(self.window, goal) if progress and not (game or mode) else None
             if batch:
@@ -3672,7 +3674,7 @@ class TerpPilot:
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
-                    if game and len(self.steps) > had and step["do"] in ACTIONS:
+                    if game and len(self.steps) > had and (step["do"] in ACTIONS or step["do"] == "drag"):
                         # A stale turn can still be painted after mate. Only
                         # complete a source/destination pair on a changed,
                         # stable board. Never carry an old plan into a new turn.
@@ -3945,7 +3947,50 @@ class TerpPilot:
                         acted = True
                         step["do"] == "undo" and step.pop("who", None)       # whose work goes back is his to say, in his own words
                         step = door.Given(step)     # only what the brain wrote: a part knows the steps of its own by which object they are
-                        self.serve(step, self.window)
+                        if game and step["do"] == "drag":
+                            if (not drag_board or step.get("act") or step.get("hold") or "slide" in step
+                                    or step.get("file") or step.get("select") or step.get("edge") or step.get("by")
+                                    or step.get("button", "left") != "left"):
+                                return finish("unverified", "I need a single move between two visible chess squares.")
+                            path = step.get("points") or [step.get("from", step.get("id")), step.get("to")]
+                            if not isinstance(path, (tuple, list)) or len(path) != 2:
+                                return finish("unverified", "I need both ends of the chess move.")
+
+                            def before_drag(start, end, *, board=drag_board, window=drag_window,
+                                            run=lines, match=game, pair=tuple(path)):
+                                # The add-on may still be preparing a move when Stop
+                                # retires this answer. Never let it act on a new call.
+                                def still_here():
+                                    if self.lines is not run or self.window is not window or match.away(window):
+                                        raise Halt()
+                                    self.check()
+                                still_here()
+                                try:
+                                    window.read()
+                                except Stop as e:
+                                    raise BoardChanged("I couldn't read this board again.") from e
+                                still_here()
+                                if horizon.DragBoard.read(window, match.positions) != board:
+                                    raise BoardChanged("The position or squares changed before the drag.")
+                                a = board.endpoint(window, pair[0], start)
+                                b = board.endpoint(window, pair[1], end)
+                                if a is None or b is None or a == b:
+                                    raise BoardChanged("I couldn't verify both ends of the chess move.")
+                                still_here()
+
+                            # This attribute belongs to the live step only. It
+                            # cannot come from JSON or survive a saved replay.
+                            step.before_drag = before_drag
+                        try:
+                            self.serve(step, self.window)
+                        except BoardChanged as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            if played and (final := board_ending()):
+                                if final["status"] != "stopped":
+                                    self.drop()
+                                return final
+                            return finish("unverified", str(e))
                         self.stuck = None
                         if way := skills if step["do"] == "skill" and not step.get("act") else getattr(self.host and self.host.owner(step["do"]), "recipe", None):         # that only opened a text to go by, so nothing is done yet
                             self.steps.pop()

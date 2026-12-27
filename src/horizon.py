@@ -1701,7 +1701,7 @@ NEW_GAME = re.compile(
     r"(?: for me)?(?: as (?:white|black))?"
     rf"(?: (?:until|till) (?:{OWNER_STOP}|{GAME_END}))?(?: please)?[.!?]?", re.I)
 START_GAME = re.compile(r"(?:(?:start|play) (?:a )?)?new (?:chess )?(?:game|match)|play again|rematch", re.I)
-BOARD_SQUARE = re.compile(r"(?:square )?(?:[a-h][1-8])", re.I)
+BOARD_SQUARE = re.compile(r"(?:square )?[a-h][1-8](?:(?:, | )(?:white|black) (?:king|queen|rook|knight|bishop|pawn))?", re.I)
 
 
 def square_target(row):
@@ -1709,6 +1709,53 @@ def square_target(row):
     role, label = row.get("role"), (row.get("label") or "").strip()
     if role in ("Button", "Hyperlink") and not row.get("is_password") and BOARD_SQUARE.fullmatch(label):
         return role, label.casefold(), row.get("url")
+
+
+class DragBoard(NamedTuple):
+    """Keep the board and square rectangles from the planner's own read."""
+    where: tuple
+    state: tuple
+    squares: dict
+
+    @classmethod
+    def read(cls, window, positions):
+        if not window or not current_rows(window):
+            return None
+        squares = {}
+        for index, row in window.rows.items():
+            square = square_target(row)
+            if not square or row.get("enabled") is False:
+                continue
+            box = _drag_box(row)
+            if box:
+                squares[index] = square, box, repr((row.get("runtime_id"), row.get("automation_id")))
+        return cls(target(window), play_state(window, positions), squares)
+
+    def endpoint(self, window, intended, point):
+        """The actual point must still land on exactly the intended square."""
+        x, y = point
+        found = None
+        for index, row in window.rows.items():
+            box = _drag_box(row)
+            if not box or not (box[0] <= x < box[2] and box[1] <= y < box[3]):
+                continue
+            if index not in self.squares:
+                if row.get("role") in ("Button", "Hyperlink", "Edit", "MenuItem", "CheckBox"):
+                    return None
+                continue
+            if found is not None or type(intended) is int and intended != index:
+                return None
+            if isinstance(intended, str) and intended.casefold() not in self.squares[index][0][1]:
+                return None
+            found = index
+        return found
+
+
+def _drag_box(row):
+    if (at := row.get("at")) and len(at) == 4:
+        return tuple(at)
+    if (frame := row.get("frame")) and all(k in frame for k in ("x", "y", "w", "h")):
+        return frame["x"], frame["y"], frame["x"] + frame["w"], frame["y"] + frame["h"]
 
 
 def same_site(old, new):

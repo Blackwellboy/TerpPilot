@@ -3023,6 +3023,84 @@ class Turns(unittest.TestCase):
                     self.assertEqual(result["status"], "done")
                     self.assertEqual(result.get("proof"), [dict(shows=mate)])
 
+    def test_chess_drag_rechecks_both_squares_after_preparation(self):
+        import strokes
+        mate = "White won by checkmate"
+        for change in ("unchanged", "mate", "source", "target", "stop", "dialog", "overlap",
+                       "window during prep", "window during planning", "control during planning"):
+            with self.subTest(change=change), patch.object(pilot, "time", PageClock()):
+                w = rig.Native(*(dict(label="Square " + x) for x in PLAY[:4]),
+                               dict(role="Text", label="Your turn"), title="Chess", app="practice.exe", url="")
+                w.rows[4]["runtime_id"] = (1, 4)
+                if change == "overlap":
+                    # Both reads agree, but the second move has two possible sources.
+                    w.rows[6] = dict(w.rows[3], id=6, label="Square h8")
+                def replace_window():
+                    # Even the visible controls, PID and window number look the same.
+                    p.window = rig.Native(*w.body, title=w.title, app=w.app, url=w.url, at=dict(w.at))
+                    p.window.hands = w.hands
+                moves = iter(((1, 2), (3, 4)))
+                def plan(text):
+                    if pair := next(moves, None):
+                        if pair == (3, 4):
+                            if change == "window during planning":
+                                replace_window()
+                            elif change == "control during planning":
+                                w.rows[4]["runtime_id"] = (1, 9)
+                        return [{"do": "drag", "from": pair[0], "to": pair[1]}, dict(do="look")]
+                    return [dict(do="ask", say="Which move?")]
+                p, d = planner(w, plan)
+                prepared, sent = [], []
+                def prepare(window, start, end):
+                    prepared.append((start, end))
+                    if len(prepared) == 2:
+                        if change == "stop":
+                            p.halted = True
+                        elif change == "mate":
+                            w.rows[5]["label"] = mate
+                        elif change == "dialog":
+                            w.rows[6] = dict(w.rows[3], id=6, role="Window", label="Confirm", at=(0, 110, 200, 200))
+                            w.rows[7] = dict(w.rows[4], id=7, label="OK", runtime_id=(1, 7))
+                        elif change == "window during prep":
+                            replace_window()
+                        elif change in ("source", "target"):
+                            i = 3 if change == "source" else 4
+                            w.rows[i]["label"], w.rows[1]["label"] = w.rows[1]["label"], w.rows[i]["label"]
+                def dispatch(action, **kw):
+                    sent.append((action, (kw["from_x"], kw["from_y"]), (kw["to_x"], kw["to_y"])))
+                    w.rows[5]["label"] = "Move e2 e4\nYour turn" if len(sent) == 1 else mate
+                    return dict(ok=True)
+                # Exercise the real host step and drag resolution. No warmup,
+                # window queries, screenshots, held keys or native driver.
+                part = object.__new__(strokes.Strokes)
+                part.host = p.host = Fake(addons={"strokes": part}, owner=lambda do: part if do == "drag" else None,
+                                          terppilot=p, stop=Mock())
+                part.asked, part.unchanged = prepare, lambda window: lambda: False
+                part.rect = lambda window: Fake(left=0, top=0)
+                w.hands = Fake(call=dispatch)
+                p.brain.max_calls = 3
+                with patch.object(strokes, "kind", return_value=""), patch.object(strokes, "k", Mock()), \
+                     patch.object(strokes.gaming, "closed", return_value=None), patch.object(strokes.held, "let_go"):
+                    result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                pairs = [(w.point(w.rows[i]), w.point(w.rows[i + 1])) for i in (1, 3)]
+                if change.endswith("during planning") or change == "overlap":
+                    # The planner can reject these before asking Strokes to prepare.
+                    self.assertIn(prepared, (pairs[:1], pairs), result)
+                    self.assertGreaterEqual(len(p.brain.prompts), 2)
+                else:
+                    self.assertEqual(prepared, pairs, result)
+                self.assertEqual(sent, [("drag", *pair) for pair in (pairs if change == "unchanged" else pairs[:1])])
+                self.assertFalse(w.did)
+                if change in ("unchanged", "mate"):
+                    self.assertEqual(result["status"], "done", result)
+                    self.assertEqual(result.get("proof"), [dict(shows=mate)])
+                else:
+                    if change.startswith("window during"):
+                        self.assertIn(result["status"], ("stopped", "unverified"))
+                    else:
+                        self.assertIn(result["status"], ("stopped",) if change == "stop" else ("unverified", "ask"))
+                    self.assertNotIn("proof", result)
+
     def test_stop_on_result_confirmation_cancels_the_queued_square(self):
         for goal in (GAME, GAME + " Tell me who won."):
             with self.subTest(goal=goal):
