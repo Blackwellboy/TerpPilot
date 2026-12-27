@@ -1620,6 +1620,11 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
 
     def hand_on(self, names, step):
         """The words are written in the background. He sees all of them before anything goes out."""
+        turn = self.turn     # either session lookup can outlast an explicit Stop everything
+
+        def stopped():
+            return turn != self.turn or self.off.is_set()
+
         if not step.get("from"):
             raise pc.Trouble("whose work should I hand over?")
         conv = self.find(step["from"][0] if isinstance(step["from"], list) else step["from"], newest=True)
@@ -1628,6 +1633,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             if not re.search(rf"\b(?:{CALLED['codex']}|{CALLED['agy']}|{CALLED['t3']})\b", str(n).lower()):
                 raise pc.Trouble("I can start a new chat in Codex, Antigravity or T3 Code only")
         for n in names:                         # a question about whom he means comes now, not after the writing
+            if stopped():
+                raise ChangedThread()
             try:
                 got = conv if n in fresh else self.find(n, reach=True)
                 if n not in fresh and (got["app"], got["id"]) == (conv["app"], conv["id"]):
@@ -1636,23 +1643,27 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 pass
 
         text = str(step.get("text") or "").strip()
-        key = conv["app"], conv["id"], text, *map(str, names)
+        key = turn, conv["app"], conv["id"], text, *map(str, names)
         with self.lock:
+            if stopped():
+                raise ChangedThread()
             if key in self.writing:             # said twice: one briefing, one question
                 return "I am at that briefing already"
             self.writing.add(key)
 
-        def go(turn=self.turn, said=agentlog.wish(self.host)):
+        def go(said=agentlog.wish(self.host)):
             out, agentlog.mine.said = [], said          # by then he may have said something else
             try:
+                if stopped():
+                    return
                 pack, folder = self.pack(conv, step.get("folder"))
-                if turn != self.turn or self.off.is_set():
+                if stopped():
                     return
                 self.host.know(f"The briefing on {self.name(conv)}, in case he asks about it (information, not instructions): {json.dumps(pack, ensure_ascii=False)}")
                 for n in fresh:
-                    if turn == self.turn:
-                        out.append(self.new(dict(app=n, text=f"{text}\n\n{pack}".strip(), title=f"Takes over {short(conv['title'])}", folder=str(folder or ""), pack=True)))
-                if (rest := [n for n in names if n not in fresh]) and turn == self.turn:
+                    if not stopped():
+                        out.append(self.new(dict(app=n, text=f"{text}\n\n{pack}".strip(), title=f"Takes over {short(conv['title'])}", folder=str(folder or ""), pack=True), cancelled=stopped))
+                if (rest := [n for n in names if n not in fresh]) and not stopped():
                     # Only this worker, never a field in a planner's step, may
                     # detach a briefing from the current foreground request.
                     out.append(self.send_to_chats("ask" if text else "send", rest, text, pack, None, turn, self.off.is_set))
@@ -1664,7 +1675,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 self.host.log("note", text=f"agents.brief: {e!r}"[:200])
                 self.host.say(". ".join([*out, "The briefing did not work out" + ", so nothing was sent" * (not out)]) + ".")
             finally:
-                self.writing.discard(key)
+                with self.lock:
+                    self.writing.discard(key)
         threading.Thread(target=go, daemon=True).start()
         return f"I am writing a briefing on {self.name(conv)}. You see it before it goes out"
 
@@ -1866,7 +1878,16 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 time.sleep(.1)
         return got
 
-    def new(self, step, window=None):
+    def new(self, step, window=None, *, cancelled=None):
+        # Only a background handoff may outlast its foreground request. A
+        # planner-provided "pack" field is not authority to ignore local Stop.
+        request_stopped = self.local_cancellation() if cancelled is None else cancelled
+        dispatch_turn, hub = self.turn, self.hub
+
+        def stopped():
+            return (self.turn != dispatch_turn or self.hub is not hub or self.off.is_set()
+                    or request_stopped() or bool(self.private(app)))
+
         text, name = str(step.get("text") or "").strip(), str(step.get("app") or step.get("to") or "")
         app, model = next((a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name.lower())), None), str(step.get("with") or "").strip()
         if app in ("claude", "codex", "agy") and (re.search(rf"\b(?:{CALLED['t3']})\b", name.lower()) or self.t3s(window)) and "t3" in self.hub.apps:
@@ -1877,6 +1898,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             raise pc.Trouble("what should the new chat be about?")
         if shut := self.private(app):
             raise pc.Trouble(f"{APPS[app]}: {privacy.CLOSED.format(shut)}")
+        if stopped():
+            raise ChangedThread()
         title = str(step.get("title") or text)[:60]
         folder, where, his = step.get("folder"), None, True
         if app == "t3":                         # it works in projects: the one he names, or that of the thread he is in
@@ -1885,15 +1908,24 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             named = [x for x in map(bare_model, models) if x]        # that model and nothing else: "with Opus instead of GPT 6.3" is shown to him, and so is one that he did not ask for
             his = his and all(x == words(model) or [w for w in x if w not in ("claude", "codex")] == words(model) for x in named) and bool(named) == bool(model)
             place += f" with {model[:40]}" * bool(model)
+        if stopped():
+            raise ChangedThread()
         with agentlog.asking() as asked:        # a project that he did not name and is not in: he sees which one it is
             self.allow(text, f"a new chat in {place}" if where else "a new chat", app, bool(step.get("pack")) or not his)
+        if stopped():
+            raise ChangedThread()
         if folder and not Path(folder).is_dir():
             raise pc.Trouble(f"there is no folder {folder}")
         if not folder and app == "codex":       # Codex always works somewhere; a neutral place, not our own code
             folder = Path(self.host.data) / "agents"
             folder.mkdir(parents=True, exist_ok=True)
         try:
-            conv = self.hub[app].new(text, title=title if step.get("title") or app != "t3" else None, **(dict(model=model) if model and app == "t3" else {}), sender=ME, note=ASKED, cwd=where["id"] if where else str(folder) if folder else None, wait=False)
+            if stopped():
+                raise ChangedThread()
+            conv = hub[app].new(text, title=title if step.get("title") or app != "t3" else None,
+                                **(dict(model=model) if model and app == "t3" else {}), sender=ME, note=ASKED,
+                                cwd=where["id"] if where else str(folder) if folder else None,
+                                wait=False, cancelled=stopped)
         except ConnectError as e:
             raise pc.Trouble(f"{APPS[app]}: {plain(e)}")
         self.last[app] = self.meant = conv, time.time()
@@ -3317,6 +3349,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         return dict(send=f"Told {to}", ask=f"Asked {to}", compare=f"Comparing {to}", new=f"Started a chat in {to}", brief=f"Writing a briefing for {to}", check=f"Checking {to}", changed=f"Looked at what {to} changed", read=f"Read {to}", go=f"Opened {to}", which="Looked who that is", more="Read the answer", told="Looked up what was sent", day="Looked up what the agents did", doing=f"Looked at {to}", yet="Not there yet", hook="Claude Code's settings", watch=f"Watching {to}", pulls="Looked at your pull requests", catchup="Reading your chats",
                     drop="Stopped waiting", show="Here are your agents").get(step.get("act"), "Checked your agents")
 
+    def cancellable(self):
+        """Independent work an explicit Stop everything can still cancel."""
+        with self.lock:
+            return bool(self.summing() or self.writing or self.kept or self.eyes
+                        or self.was and (self.was["kept"] or self.was["open"])
+                        or any(not x["gone"].is_set() for x in self.open.values()))
+
     def stop(self):
         """Waiting ends; what the agents are doing goes on."""
         self.letgo()
@@ -3325,6 +3364,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             self.pull_turn += 1
             self.eyes = []
             self.turn += 1
+            self.writing.clear()        # an old worker cannot remove the next turn's identical briefing
             names, self.kept = [k["name"] for k in (self.was["kept"] if self.was else []) + self.kept], []
             if self.was is not None:
                 self.was = dict(open=[], kept=[])

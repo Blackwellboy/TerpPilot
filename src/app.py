@@ -2960,8 +2960,11 @@ class Session:
     def running(self, text):
         """Is there anything that these words could end? A teammate that an add-on has at work beside the PC, and a video he follows, count only for a plain stop, and only when there is no job. So does a PC about to shut down,
         and a request that has not begun yet: the one before it is done, but for the last word about it."""
-        plain = words.is_stop(text) or words.stops_all(text)
-        return bool(self.standing or self.active or self.pending or self.part() or self.his_part() or self.waiting() or plain and (self.chess_report or self.routine() or self.summing() or not self.terppilot.roll.on and
+        everybody = words.stops_all(text)
+        plain = everybody or words.is_stop(text)
+        return bool(self.standing or self.active or self.pending or self.part() or self.his_part() or self.waiting()
+                    or everybody and door.ask(self.host, "agents", "cancellable")
+                    or plain and (self.chess_report or self.routine() or self.summing() or not self.terppilot.roll.on and
                     (not self.jobs.empty() or extras.those(self.host, "busy") or self.followed() or "system" in self.host.addons and self.host.system.busy() or self.dwelling())))
 
     def dwelling(self):
@@ -3000,7 +3003,9 @@ class Session:
         if not quiet:                           # finish() already did this when the microphone closed
             self.drop_speech()
         beside = extras.those(self.host, "busy")
-        if self.standing or self.active or self.pending or self.part() or beside or self.his_part() or self.waiting() or not self.jobs.empty():        # what only stood in line as well: the slower listener writes the same stop down a second later, and by then the next request may be running
+        # The slower listener can repeat this Stop after the next request has begun.
+        # An all-work Stop may have only an independent briefing to cancel.
+        if everybody or self.standing or self.active or self.pending or self.part() or beside or self.his_part() or self.waiting() or not self.jobs.empty():
             self.over = time.perf_counter()
             self.off = self.over, self.active or self.part() or self.his_part() or self.off[1]
         job = self.active or self.pending or self.part() or self.his_part() or self.trying or not self.jobs.empty() or self.alone and self.waiting()

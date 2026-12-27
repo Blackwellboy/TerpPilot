@@ -165,7 +165,8 @@ class Adapter:
         return -1, msgs
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None,
-            sender: Optional[str] = None, note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            sender: Optional[str] = None, note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
+        """Check cancellation before creating a chat or sending its first message. Keep a dispatched message's receipt."""
         raise ConnectError(f"{self.name}: creating conversations is not supported")
 
     def discard(self, conv: dict) -> None:

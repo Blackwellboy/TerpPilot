@@ -55,7 +55,9 @@ class App(Adapter):
         self.talk[conv["id"]] = [dict(role="inbox", text=text, at=time.time())], time.time()
         return receipt_for(text)
 
-    def new(self, text, title=None, model=None, sender=None, note="", cwd=None, wait=True):
+    def new(self, text, title=None, model=None, sender=None, note="", cwd=None, wait=True, *, cancelled=None):
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         conv = dict(app=self.name, id="n1", title=title, state=WORKING, updated=time.time(), status="", extra="", steps=0, receipt=receipt_for(text))
         if not self.lose:
             self.talk["n1"] = [dict(role="inbox", text=text, at=time.time())], time.time()
@@ -234,6 +236,46 @@ def stop_before_dispatch(at, restart=False, ordinary=False):
         a.close()
 
 
+def stop_before_new_chat(at):
+    """A new chat can spend time picking a project, getting a yes, and connecting."""
+    from unittest.mock import patch
+
+    a, h, apps = made("Start a new Codex chat", yes=True)
+    h.terppilot = SimpleNamespace(halted=False, window=None)
+    h.s = SimpleNamespace(epoch=1, terppilot=h.terppilot)
+    ad = apps["codex"]
+    a.private = lambda *args: False
+    sent = []
+    create = ad.new
+
+    def allow(*args, **kwargs):
+        h.asked.append(args[0])
+        if at == "approval":
+            h.s.epoch += 1
+        return True
+
+    def launch(text, *args, cancelled=None, **kwargs):
+        if at == "connecting":
+            a.stop()
+        if cancelled and cancelled():
+            raise ConnectError("Stopped")
+        sent.append(text)
+        return create(text, *args, **kwargs)
+
+    try:
+        step = dict(act="new", app="Codex", text="Report on the tests.", pack=True, folder=str(LAB))
+        with patch.object(h, "approve", allow), patch.object(ad, "new", launch), \
+                patch.object(a, "book"), patch.object(a, "seen", return_value=True), patch.object(a, "follow"):
+            if at == "approved":
+                a.serve(step)
+            else:
+                fails(lambda: a.serve(step))
+        assert len(h.asked) == 1
+        assert sent == ([step["text"]] if at == "approved" else []), (at, sent)
+    finally:
+        a.close()
+
+
 def background_briefing(at):
     """Local Stop spares a briefing in progress, but it still needs its own yes."""
     from unittest.mock import patch
@@ -250,6 +292,7 @@ def background_briefing(at):
     report = "Briefing on Cart\nGoal: a discount.\nChanged: cart.py.\nTests: not run."
     text = "" if at == "brief" else "Check the discount."
     message = "\n\n".join(filter(None, (text, report)))
+    briefing = {"act": "brief", "from": "Cart", "to": "Receipts", "text": text}
 
     def pack(conv, folder):
         workers.append(threading.current_thread())
@@ -269,7 +312,45 @@ def background_briefing(at):
     try:
         with patch.object(a, "pack", pack), patch.object(h, "approve", approve), \
                 patch.object(a, "book"), patch.object(a, "follow"), patch.object(a, "seen", return_value="landed"):
-            if at == "foreground":
+            if at in ("Cart", "Receipts", "registered", "lookup"):
+                # Stop while a real lookup is returning a valid row, or after
+                # registration but before the worker gets a chance to run.
+                find, looked = a.find, []
+
+                def lookup(name, **kwargs):
+                    row = find(name, **kwargs)
+                    looked.append(name)
+                    if name == at:
+                        a.stop()
+                    return row
+
+                with patch.object(a, "find", lookup), patch.object(agents, "threading", wraps=threading) as scheduler:
+                    scheduler.Thread.return_value = SimpleNamespace(start=lambda: None)
+                    if at in ("Cart", "Receipts"):
+                        fails(lambda: a.serve(briefing))
+                        assert looked == (["Cart"] if at == "Cart" else ["Cart", "Receipts"])
+                        assert not scheduler.Thread.called and not a.writing
+                    else:
+                        a.serve(briefing)
+                        assert looked == ["Cart", "Receipts"] and a.writing and a.cancellable()
+                        target = scheduler.Thread.call_args.kwargs["target"]
+                        if at == "registered":
+                            a.stop()
+                            assert not a.cancellable()
+                            a.serve(briefing)   # the same words can start a new briefing
+                            assert scheduler.Thread.call_count == 2
+                        release.set()
+                        worker = threading.Thread(target=target, daemon=True)
+                        worker.start()
+                        worker.join(4)
+                        if at == "registered":
+                            assert a.cancellable()   # the old worker did not retire the new one
+                            a.stop()
+                        assert not worker.is_alive() and not a.writing
+                if at != "lookup":
+                    assert not started.is_set() and not h.known and not h.asked and not ad.sent and not a.kept
+                    return
+            elif at == "foreground":
                 # A step containing the same pack is still an ordinary foreground request.
                 request = dict(act="ask", to=["Receipts"], text=text, pack=report)
                 h.terppilot.halted = True
@@ -278,7 +359,7 @@ def background_briefing(at):
                 h.terppilot.halted = False
                 fails(lambda: a.serve(request))  # local Stop during approval
             else:
-                a.serve({"act": "brief", "from": "Cart", "to": "Receipts", "text": text})
+                a.serve(briefing)
                 assert started.wait(4)
                 if at == "writing":
                     a.stop()
@@ -291,10 +372,34 @@ def background_briefing(at):
                 assert not workers[0].is_alive() and not a.writing
             card = ("Send this to Receipts in Codex", [line for line in message.splitlines() if line], [])
             assert h.asked == ([] if at == "writing" else [card]), (at, h.asked, h.spoken, h.logged)
-            expected = [("x1", message, ME, agents.ASKED if text else NOTE)] if at in ("accept", "brief") else []
+            expected = [("x1", message, ME, agents.ASKED if text else NOTE)] if at in ("accept", "brief", "lookup") else []
             assert ad.sent == expected and not source.sent and not a.kept, (at, ad.sent, h.spoken)
     finally:
         release.set()
+        a.close()
+
+
+def cancellable_work():
+    """Only independent work still waiting here counts for Stop everything."""
+    from unittest.mock import patch
+
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, _, _ = made()
+    try:
+        gone = threading.Event()
+        held = [dict(name="Receipts")]
+        with patch.object(a, "retry_eyes", True):
+            assert not a.cancellable()   # persisting a previous cancellation, no live watch
+        for work in (dict(reads=a.sums), dict(eyes=[{}]), dict(kept=held),
+                     dict(was=dict(open=[{}], kept=[])), dict(was=dict(open=[], kept=held)),
+                     dict(open={"one": dict(gone=gone)})):
+            assert not a.cancellable()
+            with patch.multiple(a, **work):
+                assert a.cancellable() and not gone.is_set()
+                a.stop()
+                assert not a.cancellable()
+        assert gone.is_set()
+    finally:
         a.close()
 
 
@@ -312,7 +417,10 @@ def stop_by_task():
                 stop_before_dispatch(at, restart, ordinary)
         stop_before_dispatch("uninterrupted", ordinary=ordinary)
     stop_before_dispatch("background")
-    for at in ("accept", "brief", "decline", "writing", "approval", "foreground"):
+    for stage in ("approved", "approval", "connecting"):
+        stop_before_new_chat(stage)
+    cancellable_work()
+    for at in ("Cart", "Receipts", "registered", "lookup", "accept", "brief", "decline", "writing", "approval", "foreground"):
         background_briefing(at)
     assert not words.is_stop(raw) and not any(begun.stops(raw))
     assert words.is_stop("Stop") and begun.stops("Stop")[1]
@@ -1084,7 +1192,7 @@ def project_codex_dispatch():
         h.terppilot = pilot = SimpleNamespace(halted=False, gone=expired.is_set, session_scope=scope)
         a.private, a.session_rules = lambda *args: False, lambda: (1, 1)
 
-        def rpc(method, params, timeout):
+        def rpc(method, params, timeout, *, cancelled=None):
             calls.append(method)
             assert params["threadId"] == row["id"] and len(h.asked) == 1
             if method == "thread/read":
@@ -1111,6 +1219,7 @@ def project_codex_dispatch():
                     a.private = lambda app, title="": title == row["extra"]
                 return dict(data=[dict(id="replacement" if case == "question" else "question", status="inProgress")])
             assert method == "thread/queue/add" and text in str(params["input"])
+            assert cancelled is not None and not cancelled()
             return {}
 
         app._server = lambda: SimpleNamespace(call=rpc)

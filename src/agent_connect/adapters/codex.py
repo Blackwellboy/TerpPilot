@@ -34,6 +34,15 @@ class _Denied(ConnectError):
     """A refusal must not fall through to a different read or a retry."""
 
 
+class _Stopped(ConnectError):
+    """This request did not reach the helper. Earlier requests may have succeeded."""
+
+
+def _check_stop(cancelled):
+    if cancelled and cancelled():
+        raise _Stopped("Stopped, so nothing was sent.")
+
+
 def _rpc_error(method, error):
     # Diagnostics can contain paths, chat text or credentials. Classify
     # access failures locally; never forward the provider's raw message.
@@ -132,15 +141,17 @@ class AppServer:
         with self.ended:
             self.ended.notify_all()
 
-    def _send(self, obj: dict) -> None:
+    def _send(self, obj: dict, *, cancelled=None) -> None:
         try:
+            data = json.dumps(obj).encode() + b"\n"
             with self._write:
-                self._p.stdin.write(json.dumps(obj).encode() + b"\n")
+                _check_stop(cancelled)      # another writer may have held the pipe
+                self._p.stdin.write(data)
                 self._p.stdin.flush()
         except (OSError, ValueError, AttributeError):
             raise ConnectError("codex: its helper is gone") from None
 
-    def call(self, method: str, params: dict, timeout: float = 45.0) -> dict:
+    def call(self, method: str, params: dict, timeout: float = 45.0, *, cancelled=None) -> dict:
         q: "queue_mod.Queue" = queue_mod.Queue()
         with _ids:
             self._id += 1
@@ -148,7 +159,11 @@ class AppServer:
         waiting = self._waiting
         waiting[rid] = q
         try:
-            self._send({"method": method, "id": rid, "params": params})
+            message = {"method": method, "id": rid, "params": params}
+            if cancelled is None:
+                self._send(message)
+            else:
+                self._send(message, cancelled=cancelled)
             o = q.get(timeout=timeout)
         except queue_mod.Empty:
             raise ConnectError(f"codex: {method}: timed out")
@@ -665,9 +680,9 @@ class CodexAdapter(Adapter):
             self._check_question(srv, conv)
         receipt = receipt_for(text, id=mid)
         params = {"threadId": conv["id"], "clientUserMessageId": mid, "input": _input(frame_text(text, sender, note))}
-        if cancelled and cancelled():
-            raise ConnectError("Stopped, so nothing was sent.")
-        srv.call("thread/queue/add", params, timeout=30)
+        _check_stop(cancelled)
+        options = {"cancelled": cancelled} if cancelled is not None else {}
+        srv.call("thread/queue/add", params, timeout=30, **options)
         if wait:
             self._drain(srv, conv)
         else:
@@ -683,26 +698,37 @@ class CodexAdapter(Adapter):
         return "queued" if self._queued(self._server(), conv["id"]) and self.busy(conv) else ""
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None, sender: Optional[str] = None,
-            note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
+        _check_stop(cancelled)
         srv, cwd, mid = self._server(), cwd or os.getcwd(), str(uuid.uuid4())
+        options = {"cancelled": cancelled} if cancelled is not None else {}
+
+        def dispatch(method, params, timeout):
+            _check_stop(cancelled)
+            return srv.call(method, params, timeout=timeout, **options)
+
         params = {"cwd": cwd}
         if model:
             params["model"] = model
-        th = srv.call("thread/start", params, timeout=45).get("thread") or {}
+        th = dispatch("thread/start", params, 45).get("thread") or {}
         tid = th.get("id")
         if not tid:
             raise ConnectError("codex: thread/start returned no thread id")
         try:
-            srv.call("thread/name/set", {"threadId": tid, "name": title or text.strip().splitlines()[0][:60]}, timeout=20)
-        except _Denied:
-            raise
-        except ConnectError:
-            pass
-        conv = {"app": "codex", "id": tid, "title": title or text.strip()[:60], "status": "active", "state": WORKING,
-                "updated": time.time(), "steps": 0, "extra": cwd, "_path": th.get("path"),
-                "receipt": receipt_for(text, id=mid)}
-        started = srv.call("turn/start", {"threadId": tid, "clientUserMessageId": mid,
-                                         "input": _input(frame_text(text, sender, note))}, timeout=45)
+            try:
+                dispatch("thread/name/set", {"threadId": tid, "name": title or text.strip().splitlines()[0][:60]}, 20)
+            except (_Denied, _Stopped):
+                raise
+            except ConnectError:
+                pass
+            conv = {"app": "codex", "id": tid, "title": title or text.strip()[:60], "status": "active", "state": WORKING,
+                    "updated": time.time(), "steps": 0, "extra": cwd, "_path": th.get("path"),
+                    "receipt": receipt_for(text, id=mid)}
+            started = dispatch("turn/start", {"threadId": tid, "clientUserMessageId": mid,
+                                              "input": _input(frame_text(text, sender, note))}, 45)
+        except _Stopped:
+            self._let_go(srv, tid)
+            raise ConnectError("Stopped before sending the message. Codex opened a chat and may have set its title.") from None
         turn_id = (started.get("turn") or {}).get("id")
         if not isinstance(turn_id, str) or not turn_id:
             self._let_go(srv, tid)

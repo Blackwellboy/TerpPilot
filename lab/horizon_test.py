@@ -5093,8 +5093,11 @@ class Calls(unittest.TestCase):
         return Fake(part=part, rows=rows, target=target, other=other, adapter=adapter)
 
     def test_stop_everything_retires_a_background_briefing_but_plain_stop_spares_it(self):
-        for words, all_work in (("Stop", False), ("Stop everything", True), ("Cancel all", True)):
-            with self.subTest(words=words):
+        for route, words in (("stop", "Stop"), ("stop", "Stop everything"), ("stop", "Cancel all"),
+                             ("called_off", "Stop"), ("called_off", "Stop everything"),
+                             ("settled", "Stop"), ("settled", "Stop everything")):
+            with self.subTest(route=route, words=words):
+                all_work = words != "Stop"
                 s = self.begin(Stage(), lambda _: "look wait\n")
                 x = self.project_agents("Brief Atlas on Compiler fix")
                 s.host.addons["agents"] = x.part
@@ -5115,7 +5118,21 @@ class Calls(unittest.TestCase):
                 try:
                     self.assertTrue(writing.wait(4))
                     self.assertEqual(app.words.stops_all(words), all_work)
-                    s.stop(everybody=app.words.stops_all(words))
+                    if route == "stop":
+                        s.stop(everybody=app.words.stops_all(words))
+                    else:
+                        del s.called_off  # restore the real listener on this otherwise idle session
+                        self.assertFalse(s.active or s.pending or s.standing or not s.jobs.empty())
+                        self.assertTrue(x.part.writing)
+                        began, epoch = time.perf_counter() - .1, s.epoch
+                        first, second = (s.called_off, s.settled) if route == "called_off" else (s.settled, s.called_off)
+                        first(words, began)
+                        self.assertEqual(x.part.turn, turn + int(all_work))
+                        self.assertEqual(s.epoch, epoch + int(all_work))
+                        # The other listener can still report the very same Stop.
+                        second(words, began)
+                        self.assertEqual(x.part.turn, turn + int(all_work))
+                        self.assertEqual(s.epoch, epoch + int(all_work))
                 finally:
                     resume.set()
                     for job in worker:

@@ -445,6 +445,42 @@ def send_cancellation():
               and options["input"] == text.encode() and text not in options["env"].values())
 
 
+def new_cancellation():
+    """A rejected title option is safe to retry only while the request is live."""
+    from unittest.mock import patch
+    a, text = T.T3Adapter(str(HOME)), "Check the draft"
+    project = dict(id="p1", title="Project", defaultModelSelection=True)
+    for at in ("lookup", "refusal", None):
+        stopped, sent = threading.Event(), []
+
+        def lookup():
+            if at == "lookup":
+                stopped.set()
+            return "fixture"
+
+        def run(command, **options):
+            if "--generate-title" in command:
+                if at == "refusal":
+                    stopped.set()
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"unknown flag: --generate-title")
+            sent.append((command, options["input"]))
+            return SimpleNamespace(returncode=0, stdout=b'{"threadId":"fresh"}')
+
+        with patch.object(a, "_runtime"), patch.object(a, "_shell", return_value=dict(projects=[project])), \
+                patch.object(a, "available", return_value=True), patch.object(a, "_command", lookup), \
+                patch.object(T, "subprocess") as process:
+            process.run.side_effect = run
+            result = says(lambda: a.new(text, cwd="p1", cancelled=stopped.is_set))
+        if at:
+            check(f"Stop at T3 {at} prevents the new prompt",
+                  stopped.is_set() and str(result).startswith("ConnectError: Stopped") and not sent
+                  and process.run.call_count == int(at == "refusal"))
+        else:
+            check("an older T3 accepts the prompt once without the unsupported option",
+                  process.run.call_count == 2 and sent == [(["fixture", "thread", "start", "p1", "-", "--title", "New thread", "--json"], text.encode())]
+                  and result["id"] == "fresh" and result["receipt"]["text"] == text)
+
+
 def connection():
     a = T.T3Adapter(str(HOME)); rows = {r["id"]: r for r in a.list()}
     check("a helper within a thread and one that is put away are not in the list", set(rows) == {"a1", "b2", "c3", "mcp:d4", "e5"}, list(rows))
@@ -809,6 +845,7 @@ def last_hour():
 
 if __name__ == "__main__":
     send_cancellation()
+    new_cancellation()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
     thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

@@ -163,6 +163,135 @@ def codex_replies():
         hub.close()
 
 
+def codex_new_cancellation():
+    """Exercise the real request queue and last write before a new turn reaches Codex."""
+    from threading import Event
+    from unittest.mock import MagicMock, patch
+    with patch.object(codex, "_default_exe", return_value=None):
+        server = codex.AppServer(["fixture"])
+    ad, text = codex.CodexAdapter(), "Check the draft"
+    ad._server = lambda: server
+    ad._wait_turn = lambda *a, **k: "completed"
+    def wire(at):
+        calls, stopped = [], Event()
+
+        def acquired():
+            if at == "queue" or at == "write" and calls == ["thread/start", "thread/name/set"]:
+                stopped.set()
+
+        def write(raw):
+            message = json.loads(raw)
+            method = message["method"]
+            calls.append(method)
+            if method == at:
+                stopped.set()
+            if method in ("turn/start", "thread/queue/add"):
+                target = "fresh" if method == "turn/start" else "existing"
+                check(f"the prompt goes to the {target} Codex thread", message["params"]["threadId"] == target
+                      and message["params"]["input"][0]["text"] == text)
+            result = {"thread/start": dict(thread=dict(id="fresh")), "turn/start": dict(turn=dict(id="turn"))}
+            server._waiting[message["id"]].put(dict(result=result.get(method, {})))
+
+        server._write, server._p = MagicMock(), MagicMock()
+        server._write.__enter__.side_effect = acquired
+        server._p.stdin.write.side_effect = write
+        return calls, stopped
+
+    for at in ("thread/start", "thread/name/set", "write", None):
+        calls, stopped = wire(at)
+        try:
+            conv = ad.new(text, cwd="fixture", cancelled=stopped.is_set)
+        except ConnectError as e:
+            before = ["thread/start"] if at == "thread/start" else ["thread/start", "thread/name/set"]
+            check(f"Stop at Codex {at} releases the empty thread without sending",
+                  stopped.is_set() and "stopped" in str(e).lower() and calls == before + ["thread/unsubscribe"]
+                  and not server._waiting, calls)
+        else:
+            check("an uninterrupted Codex prompt starts once and returns its receipt",
+                  at is None and conv["id"] == "fresh" and conv["receipt"]["text"] == text
+                  and calls == ["thread/start", "thread/name/set", "turn/start", "thread/unsubscribe"] and not server._waiting, calls)
+
+    for at in ("queue", None):
+        calls, stopped = wire(at)
+        with patch.object(ad, "_drain") as drain:
+            try:
+                receipt = ad.send(dict(id="existing"), text, cancelled=stopped.is_set)
+            except ConnectError as e:
+                check("Stop while waiting for the Codex pipe leaves the queue untouched",
+                      stopped.is_set() and "stopped" in str(e).lower() and not calls and not server._waiting and not drain.called)
+            else:
+                check("an uninterrupted reply enters the existing queue once",
+                      at is None and calls == ["thread/queue/add"] and receipt["text"] == text and drain.call_count == 1)
+
+
+def agy_new_cancellation():
+    """The live app can restart or create an empty chat before the first message."""
+    from threading import Event
+    from unittest.mock import Mock, patch
+    from agent_connect.adapters import agy, agy_client
+    client = agy_client.Agy(agy_client.Hub(1, 1, "fixture"))
+    text = "Check the draft"
+    model, start, send, rename = "GetCascadeModelConfigData", "StartCascade", "SendUserCascadeMessage", "UpdateConversationAnnotations"
+    for at in ("rediscovery", model, start, send, "lost reply", "lost rename", None):
+        ad, stopped, calls = agy.AgyAdapter(), Event(), []
+
+        def discover():
+            if at == "rediscovery":
+                stopped.set()
+            return client
+
+        def rpc(method, body=None, **kwargs):
+            calls.append(method)
+            if method == at:
+                stopped.set()
+            if method == send:
+                check("the prompt goes to the new Antigravity chat",
+                      body["cascadeId"] == "fresh" and body["items"] == [dict(text=text)])
+            if (method, at) in ((send, "lost reply"), (rename, "lost rename")):
+                raise agy_client.AgyGone("restarted")
+            return dict(cascadeId="fresh") if method == start else {}
+
+        if at == "rediscovery":
+            ad._agy = Mock()
+            ad._agy.new.side_effect = agy_client.AgyGone("restarted")
+        with patch.object(agy, "Agy", side_effect=discover), patch.object(client, "rpc", rpc), \
+                patch.object(client, "summary", return_value=dict(id="fresh")):
+            try:
+                conv = ad.new(text, title="Draft", cancelled=stopped.is_set)
+            except ConnectError as e:
+                if at == "lost reply":
+                    check("a disconnect after creation never replays the prompt", calls == [model, start, send], calls)
+                else:
+                    check(f"Stop at Antigravity {at} prevents dispatch", stopped.is_set() and "stopped" in str(e).lower()
+                          and calls == {"rediscovery": [], model: [model], start: [model, start]}.get(at), calls)
+            else:
+                check(f"Antigravity keeps the receipt without replay ({at or 'uninterrupted'})",
+                      at in (send, "lost rename", None) and conv["id"] == "fresh" and conv["receipt"]["text"] == text
+                      and calls == [model, start, send] + ([] if at == send else [rename]), calls)
+
+    # Choosing a model uses the command line instead of StartCascade.
+    stopped, ident = Event(), "01234567-89ab-cdef-0123-456789abcdef"
+    def locate():
+        stopped.set()
+        return ["fixture"]
+    with patch.object(agy_client.subprocess, "run") as run, patch.object(agy_client.os, "environ", {}):
+        run.return_value = Mock(returncode=0, stdout=ident, stderr="")
+        with patch.object(client, "_agentapi_argv", locate):
+            try:
+                client.new(text, model="chosen", cancelled=stopped.is_set)
+            except agy_client.AgyError as e:
+                check("Stop during Antigravity executable lookup prevents launch",
+                      stopped.is_set() and "stopped" in str(e).lower() and not run.called)
+            else:
+                check("a stopped Antigravity command cannot return a receipt", False)
+        stopped.clear()
+        with patch.object(client, "_agentapi_argv", return_value=["fixture"]):
+            result = client.new(text, model="chosen", cancelled=stopped.is_set)
+        check("an uninterrupted Antigravity command sends the prompt once",
+              result["id"] == ident and run.call_count == 1
+              and run.call_args.args[0] == ["fixture", "agentapi", "new-conversation", "--model=chosen", "--", text])
+
+
 def codex_receipts():
     """The same prompt in a previous turn cannot acknowledge a queued follow-up."""
     from agent_connect.core import Adapter
@@ -663,5 +792,6 @@ def codex_deep_status():
 
 
 if __name__ == "__main__":
+    codex_new_cancellation(); agy_new_cancellation()
     claude_desktop(); chat(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_cleared(); codex_status(); codex_deep_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))
