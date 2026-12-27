@@ -155,6 +155,8 @@ Sending, posting, buying and deleting wait for your yes. Say it, or click it. [W
 
 Most of these need no AI model. Where a page is not clear, the brain looks at it instead. They were tried on practice pages, so a real shop can still surprise it.
 
+- "Use web search to explain how to reset the Windows print queue." For a standalone question like this, TerpPilot checks the model you chose and tells you when the lookup starts. It can send the question and your configured town without opening a browser or including your recent conversation. If the service doesn't confirm a search, TerpPilot tells you it couldn't verify the answer. You can still ask for general guidance without a search.
+
 - "No cookies." It turns the cookie notice down, also when the no is hidden in its settings. If you can only accept, it leaves the notice alone.
 - "Search this site for red shoes." It uses the site's own search box.
 - "Cheapest first." "Only show size 42." "Under 50 dollars." "Clear all filters." It uses the shop's own sorting and filters.
@@ -189,7 +191,13 @@ More: [Drawing and teaching](DRAW.md).
 
 Try “Watch my sessions until I tell you to stop.” On Windows, this simple watch counts new requests for your attention and reports when a session you saw working finishes. It uses the status lists from your connected apps. It can keep reporting changes if the planner goes offline. It doesn’t ask the planner to read or answer a conversation.
 
+To watch just one project, say “Watch my Codex sessions for project Atlas until I say stop.” Use the exact folder name for Codex or Claude Code, or the project name for T3 Code. You can leave out the app when the name identifies one project. If two accessible projects share a name, specify the app. For a local watch you can also type `Watch my Codex sessions for project "C:\work\Atlas" until I say stop`. Specify the app and put the full folder in quotes. This watches that exact folder, excluding subfolders. A chat title alone never identifies its project.
+
+A watch checks up to 500 sessions per app. If it could only check some, it says so. With a large Codex history it can take several checks to reach older sessions. A new request can still be announced during a partial scan. A partial list cannot establish a unique project name or authorize a reply.
+
 For active work, try “Handle my sessions while I’m gone.” This uses the planner when something changes. A request to watch for a specific event also uses the planner. Your normal approvals still apply.
+
+“Manage my sessions for project Atlas until I say stop” gives the planner access to sessions in that project. It checks status first and can read a session by its exact title. You approve each proposed message to a waiting session. If the project, session or question changes during approval, ask for a fresh check. A submitted message may still be waiting in the other app. Handle permission requests in that app.
 
 Between changes, TerpPilot checks locally. If an app stops answering, it waits up to a minute between checks until it comes back. You can give another command meanwhile. To watch a single window, try “Watch this window until I say stop.” If the page changes to another address, TerpPilot stops watching.
 
@@ -286,6 +294,7 @@ With the add-on **home** and [your own Home Assistant](HOME.md): "Turn off the o
 More: [Windows, files and clips](PC.md).
 
 - "Find the PDF I downloaded yesterday." "Find the document about the lease."
+- "Search my Work vault for Roadmap 42." This looks for a Markdown filename in one local folder. It works with a local Obsidian vault. It leaves the notes closed. If two folders have the same name, say "Find the Markdown note Roadmap 42 in Documents/Work." Hidden folders and files are skipped. A large or partly offline vault may need a smaller, fully local folder.
 - "Clean up my downloads." You see the plan first. "Put my downloads back."
 - "Save this layout as my streaming setup." "Put up my streaming setup."
 - "Take a screenshot of this window."

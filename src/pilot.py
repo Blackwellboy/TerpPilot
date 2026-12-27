@@ -1136,6 +1136,7 @@ class TerpPilot:
         self.hands, self.brain, self.approve, self.emit = hands, brain, approve, emit
         self.halted, self.busy, self.window = False, threading.Lock(), None
         self.sent = 0                       # a job can fail before the first planner request
+        self.project_context = None
         self.posed = None                   # the lines of the last question that went to the brain
         self.posing = threading.Lock()
         self.services = {}                  # what the HOST steps call, by name
@@ -2482,9 +2483,12 @@ class TerpPilot:
             if getattr(self, "tracking_sessions", False) and (step["do"] != "agent" or step.get("act") not in ("status", "waiting", "read", "more")):
                 # A timeout can lose the receipt even though the other end acted.
                 self.session_action = True
-            if (getattr(self, "tracking_sessions", False) and step["do"] == "agent" and step.get("act") in ("status", "waiting")
+            scope = getattr(self, "session_scope", None)
+            if scope and step["do"] == "agent" and (extra is None or extra is not self.host.addons.get("agents")):
+                raise Stop("the project session connection changed")
+            if (getattr(self, "tracking_sessions", False) and step["do"] == "agent" and (scope or step.get("act") in ("status", "waiting"))
                     and extra is not None and extra is self.host.addons.get("agents")):
-                read = horizon.SessionRead(step)
+                read = horizon.SessionRead(step, scope=scope)
                 back = call(read, window)
                 if read.seen is not None:
                     self.session_incomplete, self.session_partial = read.incomplete, read.partial
@@ -2716,6 +2720,24 @@ class TerpPilot:
             self.drop()
         return None, 1
 
+    def separate_project(self):
+        """Planners retain their own history. Suppressing the recent-talk
+        line cannot keep a previous window or another project out of it."""
+        context = self.session_scope.context if self.session_scope else None
+        if self.project_context is context:
+            return True
+        if self.sent:
+            old = self.brain
+            try:
+                if not self.renew or not self.renew() or self.brain is old:
+                    return False
+            except Exception:
+                return False
+        self.shown = self.telling = self.pictured = None
+        self.read_up = None, 0, set()
+        self.project_context = context
+        return True
+
     def run(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, voice_app=None):
         """Carry out one goal. With a desktop, the brain may also change windows, open apps and answer questions.
         With quick, only what needs no model is done; otherwise nothing happens and nothing is returned. With quick="part" only what begun.KINDS names: this is the first part of
@@ -2929,6 +2951,12 @@ class TerpPilot:
             # request into a standing order before its first status read.
             kind = horizon.watching(text) if local else ""
             self.tracking_sessions = kind == "sessions"
+            self.session_scope = horizon.project_scope(text) if self.tracking_sessions else None
+            if returning and getattr(returning, "scope", None):
+                self.session_scope = returning.scope if returning.goal == text else horizon.ProjectWatch("", None, False)
+            if self.session_scope:
+                self.session_scope.listed.clear()
+                self.sheet = None
             return kind
 
         mode = watch_mode(goal)
@@ -3022,6 +3050,12 @@ class TerpPilot:
                 return done
         if not head:
             self.roll.stop()
+
+        if self.session_scope and not self.session_scope.name and not head:
+            return clarify("Which one project should I watch? Say its exact name.", 0)
+        if not (mode == "sessions" and (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage)):
+            if not self.separate_project():
+                return clarify("I couldn't start a separate conversation. Please try again.", 0)
 
         def look():
             """Read the current window. How it was at first sight is what proof is measured against."""
@@ -3120,7 +3154,7 @@ class TerpPilot:
 
         peek, skills = False, getattr(self.host, "skills", None)        # does the brain want to see it
         places = lambda: "\n" + desktop.describe(self.window) if mode != "sessions" and not horizon.observing(mode, goal) and desktop and not getattr(self.brain, "given", False) else ""
-        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk else ""
+        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk and not self.session_scope else ""
         try:
             view = look()
         except Stop as e:
@@ -3316,9 +3350,9 @@ class TerpPilot:
             return dict(status=status, say=say, steps=self.steps, calls=calls, repairs=repairs,
                         first_action_ms=self.first, total_ms=round(1000 * total), focus_ms=round(self.focus_ms), **extra)
 
-        def board_ending(queued=False):
-            # A recap needs no further action or call. Recheck a result on
-            # this board even if another click was already in the answer.
+        def board_ending():
+            # A verified result ends play even when nobody asked for a recap.
+            # Recheck before another click, including one already in the plan.
             if not self.window or left_target():
                 return finish("stopped", "")
             try:
@@ -3326,8 +3360,6 @@ class TerpPilot:
                     self.check()
                     self.window.read()
                     self.check()
-                if queued:
-                    reread()
                 score = game.terminal(self.window, len(self.steps) > had, reread=reread)
                 if score is None:
                     return None
@@ -3367,18 +3399,44 @@ class TerpPilot:
                     return finish("stopped", "")
                 if self.halted or self.gone() or left_target():
                     return finish("stopped", "")
-            if (mode == "sessions" and not (head or went or begun or calls or self.steps)
-                    and (horizon.status_only(goal) or getattr(returning, "partial_notice", False)) and not said_more()):
+            if mode == "sessions" and not (head or went or begun or calls or self.steps) and not said_more():
                 # Still use the normal session handoff for cancellation,
                 # feedback and spoken alerts. No prompt or screenshot.
                 if self.halted or self.gone():
                     return finish("stopped", "")
-                return finish("waiting", returning.announcement if returning else "")
+                if (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage
+                        or getattr(returning, "partial_notice", False)):
+                    return finish("waiting", returning.announcement if returning else "")
+                if not returning and self.session_scope and self.session_scope.manage:
+                    # A quiet project needs no decision yet. Carry this exact
+                    # read into Watch so a question arriving now wakes it.
+                    part = getattr(self.host, "addons", {}).get("agents")
+                    if part:
+                        hub, incomplete = part.hub, set()
+                        try:
+                            seen = horizon.sessions(part, scope=self.session_scope, incomplete=incomplete)
+                        except (LookupError, ConnectionError) as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            return finish("fail", str(e) if isinstance(e, horizon.ProjectChanged)
+                                          else "I couldn't verify the sessions in that project.")
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        if self.host.addons.get("agents") is not part or part.hub is not hub:
+                            return finish("fail", "The project session connection changed.")
+                        if (not incomplete and any(seen.values()) and not said_more()
+                                and all(state in ("idle", "working") for rows in seen.values() for _, state, _ in rows)):
+                            self.first_sessions, self.session_live = (part, seen), set(seen)
+                            return finish("waiting", "")
+            # Also check after a voice correction, before any planner call.
+            if not self.separate_project():
+                return finish("fail", "I couldn't start a separate conversation. Please try again.")
             calls, known_report, self.unfolded, before, manual = calls + 1, self.report, "", len(self.steps), ""
             if self.steps and self.steps[-1]["do"] == "tweak":
                 self.left = ""              # the brain has read that by now, also what went wrong after it, so its own words count again
             lines, trouble, ending, misheard, more, opened, fault, stale = queue.Queue(), None, None, None, None, "", True, False        # opened: the text of a skill, for the next look; stale: this answer is about a page that is gone
             glance, had, rethink = None, len(self.steps), False
+            source_square, before_square = "", None
             actions = []
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3471,17 +3529,60 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
-                    if game and game.recap and len(self.steps) > had and step.get("do") != "look":
-                        if final := board_ending(queued=True):
+                    played = game and not game.launching and (game.played or len(self.steps) > had)
+                    if game and (game.tracking or played) and step.get("do") != "look":
+                        if not self.window or left_target():
+                            return finish("stopped", "")
+                        self.check()
+                        try:
+                            self.window.read()
+                        except Stop:
+                            return finish("unverified", "I couldn't read the final position.")
+                        if left_target():
+                            return finish("stopped", "")
+                        if game.displaced(self.window):
+                            # Drain the rest of the answer. Even after recovery
+                            # these control numbers could belong to a replay.
+                            ending = dict(do="look")
+                            continue
+                        # A board without a prior move or turn can still use
+                        # the normal proof path, but never spend a queued click
+                        # through a new result while waiting for that proof.
+                        if (played and (game.local_finish or step["do"] not in ("done", "answer"))
+                                and (final := board_ending())):
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
                     if game and len(self.steps) > had and step["do"] in ACTIONS:
-                        # The first accessibility read can still show our turn
-                        # after a winning click. Ask for the next input on a
-                        # fresh board, never execute a second predicted click.
-                        ending = dict(do="look")
-                        continue
+                        # A stale turn can still be painted after mate. Only
+                        # complete a source/destination pair on a changed,
+                        # stable board. Never carry an old plan into a new turn.
+                        # The first refresh may already have reassigned the id.
+                        # Resolve the destination from the view the planner saw.
+                        key, controls = self.saw
+                        intended = controls.get(step.get("id")) if step["do"] == "click" and key == self.window.at["window_id"] else None
+                        dest = horizon.square_button(dict(role=intended[0], label=intended[1])) if intended else ""
+                        board_labels = horizon.board_text(self.window)
+                        if (len(self.steps) != had + 1 or not source_square or not dest or dest == source_square
+                                or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest
+                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)
+                                or any(horizon.current_turn(line) for line in board_labels)):
+                            ending = dict(do="look")
+                            continue
+                        time.sleep(.16)
+                        self.check()
+                        try:
+                            self.window.read()
+                        except Stop:
+                            return finish("unverified", "I couldn't read the final position.")
+                        self.check()
+                        if left_target():
+                            return finish("stopped", "")
+                        if (getattr(self.window, "partial", False) or game.displaced(self.window)
+                                or horizon.board_text(self.window) != board_labels
+                                or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest):
+                            ending = dict(do="look")
+                            continue
                     if game and game.followup.timed and (step.get("do") == "timer" or
                             step.get("do") == "habit" and str(step.get("act", "")).strip().lower() in ("schedule", "remind")):
                         # A planner's prediction cannot be saved as a game result.
@@ -3553,6 +3654,9 @@ class TerpPilot:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
                         prior = progress.before(self.window, step, goal, mode) if progress and not game else None
+                        tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
+                        if tapped and len(self.steps) == had:
+                            source_square, before_square = tapped, horizon.board_text(self.window)
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
@@ -3579,6 +3683,7 @@ class TerpPilot:
                             return finish("unproven" if isinstance(e, tkmenu.Unproven) else "ask", str(e))
                         except Changed as e:
                             prior = None
+                            tapped = None
                             self.goes_on = None         # he has just answered about it
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
@@ -3590,6 +3695,8 @@ class TerpPilot:
                             continue
                         finally:
                             self.goes_on = None
+                        if game and len(self.steps) == recorded + 1:
+                            game.square(tapped)
                         self.form.after(step)
                         if prior and len(self.steps) == recorded + 1:
                             actions.append((self.steps[-1], prior))
@@ -3634,6 +3741,15 @@ class TerpPilot:
                 except Halt:
                     return finish("stopped", "")
                 except PermissionError as e:
+                    if (isinstance(e.__cause__, pc.ReplyExpired) and mode == "sessions"
+                            and step.get("do") == "agent" and step.get("act") in ("ask", "send")
+                            and (returning or self.session_report)):
+                        if self.halted or self.gone():
+                            return finish("stopped", "")
+                        # End the pass before any further steps run. The watch
+                        # retains its observed baseline, never this proposal.
+                        self.first_sessions = self.session_report
+                        return finish("waiting", "The reply timed out. I didn't send it. I'm still watching your sessions.", expired_reply=True)
                     ending = dict(zip(("do", "say"), self.sorry(e)))
                 except small.Which as e:
                     ending = dict(do="ask", say=str(e))
@@ -3669,6 +3785,8 @@ class TerpPilot:
                     self.emit("repair", why=f"heard {goal!r}, it was {misheard!r}"[:300])
                 new, goal, spoken = not goal, misheard, misheard + " " + spoken
                 mode = watch_mode(goal)
+                if self.session_scope:
+                    said = ""
                 self.spoken, self.goal, self.order = "" if self.guest else spoken, goal, "" if self.guest else words.order(goal, talk)
                 if not kept:                    # nor are the instructions that came with it
                     self.read_up = None, 0, set()
@@ -3714,6 +3832,8 @@ class TerpPilot:
             if more:
                 goal, spoken, calls = more, more + " " + spoken, calls - 1
                 mode = watch_mode(goal)
+                if self.session_scope:
+                    said = ""
                 if mode == "sessions":
                     self.window = None
                 game = horizon.match(goal, self.window, talk, launch=not self.steps) if progress else None
@@ -3958,8 +4078,25 @@ class TerpPilot:
                         view = game.wait_for_board(self.window, view, lambda: self.halted or self.gone(), look)
                         if view is None:
                             return finish("stopped", "")
-                if game and not game.launching and game.recap and (final := board_ending()):
-                    return final
+                if game and not game.launching:
+                    # A narrow layout can briefly put a history panel where
+                    # the board was. Wait locally, never play on that panel.
+                    if game.tracking and game.displaced(self.window):
+                        for _ in range(10):
+                            if self.halted or self.gone() or left_target():
+                                return finish("stopped", "")
+                            time.sleep(.08)
+                            if self.halted or self.gone() or left_target():
+                                return finish("stopped", "")
+                            view = look()
+                            if self.halted or self.gone() or left_target():
+                                return finish("stopped", "")
+                            if not game.displaced(self.window):
+                                break
+                        else:
+                            return finish("unverified", "I can't tell the live board from a previous game.")
+                    if game.local_finish and (final := board_ending()):
+                        return final
             except Stop as e:
                 if not desktop:
                     raise

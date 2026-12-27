@@ -172,8 +172,42 @@ def thread_coverage():
               panel.get("partial") and len(panel["rows"]) == 80 and not any(r["state"] == NEEDS_YOU for r in panel["rows"]))
         check("the same T3 shell includes a blocker on thread 81 in a deeper read",
               full["ok"] and not full.get("partial") and [r["id"] for r in full["rows"] if r["state"] == NEEDS_YOU] == ["80"])
+        watch_clipping(shell)
     finally:
         hub.close()
+
+
+def watch_clipping(shell):
+    """An intervening panel read can clear an old question and miss the new one."""
+    def panel():
+        panels.append(hub.list(limit=80, only=["t3"])[0])
+        return []
+
+    for during_wait in (False, True):
+        t3 = T.T3Adapter(str(HOME))
+        release, pending, panels = threading.Event(), {}, []
+        stale = dict(threads=[dict(id="stale", pendingRuntimeRequest=dict(id="old", blocking=True))])
+        answers = iter([stale, shell, shell])
+        t3._shell = lambda: release.wait(3) and next(answers)
+        hub = Hub(dict(t3=t3, claude=SimpleNamespace(list=lambda limit: panel(), close=lambda: None)))
+        try:
+            hub.list(limit=500, only=["t3"], wait=0, pending=pending)
+            check("the watch has a delayed T3 reply", pending.get("t3") is not None)
+            release.set()
+            hub._asking["t3"].result(2)
+            if during_wait:
+                watch, other = hub.list(limit=500, pending=pending)
+                check("a panel refresh while another app answers leaves a fresh read due",
+                      not watch["ok"] and not watch["rows"] and other["ok"] and pending == {"t3": None})
+            else:
+                panel()
+            watch = hub.list(limit=500, only=["t3"], pending=pending)[0]
+            check("a clipped panel cannot replace the deep read or revive an old question",
+                  len(panels) == 1 and panels[0].get("partial") and watch["ok"] and not watch.get("partial")
+                  and [r["id"] for r in watch["rows"] if r["state"] == NEEDS_YOU] == ["80"] and not pending)
+        finally:
+            release.set()
+            hub.close()
 
 
 def claude_registry():
@@ -259,7 +293,11 @@ def codex_pages():
 def watch_access():
     """The agent list passes an error to the watch as words, without its exception type."""
     import queue
+    from unittest.mock import patch
 
+    # No job elapses between the scheduled check and the fake queue read.
+    # Keep the exact interval independent of how long the HTTP fixtures take.
+    clock = SimpleNamespace(monotonic=lambda: 20., time=time.time)
     for denied, other in ((401, False), (403, True)):
         a = T.T3Adapter(str(HOME))
         requests, issued = [], []
@@ -279,7 +317,8 @@ def watch_access():
         try:
             s = SimpleNamespace(host=SimpleNamespace(addons=dict(agents=part)), terppilot=SimpleNamespace(steps=[], written=str),
                                 jobs=queue.Queue(), epoch=1, pending=False, dictation=SimpleNamespace(on=False), push=lambda **k: None)
-            watch = s.standing = horizon.Watch(1, "watch my sessions", "sessions", s)
+            with patch.object(horizon, "time", clock):
+                watch = s.standing = horizon.Watch(1, "watch my sessions", "sessions", s)
             part.fresh = 0
             try:
                 temporary = watch.seen(s) == watch.last and other
@@ -295,7 +334,8 @@ def watch_access():
                     raise queue.Empty
                 return None                    # a regression cannot wait forever
             s.jobs.get = poll
-            result = watch.next_job(s)
+            with patch.object(horizon, "time", clock):
+                result = watch.next_job(s)
             check(f"{denied} ends the watch even with another app online" if other else f"{denied} does not start a reconnect loop",
                   result and result[-1] is watch and watch.error and polls == [10], (result, watch.error, polls))
             refusal = part.look(only=["t3"])[0]
@@ -375,6 +415,70 @@ def watch_simultaneous():
             if job:
                 s.standing = horizon.Watch(1, goal, "sessions", s, job[-1])
         check(f"{goal}: wake for A, B and C, not when A clears or B stays", wakes == [True, True, False, False, True], wakes)
+
+
+def send_cancellation():
+    """Stop can arrive after approval, even while finding the local command."""
+    from unittest.mock import patch
+
+    a = T.T3Adapter(str(HOME))
+    row, text = dict(id="mcp:d4"), "Review the café notes & report back."
+    stopped = threading.Event()
+    command = a._command()
+
+    def lookup():
+        stopped.set()
+        return command
+
+    with patch.object(a, "_runtime"), patch.object(a, "available", return_value=True), patch.object(T, "subprocess") as process:
+        process.run.return_value = SimpleNamespace(returncode=0, stdout=b'{"messageId":"m1"}')
+        with patch.object(a, "_command", lookup):
+            result = says(lambda: a.send(row, text, cancelled=stopped.is_set))
+        check("Stop during command lookup prevents starting T3",
+              stopped.is_set() and result == "ConnectError: Stopped, so nothing was sent." and not process.run.called)
+        stopped.clear()
+        receipt = a.send(row, text, cancelled=stopped.is_set)
+        args, options = process.run.call_args
+        check("an uninterrupted reply goes once through stdin and returns its receipt",
+              process.run.call_count == 1 and receipt["id"] == "m1"
+              and args == ([command, "thread", "send", row["id"], "-", "--json"],)
+              and options["input"] == text.encode() and text not in options["env"].values())
+
+
+def new_cancellation():
+    """A rejected title option is safe to retry only while the request is live."""
+    from unittest.mock import patch
+    a, text = T.T3Adapter(str(HOME)), "Check the draft"
+    project = dict(id="p1", title="Project", defaultModelSelection=True)
+    for at in ("lookup", "refusal", None):
+        stopped, sent = threading.Event(), []
+
+        def lookup():
+            if at == "lookup":
+                stopped.set()
+            return "fixture"
+
+        def run(command, **options):
+            if "--generate-title" in command:
+                if at == "refusal":
+                    stopped.set()
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"unknown flag: --generate-title")
+            sent.append((command, options["input"]))
+            return SimpleNamespace(returncode=0, stdout=b'{"threadId":"fresh"}')
+
+        with patch.object(a, "_runtime"), patch.object(a, "_shell", return_value=dict(projects=[project])), \
+                patch.object(a, "available", return_value=True), patch.object(a, "_command", lookup), \
+                patch.object(T, "subprocess") as process:
+            process.run.side_effect = run
+            result = says(lambda: a.new(text, cwd="p1", cancelled=stopped.is_set))
+        if at:
+            check(f"Stop at T3 {at} prevents the new prompt",
+                  stopped.is_set() and str(result).startswith("ConnectError: Stopped") and not sent
+                  and process.run.call_count == int(at == "refusal"))
+        else:
+            check("an older T3 accepts the prompt once without the unsupported option",
+                  process.run.call_count == 2 and sent == [(["fixture", "thread", "start", "p1", "-", "--title", "New thread", "--json"], text.encode())]
+                  and result["id"] == "fresh" and result["receipt"]["text"] == text)
 
 
 def connection():
@@ -523,7 +627,11 @@ def sends():
     # he clicked on another thread after the last look: "this" is the one that he sees now
     a, h, g, *_ = made("tell this thread in t3 code to run the tests", at="a1"); g.read(); g.at = "c3"; a.serve(dict(act="send", to="this thread in T3 Code", text="Run the tests"), g); check("this thread is the one that is open now", sent()[-1][0][2] == "c3", sent()[-1])
     n, late = len(sent()), a.hub.list; a.hub.list = lambda **k: [dict(x, ok=False, why="it did not answer in time") if x["app"] == "t3" else x for x in late(**k)]
-    for to in ("the other thread", "this thread in T3 Code", "the thread in T3 Code that is waiting"): check(f"T3 Code does not answer: nothing goes to {to}", "did not answer in time" in says(lambda: a.serve(dict(act="send", to=to, text="Run the tests"), g)) and len(sent()) == n, sent()[-1])
+    for to in ("the other thread", "this thread in T3 Code", "the thread in T3 Code that is waiting"):
+        why = says(lambda: a.serve(dict(act="send", to=to, text="Run the tests"), g))
+        after = len(sent())
+        check(f"T3 Code does not answer: nothing goes to {to}", "did not answer in time" in why and after == n,
+              dict(reply=why, sends_before=n, sends_after=after))
     # the window cannot be read, so nobody knows which one is open: not the one from before
     a, h, g, *_ = made("tell this thread in t3 code to run the tests", at="a1"); g.read(); n = len(sent()); g.read = lambda: 1 / 0
     for to in ("this thread in T3 Code", "the other thread in T3 Code"): check(f"the window cannot be read: nothing goes to {to}", "cannot see which" in says(lambda: a.serve(dict(act="send", to=to, text="Run the tests"), g)) and len(sent()) == n, sent()[-1])
@@ -736,6 +844,8 @@ def last_hour():
 
 
 if __name__ == "__main__":
+    send_cancellation()
+    new_cancellation()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
     thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

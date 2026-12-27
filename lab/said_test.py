@@ -244,7 +244,13 @@ def skill(s):
 def deeds(s): [deed(s, k, x) for k, x in (("sound", "the volume"), ("files", "the name of invoice.pdf"), ("text", "the text in Notes"))]
 
 
+WEB_GOAL = "Use web search to explain how to reset the Windows print queue."
+WEB_REPLY = "Practice web answer."
+WEB_PRIOR = "My private project is Garden"
+
+
 SCENES = [      # the page, what else is there, and the sentences
+    ("social", talk(WEB_PRIOR, "Understood."), WEB_GOAL),
     ("orders", None, "Add an order for Ada, two brass gears, high priority.|Add an order for Ada, two brass gears, high priority, gift wrapped.|Add an order for Ada, two brass gears.|Duplicate Maya's order, then change the copy to a floor lamp.|Put the rows I copied into this form.|"
                      "Copy the order numbers and totals from this page into the spreadsheet.|Make a pie chart of these numbers."),
     ("orders", talk("add an order for Ada, two brass gears", "Added Ada's order for two brass gears."), "No wait, make that four."),
@@ -363,6 +369,15 @@ def world(follow=False):
         DID.append(step["do"]); STEP.append(step); self.steps.append(dict(step, ms=1)); self.served += 1
         if step["do"] in REAL: serve(self, step, window)
     reflex.find, L.reflex, L.serve = find, quick, served
+    think = s.think
+    def thinking(question, talk, needs):
+        # A direct web question still needs a model. A planner handoff stays on the original path.
+        if needs != "web" or HEARD:
+            return think(question, talk, needs)
+        check("the web thinker gets only the new question", talk == [] and WEB_PRIOR.casefold() not in question.casefold() and not DID)
+        DID.append("web search"); STEP.append(dict(do="think", needs="web"))
+        return WEB_REPLY
+    s.think = thinking
     s.stop = lambda *a, **k: DID.append("stop"); s.goodbye = lambda t: DID.append("goodbye"); s.enough = lambda t: DID.append("stop scrolling")
     lined = s.in_line; s.in_line = lambda *a, **k: lined(*a, **k) and not DID.append("the line")       # what waits is told, or changed, without a request
     mode = s.set_mode; s.set_mode = lambda to, *a, **k: (DID.append("mode " + (to or "off")), mode(to, *a, **k))
@@ -380,6 +395,24 @@ def world(follow=False):
 
 
 STEP = []           # the whole step behind the last word in DID
+ATLAS = {key("Watch my Codex sessions for project Atlas until I say stop."): ("codex", False),
+         key("Manage my sessions for project Atlas until I say stop"): (None, True)}
+
+
+def atlas(s, said, app_id, manage):
+    """Only the guide's project examples have this folder open. A title alone is a decoy."""
+    codex = s.host.agents.hub["codex"]
+    target = dict(app="codex", id="build", title="Compiler fix", extra=r"C:\work\Atlas",
+                  state=agents_test.IDLE, status="idle", updated=time.time(), steps=1)
+    other = dict(target, id="invoice", title="Atlas", extra=r"C:\work\Billing", state=agents_test.NEEDS_YOU, status="active")
+    with patch.object(codex, "list", lambda limit: [dict(other), dict(target)][:limit]):
+        s.written(said)
+    w = s.standing
+    check(f"only the verified Atlas session: {said}",
+          w and w.scope and w.scope.app == app_id and w.scope.home == ("folder", "c:/work/atlas")
+          and w.managing == manage and w.local_alerts != manage
+          and {n: rows for n, rows in w.last.items() if rows} == {"codex": {("build", agents_test.IDLE, None)}}
+          and not ASKED and not HEARD, (w and w.last, ASKED, soak.seen))
 
 
 def before(s, page="social", what=None):
@@ -401,8 +434,11 @@ def before(s, page="social", what=None):
 
 def say(s, said, k=None, page="social"):
     """(what it did at once, was the planner asked, what he saw) for one sentence in the moment it belongs to."""
-    before(s, *MOMENT.get(k or key(said), (page, None))); [x.clear() for x in (DID, STEP, HEARD, ASKED, soak.seen)]
-    if k == key("Weck mich morgen um halb acht."):
+    scene = k or key(said)
+    before(s, *MOMENT.get(scene, (page, None))); [x.clear() for x in (DID, STEP, HEARD, ASKED, soak.seen)]
+    if scene in ATLAS:
+        atlas(s, said, *ATLAS[scene])
+    elif k == key("Weck mich morgen um halb acht."):
         # "Tomorrow" after midnight needs a question. Try the guide's example in the daytime.
         morning = time.mktime((*time.localtime()[:3], 10, 0, 0, 0, 0, -1))
         with patch.object(when, "time", Fake(time=lambda: morning)):
@@ -411,9 +447,12 @@ def say(s, said, k=None, page="social"):
         s.written(said)
     if hasattr(s, "ran") and not s.ran.wait(10):
         raise AssertionError(f"not all the steps of {said!r} came back")
-    # A local session watch starts in the worker, outside serve(). Count
-    # it only when the watch is live and the user got the matching result.
-    if s.standing and s.standing.local_alerts:
+    if "web search" in DID:
+        announced = any(m.get("t") == "result" and m.get("status") == "answer" and m.get("text") == WEB_REPLY for m in soak.seen)
+        check(f"web answer without a planner: {said}", announced and not HEARD and DID == ["web search"])
+    # A quiet project can also start in the worker without a planner.
+    # Count it only when the watch is live and the user got the matching result.
+    if s.standing and (s.standing.local_alerts or s.standing.scope and s.standing.managing and not HEARD):
         announced = any(m.get("t") == "result" and m.get("status") == "watching" for m in soak.seen)
         check(f"watching locally without a planner: {said}", announced and not HEARD and not DID, (DID, soak.seen))
         DID.append("watch sessions"); STEP.append(("watch", s.standing.kind))
@@ -503,11 +542,16 @@ def tries(s, every):
             continue
         t = time.perf_counter(); did, asked, saw = say(s, said, k); ms = 1000 * (time.perf_counter() - t)
         came[k] = "planner" if asked else "+".join(did)
+        if k == key(WEB_GOAL):
+            check("explicit web question goes straight to the web thinker", came[k] == "web search" and not HEARD, (at, came[k]))
+        if k in (key("Search my Work vault for Roadmap 42."), key("Find the Markdown note Roadmap 42 in Documents/Work.")):
+            check(f"local note lookup without a planner or web model: {said}", did == ["sys"] and not HEARD
+                  and STEP[0].get("act") == "find" and STEP[0].get("kind") == "markdown note", (at, came[k], STEP))
         if k in MOMENT and MOMENT[k][1] is lesson:
             check(f"the guide takes it: {said}", came[k] == "guide", (at, came[k], STEP))
         if asked: thought[k] = asked[-1]
         if "-v" in sys.argv: print(f"      {at:16}{said[:72]:74}{came[k]:14}{ms:5.0f} ms  {'' if asked else str(STEP)[:150]}", flush=True)
-        if now: check(f"at once, as promised: {said}", did and not asked, (at, came[k], saw))
+        if now: check(f"at once, as promised: {said}", did and not asked and "web search" not in did, (at, came[k], saw))
         elif not did and not asked: check(f"understood: {said}", False, (at, saw))
     return came, thought
 
@@ -517,8 +561,17 @@ def main():
     known = json.loads(KNOWN.read_text("utf-8")) if KNOWN.is_file() else {}
     s = world(); check("every part starts", not s.host.failed, s.host.failed); start = time.time()
     check("nothing is at work before anything was asked", not s.host.busy(), [n for n, a in s.host.addons.items() if getattr(a, "busy", bool)()])
+    # A failed web lookup cannot silently fall back to the desktop planner.
+    unavailable = "The chosen model cannot search."
+    with patch.object(s.desktop, "current", side_effect=AssertionError("read the window")) as front, \
+         patch.object(s, "think", side_effect=app.NoSearch(unavailable)) as lookup:
+        did, asked, saw = say(s, WEB_GOAL)
+        lookup.assert_called_once_with(WEB_GOAL, [], "web")
+        check("the web model declined and the desktop stayed private", not did and not asked and not front.called
+              and any(m.get("status") == "fail" and m.get("text") == unavailable for m in saw), saw)
     came, thought = tries(s, every)
-    print(f"      {len(every)} sentences in {time.time() - start:.1f} s: {len(came) - len(thought)} without a model, {len(thought)} for the planner")
+    web = sum(route == "web search" for route in came.values())
+    print(f"      {len(every)} sentences in {time.time() - start:.1f} s: {len(came) - len(thought)} without the planner (including {web} direct to a web model), {len(thought)} for the planner")
     if "claude" in sys.argv: return learn(s, thought, every, known, "all" in sys.argv)
     offered = set(re.findall(r'"do": ?"(\w+)"', pilot.SYSTEM + pilot.DESK + s.host.prompt() + parts.about()))
     new = [k for k in thought if k not in known]

@@ -155,6 +155,38 @@ class NoteSources(unittest.TestCase):
 
 
 class Turns(unittest.TestCase):
+    def test_chess_readings_must_agree_on_each_shared_move(self):
+        def board(*lines, previous=False):
+            rows = [dict(role="Text", label=line, at=(120, y, 280, y + 20))
+                    for y, line in enumerate(("Your turn", *lines), 80)]
+            if previous:
+                rows += [dict(role="Text", label=line, at=(920, y, 1090, y + 20))
+                         for y, line in enumerate(("Previous game", "2... Nc6", "0-1"), 80)]
+            return rig.Page(*rows, title="Chess", url="https://practice.invalid/board/4")
+
+        for readings, ok in ((("2. Nf3 Nc6", "2... Nc6"), True), (("2... Nc6", "2. Nf3 Nc6"), True),
+                             (("2. Nf3 Nc6", "2... d6"), False), (("2. Bc4 Nc6", "2... Nc6"), False)):
+            with self.subTest(readings=readings):
+                game = horizon.Match(board("2. Nf3"))
+                now = board(*readings)
+                self.assertEqual(game.advance(now, True, True), ok)
+                self.assertEqual(game.verified, ok)
+                self.assertEqual(game.ply, 4 if ok else 3)
+                if ok:
+                    self.assertFalse(game.displaced(now))
+                    self.assertTrue(game.displaced(board("2. Bc4 Nc6")))
+
+        for moves, good in (("2. Nf3 Nc6", True), ("2... Nc6", False), ("2. Bc4 Nc6", False)):
+            with self.subTest(moves=moves):
+                game = horizon.Match(board("2. Nf3", previous=True))
+                now = board(moves)
+                self.assertEqual(game.advance(now, True, True), good)
+                self.assertEqual(game.ply, 4 if good else 3)
+                if good:
+                    self.assertFalse(game.displaced(now))
+                    self.assertFalse(game.displaced(board("2... Nc6")))
+                    self.assertTrue(game.advance(board("3. Bb5"), True, True))
+
     def test_incomplete_session_status_cannot_authorize_management(self):
         for partial in (True, False):
             with self.subTest(partial=partial):
@@ -1037,9 +1069,12 @@ class Turns(unittest.TestCase):
         w.click = step
         p, d = planner(w, lambda t: [dict(do="done", expect=[dict(shows="White won")])] if len(w.did) >= horizon.MOST + 10
                        else [dict(do="click", id=1), dict(do="look")])
-        p.brain.max_calls = horizon.MOST + 11
+        # The board is conclusive after the final input. No extra model
+        # turn to say "done", even after crossing the ordinary allowance.
+        p.brain.max_calls = horizon.MOST + 10
         result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
-        self.assertEqual((result["status"], len(w.did), result["calls"]), ("done", horizon.MOST + 10, horizon.MOST + 11))
+        self.assertEqual((result["status"], len(w.did), result["calls"]), ("done", horizon.MOST + 10, horizon.MOST + 10))
+        self.assertEqual(result.get("proof"), [dict(shows="White won by checkmate")])
 
     def test_result_uses_the_same_punctuation_as_the_proof(self):
         w = Stage(True)
@@ -1783,6 +1818,79 @@ class Turns(unittest.TestCase):
         self.assertEqual((r["status"], len(w.did), r["calls"]), (status, 1, 1), (task, score))
         return r
 
+    def test_plain_game_checks_the_result_before_the_next_queued_square(self):
+        for first, expected, squares in (("Black won by checkmate", "fail", ["Square b1"]),
+                                         ("White won", "done", ["Square b1"]),
+                                         ("Checkmate in 3", "done", ["Square b1", "Square c3"])):
+            with self.subTest(first=first):
+                w = Stage(True)
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(first if len(w.did) == 1 else "White won")
+                def plan(text):
+                    if w.did:
+                        return [dict(do="fail", say="Asked again after the result.")]
+                    return [dict(do="click", id=1), dict(do="click", id=2), dict(do="look")]
+                w.click = click
+                p, d = planner(w, plan)
+                r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.did, len(p.brain.prompts)), (squares, 1))
+                self.assertEqual((r["status"], r.get("proof")),
+                                 (expected, [dict(shows=first if len(squares) == 1 else "White won")]))
+
+    def test_a_new_hint_cannot_hide_a_delayed_result_or_changed_destination(self):
+        for change in ("result", "target", "already replaced", "stop"):
+            with self.subTest(change=change):
+                w = Stage(True)
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("Checkmate in 3")
+                    if change == "already replaced":
+                        w.rows[2]["label"] = "Square h8"
+                    reads = []
+                    def read():
+                        reads.append(True)
+                        if len(reads) == 2:
+                            if change == "target":
+                                w.rows[2]["label"] = "Square h8"
+                            elif change == "stop":
+                                p.halted = True
+                            elif change == "result":
+                                w.mark("White won")
+                        return w
+                    w.read = read
+                w.click = click
+                p, d = planner(w, lambda _: [dict(do="fail", say="Board changed")] if w.did else [
+                    dict(do="click", id=1), dict(do="click", id=2)])
+                r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Square b1"])
+                if change in ("stop", "result"):
+                    self.assertEqual(r["status"], "done" if change == "result" else "stopped")
+
+    def test_stop_on_result_confirmation_cancels_the_queued_square(self):
+        for goal in (GAME, GAME + " Tell me who won."):
+            with self.subTest(goal=goal):
+                w, reads = Stage(True), []
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("White won")
+                def read():
+                    if w.did:
+                        reads.append(w.words)
+                        if len(reads) == 2:  # Stop during the independent confirmation.
+                            p.halted = True
+                    return w
+                w.click, w.read = click, read
+                p, d = planner(w, lambda t: [dict(do="click", id=1), dict(do="click", id=2), dict(do="look")])
+                p.brain.max_calls = 1
+                r = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(reads, ["White won", "White won"])
+                self.assertEqual((r["status"], w.did, len(p.brain.prompts)), ("stopped", ["Square b1"], 1))
+                self.assertNotIn("proof", r)
+
     def test_winner_report_stops_queued_play_on_a_verified_board_result(self):
         goal = "Play chess until we win or lose, whichever comes first. Tell me who won."
         for task, score, status, report in (
@@ -2001,6 +2109,55 @@ class Turns(unittest.TestCase):
         self.assertEqual(later, "I can't confirm the final score.")
         self.assertEqual(horizon.report_match("White won", "Play chess", []), ("done", "The board shows White won.", ""))
 
+    def test_equivalent_live_scores_stop_before_the_queued_square(self):
+        for task, lines, status, proof in (
+                (GAME, "1-0\nScore: 1-0", "done", "1-0"),
+                (GAME, "Final score: 0-1\n0-1", "fail", "0-1"),
+                ("Play chess. Report the final score.", "Score: ½-½\n1/2-1/2", "done", "1/2-1/2"),
+                (GAME, "Score: 1-0\nFinal score: 1-0", "done", "Score: 1-0"),
+                (GAME, "1-0\nScore: 0-1", "unverified", None),
+                (GAME, "1-0\nScore: 1-0\nGame over: Black won", "unverified", None),
+                (GAME, "1-0 by timeout\nScore: 1-0 by resignation", "unverified", None),
+                (GAME, "1-0\nScore: 1-0\n½-½", "unverified", None)):
+            with self.subTest(lines=lines):
+                r = self.report_on_board(task, lines, status)
+                self.assertEqual(r.get("proof"), [dict(shows=proof)] if proof else None)
+
+    def test_numeric_draw_keeps_the_confirmed_reason(self):
+        scores = "Score: ½-½\n1/2-1/2"
+        for wanted, reason, status in (
+                ("stalemate", "Draw by stalemate", "done"),
+                ("repetition", "Draw by repetition", "done"),
+                ("stalemate", "Draw by agreement", "fail"),
+                ("stalemate", "Draw by stalemate\nDraw by agreement", "unverified")):
+            with self.subTest(wanted=wanted, reason=reason):
+                goal = "Play chess and win or draw by " + wanted + ". Tell me the final score."
+                r = self.report_on_board(goal, reason + "\n" + scores, status)
+                if status == "unverified":
+                    self.assertNotIn("proof", r)
+                else:
+                    self.assertEqual(r["proof"], [dict(shows="1/2-1/2")])
+                    self.assertIn("1/2-1/2", r["say"])
+
+    def test_draw_reason_must_survive_the_confirmation_read(self):
+        goal = "Play chess and win or draw by stalemate"
+        for first, second in (("", "Stalemate"), ("Stalemate", ""), ("Draw by agreement", "Stalemate")):
+            with self.subTest(first=first, second=second):
+                w, reads = Stage(True), []
+                w.mark("Your turn")
+                def read():
+                    if w.did:
+                        reads.append(first if not reads else second)
+                        w.mark("1/2-1/2\n" + reads[-1])
+                    return w
+                w.read = read
+                p, d = planner(w, lambda _: [dict(do="click", id=1), dict(do="click", id=2)])
+                p.brain.max_calls = 1
+                r = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((reads, w.did), ([first, second], ["Square b1"]))
+                self.assertEqual(r["status"], "unverified")
+                self.assertNotIn("proof", r)
+
     def test_a_numeric_score_cannot_override_a_loss(self):
         goal = "Win this chess game as White and tell me the final score"
         for label, score in (("You lost", "1-0"), ("You resigned", "1-0"), ("Your opponent won", "1-0"),
@@ -2078,6 +2235,59 @@ class Turns(unittest.TestCase):
         self.assertEqual(horizon.ending("Stalemate", specific, [])[0], "fail")
         self.assertEqual(horizon.ending("Draw by repetition", specific, [])[0], "done")
         self.assertEqual(horizon.ending("You lost", goal, [])[0], "fail")
+
+    def test_a_history_panel_cannot_take_the_next_queued_click_or_supply_a_result(self):
+        for mode in ("return", "finish", "stuck", "stop", "new tab", "plain", "restart", "same ply", "split move"):
+            with self.subTest(mode=mode):
+                w, reads = Stage(True), []
+                def show(status, moves, other=True):
+                    w.mark(status)
+                    last = len(w.rows)
+                    w.rows[last].update(at=(120, 80, 260, 102))
+                    w.rows[last - 1].update(role="Text", label=moves, at=(120, 115, 260, 137))
+                    for i, text in enumerate(("Previous game", "23. Rxd8+ Kxd8", "1-0"), 2):
+                        w.rows[last - i].update(role="Text", label=text if other else "",
+                                                at=(950, 30 * i, 1090, 30 * i + 22))
+                show("Your turn", "3. Bb5", mode not in ("restart", "same ply"))
+                def click(row):
+                    w.did.append(row["id"])
+                    if len(w.did) == 2:
+                        show("0-1", "4. Ba4 Nf6")
+                        return
+                    def read():
+                        reads.append(True)
+                        if mode == "stop" and len(reads) == 2:
+                            p.halted = True
+                        if mode == "new tab" and len(reads) == 2:
+                            w.url += "/other"
+                        if len(reads) > 2 and mode in ("return", "finish"):
+                            show("Your turn" if mode == "return" else "0-1", "3. Bb5 a6")
+                        else:
+                            instead = {"restart": "1. e4", "same ply": "3. Nc3", "split move": "23...Kxd8"}
+                            show("1-0", instead.get(mode, "23. Rxd8+ Kxd8"), False)
+                        return w
+                    w.read = read
+                w.click = click
+                def plan(text):
+                    if not w.did:
+                        return [dict(do="click", id=1), dict(do="click", id=2)]
+                    self.assertEqual(w.words, "Your turn")
+                    w.read = lambda: w
+                    return [dict(do="click", id=3), dict(do="look")]
+                p, d = planner(w, plan)
+                p.brain.max_calls = 2
+                goal = GAME if mode == "plain" else GAME + " Tell me who won."
+                answer = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, [1, 3] if mode == "return" else [1])
+                if mode in ("finish", "return"):
+                    # GAME asks White to win. The recovered board shows a loss.
+                    self.assertEqual(answer["status"], "fail", answer)
+                    self.assertEqual(answer["proof"], [dict(shows="0-1")])
+                    self.assertIn("Black won", answer["say"])
+                else:
+                    self.assertEqual(answer["status"], "stopped" if mode in ("stop", "new tab") else "unverified", answer)
+                    self.assertFalse(answer.get("on_return") or answer.get("proof"))
+                    self.assertLessEqual(len(reads), 16)
 
     def test_recap_only_quotes_a_fresh_consistent_mating_move(self):
         for mode in ("mate", "stale", "private", "distant", "conflict", "partial", "changed", "opposite",
@@ -2423,6 +2633,78 @@ class Turns(unittest.TestCase):
 
 
 class ChessSidebar(unittest.TestCase):
+    def rapid_board(self, sidebar=""):
+        # The local practice board replies immediately. Neither the square
+        # names nor "Your turn" changes when a pair of moves is complete.
+        moves = ("e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 "
+                 "Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#").split()
+        white = ("e2 e4 g1 f3 d2 d4 d4 e5 d1 f3 f1 c4 f3 b3 b1 c3 c1 g5 c3 b5 "
+                 "c4 b5 e1 c1 d1 d7 h1 d1 b5 d7 b3 b8 d1 d8").split()
+        w = rig.Page(title="Offline chess", url="https://practice.invalid/board")
+        squares = [dict(role="Button", label=f"Square {file}{8-rank}",
+                        at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
+                   for rank in range(8) for i, file in enumerate("abcdefgh")]
+        def render():
+            n = len(w.did) // 2
+            mate = not sidebar and len(w.did) == len(white)
+            rows = [dict(role="Text", label="White won by checkmate" if mate else "Your turn",
+                         at=(0, 8, 216 if mate else 92, 32))]
+            if sidebar and sidebar not in ("wrong move", "replaced"):
+                rows.append(dict(role="Text", label=sidebar, at=(544, 36, 740, 62)))
+            if sidebar == "Scoreboard":
+                rows.append(dict(role="Text", label=f"White wins: {12 + n}", at=(544, 62, 740, 88)))
+                rows.append(dict(role="Text", label="Black wins: 9", at=(544, 88, 740, 114)))
+            else:
+                for j in range(n):
+                    y = 36 + 26 * (j + bool(sidebar))
+                    rows.append(dict(role="Text", label=f"{j + 1}.", at=(544, y, 584, y + 26)))
+                    for k, move in enumerate(moves[2*j:2*j+2]):
+                        if sidebar == "wrong move" or sidebar == "replaced" and n >= 2 and j == k == 0:
+                            move = "a6"
+                        x = 584 + 78*k
+                        rows.append(dict(role="Button", label=move, at=(x, y, x + 78, y + 26)))
+            w.rows = rig.Page(*rows, *squares).rows
+        def click(row):
+            w.did.append(row["label"])
+            render()
+        early = []
+        def plan(text):
+            if len(w.did) == 6 and not early:
+                early.append(True)
+                return [dict(do="done", say="Done.", expect=[dict(shows="Your turn")])]
+            if len(w.did) == len(white):
+                return [dict(do="done", say="White won.", expect=[dict(shows="White won by checkmate")])]
+            square = "Square " + white[len(w.did)]
+            target = next(i for i, row in w.rows.items() if row["label"] == square)
+            return [dict(do="click", id=target), dict(do="look")]
+        render()
+        w.click = click
+        p, d = planner(w, plan)
+        with patch.object(pilot.native.u, "IsWindow", return_value=True):
+            result = p.run("Play a full game of chess for me and don't stop after three moves", w, pilot.LOCAL_TURNS, d)
+        return result, w.did, ["Square " + x for x in white], early
+
+    def test_adjacent_split_moves_keep_the_live_board_playing_after_move_three(self):
+        result, clicks, expected, early = self.rapid_board()
+        self.assertEqual(early, [True])
+        self.assertEqual(clicks, expected)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_changing_an_accepted_move_stops_before_the_next_click(self):
+        result, clicks, expected, _ = self.rapid_board("replaced")
+        self.assertEqual(clicks, expected[:4])
+        self.assertNotEqual(result["status"], "done")
+
+    def test_an_unrelated_sidebar_does_not_extend_play_on_a_frozen_board(self):
+        for sidebar in ("Previous game", "Other game", "Scoreboard", "wrong move"):
+            with self.subTest(sidebar=sidebar):
+                result, clicks, expected, early = self.rapid_board(sidebar)
+                self.assertEqual(early, [True])
+                self.assertEqual(clicks, expected[:len(clicks)])
+                self.assertLessEqual(result["calls"], horizon.PATIENCE)
+                self.assertNotEqual(result["status"], "done")
+
     def board(self, status, moves, previous=None, *, previous_x=950):
         def line(text, x, y):
             return dict(role="Text", label=text, at=(x, y, x + 140, y + 22))
@@ -2533,6 +2815,12 @@ class ChessSidebar(unittest.TestCase):
         self.assertIsNone(horizon.waiting(w, game))
 
     def test_result_wakes_before_the_opponent_label_clears(self):
+        self.check_result_wake(GAME + " Tell me who won.")
+
+    def test_plain_game_wakes_before_the_opponent_label_clears(self):
+        self.check_result_wake(GAME)
+
+    def check_result_wake(self, goal):
         for score, clears, expected in (("Black won by checkmate", True, "fail"),
                                         ("Draw by agreement", True, "fail"),
                                         ("Black timed out", True, "done"),
@@ -2575,7 +2863,7 @@ class ChessSidebar(unittest.TestCase):
                 w.click, w.read = click, read
                 p, d = planner(w, plan)
                 with patch.object(horizon, "time", clock):
-                    result = p.run(GAME + " Tell me who won.", w, pilot.LOCAL_TURNS, d)
+                    result = p.run(goal, w, pilot.LOCAL_TURNS, d)
                 self.assertEqual((w.did, len(p.brain.prompts)), (["Square g2", "Square g4"], 3))
                 self.assertTrue(2 <= len(reads) <= 20)
                 self.assertEqual(result["status"], expected)
@@ -2631,6 +2919,99 @@ class ChessSidebar(unittest.TestCase):
                 game.advance(current, True, True)
                 self.assertFalse(game.result(dict(expect=[dict(shows=after)]), current))
 
+    def test_two_moves_shared_with_collapsed_history_need_a_live_continuation(self):
+        start = self.board("Your turn", "1. e4 e5", "0-1")
+        start.rows[4]["label"] = "2. Nf3 Nc6"
+        record = "1.e4 e5 2.Nf3 Nc6"
+        def after(*squares):
+            game = horizon.Match(start)
+            for square in squares:
+                game.square(square)
+            return game
+
+        current = self.board("Your turn", record)
+        game = after("g1", "f3")
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.advance(current, True, True))
+        self.assertTrue(game.verified)
+        self.assertEqual(game.ply, 4)
+        self.assertFalse(game.displaced(current))
+        stale = self.board("0-1", record)
+        self.assertFalse(game.terminal(stale, True))
+        self.assertFalse(game.result(dict(proof=[dict(shows="0-1")]), stale))
+        self.assertFalse(game.evidence(stale))
+        for changed in ("2. Nf3 Nc6", "1. d4 e5 2. Nf3 Nc6", "1. e4 e5 2. Nf3 d6"):
+            self.assertTrue(game.displaced(self.board("Your turn", changed)))
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.advance(self.board("Opponent's turn", record + " 3.Bb5"), True, True))
+        for taps in ((), ("g1",), ("g1", "h3")):
+            self.assertTrue(after(*taps).displaced(current))
+
+        for status, moves in (("Your turn", "2. Nf3 Nc6"), ("Your turn", "1.e4 2.Nf3 Nc6"),
+                              ("Your turn", "1.e4 c5 2.Nf3 Nc6"), ("Your turn", "1.e4 e5 2.Nf3 Nc6 2...d6"),
+                              ("", record), ("Opponent's turn", record), ("0-1", record)):
+            with self.subTest(status=status, moves=moves):
+                game = after("g1", "f3")
+                candidate = self.board(status, moves)
+                self.assertTrue(game.displaced(candidate))
+                self.assertFalse(game.advance(candidate, True, True))
+                self.assertEqual(game.ply, 2)
+                self.assertFalse(game.terminal(candidate, True))
+        current.rows[1]["at"] = (120, 380, 260, 402)
+        self.assertTrue(after("g1", "f3").displaced(current))
+        for extra in ("2... d6", "1.e4 c5", "Your turn", "Previous game"):
+            other = self.board("Your turn", record)
+            other.rows[3] = dict(role="Text", label=extra, at=(910, 80, 1050, 102))
+            self.assertTrue(after("g1", "f3").displaced(other))
+
+    def test_split_moves_can_reformat_only_as_the_same_live_record(self):
+        squares = [dict(role="Button", label=f"Square {file}{8-rank}",
+                        at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
+                   for rank in range(8) for i, file in enumerate("abcdefgh")]
+        cells = [dict(role="Text", label="1.", at=(544, 36, 584, 62)),
+                 dict(role="Button", label="e4", at=(584, 36, 662, 62)),
+                 dict(role="Button", label="e5", at=(662, 36, 740, 62))]
+        def board(*rows, status="Your turn"):
+            return rig.Page(dict(role="Text", label=status, at=(0, 8, 92, 32)), *rows, *squares)
+        def line(label, x=0):
+            return dict(role="Text", label=label, at=(x, 36, x+196, 62))
+        def bound():
+            game = horizon.Match(board())
+            game.square("e2")
+            game.square("e4")
+            self.assertTrue(game.advance(board(*cells), True, True))
+            self.assertEqual(game.ply, 2)
+            return game
+
+        compact = line("1.e4 e5!")
+        current = board(compact)
+        game = bound()
+        self.assertFalse(game.displaced(current))
+        self.assertFalse(game.advance(current, False, True))
+        self.assertFalse(game.verified)
+        self.assertEqual(game.ply, 2)
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.displaced(board(line("1.e4 c5"))))
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.advance(board(line("1.e4 e5 2.Nf3 Nc6")), True, True))
+        self.assertEqual(game.ply, 4)
+        self.assertTrue(game.displaced(board(line("1.d4 d5 2.Nf3 Nc6"))))
+        self.assertEqual(game.terminal(board(line("1.e4 e5 2.Nf3 Nc6"), status="Stalemate"), True), "Stalemate")
+
+        partial, incomplete = board(compact), board(compact)
+        partial.partial = True
+        incomplete.rows.pop(len(incomplete.rows))
+        for candidate in (partial, incomplete, board(compact, status=""), board(compact, status="Opponent's turn"),
+                          board(compact, status="0-1"), board(line("1.e4 e5", 544)), board(line("1...e5")),
+                          board(line("1.e4 c5")), board(line("1.e4 e5 2.Nf3")), board(compact, *cells),
+                          board(compact, line("1...c5")), board(compact, line("1.e4 e5", 544)),
+                          board(compact, line("Other game", 544)), board(compact, line("Your turn", 544))):
+            game = bound()
+            self.assertTrue(game.displaced(candidate), candidate.body[:3])
+            self.assertFalse(game.advance(candidate, True, True))
+            self.assertFalse(game.verified)
+            self.assertFalse(game.terminal(candidate, True))
+
     def test_previous_game_cannot_advance_or_freeze_the_live_ply(self):
         start = self.board("Your turn", "2. Nf3 Nc6")
         game, progress = horizon.match(GAME, start, []), horizon.Progress(start)
@@ -2659,6 +3040,105 @@ class ChessSidebar(unittest.TestCase):
         self.assertEqual(game.terminal(final, True), "1-0")
         self.assertEqual(game.terminal(final, False), "1-0")
         self.assertEqual(game.result(dict(proof=[dict(shows="1-0")]), final), "1-0")
+
+    def test_duplicate_scores_stay_bound_to_fresh_live_rows(self):
+        old = self.board("Your turn\nScore: 1-0", "2. Nf3 Nc6", "0-1")
+        game = horizon.match(GAME, old, [])
+        final = self.board("1-0\nScore: 1-0", "3. Bb5", "0-1")
+        self.assertIsNone(game.terminal(final, True))
+        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), final))
+
+        game = horizon.match(GAME, self.board("Your turn", "2. Nf3 Nc6", "0-1"), [])
+        self.assertEqual(game.terminal(final, True), "1-0")
+        final.rows[1]["label"] = "Score: 1-0\n1-0"
+        self.assertEqual(game.terminal(final, False), "1-0")
+        self.assertFalse(game.result(dict(proof=[]), final))
+        self.assertFalse(game.result(dict(proof=[dict(shows="0-1")]), final))
+        moved = self.board("", "3. Bb5", "Score: 1-0\n1-0")
+        self.assertFalse(game.terminal(moved, False))
+        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), moved))
+
+    def test_a_stale_or_sidebar_draw_reason_cannot_qualify_the_live_score(self):
+        goal = "Play chess and win or draw by stalemate"
+        game = horizon.match(goal, self.board("Your turn", "2. Nf3 Nc6", "Draw by agreement"), [])
+        w = self.board("Draw by stalemate\n1/2-1/2", "3. Bb5", "Draw by agreement")
+        self.assertEqual(game.terminal(w, True), "1/2-1/2")
+        self.assertEqual(game.evidence(w), {"1/2-1/2"})
+        self.assertEqual(game.terminal(w, False), "1/2-1/2")
+        self.assertEqual(game.evidence(w), {"1/2-1/2", "draw by stalemate"})
+        self.assertEqual(horizon.score_result("1/2-1/2", goal, [], evidence=game.evidence(w))[0], "done")
+
+        for start, live, previous in (("Your turn", "", "Draw by stalemate"),
+                                      ("Your turn\nStalemate", "Draw by stalemate", "")):
+            with self.subTest(start=start, previous=previous):
+                game = horizon.match(goal, self.board(start, "2. Nf3 Nc6", previous), [])
+                w = self.board("1/2-1/2\n" + live, "3. Bb5", previous)
+                self.assertEqual(game.terminal(w, True), "1/2-1/2")
+                self.assertEqual(game.terminal(w, False), "1/2-1/2")
+                self.assertEqual(game.evidence(w), {"1/2-1/2"})
+                self.assertNotEqual(horizon.score_result("1/2-1/2", goal, [], evidence=game.evidence(w))[0], "done")
+
+    def test_a_previous_game_moving_into_the_board_column_is_not_a_result_or_progress(self):
+        goal = GAME + " Tell me who won."
+        for previous in ("1-0", ""):
+            for moved in (self.board("", "", "1-0", previous_x=120),
+                          self.board("1-0", "23. Rxd8+ Kxd8"), self.board("1-0", "")):
+                with self.subTest(previous=previous, moved=moved.body):
+                    game = horizon.match(goal, self.board("Your turn", "3. Bb5", previous), [])
+                    for acted in (True, False):
+                        self.assertFalse(game.advance(moved, acted, True))
+                        self.assertFalse(game.verified)
+                        self.assertEqual(game.ply, 5)
+                        self.assertFalse(game.terminal(moved, acted))
+                        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), moved))
+                        self.assertFalse(game.evidence(moved))
+                    current = self.board("White to move", "3. Bb5 a6", "1-0")
+                    self.assertTrue(game.advance(current, False, True))
+                    self.assertEqual(game.ply, 6)
+                    final = self.board("1-0", "4. Ba4")
+                    self.assertEqual(game.terminal(final, False), "1-0")
+                    self.assertEqual(game.result(dict(proof=[dict(shows="1-0")]), final), "1-0")
+
+    def test_reformatted_history_cannot_claim_a_result(self):
+        for previous in ("23...Kxd8", "23... Kxd8!", "23. Rxd8+", "22. Rd1 Rd8 23. Rxd8+ Kxd8"):
+            with self.subTest(previous=previous):
+                start = self.board("Your turn", "3. Bb5", "0-1")
+                game = horizon.match(GAME, start, [])
+                moved = self.board("1-0", previous)
+                self.assertTrue(game.displaced(moved))
+                self.assertFalse(game.terminal(moved, True))
+                self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), moved))
+                self.assertEqual(game.terminal(self.board("0-1", "3...a6"), False), "0-1")
+
+    def test_same_tab_restart_cannot_replace_the_live_game(self):
+        for replacement in ("1. e4", "3. Nc3", "3. Nc3 a6"):
+            with self.subTest(replacement=replacement):
+                game = horizon.match(GAME, self.board("Your turn", "3. Bb5"), [])
+                self.assertTrue(game.displaced(self.board("Your turn", replacement)))
+                self.assertTrue(game.displaced(self.board("", "")))
+                self.assertFalse(game.advance(self.board("1-0", replacement), True, True))
+                self.assertFalse(game.verified)
+                self.assertEqual(game.ply, 5)
+                self.assertFalse(game.terminal(self.board("1-0", replacement), False))
+                self.assertFalse(game.displaced(self.board("Your turn", "3. Bb5!")))
+                self.assertEqual(game.terminal(self.board("0-1", "3. Bb5 a6"), False), "0-1")
+
+    def test_shared_opening_and_a_growing_move_list_still_belong_to_the_board(self):
+        game = horizon.match(GAME, self.board("Your turn", "1. e4 e5 2. Nf3 Nc6 3. Bb5", "0-1"), [])
+        self.assertTrue(game.advance(self.board("Black to move", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6", "0-1"), True, True))
+        self.assertTrue(game.verified)
+        self.assertFalse(game.displaced(self.board("Your turn", "3...a6")))
+        self.assertEqual(game.terminal(self.board("0-1", "4. Ba4"), False), "0-1")
+
+    def test_history_appearing_during_play_cannot_displace_the_current_game(self):
+        game = horizon.match(GAME, self.board("Your turn", "2. Nf3 Nc6"), [])
+        self.assertTrue(game.advance(self.board("Black to move", "3. Bb5", "White won"), True, True))
+        shifted = self.board("White won", "23. Rxd8+ Kxd8")
+        self.assertFalse(game.advance(shifted, False, True))
+        self.assertFalse(game.verified)
+        self.assertEqual(game.ply, 5)
+        self.assertFalse(game.result(dict(expect=[dict(shows="White won")]), shifted))
+        self.assertFalse(game.terminal(shifted, False))
 
     def test_confirmation_cannot_follow_a_result_into_the_next_column(self):
         # The two panels are 140 pixels wide with an eight-pixel gutter.
@@ -2696,7 +3176,7 @@ def session(w, plan):
     s.dictation = Fake(on=False, drop=lambda: None)
     s.pushed, s.records, s.failures = [], [], []
     s.host = Fake(addons={}, busy=lambda: False, shown=0, noted=lambda *a: None, stop=lambda **k: None)
-    s.push, s.log = lambda **m: s.pushed.append(m), lambda what, **k: s.records.append((what, k))
+    s.push, s.log = lambda **m: s.pushed.append(m), lambda event, **k: s.records.append((event, k))
     s.tell = s.speak = s.look_on = s.done_quietly = s.rests = s.refresh = lambda *a: None
     s.rung = s.beside = s.called_off = s.moded = lambda *a: False
     s.mode = ""
@@ -3119,6 +3599,94 @@ class ChessReminders(unittest.TestCase):
         self.assertIs(s.save_game_reminder(self.step, self.expected), False)
         self.assertEqual(s.timers.list, [])
         self.assertFalse(s.timers.path.exists())
+
+
+class WatchDeadlines(unittest.TestCase):
+    """Other work gets priority, without starting the watch interval over."""
+    def setUp(self):
+        self.now, self.reads = 0., []
+        self.enterContext(patch.object(horizon, "time", Fake(time=lambda: 1000 + self.now, monotonic=lambda: self.now)))
+        self.part = Fake(known=[], fresh=0., look=self.look)
+        self.s = Fake(host=Fake(addons={"agents": self.part}), terppilot=Fake(steps=[], written=[]),
+                      epoch=1, pending=None, head=None, dictation=Fake(on=False), push=lambda **kw: None)
+
+    def look(self, wait):
+        self.reads.append(self.now)
+        row = dict(id="one", state="needs_you" if self.now >= 4 else "working", updated=4)
+        return [dict(app="codex", ok=True, rows=[row])]
+
+    def start(self, goal=SESSIONS):
+        self.s.standing = w = horizon.Watch(1, goal, "sessions", self.s)
+        return w
+
+    def test_short_jobs_cannot_keep_postponing_the_next_check(self):
+        for goal in (SESSIONS, "Watch my sessions until I say stop"):
+            with self.subTest(goal=goal):
+                self.now, self.reads = 0., []
+                w = self.start(goal)
+                arrivals = [5., 10., 15.]
+                def get(timeout):
+                    if arrivals and arrivals[0] <= self.now + timeout:
+                        self.now = arrivals.pop(0)
+                        return "another job"
+                    self.now += timeout
+                    raise queue.Empty
+                self.s.jobs = Fake(get=get, empty=lambda: True)
+                self.assertEqual(w.next_job(self.s), "another job")
+                self.assertEqual(w.next_job(self.s), "another job")  # wins the tie at 10
+                self.assertEqual(w.next_job(self.s), (1, goal, [], w))
+                self.assertEqual(self.reads, [0., 10.])
+                self.assertEqual(arrivals, [15.])
+
+    def test_job_during_a_read_leaves_the_check_due(self):
+        w = self.start()
+        def get(timeout):
+            if len(self.reads) == 2:
+                self.assertEqual(timeout, 0)
+                return "just arrived"
+            self.now += timeout
+            raise queue.Empty
+        self.s.jobs = Fake(get=get, empty=lambda: False)
+        self.assertEqual(w.next_job(self.s), "just arrived")
+        self.assertEqual(w.last["codex"], {("one", "working", None)})
+        self.s.jobs = Fake(get=self.idle, empty=lambda: True)
+        self.assertEqual(w.next_job(self.s), (1, SESSIONS, [], w))
+        self.assertEqual(self.reads, [0., 10., 10.])
+
+    def idle(self, timeout):
+        self.now += timeout
+        raise queue.Empty
+
+    def test_dictation_delays_an_overdue_check_without_spinning(self):
+        w = self.start()
+        self.now, self.s.dictation.on = 14., True
+        def get(timeout):
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 1)
+            self.s.dictation.on = False
+            self.idle(timeout)
+        self.s.jobs = Fake(get=get, empty=lambda: True)
+        self.assertEqual(w.next_job(self.s), (1, SESSIONS, [], w))
+        self.assertLessEqual(self.now, 15.)
+        self.assertEqual(self.reads, [0., self.now])
+
+    def test_reconnect_backoff_survives_a_short_job(self):
+        w = self.start()
+        def unavailable(wait):
+            self.part.look = self.look
+            raise TimeoutError()
+        self.part.look = unavailable
+        def get(timeout):
+            if self.now == 10:
+                self.now += 6
+                return "another job"
+            self.idle(timeout)
+        self.s.jobs = Fake(get=get, empty=lambda: True)
+        self.assertEqual(w.next_job(self.s), "another job")
+        self.assertEqual(w.delay, 20)
+        self.assertEqual(w.next_job(self.s), (1, SESSIONS, [], w))
+        self.assertEqual(self.reads, [0., 30.])
+        self.assertEqual(w.delay, 10)
 
 
 class SlowSessions(unittest.TestCase):
@@ -4079,6 +4647,111 @@ class Calls(unittest.TestCase):
                 self.assertIsNone(s.standing)
                 self.assertFalse(w.did)
 
+    def reply_card(self, once=False):
+        """Real worker, watch and approval card. Only the sessions, planner and card wait are simulated."""
+        import agents
+        goal = ("Send a reply to the session that needs me" if once else
+                "Handle all my sessions and run everything while I'm gone until I tell you to stop")
+        rows = [dict(app="codex", id=name.lower(), title=name, state="working", updated=1)
+                for name in ("Billing", "Search")]
+        x = Fake(cards=[], sent=[], polls=0, release=threading.Event(), rows=rows)
+        def look(wait):
+            x.polls += 1
+            return [dict(app="codex", ok=True, rows=[dict(row) for row in rows])]
+        def serve(step, window):
+            if step["act"] == "status":
+                step.observe(look(0))
+                return "Waiting: " + ", ".join(r["title"] for r in rows if r["state"] == "needs_you")
+            agent.allow(step["text"], step["to"], "codex")
+            x.sent.append(step["to"])
+            return "Sent."
+        def reply(name):
+            return dict(do="agent", act="send", to=name, text="Continue with the tests")
+        def plan(text):
+            n = len(s.terppilot.brain.prompts)
+            if n == 1:
+                return "look wait\n"
+            action = dict(do="agent", act="status") if n % 2 == 0 else reply(rows[1 if n > 3 else 0]["title"])
+            return [action, dict(do="look")]
+        self.enterContext(patch.dict(app.access.wants, reader="off", answer="usual", patience="usual"))
+        self.enterContext(patch.object(app.agentlog, "answered"))
+        s = x.s = self.begin(Stage(), plan)
+        self.addCleanup(x.release.set)
+        s.asking, s.showing = threading.Lock(), threading.RLock()
+        s.speakers, s.lastly, s.speaking = Fake(others=lambda: False), "", False
+        s.terppilot.host, s.host.s, s.host.terppilot = s.host, s, s.terppilot
+        def approve(*args, **kwargs):
+            yes = s.approve(*args, **kwargs)
+            s.unanswered = True  # another question timing out must not turn an explicit No into expiry
+            return yes
+        s.host.approve = approve
+        s.host.said = s.host.order = goal
+        s.host.stop = lambda *a, **k: None
+        agent = agents.Agents.__new__(agents.Agents)
+        agent.host = s.host
+        part = Fake(known=[], fresh=0., DO={"agent"}, look=look, serve=serve)
+        s.host.addons["agents"] = part
+        s.host.owner = lambda do: part if do == "agent" else None
+        s.host.quick = lambda text, window: reply("Billing") if once else None
+        def push(**m):
+            s.pushed.append(m)
+            if m.get("t") == "hold":
+                done = s.pending["done"]
+                done.wait = lambda timeout: x.release.wait(3) and done.is_set()
+                x.cards.append(m)
+        s.push = push
+        x.results = lambda: [r["status"] for k, r in s.records if k == "result"]
+        s.jobs.put((s.epoch, goal, [], None))
+        if not once:
+            self.until(s, lambda: s.standing)
+            rows[0].update(state="needs_you", updated=2)
+        self.until(s, lambda: x.cards)
+        return x
+
+    def test_management_reply_timeout_keeps_watching_other_sessions(self):
+        x = self.reply_card()
+        s = x.s
+        x.release.set()  # nobody answered the first card
+        self.until(s, lambda: len(x.results()) >= 2)
+        self.assertEqual(x.results(), ["watching", "watching"])
+        self.assertIsNone(s.pending)
+        self.assertIn("timed out", [r["say"] for k, r in s.records if k == "result"][-1])
+        self.assertTrue(s.standing)
+        polls = x.polls
+        self.until(s, lambda: x.polls >= polls + 3)
+        self.assertEqual((len(s.terppilot.brain.prompts), len(x.cards), x.sent), (3, 1, []))
+        x.release.clear()
+        x.rows[1].update(state="needs_you", updated=2)
+        self.until(s, lambda: len(x.cards) >= 2)
+        self.assertEqual([c["item"] for c in x.cards], ["Billing", "Search"])
+        s.pending["shown"] -= s.pending["reads"] + 1  # beyond the accidental double-click guard
+        s.clicked(True, x.cards[0]["of"])  # a delayed click must not answer the new card
+        self.assertFalse(s.pending["done"].is_set())
+        s.clicked(False, x.cards[1]["of"])
+        x.release.set()
+        self.until(s, lambda: len(x.results()) >= 3)
+        self.assertEqual(x.results()[-1], "declined")
+        self.assertFalse(s.standing)
+        self.assertFalse(x.sent)
+
+    def test_management_reply_no_stop_and_one_shot_do_not_resume(self):
+        for answer in ("no", "too late", "stop", "one shot"):
+            with self.subTest(answer=answer):
+                once = answer == "one shot"
+                x = self.reply_card(once)
+                s = x.s
+                if answer == "no":
+                    s.clicked(False, x.cards[0]["of"])
+                elif answer == "too late":
+                    s.answer(False, "too late")
+                elif answer == "stop":
+                    s.stop()
+                x.release.set()
+                self.until(s, lambda: len(x.results()) >= (1 if once else 2))
+                self.assertEqual(x.results()[-1], "stopped" if answer == "stop" else "declined")
+                self.assertFalse(s.standing)
+                self.assertEqual((len(x.cards), x.sent), (1, []))
+
     def disconnected_watch(self, action="", lost=False, retry_fails=False):
         """A real returning management job. Only its planner, agent and clock are synthetic."""
         x = Fake(now=1000., up=False, probes=[], waits=[], calls=[], actions=[], local=[], hold=threading.Event())
@@ -4397,6 +5070,598 @@ class Calls(unittest.TestCase):
                     self.assertFalse(s.standing or s.terppilot.brain.prompts)
                 self.assertFalse(w.did)
                 s.stop()
+
+    def project_agents(self, goal):
+        import agents
+        from agent_connect.hub import Hub
+
+        # Codex puts the working directory in extra. The title alone points
+        # at the wrong conversation.
+        target = dict(app="codex", id="build", title="Compiler fix", status="active",
+                      state="working", updated=1, extra=r"C:\work\Atlas")
+        other = dict(target, id="invoice", title="Atlas", extra=r"C:\work\Billing")
+        rows = [target, other]
+        adapter = Fake(list=lambda limit: [dict(r) for r in rows], read=Mock(return_value=[]),
+                       send=Mock(), close=lambda: None)
+        host = Fake(addons={}, said=goal, order=goal, push=Mock())
+        with patch.object(agents.parts, "stays", return_value=True):
+            part = agents.Agents(host, Hub(dict(codex=adapter)))
+        self.addCleanup(part.close)
+        part.private = lambda *args: False
+        part.session_rules = lambda: ()
+        host.addons["agents"] = part
+        return Fake(part=part, rows=rows, target=target, other=other, adapter=adapter)
+
+    def test_stop_everything_retires_a_background_briefing_but_plain_stop_spares_it(self):
+        for route, words in (("stop", "Stop"), ("stop", "Stop everything"), ("stop", "Cancel all"),
+                             ("called_off", "Stop"), ("called_off", "Stop everything"),
+                             ("settled", "Stop"), ("settled", "Stop everything")):
+            with self.subTest(route=route, words=words):
+                all_work = words != "Stop"
+                s = self.begin(Stage(), lambda _: "look wait\n")
+                x = self.project_agents("Brief Atlas on Compiler fix")
+                s.host.addons["agents"] = x.part
+                writing, resume, worker = threading.Event(), threading.Event(), []
+
+                def pack(*args):
+                    worker.append(threading.current_thread())
+                    writing.set()
+                    if not resume.wait(4):
+                        raise AssertionError("briefing was never released")
+                    return "Review this change", None
+
+                x.part.host.know, x.part.host.say, x.part.host.log = Mock(), Mock(), Mock()
+                x.part.host.approve = Mock(return_value=False)
+                x.part.pack = pack
+                turn = x.part.turn
+                x.part.serve({"act": "brief", "from": "Compiler fix", "to": "Atlas"})
+                try:
+                    self.assertTrue(writing.wait(4))
+                    self.assertEqual(app.words.stops_all(words), all_work)
+                    if route == "stop":
+                        s.stop(everybody=app.words.stops_all(words))
+                    else:
+                        del s.called_off  # restore the real listener on this otherwise idle session
+                        self.assertFalse(s.active or s.pending or s.standing or not s.jobs.empty())
+                        self.assertTrue(x.part.writing)
+                        began, epoch = time.perf_counter() - .1, s.epoch
+                        first, second = (s.called_off, s.settled) if route == "called_off" else (s.settled, s.called_off)
+                        first(words, began)
+                        self.assertEqual(x.part.turn, turn + int(all_work))
+                        self.assertEqual(s.epoch, epoch + int(all_work))
+                        # The other listener can still report the very same Stop.
+                        second(words, began)
+                        self.assertEqual(x.part.turn, turn + int(all_work))
+                        self.assertEqual(s.epoch, epoch + int(all_work))
+                finally:
+                    resume.set()
+                    for job in worker:
+                        job.join(4)
+                self.assertFalse(x.part.writing)
+                self.assertEqual(x.part.turn != turn, all_work)
+                self.assertEqual(x.part.host.approve.call_count, int(not all_work))
+                self.assertEqual(x.part.host.know.call_count, int(not all_work))
+                x.adapter.send.assert_not_called()
+
+    def test_project_watch_matches_only_one_explicit_destination(self):
+        for name, app_id, phrase in (("Atlas", "t3", "Manage my T3 Code chats for project Atlas"),
+                                     ("Fix A-B", "t3", 'Watch all my T3 threads for project "Fix A-B"'),
+                                     ("Atlas One", "claude", "Monitor my Claude sessions in the Atlas One project"),
+                                     ("red and blue", "codex", "Watch my Codex sessions for project 'red and blue'")):
+            goal = phrase + " until I say stop"
+            self.assertTrue(horizon.status_only(phrase, starting=True))
+            self.assertEqual(horizon.watching(goal), "sessions")
+            scope = horizon.project_scope(goal)
+            self.assertEqual((scope.name, scope.app, scope.manage), (name, app_id, phrase.startswith("Manage")))
+        for text in ('"Project Atlas"', '"Project Atlas" and "Project Billing"', 'project Atlas and project Billing',
+                     'project Atlas then close Mail', 'two projects', 'project', 'workspace "Atlas"'):
+            self.assertFalse(horizon.project_scope("Watch my sessions for " + text + " until I say stop").name)
+        self.assertIsNone(horizon.project_scope(SESSIONS))
+        self.assertFalse(horizon.watching("Type ‘Manage my sessions for project A until I say stop’"))
+
+    def test_project_session_modifiers_do_not_broaden_the_watch(self):
+        for phrase, app_id, manage in (
+                ("Handle all of my Atlas sessions", None, True),
+                ("Manage all of my sessions in project Atlas", None, True),
+                ("Watch my Codex sessions in Atlas", "codex", False),
+                ("I want you to handle all of my Atlas sessions", None, True),
+                ("Run all of my Codex sessions for Atlas", "codex", True),
+                ("Manage my sessions on Atlas", None, True),
+                ("Watch all of my Claude Code Atlas sessions", "claude", False),
+                ("Please manage my T3 Code Atlas threads", "t3", True)):
+            with self.subTest(phrase=phrase):
+                goal = phrase + " while I am gone"
+                self.assertTrue(horizon.status_only(phrase, starting=True))
+                self.assertEqual(horizon.watching(goal), "sessions")
+                scope = horizon.project_scope(goal)
+                self.assertEqual((scope.name, scope.app, scope.manage), ("Atlas", app_id, manage))
+
+        for phrase in ("Handle all in project Atlas", "Manage my Atlas and Billing sessions",
+                       "Handle my Atlas sessions and manage Billing", "Handle my Atlas sessions in project Billing"):
+            with self.subTest(phrase=phrase):
+                goal = phrase + " while I am gone"
+                self.assertEqual(horizon.watching(goal), "sessions")
+                self.assertFalse(horizon.project_scope(goal).name)
+                self.assertTrue(horizon.remit("sessions", goal, dict(do="agent", act="send")))
+
+        for phrase in ("Handle all sessions", "Handle all of my sessions", "Watch my Codex sessions",
+                       "Watch my T3 Code threads", "Handle my active sessions", "Watch my sessions for a reply",
+                       "Monitor my sessions in the background"):
+            with self.subTest(phrase=phrase):
+                goal = phrase + " while I am gone"
+                self.assertEqual(horizon.watching(goal), "sessions")
+                self.assertIsNone(horizon.project_scope(goal))
+        self.assertTrue(horizon.status_only("Watch all of my sessions while I am gone"))
+        for phrase in ("Handle all tickets in project Atlas", "Watch this window in project Atlas", "Watch Slack chats"):
+            self.assertEqual(horizon.watching(phrase + " while I am gone"), "window")
+        self.assertFalse(horizon.watching("Handle all in project Atlas"))
+        self.assertFalse(horizon.watching("Type 'Handle all of my Atlas sessions while I am gone'"))
+
+    def test_project_watch_polite_speech_keeps_the_verb_and_exact_name(self):
+        send = dict(do="agent", act="send", to="Build", text="Continue.")
+        for phrase, name, app_id, manage in (
+                ("hey TerpPilot can you watch my uh Codex sessions for project atlas", "atlas", "codex", False),
+                ("hey TerpPilot can you manage my uh sessions for project atlas", "atlas", None, True),
+                ("TerpPilot, manage my Claude, um, chats for project Please", "Please", "claude", True),
+                ('Could you please watch all my T3 Code threads for project "Uh Please"', "Uh Please", "t3", False),
+                ("Watch my Codex sessions for project Please Manage", "Please Manage", "codex", False)):
+            goal = phrase + " until I say stop please"
+            with self.subTest(goal=goal):
+                self.assertTrue(horizon.status_only(phrase, starting=True))
+                self.assertEqual(horizon.watching(goal), "sessions")
+                scope = horizon.project_scope(goal)
+                self.assertEqual((scope.name, scope.app, scope.manage), (name, app_id, manage))
+                self.assertEqual(not horizon.remit("sessions", goal, send), manage)
+        start = "Hey TerpPilot, can you watch my, uh, Codex sessions for project "
+        for rest in ("until I say stop please", "Atlas and Billing until I say stop please",
+                     "Atlas until I say stop please then manage Billing", "Atlas until I say stop, please close Mail"):
+            with self.subTest(rest=rest):
+                self.assertFalse(horizon.project_scope(start + rest).name)
+                self.assertTrue(horizon.remit("sessions", start + rest, send))
+
+    def test_project_folder_on_an_incomplete_list(self):
+        from agent_connect.core import ThreadList
+        goal = 'Watch my Codex sessions for project "C:/work/Atlas" until I say stop'
+        self.assertEqual(horizon.watching(goal), "sessions")
+        x = self.project_agents(goal)
+        x.rows.append(dict(x.target, id="another", extra=r"D:\folder\work\Atlas", state="needs_you"))
+        x.adapter.list = lambda limit: ThreadList([dict(r) for r in x.rows], limit, partial=True)
+        scope = horizon.project_scope(goal)
+        self.assertFalse(scope.manage)
+        list_ = scope.read(x.part)
+        self.assertTrue(list_[0]["partial"])
+        self.assertEqual([r["id"] for r in list_[0]["rows"]], ["build"])
+        x.target.update(extra=r"C:\work\Atlas\subdir")
+        self.assertEqual(scope.read(x.part)[0]["rows"], [])
+        for request in (goal.replace('"C:/work/Atlas"', "Atlas"), goal.replace("Watch", "Manage"),
+                        goal.replace("Codex ", ""), goal.replace("/work/", "/work/../work/"),
+                        goal.replace("work", "my  work"), goal.replace("C:/", "//server/")):
+            with self.subTest(request=request), self.assertRaises(horizon.ProjectChanged):
+                horizon.project_scope(request).read(x.part)
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+
+    def test_project_watch_rejects_duplicate_ids_across_roots(self):
+        goal = "Watch my Codex sessions for project Atlas while I'm away"
+        x = self.project_agents(goal)
+        x.other["id"] = x.target["id"]
+        with self.assertRaises(horizon.ProjectChanged):
+            horizon.project_scope(goal).read(x.part)
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+
+    def test_project_watch_wakes_only_for_the_verified_directory(self):
+        clock = Fake(now=0.)
+        self.enterContext(patch.object(horizon, "time", Fake(monotonic=lambda: clock.now, time=lambda: 1000 + clock.now)))
+        for goal in ("Watch all my sessions for project Atlas until I say stop",
+                     "Manage all my sessions for project Atlas until I say stop",
+                     "Handle all of my Atlas sessions while I am gone"):
+            with self.subTest(goal=goal):
+                x = self.project_agents(goal)
+                s = Fake(host=x.part.host, epoch=1, terppilot=Fake(steps=[], written=[]),
+                         pending=False, dictation=Fake(on=False), push=Mock())
+                s.standing = w = horizon.Watch(1, goal, "sessions", s)
+                self.assertEqual(w.local_alerts, goal.startswith("Watch"))
+                self.assertEqual(w.last, {"codex": {("build", "working", None)}})
+
+                def poll():
+                    clock.now += 10
+                    s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+                    return w.next_job(s)
+
+                if goal.startswith("Handle"):
+                    with patch.object(x.adapter, "list", side_effect=TimeoutError):
+                        self.assertIsNone(poll())
+                    self.assertIn("reconnect", w.line.lower())
+
+                x.other.update(state="needs_you", updated=2)
+                self.assertIsNone(poll())
+                self.assertEqual(w.last, {"codex": {("build", "working", None)}})
+                self.assertFalse(w.error or w.announcement)
+                x.target.update(state="needs_you", updated=3)
+                self.assertEqual(poll(), (1, goal, [], w))
+                self.assertEqual(w.last, {"codex": {("build", "needs_you", 3)}})
+                if goal.startswith("Watch"):
+                    self.assertIn("needs you", w.announcement)
+                else:
+                    self.assertEqual(w.due, {"codex"})
+                x.adapter.read.assert_not_called()
+                x.adapter.send.assert_not_called()
+
+    def test_project_management_rechecks_local_questions_on_complete_coverage(self):
+        goal = "Manage my sessions for project Atlas until I say stop"
+        for case in ("unchanged", "replaced", "resolved", "gone", "moved", "stop", "other watch", "reconnected", "second app"):
+            with self.subTest(case=case):
+                target = dict(app="codex", id="build", state="working", updated=1, extra="C:/work/Atlas")
+                other = dict(target, id="invoice", state="needs_you", title="Atlas", extra="C:/work/Billing")
+                codex = dict(app="codex", ok=True, rows=[target, other])
+                claude = dict(app="claude", ok=True, rows=[])
+                part = Fake(hub=Fake(apps=["codex", "claude"]), missing_lists=lambda got: False,
+                            look=lambda **options: [codex, claude])
+                p = Fake(steps=[], written=[])
+                s = Fake(host=Fake(addons={"agents": part}), terppilot=p, epoch=1, pending=False,
+                         dictation=Fake(on=False), push=Mock())
+
+                def poll():
+                    w = s.standing
+                    w.poll_at = 0
+                    s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+                    return w.next_job(s)
+
+                s.standing = first = horizon.Watch(1, goal, "sessions", s)
+                codex["partial"] = True
+                target.update(state="needs_you", updated=2)
+                self.assertEqual(poll(), (1, goal, [], first))
+                self.assertTrue(first.partial_notice)
+                self.assertEqual(first.announcement, "One session needs you. I could only check some sessions.")
+                p.session_portions, p.session_incomplete = first.portions, first.incomplete
+                s.standing = w = horizon.Watch(1, goal, "sessions", s, first)
+                self.assertIsNone(poll())
+                codex["partial"] = False
+                if case == "replaced":
+                    target.update(updated=3)
+                if case == "resolved":
+                    target.update(state="working")
+                if case == "gone":
+                    codex["rows"].remove(target)
+                if case == "moved":
+                    target.update(extra="C:/work/Billing")
+                if case in ("stop", "other watch", "reconnected"):
+                    def interrupt(**options):
+                        if case == "stop":
+                            s.epoch += 1
+                        elif case == "reconnected":
+                            part.hub = Fake(apps=["codex", "claude"])
+                        else:
+                            s.standing = object()
+                        return [codex, claude]
+                    part.look = interrupt
+                if case == "second app":
+                    claude["partial"] = True
+                    self.assertIsNone(poll())
+                    claude["partial"] = False
+                if case in ("unchanged", "replaced", "second app"):
+                    self.assertEqual(poll(), (1, goal, [], w))
+                    self.assertFalse(w.partial_notice or w.announcement)
+                    self.assertEqual(w.due, {"codex"})
+                    self.assertEqual(w.alerts, {("codex", ("build", target["updated"]))})
+                    p.session_portions, p.session_incomplete = {}, set()
+                    s.standing = horizon.Watch(1, goal, "sessions", s, w)
+                    self.assertIsNone(poll())
+                elif case == "reconnected":
+                    self.assertEqual(poll(), (1, goal, [], w))
+                    self.assertTrue(w.error)
+                    self.assertFalse(w.due or w.alerts)
+                else:
+                    self.assertIsNone(poll())
+                    self.assertFalse(w.due or w.alerts)
+                self.assertNotIn("invoice", str(w.last))
+                self.assertNotIn("Billing", str(s.push.mock_calls))
+
+    def test_project_management_rechecks_after_another_app_recovers(self):
+        from agent_connect.core import ConnectError, ThreadList
+        goal = "Manage all my sessions for project Atlas while I'm gone"
+        for case in ("offline", "partial", "complete", "already acted"):
+            with self.subTest(case=case):
+                x = self.project_agents(goal)
+                idle = dict(app="claude", id="quiet", state="idle", updated=1, title="Compile",
+                            status="idle", extra=x.target["extra"])
+                healthy = lambda limit: [dict(idle)]
+                sibling = x.part.hub.apps["claude"] = Fake(list=healthy, close=lambda: None)
+                p = x.part.host.terppilot = Fake(steps=[], written=lambda step: "status",
+                                                session_scope=horizon.project_scope(goal))
+                s = Fake(host=x.part.host, epoch=1, terppilot=p, pending=False, dictation=Fake(on=False), push=Mock())
+
+                def poll():
+                    s.standing.poll_at = 0
+                    s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+                    return s.standing.next_job(s)
+
+                s.standing = first = horizon.Watch(1, goal, "sessions", s)
+                self.assertIsNone(poll())
+                x.target.update(state="needs_you", _request=(("waitingOnUserInput", "question"),))
+                if case == "partial":
+                    sibling.list = lambda limit: ThreadList(healthy(limit), limit, partial=True)
+                self.assertEqual(poll(), (1, goal, [], first))
+                # Claude can also drop between the wake and the planner's
+                # status. Codex itself is still readable, but no target in
+                # this project can be verified until both reads succeed.
+                if case in ("offline", "already acted"):
+                    sibling.list = Mock(side_effect=ConnectError("claude: could not read its index"))
+                read = horizon.SessionRead(do="agent", act="status", scope=first.scope)
+                x.part.serve(read)
+                self.assertIn("codex", read.seen)
+                self.assertEqual(bool(first.scope.listed), case == "complete")
+                p.steps = [dict(read)]
+                p.first_sessions = x.part, read.seen
+                p.session_reads = p.session_live = set(read.seen)
+                p.session_incomplete, p.session_portions = read.incomplete, read.portions
+                p.session_action = case == "already acted"
+                s.standing = w = horizon.Watch(1, goal, "sessions", s, first)
+                self.assertIsNone(poll())
+                sibling.list = healthy
+                if case in ("offline", "partial"):
+                    self.assertEqual(poll(), (1, goal, [], w))
+                    self.assertFalse(w.partial_notice or w.incomplete)
+                    self.assertEqual(w.due, {"codex"})
+                self.assertIsNone(poll())
+                x.adapter.read.assert_not_called()
+                x.adapter.send.assert_not_called()
+
+    def test_partial_project_notice_precedes_one_planner_pass(self):
+        from agent_connect.core import ThreadList
+        goal = "Manage my Codex sessions for project Atlas until I say stop"
+        x = self.project_agents(goal)
+        partial = False
+        x.adapter.list = lambda limit: ThreadList([dict(row) for row in x.rows], limit, partial=partial)
+        p, desktop = planner(Stage(), lambda _: "look wait\n")
+        p.host = Fake(addons={"agents": x.part}, owner=lambda do: x.part if do == "agent" else None)
+        s = Fake(host=p.host, epoch=1, terppilot=p, pending=False, dictation=Fake(on=False), push=Mock())
+        self.assertEqual(p.run(goal, None, pilot.LOCAL_TURNS, desktop)["calls"], 0)
+        s.standing = horizon.Watch(1, goal, "sessions", s)
+        x.target.update(state="needs_you", _request=(("waitingOnUserInput", "turn"),))
+        x.other.update(state="needs_you", title="Unrelated invoice")
+        for partial, calls in [(True, 0), (False, 1), (False, None)]:
+            w = s.standing
+            w.poll_at = 0
+            s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+            job = w.next_job(s)
+            if calls is None:
+                self.assertIsNone(job)
+                continue
+            self.assertEqual(job, (1, goal, [], w))
+            self.assertEqual(w.partial_notice, partial)
+            result = p.run(goal, None, pilot.LOCAL_TURNS, desktop, returning=w)
+            self.assertEqual((result["status"], result["calls"]), ("waiting", calls))
+            self.assertEqual("needs you" in result["say"], partial)
+            s.standing = horizon.Watch(1, goal, "sessions", s, w)
+        self.assertEqual(len(p.brain.prompts), 1)
+        self.assertNotIn("Unrelated invoice", str(p.brain.prompts))
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+
+    def test_quiet_project_management_waits_on_the_original_read(self):
+        goal = "Manage all my sessions for project Atlas until I say stop"
+        x = self.project_agents(goal)
+        x.other.update(state="needs_you")
+        x.adapter.list = Mock(wraps=x.adapter.list)
+        p, desktop = planner(Stage(), lambda _: "look wait\n")
+        p.host = Fake(addons={"agents": x.part}, owner=lambda do: x.part if do == "agent" else None)
+        result = p.run(goal, None, pilot.LOCAL_TURNS, desktop)
+        self.assertEqual(result["status"], "waiting")
+        self.assertEqual(result["calls"], 0)
+        self.assertFalse(p.brain.prompts)
+        self.assertEqual(p.first_sessions, (x.part, {"codex": {("build", "working", None)}}))
+
+        # A question can arrive between the initial read and Watch starting.
+        # It must not disappear into a second baseline, or fire twice.
+        x.target.update(state="needs_you", updated=2)
+        s = Fake(host=p.host, epoch=1, terppilot=p, pending=False, dictation=Fake(on=False), push=Mock())
+        s.standing = w = horizon.Watch(1, goal, "sessions", s)
+        self.assertTrue(w.managing and not w.local_alerts)
+        self.assertEqual(x.adapter.list.call_count, 1)
+        for expected in ((1, goal, [], w), None):
+            w.poll_at = 0
+            s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+            self.assertEqual(w.next_job(s), expected)
+        self.assertEqual(w.last, {"codex": {("build", "needs_you", 2)}})
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+
+    def test_project_management_stop_or_replaced_connection_during_first_read(self):
+        goal = "Manage my Codex sessions for project Atlas until I say stop"
+        for reason in ("stop", "changed", "reconnected"):
+            with self.subTest(reason=reason):
+                x = self.project_agents(goal)
+                p, desktop = planner(Stage(), lambda _: "look wait\n")
+                p.host = Fake(addons={"agents": x.part}, owner=lambda do: x.part if do == "agent" else None)
+                real = x.adapter.list
+                def changed(limit):
+                    if reason == "stop":
+                        p.halted = True
+                    elif reason == "reconnected":
+                        x.part.hub = Fake()
+                    else:
+                        p.host.addons.pop("agents", None)
+                    return real(limit)
+                x.adapter.list = changed
+                with patch.object(x.part, "hub", x.part.hub):
+                    result = p.run(goal, None, pilot.LOCAL_TURNS, desktop)
+                self.assertEqual(result["status"], "stopped" if reason == "stop" else "fail")
+                self.assertFalse(p.brain.prompts or p.first_sessions)
+                x.adapter.send.assert_not_called()
+
+    def project_call(self, verb, blocked=None):
+        goal = verb + " all my sessions for project Atlas until I say stop"
+        x = self.project_agents(goal)
+        x.target.update(state="needs_you", _request=(("waitingOnUserInput", "turn"),))
+        x.other.update(state="needs_you", updated=2)
+        if blocked == "private":
+            x.part.private = lambda app, title="": title == x.target["title"]
+        if blocked == "ambiguous":
+            x.rows.append(dict(x.target, id="second", title="Unrelated draft", extra=r"D:\folder\other\Atlas"))
+        answer = dict(conv=x.other, text="Unheard invoice total", pos=0, heard=False)
+        x.part.answers["codex", "invoice"] = answer
+
+        def plan(text):
+            if len(s.terppilot.brain.prompts) > 1:
+                return "look wait\n"
+            return [dict(do="agent", act="status"), dict(do="look")]
+
+        w = Stage()
+        s = self.begin(w, plan)
+        # The existing planner remembers the last conversation independently
+        # of Pilot's prompt. Watching stays local. Management needs a fresh one.
+        previous = s.terppilot.brain
+        s.terppilot.sent = 400
+        def renew():
+            s.terppilot.brain = Script(plan)
+            s.terppilot.sent = 0
+            return True
+        s.terppilot.renew = Mock(side_effect=renew)
+        s.host.addons["agents"] = x.part
+        s.host.owner = lambda do: x.part if do == "agent" else None
+        s.host.said = s.host.order = goal
+        s.host.push = Mock()
+        x.part.host = s.terppilot.host = s.host
+        s.desktop.current = w.read = w.see = screen = Mock(side_effect=AssertionError("read the screen"))
+        s.written(goal)
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        result = next(m for m in s.pushed if m.get("status"))
+        prompts = s.terppilot.brain.prompts
+        self.assertFalse(previous.prompts)
+        self.assertEqual(s.terppilot.renew.call_count, int(verb == "Manage"))
+        screen.assert_not_called()
+        self.assertFalse(w.did)
+        x.adapter.read.assert_not_called()
+        x.adapter.send.assert_not_called()
+        self.assertFalse(answer["heard"])
+        for secret in ("Unheard invoice total", "Billing", "Unrelated draft"):
+            self.assertNotIn(secret, str((prompts, result)))
+        if verb == "Watch":
+            self.assertEqual(prompts, [])
+        if blocked:
+            self.assertIsNone(s.standing)
+            self.assertIn(result["status"], ("ask", "fail"), result)
+            self.assertNotIn("Compiler fix", str((prompts, result)))
+            return
+        self.assertEqual(result["status"], "watching", result)
+        self.assertEqual(s.standing.last, {"codex": {("build", "needs_you", x.target["_request"])}})
+        if verb == "Manage":
+            self.assertEqual(s.terppilot.first_sessions, (x.part, s.standing.last))
+            self.assertEqual(len(prompts), 2)
+            self.assertIn("Compiler fix", prompts[-1])
+            self.assertNotIn("Two are waiting", prompts[-1])
+        s.written("stop")
+        self.assertFalse(s.standing)
+
+    def test_project_conversation_does_not_cross_a_failed_restart(self):
+        p, desk = planner(Stage(), lambda t: "answer unrelated\n")
+        previous = p.brain
+        p.sent = 20
+        p.renew = Mock(return_value=False)
+        outcome = p.run("Manage my sessions for project Atlas until I say stop", None, pilot.LOCAL_TURNS, desk)
+        self.assertIn(outcome["status"], ("ask", "fail"))
+        self.assertFalse(previous.prompts)
+        p.renew.assert_called_once()
+        # A later ordinary question must also start outside a previous project.
+        p.project_context = object()
+        outcome = p.run("Explain the weather forecast", None, pilot.LOCAL_TURNS, desk)
+        self.assertIn(outcome["status"], ("ask", "fail"))
+        self.assertFalse(previous.prompts)
+        self.assertEqual(p.renew.call_count, 2)
+
+    def test_project_watch_stays_local(self):
+        self.project_call("Watch")
+
+    def test_project_management_filters_status_and_observation(self):
+        self.project_call("Manage")
+
+    def test_project_watch_cannot_fall_back_to_every_session(self):
+        for verb in ("Watch", "Manage"):
+            for blocked in ("private", "ambiguous"):
+                with self.subTest(verb=verb, blocked=blocked):
+                    self.project_call(verb, blocked)
+
+    def test_project_spoken_handoff_keeps_the_exact_final_name(self):
+        s = app.Session.__new__(app.Session)
+        s.lane, s.asked, s.piece, s.going = threading.RLock(), (0., 0.), ("", 0.), None
+        s.sure_of, s.meant, s.settle_claim, s.claim = lambda: False, lambda text: text, lambda: None, None
+        def handoff(first, final):
+            s.head = head = app.Head(first)
+            s.goes(final, [], None, known=True)
+            self.assertIs(s.going, head)
+            self.assertTrue(head.known and not head.waits)
+            return head.text
+        for before, after in (('project "A-B"', 'project "AB"'), ("project Atlas Pro", "project Atlas"),
+                              ("project Atlas", "project AtlasX"), ('"Project Atlas"', 'project "Atlas"')):
+            with self.subTest(before=before, after=after):
+                first, final = [f"Watch all my sessions for {name} until I say stop" for name in (before, after)]
+                self.assertEqual(handoff(first, final), final)
+                s.got_for, s.raw, s.got = (first, 0), final, app.words.clean(final)
+                self.assertEqual(s.second(first), final)
+        # Ordinary speech can still use the better spelling from the first listener.
+        self.assertEqual(handoff("Play lo-fi music", "Play lofi music"), "Play lo-fi music")
+
+    def test_project_spoken_watch_waits_for_the_whole_target(self):
+        prefix = "Watch all my sessions"
+        all_sessions = prefix + " until I say stop"
+        atlas = prefix + " for project Atlas until I say stop"
+        billing = "Watch my Codex sessions for project Billing until I say stop"
+        for first, final, expected in ((prefix, atlas, "build"), (all_sessions, atlas, "build"),
+                                       ("Manage my T3 Code threads for project Atlas until I say stop", billing, "invoice"),
+                                       (atlas, all_sessions, None), (atlas, prefix + " for project", None)):
+            with self.subTest(first=first, final=final):
+                x = self.project_agents(final)
+                x.adapter.list = Mock(wraps=x.adapter.list)
+                s = self.begin(Stage(), lambda _: "look wait\n")
+                s.host.addons["agents"] = x.part
+                s.host.approve = s.terppilot.approve = Mock(return_value=False)
+                s.desktop.current = Mock(side_effect=AssertionError("looked at the screen"))
+                s.head = head = app.Head(first)
+                self.addCleanup(head.over, None)
+                waiting, original = threading.Event(), s.all_said
+                def hear(*args):
+                    waiting.set()
+                    return original(*args)
+                s.all_said = hear
+                s.jobs.put((s.epoch, first, [], head))
+                self.assertTrue(waiting.wait(2))
+                self.assertFalse(s.standing or s.terppilot.brain.prompts)
+                x.adapter.list.assert_not_called()
+                s.goes(final, [], None, known=True)
+                self.until(s, lambda: any(m.get("status") for m in s.pushed))
+                if expected:
+                    self.assertEqual(s.standing.goal, final)
+                    self.assertEqual(s.standing.last, {"codex": {(expected, "working", None)}})
+                    s.stop()
+                else:
+                    self.assertIsNone(s.standing)
+                    self.assertTrue(any(m.get("status") == "ask" for m in s.pushed))
+                    x.adapter.list.assert_not_called()
+                self.assertEqual(s.terppilot.brain.prompts, [])
+                s.desktop.current.assert_not_called()
+                s.host.approve.assert_not_called()
+                x.adapter.read.assert_not_called()
+                x.adapter.send.assert_not_called()
+
+    def test_project_qualifier_after_a_pause_precedes_the_first_prompt(self):
+        prefix = "Watch all my sessions"
+        rest = "for project Atlas until I say stop"
+        x = self.project_agents(prefix + " " + rest)
+        s = self.begin(Stage(), lambda _: "look wait\n")
+        s.host.addons["agents"] = x.part
+        s.desktop.current = Mock(side_effect=AssertionError("looked at the screen"))
+        s.going = head = app.Head(prefix)
+        self.assertTrue(head.over(prefix))
+        head.added = rest
+        s.jobs.put((s.epoch, prefix, [], head))
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        self.assertEqual(s.standing.goal, prefix + " " + rest)
+        self.assertEqual(s.standing.last, {"codex": {("build", "working", None)}})
+        self.assertEqual(s.terppilot.brain.prompts, [])
+        s.desktop.current.assert_not_called()
+        s.stop()
 
     def test_passive_watch_reports_changes_without_a_planner(self):
         w = Stage()

@@ -7,17 +7,20 @@ from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT)
 from app import Session
 from host import Host
+from voice import Voice
 import words
 
 
 class Rolling:
     on = False
     def stop(self): was, self.on = self.on, False; return was
-def fresh():
+def fresh(voice=Voice):
     s = Session.__new__(Session)
     s.pushed, s.told = [], []
     s.push = lambda **m: s.pushed.append(m)
-    s.voice, s.terppilot = Fake(say=s.told.append, know=lambda t: None, kind="chatgpt", sure=True), Fake(coming=lambda: None, halted=False, sent=0, brain=Fake(long=10 ** 9, drop=lambda: False, slow=False), clear=threading.Event(), roll=Rolling())
+    # Session.tell's delayed check uses the voice's delivery guarantee.
+    s.voice = Fake(say=s.told.append, know=lambda t: None, kind=voice.kind, sure=voice.sure)
+    s.terppilot = Fake(coming=lambda: None, halted=False, sent=0, brain=Fake(long=10 ** 9, drop=lambda: False, slow=False), clear=threading.Event(), roll=Rolling())
     s.jobs, s.pending, s.answered, s.active, s.state, s.epoch = queue.Queue(), None, 0.0, None, "live", 1
     s.ears = Fake(talking=False, since=0.0, level=.08, feed=lambda data: None); s.lane = threading.RLock(); s.outcome, s.asked, s.log = None, (0.0, 0.0), lambda *a, **k: None
     s.host, s.asking = Fake(stop=lambda: None, busy=lambda: False, heard=lambda t: None, noted=lambda g, r: None, shown=0, doing=lambda t: False, awaits=lambda t: False, addons={}, around=lambda: ''), threading.Lock()
@@ -1740,6 +1743,7 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
     import agents, pc
     a, asked, there = agents.Agents.__new__(agents.Agents), [], [dict(id="p1", title="lamp-shop", folder="no/lamp"), dict(id="p2", title="weather notes", folder="no/weather")]
     a.host, a.hub, a.turn = Fake(approve=lambda what, item="", **k: asked.append(what) and False), {"t3": Fake(projects=lambda: there)}, 0; a.private, a.look, a.been = lambda *x: "", lambda **k: [], lambda *x, **k: (dict(_project="p1"), [])
+    a.off = threading.Event()
     def shown(said, folder, **more):
         asked.clear(); a.host.said = said
         try: a.new(dict(app="T3 Code", text="Check the prices", folder=folder, **more))
@@ -1764,6 +1768,87 @@ def a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app():     
     return all(shown(*x) for x in (("tell the pr 133 chat in claude to run the tests", "the 133 chat in Claude", "Issue 133"), ("tell pull request 133 in claude to run the tests", "Claude"), ("tell the chat for that pr in claude to run the tests", "Claude"), ("send run the tests to pr 133 in claude", "Claude #133", "Issue 133"), ("run the tests", "PR 133 in Claude"), ("tell number 133 in claude to run the tests", "number 133 in Claude", "PR number 133"), ("tell claude pr133 to run the tests", "Claude", "Issue 133"), ("tell the claude chat for the new pr to run the tests", "Claude", "Issue 133"), ("tell claude to run the tests and ask pr 133 in codex to run the tests", "Codex", "Fix flaky test"), ("tell claude to run the tests and ask pr 133 in codex to run the tests", "Claude"))) \
         and not any(shown(*x) for x in (("tell claude to check pr 133", "Claude"), ("ask claude what is new in pr 133", "Claude", "PR 133"), ("tell the invoice #42 chat in claude to add the tax", "Invoice #42 in Claude", "Invoice #42"), ("tell the phase 2 chat in claude to go on", "Phase 2 in Claude", "Phase 2")))
 
+def project_reply(answer, *, changed=False):
+    """A planner's reply goes through the call's own question. Only the connected app and its records are local doubles."""
+    import agents, horizon, pc
+    s = fresh()
+    s.host.approve, s.host.terppilot = s.approve, s.terppilot
+    s.active = s.host.said = "Manage all my sessions for project Atlas until I say stop"
+    scope = s.terppilot.session_scope = horizon.project_scope(s.active)
+    s.terppilot.tracking_sessions = True
+    target = dict(app="codex", id="x1", title="Review parser", extra=r"C:\work\Atlas", state=agents.NEEDS_YOU,
+                  status="active", steps=0, updated=time.time(), _request=(("waitingOnUserInput", "first"),), _live_turn=1)
+    other = dict(target, id="x2", title="Audit invoices", extra=r"C:\work\Billing")
+    text, to = "Report the first failing test", "Review parser in Codex"
+    sent, booked, outcome = [], [], []
+    a = agents.Agents.__new__(agents.Agents)
+    a.host, a.off, a.turn = s.host, threading.Event(), 0
+    s.host.addons["agents"] = a
+    a.private, a.session_rules = lambda *args: False, lambda: (1, 1)
+    a.hub = agents.Hub.__new__(agents.Hub)
+    a.hub.apps = {"codex": Fake(send=lambda row, body, **kw: sent.append((row["id"], row["_request"], body)))}
+    a.look = lambda **kw: [dict(app="codex", ok=True, rows=[dict(target), dict(other)])]
+    a.book = lambda row, body, reply, said, asked: booked.extend(asked)
+
+    def step(act, **more):
+        return a.serve(horizon.SessionRead(do="agent", act=act, scope=scope, **more))
+
+    status = step("status")
+    if to not in status or other["title"] in status or set(scope.listed) != {("codex", "x1")}:
+        return False
+
+    def propose():
+        try:
+            step("send", to=to, text=text)
+            outcome.append(True)
+        except pc.Trouble as e:
+            outcome.append(type(e))
+
+    worker = s.worker = threading.Thread(target=propose, daemon=True)
+    worker.start()
+    try:
+        waits(lambda: s.told or not worker.is_alive(), 2)
+        p = s.pending
+        if not p or not p["job"] or not s.told or sent or p["card"] not in s.pushed:
+            return False
+        for shown in (p["card"]["what"], s.told[0]):
+            if text not in shown or "Atlas / " + to not in shown or other["title"] in shown:
+                return False
+        says(s, s.told[0])
+        if not p["put"]:
+            return False
+        if changed:      # same project, thread and title, a different question
+            target["_request"] = (("waitingOnUserInput", "second"),)
+        if answer == "Stop.":
+            for words_ in ("Send it?", "Yes, and"):
+                hear(s, words_)
+                if s.pending is not p or p["done"].is_set() or sent:
+                    return False
+        hear(s, answer)
+        worker.join(2)
+        if worker.is_alive() or s.pending or scope.listed or not s.jobs.empty():
+            return False
+        if answer == "Stop.":
+            return s.terppilot.halted and p["how"] == "stop" and outcome == [pc.Declined] and not sent and not booked
+        if p["how"] != "voice" or s.terppilot.halted:
+            return False
+        if answer == "No.":
+            return not p["yes"] and outcome == [pc.Declined] and not sent and not booked
+        if changed:
+            return p["yes"] and outcome == [pc.Trouble] and not sent and not booked
+        return (p["yes"] and outcome == [True] and sent == [("x1", target["_request"], text)]
+                and len(booked) == 1 and booked[0][2:4] == (True, "voice"))
+    finally:
+        if s.pending:
+            s.answer(False, "test")
+        worker.join(2)
+
+def a_project_yes_is_for_one_waiting_question():
+    return project_reply("Yes, send it.") and project_reply("Yes, send it.", changed=True)
+
+def a_project_reply_waits_for_a_clear_yes():
+    return project_reply("No.") and project_reply("Stop.")
+
 bad = 0
 came = {}
 CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, question_after_an_order_is_what_runs, words_after_a_pause_do_not_run_the_first_ones_again, order_is_pressed_once_with_the_real_planner, cancel_reaches_the_real_planner, new_order_ends_the_old_one, cancel_and_the_new_order_in_two_breaths, order_without_a_cancel_waits_its_turn)
@@ -1781,6 +1866,7 @@ TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_n
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a_clear_yes)
 TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
