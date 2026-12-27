@@ -203,8 +203,8 @@ _RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|wh
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
-_LOOKUP = re.compile(_BEFORE_VERB + r"(?:find|locate|look (?:up|for)|search for|show me)\b")
-_NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic)$")
+_LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
+_NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
@@ -235,10 +235,10 @@ def search_fragment(text: str) -> bool:
     lookup = _LOOKUP.match(line)
     if _QUOTE.search(text):
         return False
-    if lookup and lookup.end() == len(line):
+    if lookup and line[lookup.end():] in ("", " a", " an", " the"):
         return True
     missing = _NEEDS_NOUN.search(line)
-    if not missing:
+    if not missing or re.search(r"\b(?:named|called|titled) $", line[:missing.start()]):
         return False
     # A separate recognition can start mid-comparison. Don't treat the
     # content of another order (notably typing or reminders) as a search.
@@ -285,20 +285,25 @@ def whole(begun: str, rest: str) -> str:
     first = begun.strip().strip(" .,…!?:;-–—")
     if waiting_for_more(begun):
         lookup = search_fragment(begun)
-        # In a search "X instead of Y" is a comparison. "No, Y instead"
-        # is still a correction. Approval questions never go through whole().
-        comparison = lookup and " instead of " in after and AGAINST.intersection(words(rest)) == {"instead"}
-        if not after or is_stop(rest) or is_goodbye(rest) or (verdict(rest) and not comparison):
-            return rest
         missing = _MISSING.fullmatch(before)
+        # Remove only the comparison connector. A separate "no" or
+        # "instead, open Files" still cancels the incomplete search.
+        answer = re.sub(r"(?i)\s+instead\s+of\s+", " ", rest) if lookup else rest
+        if not after or is_stop(rest) or is_goodbye(rest) or verdict(answer):
+            return rest
         # A verb after "Remind me tomorrow" is normally the reminder,
         # not permission to call, send, or delete something right now.
         reminder = bool(missing and missing["reminder"])
         if _RESTART.match(after) and not (reminder and re.match(r"^(?:type|write)\b", after)):
             return rest
+        if lookup and (re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
+            return first + " " + rest.strip()
+        modifier = lookup and _NEEDS_NOUN.search(before)
+        # "Doing a basic search on ..." uses search as a noun. An explicit
+        # new instruction such as "Actually, search for ..." already won above.
+        if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
+            return first + " " + rest.strip()
         if (missing or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
-            if _NEEDS_NOUN.search(before) and re.match(r"^search\b", after):
-                return first + " " + rest.strip()  # "a basic ... search"
             return first + " to " + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun

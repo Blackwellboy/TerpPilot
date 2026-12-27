@@ -631,8 +631,7 @@ class Assistant:
         # "Stop" never waits for a pause.
         monitoring = any(getattr(w, "repeat", False) for w in self.watches)
         if words.is_stop(text) and (self.busy or self.trial or rolling or self.speaking or monitoring) or rolling and words.is_enough(text):
-            self.partial = ""
-            self._forget_search()
+            self.partial, self.begun = "", None
             self._voice("hush")
             if self.parts.pilot:
                 self.parts.pilot.drop_side()

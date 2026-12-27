@@ -583,6 +583,13 @@ class Ears:
             mine = turn
             jobs.put((np.concatenate(sound_), lambda words_: self._put((time.monotonic(), ("read" if final else "part", mine, len(sound_), words_)))), final)
 
+        def preview(said: str) -> None:
+            # A preview can run a quick command. When the keyword model
+            # already heard Stop, wait for the final before doing anything else.
+            if stop and not held and not kept and loud <= STOPS[1] and not is_stop(said):
+                return
+            tell(self.heard, joined((kept, said)), False)
+
         def over(said: str) -> None:
             nonlocal phrase, loud, quiet, top, kept, text, read_at, turn, asked
             said, turn = joined((kept, said)), turn + 1
@@ -601,7 +608,7 @@ class Ears:
                     continue
                 if kind == "part":
                     if said and text is None:
-                        tell(self.heard, joined((kept, said)), False)
+                        preview(said)
                 elif size < 0:                          # the first part of a long one
                     kept = joined((kept, said))
                 elif size == read_at:
@@ -610,12 +617,12 @@ class Ears:
                         held = False
                         over(text)
                     elif said:
-                        tell(self.heard, joined((kept, said)), False)
+                        preview(said)
                 continue
             if isinstance(got, str):
                 if got == "hold":
                     held, phrase, loud, quiet, turn, kept, text, asked = True, list(before), 0, 0, turn + 1, "", None, 0
-                    self.talking, top = True, 0.0
+                    self.talking, top, stop = True, 0.0, False
                 elif got == "let go":
                     if held:
                         held, last = None, at

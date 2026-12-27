@@ -171,6 +171,43 @@ def test_a_reminder_does_not_become_an_immediate_command(action):
     assert words.whole("Remind me tomorrow.", "Actually, " + action) == "Actually, " + action
 
 
+@pytest.mark.parametrize("start", ["Are you able to find?", "Please find me a specific…", "Could you look up a particular",
+                                   "Can you find a printer instead of just doing a basic"])
+def test_search_missing_a_noun(start):
+    assert words.continuable(start) and words.stump(start)
+    assert words.is_stop(start + ". Stop!")
+    for rest in ("Stop!", "Open Files", "Actually, play music", "What time is it?", "Are you able to find a book?"):
+        assert words.whole(start, rest) == rest
+    assert words.whole("Type", start) == "Type " + start and words.dictated(start) == start
+    assert not words.continuable("Type " + start)
+
+
+@pytest.mark.parametrize("text", ["Are you able to find it?", "Can you find me a specific GPU?", "Find a basic recipe",
+                                 "Look up a particular word", "Find vitamin A", "Play a specific", "Type a basic", "What can you find?"])
+def test_finished_or_unrelated_search(text):
+    assert not words.continuable(text) and not words.stump(text)
+
+
+def test_search_continuations_are_distinct_from_new_orders():
+    for lead in ("Find a specific", "Can you find"):
+        for description in ('“Open Files”', 'Open-source GPU driver', 'GPU instead of a laptop'):
+            assert words.whole(lead, description) == lead + " " + description
+        for order in ("Search for tickets", "Open Files", "Stop", "No, open Notes instead of Files"):
+            assert words.whole(lead, order) == order
+    for title in ("Find a file named The Basic.", "Find a book called A Simple", "Look up the article titled The Specific"):
+        assert not words.continuable(title)
+
+
+def test_a_comparison_in_a_search_is_not_a_correction():
+    before = "Could you find me a particular"
+    assert words.whole(before, "book instead of a magazine") == before + " book instead of a magazine"
+    more = words.whole(before, "book instead of doing a basic")
+    assert words.whole(more, "search on the web") == more + " search on the web"
+    assert words.whole(more, "Actually, search for notes") == "Actually, search for notes"
+    for correction in ("Instead, open Files", "No, open Files instead of Notes", "Wait, don't do that"):
+        assert words.whole(before, correction) == correction
+
+
 def test_by_needs_an_artist_only_in_a_request():
     assert words.whole("PlAy MUSIC by…", "Björk.") == "PlAy MUSIC by Björk."
     for order in ("Open Files", "Please send the email", "Lock my PC", "Take a screenshot", "Save this file", "Next"):

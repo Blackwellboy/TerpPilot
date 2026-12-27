@@ -706,7 +706,8 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
 
 
-@pytest.mark.parametrize("start,rest", [("Play music by", "Actually, pause"), ("Remind me tomorrow", "No, open Notes")])
+@pytest.mark.parametrize("start,rest", [("Play music by", "Actually, pause"), ("Remind me tomorrow", "No, open Notes"),
+                                        ("Are you able to find", "Open Files"), ("Can you find me a specific", "Actually, pause")])
 def test_correction_replaces_an_unfinished_request(terp, start, rest):
     call(terp)
     say(terp, start)
@@ -943,6 +944,18 @@ def test_unfinished_speech_stays_in_its_call(terp, change):
         say(terp, "play music")
     assert until(lambda: terp.pilot.ran) and idle(terp)
     assert terp.pilot.ran == ["play music"]
+
+
+def test_stop_forgets_an_unfinished_search(terp):
+    call(terp)
+    say(terp, "Are you able to find")
+    say(terp, "A specific")
+    assert until(lambda: terp.begun and terp.begun[0].endswith("specific")) and not terp.pilot.ran
+    say(terp, "Stop.")
+    assert until(lambda: not terp.begun)
+    say(terp, "a different question")
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == ["a different question"]
 
 
 def test_half_a_sentence_is_done_early_and_once(terp):
