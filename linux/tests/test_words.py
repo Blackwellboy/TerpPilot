@@ -352,7 +352,8 @@ def test_want_you_to_across_pauses():
 
 
 @pytest.mark.parametrize("lead", ["Are you able to find?", "Can you find a specific.", "A particular…",
-                                  "Look for a different", "12 gig GPU instead of just doing a basic"])
+                                  "Look for a different", "12 gig GPU instead of just doing a basic",
+                                  "12 gig GPU instead of just doing a", "Find a card rather than doing an"])
 def test_search_lacks_an_object(lead):
     assert words.continuable(lead) and words.stump(lead)
     assert words.whole(lead, "graphics card") == lead.rstrip("?.…") + " graphics card"

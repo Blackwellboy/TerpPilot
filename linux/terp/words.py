@@ -206,7 +206,8 @@ _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|son
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
 _LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) |do (?:i|we|you|they|the|any)\b|"
                               r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
-_NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
+_NEEDS_NOUN = re.compile(r"\b(?:(?:a|an|the) (?:specific|particular|certain|different|basic|simple)"
+                         r"|(?:instead of|rather than) (?:just )?doing (?:a|an|the))$")
 _POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
 # After an unfinished search these can begin a noun phrase. A standalone
 # Copy or an explicit change of mind still starts a separate request.
