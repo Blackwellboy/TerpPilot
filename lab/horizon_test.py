@@ -789,6 +789,35 @@ class Turns(unittest.TestCase):
                     self.assertFalse(self.try_append(w, progress, goal, i, "Ada"))
                 self.assertEqual([r["value"] for r in w.body], ["Draft Ada", "Draft Ada Ada"])
 
+    def test_counted_append_keeps_its_key_when_the_field_fills(self):
+        for old in ("", "Draft "):
+            for count, word in ((1, "once"), (2, "twice")):
+                with self.subTest(old=old, count=count):
+                    w, progress = self.native_notes("Summary")
+                    w.rows[1]["value"] = old
+                    goal = f"Append Ada to Summary {word}."
+                    for _ in range(count):
+                        self.assertTrue(self.try_append(w, progress, goal, 1, " Ada"))
+                    self.assertFalse(self.try_append(w, progress, goal, 1, " Ada"))
+                    self.assertFalse(self.try_append(w, progress, goal, 1, "Ada"))
+                    self.assertEqual(w.rows[1]["value"], old + " Ada" * count)
+                    self.assertTrue(progress.verified_edits(w))
+
+    def test_field_as_description_or_part_of_a_label(self):
+        goal = "Append Ada to the Summary field once."
+        w, progress = self.native_notes("Summary", "Notes")
+        self.assertFalse(self.try_append(w, progress, goal, 2, "Ada"))
+        self.assertTrue(self.try_append(w, progress, goal, 1, "Ada"))
+        self.assertFalse(self.try_append(w, progress, goal, 1, "Ada"))
+        self.assertTrue(progress.verified_edits(w))
+        self.assertEqual([r["value"] for r in w.body], ["Draft Ada", "Draft"])
+
+        w, progress = self.native_notes("Summary", "Summary field")
+        self.assertFalse(self.try_append(w, progress, goal, 1, "Ada"))
+        self.assertTrue(self.try_append(w, progress, goal, 2, "Ada"))
+        self.assertTrue(progress.verified_edits(w))
+        self.assertEqual([r["value"] for r in w.body], ["Draft", "Draft Ada"])
+
     def test_each_visible_native_notes_field_gets_one_append(self):
         goal = "Append OK to each Notes field once."
         w, progress = self.native_notes("Notes", "Notes")
@@ -902,6 +931,9 @@ class Turns(unittest.TestCase):
                 w.tabs = [dict(id=second, selected=True)] if second else []
                 w.title = "Editor — saved"
                 self.assertEqual(p.already_inserted(goal, step, p.before(w, step, goal, ""), []), block)
+                if not block:
+                    w.rows[1]["value"] = "Draft Ada Ada"
+                    self.assertFalse(p.verified_edits(w))  # only the second tab is visible
 
     def test_counted_stream_waits_for_the_add_flag(self):
         w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True))
@@ -3550,6 +3582,56 @@ class ChessSidebar(unittest.TestCase):
 
 
 class WindowEdits(unittest.TestCase):
+    def test_counted_additions_are_checked_again_in_their_own_windows(self):
+        for changed in ("", "value", "owner", "closed", "private", "page", "stop"):
+            with self.subTest(changed=changed):
+                def make(n, label):
+                    w = rig.Page(dict(role="Edit", label=label, value="Draft"), title=label,
+                                 url=f"https://practice.invalid/{label}", at=dict(window_id=n, pid=25))
+                    def write(row, value):
+                        w.did.append(value)
+                        w.rows = {1: dict(row, value=value)}
+                    w.set = write
+                    return w
+                one, two = make(7, "Summary"), make(9, "Notes")
+                windows, seen = {1: one, 2: two}, []
+                add = dict(do="set", id=1, value=" Ada", add=True)
+                def plan(_):
+                    turn = len(p.brain.prompts)
+                    if turn == 1:
+                        return [dict(add), dict(do="look")]
+                    if turn in (2, 3):
+                        return [dict(do="window", window=2), dict(add), dict(do="look")]
+                    check = make(7, "Summary")
+                    check.rows = {1: dict(one.rows[1])}
+                    if changed == "owner":
+                        check.at["pid"] = 26
+                    def read():
+                        seen.append("read")
+                        if changed == "private":
+                            raise pilot.Private("private window")
+                        if changed == "value":
+                            check.rows[1]["value"] = "Draft"
+                        if changed == "page":
+                            check.url += "/elsewhere"
+                        if changed == "stop":
+                            p.halted = True
+                        return check
+                    check.read = read
+                    d.known = {7: None if changed == "closed" else check, 9: two}.get
+                    return [dict(do="window", window=2), dict(do="done", expect=[dict(id=1, value="Draft Ada Ada")])]
+                p, d = planner(one, plan)
+                d.known = {7: one, 9: two}.get
+                beside = lambda *args: ("Window 1 is Summary. Window 2 is Notes.\n" + two.describe(), windows)
+                p.host = Fake(owner=lambda do: None, across=Fake(beside=beside, more=lambda *a, **kw: ""))
+                r = p.run("Append Ada once to Summary and twice to Notes.", one, pilot.LOCAL_TURNS, d)
+                self.assertEqual(one.did, ["Draft Ada"])
+                self.assertEqual(two.did, ["Draft Ada", "Draft Ada Ada"])
+                self.assertEqual(r["status"], "stopped" if changed == "stop" else "unproven" if changed else "done", r["say"])
+                self.assertEqual(seen, [] if changed in ("closed", "owner") else ["read"])
+                if changed:
+                    self.assertNotIn("proof", r)
+
     def test_append_in_editor_then_return_to_transcript(self):
         lines = [f" Line {i}." for i in range(1, 11)]
         for changing, ignored in ((False, False), (True, False), (True, True)):
