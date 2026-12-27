@@ -10,7 +10,12 @@ from pathlib import Path
 os.environ.setdefault("TERPPILOT_LAB", "choices")
 HOME = Path(tempfile.mkdtemp()); FILE = HOME / "data" / "setup.toml"; os.environ["TERPPILOT_SETUP"] = str(FILE)
 SECRET = "sk-" + "test-0123456789abcdef-not-a-key"
-for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "TRUSTEDROUTER_API_KEY", "ELEVENLABS_API_KEY"): os.environ.pop(k, None)
+# Pretend installations start with no inherited subscription overrides.
+# claude_plan injects conflicting routes separately.
+for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+          "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+          "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "TRUSTEDROUTER_API_KEY", "ELEVENLABS_API_KEY"):
+    os.environ.pop(k, None)
 os.environ["OPENROUTER_API_KEY"] = SECRET
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
 import accounts, app, choices, parts, speech
@@ -81,6 +86,9 @@ def nearby():
     """Look again: every model server on this PC, wherever it listens, and no harm to what else does."""
     choices.SERVERS = {"http://127.0.0.1:9/v1": "vLLM"}; accounts.state = lambda who: "missing"; choices.heard_by = lambda use: True
     it = subprocess.Popen([sys.executable, __file__, "others"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); there = json.loads(it.stdout.readline())
+    from unittest.mock import patch
+    with patch.object(psutil, "net_connections", side_effect=RuntimeError("GetExtendedTcpTable failed")):
+        check("if Windows cannot list listeners, discovery skips unknown ports", choices.strangers(set()) == {})
     choices.SPEECH = [there["both"]]          # a usual port of speech servers
     asked = lambda: (it.stdin.write("\n"), it.stdin.flush(), json.loads(it.stdout.readline()))[-1]
     real = psutil.net_connections; psutil.net_connections = lambda kind: [c for c in real(kind) if c.pid == there["pid"]]          # nothing else that runs on this PC is asked
@@ -200,6 +208,83 @@ def signed_in_while_looking():
               not any(t.is_alive() for t in workers) and seen == ["out", "in"] and not wide.called and not row["fix"] and not w.last["live"], (seen, row))
         refresh()
         check("the next ordinary look still runs once", seen == ["out", "in", "in"], seen)
+
+
+def claude_plan():
+    """Switch from a paid API to a plan. No CLI, real environment, file, or provider."""
+    from unittest.mock import patch
+    import welcome
+    page = choices.Choices.__new__(choices.Choices)
+    page.server, page.one, page.tried = types.SimpleNamespace(session=None, stuck=None), threading.Lock(), {}
+    page.found, page.lists, page.known = dict(claude="in", chatgpt="in", places={}), {}, {}
+    page.at_key, page.show, page.say = lambda k: "", lambda **kw: None, lambda text: None
+    page.slipped = lambda *a: False
+    api = dict(use="api", maker="anthropic", key="ANTHROPIC_API_KEY", model="test-model")
+    page.said = lambda: dict(brain=dict(api), thinker=dict(api), voice=dict(use="none"))
+    saved, registry, process = [], {}, types.SimpleNamespace(environ={})
+    real_trial = choices.trial
+    page.starts = threading.Lock()
+    page.replace = lambda new, said, redo: saved.append(said)
+
+    def request(role, action, source="claude"):
+        page.change(action, dict(what=role, id=source))
+        return page.tried[f"{role} {source}"].get("wrong", "")
+
+    with patch.object(parts, "os", process), patch.object(welcome, "os", process), \
+            patch.object(parts, "looked_up", side_effect=lambda k: registry.get(k, "")), \
+            patch.object(accounts, "state", return_value="in") as login, \
+            patch.object(choices, "trial", return_value=dict(said="ready")) as trial:
+        for where in (registry, process.environ):
+            for name, value in (("ANTHROPIC_API_KEY", SECRET), ("ANTHROPIC_AUTH_TOKEN", SECRET),
+                                ("ANTHROPIC_BASE_URL", "https://gateway.example"), ("CLAUDE_CODE_USE_VERTEX", "1")):
+                with patch.dict(where, {name: value}):
+                    row = next(r for r in page.rows(page.said()) if r["id"] == "claude")
+                    assert row["fix"] and SECRET not in str(row) and "gateway.example" not in str(row)
+                    for role in ("brain", "thinker"):
+                        for action in ("try", "use"):
+                            assert "advanced setup" in request(role, action)
+        assert not login.called and not trial.called and not saved
+        for how in ("key", "out", "unknown", "missing", "unfit"):
+            login.return_value = how
+            for role in ("brain", "thinker"):
+                for action in ("try", "use"):
+                    assert "subscription" in request(role, action)
+        login.assert_called_with("claude", plan=True)
+        login.side_effect = lambda *a, **kw: page.halt.set() or "in"
+        assert "Stopped" in request("brain", "use")
+        login.side_effect = lambda *a, **kw: registry.update(ANTHROPIC_API_KEY=SECRET) or "in"
+        assert "advanced setup" in request("thinker", "try")
+        check("neither Try nor Use can bill a key or gateway as a Claude plan", not trial.called and not saved)
+
+        login.reset_mock()
+        login.side_effect, login.return_value = None, "in"
+        assert not request("brain", "try", "key ANTHROPIC_API_KEY") and not login.called
+        assert trial.call_args.args[1]["use"] == "api" and not trial.call_args.args[1].get("plan_only")
+        registry.clear()
+        trial.reset_mock()
+        for role in ("brain", "thinker"):
+            assert not request(role, "try") and not saved
+            assert trial.call_args.args[1]["plan_only"] is True
+        assert trial.call_count == 2
+        assert not request("thinker", "use") and len(saved) == 1
+        assert saved[0]["thinker"]["use"] == "claude" and saved[0]["brain"] == api
+        assert saved[0]["thinker"]["plan_only"] is True
+        login.side_effect = lambda *a, **kw: "key" if page.starts.locked() else "in"
+        check("explicit API and clean plan still work, a changed login cannot be saved",
+              "API billing" in request("brain", "use") and len(saved) == 1)
+
+        legacy = dict(use="claude", model="sonnet", plan_only=False)
+        page.known["claude"] = legacy
+        page.said = lambda: dict(brain=dict(use="chatgpt"), thinker=dict(legacy))
+        login.side_effect, trial.side_effect = None, real_trial
+        with patch.object(choices.brains, "make") as make:
+            make.return_value.ask.return_value = dict(final="ready", total=1)
+            assert not request("brain", "use")
+            make.assert_called_once()
+            assert make.call_args.kwargs["setup"]["brain"]["plan_only"] is True
+        check("a remembered Claude model is tried and saved on the plan only for the chosen role",
+              len(saved) == 2 and saved[-1]["brain"] == dict(legacy, plan_only=True)
+              and saved[-1]["thinker"] == legacy and legacy["plan_only"] is False)
 
 
 def stopped_speech():
@@ -328,7 +413,11 @@ def key_routes():
     b = dict(old, model="second", address="https://gateway.example/two/v1")
     said, calls, saved = dict(brain=a, thinker=b), [], []
     page.known = {"key " + key: old, choices.source(a): old, "key PRIVATE_THING": dict(old, key="PRIVATE_THING")}
-    page.put = saved.append
+    def save(settings, *, claude_plan=False):
+        if claude_plan:
+            raise AssertionError("an API endpoint cannot select a Claude subscription")
+        saved.append(settings)
+    page.put = save
 
     def listing(at, name, wait):
         calls.append(("list", at, name))
@@ -689,4 +778,4 @@ def window():
 if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
-    signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

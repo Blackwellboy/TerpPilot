@@ -28,6 +28,14 @@ class _Ticket:
         self.name = name
 
 
+def _too_shallow(job, limit):
+    """A clipped panel read supersedes stale alerts but cannot cover a deeper watch."""
+    if not job.done() or job.cancelled() or job.exception() is not None:
+        return False
+    rows = job.result()
+    return isinstance(rows, ThreadList) and rows.partial and rows.limit < limit
+
+
 class Hub:
     def __init__(self, adapters: Optional[Dict[str, Adapter]] = None):
         self.apps = adapters or {n: get_adapter(n) for n in app_names()}
@@ -57,7 +65,9 @@ class Hub:
         with self._lock:
             ticket = pending.get(name) if pending is not None else None
             if ticket is not None and ticket.name == name and ticket in self._late:
-                return ticket, self._late[ticket]
+                self._refresh(name)
+                if not _too_shallow(self._late[ticket], limit):
+                    return ticket, self._late[ticket]
             current = self._asking.get(name)
             if current and not current.done():
                 # A different call started this read. Wait for the adapter,
@@ -115,7 +125,14 @@ class Hub:
                             jobs[n] = None, job
                             continue
                         self._refresh(n)
-                        jobs[n] = ticket, self._late[ticket]
+                        latest = self._late[ticket]
+                        if _too_shallow(latest, limit):
+                            # The panel refreshed during the wait for a different
+                            # app. Request a fresh deep read on the next poll.
+                            pending[n] = None
+                            jobs[n] = None, latest
+                        else:
+                            jobs[n] = ticket, latest
         for n, (ticket, job) in jobs.items():
             try:
                 if ticket is None:

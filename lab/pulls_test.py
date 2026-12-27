@@ -916,6 +916,7 @@ def watch_queue():
         a = object.__new__(agents.Agents)
         a.host = SimpleNamespace(say=news.append, log=lambda *a, **k: None)
         a.file, a.open, a.kept, a.off, a.lock = queue, {}, [], threading.Event(), threading.RLock()
+        a.writing = set()
         a.keep_peeping = a.letgo = lambda: None
         a.shy, a.called = lambda p: False, lambda p, *a: "PR 133"
         a.look = lambda **k: [dict(ok=True, rows=[dict(pulls=[snapshot])])]
