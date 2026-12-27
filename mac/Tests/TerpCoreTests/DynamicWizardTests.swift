@@ -89,9 +89,11 @@ import Testing
         }
     }
 
-    @Test(arguments: ["continue", "replay", "edited disk", "different site", "stop"])
+    @Test(arguments: ["continue", "replay", "edited disk", "different account", "clock tick", "different site", "stop"])
     func continueAfterAQuestionKeepsTheVerifiedImageChoice(_ mode: String) async {
         let s = wizard { $0.rows[3].id = 14 }
+        s.rows.append(Row(id: 19, kind: .text, label: "Account: Alpha", web: true))
+        s.rows.append(Row(id: 20, kind: .text, label: "10:01", web: true))
         let question = "Ubuntu selected. Shall I continue?"
         let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
         let repeatChoice = ["replay", "different site", "stop"].contains(mode)
@@ -104,13 +106,15 @@ import Testing
         p.forgetOpenedApp(keepPlan: true)
         switch mode {
         case "edited disk": s.rows[3].value = "64"
+        case "different account": s.rows[6].label = "Account: Beta"
+        case "clock tick": s.rows[7].label = "10:02"
         case "different site": s.url = "https://example.net/instances/new"
         case "stop": p.halt()
         default: break
         }
         let talk = ["user: \(goal)", "assistant: \(question)"]
         let next = await p.run("Continue", talk: talk, direct: true)
-        if ["edited disk", "different site", "stop"].contains(mode) {
+        if ["edited disk", "different account", "different site", "stop"].contains(mode) {
             #expect(next?.status != .done)
             // A second bare Continue must not fall through to a fresh attempt.
             _ = await p.run("Continue", talk: talk, direct: true)
