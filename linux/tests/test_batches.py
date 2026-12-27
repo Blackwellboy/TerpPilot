@@ -58,6 +58,74 @@ def test_incomplete_or_conflicting_count_before_any_press(label, ending):
     assert presses == 0 and result.status == "unproven" and "Finished." not in result.say
 
 
+def navigate(goal, reply, reveal=False):
+    partial = "Rendered layers 3/12"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Ready" if reveal else partial)], title="Rendering")
+    screen.on_press = lambda s, r: s.swap(2, label=partial)
+    desktop = FakeDesktop(screen, calculator=FakeScreen(key=2, pid=22, app="Calculator", bundle="test.calculator"))
+    brain = FakeBrain([CLICK, reply] if reveal else reply)
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None)
+    return pilot.run(goal), screen.pressed, desktop.did
+
+
+@pytest.mark.parametrize("move", [
+    {"do": "open", "app": "Calculator"},
+    {"do": "go", "url": "https://example.org/"},
+    {"do": "window", "window": 2},
+], ids=["open", "go", "window"])
+@pytest.mark.parametrize("reveal", [False, True], ids=["visible", "revealed-by-click"])
+def test_navigation_cannot_finish_a_partial_batch(move, reveal):
+    claim = "All 12 layers rendered."
+    result, presses, moves = navigate(GOAL, dict(move, say=claim), reveal)
+    assert presses == ([1] if reveal else []) and not moves
+    assert result.status == "unproven" and claim not in result.say
+
+
+def test_unrelated_navigation_can_still_finish():
+    reply = {"do": "open", "app": "Calculator", "say": "Calculator is open."}
+    result, presses, moves = navigate("Open Calculator", reply)
+    assert not presses and moves == ["open Calculator"]
+    assert result.status == "done" and result.say == reply["say"]
+
+
+@pytest.mark.parametrize("key", ["enter", "space"])
+@pytest.mark.parametrize("mode", ["already", "queued", "valid"])
+def test_activation_keys_obey_the_visible_count(key, mode):
+    final = "Rendered layers 12/12"
+    current = final if mode == "already" else "Rendered layers 11/12"
+    screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", current)])
+    screen.at = 1
+    screen.on_press = screen.on_key = lambda s, _: s.swap(2, label=final)
+    actions = [CLICK] if mode == "queued" else []
+    brain = FakeBrain([*actions, {"do": "key", "keys": key}, LOOK], done(final))
+    # Plain Return normally asks first. Approve only inside this fake desktop
+    # so a declined prompt cannot hide a stale dispatch.
+    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None, approve=lambda _: True)
+    pilot._settle = lambda: None
+    pilot.run(GOAL)
+    assert screen.did == {"already": [], "queued": ["press Adjust"], "valid": [f"key {key}"]}[mode]
+
+
+def test_enter_must_still_be_approved_and_rechecked():
+    for reply in ("decline", "changed", "stop"):
+        screen = FakeScreen([row(1, "button", "Adjust"), row(2, "text", "Rendered layers 11/12")])
+        screen.at = 1
+        brain = FakeBrain([{"do": "key", "keys": "enter"}, LOOK])
+        asked = []
+
+        def approve(question):
+            asked.append(question)
+            if reply == "changed":
+                screen.swap(2, label="Rendered layers 12/12")
+            elif reply == "stop":
+                pilot.halt()
+            return reply != "decline"
+
+        pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None, approve=approve)
+        result = pilot.run(GOAL)
+        assert asked and not screen.did and result.status in ("declined", "stopped", "unproven", "ask")
+
+
 def test_a_scanning_request_checks_scanned_pages():
     label = "Scanned pages 3/12"
     result, presses, _ = run([done(label)], lambda n: label, "Finish scanning all 12 pages")

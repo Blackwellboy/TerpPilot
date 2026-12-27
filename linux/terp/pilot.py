@@ -1505,6 +1505,9 @@ class Pilot:
         if need and not flow and (not path_of(step) if need == "path" else not isinstance(step.get(need), (str, int, float)) or isinstance(step.get(need), bool) and act != "set"):
             raise Trouble(f"{act} needs {quote(need)}")             # null is no empty text
         row = mixed = target = None
+        activation = batch and act == "key" and activates(str(step["keys"]))
+        if activation:
+            target = batch.target(s, s.focused())
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
             if row is None:
@@ -1629,13 +1632,15 @@ class Pilot:
                     raise Unsure("you asked for this text once, so I stopped before inserting it again")
                 self._insertions.add(key)
                 self._check()
-        if batch and act == "click":
+        if batch and (act == "click" or activation):
             # Approval, highlighting and a slow planner can all outlast this step.
             self._require_front(batch.window)
             if not target or not batch.same(s) or not self._reads(s):
                 raise Unsure("I couldn't verify the original count and control")
-            row = row_of(s, step.id)
-            if batch.target(s, row) != target or batch.read(s) != batch.current:
+            current = s.focused() if activation else row_of(s, step.id)
+            if not activation:
+                row = current
+            if batch.target(s, current) != target or batch.read(s) != batch.current:
                 raise Unsure("The count or the control changed before I could press it")
             self._require_front(batch.window)
         try:
@@ -2898,7 +2903,7 @@ class Pilot:
                             self._read(self.screen)
                             proof.before_scroll(self.screen, self._check)
                             self._form_front(proof)
-                        if batch and a == "click" and self.screen:
+                        if batch and self.screen and (a == "click" or a in ("key", "hold") and activates(str(step.get("keys", "")))):
                             if len(self.ran) > had:
                                 ending = Step(do="look")  # Even a first press can reveal the total.
                                 continue
@@ -2907,8 +2912,10 @@ class Pilot:
                                     raise Unsure("I can't confirm the current count")
                                 if batch.current == batch.total:
                                     raise Unsure("The counter already reached the requested total")
+                            if a == "hold":
+                                raise Unsure("I need a single press so I can check the count")
                             row = row_of(self.screen, step.id)
-                            if row and row.kind == "button":
+                            if a == "click" and row and row.kind == "button":
                                 control = " ".join(row.label.casefold().split())
                         self._run_step(step, waits, batch)
                         if proof and a == "set":
@@ -2982,7 +2989,7 @@ class Pilot:
             if self._append_counts and kind == "done" and any(self._append_counts.left.values()):
                 asked = "the requested appends are not all confirmed"
                 ending, kind = None, ""
-            if batch and not (trouble or asked) and kind in ("done", "answer", "think"):
+            if batch and not (trouble or asked) and (kind in GOING or kind in ("done", "answer", "think")):
                 self._require_front(batch.window)
                 if not batch.same(self.screen) or not self._reads(self.screen) or not batch.same(self.screen):
                     return self._finish("unproven", "I couldn't verify the final count in the original window.")
