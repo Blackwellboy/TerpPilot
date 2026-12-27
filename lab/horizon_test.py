@@ -1867,6 +1867,20 @@ class Turns(unittest.TestCase):
         self.assertEqual(later, "I can't confirm the final score.")
         self.assertEqual(horizon.report_match("White won", "Play chess", []), ("done", "The board shows White won.", ""))
 
+    def test_equivalent_live_scores_stop_before_the_queued_square(self):
+        for task, lines, status, proof in (
+                (GAME, "1-0\nScore: 1-0", "done", "1-0"),
+                (GAME, "Final score: 0-1\n0-1", "fail", "0-1"),
+                ("Play chess. Report the final score.", "Score: ½-½\n1/2-1/2", "done", "1/2-1/2"),
+                (GAME, "Score: 1-0\nFinal score: 1-0", "done", "Score: 1-0"),
+                (GAME, "1-0\nScore: 0-1", "unverified", None),
+                (GAME, "1-0\nScore: 1-0\nGame over: Black won", "unverified", None),
+                (GAME, "1-0 by timeout\nScore: 1-0 by resignation", "unverified", None),
+                (GAME, "1-0\nScore: 1-0\n½-½", "unverified", None)):
+            with self.subTest(lines=lines):
+                r = self.report_on_board(task, lines, status)
+                self.assertEqual(r.get("proof"), [dict(shows=proof)] if proof else None)
+
     def test_a_numeric_score_cannot_override_a_loss(self):
         goal = "Win this chess game as White and tell me the final score"
         for label, score in (("You lost", "1-0"), ("You resigned", "1-0"), ("Your opponent won", "1-0"),
@@ -2656,6 +2670,23 @@ class ChessSidebar(unittest.TestCase):
         self.assertEqual(game.terminal(final, True), "1-0")
         self.assertEqual(game.terminal(final, False), "1-0")
         self.assertEqual(game.result(dict(proof=[dict(shows="1-0")]), final), "1-0")
+
+    def test_duplicate_scores_stay_bound_to_fresh_live_rows(self):
+        old = self.board("Your turn\nScore: 1-0", "2. Nf3 Nc6", "0-1")
+        game = horizon.match(GAME, old, [])
+        final = self.board("1-0\nScore: 1-0", "3. Bb5", "0-1")
+        self.assertIsNone(game.terminal(final, True))
+        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), final))
+
+        game = horizon.match(GAME, self.board("Your turn", "2. Nf3 Nc6", "0-1"), [])
+        self.assertEqual(game.terminal(final, True), "1-0")
+        final.rows[1]["label"] = "Score: 1-0\n1-0"
+        self.assertEqual(game.terminal(final, False), "1-0")
+        self.assertFalse(game.result(dict(proof=[]), final))
+        self.assertFalse(game.result(dict(proof=[dict(shows="0-1")]), final))
+        moved = self.board("", "3. Bb5", "Score: 1-0\n1-0")
+        self.assertFalse(game.terminal(moved, False))
+        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), moved))
 
     def test_a_previous_game_moving_into_the_board_column_is_not_a_result_or_progress(self):
         goal = GAME + " Tell me who won."

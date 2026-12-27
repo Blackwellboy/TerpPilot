@@ -974,19 +974,22 @@ def outcome(text):
 # can satisfy an ordinary substring check. Require a complete result line.
 FINISH = re.compile(r"(?:(?:game over|checkmate)[.!:,\s-]+)?(?:" + WIN.pattern + "|" + OVER.pattern + r"|(?:final )?score: ?" + POINTS.pattern + r")"
                     r"(?: (?:by|on) (?:checkmate|time|timeout|resignation|forfeit|abandonment))?[.!]?", re.I)
+SCORE_LABEL = re.compile(r"(?:game over[.!:,\s-]+)?(?:(?:final )?score: ?)?" + POINTS.pattern, re.I)
 
 
 def decisions(lines):
     return {line.casefold().rstrip(".!") for line in lines if FINISH.fullmatch(line) and outcome(line)}
 
 
+def point_value(line):
+    # "Score: ½-½" and "1/2-1/2" are the same result, even across reads.
+    score = outcome(line)
+    return "1/2-1/2" if score in DRAW_POINTS else score if POINTS.fullmatch(score) else None
+
+
 def fresh_decisions(visible, earlier):
-    # "Score: ½-½" becoming "1/2-1/2" is not a new result.
-    def key(line):
-        score = outcome(line)
-        return "1/2-1/2" if score in DRAW_POINTS else score if POINTS.fullmatch(score) else line
-    stale = {key(line) for line in earlier}
-    return {line for line in visible if key(line) not in stale}
+    stale = {point_value(line) or line for line in earlier}
+    return {line for line in visible if (point_value(line) or line) not in stale}
 
 
 def conflicting(lines, side=None):
@@ -1665,9 +1668,13 @@ class Match:
             return ""
         # A matching numeric score is more specific than "White won".
         # It must independently pass the same freshness and position checks.
-        points = {line for line in fresh if POINTS.fullmatch(outcome(line))}
+        points = {line: value for line in fresh if (value := point_value(line))}
         if points:
-            fresh = points
+            # Group only plain score labels, never competing explanations
+            # of how it ended. Keep a real, stable witness across row reordering.
+            if len(points) > 1 and (len(set(points.values())) != 1 or not all(map(SCORE_LABEL.fullmatch, points))):
+                return ""
+            fresh = {min(points, key=lambda line: (len(line), line))}
         if len(fresh) != 1:
             return ""
         return next(line for line in lines if line.casefold().rstrip(".!") in fresh)
