@@ -313,6 +313,10 @@ def whole(begun: str, rest: str) -> str:
         # Keep a quoted title intact even if it starts like a reply or a command.
         if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
             return first + " " + rest.strip()
+        # "But not now" postpones the search, even after an affirmative
+        # or a long lead-in. "But not a tablet" narrows the search instead.
+        if lookup and re.search(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$", after):
+            return rest
         answer = verdict(rest)
         if lookup and answer == "no":
             # "GPU with no fan" qualifies a subject. "Thanks, but not now"
@@ -321,8 +325,10 @@ def whole(begun: str, rest: str) -> str:
             lead, *qualifier = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)
             # A title like "All Right Now" can consist entirely of words
             # common in replies. Only a conversational lead lacks a subject.
-            if qualifier and set(words(lead)) - FILLER - {"ok", "okay", "alright", "sure", "fine"} and verdict(lead) != "no":
-                answer = None
+            if qualifier and set(words(lead)) - FILLER - {"ok", "okay", "alright", "sure", "fine"}:
+                reply = verdict(lead)
+                if not reply or (reply == "yes" and not re.search(r"\bbut not\b", after)):
+                    answer = None
         if answer or _RESTART.match(after):
             return rest
         if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
