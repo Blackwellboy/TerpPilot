@@ -27,6 +27,40 @@ class Office:
     def close(self): pass
 
 
+def update_controls():
+    process = SimpleNamespace(pid=41, poll=lambda: None)
+    dialog = dict(title="Update available", pid=41, window_id=7, minimized=False)
+    others = [dict(dialog, pid=42), dict(dialog, title="Photo Albums")]
+    install = dict(role="Button", label="Install now", enabled=True)
+    later = dict(install, label="Later")
+    ticks, reads = [], []
+    def at(x):
+        assert x == dialog
+        reads.append(x)
+        rows = [{1: install}, {1: install, 2: dict(later, enabled=False)},
+                {1: dict(install, seen=True), 2: later}, {1: install, 2: later}]
+        return SimpleNamespace(read=lambda: SimpleNamespace(title=x["title"], rows=rows[len(reads) - 1]))
+    desk = SimpleNamespace(windows=lambda: others + ([dialog] if ticks else []), at=at)
+    old = bench.time
+    bench.time = SimpleNamespace(monotonic=lambda: len(ticks) / 10, sleep=ticks.append)
+    try:
+        check("only the practice dialog with both enabled native buttons is ready",
+              bench.update_dialog(desk, process) == 7 and len(reads) == 4 and len(ticks) == 4)
+        desk.windows = lambda: others
+        ticks.clear()
+        try:
+            bench.update_dialog(desk, process)
+        except RuntimeError as e:
+            check("missing practice dialog fails setup within the deadline", 0 < len(ticks) <= 50 and "Update available" in str(e))
+        else:
+            check("a different process cannot supply the dialog", False)
+    finally:
+        bench.time = old
+
+
+update_controls()
+
+
 class Does(bench.Nobody):
     """Does this, one thing for each time it is spoken to."""
     def __init__(self, *steps): self.steps, self.heard = list(steps), []
