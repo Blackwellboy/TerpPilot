@@ -148,7 +148,13 @@ def rules():
 
     def ask(s, what="Send the invoice to Karen", chosen=""):
         out = []; t = threading.Thread(target=lambda: out.append(s.approve(what, chosen)), daemon=True); t.start(); until(lambda: s.pending and s.told); s.pending["put"] = s.pending["put"] or P() - .1; time.sleep(.01); return t, out
-    def say(s, text): (s.turn_here(text, P() - .005, P()) if s.alone else heard(s, text)); time.sleep(.05)
+    def say(s, text):
+        if s.alone:
+            s.turn_here(text, P() - .005, P())
+        else:
+            s.captured_answer(text, P())
+            heard(s, text)
+        time.sleep(.05)
     for alone in (True, False):
         def on_air(live=True): s = session(alone, Speakers()); s.host.addons["gaming"] = Fake(on_air=live); return s
         s = on_air(); t, out = ask(s); card = next(m for m in s.pushed if m["t"] == "hold"); check(("this PC's voice" if alone else "ChatGPT's voice") + ", OBS is live: the card says from the start that it takes his hand", card.get("press") == "live", card)
