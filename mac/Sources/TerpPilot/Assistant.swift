@@ -371,7 +371,7 @@ struct MCPSession {
         // The numbers belong to the window they were made for.
         workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.discardHints()
+                if self?.hintFocus != nil { self?.names() }
                 if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } }
             }
         }
@@ -682,7 +682,7 @@ struct MCPSession {
             await MainActor.run {
                 guard !Task.isCancelled, let self else { return }
                 self.hintRead = nil
-                if !valid { self.discardHints() }
+                if !valid { self.names() }
             }
         }
     }
@@ -690,28 +690,32 @@ struct MCPSession {
     /// Local recognition only. A label belongs to the window in which it was read.
     private func names() {
         discardHints()
-        guard let publish = ears.requestHints(), let front = NSWorkspace.shared.frontmostApplication,
+        guard open, !locked, !muted, let publish = ears.requestHints() else { return }
+        // Retry on the next focus check if the new window isn't ready yet.
+        // Stop, mute and hang-up remove this check along with the hints.
+        hintFocus = { false }
+        guard let front = NSWorkspace.shared.frontmostApplication, let app = front.localizedName,
               let bundle = front.bundleIdentifier, !bundle.isEmpty, !MacDesktop.offLimits(bundle),
-              front.processIdentifier != getpid(), let number = self.desktop.frontNumber(front.processIdentifier) else { return }
+              front.processIdentifier != getpid() else { return }
         let desktop = desktop, pid = front.processIdentifier, own = routines.map(\.name), closed = services.closed, rules = privates
         hintRead = Task.detached { [weak self] in
-            guard !Task.isCancelled, Trust.covers(bundle), desktop.frontNumber(pid) == number,
-                  let s = desktop.current()?.twin(), s.bundle == bundle, !s.isClosed, !Task.isCancelled else { return }
-            do { try s.read() } catch { return }
-            guard !Task.isCancelled, !s.isClosed else { return }
-            let key = s.key, title = s.title, page = s.url
-            let check: @Sendable () -> Bool = {
-                guard !Task.isCancelled, closed.all == rules, desktop.frontNumber(pid) == number, Trust.covers(bundle),
-                      let now = desktop.current()?.twin(), now.key == key, now.bundle == bundle,
-                      !now.isClosed, now.title == title else { return false }
-                return (!now.isBrowser || (!page.isEmpty && now.currentPage == page)) && desktop.frontNumber(pid) == number
+            let number = Trust.covers(bundle) ? desktop.frontNumber(pid) : nil
+            let same: @Sendable () -> Bool = {
+                guard !Task.isCancelled, closed.all == rules, let now = NSWorkspace.shared.frontmostApplication,
+                      now.processIdentifier == pid, now.bundleIdentifier == bundle, now.localizedName == app else { return false }
+                return number == nil || desktop.frontNumber(pid) == number
             }
-            let names = Ears.localHints(routines: own, rows: s.rows, apps: desktop.names(), closed: closed)
-            guard check() else { return }
+            let hints = SpeechHints.read(app: app, bundle: bundle, routines: own, closed: closed,
+                                         trusted: { Trust.covers(bundle) },
+                                         window: { number != nil && same() ? desktop.current()?.twin() : nil },
+                                         apps: { desktop.names() })
             await MainActor.run {
-                guard !Task.isCancelled, let self, closed.all == rules, desktop.frontNumber(pid) == number else { return }
-                self.hintRead = nil; self.hintFocus = check
-                publish(names)
+                guard !Task.isCancelled, let self else { return }
+                self.hintRead = nil
+                guard let hints, same() else { return }
+                let current = hints.current
+                self.hintFocus = { current() && same() }
+                publish(hints.names)
             }
         }
     }

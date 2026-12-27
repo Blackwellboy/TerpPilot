@@ -54,6 +54,71 @@ import Testing
 }
 
 @Suite struct RecognitionHints {
+    @Test func missingAccessKeepsFilteredLocalNamesWithoutLookingAtTheWindow() throws {
+        let trust = Locked(wrappedValue: false), closed = Closed([Shut(name: "Vault", bundle: "test.vault")])
+        func read(_ bundle: String) -> SpeechHints? {
+            SpeechHints.read(app: "Practice", bundle: bundle, routines: ["Daily", "Vault"], closed: closed,
+                             trusted: { trust.wrappedValue },
+                             window: { Issue.record("A window was requested without access"); return nil },
+                             apps: { ["Vault", "Notes", "notes"] })
+        }
+        let local = try #require(read("test.practice"))
+        #expect(local.names == ["Daily", "Notes"] && local.current())
+        #expect(read("test.vault") == nil)
+        #expect(read("com.apple.Passwords") == nil)
+        trust.wrappedValue = true
+        #expect(!local.current())
+    }
+
+    @Test func theNextWindowAndTabGetFreshLabelsDespiteExtraSpaces() throws {
+        let title = Locked(wrappedValue: "Practice  Window"), key = Locked(wrappedValue: 1)
+        let page = Locked(wrappedValue: "https://example.org/first")
+        let closed = Closed([Shut(name: "private.example")])
+        func read() -> SpeechHints? {
+            SpeechHints.read(app: "Browser", bundle: "test.browser", routines: [], closed: closed, trusted: { true },
+                             window: {
+                let label = page.wrappedValue.hasSuffix("first") ? "First label" : "Second label"
+                let s = Fake([Row(id: 1, kind: .button, label: label)])
+                s.bundle = "test.browser"; s.title = title.wrappedValue; s.key = key.wrappedValue
+                s.isBrowser = true; s.url = page.wrappedValue
+                s.onRead = { $0.title = $0.title.flat }
+                return s
+            }, apps: { [] })
+        }
+        let first = try #require(read())
+        #expect(first.current() && first.names == ["First label"])
+        page.wrappedValue = "https://example.org/second"
+        #expect(!first.current())
+        let second = try #require(read())
+        #expect(second.current() && second.names == ["Second label"])
+        key.wrappedValue = 2
+        #expect(!second.current())
+        let next = try #require(read())
+        title.wrappedValue = "Practice Window" // Two raw titles differ even though both flatten alike.
+        #expect(!next.current())
+        page.wrappedValue = "https://private.example/"
+        #expect(read() == nil)
+        page.wrappedValue = ""
+        #expect(read() == nil)
+    }
+
+    @Test func aChangeDuringTheReadCannotPublishOldLabels() {
+        let closed = Closed(), s = Fake([Row(id: 1, kind: .button, label: "Old label")])
+        let screen = Locked(wrappedValue: s)
+        func read() -> SpeechHints? {
+            SpeechHints.read(app: s.app, bundle: s.bundle, routines: ["Daily"], closed: closed, trusted: { true },
+                             window: { screen.wrappedValue }, apps: { [] })
+        }
+        s.onRead = { $0.key += 1 }
+        #expect(read() == nil)
+        s.onRead = { _ in closed.all = [Shut(name: "Notes")] }
+        #expect(read() == nil)
+        closed.all = []
+        s.cover = Shut(name: "Private")
+        s.onRead = { _ in Issue.record("Read a private window") }
+        #expect(read() == nil)
+    }
+
     @Test func privateAppsAndEditableCellValuesStayOutOfLocalHints() {
         let closed = Closed([Shut(name: "Vault", bundle: "example.vault"), Shut(name: "private.example")])
         var editable = Row(id: 1, kind: .row, label: "Unpublished value")
