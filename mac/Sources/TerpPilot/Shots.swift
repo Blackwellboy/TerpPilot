@@ -415,10 +415,35 @@ import TerpCore
         t.stageKey(replySlot, "test-only")
         t.stageKey("anthropic", "")
         var attemptedSlots: [String] = []
-        t.completeSetup { slot, _ in attemptedSlots.append(slot); return slot != "anthropic" }
+        t.completeSetup(keys: SetupKeys(read: { _ in Data([1]) }) { slot, _, _ in
+            attemptedSlots.append(slot); return slot != "anthropic"
+        })
         check("failed removal blocks voice activation", attemptedSlots == ["anthropic"] && t.setupError != nil && !t.prefs.ready)
         t.cancelSetup()
         check("failed confirmation can be discarded", t.prefs == beforeSetup && t.pendingKey(replySlot) == nil)
+        t.restartSetup()
+        t.prefs.brain = .anthropic
+        t.prefs.speechServer.ttsAddress = SpeechServer.grok
+        t.prefs.speechServer.ttsEnabled = true
+        t.stageKey("anthropic", "replacement")
+        t.stageKey(replySlot, "test-only")
+        let otherSlot = Keychain.server("https://other.example/v1")
+        t.stageKey(otherSlot, "discarded-choice")
+        let originalKeys = ["anthropic": Data([1]), otherSlot: Data([2])]
+        var fakeKeys = originalKeys
+        attemptedSlots = []
+        t.completeSetup(keys: SetupKeys(read: { fakeKeys[$0] }) { slot, _, value in
+            attemptedSlots.append(slot)
+            guard slot != replySlot else { return false }
+            fakeKeys[slot] = value
+            return true
+        })
+        check("a failed voice save restores the original model key and keeps both changes for retry",
+              attemptedSlots == ["anthropic", replySlot, "anthropic"] && fakeKeys == originalKeys &&
+              t.pendingKey("anthropic") == "replacement" && t.pendingKey(replySlot) == "test-only" &&
+              t.setupError != nil && !t.prefs.ready && t.store.load("settings", Preferences()) == beforeSetup)
+        t.cancelSetup()
+        check("cancel leaves the restored and unrelated keys intact", fakeKeys == originalKeys && t.prefs == beforeSetup)
         t.restartSetup()
         t.prefs.liveVoice = true
         t.completeSetup()
