@@ -264,6 +264,7 @@ public enum Words {
         if let part = missing(first) {
             // Keep the whole tail, including any condition or different destination.
             let word = cleanRest.split(separator: " ").first
+            var namedTitle = false
             switch part {
             case .down: guard word == "down" else { return rest }
             case .song: guard word == "song" || word == "track" else { return rest }
@@ -276,14 +277,18 @@ public enum Words {
                 let subject = cleanRest.split(separator: " ").prefix(2).joined(separator: " ")
                 if subject == "a" || Reflexes.wantsSong(first + " " + subject) { break }
                 let music = MusicKnack(), request = trim + " " + rest.flat
-                guard music.asked(Reflexes.plain(request), request)?["act"] == "play",
+                guard let song = music.asked(Reflexes.plain(request), request), song["act"] == "play",
                       music.asked(Reflexes.plain(rest), rest) == nil else { return rest }
+                // A named artist or service can disambiguate a question-shaped
+                // title. A standalone music command above always takes priority.
+                namedTitle = titleQuestion.start(cleanRest) != nil && (song["by"] != nil ||
+                    (song["on"] != nil && !rest.flat.hasSuffix("?") && !helpQuestion.has(cleanRest)))
                 fallthrough       // a title, like an artist, must not take over a new command
             case .artist:
                 // “Recommend some jazz” can look like a title when prefixed with “play me”.
                 let tail = Reflexes.civil(rest)
-                guard !cleanRest.isEmpty, anew.start(cleanRest) == nil, restartsLeadIn.start(cleanRest) == nil,
-                      asks.start(tail) == nil, advice.start(tail) == nil,
+                guard !cleanRest.isEmpty, restartsLeadIn.start(cleanRest) == nil, advice.start(tail) == nil,
+                      namedTitle || (anew.start(cleanRest) == nil && asks.start(tail) == nil),
                       verdict(rest) == nil, !isGoodbye(rest), !Pilot.quitsOpenedApp(rest),
                       !Reflexes.wantsSong(rest), !Reflexes.shaped(rest) else { return rest }
             }
@@ -369,6 +374,8 @@ public enum Words {
     // MARK: does it ask for an answer
 
     private static let polite = Rule(#"^\W*(?:(?:hey|terp|ok|okay|and|so)\W+)*(?:can|could|would|will) you\b"#, .caseInsensitive)
+    private static let helpQuestion = Rule(#"^(?:how|where|when|why|what) (?:can|should|would|do|did|could) (?:i|we|you)\b"#)
+    private static let titleQuestion = Rule(#"^(?:do i|did|is there|are there|what|which|who|where|when|why|how)\b"#)
     private static let advice = Rule(#"(?:recommend|suggest|propose)\b"#)
     private static let asks = Rule(#"\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"#, .caseInsensitive)
     /// Is part of the request something to be told, or only something to be done?

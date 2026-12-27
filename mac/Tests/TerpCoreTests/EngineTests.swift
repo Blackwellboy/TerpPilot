@@ -200,6 +200,24 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(Words.whole("Set a timer to", "to open Notes") == "to open Notes")
     }
 
+    @Test func aSongTitleCanStartLikeAQuestion() throws {
+        for (tail, title) in [("Do I Wanna Know on Spotify", "Do I Wanna Know"),
+                              ("What Is Love by Haddaway", "What Is Love")] {
+            var pending = Words.Beginning()
+            let head = pending.take("Can you play me", listening: true)
+            let result = pending.take(tail, listening: true)
+            let request = try #require(result)
+            #expect(head == nil && request == "Can you play me " + tail)
+            let song = try #require(MusicKnack().asked(Reflexes.plain(request), request))
+            #expect(song["act"] == "play" && song["what"] == title)
+        }
+        for next in ["What's playing on Spotify", "Recommend some jazz on Spotify", "Stop",
+                     "How do I find podcasts on Spotify", "Do I need a subscription on Spotify?",
+                     "Explain Spotify", "What time is it", "Open Notes", "Play a song on Spotify"] {
+            #expect(Words.whole("Can you play me", next) == next)
+        }
+    }
+
     @Test func musicAdviceIsNotATitleOrArtist() {
         for head in ["Can you play me", "Play a song by"] {
             for rest in ["Recommend some jazz", "Please suggest some blues", "Propose a song", "Explain jazz"] {
