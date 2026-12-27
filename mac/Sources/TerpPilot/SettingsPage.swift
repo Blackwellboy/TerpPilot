@@ -486,7 +486,7 @@ private struct ReplyServerSettings: View {
             if destination != nil {
                 HStack {
                     label("Reply server key")
-                    Box(text: $key, hint: saved == true ? "Saved in your Keychain" : "Optional, separate from hearing", secret: true)
+                    Box(text: $key, hint: saved == true ? (terp.pendingKey(slot) == nil ? "Saved in your Keychain" : "Ready to save") : "Optional, separate from hearing", secret: true)
                         .accessibilityLabel("Reply server key")
                     Button(saved == true && key.isEmpty ? "Remove" : "Save", action: saveKey)
                         .buttonStyle(Pill()).disabled(saved == nil || (key.isEmpty && saved != true))
@@ -529,6 +529,7 @@ private struct ReplyServerSettings: View {
             try? await Task.sleep(for: .milliseconds(200))
             guard current, !Task.isCancelled else { return }
             let name = slot
+            if let staged = terp.pendingKey(name) { saved = !staged.isEmpty; return }
             let haveKey = await Task.detached { !Keychain.get(name).isEmpty }.value
             guard current, !Task.isCancelled else { return }
             saved = haveKey
@@ -551,6 +552,12 @@ private struct ReplyServerSettings: View {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard key.isEmpty || !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil else {
             note = "Check the reply server key."
+            return
+        }
+        if terp.setupOriginal != nil {
+            terp.stageKey(slot, value)
+            key = ""; saved = !value.isEmpty
+            if value.isEmpty { terp.prefs.speechServer.ttsEnabled = false }
             return
         }
         guard Keychain.set(slot, value) else {
@@ -760,8 +767,9 @@ struct BrainPicker: View {
             guard [.anthropic, .server].contains(terp.prefs.brain) else { return }
             saved = false; let s = slot
             try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return }
+            if let staged = terp.pendingKey(s) { saved = !staged.isEmpty; return }
             let have = await Task.detached { !Keychain.get(s).isEmpty }.value
-            if !Task.isCancelled && s == slot { saved = have }
+            if !Task.isCancelled && s == slot && terp.pendingKey(s) == nil { saved = have }
         }
     }
 
@@ -973,12 +981,14 @@ struct BrainPicker: View {
         } else {
             Button(testing ? "Looking" : "Find models") {
                 testing = true; result = nil
-                let asked = terp.prefs
+                let asked = terp.prefs, revision = terp.setupRevision
                 Task {
                     defer { testing = false }
                     do {
-                        let found = try await WebBrain.models(address: asked.serverAddress, key: Keychain.get(Keychain.server(asked.serverAddress)))
-                        guard !Task.isCancelled, ServerModels.current(asked, terp.prefs) else { return }
+                        guard revision == terp.setupRevision else { return }
+                        let name = Keychain.server(asked.serverAddress)
+                        let found = try await WebBrain.models(address: asked.serverAddress, key: terp.pendingKey(name) ?? Keychain.get(name))
+                        guard !Task.isCancelled, revision == terp.setupRevision, ServerModels.current(asked, terp.prefs) else { return }
                         let list = try ServerModels(found, for: asked), names = list.names
                         var updated = terp.prefs
                         updated.serverAddress = list.address; updated.serverModel = list.model
@@ -996,10 +1006,15 @@ struct BrainPicker: View {
     private func secret(_ t: String) -> some View {
         HStack {
             Text(t).font(.system(size: 13.5)).foregroundStyle(Look.dim).frame(width: 170, alignment: .leading).accessibilityHidden(true)
-            Box(text: $key, hint: saved ? "Saved in your Keychain" : "Paste it here", secret: true).accessibilityLabel(t)
+            Box(text: $key, hint: saved ? (terp.pendingKey(slot) == nil ? "Saved in your Keychain" : "Ready to save") : "Paste it here", secret: true).accessibilityLabel(t)
             Button(saved && key.isEmpty ? "Remove" : "Save") {
                 let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
                 if k.isEmpty && !key.isEmpty { key = ""; return }
+                if terp.setupOriginal != nil {
+                    terp.stageKey(slot, k)
+                    saved = !k.isEmpty; key = ""; result = nil
+                    return
+                }
                 let s = slot            // macOS may ask about the old entry first, and the window goes on meanwhile
                 Task {
                     let done = await Task.detached { Keychain.set(s, k) }.value
@@ -1228,6 +1243,9 @@ struct Welcome: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
             }.scrollBounceBehavior(.basedOnSize).id(step)
+            if let error = terp.setupError, step == 3 {
+                Text(error).font(.system(size: 13)).foregroundStyle(Look.red)
+            }
             if step > 0 {
                 HStack(spacing: 12) {
                     Button("Back") { go(step - 1) }.buttonStyle(Pill(tall: 42))

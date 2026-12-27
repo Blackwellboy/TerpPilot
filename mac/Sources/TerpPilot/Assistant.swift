@@ -84,10 +84,10 @@ struct MCPSession {
     private(set) var mcpStatus: [String: String] = [:]
     var prefs: Preferences {
         didSet {
-            guard prefs != oldValue else { return }
+            guard prefs != oldValue, setupOriginal == nil else { return }
             if oldValue.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
             if !prefs.sameBrain(as: oldValue) || !prefs.ready { disableSkills() }
-            if setupOriginal == nil { store.save("settings", prefs) }
+            store.save("settings", prefs)
             applied(oldValue)
         }
     }
@@ -1945,12 +1945,23 @@ struct MCPSession {
 
     var mcpConfigURL: URL { store.folder.appendingPathComponent("mcp.json") }
     private(set) var setupOriginal: Preferences?
+    private(set) var setupRevision = UUID()
+    private var pendingKeys: [String: String] = [:]
+    private(set) var setupError: String?
+
+    func pendingKey(_ slot: String) -> String? { pendingKeys[slot] }
+    func stageKey(_ slot: String, _ key: String) {
+        guard setupOriginal != nil else { return }
+        pendingKeys[slot] = key
+        setupRevision = UUID()
+    }
     private var freeForSettings: Bool { prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
     var canRestartSetup: Bool { freeForSettings && watches.isEmpty && !looking }
     var canStartMCP: Bool { prefs.brain.supportsLocalTools && freeForSettings }
 
     func restartSetup() {
         guard canRestartSetup, setupOriginal == nil else { return }
+        setupRevision = UUID()
         setupOriginal = prefs
         prefs.ready = false
     }
@@ -1959,11 +1970,34 @@ struct MCPSession {
         guard let original = setupOriginal else { return }
         prefs = original
         setupOriginal = nil
+        setupRevision = UUID()
+        pendingKeys.removeAll()
+        setupError = nil
     }
 
     func completeSetup() {
-        setupOriginal = nil
-        prefs.ready = true
+        setupRevision = UUID()
+        guard setupOriginal != nil else { prefs.ready = true; return }
+        var chosen = prefs
+        var slots: [String] = []
+        if chosen.brain == .server { slots.append(Keychain.server(chosen.serverAddress)) }
+        if chosen.brain == .anthropic { slots.append("anthropic") }
+        if chosen.speechServer.ttsEnabled { slots.append(Keychain.speechVoice(chosen.speechServer.effectiveTTSAddress)) }
+        var wrote = false
+        for slot in slots {
+            guard let value = pendingKeys[slot] else { continue }
+            guard Keychain.set(slot, value) else {
+                setupError = wrote ? "Model key saved. Could not save the voice key. Try again." : "Could not save the key. Check Keychain access and try again."
+                return
+            }
+            pendingKeys[slot] = nil
+            wrote = true
+            if slot.hasPrefix("speech-voice ") { applySpeechServer() } else { renew() }
+        }
+        // Compare against the pre-wizard settings and apply side effects only once.
+        cancelSetup()
+        chosen.ready = true
+        prefs = chosen
     }
 
     private func cancelMCPStart() {
@@ -2028,9 +2062,11 @@ struct MCPSession {
 
     func test() async -> String? {
         let server = prefs.serverAddress + prefs.serverModel
+        let revision = setupRevision, asked = prefs
+        let key = pendingKeys[asked.brain == .anthropic ? "anthropic" : Keychain.server(asked.serverAddress)]
         do {
-            let sees = try await brains.test()
-            if let sees, prefs.brain == .server, server == prefs.serverAddress + prefs.serverModel, prefs.serverSees != sees { prefs.serverSees = sees }          // tried, not guessed
+            let sees = try await brains.test(asked, key: key)
+            if revision == setupRevision, let sees, prefs.brain == .server, server == prefs.serverAddress + prefs.serverModel, prefs.serverSees != sees { prefs.serverSees = sees }          // tried, not guessed
             return nil
         } catch { return (error as? Down)?.description ?? "That did not work." }
     }
@@ -2132,7 +2168,7 @@ final class Brains: @unchecked Sendable {
     func done() { lock.withLock { [plans, thinks, webs].compactMap { $0 as? AntigravityBrain } }.forEach { $0.fresh() } }
     private var count = 0
 
-    private func make(_ p: Preferences, _ thinking: Bool, web: Bool, rules own: String? = nil, checking: Bool = false) throws -> Brain {
+    private func make(_ p: Preferences, _ thinking: Bool, web: Bool, rules own: String? = nil, checking: Bool = false, testKey: String? = nil) throws -> Brain {
         let rules = own ?? (thinking ? Prompts.thinker : Prompts.planner), once = own != nil
         if let no = p.brain.missing { throw Down(no) }
         switch p.brain {
@@ -2143,12 +2179,12 @@ final class Brains: @unchecked Sendable {
             return ClaudeBrain(model: role.model(steps: p.claudeModel, questions: p.thinkerModel), rules: rules, web: web, once: once, checking: checking)
         case .antigravity: return AntigravityBrain(model: thinking ? p.geminiThinker : p.geminiModel, rules: rules, web: web, once: once)
         case .anthropic:
-            let key = Keychain.get("anthropic")
+            let key = testKey ?? Keychain.get("anthropic")
             guard !key.isEmpty else { throw Down("Add your Anthropic key in Settings first.") }
             return WebBrain(maker: .anthropic, address: "https://api.anthropic.com", key: key, model: thinking ? p.thinkerModel : p.claudeModel, rules: rules, web: web)
         case .server:
             guard !p.serverModel.isEmpty else { throw Down("Name the model in Settings first.") }
-            return WebBrain(maker: .openai, address: p.serverAddress, key: Keychain.get(Keychain.server(p.serverAddress)), model: p.serverModel, rules: rules, sees: p.serverSees, steps: !thinking, thinks: thinking || p.serverThinks)
+            return WebBrain(maker: .openai, address: p.serverAddress, key: testKey ?? Keychain.get(Keychain.server(p.serverAddress)), model: p.serverModel, rules: rules, sees: p.serverSees, steps: !thinking, thinks: thinking || p.serverThinks)
         }
     }
     /// Made outside of the lock: the Keychain may ask the user something first.
@@ -2184,10 +2220,10 @@ final class Brains: @unchecked Sendable {
     /// Whoever writes the steps, if they are the user's own machine and ready.
     var near: Brain? { lock.withLock { plans.flatMap { $0.near ? $0 : nil } } }
     /// Does it answer? And for a server of the user's own: can it see? Nothing if that is not in question.
-    func test() async throws -> Bool? {
-        var p = lock.withLock { prefs }
+    func test(_ asked: Preferences, key: String?) async throws -> Bool? {
+        var p = asked
         p.serverSees = true
-        let b = try make(p, true, web: false, checking: true)
+        let b = try make(p, true, web: false, checking: true, testKey: key)
         defer { b.close() }
         let from = Date(), late = Task { try await Task.sleep(for: .seconds(60)); b.close() }
         defer { late.cancel() }
