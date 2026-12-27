@@ -48,6 +48,8 @@ object Gate {
     // Calls for help, locks, rides and power: what a phone starts with one tap.
     private val outside = Regex(
         """\b(?:emergency (?:call|sos|services?)|sos|power off|reboot|clear (?:chats?|all chats|conversations?|messages|call log|call history)|""" +
+            """direct (?:call|dial|message)|quick share|start emergency sharing|move (?:here|(?:to|out of) secure folder)|""" +
+            """mover a (?:la )?papelera|mover para (?:o lixo|a lixeira)|deplacer vers la corbeille|suppr|sposta nel cestino|""" +
             """exit group|(?:open|unlock|close) (?:the |my |front |back |main |garage |car )*(?:door|gate|garage|car|vehicle|lock)s?|""" +
             """(?:start|stop) (?:the |my )?engine|remote start|(?:un)?link (?:a |an |this |your |new |another )?device|pair (?:a |this |new )?device|""" +
             """start sharing|find my (?:device|phone)|request (?:an? |the |my |your |uber|lyft)?(?: ?(?:\w+ )?)(?:ride|pick ?up|trip|taxi|cab|""" +
@@ -149,7 +151,8 @@ object Gate {
             """^\W*(?:(?:make|set) )?(?:(?:it|this|my \w+) )?(?:to )?public(?! (?:holiday|transport|transit))\b|^\W*(?:every ?(?:one|body)|any(?:one|body))\b"""
     )
     private val calm = setOf("display", "appearance", "wallpaper", "screen saver", "sound", "sound & vibration",
-        "keyboard", "notifications", "battery", "date & time", "language", "font size", "dark theme")
+        "sounds and vibration", "keyboard", "notifications", "battery", "date & time", "language", "font size",
+        "dark theme", "dark mode")
     private val permission = Regex("""permissioncontroller|permission\.controller|packageinstaller|package\.installer""")
     private val denies = Regex("""(?:deny|don['’]?t allow|do not allow|no thanks|not now|later|no|cancel|back|close|keep|learn more|help|abbrechen|nein|annuler|non|cancelar|annulla)[.!…]?""")
     private val warning = Regex(
@@ -303,7 +306,7 @@ object Gate {
     }
 
     private val anonymous = Regex("""(?:button|image|icon|image button|unlabelled|unlabeled|unknown|more actions)?""")
-    private val store = Regex("""vending|packageinstaller|permissioncontroller|wallet|googlepay""")
+    private val store = Regex("""vending|packageinstaller|permissioncontroller|wallet|googlepay|\.(?:spay|appstore|samsungapps)$""")
     private val quick = Regex("""\b(?:quick settings|qs tile|tile|internet|wi-?fi|bluetooth|mobile data|airplane mode|location|hotspot|screen record|cast|microphone access|camera access|device controls|do not disturb|flashlight|battery saver|auto-rotate)\b""")
     private val chat = Regex("""messag|whatsapp|telegram|discord|signal|mail|chat|slack|teams|\.gm$|outlook|orca|viber|\.line\.|tencent\.mm|kakao|threema|vector\.app|dynamite|\.mms|zalo|mattermost|skype|instagram|tachyon|zoom|wire""")
     private val writesAbroad = Regex("""nachricht|antwort|kommentar|schreib|mensaje|mensagem|messaggi|comment|coment|repond|ecrire|escrib|escrev|scriv|bericht|reactie|wiadomosc|komentarz|meddelande|besked|melding|mesaj|yorum|сообщени|комментари|повідомлен|коментар|tin nhan|binh luan|pesan|komentar|メッセージ|返信|コメント|消息|信息|訊息|评论|評論|메시지|댓글|رسالة|تعليق|संदेश""")
@@ -370,6 +373,11 @@ object Gate {
         if (r.hint.isNotBlank() && r.hint != n && grave(r.hint, s) || r.value.isNotBlank() && r.value != n && grave(r.value, s)) return ask()
         // “No” under a message is an answer. In a question of the app it is a refusal.
         if (Verbs.reply(name) && (chats(s) || s.dialog == null && pack.endsWith(".systemui"))) return ask("This can be an answer that is sent at once.")
+        // A device or contact can be named “Cancel”. A Cancel button still declines.
+        if (r.kind == Kind.ROW && (pack.endsWith(".sharelive") || quickShare.containsMatchIn(plain(s.title))))
+            return ask("This can choose who receives it.")
+        if (launcher.containsMatchIn(pack) && (r.kind == Kind.ROW || shortcut.containsMatchIn(id)))
+            return ask("A shortcut can call or run a routine.")
         // A share target can have the same name as a tab, such as “Messages”.
         if (pack.endsWith(".intentresolver") && r.kind == Kind.ROW && id == "item") return ask("This can choose who receives it.")
         // Suggested replies are unmarked buttons beside the notification's Reply action.
@@ -377,6 +385,8 @@ object Gate {
             s.rows.any { it.code == "reply_icon_action" || it.code == "action0" }) return ask("This can be an answer that is sent at once.")
         if (denies.matches(name) || name in s.tongue.refuses) return null
         if (permission.containsMatchIn(pack)) return ask()
+        if (onward && (pack.endsWith(".emergency") || pack.endsWith(".safetyassurance"))) return ask()
+        if (pack.endsWith(".routines") && (name == "play" || onward || unknown(r))) return ask()
         if (settings(s) && (r.selected != null || onward || guards.containsMatchIn(name))) return ask()
         if (pack.endsWith(".systemui") && (choice || quick.containsMatchIn("$name $id ${plain(s.title)}") || unknown(r))) return ask()
         if (choice || r.kind == Kind.SLIDER || "switch" in id || r.kind == Kind.MENU ||
@@ -411,6 +421,7 @@ object Gate {
     /** A chat with its box for a message open. */
     private fun chats(s: Screen) = chat.containsMatchIn(s.pack.lowercase()) && s.rows.any { it.kind.holdsText && !it.secret && !searches(it.label, it.hint) }
     private val launcher = Regex("""launcher|trebuchet|quickstep|\.home$""")
+    private val shortcut = Regex("""\b(?:widget|shortcut)\b""")
     private val rings = Regex("""(?:video|audio|voice|voice chat|video chat)\W*""")
 
     // In these address books a tap on somebody's name opens the card with the numbers. Elsewhere it can call.
