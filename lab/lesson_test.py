@@ -191,14 +191,19 @@ def test_guide_recovery():
     from unittest.mock import patch
     guide, spoken, shown, captures = lesson.guide, [], [], []
     client = Bag(real=None)
-    host = Bag(brain=lambda kind: client, s=Bag(asking=threading.Lock()), say=lambda line, **kw: spoken.append(line),
+    host = Bag(brain=lambda kind: client, desktop=Bag(front=17), s=Bag(asking=threading.Lock()), say=lambda line, **kw: spoken.append(line),
                log=lambda *a, **kw: None, push=lambda **kw: None)
     fast = Bag(kind="fast", target=Bag(sees=False), briefed=None)
     deep = Bag(kind="deep", target=Bag(sees=True), briefed=None)
 
     def start(saved=False):
         with patch.object(threading.Thread, "start"):
-            g = lesson.Played(host, lesson.parsed(json.dumps(good())), None) if saved else guide.Lesson(host, "Save", None)
+            if saved:
+                script = good()
+                script["steps"].append(dict(do="press", kind="button", name="Save", at=0))
+                g = lesson.Played(host, lesson.parsed(json.dumps(script)), None)
+            else:
+                g = guide.Lesson(host, "Save", None)
         g.mind, g.spare, g.looked = deep, fast, g.since
         g.sight = Bag(blind=False, title="Editor", rows={}, describe=lambda: "Editor")
         g.shot = lambda size: captures.append(size) or "picture"
@@ -241,7 +246,8 @@ def test_guide_recovery():
     _, text, _ = g.question(deep, "", False, 1)
     ok("a bare pane and the window frame alone are not usable controls", not text and not captures)
 
-    for visual, command in ((True, "next"), (False, "skip"), (False, "stop")):
+    for visual, command, change in ((True, "next", "revealed"), (False, "skip", "revealed"), (False, "stop", "stopped"),
+                                    (False, "next", "unchanged"), (False, "next", "another site"), (False, "next", "stop during read")):
         g = start(saved=True)
         deep.target.sees = visual
         g.lost, g.sight.blind = True, True
@@ -255,6 +261,29 @@ def test_guide_recovery():
         g.order(command)
         g.hear(key, dict(at=[1, 2, 3, 4]))
         ok(f"{command} wins over a late pointer", not shown and (not g.open if command == "stop" else g.open and g.i == 1))
+        reads, button = [], dict(id=8, role="Button", label="Save", hint="", value="", selected=None, focused=False, enabled=True)
+        v = g.sight
+        v.at, v.url, v.doc = dict(window_id=17), "https://letters.example/post", None
+        v.tabs, v.extra, v.body = [], [], []
+
+        def steady():
+            reads.append(v.at["window_id"])
+            if change == "stop during read":
+                g.order("stop")
+            if change == "another site":
+                v.url = "https://other.example/post"
+            if change != "unchanged":
+                v.rows, v.body = {8: button}, [button]  # still sparse enough to count as blind
+
+        v.steady = steady
+        for tick in (0.4, 0.8, 1.2):
+            if shown:
+                break
+            with patch.object(time, "perf_counter", return_value=g.since + tick):
+                g.watch()
+        ok(f"after {command}, one accessibility refresh only when needed ({change})",
+           reads == ([] if command == "stop" else [17]) and shown == ([(button, None)] if change == "revealed" else [])
+           and captures == ([1500] if visual else []) and not g.asks and g.open == ("stop" not in change))
 
 
 # ---- the whole session, with a scripted brain ----------------------------------------

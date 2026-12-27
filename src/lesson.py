@@ -460,6 +460,15 @@ class Played(guide.Lesson):
             self.speak(f"I can't find this here: {line(self.steps[self.i])}. If you see it, do it and say next. Or say skip.")
 
     # ---- what he does --------------------------------------------------------------
+    def watch_picture(self, s, now):
+        if not self.open:
+            return
+        if not s and self.i < self.of and self.looked < self.since:
+            # Next or Skip may have revealed the next control in this same window.
+            # Read it once before a thumbnail tick advances looked. Check the front again before pointing.
+            return self.look()
+        return super().watch_picture(s, now)
+
     def watch(self):
         s, now = self.step, time.perf_counter()
         self.hot = self.hot or bool(s and s.act == "scroll")            # scrolling rings no bell
