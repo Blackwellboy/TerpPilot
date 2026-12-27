@@ -1025,7 +1025,10 @@ def opened_app(result, window, still):
     app = (getattr(window, "app", "") or "").casefold()
     at = getattr(window, "at", {})
     hwnd, pid = at.get("window_id"), at.get("pid")
-    if not (hwnd and pid and app and name) or app in reflex.BROWSERS or app.removesuffix(".exe").replace(" ", "") != name.casefold().replace(" ", ""):
+    if not (hwnd and pid and app and name) or hasattr(window, "tap") or app in reflex.BROWSERS | {"duckduckgo.exe", "whale.exe", "thorium.exe"}:
+        return None
+    from desktop import OWN                     # the same exact executable aliases used to open it
+    if app.removesuffix(".exe").replace(" ", "") != name.casefold().replace(" ", "") and name.casefold() not in OWN.get(app, "").split("|"):
         return None
     expires = time.perf_counter() + 10
 
@@ -2625,10 +2628,60 @@ class TerpPilot:
         as long as it gives "" for not yet; None is for good.
         went: this request stopped for something only he could do, and he has done it. See handover.py.
         begun: what of this request was done while he was still talking. See begun.py."""
+        self.halted = False
+        after = None
+        if turns is LOCAL_TURNS and desktop and not (quick or self.guest or went or returning or begun):
+            after = horizon.after_report(goal, window, talk)
+            if after and head:          # don't split an unfinished utterance
+                while head:
+                    goal, sure = head(goal)
+                    if not goal or self.halted or self.gone():
+                        return None
+                    if sure:
+                        head = None
+                after = horizon.after_report(goal, window, talk)
+        first = self._carry_out(after.game if after else goal, window, turns, desktop, talk, quick, second, head,
+                                late, went, begun, returning, after)
+        if not (after and first and self.goal == after.game and first["status"] in ("done", "fail", "unverified", "unproven")):
+            return first
+        if not (after.request and after.board and first["status"] == "done") or self.said_more():
+            if first["status"] == "done":
+                first["status"] = "unproven"
+            first["say"] += " I haven't done the separate request."
+            return first
+
+        # The game queue has been closed. Re-enter ordinary command handling
+        # with fresh permissions and no game conversation, without clearing Stop.
+        try:
+            self.check()
+            current = desktop.current()
+            self.check()
+            # current() resolves a new page. Its selected tab and URL are
+            # populated by read(). Never read some other foreground window.
+            if current is None or horizon.target(current)[:2] != after.board[:2]:
+                raise Halt()
+            current.read()
+            self.check()
+            if horizon.target(current) != after.board:
+                raise Halt()
+        except (Halt, Stop, OSError, knobs.COMError):
+            first.update(status="stopped", say="")
+            first.pop("proof", None)
+            return first
+        result = self._carry_out(after.request, current, turns, desktop)
+        self.steps = result["steps"] = first["steps"] + result.get("steps", [])
+        for field in ("calls", "repairs", "total_ms", "focus_ms"):
+            result[field] = first.get(field, 0) + result.get(field, 0)
+        result["first_action_ms"] = first.get("first_action_ms")
+        if result["status"] != "stopped":
+            result["say"] = (first["say"] + " " + result.get("say", "")).strip()
+        return result
+
+    def _carry_out(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, after=None):
         start = time.perf_counter()
         self.steps, self.waited, self.first, self.focus_ms, self.began, self.clock, self.lapped = [], 0.0, None, 0.0, start, [{}], start
         self.opened, self.leads, self.sound, self.rest = 0, None, (0, 0, 0), None        # rest: his words, and those of them that were left when he was done talking
-        self.halted, self.shy = False, quick == "part"          # shy: he is still talking, so only what lets() says
+        self.shy = quick == "part"          # shy: he is still talking, so only what lets() says
         if self.gone() or self.guest and self.guest.now and self.guest.now.halted:        # it can be over before it begins
             self.halted = True
         self.served, self.typed, self.prior, self.meant = 0, None, {}, None
@@ -3101,6 +3154,7 @@ class TerpPilot:
 
         def finish(status, say, **extra):
             later = score = ""
+            missed_goal = False
             pending = game.followup.pending if game else ""
             if left_target() or game and (self.halted or self.gone()):
                 status, say = "stopped", ""
@@ -3109,6 +3163,8 @@ class TerpPilot:
                 score = game.result(extra, self.window)
                 evidence = game.evidence(self.window) if score else ()
                 status, say, later = horizon.report_match(score, goal, talk, game.mate, evidence=evidence)
+                # A proved loss can miss the win objective and still answer the private question.
+                missed_goal = bool(score) and status == "fail"
             if status == "stopped":
                 self.drop()
             self.open = status == "ask"
@@ -3150,7 +3206,7 @@ class TerpPilot:
                 # The ordinary receipt can be read by the planner and add-ons.
                 # They may see only the part the owner requested immediately.
                 extra.pop("proof", None)
-                if status in ("done", "unproven", "unverified"):
+                if status in ("done", "unproven", "unverified") or missed_goal and status == "fail":
                     extra["on_return"] = later
             if game and status != "stopped" and (task := game.followup.task) and not scheduled.get(task):
                 if status == "done":
@@ -3180,6 +3236,8 @@ class TerpPilot:
                     return finish("unverified", "I couldn't confirm a single result on this board.")
                 if mate and game.mating_move(self.window, score) == mate:
                     game.mate = mate[0]
+                if after is not None:
+                    after.board = horizon.target(self.window)
                 return finish("done", "", proof=[dict(shows=score)])
             except Halt:
                 return finish("stopped", "")
@@ -3330,6 +3388,12 @@ class TerpPilot:
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
+                    if game and len(self.steps) > had and step["do"] in ACTIONS:
+                        # The first accessibility read can still show our turn
+                        # after a winning click. Ask for the next input on a
+                        # fresh board, never execute a second predicted click.
+                        ending = dict(do="look")
+                        continue
                     if game and game.followup.timed and (step.get("do") == "timer" or
                             step.get("do") == "habit" and str(step.get("act", "")).strip().lower() in ("schedule", "remind")):
                         # A planner's prediction cannot be saved as a game result.

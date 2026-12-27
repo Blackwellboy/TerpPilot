@@ -390,6 +390,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         self.lock, self.number, self.keeper = threading.RLock(), 0, None
         self.destination_reads = collections.defaultdict(threading.Lock)
         self.known, self.fresh = [], 0.0        # the last list
+        self.shown_t3 = {}                      # identity and pending request for the 24 displayed threads
         self.meant = None                       # (the conversation that was spoken of last, when): that is where "go there" leads
         self.card = None                        # (app, id) of the conversation he has open over the bar
         self.wondered = 0.0                     # when he was asked which pull request he means
@@ -1087,7 +1088,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         fresh.pop("_pull_target")
         return fresh
 
-    def go(self, step, window=None, conv=None):
+    def go(self, step, window=None, conv=None, *, panel_turn=None):
         """Brings a thread up in the window of its app, as a click on it there does. conv: this one, whatever the step says."""
         if not conv:
             to = " ".join(map(str, step["to"])) if isinstance(step.get("to"), list) else str(step.get("to") or "")
@@ -1112,7 +1113,12 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 raise pc.Trouble(why)
         try:                                    # opened once more it would stand in the app's history twice, and "go back" would lead to itself
             show = where is not window or self.here(where, now=True) != conv["id"]
-            conv = self.verified_thread(conv)
+            if panel_turn is not None:
+                conv = self.still_open(conv)
+                if not conv or self.off.is_set() or self.turn != panel_turn:
+                    raise pc.Trouble("I could not verify the same thread after opening the app")
+            else:
+                conv = self.verified_thread(conv)
             if show:
                 ad.show(conv)
         except ConnectError as e:
@@ -1200,6 +1206,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         for a in got:
             if a.get("partial"):
                 raise pc.Trouble(f"I could not check every session in {APPS[a['app']]}. Say the session title and app. Nothing was sent.")
+            # No local helper installed. A failed read of an installed helper
+            # could still conceal a second match and must block the request.
+            if not a["ok"] and a["app"] == "codex" and a["why"] == "CLI not found (set CODEX_EXE or install Codex)":
+                continue
             if not a["ok"] and a["why"] != f"{APPS[a['app']]} is not open" and not self.private(a["app"]):
                 raise pc.Trouble(f"I could not check {APPS[a['app']]}. Say which app and session you mean.")
             for row in a["rows"]:
@@ -2864,6 +2874,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             rows = sorted((r for r in a["rows"] if not self.veiled(r) and (r["state"] != IDLE or time.time() - when(r.get("updated")) < 14 * 86400 or a["app"] == "grok")),
                           key=lambda r: (order[r["state"]], -when(r.get("updated"))))
             about = lambda r: r["extra"] if r["app"] == "grok" else r.get("place") or re.split(r"[\\/]", r["extra"].rstrip("\\/"))[-1]
+            if a["app"] == "t3":
+                self.shown_t3 = {r["id"]: (self.digest_identity(r), r.get("_request")) for r in rows[:24]}
             apps.append(dict(app=APPS[a["app"]], ok=a["ok"], why=a["why"], agents=[
                 dict(id=r["id"], name=r["title"], state=r["state"], last=ago(r.get("updated")), about=about(r), closed=r["status"] == "closed")
                 for r in rows[:24]]))
@@ -2873,7 +2885,23 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
     def list(self):
         return self.show(self.look())
 
+    def clicked_thread(self, app, ident, turn):
+        """A waiting T3 thread on the panel can be older than the 80 newest."""
+        before = self.shown_t3.get(ident) if app == "t3" else None
+        got = self.look(only=[app], exhaustive=app == "t3")[0]
+        rows = [r for r in got["rows"] if r["id"] == ident and r["app"] == app]
+        if not got["ok"] or not ident or len(rows) != 1 or not rows[0]["title"]:
+            raise pc.Trouble("that thread is gone or I could not check it")
+        row = rows[0]
+        if app == "t3" and (got.get("partial") or row["status"] == "closed" or
+                            before is not None and before != (self.digest_identity(row), row.get("_request"))):
+            raise pc.Trouble("I could not verify the same thread")
+        if self.off.is_set() or self.turn != turn or self.veiled(row):
+            raise pc.Trouble("I stopped before opening or writing to that thread")
+        return row
+
     def clicked(self, d):
+        turn = self.turn
         if d.get("do") == "list":
             return self.list()
         if d.get("do") == "hook":
@@ -2885,10 +2913,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 self.answers[self.card]["heard"] = True
         elif d.get("do") == "open" and d.get("id") and hasattr(self.hub.apps.get(app), "show"):         # this very thread, and not only its app
             try:
-                conv = next((r for r in self.look(only=[app])[0]["rows"] if r["id"] == d["id"]), None)
-                if not conv:
-                    raise pc.Trouble("that thread is gone")
-                return self.go({}, conv=conv)
+                conv = self.clicked_thread(app, d["id"], turn)
+                return self.go({}, conv=conv, panel_turn=turn)
             except (pc.Trouble, ConnectError) as e:
                 self.host.push(t="agent", do="trouble", app=APPS[app], id=d["id"], why=plain(e))
         elif d.get("do") == "open" and app:
@@ -2905,11 +2931,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         try:
             if not app or not text:
                 raise pc.Trouble("there was nothing to send")
-            got = self.look(only=[app])[0]
-            conv = next((r for r in got["rows"] if r["id"] == d.get("id")), None) or conv
-            if not conv["title"]:
-                raise pc.Trouble(got["why"] or "that chat is gone")
-            self.deliver(conv, text, True, said=text)
+            conv = self.clicked_thread(app, d.get("id"), turn)
+            self.deliver(conv, text, True, said=text, keep_closed=app != "t3", dispatch_turn=turn)
         except (pc.Trouble, ConnectError) as e:
             self.host.push(t="agent", do="sent", app=d.get("app"), id=d.get("id"), name="" if isinstance(e, ChangedThread) or self.veiled(conv) else conv["title"], ok=False, why=plain(e), waiting=False)
 

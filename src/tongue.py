@@ -261,16 +261,37 @@ class Words:
         self.here = re.compile(rf"(?:{either(d.get('here', []))})(?: |$)")
         self.brings = {name: re.compile(r"\b(?:" + "|".join(".*".join(re.escape(plain(b)) + r"\w*" * b.endswith("*") for b in x.split("...")) for x in d["brings"][name]) + r")\b") for name in d.get("brings", ())}
         self.fixed, self.open = {}, []          # whole sentences, and those with something in them to fill in
+        endings = []
         for english, patterns in sorted(d["do"].items(), key=lambda x: self.own and not x[0].endswith(" scene")):         # "go to the scene {x}" before "go to {x}"
-            ways = {}                           # what stands from the first gap on: all the ways to begin before it. One rule for them together, or five languages take eight seconds to get ready
+            ways, tails = {}, {}                # what stands from the first gap on: all the ways to begin before it. One rule for them together, or five languages take eight seconds to get ready
             for p in sorted((p for pattern in patterns for p in spread(tidy(pattern))), key=len, reverse=True):         # "press the button {x}" before "press {x}"
                 bits = re.split(r"(\{\w+\})", " ".join(p.split()))
+                last = bits[-1]
                 bits = [slots[b[1:-1]] if b[:1] == "{" else literal(b, i == 0, i == len(bits) - 1) for i, b in enumerate(bits)]
                 if len(bits) == 1:
                     self.fixed.setdefault(plain(p), english)
                 else:
-                    ways.setdefault("".join(bits[1:]), []).append(bits[0])
-            self.open += [(Late(f"(?:{'|'.join(fronts)}){rest}"), english) for rest, fronts in (sorted(ways.items(), key=lambda x: -len(x[0])) if self.own else ways.items())]         # what stands behind a gap first, or the gap takes it
+                    rest = "".join(bits[1:])
+                    if rest not in ways:
+                        # The final literal ends in exactly these normalized
+                        # characters. Never infer them from a regular expression.
+                        tails[rest] = plain(last)[-2:]
+                    ways.setdefault(rest, []).append(bits[0])
+            # What stands behind a gap first, or the gap takes it.
+            order = sorted(ways, key=len, reverse=True) if self.own else ways
+            for rest in order:
+                self.open.append((Late(f"(?:{'|'.join(ways[rest])}){rest}"), english))
+                endings.append(tails[rest])
+        # Index only the language's own endings, never the user's words.
+        # A short or missing ending can match any bucket. Keep its place
+        # among the other rules, since the first valid reading wins.
+        self.any_end = [rule for rule, end in zip(self.open, endings) if len(end) < 2]
+        self.by_end = {key: [rule for rule, end in zip(self.open, endings) if len(end) < 2 or end == key]
+                       for key in set(endings) if len(key) == 2}
+
+    def candidates(self, said):
+        """Rules that can match these already flattened words, in their original order."""
+        return self.by_end.get(said[-2:], self.any_end)
 
     def peel(self, said):
         """Without the politeness around it, and how much of that was in front."""
@@ -327,7 +348,7 @@ class Words:
         said, first = self.peel(whole)
         if whole in self.fixed or said in self.fixed:           # "ya está" as well, though "ya" is only polite elsewhere
             return self.fixed.get(whole) or self.fixed[said]
-        for rule, english in self.open:
+        for rule, english in self.candidates(said):
             m = rule.fullmatch(said)
             if not m or english in ("wake me at {n}", "set an alarm for {n}") and int(self.numbers.get(m["n"], m["n"])) > 23:
                 continue                        # "às vinte e cinco" is five past eight in the evening, and not 25 o'clock
@@ -583,7 +604,7 @@ def finished(text):
     said, where = flat(last)
     said = flat(w.shorter(last[where[max((m.end() for m in w.then.finditer(said)), default=0)]:]))[0]
     ways = {x for y in (said, w.amid.sub("", said, 1)) for x in (y, w.peel(y)[0])}
-    return not ways.isdisjoint(w.fixed) or any((m := rule.fullmatch(x)) and m.end(m.lastindex) < m.end() for x in ways for rule, _ in w.open)
+    return not ways.isdisjoint(w.fixed) or any((m := rule.fullmatch(x)) and m.end(m.lastindex) < m.end() for x in ways for rule, _ in w.candidates(x))
 
 
 def parts(text):
