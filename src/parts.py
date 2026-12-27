@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 FILE = Path(os.environ.get("TERPPILOT_SETUP") or HERE.parent / "data" / "setup.toml")
 BRAINS = ("claude", "chatgpt", "api", "local")
 MODELS = dict(claude=("claude-sonnet-5-6", "claude-opus-5-6"), chatgpt=("gpt-6.2-sol", "gpt-6.3-astra"), anthropic=("claude-sonnet-5-6", "claude-opus-5-6"))      # who plans, who thinks
-MIND = dict(use=str, model=str, effort=str, maker=str, address=str, key=str, context=int, sees=bool, rules=str, extra=dict)
+MIND = dict(use=str, model=str, effort=str, maker=str, address=str, key=str, context=int, sees=bool, rules=str, extra=dict, plan_only=bool)
 FIELDS = dict(brain=MIND, thinker=MIND, spare=MIND, voice=dict(use=str, name=str, engine=str, speed=int, loud=int, address=str, model=str, speaker=str, spare=bool, key=str), ears=dict(use=str, device=str, address=str, model=str, key=str, names_at=str), addons=dict(use=list, leave_out=list, extra=list))
 SERVER = ("command", "args", "keys")
 CHOICES = {("brain", "rules"): ("auto", "short", "full"), ("brain", "use"): BRAINS, ("thinker", "use"): BRAINS, ("spare", "use"): BRAINS, ("brain", "maker"): ("anthropic", "openai"), ("thinker", "maker"): ("anthropic", "openai"), ("spare", "maker"): ("anthropic", "openai"),
@@ -270,6 +270,8 @@ def helps(m, path):
 def mind(m, at, path):
     """One brain, with everything filled in."""
     use = m.setdefault("use", "claude")
+    if m.get("plan_only") and use != "claude":
+        raise Wrong(f'{path.name}: plan_only = true requires use = "claude"')
     if use == "api":
         m.setdefault("maker", "openai" if m.get("address") else "anthropic")
         check_address(m["maker"], m.get("address"))

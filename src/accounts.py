@@ -144,10 +144,30 @@ def used(s=None):
     return sorted(set(out + (["chatgpt"] if s["voice"]["use"] == "chatgpt" and not silent.on else [])))
 
 
+def claude_plan():
+    """A quick-setup subscription may still be waiting for Claude Code to be installed."""
+    from welcome import override
+    if override("claude"):
+        return "override"
+    how = state("claude", plan=True)
+    if override("claude"):
+        return "override"
+    return {"key": "metered", "unknown": "unverified"}.get(how, how)
+
+
+def required(who):
+    """Check the sign-in he chose. Older and advanced setups may use a paid CLI account."""
+    if who == "claude":
+        s = parts.now()
+        if any(s[role]["use"] == "claude" and s[role].get("plan_only") for role in ("brain", "thinker")):
+            return claude_plan()
+    return state(who)
+
+
 def wanting():
     """[(who, state)] for every sign-in that is needed and not there. Both are asked at once: about a third of a second."""
     found = {}
-    threads = [threading.Thread(target=lambda w=w: found.update({w: state(w)}), daemon=True) for w in used()]
+    threads = [threading.Thread(target=lambda w=w: found.update({w: required(w)}), daemon=True) for w in used()]
     [t.start() for t in threads]
     [t.join(25) for t in threads]
     return [(w, found[w]) for w in sorted(found) if found[w] not in ("in", "unknown")]
@@ -155,6 +175,12 @@ def wanting():
 
 def words(who, how):
     """(what the bar says, the line under it, is there something to click)."""
+    if how == "override":
+        return "Check Claude settings", "Separate credentials or routing are active. Review them in Windows or use advanced setup", False
+    if how == "metered":
+        return "Sign in with a Claude plan", "Claude Code is set to API billing. Choose your subscription instead", True
+    if how == "unverified":
+        return "Could not verify your Claude plan", "Check the sign-in in Claude Code. I will check again", True
     if how == "missing":
         if getter(who):
             return f"{PROGRAMS[who]} is missing", "Sign in gets it first. It asks before it installs", True

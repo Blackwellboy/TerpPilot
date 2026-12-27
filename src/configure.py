@@ -1202,6 +1202,9 @@ def setup(a):
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
     thinker = chosen or (had.get("thinker", {}) if brain == source else {})
+    if verify and brain == "claude":
+        # The picker offered a subscription, even if Claude Code is installed later.
+        table["plan_only"] = thinker["plan_only"] = True
     if verify and (why := verify()):
         stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))

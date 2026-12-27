@@ -325,6 +325,18 @@ def grok_first_start():
         child[key] = "explicit-process-value"
         voice.ask("Next")
         check("an explicit process key still wins", server.request.call_args.args[-1]["Authorization"] == "Bearer " + child.pop(key) and not lookup.called)
+        for copied in ('"' + fake + '"', ' \u201c' + fake + '\u201d\r\n'):
+            with patch.dict(child, {key: copied}):
+                check("Grok uses the same key as the picker", not nearby.problem(address, key) and voice.ask("Next") and
+                      server.request.call_args.args[-1]["Authorization"] == "Bearer " + fake and child[key] == copied and not lookup.called)
+        with patch.dict(child, {key: '"quoted"'}):
+            nearby.Line("https://example.org/v1", key).ask("/tts", b"{}")
+            check("other speech servers keep their own key format",
+                  server.request.call_args.args[-1]["Authorization"] == 'Bearer "quoted"' and not lookup.called)
+        with patch.dict(child, {key: " \t"}):
+            check("an empty process value leaves the new Windows key available", not nearby.problem(address, key) and
+                  voice.ask("Next") and server.request.call_args.args[-1]["Authorization"] == "Bearer " + fake and lookup.called)
+        lookup.reset_mock()
         opened.reset_mock()
         for at, variable, path, body in ((address + ".other", key, "/tts", b"{}"), ("https://api.grok.com.example.org/v1", key, "/tts", b"{}"),
                                          (address, "OTHER_KEY", "/tts", b"{}"), (address, key, "/audio/transcriptions", b"{}"),

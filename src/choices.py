@@ -1298,8 +1298,10 @@ class Choices:
         m = self.table(role, id, str(d.get("model") or "").strip()[:200], said)
         if m["use"] == "local" and not only_try:
             m = fitted(m, role == "brain", self.halt)
-        if id == "claude":
+        claude_plan = m["use"] == "claude"
+        if claude_plan:
             self.claude_plan()
+            m["plan_only"] = True              # the trial and every later launch must use the plan, even for a remembered CLI model
         stopped(self.halt)
         r = trial(role, parts.mind(dict(m), int(role == "thinker"), parts.FILE), self.halt)
         stopped(self.halt)
@@ -1310,7 +1312,7 @@ class Choices:
         if m["use"] == "api" and (raw() != said or source(m) != id):
             raise No("Your setup changed while I was trying that model. Choose it once more.")
         said[role] = m
-        self.put(said, claude_plan=id == "claude")
+        self.put(said, claude_plan=claude_plan)
         return r
 
     def to_voice(self, d, only_try):

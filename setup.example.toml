@@ -6,6 +6,7 @@
 
 [brain]                         # plans every step on the screen. Fast matters most here.
 # use = "claude"                # your Claude plan, through Claude Code
+# plan_only = true              # for Claude Code, require a subscription sign-in and refuse separate billing or routing
 # use = "chatgpt"               # your ChatGPT plan, through Codex
 # use = "api"                   # a key, billed per use
 # use = "local"                 # a model on your own PC: Ollama, LM Studio, llama.cpp, vLLM

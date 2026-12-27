@@ -217,6 +217,7 @@ def claude_plan():
     api = dict(use="api", maker="anthropic", key="ANTHROPIC_API_KEY", model="test-model")
     page.said = lambda: dict(brain=dict(api), thinker=dict(api), voice=dict(use="none"))
     saved, registry, process = [], {}, types.SimpleNamespace(environ={})
+    real_trial = choices.trial
     page.starts = threading.Lock()
     page.replace = lambda new, said, redo: saved.append(said)
 
@@ -253,17 +254,32 @@ def claude_plan():
         login.reset_mock()
         login.side_effect, login.return_value = None, "in"
         assert not request("brain", "try", "key ANTHROPIC_API_KEY") and not login.called
-        assert trial.call_args.args[1]["use"] == "api"
+        assert trial.call_args.args[1]["use"] == "api" and not trial.call_args.args[1].get("plan_only")
         registry.clear()
         trial.reset_mock()
         for role in ("brain", "thinker"):
             assert not request(role, "try") and not saved
+            assert trial.call_args.args[1]["plan_only"] is True
         assert trial.call_count == 2
         assert not request("thinker", "use") and len(saved) == 1
         assert saved[0]["thinker"]["use"] == "claude" and saved[0]["brain"] == api
+        assert saved[0]["thinker"]["plan_only"] is True
         login.side_effect = lambda *a, **kw: "key" if page.starts.locked() else "in"
         check("explicit API and clean plan still work, a changed login cannot be saved",
               "API billing" in request("brain", "use") and len(saved) == 1)
+
+        legacy = dict(use="claude", model="sonnet", plan_only=False)
+        page.known["claude"] = legacy
+        page.said = lambda: dict(brain=dict(use="chatgpt"), thinker=dict(legacy))
+        login.side_effect, trial.side_effect = None, real_trial
+        with patch.object(choices.brains, "make") as make:
+            make.return_value.ask.return_value = dict(final="ready", total=1)
+            assert not request("brain", "use")
+            make.assert_called_once()
+            assert make.call_args.kwargs["setup"]["brain"]["plan_only"] is True
+        check("a remembered Claude model is tried and saved on the plan only for the chosen role",
+              len(saved) == 2 and saved[-1]["brain"] == dict(legacy, plan_only=True)
+              and saved[-1]["thinker"] == legacy and legacy["plan_only"] is False)
 
 
 def stopped_speech():

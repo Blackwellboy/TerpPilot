@@ -130,6 +130,18 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
         loaded = parts.read()
         actual = (loaded["brain"]["use"], loaded["brain"]["model"], loaded["thinker"]["model"], loaded["voice"]["use"])
         check("saved and reloaded " + plan, actual == picker.return_value[:4], actual)
+        check("only a Claude plan needs Claude verification " + plan,
+              all(loaded[role].get("plan_only", False) == (plan != "chatgpt") for role in ("brain", "thinker")))
+    fresh()
+    picker.return_value = (*welcome.profile("both"), {})
+    go("--welcome", found=pc("missing", "in"))
+    loaded = parts.read()
+    check("deferred Claude installation keeps the subscription requirement for both models",
+          all(loaded[role].get("plan_only") is True for role in ("brain", "thinker")))
+    fresh()
+    go("--brain", "claude", "--voice", "none", "--yes")
+    check("advanced Claude Code setup keeps its own billing choice",
+          not any(parts.read()[role].get("plan_only") for role in ("brain", "thinker")))
     for setting, value in (("ANTHROPIC_BASE_URL", "https://gateway.example"), ("ANTHROPIC_API_KEY", "test-only-secret"),
                            ("ANTHROPIC_AUTH_TOKEN", "test-only-secret"), ("CLAUDE_CODE_USE_VERTEX", "1")):
         for where in (registry, os.environ):
