@@ -554,7 +554,7 @@ enum ChessMatch {
         mutating func rememberHistory(_ observed: Board) {
             needsHistory = observed.needsHistory
             guard !observed.lostTurn else { return }
-            opponentCounter = observed.opponentCounter
+            handoff = observed.handoff
             if historyColumn == nil { historyColumn = observed.historyColumn }
             adjacent = observed.adjacent
             liveMove = observed.liveMove
@@ -573,14 +573,17 @@ enum ChessMatch {
             needsHistory = prior.hasBoundHistory
             lostTurn = true
         }
-        private var numbers: [(number: Int, slot: Slot)] = []
-        // The turn anchor stays fixed, but the opponent can start thinking
-        // several moves later. Keep the counter from that handoff.
-        private var opponentCounter: (number: Int, slot: Slot)?
+        private typealias Counter = (number: Int, slot: Slot)
+        private var numbers: [Counter] = []
+        // The first turn anchor can predate the counter. Pin the handoff
+        // separately from liveMove, which may already contain a partial
+        // reply. Each reading, including the one before input, must prove it.
+        private var handoff: (counter: Counter, before: LastMove?)?
+        private var awaitingReply = false
         // Black's reply can complete a numbered pair without changing its
         // counter. Require both plies in the already bound live history.
         private func showsReply(to prior: Board) -> Bool {
-            guard let player, ["white", "black"].contains(player), let old = prior.liveMove, let current = liveMove,
+            guard let player, ["white", "black"].contains(player), let old = prior.handoff?.before, let current = liveMove,
                   current.ply == old.ply + 1, current.ply.isMultiple(of: 2) == (player == "white"),
                   follows(prior), let pair = movesByPly(in: old.ply...current.ply) else { return false }
             return pair[old.ply] == old.san && pair[current.ply] == current.san
@@ -630,7 +633,7 @@ enum ChessMatch {
         }
         // A move list or a stale AX value alongside a newer label doesn't
         // establish a current move. Comparing that frame with itself must be inert.
-        private var move: (number: Int, slot: Slot)? {
+        private var move: Counter? {
             guard let first = numbers.first,
                   numbers.allSatisfy({ $0.number == first.number && $0.slot.near(first.slot) }) else { return nil }
             return first
@@ -648,7 +651,7 @@ enum ChessMatch {
         private var other: Bool { turns.contains { $0.ours == false } }
         private var colours: Set<String> { Set(turns.compactMap { $0.colour }) }
         var needsSide: Bool { !colours.isEmpty && !us && !other }
-        var waiting: Bool { other && !us || needsSide || colours.count > 1 || (!hasTurn && opponentCounter != nil) }
+        var waiting: Bool { other && !us || needsSide || colours.count > 1 || awaitingReply }
         var canSuggest: Bool { us && !other && !waiting && results.isEmpty && !lostTurn }
         // A side answer applies to just the position we asked about. Store
         // parsed turn and move evidence only, never a screenshot.
@@ -995,21 +998,24 @@ enum ChessMatch {
                 // Only a counter already present in the same place can keep
                 // a counter-only view. Never use one to excuse a displaced turn.
                 if !hasTurn {
-                    guard prior.adjacent == nil, !sawTurn, let move, let old = prior.opponentCounter ?? prior.move,
+                    guard prior.adjacent == nil, !sawTurn, let move, let old = prior.handoff?.counter ?? prior.move,
                           move.slot.near(old.slot) else { lostTurn = true; return }
-                    if let held = prior.opponentCounter {
+                    if let held = prior.handoff {
                         // Losing the label is not a handoff. A frozen counter
                         // cannot release another input or renew the idle clock.
-                        if move.number == held.number {
-                            if !showsReply(to: prior) { opponentCounter = held }
-                        } else if move.number != held.number + 1 || !follows(prior) || markedAsHistory(move.slot) {
+                        if move.number == held.counter.number {
+                            handoff = held
+                            awaitingReply = !showsReply(to: prior)
+                        } else if move.number != held.counter.number + 1 || !follows(prior) || markedAsHistory(move.slot) {
                             lostTurn = true
                         }
                     }
                     return
                 }
             }
-            if other && !us { opponentCounter = move ?? prior?.opponentCounter }
+            if other && !us, let counter = move ?? prior?.handoff?.counter {
+                handoff = (counter, liveMove)
+            }
         }
 
         private mutating func read(_ raw: String, at slot: Slot) {
@@ -1212,7 +1218,7 @@ enum ChessMatch {
         }
 
         func advanced(from prior: Board) -> Bool {
-            if !hasTurn && opponentCounter != nil { return false }
+            if awaitingReply { return false }
             if colours.count == 1, prior.colours.count == 1, colours != prior.colours, follows(prior) { return true }
             // Compare counters to one another, even if the turn is displayed
             // elsewhere. A lone counter must not take over a missing turn.
