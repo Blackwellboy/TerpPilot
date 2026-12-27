@@ -91,7 +91,7 @@ def reads():
 def writes():
     ad, got, off = O.OmpAdapter(), [], threading.Event(); file = session(A, "Fix the login page", ("1", None, "user", "start")); card(A, 71, 1000, title="Fix the login page")
     conv = {r["id"]: r for r in ad.list()}[A]
-    with patch.object(mailbox.hand_over, "__defaults__", (.2,)):
+    with patch.object(mailbox.hand_over, "__defaults__", (.2, False)):
         check("nobody takes it: said, and taken back", "nothing was sent" in refused(lambda: ad.send(conv, "one")) and not list(BOX.glob("*.msg")))
     t = bridge(lambda m: got.append(m) or ("it was meant for another session" if m["text"].endswith("no") else ""), off)
     r = ad.send(conv, 'say "hi" & /help', sender="TerpPilot", note="for him"); m = got[-1]

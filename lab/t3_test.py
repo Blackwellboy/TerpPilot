@@ -471,7 +471,7 @@ def places():
     time.sleep(.2); g.at = "a1"; g.url = ""; goes("open the price list thread", "c3"); shown.clear(); check("it is open already: nothing is opened a second time", a.serve(quick(a, "open the price list thread", g), g) is None and not shown, shown); g.at = ""; g.url = "t3code://app/#/settings/general"; g.read = lambda: g
     check('"go back" from its settings: to the thread he was in', (s := quick(a, "go back", g)) and s["act"] == "go" and a.find(s["to"], window=g)["id"] == "c3", s); g.hasty = True; check("but nothing is read while he speaks", quick(a, "go back", g) is None); g.hasty = False; del g.read
     g.at = "a1"; g.url = ""; W.threads[4]["lastVisitedAt"] = W.threads[4]["latestUserMessageAt"] = iso(400); check("two that fit: he is asked which", "Which one in T3 Code: Login page, or Old login idea" in says(lambda: a.serve(dict(act="go", to="the login thread"), g)), says(lambda: a.serve(dict(act="go", to="the login thread"), g)))
-    check("a chat of another app is not opened by its name", "in T3 Code only, not in Claude" in says(lambda: a.serve(dict(act="go", to="the video edit one in Claude"), g)))
+    check("a chat of another app is not opened by its name", "in T3 Code or Tern only, not in Claude" in says(lambda: a.serve(dict(act="go", to="the video edit one in Claude"), g)))
     g.at = "a1"; g.url = ""; W.threads[2]["lastVisitedAt"] = iso(-999)
     for text in ("switch back", "go back a thread", "previous thread please", "open my last thread", "open the previous thread"): W.visits += 2000; g.at = "a1"; g.url = ""; next(t for t in W.threads if t["id"] == "a1")["lastVisitedAt"] = iso(-W.visits); goes(text, "c3")
     goes("open the waiting thread", "mcp:d4"); goes("switch to the one that's done", "c3")

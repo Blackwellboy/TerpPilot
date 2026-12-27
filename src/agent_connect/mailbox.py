@@ -38,12 +38,12 @@ def write(path: str, text: str) -> None:
             os.remove(tmp)
 
 
-def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0) -> None:
-    """Returns once the bridge has it. Raises when it certainly did not take it."""
+def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0, reply: bool = False) -> dict:
+    """Returns once the bridge has it, with what it answered if there is to be a reply. Raises when it certainly did not take it."""
     if len(message["text"]) > LIMIT:
         raise ConnectError(f"{app}: that message is too long")
     base = os.path.join(folder, f"{name}.{secrets.token_hex(8)}")
-    letter, refused = base + ".msg", base + ".no"
+    letter, refused, done = base + ".msg", base + ".no", base + ".yes"
     try:
         write(letter, json.dumps(dict(message, v=1, at=int(time.time() * 1000)), ensure_ascii=False))
     except OSError as e:
@@ -60,13 +60,24 @@ def hand_over(folder: str, name: str, message: dict, app: str, wait: float = 5.0
                 continue
             raise ConnectError(f"{app}: it did not take the message, so nothing was sent. It may be busy or stuck")
         time.sleep(.03)
-    end = time.monotonic() + .3                     # a refusal is written right behind it
+    end = time.monotonic() + (5 if reply else .3)   # a refusal is written right behind it
     while time.monotonic() < end:
+        if reply and (got := load(done)) is not None:
+            _away(done)
+            return got
         if os.path.exists(refused):
+            time.sleep(.03)                         # one that is written in place may not be whole yet
             why = (load(refused) or {}).get("why") or "it was refused"
-            try:
-                os.remove(refused)
-            except OSError:
-                pass
-            raise ConnectError(f"{app}: the message was not sent: {why}")
+            _away(refused)
+            raise ConnectError(f"{app}: the message was not sent: {why}" if message["text"] else f"{app}: {why}")
         time.sleep(.03)
+    if reply:
+        raise ConnectError(f"{app}: it took that, but did not say what came of it. Look there before you try again")
+    return {}
+
+
+def _away(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass

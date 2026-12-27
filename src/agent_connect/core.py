@@ -235,6 +235,7 @@ _APPS: Dict[str, str] = {
     "codex": "agent_connect.adapters.codex:CodexAdapter",
     "omp": "agent_connect.adapters.omp:OmpAdapter",
     "t3": "agent_connect.adapters.t3:T3Adapter",
+    "tern": "agent_connect.adapters.tern:TernAdapter",
 }
 _ALIASES = {"antigravity": "agy", "t3code": "t3", "t3-code": "t3", "oh-my-pi": "omp", "ohmypi": "omp"}
 
