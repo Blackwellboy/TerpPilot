@@ -163,7 +163,7 @@ class Bell:
             u.PostThreadMessageW(self.tid, 0x12, 0, 0)
 
 
-TEXT_ONLY = "This guide is text-only. Open a view with named controls, or choose a model that can see pictures in Settings."
+TEXT_ONLY = "I can't lead you there with a text-only guide. Open a view with named controls or choose a model in Settings that can see pictures."
 NO_PICTURE = "I couldn't place a pointer from this window. Try a view with named controls."
 
 
