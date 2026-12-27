@@ -326,14 +326,14 @@ struct MCPSession {
             Task { @MainActor in self?.hear(current) }
         }
         ears.serverHeard = { [weak self] phrase, age in self?.receive(phrase, age: age) }
-        ears.broke = { [weak self] why in self?.hangUp(); self?.tell(why, bad: true) }
+        ears.broke = { [weak self] why in self?.hangUp(); self?.speechFailure(why) }
         ears.onServerNotice = { [weak self] note, age in
             Task { @MainActor in
                 guard let self, self.ears.age == age else { return }
                 self.beginning.discardBefore(age)
                 if self.receipt?.age != age { self.receipt = nil; self.tried = "" }
                 if self.phase == .holding { self.sub = self.ui("I couldn't hear that. Use the buttons to answer."); return }
-                self.put(note)
+                self.put(GermanText.speechNotice(note, language: self.tongue).text)
             }
         }
         applySpeechServer()
@@ -685,7 +685,7 @@ struct MCPSession {
                 clearPen(); endAfter = false; settling = false
                 if phase == .opening { phase = .asleep }
                 if released && error is CancellationError { put(ui("Hold the key until Dictating appears, then speak and release.")) }
-                else { tell((error as? Down)?.description ?? ui("The microphone could not be opened.", "Le microphone n'a pas pu être ouvert."), bad: true) }
+                else { speechFailure((error as? Down)?.description ?? "The microphone could not be opened.") }
             }
             opening = false
             permits.look()
@@ -1011,9 +1011,7 @@ struct MCPSession {
         if !busy, !speaking, !locked, !talking, !late.isEmpty {
             let notices = late
             late = []
-            put(notices.map(\.text).joined(separator: ". "))
-            let current = voice.currentNotices(notices)
-            if !current.isEmpty { speak(current, by: noticeVoice) }
+            showNotices(notices)
         }
         if endingDictation != round, !awaitingStop, !heard.isEmpty, open, !muted, !speaking, !ears.transcribing, receipt === ears.latest {
             let still = Date().timeIntervalSince(changedAt)
@@ -1395,7 +1393,7 @@ struct MCPSession {
             } catch is Halt {} catch {
                 await MainActor.run {
                     guard self.sheet == mine, !self.locked, !held || call == self.round else { return }
-                    self.tell("\(error)".capital + ".", bad: true, aloud: self.wrong(book) && captured == self.voice.replyID)
+                    self.tell("\(error)".capital + ".", bad: true, aloud: self.wrong(book) && captured == self.voice.replyID, by: .en)
                 }
             }
         }
@@ -1684,7 +1682,7 @@ struct MCPSession {
         overlay.rest()
         let speech = speakReceipt(o.resultSpeech(redirected: instead), by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
         let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits
-        late += left.lost.map { ($0, jobVoice) }
+        late += left.lost.map { Voice.Notice(text: $0, language: .en, reply: prefs.speaks && !quiet ? jobVoice : nil) }
         past = (goal, o, mending, Date(), speech)
         if let m = fixing, instead, let i = waiting.firstIndex(where: { $0.goal == m.goal }) { waiting[i].fix = Slips.fix(goal, steps: o.steps, granted: o.granted, over: isOver(o), exact: m.exact, before: mending) }
         fixing = nil; instead = false
@@ -1757,7 +1755,7 @@ struct MCPSession {
         cancelMCPStart()
         for w in watches where (cancelActions ? w.canAct : w.presses) { remove(w) }
         for n in waiting { n.after?.drop() }
-        for lost in Turns.lost(waiting) { late.append((lost, nil)) }
+        for lost in Turns.lost(waiting) { late.append(.init(text: lost, language: .en, reply: nil)) }
         waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; tried = ""; aiming = nil
         if !keepingSpeech { receipt = nil; if open { ears.cut() } }
         if pen { hangUp() }
@@ -1950,7 +1948,10 @@ struct MCPSession {
     /// The trigger has fired. Time spent behind another task or dictation
     /// counts from here, not from when the watch or schedule was created.
     func enqueueDue(_ goal: String, after watch: Watch? = nil) {
-        guard !locked else { late.append((ui("I did not do this, because the Mac was locked: \(goal.cut(80))", "Je n'ai pas fait cela, car le Mac était verrouillé : \(goal.cut(80))"), voice.replyID)); return }
+        guard !locked else {
+            announce(ui("I did not do this, because the Mac was locked: \(goal.cut(80))", "Je n'ai pas fait cela, car le Mac était verrouillé : \(goal.cut(80))"), from: voice.replyID, by: noticeVoice)
+            return
+        }
         waiting.append(Next(goal: goal, after: watch, due: watch == nil, accepted: .now, reply: replyOwner))
     }
 
@@ -1982,9 +1983,13 @@ struct MCPSession {
 
     private func put(_ l: String, _ s: String = "") { line = l; sub = s; yours = false; took = ""; shownAt = Date() }
     private var noticeVoice: Tongue { tongue == .fr ? .fr : .en }
-    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true, by language: Tongue = .en) {
+    private func speechFailure(_ reason: String) {
+        let notice = GermanText.speechNotice(reason, language: tongue)
+        tell(notice.text, bad: true, by: notice.voice)
+    }
+    private func tell(_ text: String, bad: Bool = false, aloud: Bool = true, by language: Tongue? = nil) {
         failed = bad; put(text)
-        if aloud { speak(text, by: language) }
+        if aloud { speak(text, by: language ?? noticeVoice) }
     }
     private func speakReceipt(_ text: String?, by who: Tongue, localOnly: Bool) -> UUID? {
         defer { approvalVoice = nil }
@@ -2038,18 +2043,23 @@ struct MCPSession {
     }
     @ObservationIgnored private var askingKnacks = false
     @ObservationIgnored private var askedKnacks = Date.distantPast
-    @ObservationIgnored private var late: [(text: String, voice: UUID?)] = []
+    @ObservationIgnored private var late: [Voice.Notice] = []
     private func ring(_ a: Alarm) {
         for k in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 1.1) { NSSound(named: "Glass")?.play() } }
         let what = a.what.isEmpty ? ui("Your timer is done", "Votre minuteur est terminé") : a.what.hasPrefix("to ") ? ui("Time \(a.what)", "C'est le moment : \(a.what)") : ui("Time for \(a.what)", "C'est l'heure : \(a.what)")          // "Time to call mom"
-        announce(what, from: voice.replyID)
+        announce(what, from: voice.replyID, by: noticeVoice)
     }
     private var wakeInput: Bool { ears.pendingSpeech || beginning.waiting() }
     /// Leave a wake follow-up and its pending reply ahead of unrelated announcements.
     private var talking: Bool { pen || !heard.isEmpty || woken && (wakeInput || !voice.wakeReplies.isEmpty) }
-    private func announce(_ what: String, from captured: UUID) {
-        if busy || speaking || locked || talking { late.append((what, prefs.speaks && !quiet ? captured : nil)) }
-        else { put(what); if captured == voice.replyID { speak(what, by: noticeVoice) } }
+    private func announce(_ what: String, from captured: UUID, by language: Tongue = .en) {
+        let notice = Voice.Notice(text: what, language: language, reply: prefs.speaks && !quiet ? captured : nil)
+        if busy || speaking || locked || talking { late.append(notice) }
+        else { showNotices([notice]) }
+    }
+    private func showNotices(_ notices: [Voice.Notice]) {
+        put(notices.map(\.text).joined(separator: ". "))
+        if prefs.speaks && !quiet { voice.sayNotices(notices, voice: prefs.voice, speed: prefs.voiceSpeed) }
     }
 
     // MARK: from the window
@@ -2330,7 +2340,7 @@ final class Brains: @unchecked Sendable {
         old.forEach { $0.close() }
     }
     private func change(_ p: Preferences) -> [Brain] {
-        let same = p.sameBrain(as: prefs)
+        let same = p.sameBrain(as: prefs) && (p.brain != .apple || p.language == prefs.language)
         prefs = p
         return same ? [] : drop()
     }
@@ -2344,7 +2354,7 @@ final class Brains: @unchecked Sendable {
         let rules = own ?? (thinking ? Prompts.thinker : Prompts.planner), once = own != nil
         if let no = p.brain.missing { throw Down(no) }
         switch p.brain {
-        case .apple: return AppleBrain(plans: !thinking)
+        case .apple: return AppleBrain(plans: !thinking, language: p.language)
         case .chatgpt: return CodexBrain(model: p.chatgptModel.isEmpty ? nil : p.chatgptModel, rules: rules, web: web)
         case .claude:
             let role: ClaudeBrain.Role = checking ? .check : (thinking ? .questions : .steps)

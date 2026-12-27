@@ -75,6 +75,32 @@ public enum GermanText {
         "Tell Terp what to do": "Indiquez à Terp ce qu’il doit faire",
     ]
 
+    // Only the fixed microphone and recognition notices emitted by Ears.
+    private static let frenchSpeech: [String: String] = [
+        "Allow the microphone in System Settings, Privacy & Security, then try again.": "Dans Réglages Système, ouvrez Confidentialité et sécurité, puis Microphone. Autorisez TerpPilot à utiliser le micro et réessayez.",
+        "No microphone found. Plug one in, then try again.": "Aucun micro détecté. Branchez-en un et réessayez.",
+        "The microphone could not be opened.": "Impossible d’activer le micro.",
+        "I couldn't read the microphone. Try again.": "Impossible de capter le son du micro. Réessayez.",
+        "I stopped hearing you. Try again.": "Je ne vous entends plus. Réessayez.",
+        "I couldn't finish hearing that. Please try again.": "Je n’ai pas entendu la fin de votre demande. Réessayez.",
+        "Speech took too long to start. I couldn't keep the whole phrase. Please try again.": "La reconnaissance vocale a mis trop de temps à démarrer. Je n’ai pas pu garder toute la phrase. Réessayez.",
+        "I couldn't clear the previous window's speech hints. Please start a new call.": "Impossible d’effacer les suggestions de reconnaissance vocale de la fenêtre précédente. Relancez l’appel.",
+        "This Mac cannot turn speech into text by itself. You can still type.": "Ce Mac ne peut pas transcrire votre voix en local. Vous pouvez toujours écrire au clavier.",
+        "macOS cannot turn spoken French into text on this Mac. You can still type, or choose another language in Settings.": "Sur ce Mac, macOS ne peut pas transcrire le français. Vous pouvez écrire au clavier ou choisir une autre langue dans les réglages.",
+        "macOS couldn't prepare the French speech model. Check your internet connection and start Talk again. You can still type.": "macOS n’a pas pu préparer la reconnaissance vocale en français. Vérifiez votre connexion Internet et relancez « Parler ». Vous pouvez toujours écrire au clavier.",
+        "French speech is not available on this Mac.": "La reconnaissance vocale en français n’est pas disponible sur ce Mac.",
+        "The speech model did not load.": "Le modèle de reconnaissance vocale n’a pas pu se charger.",
+        "Apple speech recognition is unavailable.": "La reconnaissance vocale d’Apple n’est pas disponible.",
+        "Too much speech was waiting. Please repeat the request.": "Trop de paroles étaient en attente de transcription. Répétez votre demande.",
+        "The speech server failed. Using Apple speech recognition for now.": "Le serveur de transcription ne répond plus. J’utilise la reconnaissance vocale d’Apple pour le moment.",
+        "Apple could not transcribe that speech. Please repeat the request.": "Apple n’a pas pu transcrire vos paroles. Répétez votre demande.",
+    ]
+
+    public static func speechNotice(_ text: String, language: Tongue) -> (text: String, voice: Tongue) {
+        guard language == .fr, let translated = frenchSpeech[text] else { return (text, .en) }
+        return (translated, .fr)
+    }
+
     /// The caller supplies a fixed UI string. Never pass a transcript or a model reply here.
     public static func localize(_ text: String, language: Tongue) -> String {
         if language == .fr { return french[text] ?? text }

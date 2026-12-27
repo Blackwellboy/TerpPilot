@@ -277,9 +277,17 @@ final class Shortcut {
         hush()
     }
 
-    func currentNotices(_ notices: [(text: String, voice: UUID?)]) -> String {
-        let current = replyID
-        return notices.compactMap { $0.voice == current ? $0.text : nil }.joined(separator: ". ")
+    // Keep the language of the words as written, even across a change of settings.
+    struct Notice {
+        let text: String
+        let language: Tongue
+        let reply: UUID?
+    }
+
+    func sayNotices(_ notices: [Notice], voice: String, speed: Double) {
+        for notice in notices where notice.reply == replyID {
+            say(notice.text, voice: voice, notice.language, speed: speed)
+        }
     }
 
     func result(_ text: String, from captured: UUID?, voice: String, _ t: Tongue, speed: Double,
@@ -351,7 +359,7 @@ final class Shortcut {
 
     private func speakLocal(_ clean: String, voice: String, _ t: Tongue, speed: Double) {
         #if DEBUG
-        if let localForTest { localForTest(clean); return }
+        if let localForTest { localForTest(clean, t); return }
         #endif
         let u = AVSpeechUtterance(string: clean)
         u.voice = Self.best(voice, t)
@@ -406,7 +414,7 @@ final class Shortcut {
     }
 
     #if DEBUG
-    var localForTest: ((String) -> Void)?
+    var localForTest: ((String, Tongue) -> Void)?
     var playbackForTest: ((String, String, String, @escaping (Bool) -> Void) -> Task<Void, Never>)?
     #endif
 
