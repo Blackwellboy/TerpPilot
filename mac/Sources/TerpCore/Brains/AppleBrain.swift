@@ -221,7 +221,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     }
 
     /// Its plan as the same lines the larger brains write.
-    static func lines(_ moves: [Move], _ all: [Control], _ windows: [Window] = []) -> [[String: Any]] {
+    static func lines(_ moves: [Move], _ all: [Control], _ windows: [Window] = [], language: Tongue = .en) -> [[String: Any]] {
         var out: [[String: Any]] = [], checks: [[String: Any]] = [], pressed = false
         for m in moves {
             switch m.action {
@@ -243,7 +243,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 return out + [["do": "window", "window": w.number, "say": "Here it is."]]
             case "tell me when": return out + [["do": "watch", "shows": m.text.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”'."))], ["do": "done"]]
             case "ask user": return out + [["do": "ask", "say": m.text.isEmpty ? "What exactly should I do?" : m.text]]
-            default: return out + [["do": "fail", "say": "That is more than the small model on this Mac can plan. Choose another brain in Settings for jobs like this."]]
+            case "cannot": return out + [["do": "fail", "say": AppleNotice.noAction.text(language)]]
+            default: return out + [["do": "fail", "say": AppleNotice.unusable.text(language)]]
             }
         }
         // It only says what was seen to happen, not what the model thinks of it.
@@ -334,7 +335,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                     plan = Self.told(Self.timed(plan, bare, near), bare)
                 }
                 out = Self.odd(plan, bare, said) != nil ? [["do": "ask", "say": AppleNotice.unclear(bare.cut(60)).text(language)]]
-                    : Self.left(plan, bare, title).map { [["do": "ask", "say": AppleNotice.omitted($0).text(language)]] } ?? Self.lines(plan, all, open)
+                    : Self.left(plan, bare, title).map { [["do": "ask", "say": AppleNotice.omitted($0).text(language)]] } ?? Self.lines(plan, all, open, language: language)
             }
             let lines = out.map { Step($0).description }.joined(separator: "\n") + "\n"
             onText(lines)

@@ -26,6 +26,25 @@ import Testing
     }
 }
 
+@Test func aMissingActionIsNotAContextLimit() {
+    let missing = AppleBrain.Move(action: "cannot")
+    let field = AppleBrain.Control(id: 1, kind: "field", name: "Name", on: false)
+    for language in [Tongue.en, .fr] {
+        let lines = AppleBrain.lines([missing], [], language: language)
+        #expect(lines.count == 1)
+        #expect(lines.first?["do"] as? String == "fail")
+        #expect(lines.first?["say"] as? String == AppleNotice.noAction.text(language))
+        #expect(AppleNotice.noAction.text(language) != AppleNotice.tooLong.text(language))
+        let partial = AppleBrain.lines([.init(action: "write", control: "Name", text: "Mia"), missing], [field], language: language)
+        #expect(partial.compactMap { $0["do"] as? String } == ["set", "fail"])
+        #expect(partial.first?["value"] as? String == "Mia")
+        #expect(partial.last?["say"] as? String == AppleNotice.noAction.text(language))
+    }
+    let quoted = AppleNotice.noAction.text(.en)
+    let question = AppleBrain.lines([.init(action: "ask user", text: quoted)], [], language: .fr)
+    #expect(question.first?["say"] as? String == quoted)
+}
+
 @Test func frenchAppleNoticeIsLocalToThePlanner() {
     let failure = "Problem: these checks do not hold."
     #expect(AppleBrain.ending(failure, language: .fr)?["say"] as? String == AppleNotice.unverified.text(.fr))

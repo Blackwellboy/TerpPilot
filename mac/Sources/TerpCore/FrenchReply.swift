@@ -2,7 +2,7 @@
 /// same question verbatim, so keep its words out of the localization path.
 enum AppleNotice: Sendable {
     case unclear(String), omitted(String)
-    case tooLong, failed, busy, unusable, refused, unverified
+    case noAction, tooLong, failed, busy, unusable, refused, unverified
 
     func text(_ language: Tongue) -> String {
         let french = language == .fr
@@ -14,6 +14,9 @@ enum AppleNotice: Sendable {
         case .omitted(let part):
             return french ? "Je n’ai encore rien fait. J’aurais oublié « \(part) ». Pouvez-vous reformuler votre demande ou la dire en deux fois ?"
                 : "I did nothing yet, because I would have left out “\(part)”. Can you say it another way, or in two parts?"
+        case .noAction:
+            return french ? "Je n’ai pas trouvé comment faire dans cette fenêtre. Ouvrez l’application concernée ou précisez le bouton ou le champ à utiliser."
+                : "I couldn’t find a way to do that in this window. Open the relevant app or name the button or field to use."
         case .tooLong:
             return french ? "Le modèle de ce Mac a atteint sa limite. Essayez un autre modèle dans les réglages."
                 : "That is too much for the model on this Mac. Choose another brain in Settings for bigger jobs."
