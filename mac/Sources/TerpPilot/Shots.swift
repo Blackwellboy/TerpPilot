@@ -390,6 +390,40 @@ import TerpCore
         DispatchQueue.main.asyncAfter(deadline: .now() + 55) { print("BAD  too slow: \(t.phase) “\(t.line)” “\(t.sub)” question “\(t.question)”"); exit(3) }
         func check(_ what: String, _ ok: Bool) { print(ok ? "ok  " : "BAD ", what); if !ok { bad += 1 } }
         modelChoices(check)
+        let watched = Assistant(store: Store(folder: dir.appendingPathComponent("setup-watch")))
+        watched.prefs.ready = true
+        watched.pretend(.asleep, open: false, "", watches: [Watch(picture: "Ready", "Build", goal: "open Calculator")])
+        watched.restartSetup()
+        check("a pending watch blocks setup changes", watched.prefs.ready && watched.setupOriginal == nil)
+        let beforeSetup = t.prefs
+        t.restartSetup()
+        t.prefs.liveVoice = true
+        check("rerunning setup preserves saved choices until finished", !t.prefs.ready && t.store.load("settings", Preferences()) == beforeSetup)
+        t.stageKey("anthropic", "unsaved-test-value")
+        let replySlot = Keychain.speechVoice(SpeechServer.grok)
+        t.stageKey(replySlot, "")
+        t.prefs.speechServer.ttsEnabled = false
+        check("explicit reply key deletion survives switching off the voice", t.setupRemovals == [replySlot])
+        let lookupRevision = t.setupRevision
+        check("setup stages a key before confirmation", t.pendingKey("anthropic") == "unsaved-test-value")
+        t.cancelSetup()
+        check("cancel drops key edits and invalidates in-flight model discovery", t.pendingKey("anthropic") == nil && t.setupRemovals.isEmpty && lookupRevision != t.setupRevision)
+        check("cancel restores the current setup", t.prefs == beforeSetup && t.setupOriginal == nil)
+        t.restartSetup()
+        t.prefs.speechServer.ttsAddress = SpeechServer.grok
+        t.prefs.speechServer.ttsEnabled = true
+        t.stageKey(replySlot, "test-only")
+        t.stageKey("anthropic", "")
+        var attemptedSlots: [String] = []
+        t.completeSetup { slot, _ in attemptedSlots.append(slot); return slot != "anthropic" }
+        check("failed removal blocks voice activation", attemptedSlots == ["anthropic"] && t.setupError != nil && !t.prefs.ready)
+        t.cancelSetup()
+        check("failed confirmation can be discarded", t.prefs == beforeSetup && t.pendingKey(replySlot) == nil)
+        t.restartSetup()
+        t.prefs.liveVoice = true
+        t.completeSetup()
+        check("confirm commits the new setup", t.prefs.ready && t.store.load("settings", Preferences()).liveVoice)
+        t.prefs = beforeSetup
         localTools(check)
         localGuides(check)
         check("guide loading starts off in the app's own folder", t.guides == .off &&
