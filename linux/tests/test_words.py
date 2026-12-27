@@ -154,6 +154,31 @@ def test_a_pause_before_the_verb(lead, expected):
     assert words.stump(expected + " open Notes") is None
 
 
+@pytest.mark.parametrize("lead", ["Play a song by", "HEY, Terp, could you play music BY", "Would you mind", "Remind me tomorrow"])
+def test_unfinished_requests_keep_listening(lead):
+    assert words.continuable(lead + "?") and words.stump(lead) and words.settles(lead) > 1.5
+    assert words.is_stop(lead + ". Stop!")
+    for rest in ("Stop!", "never mind", "hang up", "yes", "No, open Files", "Actually, pause", "I meant open Notes", "What time is it?"):
+        assert words.whole(lead, rest) == rest
+    assert words.whole("Type", lead) == "Type " + lead
+    assert words.dictated(lead) == lead and not words.continuable("Type " + lead)
+    assert not words.continuable(f"“{lead}”")
+
+
+@pytest.mark.parametrize("action", ["call Ada", "send the invoice", "delete the draft", "write the report", "lock the PC"])
+def test_a_reminder_does_not_become_an_immediate_command(action):
+    assert words.whole("Remind me tomorrow.", action) == "Remind me tomorrow to " + action
+    assert words.whole("Remind me tomorrow.", "Actually, " + action) == "Actually, " + action
+
+
+def test_by_needs_an_artist_only_in_a_request():
+    assert words.whole("PlAy MUSIC by…", "Björk.") == "PlAy MUSIC by Björk."
+    for order in ("Open Files", "Please send the email", "Lock my PC", "Take a screenshot", "Save this file", "Next"):
+        assert words.whole("Play a song by", order) == order
+    for text in ("Who is this song by?", "Who’s it by?", "When is it due by?", "Play a song by Adele.", "Play As Time Goes By", "Play.", "Remind me tomorrow to call Ada."):
+        assert not words.continuable(text) and not words.stump(text)
+
+
 def test_want_you_to_across_pauses():
     assert words.whole("I want you", "to open Notes") == "I want you to open Notes"
     assert words.whole("I want you", "um") == "I want you"

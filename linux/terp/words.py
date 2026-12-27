@@ -82,7 +82,7 @@ def is_stop(text: str) -> bool:
     # A pause can leave both sentences in one transcript. "Can you cancel"
     # without a break may still be the beginning of "Can you cancel the timer?".
     if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:stop|cancel|never ?mind)[.!… ]*$", text):
-        if starter(text[:m.start()]):
+        if waiting_for_more(text[:m.start()]):
             return True
     if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
         return False
@@ -196,10 +196,15 @@ _HALF = re.compile(r"(?i)(?:\.\.+|…)\W*$|\b(?:and|or|but|so|because|then|to|th
 _WISH = re.compile(r"(?i)^\W*i(?:['’]d like| want| need| would like)\b")
 _TELLING = re.compile(r"(?i)^\W*(?:(?:so|well|okay|ok|and|hey|um|also|but)\W+)*(?:i|i['’]m|i['’]ve|i['’]ll|we|we['’]re|we['’]ve|my|our|there['’]s|there|it|it['’]s|he|she|they|this|that|the|actually|basically)\b")
 _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
-_FRAME = r"(?:(?:can|could|would|will) you|i (?:want|need) you(?: to)?|how about)"
+_FRAME = r"(?:(?:can|could|would|will) you|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
-_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|stop|cancel|type|write)\b")
-_BEGUN = re.compile(rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
+_QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
+_BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
+# Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
+_MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
+_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
+_BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
 _TINY = frozenset("hi no ok up go on in so do yo ya me we it ai tv pc hm x ja si oui".split())
 _HUMS = re.compile(r"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+")
@@ -219,12 +224,17 @@ def settles(text: str) -> float:
 
 def starter(text: str) -> bool:
     """A lead-in without the request itself. A quote or a longer sentence isn't one."""
-    return bool(_STARTER.fullmatch(clean(text)) and not re.search(r"""['‘’"“”«»「」『』]""", text))
+    return bool(_STARTER.fullmatch(clean(text)) and not _QUOTE.search(text))
+
+
+def waiting_for_more(text: str) -> bool:
+    """A lead-in or a request still waiting for its subject, even after a full stop."""
+    return starter(text) or bool(_MISSING.fullmatch(clean(text)) and not _QUOTE.search(text))
 
 
 def continuable(text: str) -> bool:
-    """A spoken lead-in or an unfinished verb that whole() can join."""
-    return starter(text) or bool(_BEGUN.fullmatch(clean(text)))
+    """A phrase that whole() can join to the next one."""
+    return waiting_for_more(text) or bool(_BEGUN.fullmatch(clean(text)))
 
 
 def typing_start(text: str) -> str | None:
@@ -239,7 +249,7 @@ def stump(text: str) -> str | None:
     t = " ".join(w)
     if m := _BEGUN.fullmatch(t):
         return m[1][0].upper() + m[1][1:] + " what?"
-    if starter(text):
+    if waiting_for_more(text):
         return "Go on?"
     if _HALF.search(text) and len(w) < 3 and set(w) <= _LINKS or _HUMS.fullmatch(t):
         return "Say that again?"
@@ -251,10 +261,18 @@ def stump(text: str) -> str | None:
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
     before, after = clean(begun), clean(rest)
-    first = begun.strip(" .,…!?:-–—")
-    if starter(begun):
-        if not after or _RESTART.match(after) or is_stop(rest) or is_goodbye(rest) or verdict(rest):
+    first = begun.strip().strip(" .,…!?:;-–—")
+    if waiting_for_more(begun):
+        if not after or is_stop(rest) or is_goodbye(rest) or verdict(rest):
             return rest
+        missing = _MISSING.fullmatch(before)
+        # A verb after "Remind me tomorrow" is normally the reminder,
+        # not permission to call, send, or delete something right now.
+        reminder = bool(missing and missing["reminder"])
+        if _RESTART.match(after) and not (reminder and re.match(r"^(?:type|write)\b", after)):
+            return rest
+        if missing and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
+            return first + " to " + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun
         # Supply a missing "to" only before an action, never before a literal or an answer.

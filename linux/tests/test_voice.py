@@ -25,17 +25,25 @@ def test_done_soon(text):
     assert ears.patience(text) <= .7
 
 
+def test_a_comma_after_a_short_command():
+    assert ears.patience("Send it now,") >= 1.1
+    assert ears.patience("Send it now.") == ears.patience("Stop,") == .3
+
+
 @pytest.mark.parametrize("text", ["Send it to the", "Open the mail and", "Remind me", "Search for", "Write a message to Priya that says", "Set a timer", "Tell Omar", "I want to,", "Rename the file"])
 def test_more_to_come(text):
     assert ears.patience(text) >= 1.1
 
 
-@pytest.mark.parametrize("text", ["I want you.", "Can you?", "How about?", "Could you please…"])
+@pytest.mark.parametrize("text", ["I want you.", "Can you?", "How about?", "Could you please…", "Would you mind?",
+                                  "Play a song by.", "Can you play music by?", "Remind me tomorrow."])
 def test_pause_before_a_request(text):
     assert 1.5 < ears.patience(text) <= 2
 
 
-@pytest.mark.parametrize("text", ["I want you to open Notes.", "Can you open Notes?", "How about tomorrow?", "Type I want you.", "Cancel!"])
+@pytest.mark.parametrize("text", ["I want you to open Notes.", "Can you open Notes?", "How about tomorrow?", "Type I want you.", "Cancel!",
+                                  "Play.", "Play music.", "Play a song by Adele.", "Who is this song by?", "Who’s it by?", "When is it due by?",
+                                  "Would you mind pausing that?", "Remind me tomorrow to call Ada.", "Type play music by."])
 def test_complete_requests_stay_quick(text):
     assert ears.patience(text) <= .7
 
@@ -233,8 +241,9 @@ def test_waits_when_it_trails_off(hearing):
     assert until(lambda: [x for x in got if x[1]]) == [("Send it to the printer.", True)]
 
 
-@pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?")])
-def test_continues_after_a_pause_before_the_verb(hearing, lead, complete):
+@pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?"),
+                                           ("Play a song by.", "Play a song by Adele."), ("Remind me tomorrow.", "Remind me tomorrow to call Ada.")])
+def test_continues_after_a_pause(hearing, lead, complete):
     e, got = hearing(lambda s: lead if s < 2 else complete)
     feed(e, sound(1, .0005) + sound(1, .1) + sound(1.1, .0005) + sound(.8, .1) + sound(1.5, .0005))
     assert (lead, False) in got

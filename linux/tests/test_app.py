@@ -685,6 +685,12 @@ def test_routine_ends_with_what_fails(terp):
     ("Can you?", "open Spotify", "Can you open Spotify"),
     ("I want you…", "open Spotify", "I want you to open Spotify"),
     ("How about", "play a song", "How about play a song"),
+    ("Would you mind?", "pausing that", "Would you mind pausing that"),
+    ("Play a song by.", "Adele", "Play a song by Adele"),
+    ("Can you play music by?", "Nina Simone", "Can you play music by Nina Simone"),
+    ("Remind me tomorrow…", "to call Ada", "Remind me tomorrow to call Ada"),
+    ("Remind me tomorrow.", "send the invoice", "Remind me tomorrow to send the invoice"),
+    ("Remind me tonight", "delete the draft", "Remind me tonight to delete the draft"),
     ("Open", "the browser", "Open the browser"),
     ("Type", "Can you", "Type Can you"),
 ])
@@ -698,6 +704,16 @@ def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole)
     say(terp, rest)
     assert until(lambda: terp.pilot.ran) and idle(terp)
     assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
+
+
+@pytest.mark.parametrize("start,rest", [("Play music by", "Actually, pause"), ("Remind me tomorrow", "No, open Notes")])
+def test_correction_replaces_an_unfinished_request(terp, start, rest):
+    call(terp)
+    say(terp, start)
+    assert until(lambda: terp.begun) and not terp.pilot.ran
+    say(terp, rest)
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert not terp.begun and terp.pilot.ran == [rest]
 
 
 @pytest.mark.parametrize("change,prefix,final", [
@@ -899,6 +915,8 @@ def test_half_a_sentence_is_done_early_and_once(terp):
 
 @pytest.mark.parametrize("prefix,suffix", [
     ("Play a song", " by Nina Simone"),
+    ("Play music", " by Adele"),
+    ("Could you play music", ""),
     ("Could you play a song", " called Blue Sky"),
     ("Play a song", ""),
 ])
@@ -967,6 +985,16 @@ def test_dictation(terp):
     assert until(lambda: terp.d.s.row(1).value == "Dear Ada ")
     say(terp, "done")
     assert until(lambda: not terp.state()["dictating"]) and terp.pilot.ran == []
+
+
+def test_unfinished_requests_in_dictation_are_literal(terp):
+    call(terp)
+    say(terp, "start dictation")
+    assert until(lambda: terp.state()["dictating"])
+    say(terp, "Play music by")
+    say(terp, "Remind me tomorrow")
+    assert until(lambda: terp.d.s.row(1).value == "Play music by Remind me tomorrow ")
+    assert not terp.begun and not terp.pilot.ran
 
 
 def test_chinese_dictation_and_scratch_that(terp):
