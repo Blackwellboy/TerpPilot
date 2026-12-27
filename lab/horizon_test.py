@@ -1400,6 +1400,59 @@ class Turns(unittest.TestCase):
                 if not block:
                     self.assertFalse(p.verified_edits(w))  # only the second tab is visible
 
+    def test_once_added_during_planning_keeps_the_git_bash_confirmation(self):
+        for allow in (True, False):
+            with self.subTest(allow=allow):
+                w = rig.Native(dict(role="Text", label="$"), app="mintty.exe", title="Git Bash", url="")
+                w.heard, w.look, w.ocr = w.did.append, w.read, "me@pc ~/work (main)\n$"
+                w.busy = lambda: False
+                def plan(_):
+                    if not w.did and len(p.brain.prompts) <= 2:
+                        return [dict(do="type", text="git status\n")]
+                    return [dict(do="ask", say="What next?")]
+                p, d = planner(w, plan)
+                p.approve = Mock(return_value=allow)
+                final = lambda *_: ("Run git status once", True)
+                shell = dict(who=["bash"], raw=True, mute=False, why="")
+                with patch.object(pilot.native, "kind", return_value="mintty"), \
+                        patch.object(pilot.terminal, "inside", return_value=shell), \
+                        patch.object(pilot.terminal, "at_work", return_value=False):
+                    result = p.run("Run git status", w, pilot.LOCAL_TURNS, d, head=final)
+                self.assertEqual(p.approve.call_count, 1, result["say"])
+                self.assertIn("git status", p.approve.call_args.args[0])
+                self.assertEqual(w.did, ["git status\n"] if allow else [], result["say"])
+
+    def test_count_supplied_after_planning_uses_the_field_after_tab(self):
+        final = "Type OK once in each field."
+        for source in ("head", "second", "late"):
+            with self.subTest(source=source):
+                w = rig.Page(dict(role="Edit", label="First", focused=True), dict(role="Edit", label="Second"))
+                def key(name):
+                    self.assertEqual(name.lower(), "tab")
+                    w.advance = True                 # the old snapshot still points at First
+                def read():
+                    if getattr(w, "advance", False):
+                        w.rows[1]["focused"], w.rows[2]["focused"] = False, True
+                    return w
+                def write(text, *args):
+                    row = w.cursor()
+                    w.did.append(row["label"])
+                    row["value"] += text
+                w.key, w.read, w.write = key, read, write
+                def plan(_):
+                    enter = dict(do="type", text="OK")
+                    if len(p.brain.prompts) > 3:
+                        return [dict(do="ask", say="No more actions.")]
+                    return [dict(enter), dict(do="key", keys="Tab"), dict(enter), dict(enter)]
+                p, d = planner(w, plan)
+                reply = lambda *_: (final, True)
+                args = {source: reply if source == "head" else Mock(side_effect=[final] + [None] * 12)}
+                result = p.run("Type OK", w, pilot.LOCAL_TURNS, d, **args)
+                self.assertEqual(w.did, ["First", "Second"], result["say"])
+                self.assertEqual([row["value"] for row in w.body], ["OK", "OK"])
+                self.assertEqual(result["status"], "ask")
+                self.assertIn("Which window and field", result["say"])
+
     def test_counted_stream_waits_for_the_add_flag(self):
         w = rig.Page(dict(role="Edit", label="Summary", value="Draft", focused=True))
         payload = " Add this sentence and keep all the original text in the field." * 2

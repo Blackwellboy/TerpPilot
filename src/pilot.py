@@ -3051,17 +3051,21 @@ class TerpPilot:
                 lay[:] = len(self.steps), {int(n) for n in re.findall(r"\d+", said.rpartition(" can be: ")[2])}
             return said
 
-        counted_fields = local and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I)
+        def counted_fields():
+            # The final words may add or remove a count after planning starts.
+            return local and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I)
+
+        remember_fields = local and (head or second or late or counted_fields())
         observed_fields = set()
         which_edit = "I left that field alone. Which window and field should I use, and how many times should I add the text?"
-        if counted_fields:
+        if remember_fields:
             for previous in first_look.values():
                 if previous.snapshot is not None:
                     observed_fields.update(horizon.Progress.field_labels(previous.rows))
 
         def met(window, here=True):
             """This is how the brain knows it now. here: this is the one it works in."""
-            if counted_fields:
+            if remember_fields:
                 observed_fields.update(horizon.Progress.field_labels(window.rows))
             seen = first_look.setdefault(window.at["window_id"], Window(None, 0, 0))
             if seen.snapshot is None:
@@ -3673,7 +3677,14 @@ class TerpPilot:
                         if guard:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
-                        counted_edit = counted_fields and not game and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
+                        # A console line goes through terminal approval. Git Bash
+                        # exposes a picture, with no focused field to reserve.
+                        counted_edit = (progress and not game
+                                        and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
+                                        and counted_fields())
+                        if counted_edit and step["do"] == "type":
+                            counted_edit = not (getattr(self.window, "term", None)
+                                                or native.kind(self.window.at["window_id"]) == terminal.MINTTY)
                         prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_edit else None
                         if prior and progress.already_inserted(goal, step, prior, actions, observed_fields):
                             self.drop()
