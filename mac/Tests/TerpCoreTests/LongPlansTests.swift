@@ -711,18 +711,31 @@ import Testing
         #expect(s.pressed.isEmpty && s.rows[1].selected == false)
     }
 
-    @Test(arguments: ["restore", "resume", "cycle", "stall", "unverified", "replaced", "disabled", "unknown group"])
+    @Test(arguments: ["restore", "resume", "cycle", "stall", "unverified", "replaced", "disabled", "unknown group",
+                      "default", "default cycle", "default other group", "default unverified"])
     func aVerifiedShippingChoiceCanBeRestoredOnceWithoutRenewingTheBudget(_ mode: String) async {
         let s = instanceForm()
         s.rows[1].label = "Standard"
         s.rows[2].label = "Express"
+        s.rows[1].selected = mode.hasPrefix("default")
         if mode != "unknown group" {
             s.rows[1].radioGroup = 20
-            s.rows[2].radioGroup = 20
+            s.rows[2].radioGroup = mode == "default other group" ? 21 : 20
         }
         s.onPress = { page, row in
             page.rows[1].selected = row.id == 2
             page.rows[2].selected = row.id == 3
+            if mode == "default unverified", page.pressed == [2] {
+                // The first read lost the selection. A later view showing
+                // Standard again must not retroactively verify that press.
+                page.onRead = { first in
+                    first.rows[1].selected = nil
+                    first.onRead = { next in next.rows[1].selected = true; next.onRead = { _ in } }
+                }
+            }
+            if mode == "default", page.pressed == [2, 3, 2] {
+                page.rows.append(Row(id: 6, kind: .text, label: "Standard quote updated", web: true))
+            }
             guard row.id == 3 else { return }
             if mode == "unverified" { page.rows[0].value = "another draft" }
             // A later look may contradict the verified transition to Express.
@@ -737,12 +750,15 @@ import Testing
         let look = #"{"do":"look"}"#
         let standard = #"{"do":"click","id":2,"on":"Standard"}"# + "\n" + look
         let express = #"{"do":"click","id":3,"on":"Express"}"# + "\n" + look
-        let done = #"{"do":"done","say":"Standard selected.","expect":[{"id":2,"selected":true},{"id":3,"selected":false}]}"#
+        // An unchanged starting selection alone cannot prove completion.
+        let done = mode == "default"
+            ? #"{"do":"done","say":"Standard selected.","expect":[{"id":2,"selected":true},{"id":3,"selected":false},{"shows":"Standard quote updated"}]}"#
+            : #"{"do":"done","say":"Standard selected.","expect":[{"id":2,"selected":true},{"id":3,"selected":false}]}"#
         let idle = Array(repeating: look, count: 7)
         var answers = [standard, express]
         if mode == "resume" { answers += idle }
         answers.append(standard)
-        if mode == "cycle" { answers.append(express) }
+        if mode.hasSuffix("cycle") { answers.append(express) }
         if mode == "stall" { answers += idle }
         answers.append(done)
         let (p, b) = pilot(Desk(s), answers)
@@ -752,9 +768,9 @@ import Testing
             result = await p.run("Continue", direct: true)
         }
         switch mode {
-        case "restore", "resume":
+        case "restore", "resume", "default":
             #expect(result?.status == .done && s.pressed == [2, 3, 2] && s.rows[1].selected == true)
-        case "cycle":
+        case "cycle", "default cycle":
             #expect(result?.status == .ask && s.pressed == [2, 3, 2] && s.rows[1].selected == true)
         case "stall":
             // Seven turns after Express, including the restore. All three presses were checked.
@@ -762,6 +778,28 @@ import Testing
             #expect(result?.say.contains("3 edits") == true && b.asked.count == 9 && s.pressed == [2, 3, 2])
         default:
             #expect(result?.status == .ask && s.pressed == [2, 3] && s.rows[2].selected == true)
+        }
+    }
+
+    @Test func onlyTheNewComparisonEarnsTimeWhenRestoringADefault() throws {
+        let s = instanceForm()
+        s.rows[1].selected = true
+        s.rows[1].radioGroup = 20
+        s.rows[2].radioGroup = 20
+        var progress = PlanProgress()
+        for (turn, id) in [2, 3, 2].enumerated() {
+            let step = Step(["do": "click", "id": id])
+            var proposed = PlanProgress.Edit(step, on: s, trackingDefault: true)
+            let allowed = progress.prepareRadio(&proposed, id: id, on: s)
+            try #require(allowed)
+            let edit = try #require(proposed)
+            progress.pressingRadio(id, on: s)
+            s.rows[1].selected = id == 2
+            s.rows[2].selected = id == 3
+            #expect(edit.matches(s))
+            progress.observe([edit], on: s, turn: turn + 1)
+            #expect(progress.verified == (turn == 0 ? 0 : 1))
+            #expect(progress.last == (turn == 0 ? 0 : 2))
         }
     }
 
