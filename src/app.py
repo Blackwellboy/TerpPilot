@@ -3827,7 +3827,8 @@ class Session:
             took = round(1000 * (time.perf_counter() - start))
             routine = bool(errand) and door.ask(self.host, "habits", "busy")
             deferred = bool(later and r["say"] == horizon.REPORT_READY)
-            if local_command and not (stopped or routine) and r["status"] in ("done", "unverified", "unproven"):
+            if local_command and not (stopped or routine) and (
+                    r["status"] in ("done", "unverified", "unproven") or later and r["status"] == "fail"):
                 # A newer game with board evidence supersedes the previous score.
                 if later or (self.chess_report and r.get("proof") and horizon.chess(goal, self.terppilot.window, ())):
                     with self.lane:

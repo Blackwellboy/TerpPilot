@@ -171,6 +171,77 @@ def codex_receipts():
     check("an empty idle thread can still drain its first queued message", not ad.busy(conv))
 
 
+def codex_cleared():
+    """The app can ask and clear a question between two turn summaries."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    row = dict(id="one", updatedAt=int(time.time()), status=dict(type="active", activeFlags=["waitingOnUserInput"]))
+    live, turns, sent = row["status"], [], []
+
+    def call(method, params, timeout):
+        if method == "thread/list":
+            return dict(data=[row])
+        assert params["threadId"] == "one"
+        if method == "thread/read":
+            return dict(thread=dict(id="one", status=live))
+        if method == "thread/turns/list":
+            return dict(data=turns)
+        if method == "thread/queue/add":
+            sent.append(params["clientUserMessageId"])
+            turns[:] = [dict(id="later", status="completed", items=[
+                dict(type="userMessage", clientId=sent[-1], content=params["input"]),
+                dict(type="agentMessage", text="Later reply")])]
+            return {}
+        assert method == "thread/queue/list"
+        return dict(data=[])
+
+    ad = codex.CodexAdapter(["unused"])
+    ad._server = lambda: Fake(call=call)
+    question = ad.list()[0]
+    check("an unbound question can alert but cannot identify a turn", question["state"] == "needs_you" and "_live_turn" not in question)
+    row["status"] = dict(type="idle")
+    turns[:] = [dict(id="old", status="completed")]
+    check("a stale completion cannot clear a live question", ad.list()[0]["state"] == "needs_you" and ad.busy(question))
+    live = dict(type="notLoaded")
+    check("an unloaded thread cannot prove the question cleared", ad.list().partial and ad.busy(question))
+    live = dict(type="idle")
+    turns[:] = [{}]
+    check("a broken summary cannot clear the wait", ad.list().partial)
+    turns[:] = [dict(id="late", status="inProgress")]
+    with patch.object(codex.os.path, "getmtime", return_value=0):
+        check("a running summary still conflicts with idle even for an old file", ad.list().partial and ad.busy(question))
+    turns[:] = [dict(id="old", status="completed")]
+    got = ad.list()
+    check("confirmed idle restores coverage without announcing the old completion",
+          not got.partial and len(got) == 1 and got[0]["state"] == "idle" and not ad.busy(got[0]))
+    if not got:
+        return
+    fresh = ad.list()[0]
+    check("a second list still cannot credit that completion", fresh["state"] == "idle" and "_request" not in fresh)
+    try:
+        ad.send(question, "stale answer")
+    except ConnectError:
+        pass
+    check("the old answer still has no destination", not sent)
+    receipt = ad.send(fresh, "A later message")
+    check("a later ordinary message reaches this thread and gets its own reply",
+          sent == [receipt["id"]] and ad.landed(fresh, receipt) == "landed"
+          and ad.answer(fresh, receipt) == dict(seen=True, done=True, text="Later reply"))
+    turns[:] = [dict(id="next", status="inProgress")]
+    row["status"] = dict(type="active", activeFlags=["waitingOnApproval"])
+    check("a new question still binds its own turn", "_live_turn" in ad.list()[0])
+    row["status"] = dict(type="idle")
+    turns[:] = [dict(id="old", status="completed")]
+    check("a known turn cannot be cleared by another completion", ad.list().partial and ad.busy(fresh))
+    turns[:] = [dict(id="next", status="completed")]
+    check("only the matching new turn earns a finish", ad.list()[0]["state"] == "done")
+    row["status"] = dict(type="active", activeFlags=["waitingOnApproval"])
+    turns.clear()
+    check("an empty summary can still raise an approval alert", ad.list()[0]["state"] == "needs_you")
+    row["status"] = dict(type="idle")
+    check("live idle with an explicitly empty history also clears the wait", ad.list()[0]["state"] == "idle" and not ad.busy(fresh))
+
+
 def codex_status():
     """Codex's index and last-turn summaries, with the ordinary hub and watch. No helper or real threads."""
     import horizon
@@ -338,5 +409,5 @@ def codex_status():
 
 
 if __name__ == "__main__":
-    chat(); helper(); codex_replies(); codex_receipts(); codex_status()
+    chat(); helper(); codex_replies(); codex_receipts(); codex_cleared(); codex_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))
