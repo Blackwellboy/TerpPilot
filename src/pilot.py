@@ -3398,9 +3398,14 @@ class TerpPilot:
                         # A stale turn can still be painted after mate. Only
                         # complete a source/destination pair on a changed,
                         # stable board. Never carry an old plan into a new turn.
-                        dest = horizon.square_button(self.window.rows.get(step.get("id")) or {}) if step["do"] == "click" else ""
+                        # The first refresh may already have reassigned the id.
+                        # Resolve the destination from the view the planner saw.
+                        key, controls = self.saw
+                        intended = controls.get(step.get("id")) if step["do"] == "click" and key == self.window.at["window_id"] else None
+                        dest = horizon.square_button(dict(role=intended[0], label=intended[1])) if intended else ""
                         board_labels = horizon.board_text(self.window)
                         if (len(self.steps) != had + 1 or not source_square or not dest or dest == source_square
+                                or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest
                                 or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)
                                 or any(horizon.current_turn(line) for line in board_labels)):
                             ending = dict(do="look")
