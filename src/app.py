@@ -215,6 +215,7 @@ class LiveTask:
         self.epoch, self.switched = epoch, False
         self.hints = ("", "")
         self.fast = False
+        self.unfinished = None
 
     # A recognizer can join two directions or drop the punctuation between
     # them. Consume only whole, compatible directions, never a command prefix.
@@ -2147,7 +2148,11 @@ class Session:
             if words.trails(text):
                 # A backend can hand off an unfinished direction. Don't make
                 # it a new job or claim the listener's still-changing preview.
-                return confirmed and bool(task.directions(tail))
+                if not confirmed or not task.directions(tail):
+                    return False
+                if not self.alone and self.turn and words.clean(text) == self.turn:
+                    task.unfinished = self.turns, self.speech_cut, tuple(self.turn), began
+                return True
             before = task.hints
             if note := task.adjust(tail):
                 if task.hints != before:
@@ -2957,6 +2962,16 @@ class Session:
             self.turn = turn
         with self.lane:
             self.settle_claim()
+            # A handoff advances phrase past all its words. A final changing
+            # only "…" to "." therefore has no new words for settled(). Recheck
+            # only that task's exact turn, without authorizing another command.
+            task = getattr(self.terppilot, "live_task", None)
+            if final and getattr(task, "unfinished", None) and self.current_transcript(revision):
+                number, cut, expected, began = task.unfinished
+                task.unfinished = None
+                if (number == self.turns and cut == self.speech_cut and self.phrase == len(turn)
+                        and tuple(turn) == expected and words.clean(self.raw) == turn):
+                    self.steer(self.raw, began)
         phrase = " ".join(turn[self.phrase:])
         if phrase:
             self.began = self.began or time.perf_counter()

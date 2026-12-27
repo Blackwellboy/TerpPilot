@@ -1630,6 +1630,29 @@ def a_final_hint_belongs_only_to_the_task_that_heard_it():
     return ok
 
 
+def punctuation_only_final_finishes_its_own_direction():
+    from app import LiveTask
+    text = "Play faster without cheating"
+    for mark in ("…", "..."):
+        for variant in ("complete", "unfinished", "extended", "another job", "stop"):
+            s = steer_game()
+            task = s.terppilot.live_task
+            part(s, text + mark); hand(s, text + mark)
+            if any(task.hints) or task.switched or not s.jobs.empty(): return False
+            if variant == "another job":
+                s.terppilot.live_task, s.active = LiveTask(s.epoch), "A different game."
+            if variant == "stop":
+                s.speech_cut += 1
+            end = {"unfinished": mark, "extended": " at the next game."}.get(variant, ".")
+            s.on_voice("heard", dict(text=text + end, final=True))
+            if variant == "complete":
+                if not task.fast or not all(task.hints): return False
+                hand(s, text + end)
+            elif any(task.hints) or any(s.terppilot.live_task.hints): return False
+            if task.switched or s.terppilot.halted or not s.jobs.empty(): return False
+    return True
+
+
 def live_switches_and_side_commands():
     for command in ("Hey, I need you to pull up Calculator.", "Switch gears, summarize the quarterly report.",
                     "One second, open Calculator.", "Quick question, what time is it?",
@@ -2509,6 +2532,7 @@ TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, off
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
 TESTS += (pace_and_a_constraint_in_one_breath,)
+TESTS += (punctuation_only_final_finishes_its_own_direction,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":
