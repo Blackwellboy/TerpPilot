@@ -232,6 +232,47 @@ def test_from_many_threads_and_all_pages(tmp_path):
     """, tmp_path)
 
 
+def test_sound_check_button(tmp_path):
+    run("""
+        from terp.ui import look
+        def find(w, name):
+            kind = look.Gtk.ComboBoxText if name == "How loud Terp speaks" else look.Gtk.Button
+            if isinstance(w, kind) and w.get_accessible() and w.get_accessible().get_name() == name: return w
+            for c in (w.get_children() if isinstance(w, look.Gtk.Container) else []):
+                if got := find(c, name): return got
+        def at(name, do=lambda w: None):
+            box = []; ui._soon(lambda: (box.append((lambda w: (do(w), w.get_visible()))(find(ui._window.win, name))))); later(); return box[0][1]
+        real = ui._do
+        def sound(w, **k):
+            real(w, **k)
+            if w in ("sound_check", "sound_back"):
+                # Face has already saved the level. A delayed result may
+                # change the display, never write it again as a user edit.
+                ui.settings["voice_level"] = 80 if w == "sound_check" else 100
+                return dict(say="It was too loud.", back=True, voice=80) if w == "sound_check" else dict(voice=100)
+            return ""
+        ui._do = sound
+        levels = []
+        def level(): at("How loud Terp speaks", lambda w: levels.append(int(w.get_active_id())))
+        ui.open_settings("voice"); later(.1)
+        assert not at("Put the microphone level back")
+        at("Start the sound check", lambda w: w.clicked()); later(.1)
+        level()
+        assert ("sound_check", {}) in went and at("Put the microphone level back") and levels == [80]
+        assert not [x for x in told if x[0] == "voice_level"]
+        at("Put the microphone level back", lambda w: w.clicked()); later(.1)
+        level()
+        assert ("sound_back", {}) in went and not at("Put the microphone level back") and levels == [80, 100]
+        assert not [x for x in told if x[0] == "voice_level"]
+        for value in (80, 100):
+            at("How loud Terp speaks", lambda w: w.set_active_id(str(value))); later(.1)
+            assert told[-1] == ("voice_level", value)
+        DATA["sound_before"] = True
+        ui.open_settings("home"); ui.open_settings("voice"); later(.1)
+        assert at("Put the microphone level back")
+    """, tmp_path)
+
+
 def test_find_models_keeps_the_choice_until_a_menu_item_is_picked(tmp_path):
     run("""
         from terp.ui.look import Gtk

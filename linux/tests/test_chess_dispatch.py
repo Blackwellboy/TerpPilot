@@ -127,14 +127,66 @@ def test_normal_turn_rechecks_square_after_highlight(change):
             assert result.status in ("stopped", "unproven")
 
 
-@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("change", [
+    "counter", "notation", "both", "piece rank", "fresh rank", "dialog", "partial",
+    "clock", "history panel", "rematch button", "unchanged piece",
+])
+def test_move_requires_the_position_seen_by_the_planner(change):
+    cached, fresh = reader(90), reader(42)
+    cached.twin = lambda: fresh
+    for s, i in ((cached, 90), (fresh, 42)):
+        s.swap(i + 1, label="Your turn")
+        # Some boards include the piece after the coordinate in one label.
+        s.swap(i, label="e4, White pawn", value="")
+
+    def redraw(event, **_):
+        if event != "touch":
+            return
+        if change in ("counter", "both"):
+            fresh.swap(44, label="Move 4")
+        if change in ("notation", "both"):
+            fresh.swap(45, label="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6")
+        if change in ("piece rank", "fresh rank"):
+            fresh.swap(42, label="e5, White pawn")
+            if change == "piece rank":
+                cached.swap(90, label="e5, White pawn")
+        if change == "dialog":
+            fresh.dialog = ["Resign?"]
+        if change == "partial":
+            fresh.partial = True
+        if change == "history panel":
+            for n, label in enumerate(("Previous game", "Move 23", "23. Rxd8+ Kxd8", "1-0")):
+                fresh.rows.append(row(55 + n, "text", label, frame=Rect(950, 50 + n * 30, 120, 25)))
+        if change == "clock":
+            fresh.rows.append(row(55, "text", "04:58"))
+        if change == "rematch button":
+            fresh.rows.append(row(55, "button", "Rematch"))
+
+    def win(*_):
+        cached.swap(91, label="White won by checkmate")
+        fresh.swap(43, label="White won by checkmate")
+
+    cached.on_press = win
+    p, b = pilot(cached, dict(do="click", id=90))
+    p.emit = redraw
+    result = p.run("Play chess")
+    assert len(b.asked) == 1 and not fresh.did
+    if change in ("clock", "history panel", "rematch button", "unchanged piece"):
+        assert cached.pressed == [90] and result.status == "done"
+    else:
+        assert not cached.did and result.status in ("stopped", "unproven")
+
+
+@pytest.mark.parametrize("changed", [False, True, "counter"])
 def test_one_frameless_native_turn_uses_accessible_identity(changed):
     cached, fresh = reader(90), reader(42)
     for s, turn in ((cached, 91), (fresh, 43)):
         s.app, s.is_browser, s.url = "Chess", False, ""
         s.rows = s.rows[:2]
         s.swap(turn, label="Move 3: White to move", frame=None)
-    if changed:
+    if changed == "counter":
+        fresh.swap(43, label="Move 4: White to move")
+    elif changed:
         fresh.identities[43] = ("bus", "another turn")
     cached.twin = lambda: fresh
 

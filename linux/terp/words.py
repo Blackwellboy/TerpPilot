@@ -415,6 +415,37 @@ def goes_on(text: str) -> bool:
     return bool(m) and len(words(t[:m.start()])) > 1
 
 
+# "Back up my files" goes nowhere, and what follows the place is what they want from it: "to get his number", "from the invoice", "the total on it", "Sam's number in Contacts".
+_THERE = re.compile(r"(?i)(?:\W*(?:can you|could you|would you|will you|i want to|i'd like to|i wanna|let's|let me)\b)?\W*(?:(open|show|switch|bring|pull up|focus)\b|get\b(?=.+\bup\W*$)|(?:go|get|take|jump|return|back)\b(?=(?:\W+(?:me|back|over))*\W+to\b))"
+                    r"(?:\W+(?:me|back|over))*(?:\W+to\b)?(?!.*(?:\b(?:and|then|from|in|to|on|at|by|of|for|with|about|into)\b|['’]s\b))")
+
+
+def only_goes(text: str, *places: str) -> bool:
+    """"Switch to my contacts": being there is all of it. For "take his number from the contacts" it is only the way. In doubt no: that costs one more look, and a yes ends the job."""
+    goal = re.sub(r"(?i)\s+for me[.!?]*$", "", _HELLO.sub("", text))
+    m = _THERE.match(goal)
+    if not m or goes_on(text) or wants_words(text):
+        return False
+    if (m[1] or "").lower() == "show":
+        # A request for information can start with "show me" too.
+        name = re.sub(r"^(?:my|the) ", "", clean(goal[m.end():]))
+        return bool(name and (name in ("window", "other window") or any(name == clean(p) for p in places if p)))
+    return True
+
+
+def wants_front(text: str, *places: str) -> bool:
+    m = re.fullmatch(r"i (?:need|want) (?:my |the )?(.+) in front", clean(_HELLO.sub("", text)))
+    return bool(m and any(m[1] == clean(p) for p in places if p))
+
+
+def wants_edit(text: str) -> bool:
+    return bool(re.search(r"(?i)\b(?:fill|write|put|type|paste|enter|insert|add|append|replace|set|update|copy)\b", text))
+
+
+def edits_here(text: str) -> bool:
+    return wants_edit(text) and bool(re.search(r"(?i)\b(?:here|this (?:form|record|field|box|window|document|note))\b", text))
+
+
 # ---- the control of that name ----
 
 _SAME = [frozenset(x.split("|")) for x in ("home|homepage|home page", "messages|dms|direct messages|my dms|chat|inbox", "notifications|notifs|alerts", "settings|preferences", "profile|account|my profile", "explore|search and explore", "subs|subscriptions", "trash|bin|rubbish bin",
