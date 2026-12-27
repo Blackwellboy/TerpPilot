@@ -3,23 +3,31 @@ import Foundation
 /// A visible count can disprove "done". Only one checked press moving that
 /// count past its previous high point can also earn another stretch of work.
 struct BatchProgress {
-    private static let job = Rule(#"(?i)(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:(?:finish|continue|keep) )?(render(?:ing)?|review(?:ing)?|scan(?:ning)?) (?:all (?:of )?)?(?:the )?([1-9][0-9]{0,7}) (layer|frame|page|row|file|document)s?[.!]?"#)
-    private enum Count: Equatable { case absent, conflict, amount(Int) }
+    private static let job = Rule(#"(?i)(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:(?:finish|continue|keep) )?(render(?:ing)?|review(?:ing)?|scan(?:ning)?) (?:(another |(?:the )?next )|(?:all (?:of )?)?(?:the )?)([1-9][0-9]{0,7}) (more )?(layer|frame|page|row|file|document)s?[.!]?"#)
+    fileprivate enum Count: Equatable { case absent, conflict, amount(Int, of: Int? = nil) }
 
     fileprivate enum Tab: Equatable { case native, standalone, selected(Int) }
 
     // The in-memory form pause already checks the window, document and expiry.
     // Retain no page text or prior press, and start with a fresh turn budget.
+    fileprivate struct Counter: Equatable {
+        let id: Int, kind: Kind, group: Int?
+    }
     struct Checkpoint {
         fileprivate let tab: Tab?
         fileprivate let high: Int
         fileprivate let known: Bool
+        fileprivate let starting: Count?
+        fileprivate let source: Counter?
     }
-    var checkpoint: Checkpoint { Checkpoint(tab: tab, high: high, known: known) }
+    var checkpoint: Checkpoint { Checkpoint(tab: tab, high: high, known: known, starting: starting, source: source) }
 
     private let tab: Tab?
     private let key: Int, bundle: String, url: String, title: String
-    private let total: Int, unit: String, report: Rule, controls: Set<String>
+    private var starting: Count?
+    private var total: Int
+    private let unit: String, report: Rule, amountFirst: Rule, controls: Set<String>
+    private var source: Counter?
     private var current = Count.absent
     private var high = 0, prompted = 0
     private(set) var known = false
@@ -28,7 +36,7 @@ struct BatchProgress {
     init?(_ goal: String, on screen: Screen?, resuming prior: Checkpoint? = nil) {
         guard goal.count <= 300, let s = screen, !s.isClosed,
               let m = Self.job.full(goal.flat.lowercased()), let action = m[1],
-              let number = m[2], let total = Int(number), let unit = m[3] else { return nil }
+              let number = m[3], let total = Int(number), let unit = m[5] else { return nil }
         key = s.key
         tab = prior == nil ? Self.selectedTab(s) : prior?.tab
         bundle = s.bundle
@@ -39,11 +47,22 @@ struct BatchProgress {
         let verb = action.hasPrefix("scan") ? "scan" : (action.hasPrefix("render") ? "render" : "review")
         let result = verb == "scan" ? "scanned" : verb + "ed"
         report = Rule(#"\#(result) \#(unit)s? #?([0-9]{1,8})(?:(?: of | */ *)([0-9]{1,8}))?[.!]?"#)
+        amountFirst = Rule(#"\#(result) ([0-9]{1,8})(?: of | */ *)([0-9]{1,8}) \#(unit)s?[.!]?"#)
         controls = ["adjust", "advance", "next", "next \(unit)", "\(verb) next \(unit)"]
-        current = read(s)
+        source = prior?.source
+        let reading = observed(s), first = reading.count
+        source = source ?? reading.source
+        if m[2] != nil || m[4] != nil {
+            // Resume at the old target. A new reading cannot turn another
+            // three layers into another three on top of earlier work.
+            let origin = prior?.starting ?? first
+            starting = origin
+            if case let .amount(n, _) = origin { self.total += n }
+        }
+        current = checked(first)
         known = prior?.known == true || current != .absent
         high = prior?.high ?? 0
-        if case let .amount(n) = current { high = max(high, n) }
+        if case let .amount(n, _) = current { high = max(high, n) }
     }
 
     /// A tab's title and even its URL may match the one next to it.
@@ -66,32 +85,51 @@ struct BatchProgress {
             && (!s.isBrowser || !url.isEmpty && s.currentPage == url)
     }
 
-    private func read(_ s: Screen) -> Count {
-        guard same(s) else { return .conflict }
-        var count = Count.absent
+    private func observed(_ s: Screen) -> (count: Count, source: Counter?) {
+        guard same(s) else { return (.conflict, nil) }
+        var count = Count.absent, found: Counter?
         for row in s.rows where row.kind == .text || row.kind == .progress {
-            guard let m = report.full(row.label.flat.lowercased()), let value = m[1], let n = Int(value) else { continue }
-            if n > total { return .conflict }
-            if let stated = m[2], Int(stated) != total { return .conflict }
-            if count != .absent && count != .amount(n) { return .conflict }
-            count = .amount(n)
+            let label = row.label.flat.lowercased()
+            guard let m = report.full(label) ?? amountFirst.full(label),
+                  let value = m[1], let n = Int(value) else { continue }
+            let here = Counter(id: row.id, kind: row.kind, group: row.passageGroup)
+            // An identical line elsewhere (for example in a chat) cannot
+            // take over a missing status field, including after Continue.
+            guard found == nil, source == nil || source == here,
+                  !s.partial, s.dialog == nil else { return (.conflict, nil) }
+            found = here
+            count = .amount(n, of: m[2].flatMap { Int($0) })
         }
-        // A partial read can expose the count and still hide a contradictory report.
-        if count != .absent && (s.partial || s.dialog != nil) { return .conflict }
-        return count
+        return (count, found)
     }
+
+    private func checked(_ value: Count) -> Count {
+        if let starting {
+            guard case let .amount(origin, capacity) = starting,
+                  case let .amount(n, limit) = value, limit == capacity,
+                  n >= origin, n <= total, (limit ?? total) >= total else { return .conflict }
+            return .amount(n)
+        }
+        guard case let .amount(n, limit) = value else { return value }
+        guard n <= total, (limit ?? total) == total else { return .conflict }
+        return .amount(n)
+    }
+
+    private func read(_ s: Screen) -> Count { checked(observed(s).count) }
 
     func unchanged(_ s: Screen) -> Bool {
         if !known { return read(s) == .absent }
-        guard case let .amount(n) = current, n < total else { return false }
+        guard case let .amount(n, _) = current, n < total else { return false }
         return read(s) == current
     }
 
     mutating func observe(_ s: Screen, control: String, turn: Int) {
         let old = current
-        current = read(s)
+        let reading = observed(s)
+        source = source ?? reading.source
+        current = checked(reading.count)
         known = known || current != .absent
-        if case let .amount(n) = current {
+        if case let .amount(n, _) = current {
             if controls.contains(control), old == .amount(n - 1), n > high { last = turn }
             // A jump earns no turn, but revisiting it cannot count as new work.
             high = max(high, n)
@@ -100,7 +138,7 @@ struct BatchProgress {
 
     var gap: String? {
         guard known, current != .amount(total) else { return nil }
-        guard case let .amount(n) = current else {
+        guard case let .amount(n, _) = current else {
             return "I couldn't verify a single count for the requested total in the original window."
         }
         return "The window shows \(unit) \(n) of \(total). I couldn't verify the rest."

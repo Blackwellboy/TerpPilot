@@ -43,6 +43,113 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func aCountBeforeTheUnitMustReachTheTarget(_ finish: Bool) async {
+        let s = renderer { "Rendered \(4 + $0) of 12 layers" }
+        let presses = finish ? 8 : 0
+        let status = "Rendered \(4 + presses) of 12 layers"
+        let (p, b) = pilot(Desk(s), Array(repeating: advance, count: presses) + [done(status)])
+        let result = await p.run("Render 12 layers")
+        #expect(b.asked.count == presses + 1 && s.rows[1].label == status)
+        #expect(s.pressed == Array(repeating: 1, count: presses))
+        if finish { #expect(result?.status == .done) }
+        else { #expect(result?.status == .unproven || result?.status == .ask) }
+    }
+
+    @Test(arguments: [false, true])
+    func aChatMessageCannotReplaceTheRenderCounter(_ inChat: Bool) async {
+        let s = renderer { _ in "Rendered layer 11 of 12" }
+        s.rows[1].frame = CGRect(x: 20, y: 50, width: 220, height: 24)
+        s.rows[1].passageGroup = 10
+        s.rows[3] = Row(id: 4, kind: .text, label: "Chat", frame: CGRect(x: 540, y: 300, width: 200, height: 24))
+        s.rows[3].isHeading = true
+        s.rows[3].passageGroup = 20
+        let finished = "Rendered layer 12 of 12"
+        s.onPress = { page, _ in
+            if inChat {
+                page.rows.remove(at: 1)
+                var message = Row(id: 5, kind: .text, label: finished, frame: CGRect(x: 540, y: 340, width: 220, height: 24))
+                message.passageGroup = 20
+                page.rows.append(message)
+            } else {
+                page.rows[1].label = finished
+            }
+        }
+        let (p, _) = pilot(Desk(s), [advance, done(finished)])
+        let result = await p.run("Render 12 layers")
+        #expect(s.pressed == [1] && s.row(inChat ? 5 : 2)?.label == finished)
+        if inChat {
+            #expect(s.row(2) == nil && (result?.status == .unproven || result?.status == .ask))
+        } else {
+            #expect(result?.status == .done)
+        }
+    }
+
+    @Test(arguments: ["Render another 3 layers", "Render the next 3 layers", "Render 3 more layers"])
+    func aRelativeRequestKeepsItsOriginalBaselineWhenResumed(_ goal: String) throws {
+        let s = renderer { _ in "Rendered layer 2 of 12" }
+        var batch = try #require(BatchProgress(goal, on: s))
+        s.rows[1].label = "Rendered layer 3 of 12"
+        batch.observe(s, control: "adjust", turn: 1)
+        #expect(batch.gap != nil)
+        var resumed = try #require(BatchProgress(goal, on: s, resuming: batch.checkpoint))
+        s.rows[1].label = "Rendered layer 5 of 12"
+        resumed.observe(s, control: "adjust", turn: 2)
+        #expect(resumed.gap == nil && !resumed.unchanged(s))
+        s.rows[1].label = "Rendered layer 5 of 20"
+        resumed.observe(s, control: "", turn: 3)
+        #expect(resumed.gap != nil)
+    }
+
+    @Test(arguments: ["Ready", "Rendered layer 2 of 4"])
+    func aRelativeRequestNeedsAVerifiableStartAndRoomToFinish(_ first: String) async {
+        let s = renderer { _ in first }
+        let (p, _) = pilot(Desk(s), [advance, done(first)])
+        let result = await p.run("Render another 3 layers")
+        #expect(result?.status != .done && s.pressed.isEmpty)
+    }
+
+    @Test func anotherThreeLayersStartsAtTheVisibleCount() async {
+        let s = renderer { "Rendered layer \(2 + $0)" }
+        let (p, _) = pilot(Desk(s), [advance, done("Rendered layer 3"), advance, advance, done("Rendered layer 5")])
+        let result = await p.run("Render another 3 layers")
+        #expect(result?.status == .done)
+        #expect(s.pressed == [1, 1, 1] && s.rows[1].label == "Rendered layer 5")
+    }
+
+    @Test(arguments: ["Render another 3 layers", "Render 12 layers"])
+    func anAnswerCannotSkipTheStartingCount(_ goal: String) async {
+        let s = renderer { _ in "Rendered layer 2" }
+        let (p, _) = pilot(Desk(s), [#"{"do":"answer","say":"Finished"}"#])
+        let result = await p.run(goal)
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(result?.say.contains("Finished") == false && s.did.isEmpty)
+    }
+
+    @Test func aMissingCounterDoesNotAuthorizeAnotherPress() async {
+        let s = renderer { $0 == 0 ? "Rendered layer 2" : ($0 == 1 ? "Saving preview" : "Preview saved") }
+        let (p, _) = pilot(Desk(s), [advance, advance, done("Preview saved")])
+        let result = await p.run("Render 12 layers")
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(s.pressed == [1] && s.rows[1].label == "Saving preview")
+    }
+
+    @Test(arguments: [false, true])
+    func onlyTheReturningCounterCanProveTheBatch(_ recovers: Bool) async {
+        let s = renderer { $0 == 0 ? "Rendered layer 2" : "Saving preview" }
+        let status = recovers ? "Rendered layer 12" : "Preview saved"
+        let (p, brain) = pilot(Desk(s), [advance, #"{"do":"look"}"#, done(status)])
+        // The preview finishes on its own while the planner waits for a fresh count.
+        s.onRead = { page in
+            if brain.asked.count >= 2 { page.rows[1].label = status }
+        }
+        let result = await p.run("Render 12 layers")
+        #expect(brain.asked.count == 3 && brain.asked[1].contains("Saving preview"))
+        #expect(s.pressed == [1] && s.rows[1].label == status)
+        if recovers { #expect(result?.status == .done) }
+        else { #expect(result?.status == .unproven || result?.status == .ask) }
+    }
+
+    @Test(arguments: [false, true])
     func aVerifiedCounterCanContinueUntilFinishedOrStopped(_ stop: Bool) async {
         let s = renderer { "Rendered layer \($0) of 18" }
         let (p, b) = pilot(Desk(s), Array(repeating: advance, count: 18) + [done("Rendered layer 18 of 18")])
@@ -170,6 +277,20 @@ import Testing
         let (p, _) = pilot(Desk(s), [click + "\n" + advance, done("Rendered layer 12 of 12")])
         let result = await p.run("Render 12 layers")
         #expect(s.pressed == [1] && result?.status == .done)
+    }
+
+    @Test(arguments: [false, true])
+    func aQueuedMenuCannotRepeatTheFinalPress(_ batch: Bool) async {
+        let s = renderer { "Rendered layer \(11 + $0) of 12" }
+        s.menus = [["Render", "Next Layer"]]
+        let menu = #"{"do":"menu","path":["Render","Next Layer"]}"#
+        let proof = done("Rendered layer 12 of 12")
+        let reply = [click, menu, proof].joined(separator: "\n")
+        let (p, b) = pilot(Desk(s), [reply, proof])
+        _ = await p.run(batch ? "Render 12 layers" : "Adjust the scene preview and use the next layer menu")
+        #expect(!b.asked.isEmpty && s.pressed == [1] && s.rows[1].label == "Rendered layer 12 of 12")
+        // The fake records a menu dispatch separately from a numbered press.
+        #expect(s.did == (batch ? ["press Adjust"] : ["press Adjust", "menu Render/Next Layer"]))
     }
 
     @Test(arguments: [true, false], [

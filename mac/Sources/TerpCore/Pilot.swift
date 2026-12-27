@@ -2863,20 +2863,28 @@ public final class Pilot: @unchecked Sendable {
                         return finish(.unproven, "I can't verify a count between repeated keypresses.")
                     }
                     if Self.actions.contains(step.act) {
-                        let checkBatch = step.act == "click" || activation ? batch : nil
+                        let menu = step.act == "menu"
+                        let checkBatch = step.act == "click" || activation || menu ? batch : nil
                         var expected: Row?
+                        func sameControl(_ s: Screen) -> Bool {
+                            if menu {
+                                let path = step.strings("path")
+                                return !path.isEmpty && s.menuCommands().filter { $0 == path }.count == 1
+                            }
+                            guard let expected, expected.enabled else { return false }
+                            return expected == (activation ? s.focused() : s.row(step.id))
+                        }
                         if let checkBatch, let s = screen {
                             if ran.count > start {
                                 ending = Step(["do": "look"])
                                 continue
                             }
-                            expected = activation ? s.focused() : s.row(step.id)
+                            if !menu { expected = activation ? s.focused() : s.row(step.id) }
                             if checkBatch.known {
                                 guard checkBatch.same(s), desktop.current()?.key == s.key,
                                       (try? s.read()) != nil else { return changedForm() }
                                 try check()
-                                guard checkBatch.unchanged(s), let expected, expected.enabled,
-                                      expected == (activation ? s.focused() : s.row(step.id)) else {
+                                guard checkBatch.unchanged(s), sameControl(s) else {
                                     brain.stop()
                                     return finish(.unproven, "The count or control changed, or the job reached its target. I stopped before another press.")
                                 }
@@ -2950,8 +2958,7 @@ public final class Pilot: @unchecked Sendable {
                                 let read = (try? s.read()) != nil
                                 try self.check()
                                 guard read, checkBatch.unchanged(s), self.desktop.current()?.key == s.key,
-                                      let expected, expected.enabled,
-                                      expected == (activation ? s.focused() : s.row(step.id)) else {
+                                      sameControl(s) else {
                                     throw Unsure("The count or control changed before I could press it")
                                 }
                             }, willPress: { s, row in
