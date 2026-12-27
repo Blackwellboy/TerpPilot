@@ -145,8 +145,8 @@ def pages(pictures):
     except Exception as e: return print("LOOK  no Chromium of Playwright here, so the pages were left out:", str(e).splitlines()[0][:120])
     import bar_looks
     errors, preload = [], (SHELL / "preload.js").read_text("utf-8")
-    def open_(name, w, h, screen, query="?preview"):
-        page = browser.new_page(viewport=dict(width=w, height=h), reduced_motion="reduce"); page.on("pageerror", lambda e: errors.append(str(e))); page.add_init_script(STAND % (*screen, preload)); page.goto((UI / name).as_uri() + query); return page
+    def open_(name, w, h, screen, query="?preview", *, touch=False):
+        page = browser.new_page(viewport=dict(width=w, height=h), reduced_motion="reduce", has_touch=touch); page.on("pageerror", lambda e: errors.append(str(e))); page.add_init_script(STAND % (*screen, preload)); page.goto((UI / name).as_uri() + query); return page
     small = 1366, 728           # 768 less the taskbar
     def look(page, size, contrast="usual"): page.evaluate("m=>preview(m)", dict(access.told(), size=size, contrast=contrast)); page.wait_for_timeout(40)
     BOX = "()=>{const m=[...document.querySelectorAll('[data-solid]')].filter(e=>e.offsetParent).map(e=>e.getBoundingClientRect()),c=$('cap').getBoundingClientRect(),q=m.filter(r=>r.left<c.right&&r.right>c.left);return[Math.max(...q.map(r=>r.width)),c.bottom-Math.min(...q.map(r=>r.top)),innerHeight-c.bottom]}"
@@ -250,6 +250,13 @@ def panel(open_, pictures):
             page.evaluate("()=>{go('memory')}"); page.wait_for_timeout(50); page.locator("[aria-label='Forget: I live in Utrecht']").focus(); page.evaluate("()=>draw()"); check("the keyboard stays on the button when the page is drawn anew", page.evaluate("()=>document.activeElement.getAttribute('aria-label')") == "Forget: I live in Utrecht")
             page.evaluate("m=>{on(m);draw()}", dict(t="memory", do="list", notes=["My dog is called Biscuit"], meant=[], ways=[])); check("when its button is gone it is on the page, and on no other button", page.evaluate("()=>document.activeElement.tagName!=='BUTTON'&&!!document.activeElement.closest('#main')"), page.evaluate("()=>document.activeElement.outerHTML.slice(0,200)"))
         page.close()
+
+    page = open_("panel.html", 760, 535, (760, 535), touch=True)
+    page.evaluate("m=>on(m)", dict(SOME, version="0.5.0", news=True))
+    page.evaluate("()=>on({t:'news',now:'0.5.0',to:'0.5.10'})")
+    heights = page.evaluate("()=>['check','update','changes'].map(id=>$(id).getBoundingClientRect().height)")
+    check("on a tablet each update control is at least 44 pixels high", min(heights) >= 44, heights)
+    page.close()
 
 
 if __name__ == "__main__":

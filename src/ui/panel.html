@@ -29,7 +29,6 @@ nav p{padding:0 12px;color:var(--low);font-size:12px}nav button:last-of-type{mar
 #releaseStatus.available{color:var(--lime);font-weight:600}
 #updateHelp{margin-top:4px}
 @media (max-width:600px){#versions{margin-inline:8px}}
-@media (pointer:coarse){#versions button{min-height:44px}}
 main{overflow:auto;padding:0 40px 56px;scrollbar-gutter:stable}
 ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-track{margin:4px 0}::-webkit-scrollbar-thumb{border-radius:4px;background:rgba(255,255,255,.16)}::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.3)}
 .page{max-width:760px;padding-top:58px}
@@ -115,7 +114,7 @@ input,select{min-width:0;max-width:100%}.tight header .do{flex-wrap:wrap;min-wid
  .sw{forced-color-adjust:none;background:Canvas;border:1px solid CanvasText}.sw:after{background:CanvasText;left:2px;top:2px}.sw[aria-checked=true]{background:Highlight}.sw[aria-checked=true]:after{background:HighlightText}
  .dot{forced-color-adjust:none;background:GrayText}.dot.needs_you,.dot.new,.dot.on{background:Highlight}.dot.failed{background:CanvasText}.dot.working{background:Canvas;box-shadow:inset 0 0 0 2px Highlight}.go-on{color:CanvasText}::-webkit-scrollbar-thumb{forced-color-adjust:none;background:CanvasText}}
 /* a tablet without a mouse: what a finger has to hit is 40 high. Where words are the button, only the room around them that is there already belongs to it. With a mouse or a touchpad nothing changes */
-@media (pointer:coarse){nav button,.b,#news .b,.find,.say input,.pick select,.pick input,.more input,.limit select{height:40px}.sw:before{content:"";position:absolute;inset:-7px 0}.head,.pick .use{margin:-10px 0;padding:10px 0}.pick .use{margin:-7px 0}.bit summary,.past summary,.past>details>summary{padding:10px 0}}
+@media (pointer:coarse){nav button,.b,#news .b,.find,.say input,.pick select,.pick input,.more input,.limit select{height:40px}#check,#news .b{min-height:44px}.sw:before{content:"";position:absolute;inset:-7px 0}.head,.pick .use{margin:-10px 0;padding:10px 0}.pick .use{margin:-7px 0}.bit summary,.past summary,.past>details>summary{padding:10px 0}}
 /* one run of a routine, step by step */
 .run .do{flex-wrap:wrap;margin:8px 0 0 23px}.run ol{list-style:none;padding:0;margin:10px 0 0 23px;font-size:13px}.run li{display:grid;grid-template-columns:2.2ch 10px minmax(0,1fr) auto;gap:0 10px;padding:4px 0;align-items:baseline;color:var(--dim)}
 .run li .n,.run li .is{color:var(--low);font-variant-numeric:tabular-nums}.run li .n{text-align:right}.run li .t{font-size:13px;font-weight:400}.run li.now,.run li.here{color:var(--ink)}.run li.now .is{color:var(--lime)}.run li.failed .is{color:var(--red)}.run .item{padding-bottom:0;grid-template-columns:10px minmax(0,1fr)}.run .dot.todo{background:none;box-shadow:inset 0 0 0 1px var(--low)}
