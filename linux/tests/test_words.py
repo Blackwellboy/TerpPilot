@@ -189,6 +189,26 @@ def test_reminder_content_takes_precedence_over_command_words(action):
 ])
 def test_reminder_still_allows_stop_and_a_fresh_request(rest):
     assert words.whole("Remind me tomorrow", rest) == rest
+    assert words.whole("Remind me tomorrow to", rest) == rest
+
+
+@pytest.mark.parametrize("day", ["today", "tomorrow", "tonight"])
+def test_a_pause_after_to_still_needs_the_reminder_action(day):
+    when = words.whole("Remind me", day)
+    assert words.reminder_start(when)
+    prefix = words.whole(when + ".", "to")
+    assert prefix == f"Remind me {day} to"
+    assert words.reminder_start(prefix) and words.continuable(prefix)
+    assert words.stump(prefix) and words.settles(prefix) > 1.5
+    assert words.whole(prefix, "um") == prefix
+    assert words.is_stop(prefix + ". Stop!")
+    assert not words.reminder_start("Type " + prefix) and not words.reminder_start(f"“{prefix}”")
+    for action in ("call Ada", "send it", "stop talking", "open Notes", "Please type hello"):
+        goal = prefix + " " + action
+        assert words.whole(prefix + "…", action) == words.whole(prefix, "to " + action) == goal
+        assert not words.reminder_start(goal) and not words.continuable(goal)
+    for change in ("Not now", "No thanks", "I don't want that", "Actually, open Files", "Cancel. Open Notes"):
+        assert words.whole(prefix, change) == change
 
 
 @pytest.mark.parametrize("start", ["Are you able to find?", "Please find me a specific…", "Could you look up a particular",
@@ -216,6 +236,24 @@ def test_search_continuations_are_distinct_from_new_orders():
             assert words.whole(lead, order) == order
     for title in ("Find a file named The Basic.", "Find a book called A Simple", "Look up the article titled The Specific"):
         assert not words.continuable(title)
+
+
+@pytest.mark.parametrize("description", [
+    "GPU that is not too expensive", "GPU that's not too expensive", "GPU which isn't too expensive",
+    "GPU with no fan", "GPU but not a laptop",
+])
+def test_a_negative_search_qualifier_is_not_a_refusal(description):
+    lead = words.whole("Find", "a specific")
+    assert lead == "Find a specific" and words.continuable(lead)
+    assert words.verdict(description) == "no"  # approval rules stay conservative
+    goal = words.whole(lead, description)
+    assert goal == lead + " " + description and not words.continuable(goal)
+
+
+def test_a_search_still_accepts_a_separate_refusal_or_new_command():
+    for rest in ("Not now", "No thanks", "I don't want that", "Stop!", "Never mind", "Actually, open Files",
+                 "Open Files", "Search for tickets", "Can you find a GPU that is not too expensive?"):
+        assert words.whole("Find a specific", rest) == rest
 
 
 def test_a_comparison_in_a_search_is_not_a_correction():

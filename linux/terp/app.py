@@ -21,6 +21,7 @@ log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
 COLD_PUSH = 30              # maximum wait for the first local model and its first result
 CONTINUE = 12               # maximum gap between parts of a request
+ONSET_GRACE = .4            # up to six 32 ms windows plus two quiet ones before "reading" reaches the app
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
 BY_HAND = "Click Yes or run terppilot yes in your terminal."
@@ -345,7 +346,7 @@ class Assistant:
     def clear_history(self) -> None:
         def go() -> None:
             self.talk_ = []
-            self._forget_search()
+            self._forget_fragment()
             self.chess_report = ""
             self._report_job = None
             if self.parts.pilot:
@@ -419,7 +420,7 @@ class Assistant:
                 self.sub = BY_HAND
             if any(BRAIN.fullmatch(n) for n in names):
                 self.talk_ = []                             # what was said to one brain is not passed on to another
-                self._forget_search()
+                self._forget_fragment()
             if "speaks" in names and not self.settings.get("speaks"):
                 self._voice("hush")
         self._do(go)
@@ -586,6 +587,9 @@ class Assistant:
         now = time.monotonic()
         if not self.open or self.muted or not self.discarded < began <= now:
             return
+        # Waiting for the recognizer never extends the deadline for starting a reply.
+        if self.begun and not self.begun[2] and began >= self.begun[1] + CONTINUE:
+            self.begun = None
         # The other inputs use wall time. A clock change still cannot turn old speech into an answer.
         at = time.time() - (now - began)
         self.began = min(at, self.asked_at) if self.phase == "holding" and began <= self.voice_after else at
@@ -675,7 +679,7 @@ class Assistant:
         if not p or words.mode(text) or words.is_goodbye(text) or self.parts.routine(text):
             return
         if p.chooses(text) or not p.may_choose(text) and reflex.shaped(text):
-            self._forget_search()
+            self._forget_fragment()
             self.tried = text
             self._begin(Next(text), quick=True)
 
@@ -702,10 +706,10 @@ class Assistant:
                 return re.sub(r"^\W*(?:(?:and|then|also)\b\W*)*", "", " ".join(now[n:]), flags=re.I)
         return text
 
-    def _forget_search(self) -> None:
-        """Don't carry unfinished search terms across a change of context."""
+    def _forget_fragment(self) -> None:
+        """Don't carry unfinished searches or reminders across a change of context."""
         from . import words
-        if self.begun and words.search_fragment(self.begun[0]):
+        if self.begun and (words.search_fragment(self.begun[0]) or words.reminder_start(self.begun[0])):
             self.begun = None
 
     def _begun(self, text: str, typed: bool = False, at: float = 0.0) -> str:
@@ -713,9 +717,12 @@ class Assistant:
         from . import words
         if self.begun and typed == self.begun[2]:
             elapsed = time.monotonic() - self.begun[1]
+            if elapsed >= CONTINUE + COLD_PUSH:
+                return text
             # Count the pause, not time spent speaking or transcribing the reply.
             if (not typed and (start := at or self.began)
-                    and (words.typing_start(self.begun[0]) or words.search_fragment(self.begun[0]))):
+                    and (words.typing_start(self.begun[0]) or words.search_fragment(self.begun[0])
+                         or words.reminder_start(self.begun[0]))):
                 elapsed -= max(0, time.time() - start)
             if elapsed < CONTINUE:
                 return words.whole(self.begun[0], text)
@@ -755,6 +762,8 @@ class Assistant:
             self._voice("hush")
             return self._hang_up()
         mode = words.mode(t)
+        if mode and self.begun and words.reminder_start(self.begun[0]) and self._begun(t, typed, at) != t:
+            mode = None  # "Remind me tomorrow" ... "stop talking" names a future action.
         if mode:
             self.begun = None
         if mode and self.parts.pilot:
@@ -805,7 +814,7 @@ class Assistant:
 
     def _request(self, n: Next) -> None:
         if not n.direct:
-            self._forget_search()
+            self._forget_fragment()
         if self.phase == "holding" and n.source == "you" and not n.done:
             return
         if self.dictating and n.source == "you":
@@ -1255,7 +1264,7 @@ class Assistant:
     def _ask(self, question: str, reply: Callable[[bool], None]) -> None:
         if self.halting or self.closing or self.locked or not self.job:
             return reply(False)
-        self._forget_search()
+        self._forget_fragment()
         if self.job.source != "you":
             question = f"Another program on this PC ({cut(flat(self.job.source), 30)}) asked for this. {question}"
         if self.trial:
@@ -1301,8 +1310,13 @@ class Assistant:
 
     def _tick(self) -> None:
         now, wall = time.monotonic(), time.time()
-        if self.begun and not self.began and not self.partial and now - self.begun[1] >= CONTINUE:
-            self.begun = None
+        if self.begun and (age := now - self.begun[1]) >= CONTINUE:
+            # A short word can skip "hearing" altogether. Keep the prefix while
+            # its read is pending, but a stalled recognizer must eventually lose it.
+            pending = self.began or self.partial or self.voice_state in ("hearing", "reading")
+            if (self.begun[2] or not self.open or age >= CONTINUE + COLD_PUSH
+                    or not pending and age >= CONTINUE + ONSET_GRACE):
+                self.begun = None
         if self.watches and not self.looking and not self.locked and now - self.looked_at > 2:
             self._look_out()
         if self.undoable and wall - self.undo_at > 9:
