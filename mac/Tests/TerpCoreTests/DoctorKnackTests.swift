@@ -405,6 +405,25 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
 }
 
 @Suite struct DoctorsReport {
+    @Test func sameVersionCanIdentifyDifferentMacBuilds() {
+        let base = ["CFBundleShortVersionString": "0.1.1", "CFBundleVersion": "2"]
+        let plain = "TerpPilot for Mac 0.1.1 (2)"
+        #expect(Doctor.buildDescription([:]) == "TerpPilot for Mac from a build folder")
+        #expect(Doctor.buildDescription(base) == plain)
+        for revision in ["123456abcdef", "abcde2345610", "123456abcdef-modified"] {
+            var info = base
+            info["TerpPilotRevision"] = revision
+            let line = Doctor.buildDescription(info)
+            #expect(line == plain + " · " + revision)
+            #expect(Doctor.report([], facts: [line], names: [], secrets: []).hasPrefix(line))
+        }
+        for unexpected in ["private/branch", "123456abcdef /Users/me", "abc", "123456abcdef\nprivate"] {
+            var info = base
+            info["TerpPilotRevision"] = unexpected
+            #expect(Doctor.buildDescription(info) == plain)
+        }
+    }
+
     private func clean(_ t: String) -> String { Doctor.clean(t, names: ["adal", "Ada Lovelace", "Ada’s MacBook Pro", "Adas-MacBook-Pro.local"], secrets: ["hunter2hunter2"]) }
     @Test(arguments: ["/Users/adal/My Secret Plans/tax.pdf", "at ~/Documents/Divorce Papers is", "file:///Users/other/Secret Thing/x", "/Volumes/Secret Disk", "https://secret.example.com/v1?key=abc", "http://me:secret@127.0.0.1:8080/v1", "Bearer secretsecretsecret", "sk-ant-secret0123456789", "token: secret",
                       "api_key=secret", "password = secret", "secret@example.com", "secret-box.local", "ollama at secret.ts.net", "ghp_secret0123456789abcdef", "eyJsecretsecret.abc.def", "\"/private/var/secret/a\"", "ssh://secret/x"])

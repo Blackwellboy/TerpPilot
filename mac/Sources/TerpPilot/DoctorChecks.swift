@@ -149,9 +149,9 @@ enum DoctorChecks {
     static func report(_ all: [Doctor.Check]) async -> String {
         let screens: [String] = await MainActor.run { NSScreen.screens.map { "\(Int($0.frame.width)) x \(Int($0.frame.height)) at \(Int($0.backingScaleFactor))x" } }
         let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "from a build folder", build = info["CFBundleVersion"] as? String ?? ""
+        let build = Doctor.buildDescription(info)
         let memory = ProcessInfo.processInfo.physicalMemory / 1_073_741_824
-        let lines = ["TerpPilot for Mac \(version)" + (build.isEmpty ? "" : " (\(build))"), "macOS \(system)", "Chip: " + word("machdep.cpu.brand_string"), "Memory: \(memory) GB", "Screens: " + screens.joined(separator: ", ")]
+        let lines = [build, "macOS \(system)", "Chip: " + word("machdep.cpu.brand_string"), "Memory: \(memory) GB", "Screens: " + screens.joined(separator: ", ")]
         var host = [CChar](repeating: 0, count: 256)
         gethostname(&host, 255)
         let computer = SCDynamicStoreCopyComputerName(nil, nil) as String? ?? ""
