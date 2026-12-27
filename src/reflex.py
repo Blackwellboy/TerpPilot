@@ -1397,14 +1397,15 @@ def hunt(text, page, look, tabs, recent, desktop):
     # An explicit box can receive a bare category, never a query scoped to that category.
     category = _BOXED_SEARCH.search(plain(text)) and re.fullmatch(_LOCAL_SOURCE, what)
     title = site and _MEDIA_TITLE.fullmatch(what)
+    lesson = _APP_LESSON.fullmatch(what)
     if not (m[1] or m[8] or category or title) and (
-            _LOCAL_QUERY.search(what) or (not site and _UNSPECIFIED_SCOPE.search(what) and not _APP_LESSON.fullmatch(what)) or m[4] and _SEARCH_WITHIN.match(what)):
+            _LOCAL_QUERY.search(what) or (not site and _UNSPECIFIED_SCOPE.search(what) and not lesson) or m[4] and _SEARCH_WITHIN.match(what)):
         return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
     if TAKEN.search(text) or MEANT.search(text) or POINTED.fullmatch(what) or what in POINTED_TOO or MORE.search(what) or ELSEWHERE.fullmatch(what) or re.search(r"\b(?:search for|(?:can|could|would) you|(?<= )(?:please (?:don'?t|do not)|only (?:if|when)|(?:if|when|unless) i (?:say|ask|tell|nod)))\b", what):
         return None                                 # he changed his mind on the way, or it has to be read first, or it is two things
-    if not site and ((at := re.fullmatch(r".+ (?:on|in) (?:the )?([\w ]+)", what)) and at[1] in HOMES and at[1] not in {*ENGINES, "wikipedia"} or m[4] and re.match(r"(?:(?:in|on|through) )?(?:(?:the|my|our|this|these|those) (?:\w+ )?(?:logs?|code|code ?base|docs?|documentation|manual|wiki|registry|settings|terminal|output|library|playlists?|channel|server|store|app|transcript|chat|thread|results?|list|table|sheet)|online) for \w", what)
+    if not site and not lesson and ((at := re.fullmatch(r".+ (?:on|in) (?:the )?([\w ]+)", what)) and at[1] in HOMES and at[1] not in {*ENGINES, "wikipedia"} or m[4] and re.match(r"(?:(?:in|on|through) )?(?:(?:the|my|our|this|these|those) (?:\w+ )?(?:logs?|code|code ?base|docs?|documentation|manual|wiki|registry|settings|terminal|output|library|playlists?|channel|server|store|app|transcript|chat|thread|results?|list|table|sheet)|online) for \w", what)
                      or m[4] and (at := re.match(r"(?:(?:in|on) )?(\w+(?: \w+)?) for \w", what)) and at[1] in HOMES):
         return None                                 # "a ThinkPad on eBay", "search eBay for ...", "search the logs for ...": not a thing to type in here
     wiki = lambda: re.match(r"https://[\w-]+\.(?:m\.)?wikipedia\.org/", getattr(page, "url", "") or "")       # only right once the page has been read
