@@ -2654,8 +2654,9 @@ public final class Pilot: @unchecked Sendable {
 
         let resumable = version != nil && already.isEmpty && !waits && !guest && fix == nil && after == nil
         var turn = -1, progress = PlanProgress(resuming: previous)
-        let oneTime = !guest && !waits && PlanProgress.oneTime(goal)
+        let insertion = guest || waits ? nil : PlanProgress.InsertionLimit(goal)
         let fill = guest || waits ? nil : PlanProgress.NumberedFill(goal)
+        if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
         func matchesForm(read: Bool = false) -> Bool {
             guard let live else { return true }
@@ -2734,20 +2735,29 @@ public final class Pilot: @unchecked Sendable {
                             brain.stop()
                             return finish(.ask, "I can't verify the cursor is at the end. Where should the text go?")
                         }
-                        if oneTime, let edit, !progress.reserveInsertion(edit, step) {
-                            brain.stop()
-                            return finish(.ask, "You asked for this text once. I stopped before a possible repeat. What still needs doing?")
-                        }
-                        if let edit, live?.repeats(edit) == true {
-                            brain.stop()
-                            return finish(.ask, "I already checked that edit. What still needs doing?")
+                        if let edit {
+                            let checked = live?.repeats(edit) == true
+                            if let insertion {
+                                let limit = insertion.count(for: edit)
+                                if !progress.reserveInsertion(edit, step, limit: limit, alreadyChecked: checked) {
+                                    brain.stop()
+                                    return finish(.ask, "I stopped before a possible extra insertion. What still needs doing?")
+                                }
+                            } else if checked {
+                                brain.stop()
+                                return finish(.ask, "I already checked that edit. What still needs doing?")
+                            }
                         }
                         // A fresh set followed by scroll can hide its own proof.
                         // Only carry it over this one scroll, with no intervening actions.
-                        if step.act == "scroll", ran.count == start + 1, ran.last?.act == "set",
-                           let pending = edits.first, let s = screen, (try? s.read()) != nil,
-                           desktop.current()?.key == s.key {
-                            scroll = PlanProgress.Scroll(pending, on: s)
+                        if step.act == "scroll" {
+                            let pending = ran.count == start + 1 && ran.last?.act == "set" ? edits.first : nil
+                            if fill != nil || pending != nil {
+                                if let s = screen, (try? s.read()) != nil, desktop.current()?.key == s.key {
+                                    if let pending { scroll = PlanProgress.Scroll(pending, on: s) }
+                                    if let fill { progress.observeFill(fill, on: s, beforeScroll: true) }
+                                } else if fill != nil { return changedForm() }
+                            }
                         }
                         do {
                             try await act(step, typing: typing, checkingTab: requiredTab, stillValid: { matchesForm() }, stillHere: stillThere)
@@ -2963,6 +2973,7 @@ public final class Pilot: @unchecked Sendable {
             let old = window
             (window, shot) = await view(goal, brain)
             try check()
+            if let fill, let s = screen { progress.observeFill(fill, on: s) }
             if Self.going.contains(kind), trouble == nil, !lostCursor { typing = TypingPlace(screen) }
             if !edits.isEmpty, trouble == nil, asked == nil, let s = screen,
                scroll == nil || (try? s.read()) != nil, desktop.current()?.key == s.key {
