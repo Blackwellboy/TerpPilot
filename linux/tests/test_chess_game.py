@@ -563,11 +563,13 @@ def test_split_moves_and_a_single_row_describe_the_same_game():
     assert match.displaced(split_moves(("3.", "Bb5", "d6")))
 
 
-def resized_table(status, pairs, ys, *, picture=None):
+def resized_table(status, pairs, ys, *, picture=None, caption=""):
     rows = [row(1, "text", status, frame=Rect(190, 100, 160, 20))]
     for pair, y in zip(pairs, ys, strict=True):
         for i, cell in enumerate(pair.split()):
             rows.append(row(len(rows) + 1, "button" if i else "text", cell, frame=Rect(190 + 50*i, y, 44, 20)))
+    if caption:
+        rows.append(row(len(rows) + 1, "text", caption, frame=Rect(190, 150, 160, 20)))
     return game.Board(FakeScreen(rows, app="Chess"), picture)
 
 
@@ -636,6 +638,51 @@ def test_resized_table_can_keep_growing_beside_the_turn(saw_white_move):
     # A lone old score at the same location still cannot settle this game.
     score = resized_table("1-0", pairs + ["5. O-O Be7"], ys + [160])
     assert [match.read(score)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert not match.result_verified
+
+
+@pytest.mark.parametrize("caption", ["", "4.Ba4 Nf6"])
+def test_old_compact_game_cannot_reappear_as_a_shorter_table(caption):
+    match = game.Match("Play chess as White. Report the score on my return.")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
+    old = live + " 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5"
+    assert match.read(two_games("White to move", live, "1-0", previous=old))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6"]
+    board = resized_table("White to move", pairs, [0, 40, 70, 130], caption=caption)
+    assert match.displaced(board)
+    assert [match.read(board)[0] for _ in range(2)] == ["wait", "unproven"]
+    assert (match.ply, match.pending, match.tries) == (6, True, 2)
+    assert not match.result_verified and not match.on_return
+
+
+@pytest.mark.parametrize("compact_first", [False, True])
+@pytest.mark.parametrize("caption,ok", [
+    ("4.Ba4 Nf6", True), ("4...Nf6", False), ("4.Bxc6 Nf6", False), ("", False), ("OCR", False),
+])
+def test_resized_table_needs_local_corroboration_for_a_shared_reply(compact_first, caption, ok):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
+    assert match.read(two_games("White to move", live, "1-0", previous="4.Bxc6 Nf6"))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6"]
+    ys = [0, 40, 70, 130]
+    if compact_first:
+        half = two_games("Black to move", live + " 4.Ba4", "1-0", previous="4.Bxc6 Nf6")
+    else:
+        half = resized_table("Black to move", pairs + ["4. Ba4"], ys)
+    assert match.read(half)[0] == "wait"
+    assert match.opponent and match.pending
+    picture = None
+    if caption == "OCR":
+        picture = SimpleNamespace(lines=[("4.Ba4 Nf6", Rect(190, 150, 160, 20))])
+        caption = ""
+    board = resized_table("White to move", pairs + ["4. Ba4 Nf6"], ys, picture=picture, caption=caption)
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.pending, match.tries) == ((8, False, 0) if ok else (6, True, 2))
     assert not match.result_verified
 
 
