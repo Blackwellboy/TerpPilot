@@ -30,12 +30,22 @@ def _request(line: str) -> re.Match | None:
     return m if m and (not m["update"] or line.count("=") >= 2) else None
 
 
+def _shared(m: re.Match) -> str | None:
+    """An explicit count with one literal, distinct from 'the supplied values'."""
+    if not m["count"] or not (m["which"] or "").lower().startswith("all"):
+        return None
+    value = re.fullmatch(r"with ([\w-]{1,512})[.?!]?", m.string[m.end():].strip(), re.I)
+    if value and not LIMIT.search(value[1]):
+        return value[1]
+    return None
+
+
 def explicit(goal: str, s: Screen) -> bool:
     """A large count or an assignment list must not fall back to unguarded edits."""
     m = _request(goal.strip())
     if not m:
         return False
-    if m["count"] and (number(m["count"].lower().replace("-", " ")) or 0) >= MIN_FIELDS:
+    if _shared(m) or m["count"] and (number(m["count"].lower().replace("-", " ")) or 0) >= MIN_FIELDS:
         return True
     if not (m["count"] or m["which"] or "=" in goal):
         return False
@@ -85,12 +95,61 @@ def identities(s: Screen, shell) -> dict[int, tuple] | None:
     return found
 
 
+class AppendCounts:
+    """A mixed once/twice request names both controls. A second write needs
+    the first one's exact readback, including the original text."""
+    def __init__(self, value, counts):
+        self.value, self.left = value, counts
+        self.bound = self.again = None
+        self.pending = False
+
+    @classmethod
+    def start(cls, goal):
+        m = re.fullmatch(r"(?:please )?(?:append|add) ([\w-]+) to ([\w-]+ \d+) (once|twice)"
+                         r" and to ([\w-]+ \d+) (once|twice)[.!?]?", flat(goal), re.I)
+        if m and m[2].casefold() != m[4].casefold() and m[3].lower() != m[5].lower():
+            return cls(m[1], {m[i].casefold(): 2 if m[i + 1].lower() == "twice" else 1 for i in (2, 4)})
+
+    def reserve(self, s, row, value, shell):
+        controls = identities(s, shell)
+        label = flat(row.label or row.hint).casefold()
+        if (self.pending or not controls or value != self.value or not self.left.get(label)
+                or len({c[0] for c in controls.values()}) != len(controls)):
+            raise Unsure("I couldn't confirm another requested append")
+        names = [flat(name or hint).casefold() for _, name, hint in controls.values()]
+        if any(names.count(name) != 1 for name in self.left):
+            raise Unsure(CHANGED)
+        if self.bound is None:
+            self.bound = target(s), controls
+        if self.bound != (target(s), controls) or row.id not in controls or s.field_text(row) != row.value:
+            raise Unsure(CHANGED)
+        if self.again and label == self.again[0] and row.value != self.again[1]:
+            raise Unsure(CHANGED)
+        # A failure after dispatch must not make the allowance available again.
+        self.pending = True
+        gap = " " if row.value and not row.value.endswith((" ", "\n")) else ""
+        return label, row.value + gap + value
+
+    def confirm(self, s, row, receipt, shell):
+        label, expected = receipt
+        if self.bound != (target(s), identities(s, shell)) or s.field_text(row) != expected:
+            raise Unsure("the field did not confirm the requested append")
+        self.pending = False
+        self.left[label] -= 1
+        if self.left[label]:
+            self.again = label, expected
+        elif self.again and self.again[0] == label:
+            self.again = None
+
+
 class AssignmentProof:
     """Read-only proof for a named update outside the blank-form workflow.
     This never grants additional turns or writes to a control."""
     def __init__(self, s, controls, values, shell):
         self.window, self.controls = target(s), controls
         self.values, self.shell = values, shell
+        self.visible = controls
+        self.confirmed = set()
 
     @classmethod
     def start(cls, goal, s, shell):
@@ -109,9 +168,28 @@ class AssignmentProof:
             return None
         return cls(s, controls, values, shell)
 
-    def check(self, s: Screen) -> None:
-        if target(s) != self.window or identities(s, self.shell) != self.controls:
+    def before_scroll(self, s: Screen, check) -> None:
+        """Only an exact native observation can survive a deliberate scroll."""
+        if target(s) != self.window or identities(s, self.shell) != self.visible:
             raise Unsure(CHANGED)
+        self.confirmed.difference_update(self.visible)
+        for r in s.rows:
+            check()
+            if r.id in self.values and r.value == self.values[r.id] and s.field_text(r) == r.value:
+                self.confirmed.add(r.id)
+
+    def after_scroll(self, s: Screen) -> None:
+        now = identities(s, self.shell) if target(s) == self.window else None
+        if (not now or not self.values.keys() & now.keys()
+                or any(self.controls.get(i) != identity for i, identity in now.items())):
+            raise Unsure(CHANGED)
+        self.visible = now
+
+    def check(self, s: Screen) -> None:
+        if target(s) != self.window or identities(s, self.shell) != self.visible:
+            raise Unsure(CHANGED)
+        if self.values.keys() - self.visible.keys() - self.confirmed:
+            raise Unsure("I couldn't verify every requested field")
         if any(r.value != self.values[r.id] for r in s.rows if r.id in self.values):
             raise Unsure("I couldn't verify every requested field")
 
@@ -139,17 +217,21 @@ class Form:
             return None
         tail = line[request.end():].strip()
         count, which = request["count"], (request["which"] or "").lower()
-        named = "=" in tail
-        if not named and (not SOURCE.fullmatch(tail) or which in ("these", "the following", "the") or not (which or count)):
+        named, shared = "=" in tail, _shared(request)
+        if not (named or shared) and (not SOURCE.fullmatch(tail) or which in ("these", "the following", "the") or not (which or count)):
             return None
         fields = identities(s, shell)
-        minimum = 2 if named else MIN_FIELDS
+        minimum = 2 if named or shared else MIN_FIELDS
         if not fields or not minimum <= len(fields) <= MAX_FIELDS:
             return None
         if count and number(count.lower().replace("-", " ")) != len(fields):
             return None
         if len({f[0] for f in fields.values()}) != len(fields) or any(r.value for r in s.rows if r.id in fields):
             return None
+        if shared:
+            if len({flat(label or hint).casefold() for _, label, hint in fields.values()}) != len(fields):
+                return None
+            return cls(s, fields, shell, dict.fromkeys(fields, shared))
         values = assignments(tail, fields) if named else {}
         return cls(s, fields, shell, values) if values is not None else None
 

@@ -29,6 +29,73 @@ def pilot(s, *answers):
     return p, b
 
 
+@pytest.mark.parametrize("writes", [1, 3])
+def test_shared_value_needs_every_distinct_field(writes):
+    s = FakeScreen([row(i, "field", name) for i, name in enumerate(("Name", "Company", "City"), 1)])
+    steps = [dict(write(i), value="Unknown") for i in range(1, writes + 1)]
+    end = {"do": "done", "expect": [{"id": 1, "value": "Unknown"}], "say": "All three filled."}
+    p, _ = pilot(s, [*steps, end], {"do": "fail", "say": "Can't finish."})
+    out = p.run("Fill all three fields with Unknown")
+    assert (out.status == "done") == (writes == 3)
+    assert [r.value for r in s.rows] == ["Unknown"] * writes + [""] * (3 - writes)
+
+
+@pytest.mark.parametrize("change", ["duplicate label", "wrong count", "wrong value"])
+def test_shared_value_needs_the_exact_request(change):
+    s = screen(2 if change == "wrong count" else 3)
+    if change == "duplicate label":
+        s.swap(3, label="ADDRESS 1")
+    p, _ = pilot(s, dict(write(1), value="unknown" if change == "wrong value" else "Unknown"))
+    assert p.run("Fill all 3 fields with Unknown").status != "done" and not s.did
+
+
+@pytest.mark.parametrize("change", [None, "wrong", "unreadable", "different form", "replaced", "partial", "reappeared"])
+def test_assignment_scroll_carries_only_a_verified_value_on_the_same_form(change):
+    s = FakeScreen([row(1, "field", "Row 1", "v1"), row(16, "field", "Row 16")])
+    if change == "wrong":
+        s.swap(1, value="V1")
+    if change == "unreadable":
+        s.field_text = lambda r: None if r.id == 1 else r.value
+
+    def scroll(s):
+        s.rows = [s.row(16)]
+        if change == "different form":
+            s.title = "Other form"
+        if change == "replaced":
+            s.field_ref = lambda r: 99
+        if change == "partial":
+            s.partial = True
+
+    def finish(_):
+        if change == "reappeared":
+            s.rows.append(row(1, "field", "Row 1", "Changed"))
+        return done(16)
+
+    s.on_scroll = scroll
+    p, _ = pilot(s, [{"do": "scroll", "way": "down"}, {"do": "look"}], [write(16), {"do": "look"}], finish)
+    out = p.run("Update the following fields: Row 1 = v1, Row 16 = v16")
+    assert (out.status == "done") == (change is None)
+    if change is None:
+        assert s.did == ["scroll down", "set Row 16=v16"]
+    if change in ("different form", "replaced", "partial"):
+        assert s.did == ["scroll down"]
+
+
+def test_a_newer_conflict_invalidates_an_earlier_scroll_receipt():
+    s = FakeScreen([row(1, "field", "Row 1", "v1"), row(16, "field", "Row 16")])
+    scroll = [{"do": "scroll", "way": "down"}, {"do": "look"}]
+
+    def move(s):
+        if len(s.did) == 1:
+            s.swap(1, value="Changed")
+        else:
+            s.rows = [s.row(16)]
+
+    s.on_scroll = move
+    p, _ = pilot(s, scroll, scroll, [write(16), done(16)])
+    assert p.run("Update the following fields: Row 1 = v1, Row 16 = v16").status == "unproven"
+
+
 @pytest.mark.parametrize("indices", [(1, 2, 3), (10, 11, 12), (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12)])
 def test_update_needs_every_requested_value(indices):
     s = screen(12)

@@ -370,6 +370,7 @@ class Pilot:
         self._fresh: tuple[int, float] | None = None                # the window read last and when that began, if nothing was done since
         self.wrong: Exception | None = None                         # what ended the last job that broke, for whoever looks for the mistake. It may hold words of a window
         self.under: list = []                                       # on the whole screen: the windows at the places of this step
+        self._direct = False
         self._reset("", ())
         desktop.until(lambda: self.halted)
 
@@ -384,7 +385,8 @@ class Pilot:
         self._form: fields.Form | None = None
         # One request, one allowance per literal and native text box. Keep
         # nothing across requests or in the conversation log.
-        self._insertions: set[tuple] | None = (set() if re.search(
+        self._append_counts = fields.AppendCounts.start(goal) if self._direct else None
+        self._insertions: set[tuple] | None = (set() if self._append_counts or re.search(
             r"(?is)\b(?:append|add|insert|type|write|paste)\b.*\bonce\s*[.!?]*\s*$", goal) else None)
         self._checklist: fields.Checklist | None = None
         self._checklist_window: tuple | None = None
@@ -1499,7 +1501,18 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
-        if self._insertions is not None and (act == "type" or act == "set" and boolean(step.get("add"))):
+        receipt = None
+        if self._append_counts and act in ("type", "set"):
+            if act != "set" or not boolean(step.get("add")) or not hasattr(s, "field_ref") or not hasattr(s, "field_text"):
+                raise Unsure("I need the named native fields for a counted append")
+            self._read(s)
+            current = row_of(s, row.id)
+            if not current or (current.label, current.hint, current.value) != (row.label, row.hint, row.value):
+                raise Unsure(fields.CHANGED)
+            row = current
+            receipt = self._append_counts.reserve(s, row, step["value"], self.gate.is_shell)
+            self._require_front(self._append_counts.bound[0])
+        elif self._insertions is not None and (act == "type" or act == "set" and boolean(step.get("add"))):
             box = row if act == "set" else s.focused()
             if box is not None and box.holds_text and not box.secret:
                 # set(add=True) can add a leading separator automatically.
@@ -1513,6 +1526,8 @@ class Pilot:
                 self._check()
         try:
             self._do(step, row, s, approved, pour, flow)
+            if receipt:
+                self._append_counts.confirm(s, row, receipt, self.gate.is_shell)
         except BaseException as e:
             if isinstance(e, Unsure) and (approved or act not in ("scroll", "mark")) and not (self._form and self._undoable()):
                 self._seal(approved or told(step, name))            # it may have happened
@@ -2680,7 +2695,16 @@ class Pilot:
                                 launch = a == "click" and game.launch(self.screen, row_of(self.screen, step.id))
                                 game.pin(self.screen)
                             self._same_game()
+                        if proof and a == "scroll":
+                            self._form_front(proof)
+                            self._read(self.screen)
+                            proof.before_scroll(self.screen, self._check)
+                            self._form_front(proof)
                         self._run_step(step, waits)
+                        if proof and a == "scroll":
+                            self._form_front(proof)
+                            self._read(self.screen)
+                            proof.after_scroll(self.screen)
                         if checklist and a == "click":
                             self._same_checklist(step.id)
                             if len(checklist.checked) == len(checklist.boxes):
@@ -2728,6 +2752,9 @@ class Pilot:
                 ending, kind = None, ""
             if form and kind == "done" and len(form.written) < len(form.fields):
                 asked = "there are still empty fields"
+                ending, kind = None, ""
+            if self._append_counts and kind == "done" and any(self._append_counts.left.values()):
+                asked = "the requested appends are not all confirmed"
                 ending, kind = None, ""
             if game and kind in ("answer", "done", "think"):
                 asked = "there is no new result on the board. Look at the current position and continue playing"
