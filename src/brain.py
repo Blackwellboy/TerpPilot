@@ -254,7 +254,8 @@ class ClaudeBrain(Numbered):
     paper = None                                # the file with its instructions, until it has read them
     long, hurry, patience, cut = LONG, HURRY, 10, 0         # patience: seconds for it to say that it heard a stop; cut: how often the program put a summary in place of the talk so far
 
-    def __init__(self, model, system, effort="low", tools=""):
+    def __init__(self, model, system, effort="low", tools="", *, plan_only=False):
+        self.plan_only = plan_only
         self.web = tools == "WebSearch"
         system = wording(system, self.short) + (NOT_THAT if tools else "")
         env = accounts.env()
@@ -300,6 +301,10 @@ class ClaudeBrain(Numbered):
             pass                                # the next long one clears it away
 
     def up(self):
+        # This can also start after reconnecting or retrying a failed launch.
+        if self.plan_only and (how := accounts.claude_plan()) != "in":
+            head, why, _ = accounts.words("claude", how)
+            raise Down(f"{head}. {why}.")
         self.p, self.err, self.stops, self.stopped = self.start(), [], 0, 0         # how often it was told to stop, and how often it said that it heard
         threading.Thread(target=lambda p=self.p, err=self.err: err.extend(p.stderr), daemon=True).start()
 
@@ -1196,7 +1201,7 @@ def holds(m):
 def made(m, system, web):
     use = m["use"]
     if use == "claude":
-        return ClaudeBrain(m["model"], system, m["effort"], "WebSearch" if web else "")
+        return ClaudeBrain(m["model"], system, m["effort"], "WebSearch" if web else "", plan_only=m.get("plan_only", False))
     if use == "chatgpt":
         return CodexBrain(m["model"], system, m["effort"], "priority", web)
     if use == "api" and m["maker"] == "anthropic":
