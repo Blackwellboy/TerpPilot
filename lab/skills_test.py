@@ -426,6 +426,7 @@ def made(soak, app, one, page):
             r, asked, told = one(source, [dict(do="skill", act="make")], False)
             check("missing demonstration stops before the writer: " + source, len(told) == 2 and "watch me do this" in told[1]
                   and "<work>" not in told[1] and not asked, (r, told[1:]))
+    source_clauses()
     draft_age()
     r, asked, told = one('write a skill that teaches the phrase "what I showed you"', [dict(do="skill", act="make")], False)
     check("a quoted example in a description needs no demonstration", len(told) == 2 and "If he describes what it should do" in told[1] and len(asked) == 1, (r, told))
@@ -434,6 +435,47 @@ def made(soak, app, one, page):
     check("what was an hour ago is not what he just did", s.lately() == [], s.lately())
     check("said the other ways", all(skills.made_of(reflex.plain(x)) for x in ("Can you make a skill out of what we just did?", "Save that as a skill called Weekly Report.", "turn this into a skill", "make a skill from what I showed you", "write a skill from what we did today")) and not any(skills.made_of(reflex.plain(x)) for x in ("make a skill tree", "save this as a file", "use my release notes skill")))
     check("the name out of his sentence", [skills.called_in(skills.made_of(reflex.plain(x))["more"]) for x in ("save that as a skill called Weekly Report", "make a skill out of what we just did and call it lamp mails but without the greeting", "turn this into a skill")] == ["weekly report", "lamp mails", ""])
+
+
+def source_clauses():
+    """Check what was read and what reached the writer, even if the other source is missing."""
+    host, calls, prompts = Bare(), [], []
+    host.terppilot.check = lambda: None
+    host.brain = lambda kind: Fake(ask=lambda prompt: prompts.append(prompt) or dict(final="CANNOT"))
+    maker = skills.Skills(host)
+    history = dict(he_said="Recent postcard")
+    demo = dict(he_showed_by_hand=["Click Reply"])
+    cases = {
+        "history": ("what we just did, but not from my demonstration", "my last task without my demo",
+                    "what we just did called Publish with my demo but not from my demonstration",
+                    "what we just did and my demo, but don't include the demonstration", "only my last task"),
+        "demo": ("my demo, but not from what we just did", "what I showed you without my last task",
+                 "what we just did and my demo, but exclude recent history", "this but use only my demonstration",
+                 "what we just did called Publish but only use my demo", "my last task and my demo only",
+                 "my demonstration called Report with my last task"),
+        "both": ("my last task and my demonstration", "my demo and from my last task",
+                 "what we just did and my demonstration, but only keep the final steps"),
+        "either": ("what we just did called Report with my demo", 'what we just did called "Report with my demo"'),
+        "neither": ("my demonstration but not from my demo", "my last task without my last task",
+                    "this without my demo and without recent history", "this without my demo or my last task",
+                    "this with neither my demo nor my last task")
+    }
+    for have in ({"history", "demo"}, {"history"}, {"demo"}, set()):
+        maker.lately = lambda: calls.append("history") or ([history] if "history" in have else [])
+        maker.taught = lambda: calls.append("demo") or (demo if "demo" in have else None)
+        for mode, requests in cases.items():
+            for clause in requests:
+                host.said = host.terppilot.goal = "Make a skill from " + clause
+                calls.clear()
+                prompts.clear()
+                reply = maker.serve(dict(do="skill", act="make"))
+                allowed = {"history", "demo"} if mode in ("both", "either") else {mode} - {"neither"}
+                needed = allowed & have if mode == "either" else allowed
+                payload = "\n".join(json.dumps(item) for key, item in (("history", history), ("demo", demo)) if key in needed)
+                actual = [p.partition("<work>\n")[2].partition("\n</work>")[0] for p in prompts]
+                expected = [payload] if payload and needed <= have else []
+                check(f"{clause}, available {sorted(have)}", set(calls) <= allowed and actual == expected and not host.asked,
+                      (calls, actual, reply))
 
 
 def draft_age():

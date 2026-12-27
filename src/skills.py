@@ -48,11 +48,12 @@ LIST = re.compile(r"(?:so |and )?(?:(?:what|which) skills (?:do i have|have i go
 TELL = re.compile(r"(?:what does|what is|what's|explain) (?:my |the )?(.+?) skill(?: do| for| about)?")
 DROP = re.compile(r"(?:please )?(?:forget|stop using|don't use) (?:my |the )?(.+?) skill(?: any ?more)?(?: please)?")
 SWITCH = re.compile(r"(?:(?:switch|turn) (?P<a>on|off) |(?P<b>enable|disable) |(?:switch|turn) (?=.* (?P<c>on|off)$))(?:my |the )?(?P<name>.+?) skill(?: (?:on|off))?")
+RECENT = r"(?:(?:the|my|our) last (?:request|thing|one|job|task)|(?:(?:the|my|our) )?recent history)"
 IT = (r"(?:(?:all (?:of )?)?(?:that|this|it|(?:these|those) steps)|"
       r"(?:only )?(?:what|everything|the thing|the way|(?:the|these|those) steps|the (?:demo|demonstration|workflow)) (?P<who>we|i|you)(?: have| had|'ve|'d)? (?:just |all )?"
       r"(?:did|done|do|made|(?P<shown>(?:showed|shown)(?: you)?|demonstrated(?: to you)?)|worked on)(?: (?:this|that|it|there))?(?: (?:just now|here|today))?(?: only)?|"
       r"(?P<demo>(?:only )?(?:my|the|this|that) (?:last |recent )?(?:demo|demonstration)(?: only)?)|"
-      r"(?:the|my|our) last (?:request|thing|one|job|task))")
+      rf"(?P<history>(?:only )?{RECENT}(?: only)?))")
 MORE = r"(?P<more> (?:called|named|call|name|leave|and|plus|using|but|for|that|which|with|without|so|only|to) .+)?"
 MAKE = [re.compile(x) for x in (rf"(?:make|create|write|build) (?:me )?(?:a |another )?(?:new )?skill (?:out of|of|from|based on) (?P<it>{IT}){MORE}", rf"(?:turn|make|save|keep|remember|store|write down) (?P<it>{IT}) (?:into |to |as )?(?:a |another )?(?:new )?skill{MORE}")]
 CALLED = re.compile(r"(?:^| )(?:and )?(?:called|named|(?:call|name) (?:it|that|this)) (?P<name>.+?)(?= (?:but|and|with|without|so|only|that|which) |$)")
@@ -374,32 +375,59 @@ def made_of(text):
 # Only explicit source clauses can add history to a demonstration. A name
 # such as "what I showed you" is not a source, nor is an example in quotes.
 DEMO_WORDS = (r"(?:(?:my|the|this|that) (?:last |recent )?(?:demo|demonstration)"
-              r"|what i (?:just )?(?:showed|demonstrated)(?: to)?(?: you)?)\b")
-DEMO_SOURCE = re.compile(r"\b(?:and|with|plus|using|(?:but )?(?:only |just )?use|from|based on|just|only) "
-                         r"(?:(?:only|just) )?" + DEMO_WORDS)
-NO_DEMO = re.compile(r"\b(?:without|not|never|don't|skip|ignore|leave out|exclude) "
-                     r"(?:(?:use|using|include|including) )?" + DEMO_WORDS)
-HISTORY_SOURCE = re.compile(r"^ (?:and|plus|with) (?:also )?(?:what we (?:just )?did|(?:the|my|our) last (?:task|job)|(?:our |the )?recent history)\b")
+              r"|(?:what|the steps) i(?: have|'ve)? (?:just )?(?:showed|shown|demonstrated)(?: to)?(?: you)?)")
+HISTORY_WORDS = rf"(?:what we (?:just )?did|{RECENT}|(?:my |the |our )?history)"
+SOURCE = re.compile(r"\b(?:(?P<link>and|plus|with|or|but) (?:also )?)?"
+                    r"(?P<no>(?:without|not|never|don't|skip|ignore|leave out|exclude|neither|nor|instead of|rather than) )?"
+                    r"(?P<only>(?:only|just) )?(?P<use>(?:use|using|include|including|from|based on|with) )?"
+                    r"(?P<just>(?:only|just) )?"
+                    rf"(?:(?P<demo>{DEMO_WORDS})|{HISTORY_WORDS})\b(?P<end> only(?=$| (?:but|called|named) ))?")
 
 
 def demonstration(last, text):
     """Return the sources the user named, independent of the planner's skill step."""
-    if last:
-        more = last["more"] or ""
-        if NO_DEMO.search(more):
-            return "clarify" if last["demo"] or last["shown"] else "history"
-        if last["who"] == "we" and "only" in last["it"].split():
-            return "history"
-        if last["demo"] or last["who"] == "i" and last["shown"]:
-            return "both" if "only" not in last["it"].split() and HISTORY_SOURCE.match(more) else "demo"
-        if DEMO_SOURCE.search(more):
-            if last["who"] == "we" and re.match(r" (?:and|plus|with) ", more) and "only" not in more.split():
-                return "both"
-            return "demo"
-    elif NO_DEMO.search(text):
-        return "clarify"
-    elif DEMO_SOURCE.search(text):
-        return "demo"
+    first = None
+    if last and (last["demo"] or last["who"] == "i" and last["shown"]):
+        first = "demo"
+    elif last and (last["history"] or last["who"]):
+        first = "history"
+    more = (last["more"] or "") if last else text
+    title = CALLED.search(more)
+    use, omit, only = set(), set(), set()
+    if first and "only" in last["it"].split():
+        only.add(first)
+    refused = -1
+    for clause in SOURCE.finditer(more):
+        source = "demo" if clause["demo"] else "history"
+        link = clause["link"]
+        # "Without my demo or my last task" excludes both. An explicit
+        # "and from ..." starts another clause instead.
+        if clause["no"] or link in ("and", "or") and not clause["use"] and clause.start() == refused:
+            omit.add(source)
+            refused = clause.end() + 1
+        elif title and clause.start() >= title.start() and link != "but":
+            continue                         # an unquoted title cannot add a source
+        elif clause["only"] or clause["just"] or clause["end"]:
+            only.add(source)
+        elif link in ("and", "plus", "with"):
+            use.add(source)
+            if first:
+                use.add(first)
+        elif clause["use"] and (source == "demo" or not first):
+            use.add(source)
+    if only:
+        return next(iter(only)) if len(only) == 1 and not only & omit else "clarify"
+    if first == "demo":
+        use.add(first)
+    if omit:
+        if not use and last:
+            use = {first} if first else {"history", "demo"}
+        use -= omit
+        if not use:
+            return "clarify"
+    if use:
+        return "both" if len(use) == 2 else next(iter(use))
+    # Unqualified "what we just did" keeps the existing optional demonstration.
 
 
 def called_in(more):
@@ -683,7 +711,7 @@ class Skills:
         did = [] if sources == "demo" else self.lately()
         if sources == "both" and not did:
             return "I found the demonstration but not the recent task. Please show me both again."
-        if last and not did and not shown:
+        if (last or sources == "history") and not did and not shown:
             return "There is nothing from the last half hour to make a skill of. Do it once with me, or say watch me do this."
         self.host.push(t="step", text="Writing the skill", ok=True)
         work, room = [json.dumps(x, ensure_ascii=False) for x in [*did, *([shown] if shown else [])]], 8000 if getattr(getattr(L, "brain", None), "slow", False) else 24_000
