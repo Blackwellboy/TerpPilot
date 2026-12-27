@@ -1165,7 +1165,8 @@ def heard_here_while_the_voice_talks():
     says(s, "The Twitter tab is open."); here(s, "Go to home."); time.sleep(.2); return echo and len(ran) == 1
 def reacting_to_an_event_never_waits():     # the answer to a message comes in on the thread that reads events, so that one may not wait for it
     import json as j; from voice import Voice
-    v = Voice.__new__(Voice); sent, v.lock, v.n, v.waiting, v.thread, v.live, v.turn, v.stopped_turns, v.answers = [], threading.RLock(), 0, {}, "t", True, dict(user="", assistant=""), 0, queue.Queue()
+    v = Voice(None)
+    sent, v.thread, v.live = [], "t", True
     v.p = Fake(stdin=Fake(write=sent.append, flush=lambda: None), stdout=[j.dumps(dict(method="thread/realtime/transcript/done", params=dict(threadId="t", role="user", text="That was wrong."))).encode()])
     v.on_event = lambda kind, data: kind == "heard" and (v.know("written down"), v.say("Sorry."))
     a = time.perf_counter(); t = threading.Thread(target=v.listen, args=(v.p,), daemon=True); t.start(); t.join(3); return len(sent) == 2 and time.perf_counter() - a < 1
