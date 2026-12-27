@@ -195,6 +195,85 @@ def test_from_many_threads_and_all_pages(tmp_path):
     """, tmp_path)
 
 
+def test_find_models_keeps_the_choice_until_a_menu_item_is_picked(tmp_path):
+    run("""
+        from terp.ui.look import Gtk
+        address = "https://example.invalid/v1"
+        ui.settings.update(brain="server", server_address=address, server_model="xyz")
+        DATA["brains"] = [dict(id="server")]
+        ui.look = lambda what, then: then(DATA.get(what))
+        pending = []
+        ui.do = lambda what, then, **args: pending.append((what, args, then))
+        ui.open_settings("brain"); later()
+
+        def widgets(w):
+            yield w
+            if isinstance(w, Gtk.Container):
+                for child in w.get_children():
+                    yield from widgets(child)
+
+        def exercise():
+            page = list(widgets(ui._window.scroll))
+            fields = {w.get_accessible().get_name(): w for w in page if isinstance(w, Gtk.Entry)}
+            at, model = fields["Address"], fields["Model"]
+            find = next(w for w in page if isinstance(w, Gtk.Button) and w.get_label() == "Find models")
+
+            def search():
+                find.clicked()
+                what, args, reply = pending.pop()
+                assert what == "find_models" and args["address"] == at.get_text()
+                return lambda names, endpoint=args["address"]: reply(dict(address=endpoint, names=names))
+
+            def menu_for(names, choice):
+                before = model.get_text()
+                search()(names)
+                assert model.get_text() == ui.get("server_model") == before
+                menu, = Gtk.Menu.get_for_attach_widget(find)
+                return menu, next(item for item in menu.get_children() if item.get_label() == choice)
+
+            for field, edit in ((at, "https://new.invalid/v1"), (model, "typing")):
+                old = field.get_text()
+                reply = search()
+                field.set_text(edit)
+                reply(["wrong", "wrong-too"])
+                assert field.get_text() == edit and ui.get("server_model") == "xyz"
+                assert find.get_sensitive() and not Gtk.Menu.get_for_attach_widget(find)
+                field.set_text(old)
+
+            menu, item = menu_for(["other"], "other")
+            at.set_text("https://new.invalid/v1")
+            item.activate()
+            assert model.get_text() == ui.get("server_model") == "xyz"
+            menu.destroy()
+            at.set_text(address)
+
+            menu, item = menu_for(["other-" + str(i) for i in range(45)] + ["models/xyz"], "models/xyz")
+            item.activate()
+            assert model.get_text() == ui.get("server_model") == "models/xyz"
+            menu.destroy()
+            model.set_text(""); model.emit("activate")
+            assert ui.get("server_model") == ""
+            search()([None, "", "invalid\\nname", "v" * 301])
+            assert model.get_text() == ui.get("server_model") == "" and not Gtk.Menu.get_for_attach_widget(find)
+            reply = search()
+            at.set_text(address + "/changed")
+            at.set_text(address)
+            reply(["stale"], "https://wrong.invalid/v1")
+            assert at.get_text() == ui.get("server_address") == address
+            assert model.get_text() == ui.get("server_model") == ""
+            at.set_text("example.invalid")
+            search()(["only", "only"], address)
+            assert at.get_text() == ui.get("server_address") == address
+            assert model.get_text() == ui.get("server_model") == "only"
+
+        ui._soon(exercise); later()
+        saved = threading.Event()
+        ui.call(saved.set)
+        assert saved.wait(5)
+        assert [v for k, v in told if k == "server_model"] == ["models/xyz", "", "only"], told
+    """, tmp_path)
+
+
 def test_no_place_grows_the_window_off_the_screen(tmp_path):
     run("""
         for t in ("a", "a b c " * 60, "x" * 400):
