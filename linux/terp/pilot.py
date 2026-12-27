@@ -2820,6 +2820,12 @@ class Pilot:
                     continue
                 try:
                     a = step.act
+                    # Navigation with a final message can end the job, as can
+                    # a watch alone. Keep plain navigation and rechecks on done.
+                    if (self._append_counts and (a in ("answer", "think", "watch") or a in GOING and step.say)
+                            and any(self._append_counts.left.values())):
+                        self._check()
+                        raise Unsure("I couldn't confirm every requested append")
                     if proof:
                         if a == "see":
                             if step.get("of"):
