@@ -95,7 +95,31 @@ def letters():
         check(f"{text!r} is {'there' if there else 'not there'}: a number is the whole number", w.holds(dict(shows=text)) == there and w.holds(dict(gone=text)) != there)
 
 
+def recognition_cache():
+    """The same Tk picture, with one recognition pass per look at 150%."""
+    from unittest.mock import Mock, patch
+    frame = np.full((80, 180, 3), 255, np.uint8)
+    window = Fake(at=dict(window_id=1), number=int)
+    with patch.object(native, "kind", return_value="TkTopLevel"), patch.object(sight.tk, "boxes", return_value=[]):
+        for first in (RuntimeError("busy"), ImportError("no reader"), []):
+            watch = sight.Sight()
+            watch.corner, watch.k, watch.size = (0, 0), 1.0, 1.5
+            watch.shot = lambda w: frame.copy()
+            reader = Fake(words=Mock(side_effect=[first, [[("Options", 30, 20, 75, 20)]]]))
+            watch.look(window, reader)
+            check("one read, with the picture still available", reader.words.call_count == 1 and
+                  not watch.words and np.array_equal(watch.read, frame))
+            watch.look(window, reader)
+            watch.look(window, reader)
+            if isinstance(first, Exception):
+                check("recognition recovers on the next look and caches the result",
+                      reader.words.call_count == 2 and watch.words == "Options", first)
+            else:
+                check("a successful blank reading stays cached", reader.words.call_count == 1 and not watch.words)
+
+
 def rules():
+    recognition_cache()
     for text, step in {'point "the star" 12': dict(do="point", target="the star", id=12), 'point "a 5" at 412,300': dict(do="point", target="a 5", at=[412, 300]),
                        'point "the star" [412, 300]': dict(do="point", target="the star", at=[412, 300]), 'point "the printer icon"': dict(do="point", target="the printer icon")}.items():
         check(f"reads {text}", short(text) == step and short(brief(step)) == step, short(text))
