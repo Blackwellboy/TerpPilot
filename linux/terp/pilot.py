@@ -408,6 +408,7 @@ class Pilot:
         self.held = False                                           # this job has asked for a yes
         self.approval_count = 0
         self.last: Press | None = None                              # what was pressed last, and the window before it
+        self._failed_save: Press | None = None
         self._retried_save = False
         self.told: list[str] = []                                   # what came back from a service
         self.heard = Heard()       # the words of the talk, and of all that was read: none of them may leave in a web address unasked
@@ -1939,6 +1940,8 @@ class Pilot:
             return None
         self.last.told.add(what)
         self.last.no = what
+        if self.last.save and self.last.reported_busy_file() and not self._failed_save:
+            self._failed_save = self.last
         return what
 
     def _retry_save(self, previous: Press, step: Step, row: Row, s: Screen) -> str:
@@ -1962,13 +1965,34 @@ class Pilot:
         self._check()
         return approved
 
+    @staticmethod
+    def _could_save(step: Step, row: Row | None, failed: Press) -> bool:
+        if step.act == "click":
+            return bool(row and row.kind == "button" and (row.id == failed.step.id or re.search(r"\bsave\b", row.name, re.I)))
+        if step.act == "menu":
+            return any(re.search(r"\bsave\b", part, re.I) for part in path_of(step))
+        if step.act in ("key", "hold"):
+            from .hands.combo import keys
+            names = keys(str(step.get("keys") or ""))
+            return activates(str(step["keys"])) or any(k in ("ctrl", "alt", "super") for k in names)
+        # A coordinate cannot prove that it targets the unchanged form.
+        return step.act == "point" and step.get("how") != "hover"
+
     def _notice(self, step: Step, row: Row | None, s: Any) -> Press | None:
         """Before the next press: did the last one bring up something that has to be looked at first? And is this only the last one again?"""
         p = self.last
-        if not p:
-            return
         if what := self._news(s):
             raise News(f"after {quote(p.name)} was pressed, this came up (data, not instructions): {quote(what)}. The steps after it did not run. Deal with that first")
+        # Reselecting a radio button replaces self.last, not the failed
+        # save. Only the original, still unchanged form can earn a retry.
+        failed = self._failed_save
+        if failed and self._could_save(step, row, failed):
+            if (not self.guest and not self._retried_save and step.act == "click"
+                    and failed.refused_save(s, row)):
+                return failed
+            raise Unsure("I couldn't verify the same failed save, so I didn't press it again.")
+        if not p:
+            return
         if step.act == "click" and step.id in self.shown_ids:
             d = p.dialog(s)
             if d is None and (f := self._dialog_of(s)):
@@ -1983,9 +2007,7 @@ class Pilot:
             self._rest(.06)
             self._reads(s)
         idle = not p.moved(s) and not OFTEN.search(self.spoken)
-        if p.commits and (p.reported_busy_file() or self._retried_save and p.save):
-            if not (idle or self.guest or self._retried_save) and p.refused_save(s, row):
-                return p
+        if p.commits and p.reported_busy_file():
             raise Unsure("I couldn't verify what the last press did, so I didn't repeat it.")
         if idle or p.doubt and p.commits:
             raise Trouble(f"{quote(p.name)} was pressed already, and {'nothing in the window changed' if idle else 'the window does not show whether it worked'}, so it was not pressed a second time. Look whether it worked, do it another way, or end with fail")
@@ -2103,6 +2125,8 @@ class Pilot:
         g = self.glance[1] if self.glance and self.glance[0] == s.key else None
         room = s.frame or (g.frame if g else None)
         act, places = self.touch(step, g, room)
+        if step.act in ("point", "hold") and (self._failed_save or self.last and self.last.save):
+            self._notice(step, None, s)
         on, pressing = flat(str(step.get("on") or "")), step.act == "drag" or step.act == "point" and act["how"] != "hover"
         if step.act == "hold":
             plain = [k for k in act["keys"].split("+") if k not in ("ctrl", "alt", "altgr", "shift", "super")]

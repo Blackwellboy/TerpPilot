@@ -107,6 +107,15 @@ for route in (parts.ROUTE, "other"):
     check("cancelled while preparing a picture stays local", dropped == "" and not s.sent and not b.went, (route, dropped))
     said = ask(b, "And now?", None)
     check("the next request cannot carry that unsent picture", said == "Blue." and len(s.sent) == 1 and s.pictures == 0, route)
+    s = Service(row()); b = s.brain(model=route)
+    def connecting(**request):
+        b.drop()  # The SDK has the snapshot but has not written any request bytes.
+        return iter(())
+    with patch.object(b.client.chat.completions, "create", side_effect=connecting) as start:
+        dropped = ask(b)
+    check("cancelled after entering the SDK, before writing a picture", start.called and dropped == "" and not s.sent, route)
+    said = ask(b, "And now?", None)
+    check("a later text-only request cannot carry a cancelled snapshot", said == "Blue." and len(s.sent) == 1 and s.pictures == 0, route)
 s = Service(row()); said = ask(s.brain(sees=False))
 check("pictures are off: none goes, and nobody is asked about it", said == "Blue." and (s.pictures, s.looks) == (0, 0) and "you cannot see pictures" in json.dumps(s.sent), (said, s.pictures, s.looks))
 s = Service(row()); b = s.brain(); s.on_list = b.drop; said = ask(b)

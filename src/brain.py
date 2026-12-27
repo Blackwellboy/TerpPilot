@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import weakref
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -1019,9 +1020,34 @@ def watch_request(request):
 
 
 def watch_response(response):
+    if response.http_version != "HTTP/1.1":
+        return
+    wire = response.extensions.get("network_stream")
+    if wire is None:
+        return
     pending = getattr(reading, "reply", None)
-    if pending and response.http_version == "HTTP/1.1":
-        pending.using(response.extensions.get("network_stream"))  # also a reused connection
+    if pending:
+        pending.using(wire)
+    # A pooled line has no connect event on its next request. Bind it on
+    # the first write, before the server can stall awaiting headers. Never
+    # keep the previous reader or guess which socket a pool will lend.
+    try:
+        if getattr(wire.write, "_watched", False):
+            return
+        original = weakref.WeakMethod(wire.write)
+
+        def write(*args, **kwargs):
+            send = original()
+            if owner := getattr(reading, "reply", None):
+                owner.using(send.__self__)
+            return send(*args, **kwargs)
+
+        write._watched = True
+        wire.write = write
+    except (AttributeError, TypeError):
+        # Other transports may expose only a read-only stream. The connect
+        # and response hooks still handle new lines and open responses.
+        pass
 
 
 def interruptible(slots, request, cancelled, dispatch=None):
@@ -1196,7 +1222,7 @@ class OpenBrain(Web):
             raise
         finally:
             self.asking = False
-        if self.dropped and not t.out and (self.routed or not self.went):
+        if self.dropped and not t.out:
             self.unseen(self.talk[-1:])         # he took it back before anything came: that picture goes there with no later question either
         self.talk.append(dict(role="assistant", content="".join(t.out) or "..."))        # cut short, the question stays: what was read once is not read again
         self.warmed and busy.awake(self.warmed, self.name)

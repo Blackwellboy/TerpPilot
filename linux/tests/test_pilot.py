@@ -1294,6 +1294,52 @@ def test_not_pressed_twice():
     assert s.did.count("press Save") == 1 and "Nothing in the window changed" in b.asked[1] and "not pressed a second time" in b.asked[2]
 
 
+@pytest.mark.parametrize("look", [False, True])
+@pytest.mark.parametrize("reply", ["yes", "no", "changed", "second failure"])
+def test_busy_file_survives_reselecting_the_same_option(look, reply):
+    s = FakeScreen([row(1, "field", "Name", "Kim Adler"), row(2, "button", "Save sign-up"),
+                    row(3, "text", "Ready"), row(4, "radio", "Friday", selected=False),
+                    row(5, "row", "Kim Adler, Photography, Monday, 1 seat")], title="Course Sign-up")
+
+    def press(s, r):
+        if r.id == 4:
+            s.swap(4, selected=True)
+            if reply == "changed" and 2 in s.pressed:
+                s.swap(1, value="Another name")
+        if r.id == 2:
+            if s.pressed.count(2) == 1 or reply == "second failure":
+                s.swap(3, label="NOT saved: the file was busy. Please press Save again.")
+            else:
+                s.swap(3, label="Saved: Kim Adler")
+                s.swap(5, label="Kim Adler, Photography, Friday, 1 seat")
+
+    s.on_press = press
+    save = [CLICK(2), DONE({"shows": "Kim Adler, Photography, Friday"})]
+    again = [[CLICK(4), {"do": "look"}], save] if look else [[CLICK(4), *save]]
+    p, _ = make(s, [CLICK(5), CLICK(4), *save], *again, *again,
+                {"do": "fail", "say": "Not sure."}, yes=reply != "no")
+    result = p.run("Put Kim Adler on Friday.")
+    assert s.pressed[:4] == [5, 4, 2, 4]
+    assert s.pressed.count(2) == (2 if reply in ("yes", "second failure") else 1)
+    assert len(p.asked) == (0 if reply == "changed" else 1)
+    assert all("Press Save once more?" in q for q in p.asked)
+    assert (result.status == "done") == (reply == "yes")
+
+
+@pytest.mark.parametrize("step", [{"do": "key", "keys": "control+s"}, {"do": "key", "keys": "Return"},
+                                  {"do": "hold", "keys": "ctrl+s"}, {"do": "menu", "path": ["File", "Save"]},
+                                  {"do": "point", "x": 500, "y": 500, "on": "Save"}])
+def test_busy_file_cannot_retry_through_a_shortcut_or_coordinates(step):
+    s = sheet()
+    s.menus = [["File", "Save"]]
+    s.on_press = lambda s, r: s.swap(3, label="NOT saved: the file was busy. Please press Save again.")
+    inspect = "see" if step["do"] == "point" else "look"
+    p, _ = make(s, [CLICK(2), {"do": inspect}], [step], {"do": "fail", "say": "No."}, gate=FakeGate(), yes=True)
+    p.sight = lambda s: FakeSight([("Save", 500, 500)])
+    result = p.run("Put Kim Adler on Friday.")
+    assert result.status == "unproven" and s.did == ["press Save"] and not s.touched
+
+
 @pytest.mark.parametrize("first", ["done", "look"])
 @pytest.mark.parametrize("reply", ["yes", "no", "stop", "saved", "edit", "other window", "second failure"])
 def test_busy_file_needs_a_fresh_yes_for_one_retry(first, reply):
