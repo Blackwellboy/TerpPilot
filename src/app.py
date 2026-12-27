@@ -4180,8 +4180,8 @@ class Session:
                 raise NoSearch("The model changed before I could search the web. Please ask again.")
             if self.searcher is None or self.searcher.gone():
                 new = None if self.gone else self.search_brain(setup)
-                with self.searching:
-                    if new and not self.gone:
+                with self.searching:            # another one may have come meanwhile, from a new connection: that one stays
+                    if new and not self.gone and (self.searcher is None or self.searcher.gone()):
                         self.searcher, new = new, None
                 if new:
                     new.close()
