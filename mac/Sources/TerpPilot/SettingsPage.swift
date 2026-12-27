@@ -646,8 +646,9 @@ struct Permissions: View {
             let capture = terp.prefs.wake ? "Open while you talk to Terp, and to wait for “\(Wake.phrase)”. The wake phrase stays on this Mac." : "Open only while you talk to Terp."
             row("Microphone", capture + " Apple transcribes locally unless you choose a speech server.", terp.permits.mic) { terp.permits.askMic() }
             if all {
-                Line(title: "Pictures of windows", about: terp.prefs.brain == .apple ? "For games, drawings and apps without readable buttons. The brain on this Mac gets only the words in them." : "For games, drawings and apps without readable buttons. The picture goes to the brain you chose.") {
-                    if terp.prefs.pictures && !terp.permits.picture { Button("Allow") { terp.permits.askPicture() }.buttonStyle(Pill()) }
+                let help = Doctor.captureHelp + (terp.permits.picture ? "" : " " + Doctor.captureFix + ".")
+                row("Screen Recording", help, terp.permits.picture) { terp.permits.askPicture() }
+                Line(title: "Pictures of windows", about: terp.prefs.windowInput.sharing(pictures: terp.prefs.pictures) + ".") {
                     Toggle("Pictures of windows", isOn: $terp.prefs.pictures).labelsHidden().toggleStyle(Switch())
                 }
             }

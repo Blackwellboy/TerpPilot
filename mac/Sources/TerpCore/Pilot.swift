@@ -1930,7 +1930,7 @@ public final class Pilot: @unchecked Sendable {
             do { try await ask(q, at: nil, source: .generated) } catch is Declined { return finish(.declined, "Okay, I don't play.") }
             guard desktop.current()?.key == s.key else { return finish(.fail, "Another window is in front now, so the yes was dropped.") }
         }
-        guard var now = try await gameView(s) else { return finish(.fail, "To play I have to see the game. Switch on “Pictures of windows” in Settings and allow it there.") }
+        guard var now = try await gameView(s) else { return finish(.fail, "I couldn't capture the game. Check that the window is visible and that Screen Recording is allowed under What Terp may do in Settings.") }
         try? s.read()
         let sees = brain.sees && now.image != nil
         if !sees, now.lines.isEmpty, s.rows.count < 3 { return finish(.fail, "I can't see this game: there are no words in it, and " + (brain.sees ? "“Pictures of windows” is off in Settings." : "the brain you chose can't look at pictures.")) }
@@ -2525,7 +2525,7 @@ public final class Pilot: @unchecked Sendable {
     private func view(_ goal: String, _ brain: Brain) async -> (String, Data?) {
         let words = look(goal, brain)
         guard let s = screen, !s.isClosed, eyes || s.rows.count < 4 else { return (words, nil) }
-        guard let g = await picture(s) else { return (words + (eyes ? "\n(No picture: the user has to switch on “Pictures of windows” in TerpPilot's Settings and allow Screen Recording. Most goals need no picture: go on with the controls and words above, and watch works without one, too. Only if there is truly no other way, tell them with fail.)" : ""), nil) }
+        guard let g = await picture(s) else { return (words + (eyes ? "\n(No capture available. Continue with the controls and words above if possible. Watch works without a picture too. Only if blocked, use fail to suggest checking window visibility and Screen Recording under What Terp may do in TerpPilot Settings.)" : ""), nil) }
         glance = (s.key, g); if firstGlance[s.key] == nil { firstGlance[s.key] = g.text }
         heard += " " + g.text
         let shown = brain.sees ? g.image : nil

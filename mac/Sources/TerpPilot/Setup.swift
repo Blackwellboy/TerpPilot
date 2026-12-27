@@ -56,6 +56,15 @@ struct Preferences: Codable, Equatable {
     var pointer = true, recorded = true, pictures = false
     var outside = false                 // other programs may ask Terp for something
 
+    var windowInput: Doctor.WindowInput {
+        switch brain {
+        case .apple: .apple
+        case .antigravity: .antigravity
+        case .server: serverSees ? .images : .textServer
+        case .chatgpt, .claude, .anthropic: .images
+        }
+    }
+
     init() {}
     /// Settings from an older version may lack what is new. Those keep their defaults.
     init(from d: Decoder) throws {
