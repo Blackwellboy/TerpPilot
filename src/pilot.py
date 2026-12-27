@@ -2641,10 +2641,10 @@ class TerpPilot:
             self.drop()
         return None, 1
 
-    def separate_project(self):
-        """Planners retain their own history. Suppressing the recent-talk
-        line cannot keep a previous window or another project out of it."""
-        context = self.session_scope.context if self.session_scope else None
+    def separate_project(self, notes=None):
+        """A planner remembers previous windows and answers even without Recent talk.
+        Give each explicit note exclusion its own conversation, including across retries."""
+        context = notes if notes and notes.omitted else self.session_scope.context if self.session_scope else None
         if self.project_context is context:
             return True
         if self.sent:
@@ -2981,7 +2981,7 @@ class TerpPilot:
         if self.session_scope and not self.session_scope.name and not head:
             return clarify("Which one project should I watch? Say its exact name.", 0)
         if not (mode == "sessions" and (horizon.status_only(goal) or self.session_scope and not self.session_scope.manage)):
-            if not self.separate_project():
+            if not self.separate_project(scope):
                 return clarify("I couldn't start a separate conversation. Please try again.", 0)
 
         def look():
@@ -3083,7 +3083,7 @@ class TerpPilot:
                 return ahead()
             if horizon.observing(mode, goal):
                 return ""
-            return (self.pointed(goal) + (self.recollect("recall", goal, other="") if goal else "") + ahead() + beside() +
+            return (self.pointed(goal) + (self.recollect("recall", goal, other="") if goal and not scope.omitted else "") + ahead() + beside() +
                     fits("servers", "fitting") + fits("skills", "guide") + fits("mailweb", "fits"))
 
         peek, skills = False, getattr(self.host, "skills", None)        # does the brain want to see it
@@ -3091,7 +3091,7 @@ class TerpPilot:
             if mode == "sessions" or horizon.observing(mode, goal) or not desktop or getattr(self.brain, "given", False):
                 return ""
             return "\n" + (scope.describe() if scope.omitted else desktop.describe(self.window))
-        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk and not self.session_scope else ""
+        said = "\nRecent talk: " + json.dumps(list(talk), ensure_ascii=False) if talk and not (self.session_scope or scope.omitted) else ""
         try:
             view = look()
         except Stop as e:
@@ -3365,7 +3365,7 @@ class TerpPilot:
                             self.first_sessions, self.session_live = (part, seen), set(seen)
                             return finish("waiting", "")
             # Also check after a voice correction, before any planner call.
-            if not self.separate_project():
+            if not self.separate_project(scope):
                 return finish("fail", "I couldn't start a separate conversation. Please try again.")
             calls, known_report, self.unfolded, before, manual = calls + 1, self.report, "", len(self.steps), ""
             if self.steps and self.steps[-1]["do"] == "tweak":
@@ -3703,9 +3703,11 @@ class TerpPilot:
                     self.emit("repair", why=f"heard {goal!r}, it was {misheard!r}"[:300])
                 new, goal, spoken = not goal, misheard, misheard + " " + spoken
                 mode = watch_mode(goal)
-                if self.session_scope:
+                if self.session_scope or scope.omitted:
                     said = ""
                 self.spoken, self.goal, self.order = "" if self.guest else spoken, goal, "" if self.guest else words.order(goal, talk)
+                if scope.omitted:
+                    kept = False
                 if not kept:                    # nor are the instructions that came with it
                     self.read_up = None, 0, set()
                 if not (fresh and kept) or already or self.ahead or mode == "sessions":     # he talked for a while, or "open the shop and ..." led to another window
@@ -3750,7 +3752,7 @@ class TerpPilot:
             if more:
                 goal, spoken, calls = more, more + " " + spoken, calls - 1
                 mode = watch_mode(goal)
-                if self.session_scope:
+                if self.session_scope or scope.omitted:
                     said = ""
                 if mode == "sessions":
                     self.window = None

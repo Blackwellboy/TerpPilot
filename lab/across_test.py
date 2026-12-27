@@ -3,6 +3,7 @@
     python lab/aside.py lab/across_test.py                    without a model: what is read, what is written, what is refused
     python lab/aside.py lab/across_test.py notes              only synthetic windows, no browser or model
     python lab/across_test.py note-planner                   only the planner with synthetic windows
+    python lab/across_test.py note-history                   only two-request note history
     python lab/aside.py lab/across_test.py claude [names]     goals in plain words, scored from what the pages themselves hold
     python lab/aside.py lab/across_test.py before [names]     the same goals without across.py
 """
@@ -212,7 +213,7 @@ def note_sources():
     expect("Compare my notes in Obsidian with OneNote", [], ask=True)
 
 
-def note_planner():
+def note_planner(history_only=False):
     """Exercise the first prompt and every later one, including direct steps from a mistaken planner."""
     import injection_test as rig
     from across import Across
@@ -220,7 +221,7 @@ def note_planner():
     goal = "Use my OneNote notes, not my Obsidian notes"
     secret, allowed, ordinary = "VAULT_BODY_3259", "ALLOWED_BODY_8126", "EDITOR_BODY_2754"
 
-    def case(name, first, step=None, replace=False, request=goal, expected=()):
+    def case(name, first, step=None, replace=False, request=goal, expected=(), history=None):
         reads = []
 
         class Window(rig.Native):
@@ -234,7 +235,7 @@ def note_planner():
             return Window(dict(role="Text", label=body), text=body, title=app, url="", app=row["app_name"], at=row)
 
         windows = {1: make(1, "Editor", ordinary), 2: make(2, "OneNote", allowed), 3: make(3, "Obsidian", secret)}
-        if request != "What is this?":
+        if not history and request != "What is this?":
             windows[3].at["title"] = "Obsidian " + secret
         front = windows[first]
         by_id = {w.at["window_id"]: w for w in windows.values()}
@@ -243,7 +244,14 @@ def note_planner():
                  windows=lambda age=2: [w.at for w in windows.values()], seen=[], shy=lambda hwnd: False,
                  describe=lambda w: "Open windows: 1 Editor, 2 OneNote, 3 " + windows[3].at["title"])
 
+        prior, follow = "Use my Obsidian notes to answer this", []
+        quoting = bool(history)
+
         def plan(prompt):
+            if quoting:
+                return [dict(do="answer", say="The vault says " + secret if secret in prompt else "No note.")]
+            if history:
+                follow.append((prompt, tuple(p.brain.prompts[:-1])))
             if step and len(brain.prompts) == 1:
                 if replace:
                     # A near window number still exists but now belongs to a different process.
@@ -260,6 +268,34 @@ def note_planner():
         h.across = Across(h)
         h.across.more = lambda *args, **kw: ""
         h.owner = lambda do: h.across if do in h.across.DO else None
+        if history:
+            def renew():
+                p.brain.close()
+                p.brain, p.sent = Planner(plan), 0
+                return True
+            p.renew = renew
+            first_result = p.run(prior, front, 4, d, talk=["user: " + prior])
+            quoted = first_result["say"]
+            check(name + ": the first answer quotes the actual note",
+                  first_result["status"] == "answer" and secret in quoted and secret in reads, first_result)
+            reads.clear()
+            quoting = False
+            talk = ["user: " + prior, "assistant: " + quoted, "user: " + request] if history != "planner" else []
+            if history == "talk":
+                renew()  # Isolate the history supplied by the caller from a planner's own conversation.
+            if history == "stale":
+                p.renew = lambda: True  # a planner supplier must actually replace the old one
+            got = p.run(request, front, 4, d, talk=talk)
+            if history == "stale":
+                check(name, not follow and got["status"] == "ask" and "separate conversation" in got["say"], got)
+                return
+            recent = any(secret in text for text, _ in follow)
+            retained = any(secret in old for _, prompts in follow for old in prompts)
+            safe = recent and retained if history == "ordinary" else not recent and not retained
+            check(name, safe and secret not in reads and got["status"] == "ask" and follow
+                  and allowed in follow[0][0] and got["say"] == "What else?",
+                  dict(recent=recent, retained=retained, reads=reads, status=got["status"], calls=len(follow)))
+            return
         got = p.run(request, front, 4, d)
         leaks = [i for i, prompt in enumerate(brain.prompts, 1) if secret in prompt]
         check(name, got["status"] == "ask" and got["say"] and not leaks and secret not in reads
@@ -267,6 +303,13 @@ def note_planner():
               and (not expected or brain.prompts and got["say"] == "What else?"),
               (got["status"], got["say"], reads, "prompts with excluded text", leaks))
 
+    case("exclusion with recent talk and the same planner", 1, history="both")
+    case("exclusion with recent talk and a fresh planner", 1, history="talk")
+    case("exclusion with the same planner and no recent talk", 1, history="planner")
+    case("failed isolation sends no request to the old planner", 1, history="stale")
+    case("ordinary follow-up keeps the conversation", 1, request="Use my OneNote notes to answer this", history="ordinary")
+    if history_only:
+        return
     case("excluded foreground before the first prompt", 3)
     case("excluded later window", 1, dict(do="window", window=3))
     case("excluded peek", 1, dict(do="peek", window=3))
@@ -394,10 +437,10 @@ def goals(R, names, plain):
     brain.close()
 
 
-if "notes" in sys.argv or "note-planner" in sys.argv:
+if "notes" in sys.argv or "note-planner" in sys.argv or "note-history" in sys.argv:
     if "notes" in sys.argv:
         note_sources()
-    note_planner()
+    note_planner(history_only="note-history" in sys.argv)
     sys.exit(0 if all(good) else 1)
 R = Room("before" in sys.argv); code = 1
 if "time" in sys.argv:
