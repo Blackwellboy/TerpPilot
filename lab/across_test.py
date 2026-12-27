@@ -4,6 +4,7 @@
     python lab/aside.py lab/across_test.py notes              only synthetic windows, no browser or model
     python lab/across_test.py note-planner                   only the planner with synthetic windows
     python lab/across_test.py note-history                   only two-request note history
+    python lab/across_test.py note-thinker                   only the offline hard-question and search handoffs
     python lab/aside.py lab/across_test.py claude [names]     goals in plain words, scored from what the pages themselves hold
     python lab/aside.py lab/across_test.py before [names]     the same goals without across.py
 """
@@ -322,6 +323,96 @@ def note_planner(history_only=False):
     case("an unrelated request in the editor", 1, request="What is this?", expected=(ordinary,))
 
 
+def note_thinker():
+    """Capture what actually leaves the thinker, not just the prompt passed to its ask method."""
+    from unittest.mock import patch
+    import app, brain
+
+    prior = "Read my Obsidian notes"
+    excluded = "Use my OneNote notes, not my Obsidian notes"
+    ordinary = "What did you just read?"
+    secret = "VAULT_BODY_9235"
+
+    def case(name, history, needs="nothing", question=excluded):
+        sent = []
+
+        def create(*, messages, **kw):
+            # OpenBrain appends its answer to this same list as soon as the stream ends.
+            sent.append(tuple(m["content"] for m in messages))
+            answer = "The note says " + secret if s.terppilot.goal == prior and secret in sent[-1][-1] else "Answer."
+            return iter([Fake(choices=[Fake(delta=Fake(content=answer), finish_reason="stop")])])
+
+        def thinker(setup=None):
+            client = Fake(chat=Fake(completions=Fake(create=create)), close=lambda: None)
+            return brain.OpenBrain("fixture", "Answer briefly.", "https://example.invalid/v1", client=client)
+
+        def searcher(setup):
+            # Web search has a separate conversation and requires a search receipt.
+            messages = []
+            def ask(text, heard, picture):
+                messages.append(text)
+                sent.append(tuple(messages))
+                return dict(final="Answer.", search="hits")
+            return Fake(runs=setup["brain"], ask=ask, gone=lambda: False, close=lambda: None, kill=lambda: None)
+
+        def unexpected(role, error, model):
+            raise error
+
+        def window(app_name, text, n):
+            return Fake(at=dict(window_id=n, pid=100 + n), app=app_name, title=app_name, describe=lambda: text)
+
+        s = app.Session.__new__(app.Session)
+        s.host, s.notes = Fake(), Fake(fit=lambda *args: [])
+        s.thinker, s.searcher, s.waking, s.pictures, s.alone = None, None, None, 0, False
+        s.terppilot = Fake(goal=prior, halted=False, gone=lambda: False, window=window("Obsidian.exe", secret, 3), came=[])
+        s.new_thinker, s.search_brain = thinker, searcher
+        s.search_setup = lambda: dict(brain=dict(use="claude"))
+        s.spare = Fake(gave_up=unexpected)
+        s.push, s.speak, s.draws = lambda **kw: None, lambda cue: None, lambda text: False
+        quoted = s.think(prior, [("user", prior)], "window")
+        assert secret in quoted and len(sent) == 1 and secret in sent[0][-1]
+        conversation = [("user", prior), ("assistant", quoted)]
+        if history == "talk":
+            s.thinker.close()
+            s.thinker = None
+        if history == "search":
+            s.think("Find more about that on the web", conversation, "web")
+            assert secret in sent[-1][-1]
+        s.terppilot.goal, s.terppilot.window = question, window("OneNote.exe", "ALLOWED_BODY", 2)
+        talk = conversation + [("user", question)] if history in ("talk", "both") else []
+        sent.clear()
+        if history == "blocked":
+            s.terppilot.window = window("Obsidian.exe", secret, 3)
+            try:
+                s.think(question, talk, needs)
+            except app.NoPicture:
+                check(name, not sent)
+            else:
+                check(name, False)
+            return
+        if history == "context":
+            s.terppilot.came = [secret]
+            s.notes.fit = lambda *args: [secret]
+        answer = s.think(question, talk, needs)
+        if history == "context":
+            check("an allowed window still reaches the isolated thinker", "ALLOWED_BODY" in sent[0][-1])
+        current = any(secret in request[-1] for request in sent)
+        retained = any(secret in message for request in sent for message in request[:-1])
+        expected = (True, True) if question == ordinary else (False, False)
+        check(name, len(sent) == 1 and question in sent[0][-1] and answer == "Answer." and (current, retained) == expected,
+              dict(current=current, retained=retained, requests=len(sent)))
+
+    with patch.object(app.gaming, "closed", return_value=None), patch.object(app.gaming, "playing", return_value=False), \
+            patch.object(app.tongue, "note", return_value=""):
+        case("think nothing excludes the prior quote from recent talk", "talk")
+        case("think nothing does not resend the old window with empty talk", "thinker")
+        case("an ordinary hard question keeps both sources of context", "both", question=ordinary)
+        case("web handoff excludes the prior quote from recent talk", "talk", "web")
+        case("web handoff does not reuse a search that saw the excluded quote", "search", "web")
+        case("the thinker revalidates the window before reading it", "blocked", "window")
+        case("a current allowed window cannot import unscoped memories", "context", "window")
+
+
 def without_model(R):
     note_sources()
     a, clip, front = R.a, u.GetClipboardSequenceNumber(), u.GetForegroundWindow()
@@ -437,9 +528,13 @@ def goals(R, names, plain):
     brain.close()
 
 
+if "note-thinker" in sys.argv:
+    note_thinker()
+    sys.exit(0 if all(good) else 1)
 if "notes" in sys.argv or "note-planner" in sys.argv or "note-history" in sys.argv:
     if "notes" in sys.argv:
         note_sources()
+        note_thinker()
     note_planner(history_only="note-history" in sys.argv)
     sys.exit(0 if all(good) else 1)
 R = Room("before" in sys.argv); code = 1
