@@ -80,7 +80,14 @@ enum AppleDiagram {
         return rows.allSatisfy { row in
             if row.kind != .text || row.passageGroup == group { return true }
             // The passage reader ignores decorative rules with no words.
-            return !row.isHeading && row.value.isEmpty && row.label.allSatisfy {
+            guard !row.isHeading, row.value.isEmpty else { return false }
+            // Three spaced asterisks form a section break. A lone bullet,
+            // a rating or the start of a list item still needs a selection.
+            if row.label.contains("*") {
+                return row.hint.isEmpty && row.url.isEmpty &&
+                    row.label.split(whereSeparator: { $0 == " " || $0 == "\t" }) == ["*", "*", "*"]
+            }
+            return row.label.allSatisfy {
                 $0.isWhitespace || "-–—―─═•·|".contains($0)
             }
         }

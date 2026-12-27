@@ -158,16 +158,31 @@ private final class FlowServices: Services {
         #expect(steps.first?.string("title") == "Passage overview")
 
         // A separator outside the article cannot be another post.
-        var divided = rows + [Row(id: 4, kind: .text, label: "— • —", web: true)]
-        let withRule = Pilot.describe(Fake(divided), goal: explainPost, room: apple.room, apple: apple)
-        let drawn = try await AppleDiagram.plan("Goal: \(explainPost.json)\n\n\(withRule)") { input in
-            #expect(input.contains(passage.json) && !input.contains("— • —"))
-            return flow
+        var divided = rows + [Row(id: 4, kind: .text, label: "", web: true)]
+        for divider in ["— • —", "* * *", "  *  *\t*  "] {
+            divided[3].label = divider
+            let withRule = Pilot.describe(Fake(divided), goal: explainPost, room: apple.room, apple: apple)
+            let drawn = try await AppleDiagram.plan("Goal: \(explainPost.json)\n\n\(withRule)") { input in
+                #expect(input.contains(passage.json) && !input.contains(divider))
+                return flow
+            }
+            let first = try #require(drawn).split(separator: "\n").first.flatMap { Step.parse(String($0)) }
+            #expect(first?.act == "diagram")
+            divided[3].isHeading = true
+            #expect(!AppleDiagram.headingsMatch(divided))
+            divided[3].isHeading = false
         }
-        #expect(drawn != nil)
-        divided[3].isHeading = true
+        divided[3].label = "* * *"
+        divided[3].value = "An unrelated post"
         #expect(!AppleDiagram.headingsMatch(divided))
-        for label in ["Related", "🚀", "— 👋 —", "✓", "…"] {
+        divided[3].value = ""
+        divided[3].hint = "Three stars"
+        #expect(!AppleDiagram.headingsMatch(divided))
+        divided[3].hint = ""
+        divided[3].url = "https://example.invalid/rating"
+        #expect(!AppleDiagram.headingsMatch(divided))
+        for label in ["Related", "🚀", "— 👋 —", "✓", "…", "*", "**", "***", "* *", "* * * *",
+                      "★ ★ ★", "⭐️", "* Important", "* * * More", "*\n*\n*", "— * —"] {
             divided[3] = Row(id: 4, kind: .text, label: label, web: true)
             #expect(!AppleDiagram.headingsMatch(divided))
         }
