@@ -175,6 +175,35 @@ class Shelf(pilot.Window):
         self.snapshot, self.old, self.blind, self.options, self.labels, self.tree = "s", False, False, {}, [], ""; self.text = "\n".join(r["label"] for r in self.rows.values()); return self
 
 
+def approval_rows():
+    """A press chosen by number must still belong to the person he was asked about."""
+    def lines(names):
+        return [x for n, name in enumerate(names) for x in (["ListItem", name, True, None], ["Button", "Delete", True, 2 * n])]
+    def attempt(before, after, number, read=False):
+        w, asked, said = Shelf(lines(before)), [], []
+        def approve(what, chosen):
+            asked.append((what, chosen))
+            w.now = lines(after)
+            if read: w.read()                  # the list may already have been read again while he was deciding
+            return True
+        brain = Brain(f"click {number}\nlook", 'fail "stop"')
+        L = pilot.TerpPilot(w, brain, approve, lambda kind, **f: kind == "repair" and said.append(f["why"]))
+        L.services = dict(pc=lambda step, w: None)
+        L.run(f"Delete {before[number // 2]}", w, 5)
+        return w.did, asked, said
+    for read in (False, True):
+        when = "before his yes" if read else "after his yes"
+        did, asked, said = attempt(["Ada"], ["Bo"], 1, read)
+        check(f"the only row was replaced and read {when}: no second question about Bo and no press", not did and len(asked) == 1 and said, (did, asked, said))
+        did, asked, said = attempt(["Ada", "Bo"], ["Bo", "Ada"], 1, read)
+        check(f"the list was re-sorted and read {when}: ask again and press only Ada", did == [("Delete", "Ada")] and len(asked) == 2, (did, asked, said))
+    same = ["Ada", "Ada", "Bo"]
+    did, asked, said = attempt(same, same, 5)
+    check("an unchanged list with two Adas still has just one Bo", did == [("Delete", "Bo")] and len(asked) == 1 and not said, (did, asked, said))
+    did, asked, said = attempt(same, same, 1)
+    check("two indistinguishable Adas: neither is pressed", not did and said, (did, asked, said))
+
+
 def in_numbers():
     """Steps with the numbers that the brain saw, in a normal window: there a number is only a place in the list, and what stands there can be another control by then."""
     B, E, L = "Button", "Edit", "ListItem"
@@ -360,5 +389,5 @@ if __name__ == "__main__":
     if "real" in sys.argv:
         if not os.environ.get("TERPPILOT_LAB"): sys.exit("run this through lab/aside.py")
         real()
-    else: written(); table(); in_dialogs(); in_numbers(); earlier_request(); on_pages()
+    else: written(); table(); in_dialogs(); in_numbers(); approval_rows(); earlier_request(); on_pages()
     print(f"{good} of {good + bad} right"); sys.exit(bool(bad))

@@ -1908,6 +1908,10 @@ class TerpPilot:
             meant, self.meant = self.meant, None
             if meant and meant[0] == what and meant[1] and meant[1] != chosen:      # somebody selected another row meanwhile, and the brain did not notice
                 raise Stop(f"not done, because now {json.dumps(chosen, ensure_ascii=False)} is selected and it was about {json.dumps(meant[1], ensure_ascii=False)}. Select the right one first")
+            # Keep the exact row behind this question. A read while he decides
+            # can replace the list, or edit a row in the same dictionary.
+            asked = {i: dict(r) for i, r in window.rows.items()} if native_row else None
+            asked_tree = getattr(window, "tree", "") if native_row else ""
             t = time.perf_counter()
             self.emit("hold", what=what, selected=chosen)
             self.touch(row if painted else window.rows.get(step.get("id")), tone="amber", hold=True)
@@ -1923,9 +1927,15 @@ class TerpPilot:
             check()
             if not yes:
                 raise (Unheard if getattr(getattr(self.host, "s", None), "unanswered", False) else PermissionError)(what)
-            then = window.rows
             time.sleep(.12 if page else 0)      # a page tells of a change a moment late, and what changed just before his yes counts too
             now, there = shown(), True
+            at = None
+            if asked and step["id"] in asked and (asked != window.rows or asked_tree != getattr(window, "tree", "")):
+                at = line_mate(asked, window.rows, step["id"])
+                if at is False:
+                    raise Stop("the window changed while waiting for approval, so the approval was dropped")
+                if at is not None and at != step["id"]:
+                    there = False
             if was:
                 id = self.again(step["id"], window, row, was)
                 there = id is not None
@@ -1950,7 +1960,7 @@ class TerpPilot:
                     raise Stop(why)
                 if not row or was and there:
                     raise Changed(why, step)
-                if len(same) > 1 and not page and then.get(step["id"]) and (at := line_mate(then, window.rows, step["id"])) not in (None, False):       # one on every line, and it is certain which one it was: he is asked about that again
+                if at is not None:
                     raise Changed(why, dict(step, id=at))
                 raise Changed(why, dict(step, id=same[0])) if len(same) == 1 else Stop(why)
             self.agreed |= {(place(window), x) for x in told.get("names", ())}
