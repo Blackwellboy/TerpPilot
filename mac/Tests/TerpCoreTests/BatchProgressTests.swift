@@ -69,9 +69,15 @@ import Testing
     @Test(arguments: ["Search the log for how to render all 12 layers", "Show the entry titled “Render all 12 layers”"])
     func aSearchResultIsNotARenderRequest(_ goal: String) async {
         let s = renderer { $0 == 0 ? "Ready" : "Rendered layer 3 of 12" }
+        // The search shortcut must leave the terminal's field for the planner.
+        // Otherwise a successful navigation would never exercise this check.
         s.rows[0].label = "Show entry"
-        let (p, _) = pilot(Desk(s), [advance, done("Rendered layer 3 of 12")])
+        s.rows.append(Row(id: 5, kind: .field, label: "Search terminal log"))
+        #expect(BatchProgress(goal, on: s) == nil)
+        let desk = Desk(s)
+        let (p, brain) = pilot(desk, [advance, done("Rendered layer 3 of 12")])
         let result = await p.run(goal)
+        #expect(brain.asked.count == 2 && desk.did.isEmpty)
         #expect(result?.status == .done && s.pressed == [1])
     }
 
