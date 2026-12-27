@@ -5,6 +5,7 @@ No windows, no clicks. What an agent writes back is information for him, never a
 """
 import collections
 import difflib
+import functools
 import itertools
 import json
 import math
@@ -24,6 +25,7 @@ import agentlog
 import catchup
 import deeds
 import envelope
+import figures
 import native
 import outside
 import parts
@@ -32,9 +34,11 @@ import privacy
 import pulls
 import reflex
 import silent
+import tongue
 import undo
 import waits
 
+from words import DIGITS                                                                         # noqa: E402
 from desktop import BROWSERS                                                                     # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, ConnectError, NotOpen, frame_text, strip_frame, when      # noqa: E402
 from agent_connect.hub import Hub, plain                                                        # noqa: E402
@@ -295,25 +299,89 @@ def count(n, more=False):
     return f"{word}{' more' if more else ''} {'is' if n == 1 else 'are'}"
 
 
-ACTS = re.compile(r"(?:un)?(?:delet|remov|eras|discard|wip(?:e|ing)|reset|revert|overwrit|push|merg|publish|deploy|releas|upload|post|send|sent|mail|submit|shar(?:e|ing)|"
-                  r"buy|pay|order|install|clos(?:e|ing)|cancel|stop|kill|disabl|forc(?:e|ing)|drop)")
+@functools.lru_cache(4096)
+def root(w):
+    """pushes, pushed, pushing: push. Only good for comparing two words."""
+    for end in ("ing", "ied", "ies", "ed", "es", "s", "e"):
+        if w.endswith(end) and len(w) - len(end) > 1 and not w.endswith("ss"):
+            w = w[:-len(end)] + ("y" if end in ("ied", "ies") else "")
+            break
+    if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "aeiouls":
+        w = w[:-1]
+    return w.removesuffix("e")
+
+
+roots = lambda text: {root(w) for w in text.split()}
+# What an agent can do, by what it comes to. One of these that he did not say is no other wording, it is another order
+ACTS = [roots(row) for row in (
+    "delete remove erase wipe drop purge clear discard truncate destroy rm", "reset revert undo rollback restore", "overwrite replace rewrite", "push", "merge", "commit", "rebase", "publish release ship", "deploy",
+    "upload", "post", "send sent email mail forward", "submit", "share", "buy bought purchase order", "pay paid charge transfer", "refund", "install", "uninstall", "close", "reopen", "cancel abort",
+    "stop kill halt terminate", "disable", "enable", "force sudo", "approve accept", "reject decline deny", "restart reboot relaunch", "run ran execute launch", "rename", "move migrate", "grant", "revoke")]
+CHANGES = roots("fix change edit update refactor implement add create write build convert improve apply")
+LOOKS = roots("look check review inspect explain show read list find see investigate describe summarize summarise compare analyze analyse why what how whether")
+ALIKE = [roots(row) for row in ("check inspect look review examine verify closer", "bug issue problem error fault", "retry again try", "moment sec second minute", "thanks thank lot much",
+                                      "carry continue keep going ahead proceed resume working", "good great fine looks sounds")]
+AVOID = r"skip|skipping|avoid|avoiding|hold off|refrain|leave out|stay away|keep off"
+HOLDS = re.compile(rf"\b(?:{AVOID}|not?|never|nothing|none|nobody|nor|without|except|unless|cannot|(?:do|does|did|is|are|was|were|wo|ca|should|must|would|could|have|has|had|need)nt)\b|n't\b")
+FORBIDS = re.compile(r"\b(?:do not|don't|dont|never|must not|mustn't)\b")
 GO_ON = re.compile(r"\b(?:carry on|keep (?:going|at it|working)|go (?:on|ahead)|resume|continue|proceed)\b")
+
+
+def held(text):
+    """What he says no to: behind each "not", "without" and "skip" the next words that mean something. A "no" in front of a comma is an answer, and belongs to what comes then."""
+    text = str(text).lower().replace("\u2019", "'")
+    out = []
+    for m in HOLDS.finditer(text):
+        behind = [[w for w in words(x) if len(w) > 2 and w not in SMALL] for x in re.split(r"[.,;:!?\n]", text[m.end():])]
+        answer = m[0] == "no" and not behind[0]
+        out.append((m[0] == "no", answer, {root(w) for w in (behind[0] or answer and next(filter(None, behind), []) or [])[:3]}))
+    return out
+
+
+def numbers(text):
+    text = re.sub(r"(?m)^\s*\d+[.)]\s", " ", str(text).lower())        # the numbers in front of steps
+    return {DIGITS.get(w) or w.lstrip("0") or "0" for w in re.findall(r"\d+|[a-z]+", text) if w.isdigit() or w in DIGITS and w != "one"}
+
+
+def turned(text, said):
+    """Is this another order than his, although most of the words are his? For a message that goes to an agent without a yes."""
+    want, have = {root(w) for w in words(said)}, [root(w) for w in words(text)]
+    for row in ACTS:
+        if not row & want and row & set(have):
+            return sorted(row & set(have))
+    if want & LOOKS and not want & CHANGES and not any(row & want for row in ACTS) and set(have) & CHANGES:       # "look at the login page", and it wrote "Fix the login page"
+        return sorted(set(have) & CHANGES)
+    more = numbers(text) - numbers(said) - {str(n) for w, n in figures.FIRSTS.items() if w in words(said)}
+    if more and not all(re.search(rf"(?<!\d){n}(?!\d)", figures.figures(str(said))) for n in more):
+        return sorted(more)
+    his, its = held(said), held(text)
+    un = {w[2:] for w in have if w.startswith("un")}        # "not closed": unclosed
+    if any(not (any(h & i and (no or not answer) for _, answer, i in its) or h & un if h else its) for no, _, h in his):
+        return ["not"]
+    if len(FORBIDS.findall(str(text).lower().replace("\u2019", "'"))) > len(FORBIDS.findall(str(said).lower().replace("\u2019", "'"))):
+        return ["not"]
+    nots = tongue.NOTS.get(tongue.code, "").split()
+    count = lambda t: sum(w in nots for w in spelled(t))
+    return ["not"] if count(said) > count(text) else []
 
 
 def added(text, said, short=False):
     """What in this message did he not say? Small words and other forms of his own words do not count.
-    short: it goes to a chat that is there already. One other word can turn a short order round, so there it takes less."""
+    short: it goes to a chat that is there already. A new one is told more, with words that the model finds."""
     his = {w for w in words(said)}
-    if GO_ON.search(str(said).lower()):
-        his |= {"carry", "continue", "going", "ahead", "proceed", "resume"}
     near = lambda w: w in his or any(len(w) > 3 and len(h) > 3 and w[:4] == h[:4] for h in his)
     odd = [x for x in re.findall(r"\S*(?:https?:|www\.|@|[\\/]|\d{4,}|\d[\d.,-]{2,}\d)\S*", text) if not set(words(x)) <= his]
     new = [w for w in words(text) if len(w) > 2 and w not in SMALL and not near(w)]
-    many = len(words(text))
+    many, odd = len(words(text)), odd or turned(text, said)
     if short:
-        does = [w for w in words(text) if ACTS.match(w) and not near(w)]
-        half = len(new) * 2 >= sum(len(w) > 2 and w not in SMALL for w in words(text))
-        odd = odd or does or new * half or ["not"] * (noes(said) > noes(text))
+        mine, heard = {root(w) for w in his}, spelled(said)
+        means = [w for w in spelled(text) if w not in SMALL and (len(w) > 2 or not w.isascii())]
+        if tongue.code == "en" and "".join(means).isascii():
+            other = [w for w in means if not near(w) and root(w) not in mine and not any(root(w) in row and row & mine for row in ACTS + ALIKE)]
+        else:                                   # "ausführen" and "führe ... aus". Chinese and Japanese do not set words apart, so there every two signs count
+            pairs = foreign(said)
+            other = [w for w in means if not any(w[:4] in h for h in heard) and not (len(w) > 1 and {w[i:i + 2] for i in range(len(w) - 1)} <= pairs)]
+        odd = odd or other * (len(other) * 2 >= len(means))
     return odd or (new if len(new) > max(3, many * .25) else [])
 
 

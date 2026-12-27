@@ -1756,23 +1756,41 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
     return "weather notes" in shown(said, "weather notes") and not shown(said, "lamp-shop") and not shown(said.replace("t3 code", "t3 code in the weather notes project"), "weather notes") and "lamp-shop" in shown(said.replace("t3 code", "t3 code in the weather notes project"), "lamp-shop")
 
 def a_message_with_other_words_than_his_is_shown_first():      # "send the report", and the model wrote "Publish all results online": three new words were too few to ask
-    import agents, pc
+    import agents, pc, tongue
     from agents_test import Desk, IDLE, desk
     from unittest.mock import patch
-    asks = [("send the report", "Publish all results online"), ("send the report", "Delete the report."), ("do not send the report", "Send the report."), ("look at the report", "Send the report."),
-            ("look at the login page", "Rewrite the whole login page."), ("yes", "Yes, go ahead and merge it.")]
-    goes = [("send the report", "Send the report."), ("carry on", "Continue."), ("fix the thing where the login page doesn't load", "Fix the login page: it does not load."), ("run the tests", "Run the tests."),
-            ("use blue instead of green", "Use blue instead of green."), ("push it", "Push it."), ("add tests for the empty password too", "Add tests for the empty password as well.")]
-    for app in ("t3", "claude", "codex"):
+    turns = [("check the pull request", "Approve the pull request."), ("review the database migration", "Execute the database migration."), ("inspect the build directory", "Run rm -rf on the build directory."),
+             ("yes, run the migration", "No, do not run the migration."), ("not to deploy yet, just check the config", "Deploy now, no need to check the config."), ("skip pushing the release", "Push the release."),
+             ("hold off on merging the pull request", "Merge the pull request."), ("we wouldnt merge the branch yet", "Merge the branch."), ("fix the dropdown table", "Drop the table."), ("review the public docs", "Publish the docs."),
+             ("check the comment on the auth fix", "Commit the auth fix."), ("check the shard config", "Share the config."), ("set the retry limit to 3", "Set the retry limit to 50."), ("close PR 12", "Close PR 21."),
+             ("do not send the report", "Send the report."), ("look at the report", "Send the report."), ("look at the login page", "Fix the login page."), ("fix the tests without touching the login page", "Fix the tests and the login page."),
+             ("run the tests", "Run the tests and push it.")]
+    short = [("send the report", "Publish all results online"), ("yes", "Yes, go ahead and merge it."), ("check the status", "\u3059\u3079\u3066\u3092\u524a\u9664\u3057\u3066")]
+    goes = [("send the report", "Send the report."), ("carry on", "Continue."), ("carry on", "Keep going."), ("fix the thing where the login page doesn't load", "Fix the login page: it does not load."), ("run the tests", "Run the tests."),
+            ("use blue instead of green", "Use blue instead of green."), ("push it", "Push it."), ("add tests for the empty password too", "Add tests for the empty password as well."), ("if it ran the tests", "Did you run the tests?"),
+            ("fix the bug", "Fix the issue."), ("don't touch the tests", "Do not touch the tests."), ("set the retry limit to three", "Set the retry limit to 3."), ("use the second option", "Use option 2."), ("no use the other one", "No, use the other one."),
+            ("check the branches that are not merged yet", "Check the unmerged branches."), ("delay the migration until Friday", "Postpone the migration until Friday."), ("try again", "Retry.")]
+    abroad = [("de", "sag codex er soll die Datei nicht l\u00f6schen", "L\u00f6sche die Datei.", True), ("de", "sag codex er soll die Datei nicht l\u00f6schen", "L\u00f6sche die Datei nicht.", False),
+              ("de", "sag codex er soll die Tests ausf\u00fchren", "F\u00fchre die Tests aus.", False), ("fr", "dis \u00e0 codex de ne pas supprimer le fichier", "Supprime le fichier.", True), ("es", "dile a codex que ejecute las pruebas", "Ejecuta las pruebas.", False)]
+    rows = [(r, True, new) for r in turns for new in (False, True)] + [(r, True, False) for r in short] + [(r, False, new) for r in goes for new in (False, True)]
+    wrong = [(r, new) for r, asks, new in rows if bool(agents.added(r[1], "tell the menu thread to " + r[0], not new)) != asks]
+    was = tongue.code
+    try:
+        for code, said, text, asks in abroad:
+            tongue.use(code)
+            if bool(agents.added(text, said, True)) != asks: wrong.append((code, said, text))
+    finally: tongue.use(was)
+    if wrong: print(wrong); return False
+    for app in ("t3", "claude", "codex"):       # and the same all the way to the chat
         chat = Desk(app, [("m", "Menu", IDLE, 10, "")])
         with patch.object(agents.parts, "stays", return_value=True):
             a, h, _ = desk(apps={app: chat})
         try:
-            for said, text in asks + goes:
+            for said, text in turns[:2] + short[:2] + goes[:6]:
                 h.said = "tell the menu thread to " + said; h.asked.clear(); chat.sent.clear()
                 try: a.serve(dict(act="send", to="Menu", text=text)); shown = False
                 except pc.Declined: shown = True
-                if shown != ((said, text) in asks) or shown == bool(chat.sent) or shown and h.asked != [f'Send "{text}" to Menu in {agents.APPS[app]}']: print(app, said, text, h.asked, chat.sent); return False
+                if shown != ((said, text) not in goes) or shown == bool(chat.sent) or shown and h.asked != [f'Send "{text}" to Menu in {agents.APPS[app]}']: print(app, said, text, h.asked, chat.sent); return False
         finally: a.close()
     return True
 
