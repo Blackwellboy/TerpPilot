@@ -408,6 +408,12 @@ More: a folder, several or found files, move a download.'''
     def his(self, step, path):
         """Did he ask for this very file: by its name, or as the newest of a kind he named? A page or a mail may have talked the brain into another one."""
         speech, want = self.host.said or "", str(step.get("words") or "")
+        # said includes earlier requests. Match this one alone, and only when
+        # it is his own order in full, not a guest's or a superseded request.
+        if goal := getattr(self.host, "goal", ""):
+            if goal != self.host.order or getattr(self.host, "by_phone", False):
+                return False
+            speech = goal
         if not HANDS_IN.search(speech):
             return False
         # A date limits the search. It does not authorize an arbitrary match, nor can
