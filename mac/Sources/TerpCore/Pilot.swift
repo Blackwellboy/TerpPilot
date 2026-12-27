@@ -2443,11 +2443,11 @@ public final class Pilot: @unchecked Sendable {
 
     static let promise = "I'll tell you. You can go on working", full = "I am waiting for twelve things already. Say “stop waiting” first"
 
-    private func look(_ goal: String, _ room: Int) -> String {
+    private func look(_ goal: String, _ brain: Brain) -> String {
         guard let s = screen else { return "No window is open in front." }
         do { try s.read() } catch {
             guard !halted, let now = desktop.current(), now.key != s.key, (try? now.read()) != nil else { return "The window in front cannot be read (\(error))." }
-            screen = now; return look(goal, room)           // that window was closed
+            screen = now; return look(goal, brain)           // that window was closed
         }
         let rows = s.rows
         shownIDs = Set(rows.map(\.id)); shownAs = Dictionary(rows.map { ($0.id, $0.wording) }, uniquingKeysWith: { a, _ in a }); aged = false
@@ -2457,7 +2457,7 @@ public final class Pilot: @unchecked Sendable {
         let now = s.selection
         if !shownMark || moved { marking = now; shownMark = true; moved = false }
         if let marking { heard += " " + marking }
-        return Pilot.describe(s, goal: goal, room: room, selected: now == marking ? now : nil, rows: rows)
+        return Pilot.describe(s, goal: goal, room: brain.room, selected: now == marking ? now : nil, rows: rows, apple: brain as? AppleBrain)
     }
 
     /// The user begins to speak. A model on their own machine can read the window meanwhile, and has only the question left to read afterwards. Nothing is asked and nothing happens.
@@ -2488,7 +2488,7 @@ public final class Pilot: @unchecked Sendable {
     }
 
     /// The window in words, within the space a brain has. What matters for the goal stays when not everything fits.
-    static func describe(_ s: Screen, goal: String, room: Int, selected: String? = nil, rows scanned: [Row]? = nil) -> String {
+    static func describe(_ s: Screen, goal: String, room: Int, selected: String? = nil, rows scanned: [Row]? = nil, apple: AppleBrain? = nil) -> String {
         let rows = scanned ?? s.rows
         let want = Set(Words.clean(goal).filter { $0.count > 2 })
         func weight(_ r: Row) -> Int {
@@ -2496,7 +2496,12 @@ public final class Pilot: @unchecked Sendable {
         }
         // A caption that only repeats the name of the control beside it says nothing new.
         let named = Set(rows.filter { $0.kind != .text }.map(\.label))
-        var lines = rows.filter { $0.kind != .text || !named.contains($0.label) }.map { ($0.id, $0.line(room > 20000 ? 1500 : 300), weight($0)) }
+        let headings = selected == nil && apple?.drawsPassage(goal) == true
+        if headings && !AppleDiagram.headingsMatch(rows) { return "No unambiguous passage is selected." }
+        // A suppressed caption could be a second short post. Keep it out of
+        // the prompt, but don't treat the remaining post as the only one.
+        let omittedPost = headings && rows.contains { $0.kind == .text && !$0.isHeading && named.contains($0.label) && !Words.clean($0.label).isEmpty }
+        var lines = rows.filter { $0.kind != .text || !named.contains($0.label) }.map { ($0.id, $0.line(room > 20000 ? 1500 : 300, headings: headings), weight($0)) }
         let all = lines.count
         var size = lines.reduce(0) { $0 + $1.1.count + 1 }
         if size > room {
@@ -2507,6 +2512,7 @@ public final class Pilot: @unchecked Sendable {
         }
         var out = "Window: \(s.title.json) in \(s.app.json)" + (s.url.isEmpty ? "" : "\nAddress: \(s.url.cut(300).json)") + "\nControls:\n" + lines.map(\.1).joined(separator: "\n")
         if lines.count < all { out += "\n(\(all - lines.count) more are not listed)" }
+        else if omittedPost || (headings && s.partial) { out += "\n(Incomplete view, more are not listed)" }
         if rows.isEmpty { out += "(none can be read)" }
         if let t = selected { out += "\nSelected text (“this” may mean it): " + (t.count > room / 6 ? String(t.prefix(room / 6)) + " …" : t).json }
         let menus = s.menuCommands().filter { $0.count > 1 }, most = room > 20000 ? 90 : 14
@@ -2517,7 +2523,7 @@ public final class Pilot: @unchecked Sendable {
 
     /// The window in words, and as a picture once this job goes by pictures, or if the window tells nothing about itself.
     private func view(_ goal: String, _ brain: Brain) async -> (String, Data?) {
-        let words = look(goal, brain.room)
+        let words = look(goal, brain)
         guard let s = screen, !s.isClosed, eyes || s.rows.count < 4 else { return (words, nil) }
         guard let g = await picture(s) else { return (words + (eyes ? "\n(No picture: the user has to switch on “Pictures of windows” in TerpPilot's Settings and allow Screen Recording. Most goals need no picture: go on with the controls and words above, and watch works without one, too. Only if there is truly no other way, tell them with fail.)" : ""), nil) }
         glance = (s.key, g); if firstGlance[s.key] == nil { firstGlance[s.key] = g.text }

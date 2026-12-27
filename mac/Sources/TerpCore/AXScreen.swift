@@ -189,6 +189,35 @@ public final class AXScreen: Screen, @unchecked Sendable {
                                                 "AXCheckBox": .checkbox, "AXRadioButton": .radio, "AXPopUpButton": .popup, "AXMenuButton": .popup, "AXSlider": .slider, "AXIncrementor": .slider, "AXRow": .row,
                                                 "AXMenuItem": .menu, "AXImage": .image, "AXProgressIndicator": .progress, "AXDisclosureTriangle": .button, "AXColorWell": .button, "AXDockItem": .button]
 
+    /// AXHeading can supply its own label or expose it through static text
+    /// children. Only mark the text emitted while walking that subtree.
+    static func markHeading(_ role: String, in rows: inout [Row], from start: Int) {
+        guard role == "AXHeading" else { return }
+        for i in start..<rows.count where rows[i].kind == .text { rows[i].isHeading = true }
+    }
+
+    static func passageText(_ value: String?, fallback: String) -> (label: String, multiline: Bool) {
+        let text = value?.flat ?? ""
+        if let value, !text.isEmpty { return (text, value.contains(where: \.isNewline)) }
+        return (fallback.flat, fallback.contains(where: \.isNewline))
+    }
+
+    /// Only an explicit article or region establishes a scope. Plain groups
+    /// can pass it down, but a web root, sidebar or other landmark cannot.
+    static func passageGroup(_ role: String, _ subrole: String, parent: Int?, visit: Int) -> Int? {
+        switch role {
+        case "AXDocumentArticle", "AXArticle", "AXLandmarkRegion": return visit
+        case "AXGroup":
+            switch subrole {
+            case "AXDocumentArticle", "AXArticle", "AXLandmarkRegion": return visit
+            case "", "AXParagraph": return parent
+            default: return nil
+            }
+        case "AXHeading", "AXStaticText", "AXParagraph": return parent
+        default: return nil
+        }
+    }
+
     private func number(_ e: AXUIElement) -> Int {
         if let n = numbers[e] { return n }
         numbers[e] = next; next += 1
@@ -287,13 +316,17 @@ public final class AXScreen: Screen, @unchecked Sendable {
             return n.kids.prefix(40).flatMap { words($0, depth + 1) }
         }
 
-        func walk(_ e: AXUIElement, _ n: Node, web: Bool, depth: Int, clip: CGRect) {
+        func walk(_ e: AXUIElement, _ n: Node, web: Bool, depth: Int, clip: CGRect, parent: Int? = nil) {
             visits += 1
             guard depth < 60, more() else { return }
+            let group = Self.passageGroup(n.role, n.sub, parent: parent, visit: visits)
             let panel = n.role == "AXSheet" || ["AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog"].contains(n.sub)
             let start = out.count, nativePanel = panel && !web
             if panel { asking = true }
-            defer { if nativePanel { rememberPanel(e, from: start) } }
+            defer {
+                Self.markHeading(n.role, in: &out, from: start)
+                if nativePanel { rememberPanel(e, from: start) }
+            }
             var web = web, clip = clip
             if n.role == "AXWebArea" {
                 web = true
@@ -321,15 +354,15 @@ public final class AXScreen: Screen, @unchecked Sendable {
             let secret = n.sub == "AXSecureTextField" || n.role == "AXSecureTextField"
             let caption = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(n.sub)
             guard kind != .other, !secret, !caption else {
-                if !secret && !caption && n.role != "AXScrollBar" && n.role != "AXMenuBar" { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip) } } }
+                if !secret && !caption && n.role != "AXScrollBar" && n.role != "AXMenuBar" { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group) } } }
                 return
             }
             var label = !n.title.isEmpty ? n.title : n.about, value = "", chosen = n.selected
+            var multiline = false
             switch kind {
             case .text:
-                label = (n.value as? String)?.flat ?? label
-                if label.isEmpty { label = n.title.isEmpty ? n.about : n.title }
-                if label.isEmpty { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip) } }; return }
+                (label, multiline) = Self.passageText(n.value as? String, fallback: n.original)
+                if label.isEmpty { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group) } }; return }
                 chosen = nil
             case .field, .area:
                 value = n.value as? String ?? ""; chosen = nil
@@ -360,6 +393,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
                 if !web && !asking && !topDialog && n.sub == "AXOutlineRow" { out[out.count - 1].nativeOutline = true }
+                if kind == .text {
+                    out[out.count - 1].passageGroup = group
+                    out[out.count - 1].wasMultiline = multiline
+                }
                 if kind.holdsText { out[out.count - 1].clipField() }
                 if let rowName { out[out.count - 1].nameParts = rowName }
                 if chosenFolder { out[out.count - 1].completion = completion?.joined(separator: ", ") ?? n.original }
