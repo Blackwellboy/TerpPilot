@@ -1476,6 +1476,11 @@ def steer_game():
     return s
 
 def stop_playing_the_active_game():
+    s = steer_game()
+    s.settled("Stop playing", time.perf_counter(), preview=True)
+    if s.terppilot.halted: return False
+    hear(s, "Stop playing music.")
+    if s.terppilot.halted: return False
     for text, expected in (("Stop playing.", []), ("Stop this game!", []),
                            ("Stop playing and open Notepad.", ["open Notepad."]),
                            ("Stop playing chess, then open Calculator.", ["open Calculator."]),

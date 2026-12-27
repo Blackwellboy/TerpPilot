@@ -1776,7 +1776,7 @@ class Session:
         if self.in_video(text, began, ended):
             return True
         ends = words.is_stop(text) or (p := self.pending) and self.verdict(p, text) is False
-        off = began and self.running(text) and words.called_off(text, self.active or "", bool(self.pending))        # "cancel that and open the ..."
+        off = began and self.running(text) and self.cancellation(text, self.active or "", bool(self.pending))        # "cancel that and open the ..."
         if began and (ends or off) and self.speakers.surely(began, ended) or not began and self.was_played(text):
             pass                                # a paid message that is read out says "stop" too
         elif ends:
@@ -2714,19 +2714,23 @@ class Session:
             door.ask(self.host, "hearsay", "end")         # "stop listening" means the sound of this PC as well
         threading.Thread(target=self.end, args=("You asked me to turn off.", self.call), daemon=True).start()
 
+    @staticmethod
+    def cancellation(text, doing, asked=False, *, preview=False):
+        """Use the same interpretation in both listeners and when dropping a late copy."""
+        heard = text
+        # "Win this game of chess" contains no "play" for the usual same-work check.
+        if doing and not asked and (game := re.fullmatch(
+                r"(?i)(?:please\s+)?stop\s+(?:playing(?:\s+chess)?|(?:this|the)\s+game)"
+                r"(?:\s+(?:now|please))?(?:(?:[.,!]\s*|\s+)(?:(and|then)\s+(.+)|an\s+open\s+.+))?[.,!]*", text.strip())) and horizon.chess(doing, None, ()):
+            if preview and not game[1]: return None  # "Stop playing" may still become "Stop playing music"
+            # A misheard join ("an open ...") is enough to stop, never to infer a new action.
+            heard = "Stop " + game[1] + " " + game[2] if game[1] else "Stop"
+        return words.called_off(heard, doing, asked)
+
     def called_off(self, text, began):
         """"Cancel that and go home": what is running ends now, and this gives his new words. "" if there are none, None if he takes nothing back.
         Once for each time he says it: two listeners write it down, and by the time the slower one has it the new request may be running."""
-        doing = self.active or self.his_part() or self.off[1]
-        heard = text
-        # "Win this game of chess" contains no "play" for the usual same-work check.
-        # Match only the whole stop clause. "Stop playing music" still belongs to media.
-        if doing and not self.pending and (game := re.fullmatch(
-                r"(?i)(?:please\s+)?stop\s+(?:playing(?:\s+chess)?|(?:this|the)\s+game)"
-                r"(?:\s+(?:now|please))?[.,!]*\s*(?:(and|then)\s+(.+)|an\s+open\s+.+)?", text.strip())) and horizon.chess(doing, None, ()):
-            # A misheard join ("an open ...") is enough to stop, never to infer a new action.
-            heard = "Stop " + game[1] + " " + game[2] if game[1] else "Stop"
-        rest = words.called_off(heard, doing, bool(self.pending))
+        rest = self.cancellation(text, self.active or self.his_part() or self.off[1], bool(self.pending))
         done = self.off[0] > began              # the voice service's words were faster
         if rest is None or not (done or self.running(text)):
             return None
@@ -2753,7 +2757,7 @@ class Session:
 
     def without(self, text):
         """His words without the ones that took something back, if that is done already."""
-        rest = words.called_off(text, self.off[1]) if time.perf_counter() - self.off[0] < 20 else None
+        rest = self.cancellation(text, self.off[1]) if time.perf_counter() - self.off[0] < 20 else None
         return text if rest is None else rest
 
     def place(self, text):
@@ -2986,7 +2990,7 @@ class Session:
             self.began = self.began or time.perf_counter()
             raw, now = words.tail(self.raw, len(turn) - self.phrase), time.perf_counter()
             not_his = self.was_played(raw)
-            rest = None if not_his else words.called_off(raw, self.active or self.his_part() or self.off[1], bool(self.pending))
+            rest = None if not_his else self.cancellation(raw, self.active or self.his_part() or self.off[1], bool(self.pending), preview=not final)
             if rest is not None and now - self.off[0] < 8 and (self.put_off and self.put_off is not self.soft or self.claim and self.claim["off"]):
                 self.over = now                 # this PC's ears had it first, so it is done, and the next request may be running
                 if len(words.clean(raw)) >= len(self.put_off):
@@ -3193,7 +3197,7 @@ class Session:
             return
         if self.ends(text):
             return self.enough(text)
-        if self.running(text) and self.over < began and words.called_off(text, self.active or self.his_part(), bool(self.pending)) == "" and not self.in_video(text):
+        if self.running(text) and self.over < began and self.cancellation(text, self.active or self.his_part(), bool(self.pending), preview=preview) == "" and not self.in_video(text):
             self.stop(everybody=words.stops_all(text), revision=revision)
             self.release_transcript(revision)
             return
