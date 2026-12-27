@@ -463,6 +463,49 @@ import TerpCore
         func wait(_ s: Double, _ until: () -> Bool = { false }) async { let end = Date() + s; while Date() < end && !until() { try? await Task.sleep(for: .milliseconds(20)) } }
         Task { @MainActor in
             checkPlayback(check)
+            // A disconnected live call and inert job exercise the real approval,
+            // close and result routes. Capture either speech destination in memory.
+            do {
+                let a = Assistant(store: Store(folder: dir.appendingPathComponent("approval-\(UUID().uuidString)")))
+                a.prefs.ready = true; a.prefs.speaks = true; a.prefs.buttonApprovals = false
+                let voice = a.demoVoice
+                var spoken = [String]()
+                voice.localForTest = { spoken.append("Mac " + $0) }
+                voice.playbackForTest = { text, _, _, _ in
+                    spoken.append("server " + text)
+                    return Task { @MainActor in }
+                }
+                voice.configureSpeechServer(SpeechServerConfig(ttsEnabled: true, ttsAddress: "https://voice.invalid/test"), key: "")
+                for route in ["approve", "decline", "already stopped", "hang up", "stop", "lock", "new job", "new owner", "quiet"] {
+                    spoken.removeAll()
+                    a.demoLiveJob()
+                    if route == "already stopped" { a.stopReading() }
+                    let old = voice.replyID
+                    _ = voice.result("queued", from: old, voice: "", .en, speed: 1, wakeCall: 7, listening: true)
+                    async let choice = a.pretendAsk("Continue the practice task?")
+                    await wait(1) { a.phase == .holding }
+                    a.reply(true)
+                    check("live approval closes playback and requires a click: \(route)",
+                          a.phase == .holding && !a.open && !a.speaking && voice.replyID != old && voice.wakeReplies.isEmpty)
+                    a.agePromptForTest(by: 1)
+                    if route == "stop" { a.stop() }
+                    else if route == "lock" { a.awayFromKeyboard() }
+                    else { a.click(route != "decline", asked: a.questionID) }
+                    if a.phase == .holding { a.reply(false) }
+                    let yes = await choice
+                    switch route {
+                    case "hang up": a.hangUp()
+                    case "new job": a.demoJob(Task {})
+                    case "new owner": voice.configureSpeechServer(SpeechServerConfig(), key: "")
+                    case "quiet": a.said("quiet mode")
+                    default: break
+                    }
+                    a.demoLiveReceipt(yes ? "Approved" : "Declined")
+                    let expected = route == "approve" ? ["Mac Approved"] : route == "decline" ? ["Mac Declined"] : []
+                    check("only the active live task gets its local receipt: \(route)",
+                          yes == !["decline", "stop", "lock"].contains(route) && spoken == expected && (route != "quiet" || a.quiet))
+                }
+            }
             await wait(1); check("the bar is on screen", bar.isVisible)
             if let count = FolderCount(files: 12, folders: 1, place: "desktop") {
                 // No microphone, model or access to the runner's actual folders.

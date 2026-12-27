@@ -17,8 +17,11 @@ import TerpCore
     private var deliver: ((Event) -> Void)?
     private var ready = false
     private var pending = 0
+    var sounding: ((Bool) -> Void)?
+    private var replies = LiveReplyQueue()
 
     func verify() async throws {
+        try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
             connect { [weak self] event in
                 switch event {
@@ -81,6 +84,9 @@ import TerpCore
         } else if body["state"] == "ready", !ready {
             ready = true; timeout?.cancel()
             deliver?(.ready)
+        } else if let state = body["state"], let key = body["key"],
+                  ["unheard", "interrupted", "drained"].contains(state) {
+            finish(key, state: state)
         } else if body["state"] == "failed" {
             close()
         }
@@ -124,18 +130,53 @@ import TerpCore
         }
     }
 
-    func hush() {
-        page?.evaluateJavaScript("if (output) output.gain.value = 0")
+    @discardableResult func interruptReply() -> Bool {
+        guard let reply = replies.current else { return false }
+        finish(reply.key, state: "interrupted")
+        return true
     }
 
-    func say(_ text: String) {
-        guard ready else { return }
-        page?.evaluateJavaScript("allowReply()")
-        call.say(text)
+    private func finish(_ key: String, state: String) {
+        guard let local = replies.finish(key, state: state) else { return }
+        if state != "drained" {
+            call.cancelSpeech()
+            page?.evaluateJavaScript("replies?.cancel()")
+        }
+        if replies.current != nil {
+            startReply() // keep the microphone in playback mode between sentences
+            return
+        }
+        sounding?(false)
+        for speak in local { speak() }
+    }
+
+    func say(_ text: String, unheard: @escaping () -> Void) -> Bool {
+        let first = replies.current == nil
+        guard ready, page != nil, replies.append(text, unheard: unheard) else { return false }
+        if first {
+            sounding?(true)
+            startReply()
+        }
+        return true
+    }
+
+    private func startReply() {
+        guard let reply = replies.current, let page, ready else { return }
+        let key = reply.key
+        page.callAsyncJavaScript("return replies.reserve(key)", arguments: ["key": key],
+                                 in: nil, in: .page) { [weak self] result in
+            guard let self, self.replies.current?.key == key else { return }
+            if case .success(let value) = result, value as? Bool == true {
+                self.call.say(reply.text)
+            } else {
+                self.finish(key, state: "unheard")
+            }
+        }
     }
 
     func close() {
         guard let view = page else { return }
+        interruptReply()
         page = nil; ready = false
         let callback = deliver; deliver = nil
         reader?.cancel(); reader = nil; timeout?.cancel()
@@ -151,15 +192,11 @@ import TerpCore
     private static let bridge = #"""
     <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; media-src blob:">
     <script>
+    \#(LiveVoice.playbackScript)
     const post = x => window.webkit.messageHandlers.voice.postMessage(x)
-    let pc, ctx, output, next = 0, timer, channel, source, stream
+    let pc, ctx, output, next = 0, replies, channel, source, stream
     function fail() { post({state:'failed'}) }
-    function shutdown() { clearTimeout(timer); pc?.close(); ctx?.close() }
-    function allowReply() {
-        output.gain.value = 1
-        clearTimeout(timer)
-        timer = setTimeout(() => output.gain.value = 0, 60000)
-    }
+    function shutdown() { replies?.cancel(); pc?.close(); ctx?.close() }
     function feed(pcm) {
         const raw = atob(pcm), count = raw.length / 2
         const b = ctx.createBuffer(1, count, 24000), samples = b.getChannelData(0)
@@ -182,6 +219,10 @@ import TerpCore
         pc = new RTCPeerConnection()
         pc.addTrack(stream.stream.getAudioTracks()[0], stream.stream)
         channel = pc.createDataChannel('oai-events')
+        replies = replyGate(output.gain, post, message => {
+            try { if (channel.readyState === 'open') channel.send(JSON.stringify(message)) } catch {}
+        })
+        channel.onmessage = e => replies.event(e.data)
         channel.onopen = () => active.then(() => post({state:'ready'})).catch(fail)
         channel.onerror = channel.onclose = fail
         pc.ontrack = e => {
