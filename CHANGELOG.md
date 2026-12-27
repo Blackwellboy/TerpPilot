@@ -44,6 +44,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Routines go on where they stopped.** They can also wait, decide and ask, and be changed and taught by voice. A long request with three parts or more is done the same way, step by step. Try this: "Where did you stop?"
 - **Your phone as a remote.** Pair it in the settings, then talk or type on a page that your PC serves in your own network. It is off until you switch it on, and a yes is still only given on the PC. Try this: "What is on my screen?"
 - **TerpPilot for Linux, in `linux/`.** Early: tried on virtual desktops only, not yet on a real PC, with a real microphone or with a real model's answers. Try this: "Open the calculator."
+- **TrustedRouter as a service with a name.** Put your key in `TRUSTEDROUTER_API_KEY`: the settings then list it by name with one model, `trustedrouter/verified`, and say that what you ask goes to trustedrouter.com and through it to whoever runs the model. Chosen there, it gets no pictures of your windows unless you say yes in the setup or write `sees = true`. Before one goes out, TrustedRouter's list has to say that this route is kept to verified companies and takes pictures. Without that yes, neither the picture nor the question with it is sent. What you wrote into `data/setup.toml` by hand stays as it is, and under Another service you choose any model as before. Try this: "Open your settings."
 
 ### Fixed
 

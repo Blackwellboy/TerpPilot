@@ -176,6 +176,7 @@ TESTS.append("opening_test.py")
 TESTS.append("pc_net_test.py")
 TESTS.insert(12, "oddpcs_test.py")
 TESTS.append("spare_test.py")
+TESTS.append("verified_test.py"); STRICT.add("verified")          # when a picture may go to TrustedRouter, and when not
 TESTS.append("madeup_test.py")
 TESTS.insert(12, "addon_escape_test.py"); STRICT.add("addon_escape")
 TESTS.insert(12, "breath_test.py"); ELSEWHERE["lastword"] = "the speech model, four of Windows' voices and two minutes of its own"
