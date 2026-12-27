@@ -55,13 +55,13 @@ enum GermanCommands {
         if let hit = specialWithNegation(core, plain) { return hit }
         if negative.has(plain) { return nil }
 
-        return reflex(core, plain)
-            ?? quick(core, plain)
-            ?? weather(core, plain)
+        if let hit = reflex(core, plain) { return hit }
+        if let hit = quick(core, plain) { return hit }
+        return weather(core, plain)
             ?? health(plain)
             ?? speakers(core, plain)
             ?? lists(core, plain)
-            ?? calendar(core, plain)
+            ?? calendar(plain)
             ?? agenda(plain)
             ?? music(core, plain)
     }
@@ -320,7 +320,7 @@ enum GermanCommands {
         "fahrenheit": "fahrenheit", "grad fahrenheit": "degrees fahrenheit", "f": "f", "kelvin": "kelvin",
     ]
     private static let unitPattern = Rule(#"^([-−]?\s*(?:\d+(?:[.,]\d+)?|\p{L}+))\s*(grad celsius|grad fahrenheit|\p{L}+)\s+(?:in|zu|auf)\s+(grad celsius|grad fahrenheit|\p{L}+)$"#)
-    private static let howManyUnit = Rule(#"^wie viele (\p{L}+) (?:sind|hat|passen in|stecken in) (?:ein|eine|einen|\d+(?:[.,]\d+)?|\p{L}+) (\p{L}+)$"#)
+    private static let howManyUnit = Rule(#"^wie viele (\p{L}+) (?:sind|hat|passen in|stecken in) (\d+(?:[.,]\d+)?|\p{L}+) (\p{L}+)$"#)
 
     private static func translateUnits(_ expr: String) -> String? {
         let norm = expr.replacingOccurrences(of: "°c", with: " grad celsius")
@@ -331,8 +331,9 @@ enum GermanCommands {
         if let m = unitPattern.full(norm), let rawNum = m[1], let u1 = m[2].flatMap({ deUnits[$0] }), let u2 = m[3].flatMap({ deUnits[$0] }) {
             if let numStr = normalizeCalcNumber(rawNum) { return "convert \(numStr) \(u1) to \(u2)" }
         }
-        if let m = howManyUnit.full(norm), let uTo = m[1].flatMap({ deUnits[$0] }), let uFrom = m[2].flatMap({ deUnits[$0] }) {
-            return "how many \(uTo) in 1 \(uFrom)"
+        if let m = howManyUnit.full(norm), let uTo = m[1].flatMap({ deUnits[$0] }),
+           let quantity = m[2].flatMap(normalizeCalcNumber), let uFrom = m[3].flatMap({ deUnits[$0] }) {
+            return "how many \(uTo) in \(quantity) \(uFrom)"
         }
         return nil
     }
@@ -576,7 +577,6 @@ enum GermanCommands {
 
     // MARK: - CalendarKnack
 
-    private static let cHint = Rule(#"\b(?:kalender|termin|termine|meeting|meetings|tag|frei)\b"#)
     private static let cDay = Rule(#"^wie sieht mein tag(?: heute)? aus$|^was steht heute an$"#)
     private static let cNext = Rule(#"^(?:was|wann) ist mein(?:e)? nachste[rs]? (?:termin|meeting|verabredung)$|^was kommt als nachstes im kalender$"#)
     private static let cRead = Rule(#"^(?:was steht|welche termine(?: und meetings)? (?:habe|hab) ich|hab ich termine) (heute|morgen|diese woche|nachste woche|(?:am )?wochenende)(?: im kalender)?$"#)
@@ -596,8 +596,8 @@ enum GermanCommands {
         }
     }
 
-    private static func calendar(_ core: String, _ plain: String) -> String? {
-        guard cHint.has(plain), plain.count < 110 else { return nil }
+    private static func calendar(_ plain: String) -> String? {
+        guard plain.count < 110 else { return nil }
         if cDay.full(plain) != nil { return "how does my day look" }
         if cNext.full(plain) != nil { return "what is my next meeting" }
         if let m = cRead.full(plain) ?? cReadCal.full(plain) {

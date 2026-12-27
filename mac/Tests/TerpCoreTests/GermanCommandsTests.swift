@@ -106,6 +106,16 @@ import Testing
         return try? k.serve(Step(raw), Moment(store: temporary(), tongue: .de))
     }
 
+    @Test func howManyUsesTheSpokenQuantity() {
+        #expect(quickDE("Wie viele Meter sind 5 Kilometer?") == "5 Kilometer sind 5000 Meter.")
+        #expect(quickDE("Wie viele Meter sind 0,5 Kilometer?") == "0,5 Kilometer sind 500 Meter.")
+        #expect(quickDE("Wie viele Meter sind fünf Kilometer?") == "5 Kilometer sind 5000 Meter.")
+        #expect(quickDE("Wie viele Meter sind 0 Kilometer?") == "0 Kilometer sind 0 Meter.")
+        #expect(quickDE("Wie viele Minuten hat eine Stunde?") == "1 Stunde sind 60 Minuten.")
+        let unknown = "Wie viele Meter sind einige Kilometer?"
+        #expect(Tongue.de.command(unknown) == unknown)
+    }
+
     @Test func quickClockDateWeekCountdownRandomMathUnitsSpellInGerman() {
         #expect(quickDE("Wie spät ist es?") == "Es ist 21:05 Uhr.")
         #expect(quickDE("Was ist die Uhrzeit") == "Es ist 21:05 Uhr.")
@@ -194,6 +204,15 @@ import Testing
     }
 
     // MARK: - SpeakersKnack, HealthKnack, CalendarKnack, AgendaKnack, MusicKnack
+
+    @Test func calendarQuestionsWithoutTheWordCalendar() throws {
+        let today = try #require(Knacks.asked(Tongue.de.command("Was steht heute an?")))
+        #expect(today["do"] == "calendar" && today["act"] == "read" && today["when"] == "today")
+        let next = try #require(Knacks.asked(Tongue.de.command("Wann ist meine nächste Verabredung?")))
+        #expect(next["do"] == "calendar" && next["act"] == "next")
+        let unrelated = "Was steht heute an der Tafel?"
+        #expect(Tongue.de.command(unrelated) == unrelated)
+    }
 
     @Test func speakersCalendarAgendaMusicAndHealthInGerman() throws {
         // Speakers: direct German command skips spurious prompt, switches device, replies in German
