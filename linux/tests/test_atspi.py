@@ -187,6 +187,63 @@ def test_named_update_needs_a_lossless_single_line_undo(monkeypatch, length, sep
     assert (first.text, last.text) == ("old", old)
 
 
+@pytest.mark.parametrize("mode", ["newline", "tab text", "paragraph", "area", "spaces", "tab focus", "raised", "each", "each replay"])
+def test_append_once_tracks_the_native_insertion_and_focus(monkeypatch, mode):
+    from fake import FakeBrain, FakeDesktop
+    from terp.pilot import Pilot
+    state = ON | S.EDITABLE | S.FOCUSABLE
+    first = Thing(61, "Summary", (10, 50, 120, 60), text="Draft", states=state | S.FOCUSED)
+    if mode in ("paragraph", "area"):
+        first.states |= S.MULTI_LINE
+    other = Thing(61, "Summary" if mode.startswith("each") else "Notes", (10, 120, 120, 20), text="Draft", states=state)
+    board = window(first, other)
+    board.states |= S.ACTIVE
+    Bus(monkeypatch, board)
+    monkeypatch.setattr(S, "_pid", lambda _: 42)
+    monkeypatch.setattr(S.AtspiScreen, "_program", lambda self, name: "shop")
+
+    class Hands:
+        focus = first
+        def type(self, text):
+            self.focus.text += text
+        def key(self, combo):
+            assert combo.lower() == "tab"
+            self.focus.states &= ~S.FOCUSED
+            self.focus = other if self.focus is first else first
+            self.focus.states |= S.FOCUSED
+            s._focus = self.focus.acc
+
+    s = S.AtspiScreen(board.acc, hands=Hands())
+    s.read()
+    put = dict(do="type", text=" Ada")
+    tab = dict(do="key", keys="tab")
+    if mode == "area":
+        first.text = "First\nDraft"
+        s.read()
+        goal, plan, expected = "Append Ada once to Summary", [put], "First\nDraft Ada"
+    elif mode == "raised":
+        # Bringing the window forward gave a different box the keyboard.
+        s._front = lambda: s.hands.key("tab")
+        goal, plan, expected = "Append Ada to Summary once", [put], "Draft"
+    elif mode in ("tab focus", "each", "each replay"):
+        goal = "Append Ada once to Summary" if mode == "tab focus" else "Append Ada to each field once"
+        plan = [put, tab, put] + ([tab, put] if mode == "each replay" else [])
+        expected = "Draft Ada"
+    else:
+        goal = "Append Ada Lovelace to Summary once"
+        separator = {"newline": "\r\n", "tab text": "\t", "paragraph": "\n", "spaces": "  "}[mode]
+        text = "Ada" + separator + "Lovelace"
+        add = dict(do="type", text=" " + text) if mode == "tab text" else dict(do="set", id=s.rows[0].id, value=text, add=True)
+        plan = [add, dict(do="type", text=" Ada Lovelace")]
+        expected = "Draft " + text + " Ada Lovelace" if mode in ("paragraph", "spaces") else "Draft Ada Lovelace"
+    brain = FakeBrain([*plan, dict(do="done", expect=[dict(id=s.rows[0].id, value=expected)])])
+    p = Pilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    out = p.run(goal)
+    assert first.text == expected and other.text == ("Draft Ada" if mode.startswith("each") else "Draft")
+    assert out.status == ("done" if mode in ("paragraph", "area", "spaces", "each") else "unproven")
+
+
 @pytest.mark.parametrize("expected, replacement, changed", [("", "Ann", "Personal"), ("Ann", "", "Ann Smith")])
 @pytest.mark.parametrize("when", ["during_guard", "during_read", "after_guard"])
 def test_form_progress_user_edit_wins_even_when_undo_saw_our_prefix(monkeypatch, expected, replacement, changed, when):

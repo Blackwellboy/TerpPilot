@@ -99,6 +99,69 @@ def test_repeated_append_preserves_a_quoted_count_as_text():
     assert out.status == "done" and [r.value for r in s.rows] == ["Draft once", "Draft once once"]
 
 
+@pytest.mark.parametrize("ending", [
+    {"do": "open", "app": "Calculator"}, {"do": "window", "window": 2},
+    {"do": "go", "url": "https://example.org/"}, {"do": "answer"}, {"do": "think"},
+    {"do": "watch", "shows": "Ready"},
+], ids=["open", "window", "go", "answer", "think", "watch"])
+@pytest.mark.parametrize("started", [False, True])
+def test_a_terminal_claim_cannot_skip_counted_appends(ending, started):
+    s = FakeScreen([row(7, "field", "Row 1", "Draft"), row(8, "field", "Row 2")])
+    d = FakeDesktop(s, calculator=FakeScreen(key=2, pid=22, app="Calculator"))
+    claim = "All three edits complete."
+    edits = [append(7, "Ada")] if started else []
+    brain = FakeBrain([*edits, dict(ending, say=claim)])
+    events = []
+    p = Pilot(d, None, lambda: brain, lambda web: brain, emit=lambda what, **kw: events.append(what))
+    p._settle = lambda: None
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    assert out.status == "unproven" and claim not in out.say
+    assert not d.did and "watch" not in events and len(brain.asked) == 1
+    assert [r.value for r in s.rows] == ["Draft Ada" if started else "Draft", ""]
+    if started:
+        assert out.undo and p.undo().status == "done" and s.row(7).value == "Draft"
+
+
+def test_stop_after_the_first_append_precedes_a_queued_completion_claim():
+    s = FakeScreen([row(7, "field", "Row 1"), row(8, "field", "Row 2")])
+    d = FakeDesktop(s)
+    brain = FakeBrain([append(7, "Ada"), {"do": "open", "app": "Calculator", "say": "Finished."}])
+
+    def stop(what, **details):
+        if what == "step":
+            p.halt()
+
+    p = Pilot(d, None, lambda: brain, lambda web: brain, emit=stop)
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    assert out.status == "stopped" and not d.did and s.did == ["set Row 1=Ada"]
+
+
+@pytest.mark.parametrize("middle", ["done", "look", "see", "window", "ask", "fail"])
+def test_counted_appends_can_continue_or_stop_without_a_success_claim(middle):
+    s = FakeScreen([row(7, "field", "Row 1"), row(8, "field", "Row 2")])
+    d = FakeDesktop(s, other=FakeScreen(key=2, pid=22, app="Other"))
+    first = {"do": middle}
+    between = []
+    if middle == "window":
+        first["window"] = 2
+        between.append({"do": "window", "window": 2})  # original window is second now
+    elif middle == "done":
+        first.update(say="Finished.", expect=[{"id": 7, "value": "Ada"}])
+    elif middle in ("ask", "fail"):
+        first["say"] = "Check the other row."
+    end = {"do": "done", "expect": [{"id": 7, "value": "Ada Ada"}, {"id": 8, "value": "Ada"}]}
+    brain = FakeBrain([append(7, "Ada"), first], *between, [append(8, "Ada"), append(7, "Ada"), end])
+    p = Pilot(d, None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    if middle in ("ask", "fail"):
+        assert out.status == middle and out.say == first["say"] and len(s.did) == 1
+    else:
+        assert out.status == "done" and [r.value for r in s.rows] == ["Ada Ada", "Ada"]
+        assert len(s.did) == 3 and len(brain.asked) == 2 + len(between)
+        assert d.did == (["view 2", "view 2"] if between else [])
+
+
 @pytest.mark.parametrize("change", ["duplicate", "missing", "other field", "other text"])
 def test_repeated_append_requires_the_named_pair(change):
     s = FakeScreen([row(i, "field", f"Caption {i}") for i in (1, 2, 3)])
@@ -120,6 +183,57 @@ def test_repeated_append_requires_the_named_pair(change):
 ])
 def test_no_shared_allowance_for_different_or_ambiguous_edits(other):
     assert AppendCounts.start("Append Intro once to Caption 1 and " + other) is None
+
+
+@pytest.mark.parametrize("goal", [
+    "Append Ada once to Summary and twice to Notes",
+    "Add Ada to Notes twice and to Summary once, please.",
+    'Append "Ada" to Summary once and append "Ada" twice to Notes.',
+])
+@pytest.mark.parametrize("extra", [None, 1, 2])
+def test_named_counts_follow_unnumbered_destinations(goal, extra):
+    s = FakeScreen([row(2, "field", "Notes"), row(1, "field", "Summary")])
+    end = {"do": "done", "expect": [{"id": 2, "value": "Ada Ada"}]}
+    brain = FakeBrain([append(1, "Ada"), append(2, "Ada"), {"do": "look"}],
+                      [append(2, "Ada"), *([append(extra, "Ada")] if extra else []), end])
+    p = Pilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    out = p.run(goal)
+    assert out.status == ("unproven" if extra else "done")
+    assert [r.value for r in s.rows] == ["Ada Ada", "Ada"] and len(s.did) == 3
+    assert out.undo and p.undo().status == "done" and not any(r.value for r in s.rows)
+
+
+@pytest.mark.parametrize("goal", [
+    "Append Ada once to Summary and twice to Notes", "Append Ada once to Notes",
+    "Append Ada to Notes twice", 'Add "once" to Notes once',
+])
+def test_ambiguous_native_label_prevents_the_first_append(goal):
+    s = FakeScreen([row(1, "field", "Summary"), row(2, "field", "Notes"), row(3, "field", "NOTES")])
+    first = append(1 if "Summary" in goal else 2, "once" if '"once"' in goal else "Ada")
+    brain = FakeBrain(first)
+    p = Pilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    assert p.run(goal).status == "unproven" and not s.did
+
+
+@pytest.mark.parametrize("goal, times", [
+    ("Append Ada to Summary once", 1), ("Append Ada twice to Summary", 2),
+    ("Add Ada to Summary twice", 2),
+])
+def test_explicit_single_field_count_is_a_limit(goal, times):
+    s = FakeScreen([row(1, "field", "Summary")])
+    brain = FakeBrain([append(1, "Ada") for _ in range(times + 1)])
+    p = Pilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    assert p.run(goal).status == "unproven" and len(s.did) == times
+
+
+@pytest.mark.parametrize("text", ["once to go", "once and twice", "Ada  Lovelace"])
+def test_quoted_material_is_one_literal_with_one_limit(text):
+    result, s = run(f'Append "{text}" twice to Caption 1', [append(1, text)] * 3)
+    assert result.status == "unproven" and len(s.did) == 2
+    assert s.row(1).value == "Draft" + (" " + text) * 2
 
 
 @pytest.mark.parametrize("size", [512, 513])
