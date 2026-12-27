@@ -153,6 +153,33 @@ import Testing
         #expect(result?.status == .done)
     }
 
+    @Test(arguments: ["Instance creation failed", "No instance created", "Creation failed",
+                      "Unable to create the instance", "VM provisioning failed", "Instance creation cancelled"])
+    func aContradictoryNoticeCannotBeOverruledByRepeatingDone(_ negative: String) async {
+        let s = wizard()
+        s.onPress = { page, _ in
+            page.rows[3].label = "Instance created"
+            page.rows.append(Row(id: 8, kind: .text, label: negative, web: true))
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed, confirmed, confirmed])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: ["Create new instance", "Create a new instance", "Create another VM"], [false, true])
+    func renamedActionsAndLinksStillNeedReview(_ name: String, _ link: Bool) async {
+        let s = wizard()
+        s.rows[2] = Row(id: 3, kind: link ? .link : .button, label: name, url: link ? "/new" : "", web: true)
+        let (p, _) = pilot(Desk(s), [click + "\n" + changed])
+        var questions: [String] = []
+        p.approve = { question in questions.append(question); return false }
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .declined && s.did.isEmpty)
+        #expect(questions.count == 1 && questions.first?.contains("20 GB") == true)
+    }
+
     @Test(arguments: ["Instance created?", "No instance created"])
     func aSubstringInsideAQuestionOrDenialIsNotAReceipt(_ label: String) async {
         let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + confirmed, confirmed, confirmed])
