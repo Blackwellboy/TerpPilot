@@ -121,9 +121,30 @@ struct Preferences: Codable, Equatable {
 enum Keychain {
     private static func query(_ name: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.onlyterp.TerpPilot", kSecAttrAccount as String: name] }
     static func get(_ name: String) -> String {
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(query(name).merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return "" }
+        guard let d = try? read(name) else { return "" }
         return String(decoding: d, as: UTF8.self)
+    }
+    private static func read(_ name: String) throws -> Data? {
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query(name).merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = out as? Data else { throw SetupKeys.Failure.unavailable }
+        return data
+    }
+
+    // Setup knows whether each item exists. Do not upsert: if an item
+    // appears while adding, or disappears while updating, stop instead.
+    static var setup: SetupKeys {
+        SetupKeys(read: read) { name, before, after in
+            let item = query(name)
+            guard let after else { return before != nil && SecItemDelete(item as CFDictionary) == errSecSuccess }
+            let data = [kSecValueData as String: after]
+            if before != nil { return SecItemUpdate(item as CFDictionary, data as CFDictionary) == errSecSuccess }
+            var new = item
+            new[kSecValueData as String] = after
+            new[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
+        }
     }
     /// False if macOS did not keep it. The old key stays then.
     static func set(_ name: String, _ value: String) -> Bool {

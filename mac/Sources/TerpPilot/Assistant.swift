@@ -1976,7 +1976,7 @@ struct MCPSession {
         setupError = nil
     }
 
-    func completeSetup(save: (String, String) -> Bool = Keychain.set) {
+    func completeSetup(keys: SetupKeys = Keychain.setup) {
         setupRevision = UUID()
         guard let original = setupOriginal else { prefs.ready = true; return }
         var chosen = prefs
@@ -1993,17 +1993,20 @@ struct MCPSession {
         // never activate a draft speech destination, even briefly.
         if chosen.speechServer.ttsEnabled && !removals.contains(voiceSlot) { slots.append(voiceSlot) }
         let refreshVoice = chosen.speechServer.ttsEnabled && pendingKeys[voiceSlot] != nil && original.speechServer == chosen.speechServer
-        var wrote = false
-        for slot in slots {
-            guard let value = pendingKeys[slot] else { continue }
-            guard save(slot, value) else {
-                setupError = wrote ? "Some key changes were saved. Check Keychain access and retry the remaining changes." : "Could not save the key. Check Keychain access and try again."
-                return
-            }
-            pendingKeys[slot] = nil
-            wrote = true
-            if !slot.hasPrefix("speech-voice ") { renew() }
+        let changes = slots.compactMap { slot in pendingKeys[slot].map { (slot, $0) } }
+        do {
+            try keys.commit(changes)
+        } catch SetupKeys.Failure.incomplete {
+            setupError = "Some keys could not be restored. Cancel only restores settings. Check your model and reply keys in Keychain."
+            return
+        } catch SetupKeys.Failure.changed {
+            setupError = "A saved key changed during setup. Check your keys before trying again."
+            return
+        } catch {
+            setupError = "Could not confirm the key changes. Check Keychain access and try again."
+            return
         }
+        if changes.contains(where: { !$0.0.hasPrefix("speech-voice ") }) { renew() }
         // Compare against the pre-wizard settings and apply side effects only once.
         cancelSetup()
         chosen.ready = true
