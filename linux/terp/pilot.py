@@ -407,6 +407,7 @@ class Pilot:
         self.held = False                                           # this job has asked for a yes
         self.approval_count = 0
         self.last: Press | None = None                              # what was pressed last, and the window before it
+        self._retried_save = False
         self.told: list[str] = []                                   # what came back from a service
         self.heard = Heard()       # the words of the talk, and of all that was read: none of them may leave in a web address unasked
         for t in talk:
@@ -1549,8 +1550,7 @@ class Pilot:
                 row = now
         elif act == "menu":
             self._reads(s)
-        if act in ("click", "key", "menu"):
-            self._notice(step, row, s)
+        retry = self._notice(step, row, s) if act in ("click", "key", "menu") else None
         if act == "type" and (at := s.focused()) is not None and at.secret:
             raise Trouble("the cursor is in a password box, and only the user types there")
         pour = (self._form is None and flow is not None and act == "set"
@@ -1564,7 +1564,10 @@ class Pilot:
         if self._form and self._form.values and act == "set":
             if isinstance(step["value"], bool) or self._form.values.get(row.id) != str(step["value"]):
                 raise Unsure("the proposed value did not match the one you gave for that field")
-        approved = None if pour else self._cleared(step, s, row)
+        if retry:
+            approved = self._retry_save(retry, step, row, s)
+        else:
+            approved = None if pour else self._cleared(step, s, row)
         if approved and row is not None:
             row = row_of(s, row.id)
             if row is None:
@@ -1932,7 +1935,28 @@ class Pilot:
         self.last.no = what
         return what
 
-    def _notice(self, step: Step, row: Row | None, s: Any) -> None:
+    def _retry_save(self, previous: Press, step: Step, row: Row, s: Screen) -> str:
+        """Never let a message in the window authorize a second press."""
+        self._retried_save = True
+        question = "The app says the file was busy and didn't save. Press Save once more?"
+
+        def judge() -> str:
+            current = row_of(s, row.id)
+            if (not self._in_front(s) or not previous.refused_save(s, current)
+                    or self.gate.question(step, s, self.words, self._context(s, [])) is not None):
+                raise Unsure("I couldn't verify the same failed save, so I didn't press it again.")
+            return question
+
+        try:
+            approved = self._asked(step, s, row, [], None, question, judge)
+            judge()  # An ordinary approval fingerprint need not include the status line.
+        except Trouble as e:
+            # Do not replan a failed confirmation as a fresh click in the new window.
+            raise Unsure("The form changed. I didn't press Save again.") from e
+        self._check()
+        return approved
+
+    def _notice(self, step: Step, row: Row | None, s: Any) -> Press | None:
         """Before the next press: did the last one bring up something that has to be looked at first? And is this only the last one again?"""
         p = self.last
         if not p:
@@ -1953,6 +1977,10 @@ class Pilot:
             self._rest(.06)
             self._reads(s)
         idle = not p.moved(s) and not OFTEN.search(self.spoken)
+        if p.commits and (p.reported_busy_file() or self._retried_save and p.save):
+            if not (idle or self.guest or self._retried_save) and p.refused_save(s, row):
+                return p
+            raise Unsure("I couldn't verify what the last press did, so I didn't repeat it.")
         if idle or p.doubt and p.commits:
             raise Trouble(f"{quote(p.name)} was pressed already, and {'nothing in the window changed' if idle else 'the window does not show whether it worked'}, so it was not pressed a second time. Look whether it worked, do it another way, or end with fail")
 

@@ -1286,6 +1286,49 @@ def test_not_pressed_twice():
     assert s.did.count("press Save") == 1 and "Nothing in the window changed" in b.asked[1] and "not pressed a second time" in b.asked[2]
 
 
+@pytest.mark.parametrize("first", ["done", "look"])
+@pytest.mark.parametrize("reply", ["yes", "no", "stop", "saved", "edit", "other window", "second failure"])
+def test_busy_file_needs_a_fresh_yes_for_one_retry(first, reply):
+    s = sheet()
+    s.swap(2, label="Save sign-up")
+    error = "NOT saved: the file was busy. Please press Save again."
+
+    def press(s, r):
+        s.swap(3, label=error if len(s.pressed) == 1 or reply == "second failure" else "Saved.")
+
+    def approve(q):
+        assert s.pressed == [2]
+        if reply == "stop":
+            p.halt()
+        elif reply == "saved":
+            s.swap(3, label="Saved.")
+        elif reply == "edit":
+            s.swap(1, value="a different entry")
+        elif reply == "other window":
+            s.key += 1
+        return reply != "no"
+
+    s.on_press = press
+    again = [CLICK(2), DONE({"shows": "Saved."})]
+    p, _ = make(s, again if first == "done" else [CLICK(2), {"do": "look"}],
+                again, again, {"do": "fail", "say": "Not sure."}, yes=approve)
+    result = p.run("Put Kim Adler on Friday.")
+    assert len(p.asked) == 1 and "Press Save once more?" in p.asked[0]
+    assert s.pressed == ([2, 2] if reply in ("yes", "second failure") else [2])
+    assert (result.status == "done") == (reply == "yes")
+
+
+@pytest.mark.parametrize("name, browser", [("Send", False), ("Order now", False), ("Save", True)])
+def test_file_busy_text_cannot_repeat_another_action(name, browser):
+    s = sheet()
+    s.is_browser = browser
+    s.swap(2, label=name)
+    s.on_press = lambda s, r: s.swap(3, label="NOT saved: the file was busy. Please press Save again.")
+    p, _ = make(s, [CLICK(2), {"do": "look"}], [CLICK(2)], {"do": "fail", "say": "No."}, gate=FakeGate(), yes=True)
+    p.run("Finish this form.")
+    assert s.pressed == [2] and not any("Press Save once more?" in q for q in p.asked)
+
+
 def test_twice_if_that_was_the_wish():
     s = FakeScreen([row(2, "button", "Stamp")])
     make(s, [CLICK(2), CLICK(2), DONE()])[0].run("stamp it twice for me somehow")
