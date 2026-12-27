@@ -287,6 +287,20 @@ def codex_cleared():
     got = ad.list()
     check("both turns ended between polls and the thread is visible again", not got.partial and len(got) == 1 and got[0]["state"] == "done")
 
+    # what he writes there himself is answered to him, also when both are over before anybody looks
+    def turn(id, asked, *said):
+        return dict(id=id, status="completed", items=[dict(type="userMessage", clientId=id, content=[dict(type="text", text=asked)]), *(dict(type="agentMessage", text=x) for x in said)])
+    ours, his = turn("A", "Check the build", "I look at it.", "The build passed."), turn("B", "Review my private draft", "Draft details.")
+    turns[:] = [his, ours]
+    for ask, id, want in (("Check the build", "A", "The build passed."), ("Review my private draft", "B", "Draft details.")):
+        check(f"{ask}: its own answer", ad.answer(fresh, receipt_for(ask, id=id)) == dict(seen=True, done=True, text=want), ad.answer(fresh, receipt_for(ask, id=id)))
+    turns[:] = [his, turn("A", "Check the build")]
+    check("no answer to ours is no answer, and not his", ad.answer(fresh, receipt_for("Check the build", id="A"))["text"] == "")
+    more = turn("A", "Check the build", "The build passed.")
+    more["items"].insert(1, dict(type="userMessage", clientId="C", content=[dict(type="text", text="and the tests")]))
+    turns[:] = [more]
+    check("what is added while it works belongs to the same answer", ad.answer(fresh, receipt_for("Check the build", id="A"))["text"] == "The build passed.")
+
 
 def codex_status():
     """Codex's index and last-turn summaries, with the ordinary hub and watch. No helper or real threads."""

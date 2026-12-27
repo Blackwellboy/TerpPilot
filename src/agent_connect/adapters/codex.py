@@ -487,6 +487,7 @@ class CodexAdapter(Adapter):
                      timeout=45)
         turns = list(reversed(r.get("data", [])))  # chronological
         out: List[dict] = []
+        of: list = []                              # which turn each of them belongs to, for answer()
         for turn in turns:
             for it in turn.get("items", []):
                 t = it.get("type")
@@ -519,9 +520,10 @@ class CodexAdapter(Adapter):
                     name = it.get("tool") or it.get("server") or t
                     out.append({"role": "tools", "text": f"({name})", "at": at, "sender": None})
                 # reasoning / plan / fileChange etc. are skipped as noise
+            of += [turn.get("id")] * (len(out) - len(of))
         # Some versions omit the cursor. A full page then leaves coverage unknown.
         older = r.get("nextCursor") or ("nextCursor" not in r and len(turns) >= need_turns)
-        return History(out[-last:], clipped=older or 0 < last < len(out))
+        return History(out[-last:], clipped=older or 0 < last < len(out), turns=of[-last:])
 
     def marker(self, conv: dict):
         srv = self._server()
