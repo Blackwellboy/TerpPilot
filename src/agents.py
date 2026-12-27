@@ -2398,9 +2398,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         row = dict(rows[0])
         # A resumed Claude conversation has a new connection. Match the
         # conversation, project and pending request, then use the fresh PID.
-        fields = ("app", "title", "place", "_project", "by", "extra", "_request", "_binding", "_path", "_live_turn")
-        if all(row.get(key) == conv.get(key) for key in fields) and not self.veiled(row):
-            return dict(row, _pull_target=conv["_pull_target"]) if "_pull_target" in conv else row
+        fields = ("app", "title", "place", "_project", "by", "extra", "_request", "_path", "_live_turn")
+        if any(row.get(key) != conv.get(key) for key in fields) or self.veiled(row):
+            return None
+        if row.get("_binding") != conv.get("_binding"):
+            if not (allow_closed and conv["app"] == "claude" and conv.get("status") == "closed"
+                    and (reopened := getattr(self.hub["claude"], "reopened", None)) and reopened(conv, row)):
+                return None
+            row["_reopened"] = True
+        return dict(row, _pull_target=conv["_pull_target"]) if "_pull_target" in conv else row
 
     def meant_for(self, k, private="one of your private chats"):
         """Which chat a message waits for."""

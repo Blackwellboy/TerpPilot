@@ -2576,6 +2576,99 @@ class ChessSidebar(unittest.TestCase):
                 game.advance(current, True, True)
                 self.assertFalse(game.result(dict(expect=[dict(shows=after)]), current))
 
+    def test_two_moves_shared_with_collapsed_history_need_a_live_continuation(self):
+        start = self.board("Your turn", "1. e4 e5", "0-1")
+        start.rows[4]["label"] = "2. Nf3 Nc6"
+        record = "1.e4 e5 2.Nf3 Nc6"
+        def after(*squares):
+            game = horizon.Match(start)
+            for square in squares:
+                game.square(square)
+            return game
+
+        current = self.board("Your turn", record)
+        game = after("g1", "f3")
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.advance(current, True, True))
+        self.assertTrue(game.verified)
+        self.assertEqual(game.ply, 4)
+        self.assertFalse(game.displaced(current))
+        stale = self.board("0-1", record)
+        self.assertFalse(game.terminal(stale, True))
+        self.assertFalse(game.result(dict(proof=[dict(shows="0-1")]), stale))
+        self.assertFalse(game.evidence(stale))
+        for changed in ("2. Nf3 Nc6", "1. d4 e5 2. Nf3 Nc6", "1. e4 e5 2. Nf3 d6"):
+            self.assertTrue(game.displaced(self.board("Your turn", changed)))
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.advance(self.board("Opponent's turn", record + " 3.Bb5"), True, True))
+        for taps in ((), ("g1",), ("g1", "h3")):
+            self.assertTrue(after(*taps).displaced(current))
+
+        for status, moves in (("Your turn", "2. Nf3 Nc6"), ("Your turn", "1.e4 2.Nf3 Nc6"),
+                              ("Your turn", "1.e4 c5 2.Nf3 Nc6"), ("Your turn", "1.e4 e5 2.Nf3 Nc6 2...d6"),
+                              ("", record), ("Opponent's turn", record), ("0-1", record)):
+            with self.subTest(status=status, moves=moves):
+                game = after("g1", "f3")
+                candidate = self.board(status, moves)
+                self.assertTrue(game.displaced(candidate))
+                self.assertFalse(game.advance(candidate, True, True))
+                self.assertEqual(game.ply, 2)
+                self.assertFalse(game.terminal(candidate, True))
+        current.rows[1]["at"] = (120, 380, 260, 402)
+        self.assertTrue(after("g1", "f3").displaced(current))
+        for extra in ("2... d6", "1.e4 c5", "Your turn", "Previous game"):
+            other = self.board("Your turn", record)
+            other.rows[3] = dict(role="Text", label=extra, at=(910, 80, 1050, 102))
+            self.assertTrue(after("g1", "f3").displaced(other))
+
+    def test_split_moves_can_reformat_only_as_the_same_live_record(self):
+        squares = [dict(role="Button", label=f"Square {file}{8-rank}",
+                        at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
+                   for rank in range(8) for i, file in enumerate("abcdefgh")]
+        cells = [dict(role="Text", label="1.", at=(544, 36, 584, 62)),
+                 dict(role="Button", label="e4", at=(584, 36, 662, 62)),
+                 dict(role="Button", label="e5", at=(662, 36, 740, 62))]
+        def board(*rows, status="Your turn"):
+            return rig.Page(dict(role="Text", label=status, at=(0, 8, 92, 32)), *rows, *squares)
+        def line(label, x=0):
+            return dict(role="Text", label=label, at=(x, 36, x+196, 62))
+        def bound():
+            game = horizon.Match(board())
+            game.square("e2")
+            game.square("e4")
+            self.assertTrue(game.advance(board(*cells), True, True))
+            self.assertEqual(game.ply, 2)
+            return game
+
+        compact = line("1.e4 e5!")
+        current = board(compact)
+        game = bound()
+        self.assertFalse(game.displaced(current))
+        self.assertFalse(game.advance(current, False, True))
+        self.assertFalse(game.verified)
+        self.assertEqual(game.ply, 2)
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.displaced(board(line("1.e4 c5"))))
+        self.assertFalse(game.displaced(current))
+        self.assertTrue(game.advance(board(line("1.e4 e5 2.Nf3 Nc6")), True, True))
+        self.assertEqual(game.ply, 4)
+        self.assertTrue(game.displaced(board(line("1.d4 d5 2.Nf3 Nc6"))))
+        self.assertEqual(game.terminal(board(line("1.e4 e5 2.Nf3 Nc6"), status="Stalemate"), True), "Stalemate")
+
+        partial, incomplete = board(compact), board(compact)
+        partial.partial = True
+        incomplete.rows.pop(len(incomplete.rows))
+        for candidate in (partial, incomplete, board(compact, status=""), board(compact, status="Opponent's turn"),
+                          board(compact, status="0-1"), board(line("1.e4 e5", 544)), board(line("1...e5")),
+                          board(line("1.e4 c5")), board(line("1.e4 e5 2.Nf3")), board(compact, *cells),
+                          board(compact, line("1...c5")), board(compact, line("1.e4 e5", 544)),
+                          board(compact, line("Other game", 544)), board(compact, line("Your turn", 544))):
+            game = bound()
+            self.assertTrue(game.displaced(candidate), candidate.body[:3])
+            self.assertFalse(game.advance(candidate, True, True))
+            self.assertFalse(game.verified)
+            self.assertFalse(game.terminal(candidate, True))
+
     def test_previous_game_cannot_advance_or_freeze_the_live_ply(self):
         start = self.board("Your turn", "2. Nf3 Nc6")
         game, progress = horizon.match(GAME, start, []), horizon.Progress(start)

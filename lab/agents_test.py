@@ -328,8 +328,62 @@ def claude_identity():
     attempt(row, row, dict(row, messagingSocketPath="replacement"))
 
 
+def claude_reopened():
+    """An approved desktop chat reopens before delivery. No files, tokens or pipe."""
+    from unittest.mock import patch
+    from agent_connect.adapters.claude import ClaudeAdapter
+    from agent_connect.core import ThreadList
+
+    ad = ClaudeAdapter()
+    a = object.__new__(Agents)
+    a.hub, a.private = {"claude": ad}, lambda *args: False
+    rec = dict(sessionId="desktop", cliSessionId="c1", cwd=r"C:\work\Shop", title="Pricing",
+               lastActivityAt=int(time.time() * 1000))
+    reg = dict(_pid=77, _regfile="fixture", sessionId="c1", hostSessionId="desktop",
+               procStart=10, status="idle", name="Pricing", cwd=rec["cwd"])
+    with patch.object(ad, "_records", return_value={"desktop": rec}) as records, \
+            patch.object(ad, "_entries", return_value=ThreadList([], 1)) as entries:
+        closed, = ad.list()
+        entries.return_value = ThreadList([reg], 1)
+        live, = ad.list()
+        def check(before, *rows):
+            a.look = lambda only, exhaustive: [dict(ok=True, rows=rows)]
+            return a.still_open(before, allow_closed=True)
+
+        fresh = check(closed, live)
+        assert fresh and fresh["_pid"] == 77 and fresh["_binding"] == live["_binding"]
+        assert "_reopened" not in live and not check(live, closed)
+        assert not check(closed, live, live)
+        assert not check(live, ad._conv(dict(reg, procStart=11), rec))
+        for change in (dict(hostSessionId="other"), dict(sessionId="c2"), dict(procStart=None),
+                       dict(cwd=r"D:\work\Shop"), dict(cwd="")):
+            assert not check(closed, ad._conv(dict(reg, **change), rec)), change
+        for field in ("title", "extra", "id"):
+            assert not check(dict(closed, **{field: ""}), dict(live, **{field: ""}))
+        for change in (dict(cliSessionId="c2"), dict(cwd=r"D:\work\Shop"), dict(title="Renamed")):
+            records.return_value = {"desktop": dict(rec, **change)}
+            assert not check(closed, live), change
+        records.return_value = {}
+        assert not check(closed, live)
+        records.side_effect = PermissionError("unavailable")
+        assert not check(closed, live)
+
+    with patch.object(ad, "_reg", return_value=reg):
+        assert ad._send_reg(fresh) is reg
+    for change in (dict(procStart=11), dict(hostSessionId="new"), dict(cwd=r"D:\work\Shop"), dict(status="closed"), None):
+        with patch.object(ad, "_reg", side_effect=[reg, dict(reg, **change) if change else NotOpen("closed")]):
+            assert ad._send_reg(fresh) is reg
+            try:
+                ad._send_reg(fresh)
+            except ConnectError as e:
+                assert not isinstance(e, NotOpen) and "session changed" in str(e)
+            else:
+                raise AssertionError("the reopened chat changed before dispatch")
+
+
 def offline():
     claude_identity()
+    claude_reopened()
     stop_by_task()
     a, h, apps = made("message the research bot and tell it to check the top posts")
     who = lambda name: a.find(name)["id"]
