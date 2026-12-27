@@ -331,6 +331,8 @@ class Sight:
     def scene(self, step, window):
         """What a yes covers: the thing itself, how it looks, and all the words around it. Numbers may run on."""
         row = window.painted.get(step.get("id"))
+        if row is None and step.get("id") is not None:
+            raise ValueError("what was there has changed since; look again")
         spot = [row["role"], row["label"], row["look"]] if row else self.part(self.read, self.spot(step, window.painted)["box"]).tobytes()
         return spot, getattr(window, "url", ""), [(r["label"], r["value"]) for r in getattr(window, "body", ()) if r["role"] == "Edit"], self.around(window)
 

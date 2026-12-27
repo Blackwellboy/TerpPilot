@@ -1,7 +1,21 @@
 import CoreMedia
+import JavaScriptCore
 import Foundation
 import Testing
 @testable import TerpCore
+
+@Test func desktopHelperDiscoveryRequiresAnExecutable() throws {
+    let file = FileManager.default
+    let root = file.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let helper = root.appendingPathComponent("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+    try file.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? file.removeItem(at: root) }
+    try Data().write(to: helper)
+    try file.setAttributes([.posixPermissions: 0o600], ofItemAtPath: helper.path)
+    #expect(Program.desktopCodex(in: [root]) == nil)
+    try file.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+    #expect(Program.desktopCodex(in: [root]) == helper)
+}
 
 @Test func onlyFinalUserSpeechCanBecomeACommand() {
     func parse(_ method: String, _ fields: [String: Any]) -> CodexCall.Event? {
@@ -13,119 +27,161 @@ import Testing
     #expect(parse("transcript/done", ["threadId":"b","role":"user","text":"stop"]) == nil)
     #expect(parse("transcript/done", ["threadId":"a","role":"assistant","text":"stop"]) == nil)
     #expect(parse("itemAdded", user) == nil)
-    #expect(parse("outputAudio/delta", ["threadId":"a","audio":["data":"AA==","sampleRate":24000,"numChannels":1]]) == .ended)
+    #expect(parse("sdp", ["threadId":"a","sdp":"bad"]) == .ended)
+    #expect(parse("sdp", ["threadId":"a","sdp":"v=0"]) == .answer("v=0"))
+}
+
+@Test func liveVoiceRejectsAvailableToolsAndIncompleteLists() {
+    let disabled: [String: Any] = ["tools": [String: Any](), "resources": [Any](), "resourceTemplates": [Any]()]
+    #expect(CodexCall.isolated(["data":[disabled]]))
+    #expect(!CodexCall.isolated(["data":[disabled], "nextCursor":"more"]))
+    #expect(!CodexCall.isolated(["data":[["name":"unknown"]]]))
+    for field in ["tools","resources","resourceTemplates"] {
+        var row = disabled
+        row[field] = ["active"]
+        #expect(!CodexCall.isolated(["data":[row]]))
+    }
+}
+
+@Test(arguments: [false, true])
+func liveStopBeforeTheReaderStartsNeverLaunchesAHelper(_ cancelTask: Bool) async throws {
+    let call = CodexCall {
+        Issue.record("The call was already cancelled when its reader started.")
+        throw Down("Unexpected launch")
+    }
+    let reader = Task {
+        if cancelTask { withUnsafeCurrentTask { $0?.cancel() } }
+        else { call.close() }
+        try await call.run(offer: "v=0") { _ in Issue.record("A cancelled call delivered an event.") }
+    }
+    await #expect(throws: CancellationError.self) { try await reader.value }
+}
+
+@Test(arguments: ["close during launch", "cancel while reading", "timeout", "rejected"])
+func liveStartupAlwaysReleasesItsHelper(_ reason: String) async throws {
+    let (started, ready) = AsyncStream<Bool>.makeStream()
+    let (ended, gone) = AsyncStream<Bool>.makeStream()
+    let response = reason == "rejected" ? #"{"id":1,"error":{"code":-1}}"# : "waiting"
+    // No EOF until the call actively terminates its helper. The non-JSON
+    // marker tells the test the reader is waiting for its first RPC result.
+    let script = "read -r init; echo '\(response)'; read -r hold"
+    let helper = try Program(URL(fileURLWithPath: "/bin/sh"), ["-c", script],
+                             heard: { _ in ready.yield(true) }, gone: { gone.yield(true) })
+    let owner = Locked<CodexCall?>(wrappedValue: nil)
+    let call = CodexCall(startupTimeout: reason == "timeout" ? .milliseconds(500) : .seconds(30)) {
+        if reason == "close during launch" { owner.wrappedValue?.close() }
+        return helper
+    }
+    owner.wrappedValue = call
+    let watchdog = Task {
+        try await Task.sleep(for: .seconds(5))
+        Issue.record("Startup did not release the blocked helper")
+        ready.finish(); gone.finish(); call.close(); helper.kill()
+    }
+    defer {
+        watchdog.cancel(); owner.wrappedValue = nil
+        ready.finish(); gone.finish(); call.close(); helper.kill()
+    }
+    let reader = Task {
+        try await call.run(offer: "v=0") { _ in Issue.record("An unfinished call published an event") }
+    }
+    if reason == "cancel while reading" {
+        var input = started.makeAsyncIterator()
+        let waiting = await input.next()
+        #expect(waiting == true)
+        reader.cancel()
+    }
+    do {
+        try await reader.value
+        Issue.record("An unfinished call succeeded")
+    } catch {
+        if reason == "timeout" || reason == "rejected" { #expect(error is Down) }
+        else { #expect(error is CancellationError) }
+    }
+    var output = ended.makeAsyncIterator()
+    let terminated = await output.next()
+    #expect(terminated == true)
+}
+
+@Test(arguments: [false, true])
+@MainActor func liveCallUsesAnIsolatedProgram(_ answerFirst: Bool) async throws {
+    let answer = #"echo '{"method":"thread/realtime/sdp","params":{"threadId":"a","sdp":"v=0"}}'"#
+    let accepted = #"echo '{"id":5,"result":{}}'"#
+    let script = #"""
+    set -e
+    read -r init
+    echo '{"id":1,"result":{}}'
+    read -r initialized
+    read -r account
+    echo '{"id":2,"result":{"account":{"type":"chatgpt"}}}'
+    read -r servers
+    echo '{"id":3,"result":{"data":[]}}'
+    read -r start
+    echo '{"id":4,"result":{"thread":{"id":"a"}}}'
+    read -r live
+    echo '{"method":"thread/realtime/started","params":{"threadId":"a","version":"v3"}}'
+    case "$live" in *webrtc*) ;; *) exit 1;; esac
+    \#(answerFirst ? answer : accepted)
+    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"too early"}}'
+    \#(answerFirst ? accepted : answer)
+    echo '{"method":"thread/realtime/transcript/delta","params":{"threadId":"a","role":"user","text":"partial"}}'
+    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"assistant","text":"open Notes"}}'
+    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"hello"}}'
+    read -r reply
+    case "$reply" in *appendSpeech*) ;; *) exit 1;; esac
+    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"stop"}}'
+    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"too late"}}'
+    """#
+    let launched = Locked(wrappedValue: false)
+    let call = CodexCall {
+        guard !launched.wrappedValue else { throw Down("Duplicate helper launch") }
+        launched.wrappedValue = true
+        return try Program(URL(fileURLWithPath: "/bin/sh"), ["-c", script])
+    }
+    var events = [CodexCall.Event]()
+    var secondReader: Task<Void, Never>?
+    let timer = Task { try await Task.sleep(for: .seconds(5)); call.close() }
+    defer { timer.cancel(); call.close() }
+    do {
+        try await call.run(offer: "v=0") { event in
+            events.append(event)
+            if event == .words("hello") {
+                // The fixture waits for this reply. A second reader must not
+                // launch anything or close the first reader's connection.
+                secondReader = Task { @MainActor in
+                    await #expect(throws: CancellationError.self) {
+                        try await call.run(offer: "v=0") { _ in Issue.record("Second reader got an event") }
+                    }
+                    call.say("hi")
+                }
+            }
+            if event == .words("stop") { call.close() }
+        }
+    } catch is Down { /* The fixture can close its pipe before Stop. */ }
+    catch is CancellationError { /* Stop won the race with the queued transcript. */ }
+    await secondReader?.value
+    #expect(events == [.answer("v=0"), .words("hello"), .words("stop")])
+}
+
+@Test func grokUsesOnlyItsOwnSpeechEndpoint() async throws {
+    let config = SpeechServerConfig(ttsEnabled: true, ttsAddress: SpeechServer.grok)
+    let bytes = Data("ID3".utf8) + Data(repeating: 0, count: 64)
+    let output = try await SpeechServer.synthesize(text: "Test", config: config, apiKey: "test", send: { request in
+        #expect(request.url?.absoluteString == "https://api.grok.com/v1/tts")
+        let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: String]
+        #expect(body == ["voice_id":"eve", "text":"Test", "language":"auto"])
+        return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    })
+    #expect(output == bytes)
+    await #expect(throws: Down.self) {
+        _ = try await SpeechServer.synthesize(text: "Test", config: config, send: { _ in
+            Issue.record("No request without a key")
+            throw Down("Missing key")
+        })
+    }
 }
 
 @Suite struct LiveVoiceTurns {
-    private let now = Date(timeIntervalSinceReferenceDate: 100)
-
-    @Test(arguments: [0, 1, 2])
-    func cancellationRetiresEvenAnApparentlyIdleReply(_ buffers: Int) {
-        var playback = LiveVoice.Playback()
-        let unsolicited = playback.enqueue(1, at: now)
-        let requested = playback.request(at: now)
-        #expect(!unsolicited && requested)
-        for _ in 0..<buffers {
-            let accepted = playback.enqueue(120, at: now)
-            #expect(accepted)
-        }
-        // No first packet yet, already played, or still queued. In all three
-        // cases a late untagged packet could still belong to this reply.
-        if buffers == 1 { playback.played(120) }
-        #expect(playback.pending && playback.active(at: now))
-        #expect(playback.queued == (buffers == 2 ? 240 : 0))
-        // No packets yet is not proof that the reply has finished.
-        #expect(playback.active(at: now.addingTimeInterval(15)) == (buffers != 1))
-        playback.cancel()
-        #expect(!playback.pending && !playback.active(at: now) && playback.queued == 0)
-        let delayed = playback.enqueue(120, at: now.addingTimeInterval(0.1))
-        let rearmed = playback.request(at: now.addingTimeInterval(0.2))
-        #expect(!delayed && !rearmed)
-        var next = LiveVoice.Playback()
-        let fresh = next.request(at: now) && next.enqueue(80, at: now)
-        #expect(fresh)
-        if buffers == 2 {
-            playback.played(120)
-            playback.played(120)
-        }
-        let stale = playback.enqueue(120, at: now.addingTimeInterval(0.3))
-        #expect(!stale && playback.queued == 0)
-        playback.cancel()
-        #expect(playback.queued == 0 && next.queued == 80)
-    }
-
-    @Test func onlyFreshAudioItemsCanFollowADrainedReply() {
-        var voice = LiveVoice.Playback()
-        let later = now.addingTimeInterval(4)
-        let first = voice.request(at: now) && voice.enqueue(72, item: "A", at: now)
-        voice.played(72, item: "A")
-        let second = voice.request(at: later)
-        let late = voice.enqueue(72, item: "A", at: later)
-        let anonymous = voice.enqueue(72, at: later)
-        let next = voice.enqueue(120, item: "B", at: later)
-        let stray = voice.enqueue(72, item: "C", at: later)
-        voice.played(72, item: "A")
-        #expect(first && second && next && !late && !anonymous && !stray)
-        #expect(voice.queued == 120)
-        voice.played(120, item: "B")
-        let last = later.addingTimeInterval(4)
-        let third = voice.request(at: last)
-        let stale = voice.enqueue(120, item: "A", at: last)
-        let fresh = voice.enqueue(120, item: "D", at: last)
-        #expect(third && !stale && fresh && voice.queued == 120)
-    }
-
-    @Test(arguments: ["untagged", "waiting", "playing"])
-    func anotherReplyCannotAdoptOldAudio(_ mode: String) {
-        var voice = LiveVoice.Playback()
-        let first = voice.request(at: now)
-        if mode == "untagged" {
-            let ok = voice.enqueue(120, at: now)
-            #expect(ok)
-            voice.played(120)
-        } else if mode == "playing" {
-            let ok = voice.enqueue(120, item: "A", at: now)
-            #expect(ok)
-        }
-        let later = now.addingTimeInterval(4)
-        let second = voice.request(at: later)
-        let stale = voice.enqueue(120, at: later)
-        #expect(first && !second && !stale && voice.cancelled && voice.queued == 0)
-    }
-
-    @Test func audioIdentityIsOptionalButNeverGuessed() {
-        func read(_ id: Any) -> CodexCall.Event? {
-            let chunk: [String: Any] = ["data": "AAA=", "numChannels": 1, "sampleRate": 24000, "itemId": id]
-            let params: [String: Any] = ["threadId": "t", "audio": chunk]
-            return CodexCall.decode(["method": "thread/realtime/outputAudio/delta", "params": params], thread: "t")
-        }
-        #expect(read("turn-2") == .audio(Data([0, 0]), item: "turn-2"))
-        #expect(read(NSNull()) == .audio(Data([0, 0])))
-        #expect(read(4) == .ended)
-        #expect(read(" ") == .ended)
-    }
-
-    @Test func lateAudioAndOversizedQueuesCannotStartPlayback() {
-        var delayed = LiveVoice.Playback()
-        let requested = delayed.request(at: now)
-        let late = delayed.enqueue(120, at: now.addingTimeInterval(13))
-        let reopened = delayed.request(at: now.addingTimeInterval(14))
-        let stale = delayed.enqueue(120, at: now.addingTimeInterval(15))
-        #expect(requested && !late && !reopened && !stale && delayed.queued == 0)
-        var gap = LiveVoice.Playback()
-        let started = gap.request(at: now) && gap.enqueue(240, at: now.addingTimeInterval(10))
-        let continued = gap.enqueue(240, at: now.addingTimeInterval(11))
-        #expect(started && continued)
-        gap.played(240)
-        let afterGap = gap.enqueue(240, at: now.addingTimeInterval(14))
-        #expect(!afterGap && gap.queued == 240)
-        var full = LiveVoice.Playback()
-        let playing = full.request(at: now)
-        let filled = (0..<30).allSatisfy { _ in full.enqueue(24_000, at: now) }
-        let overflow = full.enqueue(1, at: now)
-        #expect(playing && filled && !overflow && full.queued == 24_000 * 30)
-    }
-
     @Test(arguments: [true, false])
     func stopCanInterruptSpeechAndScrolling(_ speaking: Bool) {
         #expect(LiveVoice.hearing("Stop!", tongue: .en, rolling: false, speaking: speaking) == .stop)
@@ -173,79 +229,81 @@ import Testing
         #expect(ears.consume(partial, finishing: true) == nil)
         await ears.stop()
     }
-}
 
-@Test @MainActor func liveCallUsesAnIsolatedProgram() async throws {
-    let script = #"""
-    set -e
-    read -r init
-    echo '{"id":1,"result":{}}'
-    read -r initialized
-    read -r account
-    echo '{"id":2,"result":{"account":{"type":"chatgpt"}}}'
-    read -r servers
-    echo '{"id":3,"result":{"data":[]}}'
-    read -r start
-    echo '{"id":4,"result":{"thread":{"id":"a"}}}'
-    read -r live
-    echo '{"method":"thread/realtime/started","params":{"threadId":"a","version":"v3"}}'
-    echo '{"id":5,"result":{}}'
-    read -r audio
-    case "$audio" in *appendAudio*) ;; *) exit 1;; esac
-    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"hello"}}'
-    read -r reply
-    case "$reply" in *appendSpeech*) ;; *) exit 1;; esac
-    echo '{"method":"thread/realtime/outputAudio/delta","params":{"threadId":"a","audio":{"data":"AAA=","numChannels":1,"sampleRate":24000}}}'
-    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"quiet mode"}}'
-    read -r next
-    case "$next" in *appendAudio*) ;; *) exit 1;; esac
-    echo '{"method":"thread/realtime/transcript/done","params":{"threadId":"a","role":"user","text":"stop scrolling"}}'
-    """#
-    func fixture(_ input: String) -> CodexCall {
-        CodexCall { try Program(URL(fileURLWithPath: "/bin/sh"), ["-c", input]) }
-    }
-    let head = script.components(separatedBy: "read -r audio")[0]
-    try await fixture(head).verify()
-    await #expect(throws: Down.self) {
-        try await fixture(head.replacingOccurrences(of: "chatgpt", with: "apiKey")).verify()
-    }
-    await #expect(throws: Down.self) {
-        try await fixture(head.replacingOccurrences(of: "v3", with: "v2")).verify()
-    }
-    let call = fixture(script)
-    var events = [CodexCall.Event]()
-    let timer = Task { try await Task.sleep(for: .seconds(5)); call.close() }
-    defer { timer.cancel(); call.close() }
-    do {
-        try await call.run { event in
-            events.append(event)
-            if event == .ready { call.feed(Data([0,0])) }
-            if event == .words("hello") { call.say("hi") }
-            if event == .words("quiet mode") {
-                call.cancelSpeech()
-                // The fixture rejects an appendSpeech arriving before this input.
-                call.say("stale reply")
-                call.feed(Data([0,0]))
-            }
+    // The same JS runs in the WebRTC page. Drive events and timers without
+    // an account, an audio device or real time.
+    @Test @MainActor func playbackCannotReviveAnInterruptedReply() throws {
+        let context = try #require(JSContext())
+        context.evaluateScript(LiveVoice.playbackScript)
+        try #require(context.exception == nil)
+        let result = context.evaluateScript(#"""
+        let timer, serial = 0
+        function setTimeout(fn, delay) { timer = {fn, delay, id:++serial}; return serial }
+        function clearTimeout(id) { if (timer?.id === id) timer = null }
+        function tick(delay) {
+            check(timer && timer.delay === delay)
+            const run = timer.fn
+            timer = null
+            run()
         }
-    } catch is Down { /* The fixture closes its pipe after the response. */ }
-    #expect(events == [.ready, .words("hello"), .audio(Data([0,0])), .words("quiet mode"), .words("stop scrolling")])
-}
-
-@Test func grokUsesOnlyItsOwnSpeechEndpoint() async throws {
-    let config = SpeechServerConfig(ttsEnabled: true, ttsAddress: SpeechServer.grok)
-    let bytes = Data("ID3".utf8) + Data(repeating: 0, count: 64)
-    let output = try await SpeechServer.synthesize(text: "Test", config: config, apiKey: "test", send: { request in
-        #expect(request.url?.absoluteString == "https://api.grok.com/v1/tts")
-        let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: String]
-        #expect(body == ["voice_id":"eve", "text":"Test"])
-        return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-    })
-    #expect(output == bytes)
-    await #expect(throws: Down.self) {
-        _ = try await SpeechServer.synthesize(text: "Test", config: config, send: { _ in
-            Issue.record("No request without a key")
-            throw Down("Missing key")
-        })
+        function check(ok) { if (!ok) throw Error('unexpected reply state') }
+        function track() {
+            const gain = {}, events = [], sent = []
+            const g = replyGate(gain, m=>events.push(m.key + ':' + m.state), m=>sent.push(m))
+            function create(id) { g.event(JSON.stringify({type:'response.created', response:{id}})) }
+            function emit(type, id) { g.event(JSON.stringify({type:'output_audio_buffer.' + type, response_id:id})) }
+            return {gain, events, sent, g, create, emit}
+        }
+        {
+            const {gain, events, sent, g, create, emit} = track()
+            for (let i=0; i<1030; i++) {
+                const id = 'r' + i
+                check(gain.value === 0 && g.reserve(id) && !g.reserve('busy'))
+                const late = timer.fn
+                create(id); create(id)
+                check(gain.value === 0)
+                emit('started', id)
+                late()
+                check(gain.value === 1)
+                emit('stopped', id); emit('stopped', id)
+                check(!g.reserve('during tail'))
+                tick(350)
+                check(gain.value === 0 && events[i] === id+':drained')
+            }
+            check(events.length === 1030 && sent.length === 0)
+        }
+        for (const when of ['waiting', 'playing', 'tail', 'cleared']) {
+            const {gain, events, sent, g, create, emit} = track()
+            check(g.reserve('first'))
+            create('a')
+            if (when !== 'waiting') emit('started', 'a')
+            if (when === 'tail') emit('stopped', 'a')
+            const late = timer.fn
+            if (when === 'cleared') emit('cleared', 'a')
+            g.cancel(); g.cancel()
+            check(!g.reserve('second'))
+            late()
+            create('b'); emit('started','b'); emit('started','a'); emit('stopped','a')
+            check(gain.value === 0 && events.join() === 'first:interrupted')
+            check(sent.length === 2 && sent[0].type === 'response.cancel' &&
+                  sent[0].response_id === 'a' && sent[1].type === 'output_audio_buffer.clear')
+        }
+        for (const mode of ['no-id', 'wrong-id', 'unsupported', 'second-creation']) {
+            const {gain, events, g, create, emit} = track()
+            create('before')
+            check(g.reserve('new'))
+            g.event('{'); g.event('null'); emit('started', null)
+            create('before')
+            if (mode === 'no-id') emit('started', 'before')
+            if (mode === 'wrong-id') { create('a'); emit('started', 'b') }
+            if (mode === 'second-creation') { create('a'); create('b') }
+            if (mode === 'unsupported') tick(8000)
+            create('c'); emit('started', 'c')
+            check(!g.reserve('later') && gain.value === 0 && events.join() === 'new:unheard')
+        }
+        'passed'
+        """#)
+        #expect(context.exception == nil)
+        #expect(result?.toString() == "passed")
     }
 }

@@ -21,6 +21,233 @@ import Testing
         #expect(b.asked.last?.contains(goal) == true && b.asked.last?.contains("Row 16") == true)
     }
 
+    @Test(arguments: ["once", "twice", "both"])
+    func appendingTheSameWordsBeforeAnyPause(_ mode: String) async {
+        let s = form(2)
+        // Use the full AX append rule, including the space between insertions.
+        s.liveText = [1: "", 2: ""]
+        func append(_ id: Int) -> String {
+            #"{"do":"set","id":\#(id),"value":"Ada","add":true}"# + "\n" + #"{"do":"look"}"#
+        }
+        let both = mode == "both"
+        let request = both ? "In the form, append Ada to row 1 and row 2, once per row."
+            : "In the form, append Ada to row 1 " + (mode == "twice" ? "twice." : "exactly once.")
+        let proof = both
+            ? #"{"do":"done","expect":[{"id":1,"value":"Ada"},{"id":2,"value":"Ada"}]}"#
+            : #"{"do":"done","expect":[{"id":1,"value":"Ada Ada"}]}"#
+        let (p, _) = pilot(Desk(s), [append(1), append(both ? 2 : 1), proof])
+        let result = await p.run(request, direct: true)
+        if mode == "once" {
+            #expect(result?.status == .ask || result?.status == .unproven)
+            #expect(s.did == ["set Row 1=Ada"])
+        } else {
+            #expect(result?.status == .done && s.did.count == 2)
+        }
+        #expect(s.liveText[1] == (mode == "twice" ? "Ada Ada" : "Ada"))
+        #expect(s.liveText[2] == (both ? "Ada" : ""))
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func eachRowHasItsOwnAppendCount(_ extra: Int) async {
+        let s = form(2)
+        s.liveText = [1: "", 2: ""]
+        func append(_ id: Int) -> String {
+            #"{"do":"set","id":\#(id),"value":"Ada","add":true}"# + "\n" + #"{"do":"look"}"#
+        }
+        var requests = [append(1), append(1), append(2)]
+        if extra != 0 { requests.append(append(extra)) }
+        requests.append(#"{"do":"done","expect":[{"id":1,"value":"Ada Ada"},{"id":2,"value":"Ada"}]}"#)
+        let (p, _) = pilot(Desk(s), requests)
+        let result = await p.run("Append Ada to row 1 twice and to row 2 once", direct: true)
+        if extra == 0 { #expect(result?.status == .done) }
+        else { #expect(result?.status == .ask || result?.status == .unproven) }
+        #expect(s.did == ["set Row 1=Ada", "set Row 1=Ada", "set Row 2=Ada"])
+        #expect(s.liveText[1] == "Ada Ada" && s.liveText[2] == "Ada")
+    }
+
+    @Test(arguments: ["same plan", "after look", "other text"])
+    func oneInsertionIncludesTheTypedSeparator(_ mode: String) async {
+        let s = form(1)
+        s.liveText = [1: ""]
+        let add = #"{"do":"set","id":1,"value":"Ada","add":true}"#
+        let other = mode == "other text"
+        let second = other ? #"{"do":"set","id":1,"value":"Lee","add":true}"# : #"{"do":"type","text":" Ada"}"#
+        let read = #"{"do":"look"}"#
+        let proof = #"{"do":"done","expect":[{"id":1,"value":"Ada Lee"}]}"#
+        let requests = mode == "same plan" ? [add + "\n" + second, proof] : [add + "\n" + read, second + "\n" + read, proof]
+        let (p, _) = pilot(Desk(s), requests)
+        let result = await p.run(other ? "Append Ada and Lee to row 1 once." : "Append Ada to row 1 once.", direct: true)
+        if other {
+            #expect(s.liveText[1] == "Ada Lee" && result?.status == .done)
+        } else {
+            #expect(s.did == ["set Row 1=Ada"])
+            #expect(result?.status == .ask || result?.status == .unproven)
+        }
+    }
+
+    @Test func aWholeFormCheckUsesFreshCompleteValues() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(3)
+        var progress = PlanProgress()
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        #expect(progress.missingField(fill, on: s) == nil)
+        s.liveText[2] = "Ada Ada"
+        #expect(progress.missingField(fill, on: s)?.contains("row 2") == true)
+        s.liveText[2] = nil
+        s.partial = true
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.partial = false
+        progress = PlanProgress()
+        s.rows.append(Row(id: 4, kind: .field, label: "Row 2", value: "Ada"))
+        #expect(progress.missingField(fill, on: s) != nil)
+        #expect(PlanProgress.NumberedFill("Fill only row 1 and row 3 with Ada.") == nil)
+        #expect(PlanProgress.NumberedFill("Fill all three rows with different names.") == nil)
+    }
+
+    @Test func threeNamedFieldsCanProveAWholeFormFill() async throws {
+        let request = "Fill all three fields with Unknown"
+        let labels = ["Name", "Company", "City"]
+        let s = Fake(labels.enumerated().map { Row(id: $0.offset + 1, kind: .field, label: $0.element) })
+        let writes = edits.prefix(3).map { $0.replacingOccurrences(of: "Ada", with: "Unknown") }
+        let proof = #"{"do":"done","expect":[{"id":3,"value":"Unknown"}]}"#
+        let (p, _) = pilot(Desk(s), writes + [proof])
+        let result = await p.run(request, direct: true)
+        #expect(result?.status == .done)
+        #expect(s.did == labels.map { "set \($0)=Unknown" })
+        let fill = try #require(PlanProgress.NumberedFill(request))
+        var progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) == nil)
+        s.liveText[2] = "Other"
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.liveText[2] = nil
+        for names in [["Field 1", "Field 3", "City"], ["Field 1", "Field 2", "Field 2"],
+                      ["Name", "Name", "City"], ["Name", "Company", "Row 1"]] {
+            progress = PlanProgress()
+            for i in s.rows.indices { s.rows[i].label = names[i] }
+            #expect(progress.missingField(fill, on: s) != nil)
+        }
+    }
+
+    @Test func chromeOnlyChecksTheThreeFieldsOnThePage() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all three fields with Unknown"))
+        let s = ChromeForm()
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        #expect(progress.missingField(fill, on: s) == nil)
+        #expect(s.reads.sorted() == [2, 3, 4])
+
+        // Even a matching native value cannot stand in for a missing web input.
+        s.rows.removeLast()
+        s.rows[0].value = "Unknown"
+        s.reads.removeAll()
+        progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) != nil)
+        #expect(!s.reads.contains(1))
+    }
+
+    @Test func aButtonCanRevealTheFirstFieldsWithoutScrolling() async {
+        let s = Fake([Row(id: 31, kind: .button, label: "Show fields")])
+        s.onPress = { page, _ in
+            page.rows = [Row(id: 1, kind: .field, label: "Name"),
+                         Row(id: 2, kind: .field, label: "City")]
+        }
+        let reveal = #"{"do":"click","id":31,"on":"Show fields"}"# + "\n" + #"{"do":"look"}"#
+        let proof = #"{"do":"done","expect":[{"id":2,"value":"Ada"}]}"#
+        let (p, _) = pilot(Desk(s), [reveal, edits[0], edits[1], proof])
+        let result = await p.run("Fill the two fields with Ada.", direct: true)
+        #expect(result?.status == .done)
+        #expect(s.did == ["press Show fields", "set Name=Ada", "set City=Ada"])
+    }
+
+    @Test func losingAllFieldsDoesNotResetTheForm() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Ada."))
+        let s = Fake([Row(id: 31, kind: .button, label: "Show fields")])
+        var progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.rows = form(2).rows
+        progress.observeFill(fill, on: s)
+        s.rows = []
+        progress.observeFill(fill, on: s)
+        s.rows = [Row(id: 4, kind: .field, label: "Name", value: "Ada"),
+                  Row(id: 5, kind: .field, label: "City", value: "Ada")]
+        #expect(progress.missingField(fill, on: s) != nil)
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
+    @Test func aFieldCanBecomeEnabledAfterTheFirstEdit() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Unknown"))
+        let s = Fake([Row(id: 1, kind: .field, label: "Field 1"),
+                      Row(id: 2, kind: .field, label: "Field 2", enabled: false)])
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        try s.set(s.rows[0], "Unknown", add: false)
+        s.rows[1].enabled = true
+        progress.observeFill(fill, on: s)
+        #expect(progress.missingField(fill, on: s) != nil)
+        try s.set(s.rows[1], "Unknown", add: false)
+        #expect(progress.missingField(fill, on: s) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aPartialViewNeedsFreshProofForEveryRow(_ scrollAway: Bool) throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(3)
+        s.scrollAnchor = 7
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        let all = s.rows
+        var progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) == nil)
+        if scrollAway {
+            progress.observeFill(fill, on: s, beforeScroll: true)
+            s.rows.removeFirst()
+        }
+        s.partial = true
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.partial = false
+        if scrollAway {
+            #expect(progress.missingField(fill, on: s) != nil)
+            s.rows = all
+        }
+        #expect(progress.missingField(fill, on: s) == nil)
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
+    @Test(arguments: ["scrolled", "changed pane", "partial", "no second scroll", "missing first", "no anchor"])
+    func aSectionOfInstructionsIsNotAField(_ mode: String) throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Ada."))
+        let s = Fake([Row(id: 1, kind: .field, label: "Field 1", value: mode == "missing first" ? "" : "Ada")])
+        if mode != "no anchor" { s.scrollAnchor = 42 }
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        progress.observeFill(fill, on: s, beforeScroll: true)
+        s.rows = [Row(id: 21, kind: .text, label: "Continue below")]
+        s.partial = mode == "partial"
+        if mode == "changed pane" { s.scrollAnchor = 43 }
+        progress.observeFill(fill, on: s)
+        s.partial = false
+        if mode != "no second scroll" { progress.observeFill(fill, on: s, beforeScroll: true) }
+        s.rows = [Row(id: 2, kind: .field, label: "Field 2", value: "Ada")]
+        #expect((progress.missingField(fill, on: s) == nil) == (mode == "scrolled"))
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func checkingTheLastRowDoesNotProveTheMiddle(_ allRows: Bool) async {
+        let s = form()
+        let request = allRows ? goal : "Fill only row 1 and row 16 with Ada."
+        // Even repeated fresh evidence for row 16 says nothing about rows 2–15.
+        let (p, _) = pilot(Desk(s), [edits[0], edits[15]] + Array(repeating: done, count: 4))
+        let result = await p.run(request, direct: true)
+        #expect(s.did == ["set Row 1=Ada", "set Row 16=Ada"])
+        #expect(s.rows[0].value == "Ada" && s.rows[15].value == "Ada")
+        #expect(s.rows[1...14].allSatisfy { $0.value.isEmpty })
+        if allRows {
+            #expect(result?.status == .ask || result?.status == .unproven)
+        } else {
+            #expect(result?.status == .done)
+        }
+    }
+
     @Test(arguments: ["complete", "picture", "guest", "stop", "changed window"])
     func freshSetAndScroll(_ mode: String) async {
         let s = form(4)
@@ -49,6 +276,62 @@ import Testing
         default:
             #expect(result?.status == .unproven && b.asked.count == 7 && writes.count == 7)
         }
+    }
+
+    @Test func aPrefilledFirstRowCanScrollAwayWithoutAnotherWrite() async {
+        let s = form(4)
+        s.rows[0].value = "Ada"
+        let look = #"{"do":"look"}"#
+        let scroll = #"{"do":"scroll","way":"down"}"# + "\n" + look
+        let requests = edits.dropFirst().enumerated().map { index, edit in
+            index < 12 ? edit.replacingOccurrences(of: look, with: scroll) : edit
+        }
+        s.onScroll = { page in
+            let next = page.rows.last!.id + 1
+            page.rows.removeFirst()
+            page.rows.append(Row(id: next, kind: .field, label: "Row \(next)"))
+        }
+        let (p, _) = pilot(Desk(s), requests + [done])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .done)
+        #expect(s.rows.map(\.id) == [13, 14, 15, 16] && s.rows.allSatisfy { $0.value == "Ada" })
+        #expect(s.did.filter { $0.hasPrefix("set ") } == (2...16).map { "set Row \($0)=Ada" })
+    }
+
+    @Test(arguments: ["same", "contradiction", "window", "page", "pane"])
+    func prefilledValuesBelongToOneObservedForm(_ mode: String) throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(3)
+        s.scrollAnchor = 7
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s, beforeScroll: true)
+        if mode == "contradiction" {
+            s.liveText[1] = "Not Ada"
+            #expect(progress.missingField(fill, on: s) != nil)
+        }
+        s.rows.removeFirst()
+        if mode == "window" { s.key += 1 }
+        if mode == "page" { s.url = "another form" }
+        if mode == "pane" { s.scrollAnchor = 8 }
+        #expect((progress.missingField(fill, on: s) == nil) == (mode == "same"))
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
+    @Test(arguments: ["scroll", "no scroll", "no pane", "reused control"])
+    func disjointFieldsNeedOurOwnScrollInTheSamePane(_ mode: String) throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(2)
+        if mode != "no pane" { s.scrollAnchor = 7 }
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        var progress = PlanProgress()
+        if mode == "no scroll" {
+            #expect(progress.missingField(fill, on: s)?.contains("row 3") == true)
+        } else {
+            progress.observeFill(fill, on: s, beforeScroll: true)
+        }
+        s.rows = [Row(id: mode == "reused control" ? 1 : 3, kind: .field, label: "Row 3", value: "Ada")]
+        #expect((progress.missingField(fill, on: s) == nil) == (mode == "scroll"))
     }
 
     @Test(arguments: ["focus", "partial", "page", "unrelated", "other edit", "reused id", "different pane"])
@@ -195,6 +478,25 @@ import Testing
         let result = await p.run(goal, guest: reason == "guest")
         #expect(result?.status == .unproven && b.asked.count == 6)
         #expect(s.rows[3].value.isEmpty)
+    }
+
+    @Test func aPrematureFormReportCanBeRepairedButNeverResetsTheLimit() async {
+        let end = #"{"do":"done","expect":[{"id":3,"value":"Ada"}]}"#
+        for mistakes in [0, 2] {
+            let s = form(3)
+            var attempts = [edits[0], edits[2], end]
+            if mistakes > 0 { attempts.append(wrongID) }
+            attempts.append(edits[1])
+            if mistakes > 0 { attempts.append(wrongID) }
+            let (p, b) = pilot(Desk(s), attempts + [end])
+            let o = await p.run("Fill all 3 rows with Ada.")
+            #expect(s.rows.allSatisfy { $0.value == "Ada" })
+            if mistakes == 0 {
+                #expect(o?.status == .done && b.asked.count == 5)
+            } else {
+                #expect(o?.status == .unproven && b.asked.count == 6)
+            }
+        }
     }
 
     @Test func aRepairedPlanStillCannotPause() async {
@@ -698,6 +1000,30 @@ import Testing
         s.text = old + " Bob!"
         progress.observe([typed], on: s, turn: 4)
         #expect(progress.last == 4 && progress.verified == 2)
+    }
+
+    private final class ChromeForm: Screen {
+        let app = "Google Chrome", bundle = "com.google.Chrome", title = "Contact", url = "https://example.test/form"
+        let key = 1, isBrowser = true, frame = CGRect.zero
+        var rows = [Row(id: 1, kind: .field, label: "Address and search bar", value: "https://example.test/form"),
+                    Row(id: 2, kind: .field, label: "Name", web: true),
+                    Row(id: 3, kind: .field, label: "Company", web: true),
+                    Row(id: 4, kind: .field, label: "City", web: true)]
+        var reads: [Int] = []
+        func whole(_ row: Row) -> String {
+            reads.append(row.id)
+            return row.web ? "Unknown" : row.value
+        }
+        func focused() -> Row? { nil }
+        func read() throws {}
+        func menuCommands() -> [[String]] { [] }
+        func press(_ row: Row) throws { throw Trouble("read only") }
+        func set(_ row: Row, _ value: String, add: Bool) throws { throw Trouble("read only") }
+        func type(_ text: String) throws { throw Trouble("read only") }
+        func key(_ combo: String) throws { throw Trouble("read only") }
+        func scroll(_ way: String) throws { throw Trouble("read only") }
+        func menu(_ path: [String]) throws { throw Trouble("read only") }
+        func window(_ act: String) throws { throw Trouble("read only") }
     }
 
     /// AX keeps only a prefix in rows. The full text is a separate read.

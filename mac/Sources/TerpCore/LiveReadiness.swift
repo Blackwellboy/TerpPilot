@@ -1,10 +1,13 @@
+import Foundation
+
 /// A ChatGPT sign-in permits a voice test. Only the current test can
 /// confirm live voice, including when setup returns to the same provider.
-public struct LiveReadiness {
+@MainActor public struct LiveReadiness {
     private var planner: String?
+    private var closeProbe: (@MainActor () -> Void)?
     public private(set) var request: DoctorMac.AccountCheck?
     public private(set) var status: Doctor.Sign?
-    public private(set) var probe: CodexCall?
+    public private(set) var probe: UUID?
     public private(set) var passed: Bool?
 
     public init() {}
@@ -14,8 +17,9 @@ public struct LiveReadiness {
     }
 
     public mutating func reset() {
-        probe?.close()
+        let close = closeProbe
         self = Self()
+        close?()
     }
 
     public mutating func check(for planner: String, signIn: Bool = false) {
@@ -29,17 +33,20 @@ public struct LiveReadiness {
         self.status = status
     }
 
-    public mutating func beginProbe(for planner: String) -> CodexCall? {
+    public mutating func beginProbe(for planner: String, close: @escaping @MainActor () -> Void) -> UUID? {
         guard self.planner == planner, status == .yes, probe == nil else { return nil }
         passed = nil
-        let call = CodexCall()
-        probe = call
-        return call
+        probe = UUID()
+        closeProbe = close
+        return probe
     }
 
-    public mutating func finish(_ call: CodexCall, connected: Bool) {
-        guard probe === call else { return }
+    public mutating func finish(_ attempt: UUID, connected: Bool) {
+        guard probe == attempt else { return }
+        let close = closeProbe
+        closeProbe = nil
         probe = nil
         passed = connected
+        close?()
     }
 }

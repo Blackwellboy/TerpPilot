@@ -335,7 +335,10 @@ public enum SpeechServer {
         if !ttsModel.isEmpty { payload["model"] = ttsModel }
         else if openAI { payload["model"] = "tts-1" }
         if let language, !openAI { payload["language"] = language.rawValue }
-        if isGrok { payload = ["text": input, "voice_id": voice.isEmpty ? "eve" : voice] }
+        if isGrok {
+            // The reply can be in a different language from the interface.
+            payload = ["text": input, "voice_id": voice.isEmpty ? "eve" : voice, "language": "auto"]
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
 
         let (data, resp) = try await perform(req, timeout: 15, send: send, limit: 12 * 1024 * 1024)
