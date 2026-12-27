@@ -99,6 +99,69 @@ def test_repeated_append_preserves_a_quoted_count_as_text():
     assert out.status == "done" and [r.value for r in s.rows] == ["Draft once", "Draft once once"]
 
 
+@pytest.mark.parametrize("ending", [
+    {"do": "open", "app": "Calculator"}, {"do": "window", "window": 2},
+    {"do": "go", "url": "https://example.org/"}, {"do": "answer"}, {"do": "think"},
+    {"do": "watch", "shows": "Ready"},
+], ids=["open", "window", "go", "answer", "think", "watch"])
+@pytest.mark.parametrize("started", [False, True])
+def test_a_terminal_claim_cannot_skip_counted_appends(ending, started):
+    s = FakeScreen([row(7, "field", "Row 1", "Draft"), row(8, "field", "Row 2")])
+    d = FakeDesktop(s, calculator=FakeScreen(key=2, pid=22, app="Calculator"))
+    claim = "All three edits complete."
+    edits = [append(7, "Ada")] if started else []
+    brain = FakeBrain([*edits, dict(ending, say=claim)])
+    events = []
+    p = Pilot(d, None, lambda: brain, lambda web: brain, emit=lambda what, **kw: events.append(what))
+    p._settle = lambda: None
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    assert out.status == "unproven" and claim not in out.say
+    assert not d.did and "watch" not in events and len(brain.asked) == 1
+    assert [r.value for r in s.rows] == ["Draft Ada" if started else "Draft", ""]
+    if started:
+        assert out.undo and p.undo().status == "done" and s.row(7).value == "Draft"
+
+
+def test_stop_after_the_first_append_precedes_a_queued_completion_claim():
+    s = FakeScreen([row(7, "field", "Row 1"), row(8, "field", "Row 2")])
+    d = FakeDesktop(s)
+    brain = FakeBrain([append(7, "Ada"), {"do": "open", "app": "Calculator", "say": "Finished."}])
+
+    def stop(what, **details):
+        if what == "step":
+            p.halt()
+
+    p = Pilot(d, None, lambda: brain, lambda web: brain, emit=stop)
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    assert out.status == "stopped" and not d.did and s.did == ["set Row 1=Ada"]
+
+
+@pytest.mark.parametrize("middle", ["done", "look", "see", "window", "ask", "fail"])
+def test_counted_appends_can_continue_or_stop_without_a_success_claim(middle):
+    s = FakeScreen([row(7, "field", "Row 1"), row(8, "field", "Row 2")])
+    d = FakeDesktop(s, other=FakeScreen(key=2, pid=22, app="Other"))
+    first = {"do": middle}
+    between = []
+    if middle == "window":
+        first["window"] = 2
+        between.append({"do": "window", "window": 2})  # original window is second now
+    elif middle == "done":
+        first.update(say="Finished.", expect=[{"id": 7, "value": "Ada"}])
+    elif middle in ("ask", "fail"):
+        first["say"] = "Check the other row."
+    end = {"do": "done", "expect": [{"id": 7, "value": "Ada Ada"}, {"id": 8, "value": "Ada"}]}
+    brain = FakeBrain([append(7, "Ada"), first], *between, [append(8, "Ada"), append(7, "Ada"), end])
+    p = Pilot(d, None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    out = p.run("Append Ada to row 1 twice and to row 2 once")
+    if middle in ("ask", "fail"):
+        assert out.status == middle and out.say == first["say"] and len(s.did) == 1
+    else:
+        assert out.status == "done" and [r.value for r in s.rows] == ["Ada Ada", "Ada"]
+        assert len(s.did) == 3 and len(brain.asked) == 2 + len(between)
+        assert d.did == (["view 2", "view 2"] if between else [])
+
+
 @pytest.mark.parametrize("change", ["duplicate", "missing", "other field", "other text"])
 def test_repeated_append_requires_the_named_pair(change):
     s = FakeScreen([row(i, "field", f"Caption {i}") for i in (1, 2, 3)])
