@@ -1467,6 +1467,7 @@ class Session:
             if data.get("cut"):
                 self.cut_short(data["cut"])
             if kind == "heard":             # this PC's ears do the work; these words are only used if they have none
+                self.release_transcript(revision)
                 self.raw, self.wrote = data["text"], time.perf_counter()
                 if data["final"]:
                     self.turn, self.taken, self.phrase, self.began = [], 0, 0, None
@@ -1485,8 +1486,7 @@ class Session:
                 if data.get("cut"):
                     self.cut_short(data["cut"])
                 if kind == "heard":
-                    if self.quiet:
-                        self.quiet.cancel()
+                    self.release_transcript(revision)
                     self.raw, self.wrote = "", time.perf_counter()
                     self.turn, self.taken, self.phrase, self.began = [], 0, 0, None
                     if data["final"]:
@@ -2684,23 +2684,35 @@ class Session:
         self.goes(text, data["talk"] + self.onto(text, self.asked[0]), None, True)
 
     def new_transcript(self):
-        # Even a correction with no new words retires the preceding answer.
+        # Cancel cannot recall a callback already in flight. Publish the new
+        # identity under the same short lock used to commit an answer or Stop.
         with self.showing:
             self.transcript_revision += 1
+            if self.quiet:
+                self.quiet.cancel()
+                self.quiet = None
             return self.speech_cut, self.transcript_revision
 
     def current_transcript(self, revision):
         return revision == (self.speech_cut, self.transcript_revision)
 
+    def release_transcript(self, revision):
+        # A successful Stop changes speech_cut itself. Only a replacement
+        # transcript can take ownership of its hold in the meantime.
+        with self.showing:
+            if revision is None or revision[1] == self.transcript_revision:
+                self.terppilot.clear.set()
+
     def hear(self, turn, final, revision=None):
         """Follow the user's words as they come. A phrase ends at a pause, at a hand-off, or with the turn."""
         revision = revision or self.new_transcript()
-        self.turn = turn
+        with self.showing:
+            if not self.current_transcript(revision):
+                return
+            self.turn = turn
         with self.lane:
             self.settle_claim()
         phrase = " ".join(turn[self.phrase:])
-        if self.quiet:
-            self.quiet.cancel()
         if phrase:
             self.began = self.began or time.perf_counter()
             raw, now = words.tail(self.raw, len(turn) - self.phrase), time.perf_counter()
@@ -2711,19 +2723,25 @@ class Session:
                 if len(words.clean(raw)) >= len(self.put_off):
                     self.put_off = []
             elif rest and words.clean(rest)[-1:] not in (['keep'], ['go'], ['carry'], ["don't"]) and self.over < self.began and (self.active or self.pending or self.his_part()) and not words.quotes(" ".join(turn[self.taken:self.phrase])) and not self.quoting(self.began - 1):        # written down about a second after he said it
-                self.stop(everybody=words.stops_all(raw))       # "cancel that and open the ...": no need to hear the end of it. "Never mind, keep" may still become "keep going"
+                self.stop(everybody=words.stops_all(raw), revision=revision)       # "cancel that and open the ...": no need to hear the end of it. "Never mind, keep" may still become "keep going"
             stop = words.is_stop(raw) and self.over < self.began and not not_his         # with its marks: "sure?" is no yes, and "não, para" no "don't stop"
-            if stop and self.active:
-                self.terppilot.clear.clear()       # freeze first, decide in a moment: it may still become "stop the music"
-            else:
-                self.terppilot.clear.set()
+            with self.showing:
+                if self.current_transcript(revision) and stop and self.active:
+                    self.terppilot.clear.clear()    # freeze until this phrase is settled or replaced
+                elif revision[1] == self.transcript_revision:
+                    self.terppilot.clear.set()
             if final:
                 self.settled(raw, self.began, revision=revision)
-                self.terppilot.clear.set()
             else:
-                self.quiet = threading.Timer(.35 if stop else .7, self.pause, (raw, self.began, len(turn), *revision))
-                self.quiet.daemon = True
-                self.quiet.start()
+                timer = threading.Timer(.35 if stop else .7, self.pause, (raw, self.began, len(turn), *revision))
+                timer.daemon = True
+                with self.showing:
+                    if not self.current_transcript(revision):
+                        return
+                    self.quiet = timer
+                timer.start()
+        if final or not phrase:
+            self.release_transcript(revision)
         if final:
             with self.lane:
                 self.settle_claim(final=True)
@@ -2891,8 +2909,10 @@ class Session:
         if self.ends(text):
             return self.enough(text)
         if self.running(text) and self.over < began and words.called_off(text, self.active or self.his_part(), bool(self.pending)) == "" and not self.in_video(text):
-            self.stop(everybody=words.stops_all(text))
-            self.terppilot.clear.set()
+            self.stop(everybody=words.stops_all(text), revision=revision)
+            self.release_transcript(revision)
+            return
+        if stale():
             return
         if words.is_goodbye(text):
             return self.played(text) or self.goodbye(text)
@@ -2938,6 +2958,8 @@ class Session:
                 return
             doubt = yes and access.doubt(asked, began, others)
             why = yes and not doubt and not others and self.whose.doubt(asked, began)
+            if stale():
+                return
             if yes and revision is not None:
                 # A matching final transcript can arrive during speaker verification.
                 # Only the current reading can spend the microphone evidence.
@@ -3037,9 +3059,11 @@ class Session:
         """A routine is going on, perhaps in a step that only waits: then nothing else shows that there is something to stop."""
         return bool(door.ask(self.host, "habits", "busy", broke=True))
 
-    def drop_speech(self, kept=False):
+    def drop_speech(self, kept=False, *, revision=None):
         """Discard unfinished speech without waiting for either recognizer, even when a standing order continues."""
         with self.showing:
+            if revision is not None and not self.current_transcript(revision):
+                return False
             self.speech_cut += 1
             if p := self.pending:
                 # On reconnect even the first syllable must be from the new reading of the question.
@@ -3056,10 +3080,11 @@ class Session:
             if not self.chess_saved or self.chess_saved >= since:
                 self.chess_report = ""
 
-    def stop(self, quiet=False, everybody=False):
+    def stop(self, quiet=False, everybody=False, *, revision=None):
         """With a job on the PC, an add-on that works by itself beside it goes on, unless he means everybody or the call is over."""
         if not quiet:                           # finish() already did this when the microphone closed
-            self.drop_speech()
+            if self.drop_speech(revision=revision) is False:
+                return
         beside = extras.those(self.host, "busy")
         if self.standing or self.active or self.pending or self.part() or beside or self.his_part() or self.waiting() or not self.jobs.empty():        # what only stood in line as well: the slower listener writes the same stop down a second later, and by then the next request may be running
             self.over = time.perf_counter()

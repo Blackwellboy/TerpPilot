@@ -606,6 +606,70 @@ def a_half_heard_stop_holds_up_nothing_later():
 def frozen_then_stopped():
     s = fresh(); s.active = "job"; s.on_voice("heard", dict(text="Stop", final=False)); settle(.6); return s.terppilot.halted and s.terppilot.clear.is_set()
 
+def partial_timer(s, text):
+    """Keep the callback so we can deliver it after cancel() lost the race with its timer."""
+    from unittest.mock import patch
+    here, start = threading.current_thread(), threading.Timer.start
+    with patch.object(threading.Timer, "start", lambda timer: None if threading.current_thread() is here else start(timer)):
+        part(s, text)
+    return s.quiet
+
+def longer_words_replace_a_possible_stop():
+    for prefix, full in (("Cancel", "Cancel the order for Priya."), ("Never mind,", "Never mind, keep going.")):
+        s = fresh(); s.active = FORM
+        epoch, old = s.epoch, partial_timer(s, prefix)
+        partial_timer(s, full)
+        old.function(*old.args, **old.kwargs)
+        hand(s, full)
+        if (s.epoch != epoch or s.terppilot.halted or not s.terppilot.clear.is_set()
+                or s.jobs.qsize() != 1 or s.jobs.get_nowait()[:2] != (epoch, full)):
+            return False
+    return True
+
+def only_the_latest_stop_timer_counts():
+    s = fresh(); s.active = FORM
+    epoch, old = s.epoch, partial_timer(s, "Stop")
+    partial_timer(s, "Stop the music")
+    current = partial_timer(s, "Stop")
+    old.function(*old.args, **old.kwargs)
+    held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
+    current.function(*current.args, **current.kwargs)
+    return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set() and s.jobs.empty()
+
+def a_replacement_during_playback_check_retires_stop():
+    for replace in (False, True):
+        s = fresh(); s.active = FORM
+        old, seen = partial_timer(s, "Cancel"), []
+        def video(text):
+            seen.append(text)
+            if replace: partial_timer(s, "Cancel the order for Priya.")
+            return False
+        s.in_video = video
+        epoch = s.epoch
+        old.function(*old.args, **old.kwargs)
+        if not seen or s.epoch != epoch + (not replace) or s.terppilot.halted == replace:
+            return False
+    return True
+
+def a_replacement_during_speaker_check_retires_yes():
+    for replace in (False, True):
+        s, checked = fresh(), []
+        def doubt(asked, began):
+            checked.append(True)
+            if replace: partial_timer(s, "Yes, but don't do it yet")
+            return ""
+        s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+        s.whose = Fake(doubt=doubt)
+        s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+        s.live = lambda p: False
+        s.played = lambda *a: False
+        s.captured_answer("Yes.", time.perf_counter() - .01)
+        old = partial_timer(s, "Yes.")
+        old.function(*old.args, **old.kwargs)
+        if not checked or p["done"].is_set() == replace or bool(p.get("yes")) == replace:
+            return False
+    return True
+
 def terminal_needs_a_yes():
     import native, terminal; from pilot import TerpPilot
     real, native.kind = native.kind, lambda window_id: window_id        # the fake windows below carry their class as their id
@@ -1739,6 +1803,8 @@ TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_n
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_counts)
+TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in CALLS if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side
