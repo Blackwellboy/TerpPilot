@@ -65,6 +65,76 @@ import Testing
         #expect(s.liveText[1] == "Ada Ada" && s.liveText[2] == "Ada")
     }
 
+    private func namedFields() -> Fake {
+        let s = Fake([Row(id: 1, kind: .field, label: "Summary"), Row(id: 2, kind: .area, label: "Notes")])
+        s.liveText = [1: "", 2: ""]
+        return s
+    }
+
+    @Test(arguments: ["complete", "extra summary", "extra notes", "partial", "reversed", "resume", "stale"])
+    func namedAppendsNeedEveryRequestedCopy(_ mode: String) async {
+        let s = namedFields()
+        let goal = mode == "reversed" ? "Append Ada to Notes twice and to Summary once."
+            : "Append Ada once to Summary and twice to Notes."
+        let look = #"{"do":"look"}"#
+        let summary = #"{"do":"set","id":1,"value":"Ada","add":true}"#
+        let notes = #"{"do":"set","id":2,"value":"Ada","add":true}"#
+        // Even when the model checks only Summary, both copies in Notes are required.
+        let done = mode == "resume"
+            ? #"{"do":"done","say":"Finished.","expect":[{"id":2,"value":"Ada Ada"}]}"#
+            : #"{"do":"done","say":"Finished.","expect":[{"id":1,"value":"Ada"}]}"#
+        var replies = [[summary, notes, look].joined(separator: "\n")]
+        if mode == "resume" { replies += Array(repeating: look, count: 7) }
+        if mode != "partial" { replies.append(notes + "\n" + look) }
+        if mode == "extra summary" { replies.append(summary) }
+        if mode == "extra notes" { replies.append(notes) }
+        replies += Array(repeating: done, count: 3)
+        let (p, b) = pilot(Desk(s), replies)
+        if mode == "stale" { s.onRead = { page in if b.asked.count >= 3 { page.liveText[2] = "changed" } } }
+        var result = await p.run(goal, direct: true)
+        if mode == "resume" {
+            #expect(p.continuesPlan("continue") && s.liveText[2] == "Ada")
+            result = await p.run("continue", direct: true)
+        }
+        if mode.hasPrefix("extra") { #expect(result?.status == .ask) }
+        else if mode == "partial" || mode == "stale" { #expect(result?.status == .unproven) }
+        else { #expect(result?.status == .done) }
+        #expect(s.liveText[1] == "Ada" && s.did.count == (mode == "partial" ? 2 : 3))
+        if mode != "stale" { #expect(s.liveText[2] == (mode == "partial" ? "Ada" : "Ada Ada")) }
+    }
+
+    @Test(arguments: ["ambiguous", "per field", "third copy", "newline retry", "wrong field"])
+    func appendCountsStayWithTheirOwnField(_ mode: String) async {
+        let s = namedFields()
+        let look = #"{"do":"look"}"#
+        let first = #"{"do":"set","id":1,"value":"Ada","add":true}"# + "\n" + look
+        let second = #"{"do":"set","id":2,"value":"Ada","add":true}"# + "\n" + look
+        var request = "Append Ada to Summary once."
+        var replies = [first]
+        switch mode {
+        case "ambiguous", "per field":
+            s.rows[1].label = "Summary"
+            if mode == "per field" { request = "Append Ada once per field." }
+            replies += [second, #"{"do":"done","expect":[{"id":2,"value":"Ada"}]}"#]
+        case "third copy":
+            request = "Append Ada to Summary twice."
+            replies += [first, first]
+        case "newline retry":
+            s.isBrowser = true; s.url = "https://example.org/edit"; s.rows[0].web = true
+            replies.append(#"{"do":"set","id":1,"value":"\nAda","add":true}"#)
+        default: replies = [second]
+        }
+        let (p, _) = pilot(Desk(s), replies)
+        let result = await p.run(request, direct: true)
+        if mode == "per field" {
+            #expect(result?.status == .done && s.liveText[1] == "Ada" && s.liveText[2] == "Ada")
+        } else {
+            #expect(result?.status == .ask && s.liveText[2] == "")
+            let expected = mode == "third copy" ? "Ada Ada" : mode == "newline retry" ? "Ada" : ""
+            #expect(s.liveText[1] == expected)
+        }
+    }
+
     @Test(arguments: ["same plan", "after look", "other text"])
     func oneInsertionIncludesTheTypedSeparator(_ mode: String) async {
         let s = form(1)
