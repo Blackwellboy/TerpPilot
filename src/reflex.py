@@ -467,17 +467,6 @@ def ended(said):
     return said if not m or HUSHES.match(EASY.sub("", said)) and re.search(r"\b(?:chrome|browser)\b", m[0]) else said[:m.start()]
 
 
-OTHER_PLACE = re.compile(r"\b(?:(?!(?:this|current|active) )[\w'-]+ tab|that (?:page|screen|site|website))\b")
-
-
-def elsewhere(said, app="", here=True):
-    """Did he name another place than the one in front of him, as in "read the page in the News tab"? plain() leaves it out, and a rule that sees only its words would answer for the wrong one.
-    app: the program in front. here: is it about what is in front at all? If not, "on this page" is another place too."""
-    said = " ".join(words.clean(str(said)))         # all of it: more can stand behind the place
-    return bool(OTHER_PLACE.search(said) or not here and re.search(r"\b(?:on|in) (?:this|the) (?:page|screen|site|website|tab)\b", said)
-                or re.search(r"\bchrome\b", said) and app.casefold() != "chrome.exe" or re.search(r"\bbrowser\b", said) and app.casefold() not in BROWSERS)
-
-
 # "Turn it down, I can't hear myself think": why he wants it, and nothing that changes what he wants. Only what is all understood: "turn it down, it's fine", "mute it, my phone I mean" and "pause it, I'm kidding" are something else
 FEELS = r"(?:(?:way|far|just|so|too|a bit|a little|kind of|kinda|really|pretty|super|very|quite|all) )*(?:loud|quiet|noisy|boring|awful|terrible|annoying|much|horrible|bad|amazing|great|awesome|blaring)"
 WHY = re.compile(rf"(?:(?:because|cause|cuz|since|sorry) )?(?:(?:it's|that's|this is|this song's|this song is|this one's) {FEELS}|(?:it's|that's|this is) (?:hurting my ears|killing my ears|my (?:jam|song|favou?rite(?: song| part)?))|"
@@ -1131,8 +1120,7 @@ def loudness(said):
 
 LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
 SOME = rf"(?: {LITTLE})?"
-BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten(?: up)?) (?:the |my )?(?:screens?|monitors?|displays?|brightness){SOME}|"
-                    rf"make (?:the|my) (?:screen|monitor|display){SOME} (?P<look>brighter|dimmer|darker|less bright)|"
+BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten) (?:the |my )?(?:screens?|monitors?|brightness){SOME}|"
                     rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
 BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
 
@@ -1141,9 +1129,7 @@ def brightness(said):
     """Recognize a brightness control without loading Windows or looking at a monitor."""
     ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
     if m := BRIGHT.fullmatch(said):
-        if m["look"]:
-            return dict(act="brightness", to="up" if m["look"] == "brighter" else "down")
-        way, exact = ways.get(m[1] or (m[3] or "").removesuffix(" up") or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
+        way, exact = ways.get(m[1] or m[3] or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
         by, to = number(m["by"] or ""), number(exact) if exact else way
         if to is not None and (by or not m["by"]):
             return dict(act="brightness", to=to, **(dict(by=by) if by else {}))

@@ -179,20 +179,12 @@ def ask(a, text):
 
 def says():
     a = mine()
-    a.host.goal = "Check if I am free tomorrow and send Sam an invite"
-    a.host.asked = reflex.parts(reflex.gist(a.host.goal))[0]
-    check("the invitation still needs the brain", not a.quick(reflex.plain(a.host.asked), None))
-    for text, ok in (("Check if I'm free tomorrow in the Team tab", False), ("Check if I'm free tomorrow on that page", False), ("Check if I'm free tomorrow in the Team tab. Bye.", False), ("Check if I'm free tomorrow on this page", False), ("Check if I'm free tomorrow in Chrome", False), ("Check if I'm free tomorrow, please", True)):
-        a.host.goal = a.host.asked = text
-        check(f"{'his calendar' if ok else 'another calendar than his'}: {text}", bool(a.quick(reflex.plain(text), None)) == ok)
-    a.host.goal = a.host.asked = ""
     for text, want in (
         ("what's on my calendar", "3 things today: "), ("What do I have today?", '3 things today: "Standup" at 9:30 AM, "Design review" at 2 PM and "Call with Sam" at 4:30 PM.'),
         ("What's on my calendar tomorrow?", "Nothing on your calendar tomorrow."), ("Do I have anything on Friday?", 'One thing on Friday: "Dentist" from 2 to 3 PM. All day: "Christmas".'),
         ("when is my next meeting", '"Standup" today at 9:30 AM, in 30 minutes.'), ("What's my next appointment?", '"Standup" today at 9:30 AM, in 30 minutes.'),
         ("Am I free on Friday afternoon?", 'On Friday afternoon you have "Dentist" from 2 to 3 PM. You are free until 2 PM and from 3 to 6 PM.'),
         ("am I free on Friday morning", "You are free on Friday morning."), ("am I free Friday at half past two", 'You are not free on Friday at 2:30 PM: "Dentist" from 2 to 3 PM.'),
-        ("Can you check if I'm free tomorrow?", "You are free tomorrow."), ("Tell me whether I am free at three", "You are free today at 3 PM"), ("Could you see if I'm available Friday at half past two?", "You are not free on Friday at 2:30 PM"),
         ("Am I free at three?", 'You are free today at 3 PM, until "Call with Sam" at 4:30 PM.'), ("am i free on friday at 2 30 p m", "You are not free on Friday at 2:30 PM"),
         ("Am I free from two to four?", 'Today from 2 to 4 PM you have "Design review" from 2 to 3 PM. You are free from 3 to 4 PM.'), ("Am I free tomorrow?", "You are free tomorrow."),
         ("when am I free today", 'Today you have "Standup" from 9:30 to 9:45 AM, "Design review" from 2 to 3 PM and "Call with Sam" from 4:30 to 5 PM. You are free until 9:30 AM, from 9:45 AM to 2 PM, from 3 to 4:30 PM and after 5 PM.'),
@@ -205,7 +197,6 @@ def says():
     a.last = None; check("a short question by itself is not about the calendar", ask(a, "and on Friday?") is None and ask(a, "tomorrow") is None); ask(a, "am I free tomorrow"); got = ask(a, "And on Friday?")
     check("right after one it is", got and got.startswith("On Friday you have"), got); check("and the second of a list is not a day", ask(a, "the second") is None); a.noted("open notepad", dict(steps=[dict(do="open")])); check("and no more after something else", ask(a, "and on Friday?") is None)
     for text in ("what do I have to do", "am I free to use this picture", "is notepad open", "when is the next train to Hamburg", "when is the superbowl", "where is the settings button", "what does this page look like", "open my calendar", "add lunch to my calendar on Friday",
-                 "check if I'm free to cancel the contract", "tell me if I'm available on Teams", "see if Sam is free on Friday", "check if I'm free tomorrow and invite Sam",
                  "what do I have open", "is the door open", "how long until the download is done", "how about a picture of a cat", "what is on my screen", "delete my next meeting", "when is it", "do I have any from today", "what time is it at the dentist", "am I free on the 45th", "am I free friday and send Bo a mail"):
         check(f"not for the calendar: {text}", ask(a, text) is None, a.quick(reflex.plain(text), None))
     for now, text, want in ((datetime(2026, 12, 23, 14, 20), "what's my next meeting", '"Design review" until 3 PM. After that "Call with Sam" today at 4:30 PM, in 2 hours 10 minutes.'), (datetime(2026, 12, 23, 20), "what's left today", "Nothing more on your calendar today."),
