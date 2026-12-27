@@ -613,6 +613,38 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
 @Suite struct TheWords {
     @Test(arguments: ["stop", "Stop!", "okay stop", "stop it", "Oh no, stop!", "Oh stop", "Oh, please cancel"]) func stops(_ t: String) { #expect(Words.isStop(t)) }
     @Test(arguments: ["stop the timer in ten minutes and open mail", "don't stop believing", "nonstop flights", "oh don’t stop", "oh stop the timer tomorrow"]) func isNoStop(_ t: String) { #expect(!Words.isStop(t)) }
+    @Test(arguments: ["That's the wrong window, stop", "I said stop", "Can you stop", "Didn't I tell you to stop?", "That'll do", "Scrap that"]) func clearStopRequests(_ t: String) {
+        #expect(!Words.isStop(t)); #expect(!Tongue.en.isStop(t)); #expect(Words.isStopRequest(t)); #expect(Tongue.en.isStopRequest(t))
+    }
+    @Test(arguments: ["Don't stop", "until I tell you to stop"]) func theseAreNotStops(_ t: String) { #expect(!Words.isStop(t) && !Words.isStopRequest(t)) }
+    @Test(arguments: ["“Can you stop?”", "\"Scrap that\"", "I said “stop”", "‘That’ll do’",
+                      "`I told you to stop`", "I said `stop`", "«Can you stop»", "「Scrap that」"])
+    func quotedRequestsAreNotInterruptions(_ t: String) {
+        #expect(!Words.isStopRequest(t))
+        #expect(!Tongue.en.isStopRequest(t))
+    }
+    @Test func ownSpeechEchoIsNotAStopRequest() {
+        #expect(!Words.isStopRequest("Can you stop", hearing: "I heard you say, Can you stop, before."))
+        #expect(!Words.isStopRequest("Scrap that", hearing: "I will scrap that plan."))
+        #expect(!Words.isStopRequest("That'll do", hearing: "They said that’ll do it."))
+        #expect(!Tongue.en.isStopRequest("Scrap that", hearing: "I will scrap that plan."))
+        #expect(Words.isStopRequest("Can you stop", hearing: "I am working on the files."))
+        #expect(Words.isStopRequest("Scrap that", hearing: "I will open that plan."))
+        #expect(Words.isStopRequest("That'll do", hearing: "I am still working."))
+        #expect(Words.isStopRequest("stop", hearing: "Please stop everything."))          // legacy Stop still gets through
+        #expect(Words.isStop("And stop!"))
+        #expect(Tongue.en.isStopRequest("And stop!", hearing: "And stop!"))
+        #expect(!Words.isStopRequest("And stop the timer"))
+    }
+    @Test(arguments: ["That's the wrong window — stop!", "That is the wrong window, so stop please.", "Wrong window, stop now.", "I said stop!", "I said, please stop.", "I told you to stop", "I asked you to stop",
+                      "I want you to stop", "I need you to stop", "Could you stop?", "Would you stop now?", "Will you please stop?", "You can stop now.", "Did I not tell you to stop?", "Didn't I tell you to just stop?",
+                      "I wanted you to stop.", "I needed you to stop.", "I've told you to stop.", "Didn't I ask you to stop?", "That'll do.", "That will do.", "That’ll do.", "That’ll do, thanks.", "That'll do, thanks.", "That will do, thank you.",
+                      "Thatll do.", "Thats the wrong window, stop.", "Didnt I tell you to stop?", "Oh, that'll do.", "No, that's the wrong window, stop.", "Please scrap that.", "Just scrap that.", "Terp, scrap that.", "Scrap that.", "Scrap this, please.", "Scrap it now."]) func clearStopVariants(_ t: String) { #expect(Words.isStopRequest(t)) }
+    @Test(arguments: ["Don't stop", "Do not stop", "Please don't stop", "Don't you dare stop", "I don't want you to stop", "I don't need you to stop", "I didn't say stop", "I never said stop", "I didn't tell you to stop",
+                      "I never told you to stop", "Didn't I tell you not to stop?", "until I tell you to stop", "Keep going until I tell you to stop", "Don't stop until I say stop", "When I say stop", "If I tell you to stop",
+                      "Can you stop the timer?", "Can you stop the music?", "Could you stop listening?", "I said stop the timer", "I told you to stop the music", "That's the wrong window, stop the music", "I said don't stop",
+                      "I told you not to stop", "That will do the job", "That'll do nicely", "Scrap that idea", "Scrap that plan", "Scrapping that", "Will that do?", "That'll do it quickly", "Scrap that and open Mail",
+                      "That'll do that.", "That'll do this.", "That'll do it immediately.", "That'll do it right away.", "That'll do it now.", "That'll do it at once.", "That'll do?", "That'll do it?", "Scrap that?", "That'll do now?"]) func nearbyWordsAreNotStops(_ t: String) { #expect(!Words.isStop(t) && !Words.isStopRequest(t)) }
     @Test(arguments: ["yes", "Yes, do it.", "yeah go ahead", "sure"]) func yes(_ t: String) { #expect(Words.verdict(t) == true) }
     @Test(arguments: ["no", "No, don't.", "don't send it", "wait", "yes no wait"]) func no(_ t: String) { #expect(Words.verdict(t) != true) }
     @Test(arguments: ["what is this about?", "the yesterday report"]) func unclear(_ t: String) { #expect(Words.verdict(t) == nil) }
