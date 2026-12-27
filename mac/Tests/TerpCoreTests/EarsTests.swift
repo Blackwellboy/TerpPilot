@@ -53,6 +53,130 @@ import Testing
     }
 }
 
+@Suite struct RecognitionHints {
+    @Test func privateAppsAndEditableCellValuesStayOutOfLocalHints() {
+        let closed = Closed([Shut(name: "Vault", bundle: "example.vault"), Shut(name: "private.example")])
+        var editable = Row(id: 1, kind: .row, label: "Unpublished value")
+        editable.nameParts = [.init(field: 2, text: 0)]
+        let labels = [editable, Row(id: 2, kind: .field, label: "Private field"),
+                      Row(id: 3, kind: .button, label: "Continue"), Row(id: 4, kind: .tab, label: "private.example")]
+        let hints = Ears.localHints(routines: ["Daily", "Vault"], rows: labels, apps: ["Vault", "Notes", "notes"], closed: closed)
+        #expect(hints == ["Daily", "Continue", "Notes"])
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedClearRetiresOnlyTheAffectedCall(_ failClear: Bool) async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        let publish = try #require(ears.requestHints())
+        publish(["Old window"])
+        _ = ears.pretendHintSink(initial: ["Old window"]) { names in
+            if failClear && names.isEmpty { throw Down("Could not restore speech context") }
+        }
+        let clear = try #require(ears.revokeHints())
+        await clear.value
+        #expect((ears.requestHints() == nil) == failClear)
+        await ears.stop()
+        ears.pretendCall()
+        #expect(ears.requestHints() != nil)
+        await ears.stop()
+    }
+
+    @Test func revokingTheWindowRestoresBaseHintsAfterAnInFlightUpdate() async throws {
+        let ears = Ears(), applied = Locked(wrappedValue: [[String]]())
+        let (entered, signal) = AsyncStream<Bool>.makeStream()
+        let (paused, resume) = AsyncStream<Void>.makeStream()
+        defer { signal.finish(); resume.finish() }
+        ears.pretendCall()
+        _ = ears.pretendHintSink(initial: []) { labels in
+            if labels == ["Old window"] {
+                signal.yield(true)
+                for await _ in paused {}
+            }
+            applied.wrappedValue.append(labels)
+        }
+        let first = try #require(ears.requestHints())
+        first(["Old window"])
+        let started = await Ears.bounded(.seconds(2)) {
+            for await started in entered { return started }
+            return false
+        }
+        try #require(started)
+        let queued = try #require(ears.requestHints())
+        queued(["No longer allowed"])
+        let late = try #require(ears.requestHints())
+        let clearing = try #require(ears.revokeHints())
+        late(["No longer allowed"])
+        #expect(ears.recognitionHints.isEmpty)
+        resume.finish()
+        await clearing.value
+        #expect(applied.wrappedValue == [["Old window"], []])
+        let fresh = try #require(ears.requestHints())
+        fresh(["Public window"])
+        #expect(ears.recognitionHints == ["Public window"])
+        await ears.stop()
+    }
+
+    @Test(arguments: [true, false])
+    func aLateScreenReadCannotFollowTheUserIntoAnotherCall(beforeFreshRead: Bool) async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        let first = try #require(ears.requestHints())
+        first(["First window"])
+        #expect(ears.recognitionHints == ["First window"])
+        let delayed = try #require(ears.requestHints())
+        let closing = ears.close()
+        #expect(ears.recognitionHints.isEmpty && ears.requestHints() == nil)
+        await closing.value
+
+        ears.pretendCall()
+        if beforeFreshRead { delayed(["Old button"]) }
+        #expect(ears.recognitionHints.isEmpty)
+        let fresh = try #require(ears.requestHints())
+        fresh(["Second window"])
+        if !beforeFreshRead { delayed(["Old button"]) }
+        #expect(ears.recognitionHints == ["Second window"])
+        await ears.stop()
+    }
+
+    @Test func aNewerWindowWinsWhileTheAnalyzerWarmsUp() async throws {
+        let ears = Ears(), applied = Locked(wrappedValue: [String]())
+        ears.pretendCall(warming: true)
+        let initial = ears.recognitionHints
+        let old = try #require(ears.requestHints())
+        let fresh = try #require(ears.requestHints())
+        fresh(["Current window"])
+        old(["Previous window"])
+        let update = try #require(ears.pretendHintSink(initial: initial) { applied.wrappedValue = $0 })
+        await update.value
+        #expect(applied.wrappedValue == ["Current window"])
+
+        let cancelled = try #require(ears.requestHints())
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            cancelled(["Cancelled read"])
+        }.value
+        #expect(ears.recognitionHints == ["Current window"])
+        await ears.stop()
+    }
+
+    @Test func wakeHintsAreReadyBeforeStartupAndRetiredOnClose() async {
+        let ears = Ears(sieve: WakeSieve())
+        let (wait, gate) = AsyncStream<Void>.makeStream()
+        let before = Task { for await _ in wait {} }
+        let start = ears.open(after: before, hints: [Wake.phrase])
+        ears.revokeHints()
+        #expect(ears.recognitionHints == [Wake.phrase] && ears.requestHints() == nil)
+        let closing = ears.close()
+        gate.finish()
+        let result = await start.value
+        if case .success = result { Issue.record("A cancelled wake listener started") }
+        if case .failure(let error) = result { #expect(error is CancellationError) }
+        await closing.value
+        #expect(ears.recognitionHints.isEmpty)
+    }
+}
+
 @Suite struct AppleDictationWindow {
     /// What the analyzer asks for on a Mac. On macOS 27 it ends the program when it is given Float32.
     private func heard() throws -> AVAudioFormat { try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)) }
