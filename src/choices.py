@@ -49,7 +49,9 @@ from voice import VOICES
 SERVERS = {"http://127.0.0.1:11434/v1": "Ollama", "http://127.0.0.1:1234/v1": "LM Studio", "http://127.0.0.1:8080/v1": "llama.cpp", "http://127.0.0.1:8000/v1": "vLLM"}
 KEYS = dict(ANTHROPIC_API_KEY=("Anthropic", {}), OPENAI_API_KEY=("OpenAI", dict(maker="openai")),       # the names to look for, and what else belongs into the setup
             OPENROUTER_API_KEY=("OpenRouter", dict(maker="openai", address="https://openrouter.ai/api/v1")),
-            AIMLAPI_API_KEY=("AI/ML API", dict(maker="openai", address="https://api.aimlapi.com/v1")))
+            AIMLAPI_API_KEY=("AI/ML API", dict(maker="openai", address="https://api.aimlapi.com/v1")),
+            TRUSTEDROUTER_API_KEY=("TrustedRouter", dict(maker="openai", address="https://api.trustedrouter.com/v1")))
+ROUTED = "key " + parts.ROUTED           # its row on the page
 CHAT = "openai/chat-completions"   # AI/ML API says for each model which protocol it speaks, such as openai/image-generations. Only these are chat models
 ROOM = 32768                    # tokens. The rules alone are about 12,000
 OWN = "terppilot-"              # what the copies with more room are called in Ollama, the same as in configure.py
@@ -918,7 +920,7 @@ class Choices:
             there = parts.has(key)
             if there or m.get("model"):          # the others are named in one line below, see `keys`
                 name = KEYS[key][0] if id == "key " + key else key
-                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}", types=types,
+                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if any(source(s[r]) == id and s[r].get("sees") for r in ("brain", "thinker")) else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
                                 models=self.lists.get((key, configure.asked_at(m)), []), model=self.model(s, id),
                                 fix="" if there else f"No key in {key}", **({} if types else dict(usual=usual(id, "anthropic")))))
         return out
@@ -1050,9 +1052,9 @@ class Choices:
     def list(self, role, id):
         """The models behind a key, when he is about to choose one. This costs nothing."""
         m = self.provider(role, id, raw())
-        key, at = m["key"], configure.asked_at(m)
+        key, at, at_hand = m["key"], configure.asked_at(m), m.get("model", parts.ROUTE) != parts.ROUTE       # at_hand: he named another one in setup.toml
         if m["maker"] == "openai" and not configure.unlocked(at) and parts.has(key) and (key, at) not in self.lists:
-            self.lists[key, at] = sorted(models(at, key, 10) or [])
+            self.lists[key, at] = [m for m in sorted(models(at, key, 10) or []) if id != ROUTED or m == parts.ROUTE or at_hand]
             self.show()
 
     def sample(self, name):
@@ -1169,7 +1171,12 @@ class Choices:
         if role == "thinker":                   # its own usual model for hard questions, and it may think
             out = {k: v for k, v in out.items() if (k, v) != ("effort", "none") and (k != "model" or kind == "at" or out.get("maker") == "openai")}
         if model and model != out.get("model") and copy_of(model) != out.get("model"):
+            if id == ROUTED and model != parts.ROUTE and out.get("model", parts.ROUTE) == parts.ROUTE:
+                raise No(f"Here TrustedRouter is used as {parts.ROUTE}. Another of its models has to be named in data/setup.toml.")
+            was_verified = parts.routed(dict(out, use="api"))
             out = {k: v for k, v in out.items() if k in ("address", "key", "maker", "context")} | dict(model=model)
+            # An opt-in belongs only to that route. Never infer one when changing models.
+            text_only = text_only or was_verified or parts.routed(dict(out, use="api"))
         if text_only:
             out["sees"] = False
         if kind in ("claude", "chatgpt"):
@@ -1341,6 +1348,8 @@ class Choices:
         if m["use"] == "api" and (raw() != said or source(m) != id):
             raise No("Your setup changed while I was trying that model. Choose it once more.")
         said[role] = m
+        if role == "brain" and said.get("thinker"):
+            said["thinker"] = configure.unseen(m, said["thinker"])
         self.put(said, claude_plan=claude_plan)
         if "vision" in detected and m.get("sees") is False:
             return dict(r, note=configure.vision_note(role))

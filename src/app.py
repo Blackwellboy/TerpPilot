@@ -4154,7 +4154,7 @@ class Session:
                             self.active = None
                             continue
                 sent.BOOK.note("fault", dict(error=e))
-                r = dict(status="error", say=f"{e.who} turned that question down, so I have no answer to it. Put it another way if you like." if isinstance(e, brains.Refused) else brains.plainly(e) if self.pondering or isinstance(e, brains.Down) else plain.broke(len(steps) if (steps := getattr(self.terppilot, "steps", ())) is not had else 0),
+                r = dict(status="error", say=f"{e.who} turned that question down, so I have no answer to it. Put it another way if you like." if isinstance(e, brains.Refused) and not isinstance(e, brains.Unchecked) else brains.plainly(e) if self.pondering or isinstance(e, (brains.Down, brains.Unchecked)) else plain.broke(len(steps) if (steps := getattr(self.terppilot, "steps", ())) is not had else 0),
                          why=(repr(e) + " " + getattr(e, "why", ""))[:500], steps=getattr(self.terppilot, "steps", []))
                 if self.pondering:                  # a broken session never gets a second question
                     threading.Thread(target=self.renew, daemon=True).start()
