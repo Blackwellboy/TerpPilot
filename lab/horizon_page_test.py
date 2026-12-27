@@ -132,13 +132,17 @@ def table(hands, window, tab):
                 hits.push(square);
                 if (square !== squares[correct] || ++correct % 2) return;
                 const n = correct / 2;
+                // Keep the live move numbers under the turn indicator. Inline
+                // numbers after all the buttons land in an unrelated column.
+                const line = document.createElement("div");
+                pane.append(line);
                 const number = document.createElement("span");
                 number.textContent = n + ".";
-                pane.append(number);
+                line.append(number);
                 for (const san of moves.slice(correct - 2, correct)) {
                     const m = document.createElement("button");
                     m.textContent = san;
-                    pane.append(m);
+                    line.append(m);
                 }
                 if (correct === squares.length) state.textContent = "White won by checkmate";
             };
