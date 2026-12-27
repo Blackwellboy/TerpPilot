@@ -3242,6 +3242,22 @@ class TerpPilot:
 
         scheduled = {}  # An independent alarm needn't wait for the game, even if the planner forgets it.
 
+        def earlier_edit(where):
+            # The owner asked for additions in several windows. Read only
+            # the original process and window, without raising it or changing tabs.
+            known = getattr(desktop, "known", None)
+            if not known or not where or not where[0] or not where[1]:
+                return None
+            self.check()
+            page = known(where[0])
+            if not page or horizon.target(page)[:2] != where[:2]:
+                return None
+            self.check()
+            page.read()
+            self.check()
+            if horizon.target(page) == where and getattr(page, "read_out", True):
+                return page
+
         def finish(status, say, **extra):
             later = score = ""
             missed_goal = False
@@ -3255,9 +3271,20 @@ class TerpPilot:
                 status, say, later = horizon.report_match(score, goal, talk, game.mate, evidence=evidence)
                 # A proved loss can miss the win objective and still answer the private question.
                 missed_goal = bool(score) and status == "fail"
-            if status == "done" and progress and not progress.verified_edits(self.window):
-                status, say = "unproven", "I couldn't verify all the requested additions. Please check the fields."
-                extra.pop("proof", None)
+            if status == "done" and progress and progress.requested_edits:
+                try:
+                    verified = progress.verified_edits(self.window, earlier_edit)
+                except (Stop, LookupError, OSError):
+                    verified = False
+                except Halt:
+                    verified = False
+                    status, say = "stopped", ""
+                if self.halted or self.gone():
+                    status, say = "stopped", ""
+                elif status == "done" and not verified:
+                    status, say = "unproven", "I couldn't verify all the requested additions. Please check the fields."
+                if status != "done":
+                    extra.pop("proof", None)
             if status == "stopped":
                 self.drop()
             self.open = status == "ask"

@@ -332,9 +332,28 @@ def back_for_game(goal):
 
 def watching(goal):
     said = order(goal)
-    if not (UNTIL.search(said) and INTENT.search(said)) or LITERAL.search(said):
+    if not (UNTIL.search(said) and INTENT.search(said)):
+        return ""
+    if LITERAL.search(said) and not project_compound(goal, said):
         return ""
     return "sessions" if SESSIONS.search(said) or session_lead(said) else "window"
+
+
+def project_compound(goal, said):
+    """Read can modify a project noun. Require the whole passive order,
+    not an instruction to read content. Longer ambiguous names need quotes."""
+    if not re.search(r"\bproject\b", said, re.I):
+        return False
+    scope = project_scope(goal)
+    if not scope or scope.manage or not (name := re.fullmatch(r"read ([^\W\d_]+)", scope.name, re.I)):
+        return False
+    noun = name[1].casefold()
+    if any(rule.match(noun) for rule in (LITERAL, ACTION, MANAGE, REVIEW, INTENT, SESSIONS)):
+        return False
+    return not re.fullmatch(NUMBER + r"|a|an|the|my|your|our|their|his|her|me|us|you|it|them|this|that|these|those|"
+                            r"any|all|each|every|both|some|everything|anything|more|latest|last|next|please|"
+                            r"messages?|replies|chats?|threads?|sessions?|e?mails?|notes?|logs?|history|content|"
+                            r"updates?|status|notifications?|transcripts?|stop|pause|quit|delete", noun)
 
 
 class ProjectChanged(LookupError):
@@ -2726,7 +2745,9 @@ class EditTarget(NamedTuple):
     control: tuple
     unique: bool
     separator: str
-    namesakes: int
+    needs_separator: bool
+    named: bool
+    field_alias: bool
 
     @staticmethod
     def identity(i, row):
@@ -2777,13 +2798,23 @@ class EditTarget(NamedTuple):
             if group:
                 control, unique = ("siblings", group, i), True
         old = str(row.get("value") or "")
-        separator = ""
-        if old and not old[-1].isspace():
-            separator = " "
-            if control[0] == "row" and role == "Edit" and hasattr(window, "lines") and window.lines(row):
-                separator = "\n"
-        namesakes = sum(r.get("role") == role and r.get("label") == name for r in window.rows.values())
-        return cls(i, role, name, hash(old), control, unique, separator, namesakes)
+        # A retry has the same identity even if the first write filled an
+        # empty field. Only the actual readback depends on the old ending.
+        multiline = control[0] == "row" and role == "Edit" and hasattr(window, "lines") and window.lines(row)
+        labels = Counter(batch_name(r["label"]) for r in window.rows.values()
+                         if r.get("role") == role and r.get("label"))
+        label = batch_name(name or "")
+        return cls(i, role, name, hash(old), control, unique, "\n" if multiline else " ",
+                   bool(old and not old[-1].isspace()), labels[label] == 1, label + " field" not in labels)
+
+    def requested_name(self, limits):
+        """'The Summary field' may describe Summary. A literal label wins."""
+        if self.named:
+            label = batch_name(self.name)
+            if label in limits:
+                return label
+            if self.field_alias and label + " field" in limits:
+                return label + " field"
 
     def content(self, text):
         """Fold just the separator this control would supply on append."""
@@ -3031,8 +3062,7 @@ class Progress:
         request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
         literal = prior[2].content(step["text" if prior[1] == "type" else "value"])
         if literal == " ".join(literal.split()) and (limits := cls.destinations(request, batch_name(literal))):
-            field = prior[2]
-            limit = limits.get(batch_name(field.name or ""), 0) if field.namesakes == 1 else 0
+            limit = limits.get(prior[2].requested_name(limits), 0)
             return limit, limits if re.match(r"(?:please )?append ", request) else {}
         counts = QUOTED.sub("text", request)
         verb = re.search(r"\b(?:append|add|insert|type|write|paste)\b", counts)
@@ -3041,15 +3071,22 @@ class Progress:
             return 1, {}
         return None, {}
 
-    def verified_edits(self, window):
+    def verified_edits(self, window, earlier=None):
         """A planner can prove one field while skipping another. Match the
         full history of additions against each field's original prefix. Only
         the hashes and lengths of the additions survive dispatch."""
-        for name, needed in self.requested_edits.items():
-            if name not in self.field_edits:
+        checked = {target(window): window}
+        if {name for name, _ in self.field_edits} != self.requested_edits.keys():
+            return False
+        for (name, where), (field, writes) in self.field_edits.items():
+            if len(writes) != self.requested_edits[name]:
                 return False
-            where, field, writes = self.field_edits[name]
-            if len(writes) != needed or target(window) != where or not (row := field.verified_row(window)):
+            if where not in checked:
+                if not earlier or not (page := earlier(where)):
+                    return False
+                checked[where] = page
+            page = checked[where]
+            if target(page) != where or getattr(page, "partial", False) or not (row := field.verified_row(page)):
                 return False
             current = row.get("value")
             if not isinstance(current, str):
@@ -3098,14 +3135,15 @@ class Progress:
             return True
         if expected:
             self.requested_edits = expected
-            name = batch_name(field.name)
-            where, original, writes = self.field_edits.setdefault(name, (prior[0], field, []))
-            if where == prior[0]:
-                if original.control != field.control or len(writes) >= limit:
-                    return True
-                text = step["text" if prior[1] == "type" else "value"]
-                gap = field.separator if prior[1] == "set" and not text[0].isspace() and text[0] not in ",.;:!?" else ""
-                writes.append((len(text), hash(text), gap))
+            name = field.requested_name(expected)
+            # Two explicit tabs may have the same label. Verify every
+            # destination, even when their row numbers are identical.
+            original, writes = self.field_edits.setdefault((name, prior[0]), (field, []))
+            if original.control != field.control or len(writes) >= limit:
+                return True
+            text = step["text" if prior[1] == "type" else "value"]
+            gap = field.separator if field.needs_separator and prior[1] == "set" and not text[0].isspace() and text[0] not in ",.;:!?" else ""
+            writes.append((len(text), hash(text), gap))
         self.attempts[key] = count + 1
         return False
 
