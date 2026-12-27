@@ -705,6 +705,7 @@ class Watch:
         self.local_alerts = bool(self.agents and (status_only(goal) or self.scope and not self.scope.manage))
         self.managing = bool(self.agents and not self.local_alerts and (self.scope.manage if self.scope else MANAGE.search(order(goal))))
         self.outage, self.resumed, self.alerts = None, False, set()
+        self.unreviewed = set()  # questions seen before the whole project could be checked
         self.announcement = ""
         self.delay = 10 if self.agents else 1
         # A change during a pass must still be noticed on the next poll.
@@ -740,6 +741,19 @@ class Watch:
                 step.get("do") == "agent" and step.get("act") not in ("status", "waiting", "read", "more")
                 for step in s.terppilot.steps)
             if not acted:
+                if self.scope and self.managing and previous.epoch == epoch:
+                    # A local pass did not show these questions to the planner.
+                    # A complete status during another pass can already have done so.
+                    self.unreviewed = {item for item in previous.unreviewed
+                                       if not first or self.incomplete or item[0] not in observed}
+                    if first and self.incomplete:
+                        # Reading Codex does not make its question actionable
+                        # if another app's index is missing. Carry the exact
+                        # request until a complete scan confirms it still exists.
+                        self.unreviewed.update(item for item in previous.alerts
+                                               if item[0] in previous.due and item[0] in observed)
+                        self.unreviewed.update((app, q) for app, rows in observed.items()
+                                               for q in previous.new_questions(app, rows))
                 self.retry = previous.retry.copy()
                 if read is not None:
                     self.retry.update(previous.due)
@@ -797,9 +811,12 @@ class Watch:
         if self.agents:
             if s.host.addons.get("agents") is not self.agents:
                 raise LookupError("the agent connection changed")
+            hub = self.agents.hub if self.scope else None
             self.live.clear()
             rows = sessions(self.agents, None if first else self.last, self.live, self.pending_reads,
                             incomplete=self.incomplete, portions=self.portions, force_poll=force_poll, scope=self.scope)
+            if self.scope and (s.host.addons.get("agents") is not self.agents or self.agents.hub is not hub):
+                raise LookupError("the project connection changed while checking sessions")
             self.partial = set(self.portions)
             return rows
         if not first:
@@ -886,6 +903,18 @@ class Watch:
     def pending_alerts(self, now):
         current = {(app, q) for app, rows in now.items() for q in self.questions(rows)}
         new = {(app, q) for app in self.live for q in self.new_questions(app, now[app])}
+        if self.scope:
+            # A partial list can identify a question for a local notice, but
+            # only a complete project scan can offer it for management. Match
+            # the request itself, not just the app or the session title.
+            self.unreviewed.intersection_update(current)
+            self.unreviewed.update((app, q) for app in self.partial
+                                   for q in self.new_questions(app, self.portions[app][0]))
+            if not self.incomplete:
+                verified = {item for item in self.unreviewed if item[0] in self.live}
+                new.update(verified)
+                self.retry.update(app for app, _ in verified)
+                self.unreviewed.difference_update(verified)
         # The rows of offline apps survive until their next successful read.
         return (self.alerts & current) | new
 
@@ -939,6 +968,7 @@ class Watch:
                 if self.agents and self.delay > 10:
                     self.delay = 10
                 self.poll_at = time.monotonic() + self.delay
+                local = {(app, key) for app, (key, _) in self.unreviewed}
                 if self.managing:
                     self.alerts = self.pending_alerts(now)
                     self.retry.intersection_update({name for name, _ in self.alerts})
@@ -981,10 +1011,12 @@ class Watch:
                         continue
                 elif self.agents:
                     # Removing unrelated rows as coverage changes does not
-                    # make a question we already announced new again.
+                    # make a question we already announced new again. A local
+                    # question that has already cleared needs no planner pass.
                     changed = {name for name in self.live if now[name] != self.last.get(name)
                                and (name not in self.last or name not in was_partial and len(now[name]) != len(self.last[name])
-                                    or self.updates(self.last[name], now[name]))}
+                                    or any(state == "needs_you" or (name, key) not in local
+                                           for key, state, _ in self.updates(self.last[name], now[name])))}
                     # A new question is useful even if not every thread could be
                     # listed. Give a local alert without trying to pick a target.
                     self.partial_notice = bool(partial and not (changed or ready or self.review_pending and self.live))

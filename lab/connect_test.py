@@ -406,6 +406,10 @@ def codex_deep_status():
             start = int(params.get("cursor", 0))
             end = start + params["limit"]
             return dict(data=rows[start:end], nextCursor=str(end) if end < len(rows) else None)
+        if method == "thread/read":
+            assert params["threadId"] == "101" and not params["includeTurns"]
+            live_reads.append(params["threadId"])
+            return dict(thread=dict(id="101", status=dict(type="idle")))
         assert method == "thread/turns/list" and params["itemsView"] == "summary" and params["limit"] == 1
         tid = params["threadId"]
         calls.append((tid, timeout))
@@ -439,6 +443,28 @@ def codex_deep_status():
         check("a panel refresh does not erase deep progress or charge unchanged completions twice",
               bounded() and not second.partial and {tid for tid, _ in calls} == stamps.keys() - verified
               and {r["id"] for r in second} == stamps.keys() and all(r["state"] == "done" for r in second))
+
+        # The user answers in Codex before the first summary of row 101.
+        # The first page has spent the budget, so only the index saw the wait.
+        for delayed in (False, True):
+            ad, live_reads = adapter(), []
+            rows[100]["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+            calls.clear()
+            first = ad.list(500)
+            question = next((r for r in first if r["id"] == "101"), {})
+            check("row 101 can alert without a turn ID after 100 summary reads",
+                  bounded() and first.partial and [tid for tid, _ in calls] == [r["id"] for r in rows[:100]]
+                  and question.get("state") == "needs_you" and "_live_turn" not in question and not live_reads)
+            rows[100]["status"] = dict(type="idle")
+            for i, ident in enumerate((None if delayed else "old", "old", "old", "new")):
+                turns["101"] = dict(status="completed", **({"id": ident} if ident else {}))
+                calls.clear()
+                got = ad.list(500)
+                target = next((r for r in got if r["id"] == "101"), {})
+                check(f"row 101 stays idle until a distinct turn finishes (delayed ID: {delayed}, poll {i + 1})",
+                      bounded() and live_reads and not got.partial and len(got) == len(rows)
+                      and target.get("state") == ("done" if ident == "new" else "idle") and "_request" not in target)
+            del turns["101"]
 
         # A partial status can still wake the watch for a newly indexed question.
         # Start with an unambiguous working baseline so no old finish is an alert.
