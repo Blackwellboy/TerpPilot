@@ -409,6 +409,9 @@ def sentences(text):
     return out
 
 
+ALOUD = re.compile(r"read (?:me |out |out loud |aloud )?(?:this|the)(?: whole| entire| full)? (?:article|(?:web ?)?page|story|blog post)(?: (?:to me|out loud|aloud|out|for me|please|now|thanks|thank you))*")
+
+
 def article(text):
     """What a person would read out of a page's text: (is it a heading, words), without menus, buttons and lists of links."""
     rows = [re.sub(r"\[(?:\d+|edit|citation needed)\]|\ufffc", "", " ".join(x.split())).strip() for x in re.split(r"[\r\n]+", text)]
@@ -833,11 +836,14 @@ More: jump in the video, read on or from a part.'''
         if not window.doc:
             raise Trouble("there is no page to read out here")
         size = lambda blocks: sum(len(t) for head, t in blocks if not head)
-        text = lambda x: article(privacy.scrub(x))         # a password, a key or a code is not said out loud, as in marked text: in a call the voice would take it off this PC. Before it is cut up, because a key can have many lines
+        # A password, a key or a code is not said out loud, as in marked text: in a call the voice would take it off this PC. Before it is cut up, because a key can have many lines,
+        # and with one space where there are several, because that is how it is read out and what the rules look for
+        text = lambda x: article(privacy.scrub(re.sub(r"[^\S\r\n]+", " ", x)))
         best = text(whole(window.doc))
         best = next((x for x in map(text, main(window.doc)) if size(x) > .35 * size(best)), best)        # what the page itself calls the article, if it holds enough of it
         if size(best) < 200:
             raise Trouble("there is no article on this page to read out")
+        best = [(head, privacy.scrub(t)) for head, t in best]            # and once more as it will be said: article() takes out the likes of "[12]"
         title = privacy.scrub(re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title)))
         book = Book(title, window.url, best if best[0][0] and best[0][1].casefold() in title.casefold() else [(True, title)] + best)
         book.hwnd = window.at["window_id"]
@@ -1219,10 +1225,10 @@ More: jump in the video, read on or from a part.'''
             hit = re.fullmatch(r"(?:skip|jump|go)(?: ahead| forward| back| down)? to the (?:part|section|bit) (?:about|on|where (?:it|he|she|they) (?:talks?|says?) (?:about )?)(.{3,60})", text)
             if hit:
                 return go("read", to=hit[1].strip())
-        if window is not None and hasattr(window, "tap") and re.fullmatch(r"read (?:me |out |out loud |aloud )?(?:this|the)(?: whole| entire| full)? (?:article|(?:web ?)?page|story|blog post)(?: (?:to me|out loud|aloud|out|for me))*", text):
-            pieces, asked = reflex.parts(reflex.gist(reflex.smooth(getattr(self.host, "goal", "") or ""))), getattr(self.host, "asked", text)
-            if asked in pieces[:-1] or reflex.elsewhere(asked, getattr(window, "app", "")):
-                return None                     # "read this page and tell me the main point": the brain needs the whole request. "Read the page in the News tab": not the one in front
+        if window is not None and hasattr(window, "tap") and ALOUD.fullmatch(text):
+            pieces, asked = reflex.parts(reflex.gist(reflex.smooth(getattr(self.host, "goal", "") or ""))), getattr(self.host, "asked", "") or text
+            if asked in pieces[:-1] or not ALOUD.fullmatch(reflex.START.sub("", " ".join(words.clean(reflex.ADDED.sub("", reflex.gist(asked)))))):
+                return None                     # "read this page and tell me the main point": the brain needs the whole request. "Read the page in the News tab": plain() leaves the place out, so his own words have to be nothing more than this
             return go("read")
         if not re.search(r"\b(?:video|part|bit|point|where|when)\b", text) or not self.tube(window):
             return None
