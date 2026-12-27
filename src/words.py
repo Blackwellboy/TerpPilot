@@ -803,12 +803,21 @@ def web_question(text):
     if not match or wants_drawing(text):
         return False
     topic = match[1]
+    # "Next, mute Discord" is another instruction even if dictation drops
+    # the comma. "The next page" and "next to" can still describe the topic.
+    if re.search(r"\b(?:afterwards?|finally|lastly|meanwhile|followed by)\b|"
+                 r"(?<!\bthe )(?<!\bto )\bnext (?!to\b|time$)", topic):
+        return False
+    if any(wants_it_done(topic[m.end():]) for m in re.finditer(r"\b(?:next|please|now|plus|before|after|later|while) +", topic)):
+        return False
     if topic.startswith("stop "):
         # "How to stop a service" names a topic. Keep a bare Stop, a request
         # to end the lookup and any later change of mind out of web search.
         subject = topic[5:]
+        terms = subject.split()
         if (not re.fullmatch(r"(?:a|an|the) [a-z]+(?: [a-z]+){0,5}", subject) or is_stop(topic)
-                or AGAINST.intersection(subject.split())
+                or AGAINST.intersection(terms)
+                or any(ORDER.match(" ".join(terms[n:])) for n in range(2, len(terms)))
                 or re.search(r"\b(?:search|lookup|request|task|job|command|recording|conversation|now|immediately|"
                              r"or|before|after|using|from|with|send|open|run|delete|restart|sorry|meant)\b", subject)):
             return False

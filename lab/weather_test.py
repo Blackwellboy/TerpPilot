@@ -281,13 +281,21 @@ def research():
     goal = "Use web search to explain how to reset the Windows print queue."
     spooler = "Use web search to explain how to stop the Windows print spooler"
     for question in (goal, spooler, "Look up on the web how to stop a service on Windows?",
+                     "Use web search to explain how to mute Discord", "Use web search to explain how to stop the spooler",
+                     "Use web search to explain how to switch to the next tab",
+                     "Look up on the web how to place a window next to another",
                      "Use web search to learn how to stop a nosebleed.", "Look up on the web how to make a paper plane?",
                      "hey terp pilot can you use web uh search to explain how to update Windows please"):
         check("standalone search question: " + question, app.words.web_question(question))
     check("the how-to question is not itself a Stop", not app.words.is_stop(spooler) and app.words.called_off(spooler) is None)
     check("a real Stop still cancels", app.words.is_stop("Stop now") and app.words.called_off("Stop now") == "")
+    for topic in ("stop the spooler", "reset the Windows print queue"):
+        for tail in ("next mute Discord", "then mute Discord", "next restart Chrome", "afterwards mute Discord",
+                     "followed by mute Discord", "finally mute Discord", "please mute Discord", "now switch tabs"):
+            mixed = f"Use web search to explain how to {topic} {tail}"
+            check("leave a second instruction to the planner: " + mixed, not app.words.web_question(mixed))
     for topic in ("stop", "stop now", "stop the search", "stop the web lookup", "stop the current task", "stop the service stop",
-                  "stop the service actually wait", "stop the service cancel", "stop the service then restart", "stop the service and print",
+                  "stop the spooler mute Discord", "stop the service actually wait", "stop the service cancel", "stop the service then restart", "stop the service and print",
                   "stop the service without going online", "stop the service using my notes", "stop the service from this screen",
                   "stop the service with credentials", "stop the private service", "stop the service sk-fake123456789012"):
         check("keep an ambiguous or private stop out of web search: " + topic, not app.words.web_question("Use web search to explain how to " + topic))
