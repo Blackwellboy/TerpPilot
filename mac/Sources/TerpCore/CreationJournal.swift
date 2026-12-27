@@ -92,12 +92,10 @@ public struct CreationJournal: Sendable {
         let state = try read()
         guard state.pending.contains(entry), entry.site == state.tag(origin) else { throw Self.unavailable }
         let expected = entry.resource ?? entry.context
-        if let expected {
-            guard expected == context else { throw Unsure(WebCreation.uncertain) }
-        } else {
-            // A shared console URL cannot turn an unknown earlier job into a
-            // known new one. Only an equally unspecific review on that page fits.
-            guard context == nil, !page.isEmpty, entry.page == state.tag("page " + page) else { throw Unsure(WebCreation.uncertain) }
+        // A shared console can host the same kind of job in several
+        // projects. Only the submitting context can clear this warning.
+        guard expected == context, !page.isEmpty, entry.page == state.tag("page " + page) else {
+            throw Unsure("Return to the original account and form to review the earlier Create. I haven't submitted anything new")
         }
         return Review(site: origin, resource: expected)
     }
@@ -110,7 +108,7 @@ public struct CreationJournal: Sendable {
             var state = try read()
             let site = state.tag(origin)
             guard state.matches(site, resource).isEmpty else { throw Unsure(WebCreation.uncertain) }
-            let tag = resource == nil && context == nil && !page.isEmpty ? state.tag("page " + page) : nil
+            let tag = page.isEmpty ? nil : state.tag("page " + page)
             let entry = Entry(site: site, resource: resource, context: context, page: tag, id: UUID())
             state.pending.append(entry)
             try write(state)

@@ -107,6 +107,19 @@ struct WebCreation {
         }
     }
 
+    // Only the journal's local keyed tag survives the call. Keep the URL,
+    // including an account query, and visible scope choices. Omit transient
+    // accessibility numbers, native tabs, cursor and other unrelated text.
+    private static let scope = Rule(#"\b(?:account|tenant|project|subscription|organi[sz]ation|workspace|region|location|zone|compartment|namespace|resource group)\b"#, .caseInsensitive)
+    static func destination(_ s: Screen) -> String {
+        let choices = s.rows.compactMap { row -> String? in
+            guard row.web, row.selected == true || row.kind == .popup || scope.has(row.label) || scope.has(row.hint) else { return nil }
+            let value = row.kind.holdsText ? s.whole(row) : row.value
+            return [row.kind.rawValue, row.label, value, row.hint, row.selected == true ? "on" : "off"].map(\.json).joined(separator: ",")
+        }
+        return ([s.url.json, s.title.json] + choices.sorted()).joined(separator: "\n")
+    }
+
     private static func subject(_ text: String) -> String? {
         guard let word = noun.find(Words.joined(text))?[0] else { return nil }
         return word == "vm" ? "virtual machine" : word

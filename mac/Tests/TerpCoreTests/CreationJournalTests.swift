@@ -54,6 +54,9 @@ import Testing
         vm.close()
         #expect(throws: Unsure.self) { try journal.reserve(on: a, resource: .database) }
         #expect(throws: Unsure.self) { try journal.review(vm.entry, on: a, context: .database, page: path) }
+        #expect(throws: Unsure.self) { try journal.review(vm.entry, on: a, context: .compute, page: a + "/other-project") }
+        let disk = try Data(contentsOf: store.folder.appendingPathComponent("pending-creates.json"))
+        #expect(!String(decoding: disk, as: UTF8.self).contains("private-project"))
         #expect(try journal.review(vm.entry, on: a, context: .compute, page: path).resource == .compute)
         #expect(try journal.resolve(vm.entry))
         let unknown = try journal.reserve(on: a, page: path)

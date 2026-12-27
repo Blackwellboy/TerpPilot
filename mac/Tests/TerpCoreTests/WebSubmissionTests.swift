@@ -171,6 +171,46 @@ import Testing
         else { #expect(remaining == pending) }
     }
 
+    @Test(arguments: ["query", "selection", "same account"])
+    func aRestartedReviewMustStillBelongToTheSubmittingAccount(_ mode: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let (form, first) = launch(store, window: 1)
+        form.rows[2].label = "Create instance"
+        if mode == "query" { form.url += "?account=alpha" }
+        else { form.rows.append(Row(id: 5, kind: .popup, label: "Account", value: "Alpha", web: true)) }
+        let outcome = await first.run(goal, direct: true)
+        #expect(form.pressed == [3])
+        #expect(outcome?.status == .unproven || outcome?.status == .ask)
+
+        let journal = CreationJournal(store: Store(folder: store.folder))
+        let site = "https://console.example.test:443"
+        let pending = try #require(try journal.pending(on: site, resource: .compute))
+        let page = wizard(button: "Create instance")
+        page.key = 2
+        page.rows.append(Row(id: 12, kind: .tab, label: "Console", selected: true))
+        if mode == "query" { page.url += "?account=beta" }
+        else {
+            page.rows.append(Row(id: 5, kind: .popup, label: "Account",
+                                 value: mode == "selection" ? "Beta" : "Alpha", web: true))
+        }
+        // A rebuilt form has new accessibility IDs even for the same account.
+        for i in page.rows.indices { page.rows[i].id += 100 }
+        let (review, _) = pilot(Desk(page), [#"{"do":"click","id":103}"# + "\n" + changed])
+        review.creationJournal = journal
+        var reviews = 0, approvals = 0
+        review.reviewCreation = { _ in reviews += 1; return true }
+        review.approve = { _ in approvals += 1; return true }
+        _ = await review.run(goal, direct: true)
+        #expect(approvals == 0 && page.did.isEmpty)
+        let remaining = try journal.pending(on: site, resource: .compute)
+        if mode == "same account" {
+            #expect(reviews == 1 && remaining == nil)
+        } else {
+            #expect(reviews == 0 && remaining == pending)
+        }
+    }
+
     @Test func aChangedReviewTabCannotClearTheEarlierWarning() async {
         let store = temporary()
         defer { try? FileManager.default.removeItem(at: store.folder) }

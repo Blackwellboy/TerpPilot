@@ -1455,14 +1455,16 @@ public final class Pilot: @unchecked Sendable {
                           let tab = try? WebCreation.selectedTab(s), tab != .unavailable,
                           WebCreation.site(s) == site, desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
                     let kind = WebCreation.resourceKind(button) ?? WebCreation.resourceKind(s.title)
-                    let question = try journal.review(earlier, on: site, context: kind, page: s.url)
+                    let destination = WebCreation.destination(s)
+                    let question = try journal.review(earlier, on: site, context: kind, page: destination)
                     let before = try signature(step, s)
                     try check()
                     let reviewed = await reviewCreation(question)
                     try check()
                     guard reviewed, desktop.current()?.key == s.key, (try? s.readAll()) != nil, !s.partial,
                           (try? WebCreation.selectedTab(s)) == tab, WebCreation.site(s) == site,
-                          Gate.webCreation(step, s) == button, try signature(step, s) == before, !s.partial,
+                          Gate.webCreation(step, s) == button, WebCreation.destination(s) == destination,
+                          try signature(step, s) == before, !s.partial,
                           desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
                     try check()
                     guard try journal.resolve(earlier) else { throw Unsure(WebCreation.uncertain) }
@@ -1532,7 +1534,7 @@ public final class Pilot: @unchecked Sendable {
             if let journal = creationJournal {
                 guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
                 let hold = try journal.reserve(on: site, resource: WebCreation.resourceKind(button),
-                                               context: WebCreation.resourceKind(s.title), page: s.url)
+                                               context: WebCreation.resourceKind(s.title), page: WebCreation.destination(s))
                 reservation = hold
                 creation.entry = hold.entry
                 do { try check() } catch {
