@@ -204,13 +204,63 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
     }
     @Test func fromATerminalItDoesNotGuess() {
         let all = looked { $0.hands = .unknown; $0.mic = .unknown; $0.shortcut = nil }
-        for n in ["Accessibility", "Microphone allowed", "Shortcut"] { #expect(row(n, all)?.ok == false); #expect(row(n, all)?.needed == false) }
+        for n in ["Accessibility", "Microphone allowed", "Shortcut", "Dictation shortcut"] { #expect(row(n, all)?.ok == false); #expect(row(n, all)?.needed == false) }
         #expect(row("Accessibility", all)?.fix == Doctor.elsewhere)
+        let pen = row("Dictation shortcut", all)
+        #expect(pen?.seen.isEmpty == false && pen?.fix.isEmpty == false)
+        #expect(!TalkShortcut.pens.contains { pen?.seen.contains($0.name) == true })
+        #expect(pen?.seen != row("Dictation shortcut", looked { $0.dictation(preferred: nil, active: nil) })?.seen)
         #expect(Doctor.code(all) == 0)
+    }
+    @Test func talkCanRegisterWithoutDictation() throws {
+        for preferred in [nil, 0, -1] as [Int?] {
+            let all = looked { $0.dictation(preferred: preferred, active: nil) }
+            let talk = try #require(row("Shortcut", all))
+            let pen = try #require(row("Dictation shortcut", all))
+            #expect(talk.ok && talk.seen.contains("⌃⌥L"))
+            #expect(pen.mark == "NOTE" && !pen.needed && !pen.seen.isEmpty && !pen.fix.isEmpty)
+            #expect(row("Accessibility", all)?.ok == true && Doctor.code(all) == 0)
+            #expect(Doctor.spoken(all).lowercased().contains("dictation"))
+            #expect(Doctor.report(all, facts: [], names: [], secrets: []).contains("NOTE  Dictation shortcut"))
+        }
+    }
+    @Test func automaticDictationFallbackDoesNotHideSelectedAppAccess() throws {
+        let binding = HotKeyBinding<Int> { _ in true }
+        let bound = binding.selectPen(nil) { i in binding.select(i) { i == 1 ? i : nil } }
+        let all = looked {
+            $0.accessibility(.some)
+            $0.dictation(preferred: nil, active: bound?.index)
+        }
+        let pen = try #require(row("Dictation shortcut", all))
+        #expect(pen.mark == "NOTE" && pen.seen.contains("⌃⌥E"))
+        #expect(row("Shortcut", all)?.ok == true && Doctor.code(all) == 0)
+        let spoken = Doctor.spoken(all), report = Doctor.report(all, facts: [], names: [], secrets: [])
+        #expect(spoken.contains("Control Option E") && spoken.contains("Choose Apps"))
+        #expect(report.contains("⌃⌥E") && report.contains("selected apps"))
+    }
+    @Test func failedDictationSwitchReportsTheRetainedKeyUntilRetry() throws {
+        let binding = HotKeyBinding<Int> { _ in true }
+        func choose(_ preferred: Int, free: Int) -> [Doctor.Check] {
+            let bound = binding.selectPen(preferred) { i in binding.select(i, refresh: true) { i == free ? i : nil } }
+            return looked { $0.dictation(preferred: preferred, active: bound?.index) }
+        }
+        let chosen = try #require(row("Dictation shortcut", choose(1, free: 1)))
+        #expect(chosen.ok && chosen.seen.contains("⌃⌥E"))
+        let failed = choose(0, free: 1)
+        let held = try #require(row("Dictation shortcut", failed))
+        #expect(held.mark == "NOTE" && held.seen.contains("⌃⌥E") && !held.fix.isEmpty)
+        #expect(Doctor.code(failed) == 0 && Doctor.spoken(failed).contains("Control Option E"))
+        #expect(Doctor.report(failed, facts: [], names: [], secrets: []).contains("⌃⌥E"))
+        let retried = choose(0, free: 0)
+        let restored = try #require(row("Dictation shortcut", retried))
+        #expect(restored.ok && restored.seen.contains("⌃⌥D") && !restored.seen.contains("⌃⌥E"))
+        #expect(!Doctor.spoken(retried).contains("Control Option E"))
     }
     @Test func selectedAppsAreAChoiceAndTheShortcutStillWorks() throws {
         let limited = Trust.reach(any: true, all: false)
-        let all = looked { $0.accessibility(limited) }
+        let all = looked { $0.accessibility(limited); $0.dictation(preferred: nil, active: 0) }
+        let pen = try #require(row("Dictation shortcut", all))
+        #expect(pen.ok && pen.seen.contains("⌃⌥D") && pen.fix.isEmpty)
         let access = try #require(row("Accessibility", all))
         #expect(access.mark == "NOTE" && !access.ok && !access.needed)
         #expect(access.fix.contains("dictation") && access.fix.contains("Choose Apps"))

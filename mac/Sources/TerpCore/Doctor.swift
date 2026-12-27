@@ -61,6 +61,27 @@ public enum Doctor {
         /// Nothing: not known from here.
         public var shortcut: Bool? = true
         public var shortcutName = "⌃⌥L", speaks = true, voice = true
+        // Registration is observable inside the running app. A command-line
+        // report cannot infer it from the Talk key or the saved preference.
+        fileprivate var pen: Check?
+        public mutating func dictation(preferred: Int?, active: Int?) {
+            let keys = TalkShortcut.pens
+            let retry = "In Settings under Talking, retry Dictation or choose another key"
+            guard let active, keys.indices.contains(active) else {
+                pen = Check(Doctor.dictationKey, false, seen: "no key registered", fix: retry, needed: false)
+                return
+            }
+            let key = keys[active].name
+            let wanted = preferred ?? 0
+            if active == wanted {
+                pen = Check(Doctor.dictationKey, true, seen: "\(key) registered", needed: false)
+            } else {
+                let requested = keys.indices.contains(wanted) ? keys[wanted].name : "saved key"
+                let state = preferred == nil ? "automatic fallback" : "previous key retained"
+                pen = Check(Doctor.dictationKey, false, seen: "\(key) registered (\(state), \(requested) unavailable)",
+                            fix: retry, needed: false)
+            }
+        }
         public var free: Int64? = 50_000_000_000, writable = true
         public init() {}
     }
@@ -100,12 +121,15 @@ public enum Doctor {
         all += brain(f)
         if let free = f.shortcut { all.append(Check("Shortcut", free, seen: f.shortcutName, fix: "Retry or choose a different shortcut in TerpPilot's Settings, under Talking")) }
         else { all.append(Check("Shortcut", false, seen: "\(f.shortcutName), not known from here whether it is free", fix: elsewhere, needed: false)) }
+        if let pen = f.pen { all.append(pen) }
+        else if f.shortcut == nil { all.append(Check(dictationKey, false, seen: "registration not known from here", fix: elsewhere, needed: false)) }
         if f.speaks { all.append(Check("\(f.language.english) voice", f.voice, fix: "In System Settings under Accessibility, Spoken Content, add a voice for \(f.language.english)", needed: false)) }
         if let b = f.free { all.append(Check("Disk space", b >= 2_000_000_000, seen: size(b), fix: "Empty the Trash or move something big away. System Settings, General, Storage shows what is big", needed: b < 300_000_000)) }
         all.append(Check("Its own folder", f.writable, fix: "Settings and history cannot be saved. In your Library, Application Support, select the folder TerpPilot, press ⌘I, and allow yourself to read and write"))
         return all
     }
 
+    private static let dictationKey = "Dictation shortcut"
     private static let server = "Speech server"
     private static let selected = "access is limited to selected apps"
     private static func recognition(_ f: Facts) -> Check {
@@ -213,6 +237,11 @@ public enum Doctor {
             parts.append(("Accessibility is limited to selected apps",
                           "If dictation is blocked, check your selected apps under “Choose Apps” in System Settings",
                           "I can work in selected apps only. \(access.fix)"))
+        }
+        if let pen = notes.first(where: { $0.name == dictationKey && $0.fix != elsewhere }) {
+            let spoken = pen.seen.replacingOccurrences(of: "⌃⌥", with: "Control Option ")
+            let brief = "For dictation, " + spoken
+            parts.append(("Check the dictation shortcut", brief, brief + ". " + pen.fix))
         }
         if let speech = notes.first(where: { $0.name == server }) {
             parts.append(("Speech server not tested", "I didn't test the speech server", "I didn't test the speech server. \(speech.fix)"))
