@@ -44,7 +44,7 @@ struct Preferences: Codable, Equatable {
     var brain = BrainKind.apple
     var chatgptModel = "", claudeModel = "claude-sonnet-5-6", thinkerModel = "claude-opus-5-6", geminiModel = "gemini-4-hydrogen-low", geminiThinker = "gemini-4-neon-medium", serverAddress = "http://127.0.0.1:11434/v1", serverModel = "", serverSees = false, serverThinks = false
     var liveVoice = false
-    var speaks = true, voice = "", voiceSpeed = 1.0
+    var speaks = true, voice = "", voiceSpeed = 1.0, voiceProcessing = false
     var language = Tongue.en            // what the user speaks, and what the brains answer in
     var speechServer = SpeechServerConfig()
     var shortcut = 0
@@ -73,7 +73,7 @@ struct Preferences: Codable, Equatable {
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.ready, &ready); get(.brain, &brain); get(.chatgptModel, &chatgptModel); get(.claudeModel, &claudeModel); get(.thinkerModel, &thinkerModel); get(.geminiModel, &geminiModel); get(.geminiThinker, &geminiThinker); get(.serverAddress, &serverAddress); get(.serverModel, &serverModel); get(.serverSees, &serverSees); get(.serverThinks, &serverThinks)
         get(.liveVoice, &liveVoice)
-        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
+        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.voiceProcessing, &voiceProcessing); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
         get(.buttonApprovals, &buttonApprovals)
         // A missing preference keeps Automatic. A malformed choice must not claim a different microphone key.
         do { penShortcut = try c.decodeIfPresent(Int.self, forKey: .penShortcut) }

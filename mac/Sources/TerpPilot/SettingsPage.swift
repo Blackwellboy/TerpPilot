@@ -371,6 +371,12 @@ struct SpeechServerSettings: View {
     var body: some View {
         Block {
             Line(
+                title: "Echo cancellation",
+                about: "Uses macOS voice processing during calls to filter out music and speaker audio. Slightly lowers other audio while listening. Applies on your next call."
+            ) {
+                Toggle("Echo cancellation", isOn: $terp.prefs.voiceProcessing).labelsHidden().toggleStyle(Switch())
+            }
+            Line(
                 title: "Use your own speech server",
                 about: "Apple transcribes speech on this Mac by default. Turn this on to send audio to an OpenAI-compatible speech server. Apple handles spoken approvals on this Mac."
             ) {

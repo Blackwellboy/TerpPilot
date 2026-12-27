@@ -273,7 +273,8 @@ public final class Ears: @unchecked Sendable {
             self.broke(reason)
         }
     }
-    private var converter: AVAudioConverter?, single: AVAudioConverter?, format: AVAudioFormat?
+    private static let serverFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(SpeechServer.sampleRate), channels: 1, interleaved: false)!
+    private var converter: AVAudioConverter?, single: AVAudioConverter?, serverConverter: AVAudioConverter?, serverSingle: AVAudioConverter?, format: AVAudioFormat?
     private struct Piece { let raw: String, text: String, start: CMTime, end: CMTime }          // as it was heard, and what of it was not dealt with yet
     private var kept: [Piece] = [], seen: [Piece] = [], from = CMTime.zero, hard = CMTime.zero, clock = CMTime.zero, told = CMTime.zero, _muted = false, cuts = 0, telling = Telling()
     private var line: Task<Void, Never>?, watch: NSObjectProtocol?
@@ -306,7 +307,10 @@ public final class Ears: @unchecked Sendable {
     private var answering = false, answerKey = false
     private var serverQueue: [Utterance] = []
     private var serverTask: Task<Void, Never>?
-    private let serverBuffer = ServerSpeechBuffer()
+    private let serverBuffer = ServerSpeechBuffer(tailPadSeconds: 0.25)
+    private var _voiceProcessing = false
+    /// Enables macOS voice processing (echo cancellation) on future call sessions when no wake sieve is active.
+    public var voiceProcessing: Bool { get { lock.withLock { _voiceProcessing } } set { lock.withLock { _voiceProcessing = newValue } } }
     public var muted: Bool {
         get { lock.withLock { _muted } }
         set {
@@ -334,17 +338,22 @@ public final class Ears: @unchecked Sendable {
     private let sieve: WakeSieve?
 
     typealias Recognize = @Sendable ([Float], SpeechServerConfig, String) async throws -> String
+    typealias RecognizeWithLanguage = @Sendable ([Float], SpeechServerConfig, String, Tongue) async throws -> String
     typealias Local = @Sendable ([Float]) async throws -> String
-    private let recognize: Recognize
+    private let recognizeWithLanguage: RecognizeWithLanguage
     private let localOverride: Local?
 
     public convenience init(sieve: WakeSieve? = nil) {
-        self.init(sieve: sieve, recognize: { try await SpeechServer.transcribe(samples: $0, config: $1, apiKey: $2) })
+        self.init(sieve: sieve, recognizeWithLanguage: { try await SpeechServer.transcribe(samples: $0, config: $1, apiKey: $2, language: $3) })
     }
 
-    init(sieve: WakeSieve? = nil, recognize: @escaping Recognize, local: Local? = nil) {
+    convenience init(sieve: WakeSieve? = nil, recognize: @escaping Recognize, local: Local? = nil) {
+        self.init(sieve: sieve, recognizeWithLanguage: { samples, config, key, _ in try await recognize(samples, config, key) }, local: local)
+    }
+
+    init(sieve: WakeSieve? = nil, recognizeWithLanguage: @escaping RecognizeWithLanguage, local: Local? = nil) {
         self.sieve = sieve
-        self.recognize = recognize
+        self.recognizeWithLanguage = recognizeWithLanguage
         self.localOverride = local
     }
 
@@ -1010,9 +1019,9 @@ public final class Ears: @unchecked Sendable {
     }
 
     private func meter(_ b: AVAudioPCMBuffer, tracking: Bool) -> Float {
-        // Match the channel Apple gets, even if another channel is loud.
-        if tracking, b.format.isInterleaved, b.format.channelCount > 1, let mono = Self.extractMonoFloats(b) {
-            return mono.withUnsafeBufferPointer { levels.take($0, rate: b.format.sampleRate, tracking: true) }
+        // De-interleave multi-channel interleaved buffers before computing loudness or tracking pauses.
+        if b.format.isInterleaved, b.format.channelCount > 1, let mono = Self.extractMonoFloats(b) {
+            return mono.withUnsafeBufferPointer { levels.take($0, rate: b.format.sampleRate, tracking: tracking) }
         }
         guard let c = b.floatChannelData else { return 0 }
         return levels.take(UnsafeBufferPointer(start: c[0], count: Int(b.frameLength)), rate: b.format.sampleRate, tracking: tracking)
@@ -1030,8 +1039,8 @@ public final class Ears: @unchecked Sendable {
         let level = meter(b, tracking: tracking != nil)
         let sight = tracking.flatMap { id in lock.withLock { observeLocked(level, id: id) } }
         if batch {
-            if let mono = Self.extractMonoFloats(b) {
-                capture(SpeechServer.resampleTo16k(mono, from: b.format.sampleRate), age: age, admitted: sid)
+            if let resampled = Self.resampleForServer(b, converter: &serverConverter, single: &serverSingle) {
+                capture(resampled, age: age, admitted: sid)
             }
         } else if let (f, put) = appleReady {
             deliver(b, format: f, to: put, session: sid, age: age, owned: sieve != nil, sight: sight)
@@ -1059,6 +1068,16 @@ public final class Ears: @unchecked Sendable {
             let (a, at) = lock.withLock { (analyzer, clock) }
             Task { try? await a?.finalize(through: at) }
         }
+    }
+
+    /// Converts an input buffer to anti-aliased 16 kHz mono Float32 samples for speech server uploads.
+    static func resampleForServer(_ b: AVAudioPCMBuffer, converter: inout AVAudioConverter?, single: inout AVAudioConverter?) -> [Float]? {
+        if b.format == serverFormat { return extractMonoFloats(b) }
+        if let converted = fitBuffer(b, to: serverFormat, converter: &converter, single: &single),
+           let ch = converted.floatChannelData?[0], converted.frameLength > 0 {
+            return Array(UnsafeBufferPointer(start: ch, count: Int(converted.frameLength)))
+        }
+        return extractMonoFloats(b).map { SpeechServer.resampleTo16k($0, from: b.format.sampleRate) }
     }
 
     private static func extractMonoFloats(_ b: AVAudioPCMBuffer) -> [Float]? {
@@ -1141,7 +1160,7 @@ public final class Ears: @unchecked Sendable {
                 if let config {
                     do {
                         try Task.checkCancellation()
-                        text = try await recognize(samples, config, key)
+                        text = try await recognizeWithLanguage(samples, config, key, tongue)
                     } catch {
                         // A cancelled server request must free its worker,
                         // without starting local transcription or a cooldown.
@@ -1426,6 +1445,7 @@ public final class Ears: @unchecked Sendable {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard self.acceptsInput(session: sid, route: route) else { return }
                 e.inputNode.removeTap(onBus: 0); e.stop()
+                self.converting.withLock { self.converter = nil; self.single = nil; self.serverConverter = nil; self.serverSingle = nil }
                 do { try self.tap(e, session: sid, route: route); return }
                 catch is CancellationError { return }
                 catch { continue }
@@ -1437,7 +1457,24 @@ public final class Ears: @unchecked Sendable {
         }
     }
     private func tap(_ e: AVAudioEngine, session sid: UInt64, route: UInt64) throws {
-        let i = e.inputNode, f = i.outputFormat(forBus: 0)
+        let i = e.inputNode
+        if sieve == nil {
+            let wantVP = lock.withLock { _voiceProcessing }
+            if i.isVoiceProcessingEnabled != wantVP {
+                do {
+                    try i.setVoiceProcessingEnabled(wantVP)
+                    if wantVP {
+                        i.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                            enableAdvancedDucking: false,
+                            duckingLevel: .min
+                        )
+                    }
+                } catch {
+                    // Virtual or unsupported microphones may reject voice processing; fall back cleanly.
+                }
+            }
+        }
+        let f = i.outputFormat(forBus: 0)
         guard f.sampleRate > 0, f.channelCount > 0 else { throw Down("No microphone found. Plug one in, then try again.") }
         i.installTap(onBus: 0, bufferSize: sieve == nil ? 1024 : 4096, format: nil) { [weak self] b, _ in
             self?.sift(b, session: sid, route: route)
@@ -1485,7 +1522,7 @@ public final class Ears: @unchecked Sendable {
         p?.finish()
         r?.cancel()
         await a?.cancelAndFinishNow()
-        converting.withLock { converter = nil; single = nil }
+        converting.withLock { converter = nil; single = nil; serverConverter = nil; serverSingle = nil }
         levels.rest()
     }
 }

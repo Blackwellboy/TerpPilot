@@ -1,3 +1,5 @@
+import Accelerate
+import AVFoundation
 import Foundation
 import Testing
 @testable import TerpCore
@@ -913,5 +915,111 @@ import Testing
         await ears.flush()
         #expect(events.log == ["second"])
         #expect(!ears.transcribing && ears.latest?.text == "second")
+    }
+
+    @Test func multipartIncludesLanguageFieldOnlyWhenProvided() {
+        let wav = SpeechServer.encodeWAV(samples: [0.1, -0.1])
+        let withLang = String(decoding: SpeechServer.multipartBody(wav: wav, model: "whisper-1", language: .de, boundary: "B"), as: UTF8.self)
+        #expect(withLang.contains("name=\"language\"\r\n\r\nde\r\n"))
+
+        let withoutLang = String(decoding: SpeechServer.multipartBody(wav: wav, model: "whisper-1", boundary: "B"), as: UTF8.self)
+        #expect(!withoutLang.contains("name=\"language\""))
+    }
+
+    @Test func transcribeSendsLanguageFieldInMultipartBody() async throws {
+        let cfg = SpeechServerConfig(enabled: true, address: "http://127.0.0.1:8000/v1", model: "whisper-1")
+        let ok = HTTPURLResponse(url: URL(string: "http://127.0.0.1:8000/v1/audio/transcriptions")!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let text = try await SpeechServer.transcribe(
+            samples: [0.2, -0.2],
+            config: cfg,
+            language: .de
+        ) { req in
+            let body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+            #expect(body.contains("name=\"language\"\r\n\r\nde\r\n"))
+            return (Data(#"{"text":"Wie spät ist es"}"#.utf8), ok)
+        }
+        #expect(text == "Wie spät ist es")
+    }
+
+    @Test func earsForwardsSelectedTongueToSpeechServer() async {
+        let events = Events()
+        let ears = Ears(recognizeWithLanguage: { _, _, _, tongue in
+            events.add(tongue.rawValue)
+            return "Wie spät ist es"
+        })
+        ears.tongue = .de
+        ears.heard = { text, _ in events.add(text) }
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        #expect(events.log == ["de", "Wie spät ist es"])
+    }
+
+    @Test func resampleForServerUsesAntiAliased16kMonoConversion() throws {
+        let format48k = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let count = 4800 // 100 ms
+        func makeTone(hz: Float) throws -> AVAudioPCMBuffer {
+            let buf = try #require(AVAudioPCMBuffer(pcmFormat: format48k, frameCapacity: AVAudioFrameCount(count)))
+            buf.frameLength = AVAudioFrameCount(count)
+            let data = try #require(buf.floatChannelData)
+            for i in 0..<count {
+                let sample = sin(2.0 * Float.pi * hz * Float(i) / 48_000.0) * 0.5
+                data[0][i] = sample
+                data[1][i] = 0.0
+            }
+            return buf
+        }
+
+        var conv1: AVAudioConverter?
+        var single1: AVAudioConverter?
+        let firstSpeech = try #require(Ears.resampleForServer(try makeTone(hz: 1_000), converter: &conv1, single: &single1))
+        let secondSpeech = try #require(Ears.resampleForServer(try makeTone(hz: 1_000), converter: &conv1, single: &single1))
+
+        var conv2: AVAudioConverter?
+        var single2: AVAudioConverter?
+        let firstHigh = try #require(Ears.resampleForServer(try makeTone(hz: 12_000), converter: &conv2, single: &single2))
+        let secondHigh = try #require(Ears.resampleForServer(try makeTone(hz: 12_000), converter: &conv2, single: &single2))
+
+        #expect((firstSpeech.count + secondSpeech.count) >= 2900 && (1580...1632).contains(secondSpeech.count))
+        #expect((firstHigh.count + secondHigh.count) >= 2900 && (1580...1632).contains(secondHigh.count))
+        let speechRMS = vDSP.rootMeanSquare(secondSpeech)
+        let highRMS = vDSP.rootMeanSquare(secondHigh)
+        #expect(speechRMS > 0.25)
+        #expect(highRMS < speechRMS * 0.10)
+    }
+
+    @Test func speechBufferAdaptsToNoiseFloorRejectsImpulsesAndTrimsTailPad() {
+        // 1. Adaptive noise floor: quiet baseline followed by 0.05 RMS floor prevents 0.06 RMS from triggering.
+        let adaptive = ServerSpeechBuffer(
+            speechThreshold: 0.04,
+            silenceSeconds: 0.2,
+            preRollSeconds: 0.05,
+            minSpeechSeconds: 0.05,
+            maxUtteranceSeconds: 5.0,
+            adaptiveNoiseFloor: true,
+            noiseMultiplier: 2.2,
+            tailPadSeconds: 0.1
+        )
+        let noise03 = [Float](repeating: 0.03, count: 1600) // < 0.04, establishes noise floor ~0.03 -> threshold ~0.066
+        for _ in 0..<10 { #expect(adaptive.append(noise03) == nil) }
+        let music05 = [Float](repeating: 0.05, count: 1600) // above 0.04 static, below ~0.066 adapted
+        #expect(adaptive.append(music05) == nil)
+        #expect(!adaptive.hasSpeech)
+
+        // Real speech at 0.25 triggers and flushes once signal drops back to noise floor; tail is trimmed to 0.1s (1600 samples).
+        let speech = [Float](repeating: 0.25, count: 1600)
+        #expect(adaptive.append(speech) == nil)
+        #expect(adaptive.hasSpeech)
+        #expect(adaptive.append(music05) == nil) // 100 ms quiet
+        let flushed = adaptive.append(music05)  // 200 ms quiet >= silenceSeconds -> flushes with 100 ms tail pad
+        #expect(flushed != nil)
+        #expect((flushed?.count ?? 0) == 800 + 1600 + 1600) // 0.05s preRoll + 0.1s speech + 0.1s tailPad
+
+        // 2. Impulse gate: 20 ms loud impulse + 200 ms silence has < minSpeechSeconds (50 ms) voiced audio -> nil.
+        let impulse = [Float](repeating: 0.25, count: 320) // 20 ms
+        #expect(adaptive.append(impulse) == nil)
+        #expect(adaptive.append(music05) == nil)
+        #expect(adaptive.append(music05) == nil)
     }
 }
