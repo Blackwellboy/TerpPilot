@@ -207,7 +207,8 @@ More: [Agents: yours, and its own](TEAM.md).
 
 - "Have an agent compare these three laptops while I keep working."
 - "How are the agents doing?" "Tell the laptop one to leave out anything over two thousand."
-- "Ask Codex what broke the build." It writes to the Claude, Codex, Antigravity, OMP, T3 Code or Tern app you have open and reads you the answer.
+- "Ask Codex what broke the build." For chats in Claude, Codex, Antigravity or T3 Code.
+- "Ask the login one in OMP whether the tests pass." "Go to the login one in Tern." On Windows, [connect OMP](TEAM.md#omp) or [connect Tern](TEAM.md#tern) first. Going to a pane sends nothing.
 - "Go to the login thread." "Back to the other one." "Open the thread that is waiting for me." In [T3 Code](TEAM.md#t3-code), without a model.
 - "How are my PRs doing?" "Tell me when PR 133 is merged." "Go to the thread for PR 133." For the pull requests of your [threads in T3 Code](TEAM.md#t3-code), without a model.
 - "Ask Claude and Codex what we should charge, and tell me where they disagree."
