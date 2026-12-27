@@ -10,7 +10,12 @@ from pathlib import Path
 os.environ.setdefault("TERPPILOT_LAB", "choices")
 HOME = Path(tempfile.mkdtemp()); FILE = HOME / "data" / "setup.toml"; os.environ["TERPPILOT_SETUP"] = str(FILE)
 SECRET = "sk-" + "test-0123456789abcdef-not-a-key"
-for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "ELEVENLABS_API_KEY"): os.environ.pop(k, None)
+# Pretend installations start with no inherited subscription overrides.
+# claude_plan injects conflicting routes separately.
+for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+          "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+          "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "ELEVENLABS_API_KEY"):
+    os.environ.pop(k, None)
 os.environ["OPENROUTER_API_KEY"] = SECRET
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
 import accounts, app, choices, parts, speech
@@ -81,6 +86,9 @@ def nearby():
     """Look again: every model server on this PC, wherever it listens, and no harm to what else does."""
     choices.SERVERS = {"http://127.0.0.1:9/v1": "vLLM"}; accounts.state = lambda who: "missing"; choices.heard_by = lambda use: True
     it = subprocess.Popen([sys.executable, __file__, "others"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); there = json.loads(it.stdout.readline())
+    from unittest.mock import patch
+    with patch.object(psutil, "net_connections", side_effect=RuntimeError("GetExtendedTcpTable failed")):
+        check("if Windows cannot list listeners, discovery skips unknown ports", choices.strangers(set()) == {})
     choices.SPEECH = [there["both"]]          # a usual port of speech servers
     asked = lambda: (it.stdin.write("\n"), it.stdin.flush(), json.loads(it.stdout.readline()))[-1]
     real = psutil.net_connections; psutil.net_connections = lambda kind: [c for c in real(kind) if c.pid == there["pid"]]          # nothing else that runs on this PC is asked
@@ -384,7 +392,11 @@ def key_routes():
     b = dict(old, model="second", address="https://gateway.example/two/v1")
     said, calls, saved = dict(brain=a, thinker=b), [], []
     page.known = {"key " + key: old, choices.source(a): old, "key PRIVATE_THING": dict(old, key="PRIVATE_THING")}
-    page.put = saved.append
+    def save(settings, *, claude_plan=False):
+        if claude_plan:
+            raise AssertionError("an API endpoint cannot select a Claude subscription")
+        saved.append(settings)
+    page.put = save
 
     def listing(at, name, wait):
         calls.append(("list", at, name))

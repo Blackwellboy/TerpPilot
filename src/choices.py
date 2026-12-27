@@ -276,7 +276,7 @@ def strangers(known):
     ours, ports = os.environ.get("SystemRoot", r"C:\Windows").lower() + "\\", set()
     try:
         open_ = psutil.net_connections("tcp")
-    except (psutil.Error, OSError):
+    except (psutil.Error, OSError, RuntimeError):     # GetExtendedTcpTable can be unavailable
         return {}
     for c in open_:
         if c.status != psutil.CONN_LISTEN or c.laddr.port < 1024 or str(c.laddr.port) in known or c.laddr.ip not in ("127.0.0.1", "0.0.0.0", "::") or c.pid in (None, 0, os.getpid()):
