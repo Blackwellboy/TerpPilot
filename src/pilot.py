@@ -3277,6 +3277,7 @@ class TerpPilot:
                 self.left = ""              # the brain has read that by now, also what went wrong after it, so its own words count again
             lines, trouble, ending, misheard, more, opened, fault, stale = queue.Queue(), None, None, None, None, "", True, False        # opened: the text of a skill, for the next look; stale: this answer is about a page that is gone
             glance, had, rethink = None, len(self.steps), False
+            source_square, before_square = "", None
             actions = []
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3394,11 +3395,30 @@ class TerpPilot:
                                 self.drop()
                             return final
                     if game and len(self.steps) > had and step["do"] in ACTIONS:
-                        # The first accessibility read can still show our turn
-                        # after a winning click. Ask for the next input on a
-                        # fresh board, never execute a second predicted click.
-                        ending = dict(do="look")
-                        continue
+                        # A stale turn can still be painted after mate. Only
+                        # complete a source/destination pair on a changed,
+                        # stable board. Never carry an old plan into a new turn.
+                        dest = horizon.square_button(self.window.rows.get(step.get("id")) or {}) if step["do"] == "click" else ""
+                        board_labels = horizon.board_text(self.window)
+                        if (len(self.steps) != had + 1 or not source_square or not dest or dest == source_square
+                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)
+                                or any(horizon.current_turn(line) for line in board_labels)):
+                            ending = dict(do="look")
+                            continue
+                        time.sleep(.16)
+                        self.check()
+                        try:
+                            self.window.read()
+                        except Stop:
+                            return finish("unverified", "I couldn't read the final position.")
+                        self.check()
+                        if left_target():
+                            return finish("stopped", "")
+                        if (getattr(self.window, "partial", False) or game.displaced(self.window)
+                                or horizon.board_text(self.window) != board_labels
+                                or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest):
+                            ending = dict(do="look")
+                            continue
                     if game and game.followup.timed and (step.get("do") == "timer" or
                             step.get("do") == "habit" and str(step.get("act", "")).strip().lower() in ("schedule", "remind")):
                         # A planner's prediction cannot be saved as a game result.
@@ -3466,6 +3486,8 @@ class TerpPilot:
                             self.drop()
                             return finish("ask", "I stopped before repeating that edit. Should I add the text again?")
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
+                        if tapped and len(self.steps) == had:
+                            source_square, before_square = tapped, horizon.board_text(self.window)
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
