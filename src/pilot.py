@@ -42,6 +42,7 @@ import tkmenu
 import knobs
 import gaming
 import java
+import line
 import native
 import effects
 import envelope
@@ -3826,6 +3827,11 @@ class TerpPilot:
                             return done
                     continue
                 self.lap("words" if "first" in self.clock[-1] else "first")
+                if kind == "error" and isinstance(item, line.NoReplay):
+                    if self.halted:
+                        return finish("stopped", "")
+                    self.emit("fault", error=item)
+                    return finish("error", brains.plainly(item), why=str(item), broke=item, untouched=False)
                 if kind == "end" or kind == "error" and (misheard or more or stale or ending and not self.halted):       # what it wrote before it broke off still counts
                     if guard and kind == "end" and item == 0 and not misheard and not stale:
                         trouble = "there was no step in your answer. Answer with JSON lines only, as in the examples, and nothing around them"

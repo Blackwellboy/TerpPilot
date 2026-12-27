@@ -394,7 +394,9 @@ def codex(*lines):
             m = self.lines[0] if self.lines else {}
             while "result" in m and b'"id": %d,' % m["id"] not in b.p.stdin.getvalue() or m.get("method") == "hook/started" and not hooks.is_set(): time.sleep(.005)
             m.setdefault("params", {})["threadId"] = "t"; return Out.readline(self)
-    b = brain.CodexBrain.__new__(brain.CodexBrain); b.fine, b.effort = b.FINE, "low"; b.p = Fake(stdin=io.BytesIO(), stdout=Tells(*lines), kill=lambda: None); hooks.clear(); b.up(); b.sides = [brain.Side("t")]; return b
+    b = brain.CodexBrain.__new__(brain.CodexBrain); b.fine, b.effort = b.FINE, "low"; b.p = Fake(stdin=io.BytesIO(), stdout=Tells(*lines), kill=lambda: None)
+    b.check_thread = lambda thread: None     # this fixture starts after setup; codex_planner_test exercises discovery
+    hooks.clear(); b.up(); b.sides = [brain.Side("t")]; return b
 
 
 b = codex(dict(id=1, result={}), word("Looking. "), item("Looking.", "commentary"), word("click 5"), item("click 5", "final_answer"), dict(method="hook/started"), dict(id=9, method="hook/ask"), dict(method="hook/completed"), over,

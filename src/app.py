@@ -117,7 +117,7 @@ from likely import Around
 from hands import Ready as Hands
 from pilot import LOCAL_TURNS, Halt, TerpPilot, Stop, full, opened_app
 from memory import Memory
-from voice import ABOUT, CAN, EARS, helps, RUNS_ON, SLOWLY, VOICES, plainly
+from voice import ABOUT, CAN, EARS, helps, RUNS_ON, SLOWLY, VOICES, Voice, plainly
 
 EDGE = [Path(os.environ.get(v, "")) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles")]
 KEPT = {"agent", "work", "habit", "settings", "key", "access", "news", "veil"}       # what a panel that opens later still needs to know
@@ -130,6 +130,7 @@ PASSES = re.compile(r"^(.+?) cannot be reached|does not trust the connection to 
 LATE = 600          # seconds a request may wait for the internet. After that nobody expects it any more
 BACK = 120          # seconds in which a call that dropped comes back by itself
 AGAIN = 2.5         # seconds of thinking after which what he says still goes on with his request
+CLAIM_SECONDS = 8   # wait this long for the service to transcribe a command the PC handled
 EARLY = .1, .35                          # seconds since the voice service's latest words until a short command among them is done: finished words, and ones that may still go on
 FRESH = 24          # goals before the planner gets a clean memory; long memories make it slower
 RECENT = 12 * 3600  # how long the last call still counts as "earlier"
@@ -1109,6 +1110,8 @@ class Session:
         return answer
 
     def ring_up(self, sdp, voice, before):
+        if isinstance(self.voice, Voice):
+            self.voice.spent_turn = self.spent_turn
         try:
             return self.voice.start(sdp, voice, before)
         except RuntimeError as e:
@@ -2084,7 +2087,7 @@ class Session:
         """What this PC's ears heard of it comes from the voice service as well, a second later. Those words are done with too."""
         with self.lane:
             if self.claim:
-                self.claim.update(said=self.claim["said"] + words.clean(text), until=time.perf_counter() + 8)
+                self.claim.update(said=self.claim["said"] + words.clean(text), until=time.perf_counter() + CLAIM_SECONDS)
             else:
                 asked = self.asked
                 self.claims(text, ended)
@@ -2631,7 +2634,7 @@ class Session:
         now, (said, base) = time.perf_counter(), self.place(text)
         self.asked = (ended, now)
         base = len(self.since) + len(self.turn) - self.taken if base is None else base
-        self.claim, self.got, self.got_for = dict(said=said, base=base, got=[], until=now + 8, off=bool(self.put_off) and self.put_off is not self.soft), [], (text, len(self.put_off))
+        self.claim, self.got, self.got_for = dict(said=said, base=base, got=[], until=now + CLAIM_SECONDS, off=bool(self.put_off) and self.put_off is not self.soft), [], (text, len(self.put_off))
         self.put_off = []
 
     def whole(self, text, ended, epoch):
@@ -2765,6 +2768,24 @@ class Session:
         self.push(t="job", text=text)
         self.asked = (self.ear - .3 if self.ear else now, now)      # when he stopped talking (noticed .3 s later) and when it got here
         self.goes(text, data["talk"] + self.onto(text, self.asked[0]), None, True)
+
+    def spent_turn(self, previous, final):
+        """Retire a fully consumed command only after a fresh onset beyond its claim window."""
+        if self.heard_from <= self.wrote + CLAIM_SECONDS + words.extra():
+            return False
+        with self.lane:
+            if (self.state != "live" or self.mode or self.pending or self.trying or self.active or self.put_by
+                    or self.since or self.kept or self.put_off or not self.turn or self.taken != len(self.turn)
+                    or self.turn != self.handed or words.clean(words.names(previous)) != self.turn):
+                return False
+            if self.claim and (self.claim["until"] >= self.heard_from or self.claim["got"] != self.turn):
+                return False
+            if final and words.clean(words.names(final)) == self.turn:
+                return False     # a late final alone is no reason to repeat a command
+            self.claim = None
+            self.turn, self.taken, self.phrase, self.began = [], 0, 0, None
+            self.turns += 1
+            return True
 
     def new_transcript(self):
         # Cancel cannot recall a callback already in flight. Publish the new
@@ -3510,7 +3531,9 @@ class Session:
 
     def done_quietly(self, goal, said):
         try:
-            self.voice.know(f"The request {json.dumps(goal, ensure_ascii=False)} is finished and the user can see it. {said} Say nothing about it.")
+            self.voice.know(f"The request {json.dumps(goal, ensure_ascii=False)} is finished and the user can see it. {said} "
+                            "Say nothing about it. End any earlier unfinished answer. Do not resume it unless the user asks. "
+                            "Stay silent until the next request.")
         except RuntimeError as e:
             self.log("note", text=str(e))
 

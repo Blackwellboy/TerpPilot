@@ -1047,6 +1047,84 @@ def tried(result, slow=0.0, busy=None):
     s.terppilot.run = run
     s.done_quietly = lambda goal, said: None; threading.Thread(target=s.work, daemon=True).start(); return s, ran
 def speaks(s, text): part(s, text); s.ear = time.perf_counter()
+def a_spent_turn_without_a_final_does_not_take_the_next_request():
+    for end in ("own", "cumulative", "final only", "late old final", "space first"):
+        s = fresh()
+        v = s.voice = Voice(s.on_voice)
+        v.start = lambda *args: None
+        s.ring_up("", None, [])
+        first, next_ = "Open chess.com.", "Find my next appointment."
+        s.tries(first, time.perf_counter())
+        s.jobs.get_nowait()
+        s.tried_it(first, -1, True)
+        v.realtime("transcript/delta", dict(role="user", delta=first))
+        assert s.taken == len(words.clean(first)) and not s.unsaid()
+        # A different utterance after the local claim expired. No done for the first.
+        s.wrote -= 30
+        s.claim["until"] -= 30
+        s.caught = s.heard_from = time.perf_counter()
+        if end == "space first":
+            v.realtime("transcript/delta", dict(role="user", delta=" "))
+        if end != "final only":
+            v.realtime("transcript/delta", dict(role="user", delta=" Find my"))
+            if end == "late old final":
+                v.realtime("transcript/done", dict(role="user", text=first))
+            assert s.raw == "Find my" and s.unsaid() == "Find my" and not s.taken
+        text = first + " " + next_ if end == "cumulative" else next_
+        v.realtime("transcript/done", dict(role="user", text=text))
+        assert s.recent[-1] == ("user", next_) and s.since == words.clean(next_)
+        hand(s, first)
+        assert s.jobs.empty()
+        hand(s, next_)
+        assert s.jobs.get_nowait()[1] == next_ and s.jobs.empty()
+    return True
+
+def a_spent_command_can_be_spoken_again():
+    s = fresh()
+    v = s.voice = Voice(s.on_voice)
+    v.start = lambda *args: None
+    s.ring_up("", None, [])
+    first = "Open Chrome"
+    for repeat in (False, True):
+        v.realtime("transcript/delta", dict(role="user", delta=first))
+        if repeat:
+            v.realtime("transcript/done", dict(role="user", text=first))
+        hand(s, first)
+        assert s.jobs.get_nowait()[1] == first and s.jobs.empty()
+        s.wrote -= 30
+        s.caught = s.heard_from = time.perf_counter()
+    return True
+
+def a_visible_result_retires_the_earlier_answer():
+    s, notes = fresh(), []
+    s.voice.know = notes.append
+    s.done_quietly("Open Chrome", "Opened Chrome.")
+    assert not s.told and len(notes) == 1
+    assert "Open Chrome" in notes[0] and "End any earlier unfinished answer" in notes[0]
+    return "Do not resume it unless the user asks" in notes[0] and "Stay silent until the next request" in notes[0]
+
+def a_spent_turn_keeps_a_real_continuation():
+    for fresh_onset in (True, False):
+        s = fresh()
+        v = s.voice = Voice(s.on_voice)
+        v.start = lambda *args: None
+        s.ring_up("", None, [])
+        first, rest = "Open Chrome", "and then find a lamp."
+        v.realtime("transcript/delta", dict(role="user", delta=first))
+        hand(s, first)
+        assert s.jobs.get_nowait()[1] == first
+        if fresh_onset:
+            s.heard_from = time.perf_counter()    # short pause
+        else:
+            s.wrote -= 30                        # long delivery delay, no speech
+        whole = first + " " + rest
+        v.realtime("transcript/delta", dict(role="user", delta=" " + rest))
+        assert s.raw == whole and s.unsaid() == rest
+        hand(s, whole)
+        assert s.jobs.get_nowait()[1] == rest and s.jobs.empty()
+        if s.quiet: s.quiet.cancel()
+    return True
+
 def short_command_runs_before_the_voice_passes_it_on():
     s, ran = tried(True); speaks(s, "Go to home"); time.sleep(.5); early_ = ran == [("Go to home", True)]; hand(s, "Go to home"); hear(s, "Go to home"); settle(.4); return early_ and len(ran) == 1
 def passed_on_while_it_is_being_tried():
@@ -2182,6 +2260,8 @@ TESTS += (a_pause_is_not_a_final_yes,)
 TESTS += (the_whole_answer_survives_a_pause,)
 TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a_clear_yes)
 TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
+TESTS += (a_spent_turn_without_a_final_does_not_take_the_next_request, a_spent_turn_keeps_a_real_continuation, a_visible_result_retires_the_earlier_answer)
+TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":
