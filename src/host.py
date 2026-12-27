@@ -329,14 +329,18 @@ class Host:
                 self.minds = {**self.minds, (kind, whose): own}
             return self.minds[kind, whose]
 
-    def forget(self, whose):
+    def forget(self, whose, *, finished=False):
         """This add-on is closed, and its conversations with it."""
         with OWN:
             gone = [m for k, m in self.minds.items() if k[1:] == (whose,)]
             self.minds = {k: m for k, m in self.minds.items() if k[1:] != (whose,)}
         for m in gone:
             m.over = True
-            m.close()
+            if finished and m.real is not None and not m.lock.locked():
+                # A completed answer can still have provider hooks finishing.
+                m.real.close()
+            else:
+                m.close()
 
     def screens(self):
         return screens()
