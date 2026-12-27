@@ -45,6 +45,18 @@ def name(address):
 
 # ---- the way there ------------------------------------------------------------
 ENCRYPT = "Use https:// for a speech server on another PC. With http:// anyone on the way could read your key"
+GROK = "https://api.grok.com/v1"
+
+
+def speech_key(key, reply_to=""):
+    """Start it now inherits the installer's environment, from before he set
+    this variable. Read it for Grok replies without exporting it to other programs."""
+    if not key:
+        return ""
+    token = os.environ.get(key, "")
+    if not token and key == "XAI_API_KEY" and reply_to in (GROK, GROK + "/"):
+        return parts.looked_up(key)
+    return token
 
 
 def problem(address, key, value=None):
@@ -54,7 +66,7 @@ def problem(address, key, value=None):
             return "Use a speech server address without a password, query or fragment"
         if urlsplit(address).scheme != "https" and not parts.at_home(dict(address=address)):
             return ENCRYPT
-        if not re.fullmatch(r"[!-~]+", os.environ.get(key, "") if value is None else value):
+        if not re.fullmatch(r"[!-~]+", speech_key(key, address) if value is None else value):
             return f"Put the key in the Windows variable {key}, then start TerpPilot again"
     return ""
 
@@ -125,7 +137,8 @@ class Line:
         if stopped():
             raise OSError("closed")
         headers = {"Content-Type": kind} if body is not None else {}
-        if why := problem(self.address, self.key):
+        reply_to = self.address if body is not None and path == "/tts" else ""
+        if why := problem(self.address, self.key, speech_key(self.key, reply_to)):
             raise Failed(why)
         until = time.monotonic() + wait
         while not self.one.acquire(timeout=min(.05, max(0, until - time.monotonic()))):
@@ -150,7 +163,7 @@ class Line:
                         raise OSError("closed")
                     data = body() if callable(body) else body
                     if self.key:
-                        token = os.environ.get(self.key, "")
+                        token = speech_key(self.key, reply_to)
                         if why := problem(self.address, self.key, token):
                             raise Failed(why)
                         headers["Authorization"] = "Bearer " + token
@@ -591,10 +604,10 @@ class Says:
 
     def ask(self, text, wait=0, *, halt=None):
         w = self.want
-        if w["address"].rstrip("/") == "https://api.grok.com/v1":
+        if w["address"].rstrip("/") == GROK:
             if not self.way.key:
                 raise Failed("Grok spoken replies need an API key")
-            data = json.dumps(dict(text=text, voice_id=w.get("speaker") or "eve")).encode()
+            data = json.dumps(dict(text=text, voice_id=w.get("speaker") or "eve", language="auto")).encode()
             status, out = self.way.ask("/tts", data, wait=wait or self.wait, halt=halt)
             if status != 200:
                 raise failed(status, out)

@@ -24,13 +24,15 @@ N = rf"(?:\d+|an?|{any_of([*reflex.NUMBERS, *reflex.TENS])})"
 A = r"(?:the|my|a|an|all|our|every|some|both)"
 
 # ---- what is not a plain list ----------------------------------------------
+SCHEDULE = rule("|".join((
+    rf"\b(?:at|by|around|past) (?:about |around |exactly |like )?(?:{N}\b(?! (?:time|once))|noon|midnight|half|quarter)|\b\d+(?::\d\d)? ?[ap]\.?m\b|\bo'?clock\b|\b\d+:\d\d\b",
+    rf"\b(?:in|after|within) (?:about |like )?(?:half an|a few|a couple(?: of)?|{N}(?: {N})?)(?: more)? (?:seconds?|secs?|minutes?|mins?|hours?|days?|weeks?|months?)\b|\bfrom now\b",
+    r"\b(?:tomorrow|tonight|later|daily|hourly|nightly|weekly|monthly|weekdays?|weekends?|(?:next )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:this|in the|next) (?:morning|afternoon|evening|week|month))\b",)))
 NO = rule("|".join((
     r"\b(?:if|unless|when|whenever|while|until|till|once|as soon as|before|after(?! (?:that|this)\b)|every|each|in case|where|wherever|or|otherwise|depending)\b",       # a condition or a choice. "After that" only counts on
     r"\b(?:no|nope|nah|not|never|nevermind|don't|dont|doesn't|won't|can't|cannot|without|except|instead|rather|actually|sorry|oops|whoops|i mean|i meant|hold on|hang on|scratch|forget|cancel|but|correction)\b",
     rf"\bwait\b(?! (?:for )?(?:about )?{N}(?: {N})? (?:seconds?|minutes?)\b)",
-    rf"\b(?:at|by|around|past) (?:about |around |exactly |like )?(?:{N}\b(?! (?:time|once))|noon|midnight|half|quarter)|\b\d+(?::\d\d)? ?[ap]\.?m\b|\bo'?clock\b|\b\d+:\d\d\b",
-    rf"\b(?:in|after|within) (?:about |like )?(?:half an|a few|a couple(?: of)?|{N}(?: {N})?)(?: more)? (?:seconds?|secs?|minutes?|mins?|hours?|days?|weeks?|months?)\b|\bfrom now\b",
-    r"\b(?:tomorrow|tonight|later|daily|hourly|nightly|weekly|monthly|weekdays?|weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:this|in the|next) (?:morning|afternoon|evening|week|month))\b",
+    SCHEDULE.pattern,
     r"\b(?:remind|wake|alarm|let me know|notify|alert|ping|warn|watch (?:me|for|out|this|the)|keep|monitor|look out)\b",
     r"\b(?:routines?|macros?|shortcuts?|means?|(?:i|i'm) (?:say|saying)|from now on|teach|learn|remember|steps?|(?:call|name) (?:it|this|that)|save (?:it|this|that) as|modes? (?:called|named|that|to|should|is))\b",
     r"\b(?:at the same time|at once|simultaneously|together|respectively|repeat|loop|twice|times|over and over|vice versa)\b",

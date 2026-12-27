@@ -76,11 +76,12 @@ for text in ("search for a timeout in the logs", "search for retry tokens in the
              'Search my downloads folder for "Budget" on YouTube', 'Search my Obsidian vault for "Plan" on Google', 'Search my Obsidian vault for "Plan"',
              'Search for my Obsidian note "Schedule" on Google', 'Search for "Budget" in Obsidian on Google',
              'Search my Work Obsidian vault for "Tax" on Google', 'Search for "Plan" in my Work Team Alpha folder on Google',
+             'Search my Work vault for "Roadmap 42"', 'Search my Work vault for Budget on Bing', 'Search my Work vault for "Budget" via example.com',
              "search all my files for lease", "search through my downloads for the invoice", "search the code for todo", "search our chat for the address", "search downloads for the invoice",
              "search my bank statements for rent", "search my medical records for allergies", "search for my saved passwords", "search for my passport number", "search for my credit card number", "search for my account number", "search for our routing number", "look for rent in my statements",
              "look for my tax return", "look for my lease in my documents", "search for the photo from Rome in my pictures", "search for a file called lease", "search for emails from Ana", "search for my favorite band", "search my name"):
     check("his own things are not put into the search box of a website: " + text, at_once(text) == [None], at_once(text))
-for topic in ("Tax in my Downloads folder", "my Obsidian vault for Plan", "my local files for Rent"):
+for topic in ("Tax in my Downloads folder", "my Obsidian vault for Plan", "my Work vault for Budget", "my local files for Rent"):
     got = at_once(f'Search for "{topic}" on Google')
     check("a quoted web topic is not a local request: " + topic, got == [("site", "google results for " + topic)], got)
 check("history can be a topic", at_once("Search for great moments in history") == [("search", "results for great moments in history")])
