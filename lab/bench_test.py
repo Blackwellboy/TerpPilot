@@ -27,6 +27,92 @@ class Office:
     def close(self): pass
 
 
+def update_controls():
+    process = SimpleNamespace(pid=41, poll=lambda: None)
+    dialog = dict(title="Update available", pid=41, window_id=7, minimized=False)
+    others = [dict(dialog, pid=42), dict(dialog, title="Photo Albums")]
+    install = dict(role="Button", label="Install now", enabled=True)
+    later = dict(install, label="Later")
+    ticks, reads = [], []
+    def at(x):
+        assert x == dialog
+        reads.append(x)
+        rows = [{1: install}, {1: install, 2: dict(later, enabled=False)},
+                {1: dict(install, seen=True), 2: later}, {1: install, 2: later}]
+        return SimpleNamespace(read=lambda: SimpleNamespace(title=x["title"], rows=rows[len(reads) - 1]))
+    desk = SimpleNamespace(windows=lambda: others + ([dialog] if ticks else []), at=at)
+    old = bench.time
+    bench.time = SimpleNamespace(monotonic=lambda: len(ticks) / 10, sleep=ticks.append)
+    try:
+        check("only the practice dialog with both enabled native buttons is ready",
+              bench.update_dialog(desk, process) == 7 and len(reads) == 4 and len(ticks) == 4)
+        desk.windows = lambda: others
+        ticks.clear()
+        try:
+            bench.update_dialog(desk, process)
+        except RuntimeError as e:
+            check("missing practice dialog fails setup within the deadline", 0 < len(ticks) <= 50 and "Update available" in str(e))
+        else:
+            check("a different process cannot supply the dialog", False)
+    finally:
+        bench.time = old
+
+
+update_controls()
+
+
+def update_deadline():
+    process = SimpleNamespace(pid=41, poll=lambda: None)
+    dialog = dict(title="Update available", pid=41, window_id=7, minimized=False)
+    buttons = {i: dict(role="Button", label=name, enabled=True) for i, name in enumerate(("Install now", "Later"))}
+
+    def run(duration, *, listing=500, slow=False, overrun=0):
+        now, scans = 0, []
+        def advance(ms):
+            nonlocal now
+            now += ms
+        def windows():
+            advance(listing)
+            return [dialog]
+        def call(tool, *, timeout_ms):
+            assert tool == "get_window_state" and timeout_ms > 0
+            scans.append(timeout_ms)
+            advance(min(duration, timeout_ms) + overrun)
+            return buttons if duration <= timeout_ms else {}
+        class Window:
+            title = dialog["title"]
+            def read(self):
+                self.rows = self.hands.call("get_window_state", timeout_ms=6000 if slow else 2000)
+                if not slow and not self.rows:        # Window.patiently retries a timed-out scan
+                    self.rows = self.hands.call("get_window_state", timeout_ms=6000)
+                return self
+        hands = SimpleNamespace(call=call)
+        def at(x):
+            w = Window()
+            w.hands = hands
+            return w
+        desk = SimpleNamespace(hands=hands, windows=windows, at=at)
+        old = bench.time
+        bench.time = SimpleNamespace(monotonic=lambda: now / 1000, sleep=lambda s: advance(round(s * 1000)))
+        try:
+            return bench.update_dialog(desk, process), scans, now
+        except RuntimeError as e:
+            if "Update available" not in str(e): raise
+            return None, scans, now
+        finally:
+            bench.time = old
+
+    check("the second scan can still finish before the deadline", run(2400) == (7, [2000, 2500], 4900))
+    check("the retry cannot spend a fresh six seconds", run(6000) == (None, [2000, 2500], 5000))
+    check("a timeout right at the deadline leaves no retry", run(3000, listing=3000) == (None, [2000], 5000))
+    check("even a previously slow window gets only the remaining time", run(4500, slow=True) == (None, [4500], 5000))
+    check("a driver that returns late cannot supply the buttons", run(4400, slow=True, overrun=200) == (None, [4500], 5100))
+    check("no scan starts when listing windows took the whole budget", run(1, listing=5000) == (None, [], 5000))
+
+
+update_deadline()
+
+
 class Does(bench.Nobody):
     """Does this, one thing for each time it is spoken to."""
     def __init__(self, *steps): self.steps, self.heard = list(steps), []

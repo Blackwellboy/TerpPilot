@@ -155,6 +155,8 @@ Sending, posting, buying and deleting wait for your yes. Say it, or click it. [W
 
 Most of these need no AI model. Where a page is not clear, the brain looks at it instead. They were tried on practice pages, so a real shop can still surprise it.
 
+- "Use web search to explain how to reset the Windows print queue." For a standalone question like this, TerpPilot checks the model you chose and tells you when the lookup starts. It can send the question and your configured town without opening a browser or including your recent conversation. If the service doesn't confirm a search, TerpPilot tells you it couldn't verify the answer. You can still ask for general guidance without a search.
+
 - "No cookies." It turns the cookie notice down, also when the no is hidden in its settings. If you can only accept, it leaves the notice alone.
 - "Search this site for red shoes." It uses the site's own search box.
 - "Cheapest first." "Only show size 42." "Under 50 dollars." "Clear all filters." It uses the shop's own sorting and filters.
@@ -292,6 +294,7 @@ With the add-on **home** and [your own Home Assistant](HOME.md): "Turn off the o
 More: [Windows, files and clips](PC.md).
 
 - "Find the PDF I downloaded yesterday." "Find the document about the lease."
+- "Search my Work vault for Roadmap 42." This looks for a Markdown filename in one local folder. It works with a local Obsidian vault. It leaves the notes closed. If two folders have the same name, say "Find the Markdown note Roadmap 42 in Documents/Work." Hidden folders and files are skipped. A large or partly offline vault may need a smaller, fully local folder.
 - "Clean up my downloads." You see the plan first. "Put my downloads back."
 - "Save this layout as my streaming setup." "Put up my streaming setup."
 - "Take a screenshot of this window."
