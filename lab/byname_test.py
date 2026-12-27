@@ -207,37 +207,51 @@ def approval_rows():
 def approval_text():
     """The program calls every row App.Person. Only unnumbered Text in the tree says whose it is."""
     class People(Shelf):
-        def __init__(self, names, change):
-            super().__init__([r for n in range(len(names)) for r in (["ListItem", "App.Person", True, None], ["Button", "Delete", True, 2 * n])])
+        def __init__(self, names, change, box):
+            rows = []
+            for _ in names:
+                i = len(rows)
+                rows.append(["ListItem", "App.Person", True, None])
+                if box: rows.append([box, "Details", True, i])
+                rows.append(["Button", "Delete", True, i])
+            super().__init__(rows)
+            self.box, self.width = box, 3 if box else 2
             self.title, self.people, self.change, self.reads = "People", names, change, 0
         def read(self):
             super().read()
             self.reads += 1
             if self.change == "before" and self.reads == 2: self.people = ["Bo"]
+            if self.change == "sort" and self.reads == 2: self.people = self.people[::-1]
             self.labels, lines = list(self.people), ['- Window "People"']
             for n, person in enumerate(self.labels):
-                i = 2 * n
-                self.rows[i]["depth"], self.rows[i + 1]["depth"] = 1, 2
-                lines.extend([f'  - [{i}] ListItem "App.Person" [actions=[invoke]]', f'    - Text "{person}"', f'    - [{i + 1}] Button "Delete" [actions=[invoke]]'])
+                i = self.width * n
+                button = i + self.width - 1
+                self.rows[i]["depth"], self.rows[button]["depth"] = 1, 2
+                lines.append(f'  - [{i}] ListItem "App.Person" [actions=[invoke]]')
+                if self.box:
+                    self.rows[i + 1]["depth"] = 2
+                    lines.append(f'    - [{i + 1}] {self.box} "Details" [actions=[invoke]]')
+                lines.extend(["  " * bool(self.box) + f'    - Text "{person}"', f'    - [{button}] Button "Delete" [actions=[invoke]]'])
             self.tree = "\n".join(lines)
             self.text = "\n".join([r["label"] for r in self.rows.values()] + self.labels)
             return self
         def call(self, tool, **a):
             if "element_token" in a:
                 i = int(a["element_token"].partition(":")[2])
-                self.did.append((i, self.labels[i // 2]))
+                self.did.append((i, self.labels[i // self.width]))
             return dict(ok=True, ms=1, text="", data={})
 
-    def attempt(names, change=""):
-        w, asked, said = People(names, change), [], []
+    def attempt(names, change="", box=""):
+        w, asked, said = People(names, change, box), [], []
         def approve(what, chosen):
             asked.append((what, chosen))
             if change == "during": w.people = ["Bo"]
             return True
-        brain = Brain(f"click {2 * len(names) - 1}\nlook", 'fail "stop"')
+        target = 0 if change == "sort" else len(names) - 1
+        brain = Brain(f"click {w.width * (target + 1) - 1}\nlook", 'fail "stop"')
         L = pilot.TerpPilot(w, brain, approve, lambda kind, **f: kind == "repair" and said.append(f["why"]))
         L.services = dict(pc=lambda step, w: None)
-        L.run(f"Delete {names[-1]}", w, 5)
+        L.run(f"Delete {names[target]}", w, 5)
         return w.did, asked, said
 
     did, asked, said = attempt(["Ada"], "before")
@@ -248,6 +262,13 @@ def approval_text():
     check("two unchanged App.Person rows: the question and the press both name Bo", asked == [("Delete", ["Bo"])] and did == [(3, "Bo")] and not said, (did, asked, said))
     did, asked, said = attempt(["Ada"])
     check("one unchanged App.Person row: the approved press still reaches Ada", len(asked) == 1 and did == [(1, "Ada")] and not said, (did, asked, said))
+    for box in ("Group", "Pane"):
+        did, asked, said = attempt(["Ada"], "before", box)
+        check(f"inside a numbered {box}: Ada became Bo before approval, no question and no press", not asked and not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada"], "during", box)
+        check(f"inside a numbered {box}: Ada became Bo during approval, no second question and no press", len(asked) == 1 and not did and said, (did, asked, said))
+        did, asked, said = attempt(["Ada", "Bo"], "sort", box)
+        check(f"inside a numbered {box}: after sorting, ask about Ada and follow her from 2 to 5", asked == [("Delete", ["Ada"])] and did == [(5, "Ada")] and not said, (did, asked, said))
 
 
 def in_numbers():

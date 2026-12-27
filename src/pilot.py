@@ -834,6 +834,31 @@ def twins(window, row):
     return [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]
 
 
+def line_text(tree, rows, same, high):
+    """Unnumbered names inside a row, even through a numbered Group or Pane."""
+    lines = alike.Lines(tree or "", rows)
+    labels = {}
+    for n, item in enumerate(lines.all):
+        if item["role"] != "Text" or item["id"] is not None or not item["name"]:
+            continue
+        for up in lines.path(n):
+            parent = lines.all[up]
+            if parent["role"] in ROWS:
+                if parent["id"] is not None:
+                    labels.setdefault(parent["id"], []).append(item["name"])
+                break
+            if up != n and (parent["role"] in alike.CLOSED or parent["role"] in alike.FIELDS or parent["role"] == "Window"):
+                break       # a control's own caption, or a different window
+
+    def owner(i):
+        for _ in range(high):
+            i = rows[i].get("parent_index")
+            if i not in rows:
+                return None
+        return i
+    return {i: labels.get(owner(i), []) for i in same}
+
+
 def line_mate(then, now, id, before_tree="", after_tree=""):
     """The same button stands on every line, and in a normal window its number is only its place: after a line came or went, that is the button of another line.
     then, now: the rows as the brain saw them, and as they are. Gives the number of the one that stands with the same things as then, nothing if that does not tell them apart, and False if the one that was meant is certainly not there."""
@@ -874,29 +899,8 @@ def line_mate(then, now, id, before_tree="", after_tree=""):
             # The driver's numbered rows may only say App.Person. The name
             # can be a plain Text child with no control number of its own.
             if '- Text "' in (before_tree or "") or '- Text "' in (after_tree or ""):
-                def unnumbered(tree, rows, some):
-                    lines = alike.Lines(tree or "", rows)
-                    labels = {}
-                    for n, item in enumerate(lines.all):
-                        if item["role"] == "Text" and item["id"] is None and item["name"]:
-                            for up in lines.path(n):
-                                parent = lines.all[up]
-                                if parent["role"] in ROWS:
-                                    if parent["id"] is not None:
-                                        labels.setdefault(parent["id"], []).append(item["name"])
-                                    break
-                                if parent["id"] is not None:
-                                    break       # a control's own caption
-                    def owner(i):
-                        for _ in range(high):
-                            i = rows[i].get("parent_index")
-                            if i not in rows:
-                                return None
-                        return i
-                    return {i: labels.get(owner(i), []) for i in some}
-
-                first = unnumbered(before_tree, then, was)
-                last = unnumbered(after_tree, now, hits)
+                first = line_text(before_tree, then, was, high)
+                last = line_text(after_tree, now, hits, high)
                 if first[id] or any(last.values()):
                     if not first[id]:
                         return False
