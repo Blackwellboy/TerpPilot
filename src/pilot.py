@@ -1677,6 +1677,8 @@ class TerpPilot:
         if at is None and same:                 # nothing tells them apart, so it is the only one, or the one with the same number
             at = id if id in same else same[0] if len(same) == 1 else False
         if at is None or at is False:
+            if not same and (now := window.rows.get(id)) and now["role"] == then[id]["role"] and now.get("label") != then[id].get("label"):
+                raise Stop(f"that control now says {now.get('label')!r}")
             raise Stop("the lines moved, and it is not certain any more which one that number means" if same else "that control is gone")
         return at
 
@@ -1877,9 +1879,13 @@ class TerpPilot:
             getattr(window, "reach", bool)(row)     # raises if something lies over it: then there is nothing to ask him yet
         if what:
             time.sleep(.06)
-            then = window.rows
+            native_row = row and not page and not painted and not getattr(window, "term", None)
+            if native_row:
+                # Unnumbered text distinguishes lines with the same program name.
+                # A driver can also replace individual entries in the original dictionary.
+                tree, then = getattr(window, "tree", ""), {i: dict(r) for i, r in window.rows.items()}
             seen = shown()
-            if row and not page and not painted and not getattr(window, "term", None):       # that was a new look, and its numbers are not those of the last one: without this he says yes to Send, and what stands there by now is pressed
+            if native_row and (then != window.rows or tree != getattr(window, "tree", "")):
                 step = dict(step, id=self.moved(then, window, step["id"]))
             chosen = [e.get("label") for e in window.rows.values() if e.get("selected") and e["role"] in ("ListItem", "DataItem", "TreeItem")]
             if page and do == "click" and effects.effect(row.get("label")) == "delete":
