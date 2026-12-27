@@ -196,13 +196,15 @@ _HALF = re.compile(r"(?i)(?:\.\.+|…)\W*$|\b(?:and|or|but|so|because|then|to|th
 _WISH = re.compile(r"(?i)^\W*i(?:['’]d like| want| need| would like)\b")
 _TELLING = re.compile(r"(?i)^\W*(?:(?:so|well|okay|ok|and|hey|um|also|but)\W+)*(?:i|i['’]m|i['’]ve|i['’]ll|we|we['’]re|we['’]ve|my|our|there['’]s|there|it|it['’]s|he|she|they|this|that|the|actually|basically)\b")
 _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
-_FRAME = r"(?:(?:can|could|would|will) you|would you mind|i (?:want|need) you(?: to)?|how about)"
+_FRAME = r"(?:(?:can|could|would|will) you|are you able to|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
 _QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
 _RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
+_LOOKUP = re.compile(_BEFORE_VERB + r"(?:find|locate|look (?:up|for)|search for|show me)\b")
+_NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic)$")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
@@ -227,14 +229,33 @@ def starter(text: str) -> bool:
     return bool(_STARTER.fullmatch(clean(text)) and not _QUOTE.search(text))
 
 
+def search_fragment(text: str) -> bool:
+    """An empty search or a qualifier whose noun is still to come."""
+    line = clean(text)
+    lookup = _LOOKUP.match(line)
+    if _QUOTE.search(text):
+        return False
+    if lookup and lookup.end() == len(line):
+        return True
+    missing = _NEEDS_NOUN.search(line)
+    if not missing:
+        return False
+    # A separate recognition can start mid-comparison. Don't treat the
+    # content of another order (notably typing or reminders) as a search.
+    if lookup or not missing.start():
+        return True
+    comparison = re.search(r"\b(?:instead of|rather than) ", line)
+    return bool(comparison and not (_ANEW.match(line) or _OTHER_ORDER.match(line) or _RESTART.match(line)))
+
+
 def waiting_for_more(text: str) -> bool:
     """A lead-in or a request still waiting for its subject, even after a full stop."""
-    return starter(text) or bool(_MISSING.fullmatch(clean(text)) and not _QUOTE.search(text))
+    return starter(text) or search_fragment(text) or bool(_MISSING.fullmatch(clean(text)) and not _QUOTE.search(text))
 
 
 def continuable(text: str) -> bool:
     """A phrase that whole() can join to the next one."""
-    return waiting_for_more(text) or bool(_BEGUN.fullmatch(clean(text)))
+    return waiting_for_more(text) or bool(_BEGUN.fullmatch(clean(text)) and not _QUOTE.match(text.lstrip()))
 
 
 def typing_start(text: str) -> str | None:
@@ -263,7 +284,11 @@ def whole(begun: str, rest: str) -> str:
     before, after = clean(begun), clean(rest)
     first = begun.strip().strip(" .,…!?:;-–—")
     if waiting_for_more(begun):
-        if not after or is_stop(rest) or is_goodbye(rest) or verdict(rest):
+        lookup = search_fragment(begun)
+        # In a search "X instead of Y" is a comparison. "No, Y instead"
+        # is still a correction. Approval questions never go through whole().
+        comparison = lookup and " instead of " in after and AGAINST.intersection(words(rest)) == {"instead"}
+        if not after or is_stop(rest) or is_goodbye(rest) or (verdict(rest) and not comparison):
             return rest
         missing = _MISSING.fullmatch(before)
         # A verb after "Remind me tomorrow" is normally the reminder,
@@ -271,7 +296,9 @@ def whole(begun: str, rest: str) -> str:
         reminder = bool(missing and missing["reminder"])
         if _RESTART.match(after) and not (reminder and re.match(r"^(?:type|write)\b", after)):
             return rest
-        if missing and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
+        if (missing or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
+            if _NEEDS_NOUN.search(before) and re.match(r"^search\b", after):
+                return first + " " + rest.strip()  # "a basic ... search"
             return first + " to " + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun

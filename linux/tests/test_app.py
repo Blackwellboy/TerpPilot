@@ -864,6 +864,50 @@ def _paused_type(change, prefix, final, written):
         assert not original.reads and not twin.reads
 
 
+@pytest.mark.parametrize("change", ["none", "slow final", "cancel", "correct", "expire", "switch brain", "clear", "guest"])
+def test_thinking_pauses_keep_only_this_request(monkeypatch, change):
+    from types import SimpleNamespace
+    from terp import app
+
+    now = 100.
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=Pilot(), routine=lambda _: None,
+                                  later=lambda _: None, hush=lambda: None, clear_history=lambda: None, brains=Brains()))
+    a.open, a.phase = True, "listening"
+    a._do = lambda fn, *args: fn(*args)
+    sent = []
+    a._begin = lambda n, quick=False: sent.append((n.goal, quick))
+    for fragment in ("Are you able to find?", "A specific.", "12 gig GPU instead of just doing a basic."):
+        a._half(fragment)
+        say(a, fragment)
+        now += 7   # longer than the recognizer's silence limit, shorter than the owner's reply window
+        a._tick()
+        assert a.begun and not sent and not a.parts.voice.said and not a.talk_
+    if change == "cancel":
+        say(a, "Cancel")
+    elif change == "expire":
+        now += 6
+        a._tick()
+    elif change == "switch brain":
+        a.changed({"brain"})
+    elif change == "clear":
+        a.clear_history()
+    elif change == "guest":
+        a.request("read the time", source="codex")
+        assert sent.pop() == ("read the time", False)
+    rest = "Actually, open Notes" if change == "correct" else "search online?"
+    if change == "slow final":
+        a.voice_is("hearing")
+        a.heard(rest, False)
+        now += 7
+        a._tick()
+        a.heard(rest, True)
+    else:
+        say(a, rest)
+    expected = "Are you able to find A specific 12 gig GPU instead of just doing a basic search online?"
+    assert sent == [(expected if change in ("none", "slow final") else rest, False)] and not a.begun
+
+
 def test_two_pauses_before_the_app_name(terp):
     call(terp)
     say(terp, "I want you")

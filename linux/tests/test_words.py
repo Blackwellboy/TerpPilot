@@ -187,6 +187,16 @@ def test_want_you_to_across_pauses():
     assert words.whole("I want you to open", "don't open Notes") == "don't open Notes"
 
 
+@pytest.mark.parametrize("lead", ["Are you able to find?", "Can you find a specific.", "A particular…",
+                                  "Look for a different", "12 gig GPU instead of just doing a basic"])
+def test_search_lacks_an_object(lead):
+    assert words.continuable(lead) and words.stump(lead)
+    assert words.whole(lead, "graphics card") == lead.rstrip("?.…") + " graphics card"
+    for other in ("Stop", "Cancel", "Actually, open Notes", "Remind me tomorrow to call Ada", "What time is it?", "yes"):
+        assert words.whole(lead, other) == other
+    assert not words.continuable("Type " + lead) and not words.continuable(f"“{lead}”")
+
+
 @pytest.mark.parametrize("rest", ["Stop.", "Cancel!", "never mind", "hang up", "yes", "no", "don't open Notes", "What time is it?", "Could you open Files?", "Type “Stop.”"])
 def test_new_words_replace_the_lead_in(rest):
     assert words.whole("I want you", rest) == rest

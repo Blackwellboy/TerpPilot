@@ -36,12 +36,15 @@ def test_more_to_come(text):
 
 
 @pytest.mark.parametrize("text", ["I want you.", "Can you?", "How about?", "Could you please…", "Would you mind?",
+                                  "Are you able to find?", "A specific.", "12 gig GPU instead of just doing a basic",
                                   "Play a song by.", "Can you play music by?", "Remind me tomorrow."])
 def test_pause_before_a_request(text):
     assert 1.5 < ears.patience(text) <= 2
 
 
 @pytest.mark.parametrize("text", ["I want you to open Notes.", "Can you open Notes?", "How about tomorrow?", "Type I want you.", "Cancel!",
+                                  "Are you able to find a specific GPU?", "Remind me tomorrow to find a specific GPU.",
+                                  "Remind me tomorrow to learn BASIC.", "Open Basic.", "Type a specific.",
                                   "Play.", "Play music.", "Play a song by Adele.", "Who is this song by?", "Who’s it by?", "When is it due by?",
                                   "Would you mind pausing that?", "Remind me tomorrow to call Ada.", "Type play music by."])
 def test_complete_requests_stay_quick(text):
@@ -242,6 +245,7 @@ def test_waits_when_it_trails_off(hearing):
 
 
 @pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?"),
+                                           ("Are you able to find?", "Are you able to find a GPU?"),
                                            ("Play a song by.", "Play a song by Adele."), ("Remind me tomorrow.", "Remind me tomorrow to call Ada.")])
 def test_continues_after_a_pause(hearing, lead, complete):
     e, got = hearing(lambda s: lead if s < 2 else complete)
@@ -254,6 +258,32 @@ def test_a_lead_in_is_eventually_final(hearing):
     e, got = hearing(lambda s: "Can you?")
     feed(e, sound(.5, .0005) + sound(.8, .1) + sound(2.5, .0005))
     assert until(lambda: [x for x in got if x[1]]) == [("Can you?", True)]
+
+
+def test_search_across_separate_final_reads(hearing):
+    """The recognizer still flushes on silence. Only the app joins the words."""
+    from terp.app import Assistant
+    app = Assistant(SimpleNamespace(settings={}, services=None, voice=None, pilot=None, routine=lambda _: None))
+    app.open, app.phase = True, "listening"
+    dispatched = []
+    app._begin = lambda n, quick=False: dispatched.append(n.goal)
+    phrase = ""
+    e, got = hearing(lambda _: phrase)
+    feed(e, sound(.4, .0005))
+    heard = e.heard
+
+    def deliver(text, final):
+        app._heard(text, final, time.time())
+        heard(text, final)
+
+    e.heard = deliver
+    for phrase in ("Are you able to find?", "A specific.", "12 gig GPU instead of just doing a basic.", "web search?"):
+        got.clear()
+        feed(e, sound(.6, .1) + sound(2.6, .0005))
+        assert until(lambda: (phrase, True) in got)
+        if phrase != "web search?":
+            assert app.begun and not dispatched
+    assert dispatched == ["Are you able to find A specific 12 gig GPU instead of just doing a basic web search?"]
 
 
 def test_only_noise_in_it(hearing):

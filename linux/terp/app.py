@@ -20,6 +20,7 @@ from .core import Halt, Outcome, Step, Trouble, cut, flat
 log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
 COLD_PUSH = 30              # maximum wait for the first local model and its first result
+CONTINUE = 12               # maximum gap between parts of a request
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
 BY_HAND = "Click Yes or run terppilot yes in your terminal."
@@ -343,6 +344,7 @@ class Assistant:
     def clear_history(self) -> None:
         def go() -> None:
             self.talk_ = []
+            self._forget_search()
             self.chess_report = ""
             self._report_job = None
             if self.parts.pilot:
@@ -416,6 +418,7 @@ class Assistant:
                 self.sub = BY_HAND
             if any(BRAIN.fullmatch(n) for n in names):
                 self.talk_ = []                             # what was said to one brain is not passed on to another
+                self._forget_search()
             if "speaks" in names and not self.settings.get("speaks"):
                 self._voice("hush")
         self._do(go)
@@ -629,6 +632,7 @@ class Assistant:
         monitoring = any(getattr(w, "repeat", False) for w in self.watches)
         if words.is_stop(text) and (self.busy or self.trial or rolling or self.speaking or monitoring) or rolling and words.is_enough(text):
             self.partial = ""
+            self._forget_search()
             self._voice("hush")
             if self.parts.pilot:
                 self.parts.pilot.drop_side()
@@ -652,6 +656,7 @@ class Assistant:
         if not p or words.mode(text) or words.is_goodbye(text) or self.parts.routine(text):
             return
         if p.chooses(text) or not p.may_choose(text) and reflex.shaped(text):
+            self._forget_search()
             self.tried = text
             self._begin(Next(text), quick=True)
 
@@ -678,15 +683,22 @@ class Assistant:
                 return re.sub(r"^\W*(?:(?:and|then|also)\b\W*)*", "", " ".join(now[n:]), flags=re.I)
         return text
 
+    def _forget_search(self) -> None:
+        """Don't carry unfinished search terms across a change of context."""
+        from . import words
+        if self.begun and words.search_fragment(self.begun[0]):
+            self.begun = None
+
     def _begun(self, text: str, typed: bool = False, at: float = 0.0) -> str:
         """ "Open", a pause, "the browser": one request."""
         from . import words
         if self.begun and typed == self.begun[2]:
             elapsed = time.monotonic() - self.begun[1]
-            # A long literal can cross the timeout between preview and final.
-            if not typed and (start := at or self.began) and words.typing_start(self.begun[0]):
+            # Count the pause, not time spent speaking or transcribing the reply.
+            if (not typed and (start := at or self.began)
+                    and (words.typing_start(self.begun[0]) or words.search_fragment(self.begun[0]))):
                 elapsed -= max(0, time.time() - start)
-            if elapsed < 12:
+            if elapsed < CONTINUE:
                 return words.whole(self.begun[0], text)
         return text
 
@@ -750,7 +762,7 @@ class Assistant:
         # Join only the owner's words from the same input. A routine, the
         # private return phrase and other programs each stand on their own.
         if not (self.locked or self.closing or self._returning(n) or self.parts.routine(t)):
-            n.goal = self._begun(t, typed)
+            n.goal = self._begun(t, typed, at)
             pending = words.continuable(n.goal)
             target = None
             if pending and words.typing_start(n.goal):
@@ -773,6 +785,8 @@ class Assistant:
         return (self.speaking or time.time() - self.quiet_since < .4 or 0 < at < self.quiet_since) and set(words.clean(t).split()) <= ours
 
     def _request(self, n: Next) -> None:
+        if not n.direct:
+            self._forget_search()
         if self.phase == "holding" and n.source == "you" and not n.done:
             return
         if self.dictating and n.source == "you":
@@ -1219,6 +1233,7 @@ class Assistant:
     def _ask(self, question: str, reply: Callable[[bool], None]) -> None:
         if self.halting or self.closing or self.locked or not self.job:
             return reply(False)
+        self._forget_search()
         if self.job.source != "you":
             question = f"Another program on this PC ({cut(flat(self.job.source), 30)}) asked for this. {question}"
         if self.trial:
@@ -1263,6 +1278,8 @@ class Assistant:
 
     def _tick(self) -> None:
         now, wall = time.monotonic(), time.time()
+        if self.begun and not self.began and not self.partial and now - self.begun[1] >= CONTINUE:
+            self.begun = None
         if self.watches and not self.looking and not self.locked and now - self.looked_at > 2:
             self._look_out()
         if self.undoable and wall - self.undo_at > 9:
