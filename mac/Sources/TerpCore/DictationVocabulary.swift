@@ -79,6 +79,90 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
         lists[language] ?? []
     }
 
+    // Manage the same rows as Settings. Never interpret ordinary editing
+    // requests ("replace Alice with Bob") as changes to future dictation.
+    public enum Command: Equatable, Sendable {
+        case save(term: String, spoken: String)
+        case forget(String)
+        case list, withdrawn, invalid
+    }
+
+    private static let enSave = Rule(#"(?:learn|remember) (?:the |custom )?(?:word|term|name) (.+)"#, .caseInsensitive)
+    private static let deSave = Rule(#"(?:lerne|merk(?:e)? dir) (?:das wort|den begriff|den namen) (.+)"#, .caseInsensitive)
+    private static let enForget = Rule(#"forget (?:the |custom )?(?:word|term|correction|name) (.+)"#, .caseInsensitive)
+    private static let deForget = Rule(#"vergiss (?:das wort|den begriff|die korrektur|den namen) (.+)"#, .caseInsensitive)
+    private static let enCorrection = Rule(#"in (?:my |the )?vocabulary[,:]? (?:replace|correct) (.+?) (?:with|to) (.+)"#, .caseInsensitive)
+    private static let deCorrection = Rule(#"im (?:wörterbuch|wortschatz)[,:]? (?:ersetze|korrigiere) (.+?) (?:durch|zu|mit) (.+)"#, .caseInsensitive)
+    private static let enMeaning = Rule(#"when i say (.+?),? i mean (.+)"#, .caseInsensitive)
+    private static let deMeaning = Rule(#"wenn ich (.+?) sage,? meine ich (.+)"#, .caseInsensitive)
+    private static let editing = Rule(#"\b(?:this|that|it|text|line|sentence|paragraph|selection|everything|all|das|dies|diesen|diese|dieser|dieses|zeile|satz|absatz|auswahl|alles|markierung)\b"#, .caseInsensitive)
+    private static let enList = Rule(#"what custom words do you know|(?:show|list) (?:my )?custom words"#, .caseInsensitive)
+    private static let deList = Rule(#"welche eigenen wörter kennst du|zeige meine eigenen wörter|welche wörter hast du dir gemerkt"#, .caseInsensitive)
+    private static let withdrawn = Rule(#"(?:^|[\s,.;!?…—–])(?:never ?mind|forget (?:it|that|about it)|cancel(?: that)?|scrap that|scratch that|stop|stopp|abbrechen|doch nicht|vergiss (?:es|das))(?: (?:please|sorry|thanks|bitte|danke))?$"#, .caseInsensitive)
+
+    public static func command(_ raw: String, for language: Tongue) -> Command? {
+        guard language == .en || language == .de else { return nil }
+        let de = language == .de
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).trimmingCharacters(in: .whitespaces)
+        if (de ? deList : enList).full(text) != nil { return .list }
+        func edit(_ action: Command) -> Command {
+            if withdrawn.has(text) { return .withdrawn }
+            return raw.contains("?") ? .invalid : action
+        }
+        func name(_ s: String) -> String {
+            s.trimmingCharacters(in: CharacterSet(charactersIn: "\"„“”«» "))
+        }
+        if let word = (de ? deSave : enSave).full(text)?[1] { return edit(.save(term: name(word), spoken: "")) }
+        if let word = (de ? deForget : enForget).full(text)?[1] { return edit(.forget(name(word))) }
+        if let match = (de ? deCorrection : enCorrection).full(text), let heard = match[1], let term = match[2] {
+            return edit(.save(term: name(term), spoken: name(heard)))
+        }
+        // A conversational explanation like “when I say that, I mean …”
+        // isn't permission to remember a sentence.
+        if let match = (de ? deMeaning : enMeaning).full(text), let heard = match[1], let term = match[2],
+           !editing.has(heard), heard.split(separator: " ").count <= 5, term.split(separator: " ").count <= 5 {
+            return edit(.save(term: name(term), spoken: name(heard)))
+        }
+        return nil
+    }
+
+    /// Only an explicit Settings toggle enables management. Replies contain
+    /// no saved terms. Open the existing local editor for the actual list.
+    public enum Display: Equatable, Sendable {
+        case settings, notice(String)
+    }
+
+    public mutating func manage(_ command: Command, for language: Tongue, direct: Bool) -> Display {
+        let de = language == .de
+        guard direct, language == .en || de, enabled else {
+            return .notice(de ? "Verwalte dein Diktatwörterbuch in den Einstellungen." : "Manage dictation vocabulary in Settings.")
+        }
+        let invalid = Display.notice(de ? "Prüfe den Eintrag in den Einstellungen." : "Check the entry in Settings.")
+        switch command {
+        case .list: return .settings
+        case .withdrawn: return .notice(de ? "Abgebrochen." : "Canceled.")
+        case .invalid: return invalid
+        case .save(let term, let spoken):
+            // Keep control-like names editable in Settings, away from spoken commands.
+            for name in [term, spoken] where !name.isEmpty {
+                if language.isStopRequest(name) || language.verdict(name) != nil ||
+                    ["allow", "erlauben"].contains(name.lowercased()) { return invalid }
+            }
+            do { try add(term: term, spoken: spoken, for: language) }
+            catch { return invalid }
+            return .notice(de ? "Im Diktatwörterbuch gespeichert." : "Saved to dictation vocabulary.")
+        case .forget(let name):
+            let matches = entries(for: language).filter {
+                !$0.spoken.isEmpty && $0.spoken.caseInsensitiveCompare(name) == .orderedSame ||
+                    $0.term.caseInsensitiveCompare(name) == .orderedSame
+            }
+            guard matches.count == 1, let entry = matches.first else { return invalid }
+            remove(id: entry.id, for: language)
+            return .notice(de ? "Aus dem Diktatwörterbuch entfernt." : "Removed from dictation vocabulary.")
+        }
+    }
+
     /// On-device recognition hints for the selected language only.
     public func hints(for language: Tongue) -> [String] {
         guard enabled, let items = lists[language], !items.isEmpty else { return [] }

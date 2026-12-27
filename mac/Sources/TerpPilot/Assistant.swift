@@ -1116,6 +1116,8 @@ struct MCPSession {
         // A translated example can mean something different from its first verb.
         // Let the normal commit path check dictation and approvals before resolving it.
         if Sayings.resolve(t, language: tongue) != t { return }
+        // Wait through the pause in “Remember the word …, never mind”.
+        if DictationVocabulary.command(t, for: tongue) != nil { return }
         if Reflexes.wantsCountOnScreen(t) { return }
         if pilot.continuesPlan(t) { return }       // "keep going … down" may still become a scroll
         if services.routine(for: t) != nil || Words.mode(tongue.command(t)) != nil || Words.voiceSpeed(tongue.command(t), current: prefs.voiceSpeed) != nil { return commit() }
@@ -1159,7 +1161,7 @@ struct MCPSession {
     }
 
     /// From a button: always a new request. It never answers an open question, and is never written down as dictation.
-    func request(_ t: String) { guard phase != .holding, !dictating, !pen else { return }; beginning.clear(); said(t) }
+    func request(_ t: String) { guard phase != .holding, !dictating, !pen else { return }; beginning.clear(); said(t, direct: false) }
 
     // Only the immediate owner follow-up can use a local count. Changes of
     // conversation revoke the offer even while a disk read is still running.
@@ -1201,7 +1203,7 @@ struct MCPSession {
     }
 
     /// Something was said or typed.
-    func said(_ raw: String, spoken: Bool = false, phrase: Ears.Phrase? = nil) {
+    func said(_ raw: String, spoken: Bool = false, phrase: Ears.Phrase? = nil, direct: Bool = true) {
         let accepted = ContinuousClock.now
         var t = Words.mend(raw)
         guard !Words.clean(t).isEmpty else { return }          // a breath is sometimes written down as "."
@@ -1245,6 +1247,19 @@ struct MCPSession {
         }
         if guest != nil, job != nil { endGuest() }          // the user comes first
         if Slips.isDropped(t) { discardCount(); beginning.clear(); if !busy, job == nil { put(ui("Okay", "D'accord")) }; return }          // "open Notes, no, never mind"
+        // Only the complete original command may edit vocabulary. An approval,
+        // dictation, continuation, linked draft or Live request cannot teach it.
+        if !beginning.waiting(), let command = DictationVocabulary.command(raw, for: tongue) {
+            discardCount(); pilot.forgetOpenedApp()
+            var next = prefs.vocabulary
+            let display = next.manage(command, for: tongue, direct: direct && liveMic == nil && !pen)
+            if next != prefs.vocabulary { prefs.vocabulary = next }
+            // No TTS, chat history, or model request, even on a validation error.
+            switch display {
+            case .settings: return show("settings")
+            case .notice(let message): return put(message)
+            }
+        }
         t = Slips.settled(t)                                // "open Notes, no, Mail"
         if corrected(t, accepted: accepted) { discardCount(); return }
         if !pilot.onGrid(t) {

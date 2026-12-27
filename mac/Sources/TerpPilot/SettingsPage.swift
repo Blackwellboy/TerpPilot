@@ -669,8 +669,15 @@ struct DictationVocabularyEditor: View {
                 .foregroundStyle(wrong == nil ? Look.dim : Look.red)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
+            if language == .en || language == .de {
+                Text(language == .de
+                     ? "Außerhalb der Diktatfunktion kannst du „Lerne das Wort …“, „Wenn ich … sage, meine ich …“, „Vergiss das Wort …“ oder „Zeige meine eigenen Wörter“ sagen oder tippen."
+                     : "Outside dictation, say or type “Remember the word …”, “When I say …, I mean …”, “Forget the word …” or “Show my custom words”.")
+                    .font(.system(size: 13)).foregroundStyle(Look.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .onChange(of: language) { wrong = nil }
+        .onChange(of: language) { term = ""; spoken = ""; wrong = nil }
     }
 }
 
