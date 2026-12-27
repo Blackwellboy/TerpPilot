@@ -480,8 +480,10 @@ class Pilot:
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
         return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice)
 
-    def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple[tuple, str, str] | None = None) -> Told | None:
+    def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple[tuple, str, str] | None = None,
+            final_correction: bool = False) -> Told | None:
         """Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and None comes back.
+        `final_correction`: trying the user's completed correction locally, not previewing partial speech.
         `guest`: another program asked, not the user. `armed`: arm() was called when the job was given. `more`: it belongs to the request before, as the steps of a routine do.
         `work`: done instead of the goal, with the same care about stop, private windows and a yes (guests.py)."""
         if not armed:
@@ -539,7 +541,7 @@ class Pilot:
                         or re.fullmatch(r"(?:either|neither|both)(?: one| side)?|you (?:choose|pick)|"
                                         r"(?:as )?(?:white|black)(?: (?:and|or) (?:white|black))?", answer)):
                     return self._finish("ask", "I didn't get one clear side. Please ask again with the side you want me to play.")
-            result = work() if work else self._run(goal, talk, quick, picture, draft)
+            result = work() if work else self._run(goal, talk, quick, picture, draft, final_correction)
             # A successful microphone preview can be the only execution of
             # "open Spotify". Never use conversation or a model's actions.
             if (result and result.status == "done" and self._opened_app and not self.used_model
@@ -560,7 +562,7 @@ class Pilot:
             if not quick and not guest:
                 self._last_goal = goal
 
-    def _run(self, goal: str, talk: list[str], quick: bool, picture: bytes | None, draft: Any) -> Told | None:
+    def _run(self, goal: str, talk: list[str], quick: bool, picture: bytes | None, draft: Any, final_correction: bool) -> Told | None:
         self.screen = self._front()
         # No move is queued for approval. A bare yes must not reach a planner
         # that could infer the action from the preceding conversation.
@@ -601,7 +603,8 @@ class Pilot:
             if quick and found and self.screen and any(
                     step.act == "click" and (box := row_of(self.screen, step.id)) is not None
                     and box.kind == "checkbox" and box.selected is None for step in found):
-                return None  # only the final transcript can explicitly activate a mixed checkbox
+                if not (final_correction and self._direct and len(found) == 1):
+                    return None  # only the final transcript can explicitly activate a mixed checkbox
             if not (found and found[0].act == "erase"):
                 self._draft = draft if quick else None
             if found is not None:
