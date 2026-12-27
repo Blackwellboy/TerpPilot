@@ -329,6 +329,310 @@ def test_chinese_whisper_segments(monkeypatch):
     assert options[0]["language"] == "zh"
 
 
+@pytest.fixture
+def after_install(monkeypatch):
+    from terp import wiring
+    from terp.app import Assistant
+
+    present, opened = set(), []
+
+    class Mic:
+        def __init__(self, feed, *_):
+            self.open, self.feed = False, feed
+
+        def start(self):
+            opened.append(self)
+            self.open = True
+
+        def stop(self):
+            self.open = False
+
+    monkeypatch.setattr(models, "have", present.__contains__)
+    monkeypatch.setattr(mic, "Mic", Mic)
+    monkeypatch.setattr(tongue.Tongue, "warm", lambda self: None)
+    monkeypatch.setattr(wiring, "own_log", lambda: None)
+    settings = dict(ready=True, ears="local", voice="off", language="en", speaks=False)
+    parts = wiring.Parts(settings, tests=True)
+    parts.later = lambda *_: None  # no app discovery or planner warm-up
+    app = parts.app = Assistant(parts)
+    try:
+        parts.voice = parts._voice()
+        assert parts.voice.ears.ready.wait(2) and "no speech model" in parts.voice.ears.failed
+        assert until(lambda: _dispatch(app) and "no speech model" in app.voice_note, 1)
+        app._key_down(None)
+        app._key_up(None)
+        assert not app.open and not opened
+
+        present.add("parakeet")  # --keep installs files without changing any settings
+        yield app, opened
+    finally:
+        parts.close()
+
+
+@pytest.mark.parametrize("mode", ["installed", "stop", "broken", "typing", "locked"])
+def test_talk_after_installer_adds_missing_model(monkeypatch, mode, after_install):
+    """A new local model can recover on Talk. No polling, implicit listening or retry of a broken model."""
+    app, opened = after_install
+    parts, settings, loaded = app.parts, app.settings, []
+    loading, release = threading.Event(), threading.Event()
+
+    class Local(Reader):
+        def __init__(self, name):
+            loaded.append(name)
+            if mode == "broken":
+                raise core.Down("Broken model")
+            if mode == "stop":
+                loading.set()
+                assert release.wait(3)
+            super().__init__(lambda _: "")
+
+    monkeypatch.setattr(ears, "Local", Local)
+    try:
+        if mode == "typing":
+            settings["ears"] = "off"
+        app.locked = mode == "locked"
+        before = settings.copy()
+        assert not opened and not loaded
+        app._key_down(None)
+        if mode in ("typing", "locked"):
+            assert not app.open and not opened and not loaded and settings == before
+            return
+        if mode == "stop":
+            assert loading.wait(2) and app.open
+            app._key_up(None, cancel=True)
+            release.set()
+        assert parts.voice.ears.ready.wait(2) and loaded == ["parakeet"]
+        if mode == "installed":
+            assert app.open and until(lambda: opened) and not parts.deaf()
+            assert parts.voice.ears.model.asked == 1  # real warm-up with the synthetic reader
+        app._key_up(None, cancel=True)
+        if mode == "broken":
+            failed = parts.voice
+            app._key_down(None)
+            assert "Broken model" in app.line and parts.voice is failed and loaded == ["parakeet"]
+        drained = threading.Event()
+        parts.voice.line.put(drained.set)
+        assert drained.wait(2) and not app.open and not any(m.open for m in opened)
+        assert settings == before
+    finally:
+        release.set()
+
+
+def _dispatch(app):
+    """Run only the queued voice callbacks, with the clock controlled by the test."""
+    while not app._line.empty():
+        do, args, kwargs = app._line.get_nowait()
+        do(*args, **kwargs)
+    return app.voice_state
+
+
+@pytest.mark.parametrize("mode", ["finish", "stop", "timeout", "silence"])
+def test_release_during_recognizer_load(monkeypatch, after_install, mode):
+    app, opened = after_install
+    load, read = threading.Event(), threading.Event()
+    said = []
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert load.wait(4)
+            super().__init__(lambda _: "Open Firefox" if read.wait(4) else "")
+
+        def read(self, frames, language=""):
+            return super().read(frames) if np.any(frames) else ""  # skip the warm-up silence
+
+        def settle(self):
+            pass
+
+    monkeypatch.setattr(ears, "Local", Local)
+    app._said = lambda text, *_: said.append(text)
+    try:
+        app._key_down(None)
+        voice = app.parts.voice
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        for frame in sound(.3, .0005) + sound(.6, .0005 if mode == "silence" else .1):
+            opened[0].feed(frame)
+        app.pressed -= 1
+        app._key_up(None)
+        assert until(lambda: voice.doing == ("" if mode == "silence" else "reading"), 1)
+        assert until(lambda: not opened[0].open, 1) and not voice.ears.ready.is_set()
+        captured = voice.count
+        opened[0].feed(sound(.02, .2)[0])  # a final packet arriving after the cutoff
+        assert voice.count == captured
+        if mode == "stop":
+            app._stop()
+        else:
+            app.released -= 65 if mode == "timeout" else .7
+            app._tick()
+        if mode == "finish":
+            assert app.open and app.settling and not said
+            drained = threading.Event()
+            voice.line.put(voice._open)  # a queued reopen must not resume capture
+            voice.line.put(drained.set)
+            assert drained.wait(1) and len(opened) == 1 and not opened[0].open
+            app.released -= 7
+            load.set()
+            assert until(lambda: _dispatch(app) == "reading", 1)
+            app._tick()
+            assert app.open and app.settling and not said and not any(m.open for m in opened)
+        else:
+            assert not app.open and not opened[0].open
+            if mode == "timeout":
+                assert app.failed and "type" in app.line
+            if mode == "silence":
+                assert not app.failed, app.line
+        load.set()
+        read.set()
+        assert until(lambda: voice.ears.ready.is_set() and voice.ears.jobs.idle, 1)
+        if mode == "finish":
+            assert until(lambda: _dispatch(app) == "listening", 1)
+            assert voice.ears.model.asked == 1
+        _dispatch(app)
+        app._tick()
+        assert not app.open and not any(m.open for m in opened)
+        assert said == (["Open Firefox"] if mode == "finish" else [])
+    finally:
+        load.set()
+        read.set()
+
+
+@pytest.mark.parametrize("mode", ["cold hold", "warm hold", "tap"])
+def test_approval_after_shortcut_release(monkeypatch, after_install, mode):
+    from terp.app import CLICK
+    from terp.face import Face
+
+    app, opened = after_install
+    load = threading.Event()
+    prompts, notes, spoken, replies = [], [], [], []
+    ui = SimpleNamespace(ask=lambda question, answer: prompts.append(answer), note=notes.append,
+                         quit=lambda: None, level=lambda x: None, answered=lambda yes: None)
+    Face(app, ui=ui)  # exercise the actual helper text and the button bound to this question
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert load.wait(4)
+            super().__init__(lambda _: "Send it")
+
+        def settle(self):
+            pass
+
+    def request(job):
+        app.job = job
+        app._ask("Send the draft?", replies.append)
+
+    monkeypatch.setattr(ears, "Local", Local)
+    app._request = request
+    try:
+        app._key_down(None)
+        voice = app.parts.voice
+        app.settings["speaks"] = True
+        voice.say = spoken.append
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        if mode == "warm hold":
+            load.set()
+            assert voice.ears.ready.wait(1)
+        for frame in sound(.3, .0005) + sound(.6, .1):
+            opened[0].feed(frame)
+        app.pressed = time.monotonic() - (0 if mode == "tap" else 1)
+        app._key_up(None)
+        assert until(lambda: not voice.held, 1)
+        load.set()
+        assert until(lambda: _dispatch(app) and prompts, 1)
+        assert len(prompts) == 1 and app.phase == "holding"
+        if mode == "cold hold":
+            assert not opened[0].open
+            assert "Click Yes" in notes[-1] and "Click Yes" in spoken[-1]
+            app._said("the weather is nice", app.asked_at + 1)
+            app._said("yes", app.asked_at + 1)
+            assert app.sub == notes[-1] and not replies
+            assert until(lambda: time.time() - app.asked_at > CLICK, 1)
+            prompts[0](True)
+            _dispatch(app)
+            assert not opened[0].open and len(opened) == 1
+            assert not app.settings.get("manual_approval")
+        else:
+            assert opened[0].open and notes[-1] == "Say yes or no" and spoken[-1].endswith("Should I?")
+            app._said("yes", app.asked_at + 1)
+        assert replies == [True]
+    finally:
+        load.set()
+
+
+@pytest.mark.parametrize("release_first", [False, True])
+def test_cold_hold_cannot_end_a_new_hands_free_call(monkeypatch, after_install, release_first):
+    app, opened = after_install
+    load, alarms = threading.Event(), []
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert load.wait(4)
+            super().__init__(lambda _: "")
+
+    def timer(delay, fire):
+        return SimpleNamespace(start=lambda: alarms.append(fire))
+
+    monkeypatch.setattr(ears, "Local", Local)
+    monkeypatch.setattr(talk.threading, "Timer", timer)
+    try:
+        app._key_down(None)
+        voice = app.parts.voice
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        app.pressed -= 1
+        app._key_up(None)
+        assert opened[0].open  # last-word grace
+        if release_first:
+            alarms[0]()
+            assert not opened[0].open
+        app._stop()
+        app._key_down(None)
+        assert until(lambda: len(opened) == 2 and opened[1].open, 1)
+        app.pressed = time.monotonic()  # tap, not another hold
+        app._key_up(None)
+        if not release_first:
+            alarms[0]()
+            assert voice.held and opened[1].open
+        alarms[1]()
+        assert app.open and not app.settling and not voice.held and opened[1].open
+        frame = sound(.02, .1)[0]
+        start = voice.count
+        opened[0].feed(frame)
+        assert voice.count == start
+        opened[1].feed(frame)
+        assert voice.count == start + 1
+        load.set()
+        assert voice.ears.ready.wait(1) and opened[1].open
+    finally:
+        load.set()
+
+
+@pytest.mark.parametrize("stage", ["load", "warm"])
+def test_async_recognizer_failure_closes_the_mic(monkeypatch, after_install, stage):
+    app, opened = after_install
+    release = threading.Event()
+
+    class Local(Reader):
+        def __init__(self, name):
+            assert release.wait(3)
+            if stage == "load":
+                raise core.Down("Broken model")
+
+        def read(self, sound, language=""):
+            raise RuntimeError("sensitive file path")
+
+    monkeypatch.setattr(ears, "Local", Local)
+    try:
+        app._open()
+        voice = app.parts.voice
+        assert until(lambda: opened and _dispatch(app) == "loading", 1)
+        release.set()
+        assert until(lambda: not opened[0].open, 1)  # even before the app processes events
+        assert until(lambda: _dispatch(app) and not app.open, 1)
+        assert voice.ears.failed and voice.ears.failed in app.line and "sensitive" not in app.line
+        app._open()
+        assert not app.open and app.parts.voice is voice and len(opened) == 1
+    finally:
+        release.set()
+
+
 def test_chinese_never_uses_an_english_recognizer(monkeypatch):
     from terp.wiring import Parts
     monkeypatch.setattr(models, "have", lambda k: k in ("parakeet", "parakeet-many"))
