@@ -163,6 +163,20 @@ import Testing
         #expect(result?.status == .unproven || result?.status == .ask)
     }
 
+    @Test(arguments: ["browser chrome", "no identified resource"])
+    func receiptMustComeFromThePageForTheRequestedResource(_ mode: String) async {
+        let s = wizard()
+        s.title = "New item"
+        s.onPress = { page, _ in
+            page.rows[3] = Row(id: 4, kind: .text, label: "Instance created", web: mode != "browser chrome")
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed])
+        p.approve = { _ in true }
+        let result = await p.run(mode == "browser chrome" ? goal : "Submit this form.", direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
     @Test(arguments: ["Database created", "Created successfully", "Instance creation failed"])
     func anUnrelatedReceiptIsNotEnough(_ label: String) async {
         let s = wizard(button: "Create instance")

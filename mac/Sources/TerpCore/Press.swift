@@ -101,7 +101,7 @@ struct WebCreation {
 
     private static func confirmations(_ s: Screen) -> Set<String> {
         Set(s.rows.compactMap { row in
-            guard row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }
+            guard row.web, row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }
             let label = Words.joined(row.label)
             return created.full(label) != nil ? label : nil
         })
@@ -141,9 +141,8 @@ struct WebCreation {
         guard !s.partial, s.isBrowser, s.key == key, let origin,
               try Self.selectedTab(s) == tab, tab != .unavailable,
               !s.partial, Self.site(s) == origin else { return false }
-        return Self.confirmations(s).subtracting(earlier).contains {
-            expected == nil || Self.subject($0) == expected
-        }
+        guard let expected else { return false }
+        return Self.confirmations(s).subtracting(earlier).contains { Self.subject($0) == expected }
     }
 }
 
