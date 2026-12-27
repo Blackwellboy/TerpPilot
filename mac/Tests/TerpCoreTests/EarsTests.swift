@@ -54,6 +54,63 @@ import Testing
 }
 
 @Suite struct RecognitionHints {
+    @Test func unmuteRebuildsHintsForTheCurrentAppAndRejectsAnOldRead() async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        let first = try #require(ears.requestHints())
+        first(["Old window"])
+        let delayed = try #require(ears.requestHints())
+        _ = ears.pretend("old command")
+        SpeechHints.setMuted(true, on: ears) { Issue.record("Reloaded while muted") }
+        #expect(ears.muted && ears.requestHints() == nil && ears.recognitionHints.isEmpty)
+        #expect(ears.latest == nil)
+
+        SpeechHints.setMuted(false, on: ears) {
+            let fresh = SpeechHints.read(app: "Notes", bundle: "test.notes", routines: ["Daily"], closed: Closed(),
+                                         trusted: { true }, window: { Fake([Row(id: 1, kind: .button, label: "New label")]) },
+                                         apps: { [] })
+            if let fresh { ears.requestHints()?(fresh.names) }
+        }
+        delayed(["Old label"])
+        #expect(!ears.muted && ears.recognitionHints == ["Daily", "New label"])
+        await ears.stop()
+    }
+
+    @Test(arguments: ["window", "unknown", "permission", "exclusion"])
+    func onlyAVerifiedEmptyFinderDesktopKeepsLocalVocabulary(_ change: String) throws {
+        let closed = Closed([Shut(name: "Vault")]), access = Locked(wrappedValue: true)
+        let count = Locked<Int?>(wrappedValue: 0)
+        func read(_ bundle: String = "com.apple.finder") -> SpeechHints? {
+            SpeechHints.read(app: "Finder", bundle: bundle, routines: ["Daily", "Vault"], closed: closed,
+                             trusted: { access.wrappedValue }, finderWindows: { count.wrappedValue },
+                             window: { Issue.record("Requested a desktop screen"); return nil },
+                             apps: { ["Vault", "Notes", "notes"] })
+        }
+        let desktop = try #require(read())
+        #expect(desktop.names == ["Daily", "Notes"] && desktop.current())
+        #expect(read("test.other") == nil)
+        switch change {
+        case "window": count.wrappedValue = 1
+        case "unknown": count.wrappedValue = nil
+        case "permission": access.wrappedValue = false
+        default: closed.all = [Shut(name: "Finder", bundle: "com.apple.finder")]
+        }
+        #expect(!desktop.current())
+        #expect(read() == nil)
+    }
+
+    @Test func finderOpeningAWindowWhileCollectingNamesDiscardsTheSnapshot() {
+        let count = Locked<Int?>(wrappedValue: 0)
+        let hints = SpeechHints.read(app: "Finder", bundle: "com.apple.finder", routines: ["Daily"], closed: Closed(),
+                                     trusted: { true }, finderWindows: { count.wrappedValue },
+                                     window: { Issue.record("Requested a window"); return nil },
+                                     apps: { count.wrappedValue = 1; return ["Notes"] })
+        #expect(hints == nil)
+        let unknown = SpeechHints.read(app: "Finder", bundle: "com.apple.finder", routines: ["Daily"], closed: Closed(),
+                                       trusted: { true }, window: { nil }, apps: { [] })
+        #expect(unknown == nil)
+    }
+
     @Test(arguments: ["ready", "private", "vault", "empty", "window", "title", "trust", "rules", "no access", "already private"])
     func chromiumMustExposeASafePageBeforeReadingAnyControls(_ change: String) {
         let closed = Closed([Shut(name: "private.example")]), bundle = "org.chromium.Chromium"
@@ -865,6 +922,27 @@ import Testing
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
     }
 
+    @Test(arguments: ["no", "."])
+    func anOverlappingRevisionBeforeTheQuestionWithdrawsTheOldYes(_ revision: String) throws {
+        let ears = Ears()
+        ears.got("open", segment(300, 1000), true)
+        ears.cut(question: true)
+        ears.got("yes", segment(1001, 1400), false)
+        let old = try #require(ears.latest)
+        ears.got("open", segment(300, 1000), true) // Disjoint old audio is harmless.
+        #expect(ears.latest === old)
+        ears.got(revision, segment(999, 1450), true)
+        #expect(ears.consumeApproval(old) == nil)
+        #expect(ears.finish(old) == nil)
+
+        // A valid correction must settle in its own right, even for the same text.
+        ears.got("yes", segment(1000, 1450), true)
+        let corrected = try #require(ears.latest)
+        #expect(!corrected.revises(old))
+        #expect(ears.consumeApproval(old) == nil)
+        #expect(ears.consumeApproval(corrected)?.text == "yes")
+    }
+
     @Test(arguments: [Int64(0), 300, 600, 900])
     func withdrawalKeepsOnlyOverlappingStopRevisions(_ start: Int64) throws {
         let ears = Ears(), first = segment(0, 600)
@@ -996,6 +1074,28 @@ import Testing
             return false
         }
         #expect(told)
+        await ears.stop()
+    }
+
+    @Test func inputLossCannotSettleAnAnswerOrReviveItAfterRestart() async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        ears.cut(question: true)
+        ears.got("yes", segment(100, 400), false, session: 1)
+        let old = try #require(ears.latest)
+        let (wait, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let work = ears.inputChanged(session: 1) { _ in for await _ in wait {} }
+        let restart = try #require(work)
+        #expect(ears.consumeApproval(old) == nil)
+        #expect(ears.finish(old) == nil)
+        gate.finish()
+        await restart.value
+        ears.got("yes", segment(100, 400), true, session: 1)
+        #expect(ears.latest == nil)
+        ears.got("yes", segment(400, 800), true, session: 1)
+        let fresh = try #require(ears.latest)
+        #expect(ears.consumeApproval(fresh)?.text == "yes")
         await ears.stop()
     }
 

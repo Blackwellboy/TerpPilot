@@ -496,8 +496,19 @@ public final class Ears: @unchecked Sendable {
     func got(_ raw: String, _ range: CMTimeRange, _ final: Bool, session: UInt64? = nil) {
         let new: (String, Int)? = lock.withLock {
             if let session, session != sessionID || failed || _muted { return nil }
-            let slack = CMTime(value: 1, timescale: 40)
-            if range.start < hard - slack { return nil }                // never split an earlier phrase into an answer or held dictation
+            // Don't apply ordinary transcription tolerance to an answer.
+            // Even a partial must begin at or after the current question's cut.
+            if answering {
+                guard range.start.isNumeric, range.start >= from else {
+                    // Apple can move the start of a revision back over the cut.
+                    // Never submit the old hypothesis in place of that revision.
+                    // Unrelated audio ending before this answer is harmless.
+                    if pending != nil, !range.end.isNumeric || range.end > (kept.first?.start ?? seen.last?.start ?? from) {
+                        pending = nil; kept.removeAll(); partial = false; telling = Telling()
+                    }
+                    return nil
+                }
+            } else if range.start < hard - CMTime(value: 1, timescale: 40) { return nil }
             guard let text = left(raw, range.start, range.end, final) else { return nil }
             partial = !final
             told = max(told, range.end)
@@ -575,6 +586,12 @@ public final class Ears: @unchecked Sendable {
         cut(receipt.place, question: false, tell: true, expecting: receipt, finishing: finishing)?.taken
     }
 
+    /// A spoken yes must still own the last audio when claimed, even at key-up.
+    /// Stop and refusals can use the ordinary receipt path.
+    public func consumeApproval(_ receipt: Receipt) -> Phrase? {
+        cut(receipt.place, question: false, tell: true, expecting: receipt, approving: true)?.taken
+    }
+
     /// A pause can settle an append, never a retraction. Keep the audio and
     /// original window until Apple delivers the revision, even for identical text.
     public func consumeDictation(_ receipt: Receipt, tongue: Tongue, unchanged: TimeInterval,
@@ -607,7 +624,7 @@ public final class Ears: @unchecked Sendable {
     @discardableResult public func cut(_ place: CMTime? = nil, question: Bool = false, tell: Bool = true) -> String {
         cut(place, question: question, tell: tell, expecting: nil)?.rest ?? ""
     }
-    private func cut(_ boundary: CMTime?, question: Bool, tell: Bool, expecting receipt: Receipt?, finishing: Bool = false, finalOnly: Bool = false, answered: Bool = false) -> (rest: String, taken: Phrase?)? {
+    private func cut(_ boundary: CMTime?, question: Bool, tell: Bool, expecting receipt: Receipt?, finishing: Bool = false, finalOnly: Bool = false, answered: Bool = false, approving: Bool = false) -> (rest: String, taken: Phrase?)? {
         var taken: (receipt: Receipt, target: Observation?)?
         guard let (a, at, more, age) = lock.withLock({ () -> (SpeechAnalyzer?, CMTime, String, Int)? in
             var place = boundary
@@ -617,6 +634,15 @@ public final class Ears: @unchecked Sendable {
                 // call the replacement must also wait for its own quiet interval.
                 guard current === receipt || (finishing && !accepting && !answering) else { return nil }
                 guard !finalOnly || current.isFinal else { return nil }
+                if approving {
+                    guard answering, pendingRestarts == 0, !transcribingLocked else { return nil }
+                    // The batch clock advances at voiced onset. After draining,
+                    // a gap means even a short discarded tail interrupted "yes".
+                    if batching, clock != current.place {
+                        pending = nil; delivered.removeAll()
+                        return nil
+                    }
+                }
                 place = current.place
                 // A held key can combine several server utterances. There
                 // is no single proven field for an edit spanning them.
@@ -659,7 +685,7 @@ public final class Ears: @unchecked Sendable {
         let boundary = converting.withLock {
             lock.withLock { () -> (SpeechAnalyzer?, CMTime)? in
                 guard live, accepting, !failed, pendingRestarts == 0, !_muted, !answering, !answerKey, !pendingSpeechLocked else { return nil }
-                separateHoldLocked()
+                separateInputLocked()
                 // No samples can reach either recognizer during the target check.
                 if checking { borrowed = sessionID; accepting = false }
                 return (analyzer, clock)
@@ -670,8 +696,8 @@ public final class Ears: @unchecked Sendable {
         return true
     }
 
-    /// Both edges of a borrowed hold separate audio without changing the answer mode.
-    private func separateHoldLocked() {
+    /// Separate audio at a hold or an input discontinuity without changing answer mode.
+    private func separateInputLocked() {
         hard = max(clock, told); from = hard; partial = false
         invalidateBatch()
         kept.removeAll(); seen.removeAll(); preRoll.removeAll(); telling = Telling()
@@ -692,7 +718,7 @@ public final class Ears: @unchecked Sendable {
         lock.withLock {
             guard borrowed == sessionID, live, !failed, !_muted, !answering else { return false }
             borrowed = nil
-            separateHoldLocked()
+            separateInputLocked()
             accepting = true
             return true
         }
@@ -1134,7 +1160,17 @@ public final class Ears: @unchecked Sendable {
                     text = try await local(samples)
                 }
                 let clean = text.flat
-                guard !Words.clean(clean).isEmpty else { continue }
+                guard !Words.clean(clean).isEmpty else {
+                    // An undecodable follow-up withdraws an earlier yes. Keep
+                    // refusals and the FIFO of later, independently spoken words.
+                    if let prior = latest, prior.age == age, tongue.verdict(Words.mend(prior.text)) == true {
+                        lock.withLock {
+                            guard answering, age == cuts, pending === prior else { return }
+                            pending = nil; delivered.removeAll()
+                        }
+                    }
+                    continue
+                }
                 await publish(clean, window: utterance.window, end: utterance.end, age: age)
             } catch {
                 // A partial command must not run when its remaining words were lost.
@@ -1247,9 +1283,13 @@ public final class Ears: @unchecked Sendable {
     }
 
     /// `before`: other ears that have to close first.
-    public func open(after before: Task<Void, Never>? = nil, hints initial: [String] = []) -> Task<Result<Void, Error>, Never> {
+    public func open(after before: Task<Void, Never>? = nil, hints initial: [String] = [],
+                     answering question: Bool = false) -> Task<Result<Void, Error>, Never> {
         lock.withLock {
             closeLocked()
+            // A wake phrase may open the microphone for an existing question.
+            // Set this before a single frame can reach the speech server.
+            answering = question
             hints = initial
             let sid = sessionID
             live = true; failed = false; accepting = true
@@ -1347,6 +1387,9 @@ public final class Ears: @unchecked Sendable {
                 failLocked(Self.lostMic, during: sid)
                 return nil
             }
+            // A lost tap is not a quiet pause after "yes". Retire both the
+            // receipt and any callbacks for audio admitted on the old route.
+            if answering, accepting || answerKey { separateInputLocked() }
             restartInput = restart
             return restartInputLocked(sid)
         }
@@ -1429,7 +1472,9 @@ public final class Ears: @unchecked Sendable {
         watch = nil
         engine?.inputNode.removeTap(onBus: 0); engine?.stop(); engine = nil
         let (a, p, r, w) = lock.withLock { () -> (SpeechAnalyzer?, AsyncStream<AnalyzerInput>.Continuation?, Task<Void, Never>?, Task<Void, Never>?) in
-            format = nil; answering = false
+            // closeLocked owns answer mode. Teardown may be for an older
+            // listener while a new question is already waiting for input.
+            format = nil
             warming = false; preRoll = []
             batching = false; invalidateBatch()
             let x = (analyzer, feed, reader, warmTask)
