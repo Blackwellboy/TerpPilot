@@ -3602,6 +3602,23 @@ class SessionCoverage(unittest.TestCase):
                 self.adapter.send.assert_not_called()
                 self.s.host.approve.assert_not_called()
 
+    def test_passive_watch_reports_a_visible_finish_on_a_partial_list_once(self):
+        self.start(501)
+        self.rows[0]["state"] = "working"
+        goal = "Watch my sessions until I say stop"
+        watch = self.s.standing = horizon.Watch(1, goal, "sessions", self.s)
+        for _ in range(2):
+            self.rows[0]["state"] = "working"
+            self.assertIsNone(self.poll())
+            self.rows[0]["state"] = "done"
+            self.assertEqual(self.poll(), (1, goal, [], watch))
+            self.assertEqual(watch.announcement, "One session finished. I could only check some sessions.")
+            self.assertIsNone(self.poll())
+        self.rows.pop()
+        self.assertIsNone(self.poll())      # a complete list does not repeat it
+        self.adapter.read.assert_not_called()
+        self.adapter.send.assert_not_called()
+
     def test_only_partial_then_offline_reconnects(self):
         self.start(501)
         watch = self.s.standing = horizon.Watch(1, SESSIONS, "sessions", self.s)

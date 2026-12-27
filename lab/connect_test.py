@@ -185,7 +185,7 @@ def codex_cleared():
         if method == "thread/read":
             return dict(thread=dict(id="one", status=live))
         if method == "thread/turns/list":
-            return dict(data=turns)
+            return dict(data=turns[:params["limit"]])
         if method == "thread/queue/add":
             sent.append(params["clientUserMessageId"])
             turns[:] = [dict(id="later", status="completed", items=[
@@ -276,6 +276,17 @@ def codex_cleared():
     live = dict(type="active", activeFlags=["waitingOnApproval"])
     check("a later completion cannot hide a new live question", ad.list()[0]["state"] == "needs_you")
 
+    turns[:] = [dict(id="A", status="inProgress")]
+    row["status"] = live
+    ad.list()
+    row["status"] = live = dict(type="idle")
+    turns.insert(0, dict(id="B", status="completed"))
+    check("a later turn cannot clear a question while its turn is still running", ad.list().partial and ad.busy(fresh))
+    turns[1]["status"] = "completed"
+    check("a quick follow-up after the question does not leave the reply waiting", not ad.busy(fresh))
+    got = ad.list()
+    check("both turns ended between polls and the thread is visible again", not got.partial and len(got) == 1 and got[0]["state"] == "done")
+
 
 def codex_status():
     """Codex's index and last-turn summaries, with the ordinary hub and watch. No helper or real threads."""
@@ -294,7 +305,8 @@ def codex_status():
         if method == "thread/read":
             assert not params["includeTurns"]
             return dict(thread=dict(status=live.get(params["threadId"], dict(type="notLoaded"))))
-        assert method == "thread/turns/list" and params["itemsView"] == "summary" and params["limit"] == 1
+        assert method == "thread/turns/list" and params["itemsView"] == "summary"
+        assert params["limit"] == 1 or params["limit"] == 10 and params["threadId"] in ad._pending
         return turns.get(params["threadId"], dict(data=[dict(status="inProgress")]))
     ad = codex.CodexAdapter()
     ad._server = lambda: Fake(call=call)

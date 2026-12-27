@@ -733,6 +733,14 @@ def last_hour():
     g.at = "c3"; g.read()
     try: privacy.names.hides = lambda app, title="": "it" if "lamp-shop" in str(title).lower() else ""; a.look(); to, first, asked = hears("What did I miss?"); check("the threads of a private project are left out", "ten now" not in asked and "login works" not in asked, (first, asked[-300:]))
     finally: privacy.names.hides = hides; a.look()
+    W.threads[2]["pullRequests"] = [dict(number=17, snapshot=dict(state="open"))]
+    W.threads.extend(thread(f"new{i}", f"Job {i}", i) for i in range(80))
+    try:
+        to, first, asked = hears("Catch me up on this thread")
+        check("an older thread is checked again beyond the panel before the summary", "Price list in T3 Code" in first and "ten now" in asked, first)
+    finally:
+        del W.threads[-80:]
+        W.threads[2].pop("pullRequests")
 
 
 if __name__ == "__main__":

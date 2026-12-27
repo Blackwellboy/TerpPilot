@@ -43,6 +43,9 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **Codex can finish two turns between checks.** Answer its question and let a queued message run. If both finished before the next check, the chat could disappear from "How are my agents doing?" and the answer never came.
+- **"Catch me up on this thread" in T3 Code** works even when 80 other threads are newer. It could find the thread you had open and then lose it while checking again for the summary.
+- **"Watch my sessions until I say stop"** also tells you that a session you can see has finished when the app lists only some of them.
 - **ElevenLabs is told only names that stand on the screen now.** After you went to another tab, took a name out of Your words, or opened a private window while the line was still opening, the names from before could still go along with your next sentence.
 - **A message to an AI chat counts as sent when it stands there.** The chat says "Working..." while it answers, and TerpPilot waited until that was over, or for ten seconds. In the practice chat it says "Sent" after a little over one second now. "Sending..." and "Queued" are still waited for.
 - **"Go back" and "go forward" at once in apps that are no browser,** when the window has exactly one such button. The model had to look for it before. Explorer and the Windows settings can now use the buttons' internal names in other languages. In older Explorer, TerpPilot looks for the three Alt shortcuts together on the toolbar.

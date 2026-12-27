@@ -369,6 +369,30 @@ class CodexAdapter(Adapter):
             raise ConnectError("codex: inconsistent thread status")
         return thread.get("status") or {}
 
+    @staticmethod
+    def _ended_before(srv, tid, expected, latest, timeout):
+        """A queued follow-up can finish before the next poll. Check the waiting turn itself, not just the newer one."""
+        terminal = ("completed", "failed", "interrupted")
+        if not isinstance(latest.get("id"), str) or not latest["id"].strip() or latest.get("status") not in terminal:
+            return False
+        try:
+            turns = srv.call("thread/turns/list", {"threadId": tid, "limit": 10, "sortDirection": "desc",
+                                                   "itemsView": "summary"}, timeout=timeout).get("data")
+        except _Denied:
+            raise
+        except ConnectError:
+            return False
+        if not isinstance(turns, list):
+            return False
+        for i, turn in enumerate(turns):
+            if not isinstance(turn, dict) or turn.get("status") not in terminal:
+                return False
+            if not i and (turn.get("id"), turn["status"]) != (latest["id"], latest["status"]):
+                return False
+            if turn.get("id") == expected:
+                return True
+        return False
+
     def _state(self, conv: dict, end: float, indexed: dict) -> Optional[str]:
         """An incomplete scan must not replace the watch's last good observation."""
         def remaining():
@@ -409,7 +433,9 @@ class CodexAdapter(Adapter):
                     conv["_baseline"] = "" if turn is None else ident
                     return IDLE
                 return None
-            if current.get("type") not in ("idle", "notLoaded") or ident != expected:
+            if current.get("type") not in ("idle", "notLoaded"):
+                return None
+            if ident != expected and not self._ended_before(srv, tid, expected, turn or {}, remaining()):
                 return None
         if tid in self._unverified and status in ("completed", "failed", "interrupted"):
             # A short turn may finish between two polls. Learning the old
@@ -527,7 +553,9 @@ class CodexAdapter(Adapter):
             return tid in self._working or tid in self._pending
         if turn.get("status") in ("completed", "failed", "interrupted"):
             expected, _ = self._pending.get(tid, (None, None))
-            return tid in self._pending and (not expected or turn.get("id") != expected)
+            if tid not in self._pending:
+                return False
+            return not expected or turn.get("id") != expected and not self._ended_before(srv, tid, expected, turn, 20)
         if turn.get("status") != "inProgress":
             raise ConnectError("codex: incomplete turn status")
         if tid in self._pending:

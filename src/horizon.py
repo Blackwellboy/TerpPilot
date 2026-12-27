@@ -623,6 +623,10 @@ class Watch:
             rows = sessions(self.agents, None if first else self.last, self.live, self.pending_reads,
                             incomplete=self.incomplete, portions=self.portions, force_poll=force_poll)
             self.partial = set(self.portions)
+            if self.local_alerts:
+                # A visible session can finish even on a short list. A missing row proves nothing.
+                for name, (visible, touched) in self.portions.items():
+                    rows[name] = visible | frozenset(r for r in rows[name] if r[0] not in touched and r[1] in ("working", "needs_you"))
             return rows
         if not first:
             window = s.desktop.known(self.where[0])
@@ -651,7 +655,7 @@ class Watch:
         need = finished = 0
         for app in self.partial if only_partial else self.live | self.partial:
             before = self.last.get(app, frozenset())
-            if app in self.partial:
+            if app in self.partial and not self.local_alerts:
                 visible = self.portions[app][0]
                 old = frozenset() if self.review_pending else before
                 need += sum(state == "needs_you" for _, state, _ in self.updates(old, visible))

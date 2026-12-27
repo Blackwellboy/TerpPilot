@@ -2043,7 +2043,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if not rows:
             return True
         wanted = {(r["app"], r["id"]): self.digest_identity(r) for r in rows}
-        for a in self.look(only=list(dict.fromkeys(r["app"] for r in rows))):
+        for a in self.look(only=list(dict.fromkeys(r["app"] for r in rows)), exhaustive=True):
             if not a["ok"]:
                 continue
             for r in a["rows"]:
