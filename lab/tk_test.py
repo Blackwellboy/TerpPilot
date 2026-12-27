@@ -69,7 +69,7 @@ class Tool:
         time.sleep(.5)
     def state(self): return json.loads(until(lambda: self.file.read_text("utf-8")))       # empty for the moment in which the window writes it
     def menu(self, case):
-        if case not in ("normal", "disabled", "duplicate", "submenu", "changed", "danger"):
+        if case not in ("normal", "disabled", "duplicate", "submenu", "changed", "danger", "settings", "locked", "unmarked"):
             raise ValueError(case)
         request = self.file.with_suffix(".menu")
         new = self.file.with_suffix(".menu.new")
@@ -92,13 +92,26 @@ class Tool:
 def menu_checks(t, L, run, where):
     """Real Tk menus and real popup OCR. Both the planner and the user answer are scripted."""
     import tkmenu
+    # Recorded at 150% DPI, including the real V in a "V Fast" label.
+    tick, initial, fast = ("V", 38, 122, 32, 35), ("V", 95, 122, 35, 41), ("Fast", 148, 122, 93, 41)
+    check("only a tick in a checked row's mark column is omitted",
+          tkmenu.caption([tick, initial, fast], 0x108, 84) == "V Fast"
+          and tkmenu.caption([initial, fast], 0x108, 84) == "V Fast"
+          and tkmenu.caption([tick, fast], 0x100, 84) == "V Fast")
+    for line in ([tick], [("VFast", 38, 122, 203, 41)], [("X", *tick[1:]), fast]):
+        try:
+            tkmenu.caption(line, 0x108, 84)
+        except ValueError:
+            check("ambiguous mark refused", True)
+        else:
+            check("ambiguous mark refused", False, line)
     before, count = where(), t.state()["menu_calls"]
     closed = lambda: not any(native.kind(h) == tk.knobs.POPUP for h in tk.knobs.tops(t.p.pid))
-    def select(word="Slow", **kwargs):
+    def select(word="Slow", goal=None, **kwargs):
         plan = json.dumps({"do": "menu", "path": ["Options", word]})
         # This trailing press was planned without knowing what the menu
         # contained. It must be drained even if we later approve the choice.
-        return run(t, f"Choose {word} in Options", 'click <Options>\nclick <Louder>\ndone "Wrong."',
+        return run(t, goal or f"Choose {word} in Options", 'click <Options>\nclick <Louder>\ndone "Wrong."',
                    plan + f'\ndone shows "menu {word}" "Done."', 'fail "No choice was made."', **kwargs)
     def unchanged():
         return until(closed) and t.state()["menu_calls"] == count and t.state()["volume"] == 2
@@ -147,6 +160,39 @@ def menu_checks(t, L, run, where):
         check(f"{how} during the last OCR read: no Enter and the menu closes",
               len(calls) == 3 and unchanged() and (how != "stop" or r["status"] == "stopped"), r)
 
+    r = select("Fast", "Turn on Fast")
+    check("an ordinary command is no proof of an unchecked setting", r["status"] == "ask" and not r["asked"] and unchanged(), r)
+    t.menu("settings")
+    for word, goal in (("Wrap lines", "Turn on Wrap lines"), ("Fast", "Choose Fast in Options")):
+        r = select(word, goal)
+        check(f"already checked: {word} stays checked without running its command",
+              r["status"] == "done" and not r["steps"] and not r["asked"] and unchanged()
+              and r["S"]["wrap"] and r["S"]["speed"] == "Fast"
+              and '"checked choices": ["Wrap lines", "Fast"]' in r["heard"][-1][0], r)
+    def untick(offer, *args):
+        t.menu("unmarked")
+        return bind(offer, *args)
+    with patch.object(tkmenu.Offer, "bind", untick):
+        r = select("Wrap lines", "Turn on Wrap lines")
+    check("the tick disappeared while planning: no stale success or press",
+          r["status"] == "ask" and not r["asked"] and not r["S"]["wrap"] and unchanged(), r)
+    t.menu("settings")
+    r = select("Wrap lines", "Turn off Wrap lines", yes=False)
+    check("a checked setting still needs approval to clear", r["status"] == "declined" and len(r["asked"]) == 1
+          and r["S"]["wrap"] and unchanged(), r)
+    r = select("Wrap lines", "Turn off Wrap lines")
+    count += 1
+    check("uncheck once with a fresh menu read", r["status"] == "done" and len(r["asked"]) == 1
+          and not r["S"]["wrap"] and unchanged(), r)
+    r = select("Wrap lines", "Turn off Wrap lines")
+    check("no check mark does not authorize another press", r["status"] == "ask"
+          and not r["asked"] and not r["S"]["wrap"] and unchanged(), r)
+    t.menu("locked")
+    r = select("Wrap lines", "Turn off Wrap lines")
+    count += 1
+    check("callback changed the picture but not the setting: no retry or success",
+          r["status"] == "unproven" and len(r["asked"]) == 1 and r["S"]["wrap"] and unchanged(), r)
+    t.menu("normal")
     for word in ("Slow", "Fast"):
         r = select(word)
         count += 1

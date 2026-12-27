@@ -1,6 +1,7 @@
 """Tk's owner-drawn Windows menus. A click may reveal choices; only a new, exact menu step can take one."""
 import ctypes as c
 import io
+import re
 import time
 import unicodedata
 from ctypes import wintypes as w
@@ -17,6 +18,7 @@ from native import u
 CHANGED = "the menu changed, so I left it alone"
 UNCLEAR = "that opens a menu I cannot read reliably, so I left the choice to you"
 GONE = "the menu is no longer the one I read; look again before choosing"
+CHECKED = 0x8
 for f, args, result in (
     (u.GetMenuItemRect, [w.HWND, w.HMENU, w.UINT, c.POINTER(w.RECT)], w.BOOL),
     (u.GetWindowDpiAwarenessContext, [w.HWND], w.HANDLE),
@@ -26,7 +28,15 @@ for f, args, result in (
 
 
 class Unconfirmed(Exception):
-    """Enter was sent. Never have a planner repair repeat an uncertain choice."""
+    """Stop here. Never have a planner repair repeat an uncertain choice."""
+
+
+class Unproven(Unconfirmed):
+    """Enter was sent but the setting could not be verified."""
+
+
+class Receipt(NamedTuple):
+    text: str
 
 
 class Offer(NamedTuple):
@@ -57,6 +67,32 @@ class Offer(NamedTuple):
                 return i
         raise ValueError("that exact name was not in the menu I read")
 
+    def setting(self, i, goal):
+        """A tick can also be a selected radio. No tick looks just like a plain command."""
+        name, _, _, state, _ = self.items[i]
+        words = " ".join(goal.casefold().split()).rstrip(".!")
+        leaf = re.escape(name.casefold())
+        title = re.escape(self.opener[1].casefold())
+        def asks(action):
+            return re.fullmatch(rf"(?:please )?(?:{action})(?: (?:in|under) {title})?", words)
+        if state & CHECKED:
+            if asks(rf"(?:disable|uncheck|untick) {leaf}|(?:turn|switch) (?:off {leaf}|{leaf} off)"):
+                return "clear"
+            if asks(rf"(?:enable|check|tick|choose|select|pick) {leaf}|(?:turn|switch) (?:on {leaf}|{leaf} on)"):
+                return "keep"
+            raise Unconfirmed(f'"{name}" was already checked. I left it alone.')
+        if asks(rf"(?:choose|select|pick|click|press) {leaf}"):
+            return None                     # e.g. Choose Check for updates
+        if (re.search(r"\b(?:enable|disable|uncheck|untick|toggle|tick|check)(?:d|ed)?\b", words)
+                or re.search(r"\b(?:turn|switch|set|leave)\b", words) and re.search(r"\b(?:on|off)\b", words)):
+            raise Unconfirmed(f'I can\'t tell whether "{name}" is a setting or a command. I left it alone.')
+
+    def cleared(self, i, after):
+        name, enabled, command, state, box = self.items[i]
+        expected = (name, enabled, command, state & ~CHECKED, box)
+        return (state & CHECKED and after.opener == self.opener and time.monotonic() <= self.expires
+                and after.items == self.items[:i] + (expected,) + self.items[i + 1:])
+
 
 def thread(hwnd):
     return u.GetWindowThreadProcessId(hwnd, None)
@@ -70,6 +106,17 @@ def gui(tid):
     return info
 
 
+def caption(line, state, mark_end):
+    """Windows OCR reads Tk's tick as a V. A V in the text column is part of the name."""
+    if state & CHECKED and line[0][1] < mark_end:
+        word, x, _, width, _ = line[0]
+        if (word not in ("V", "v", "✓", "✔") or x + width > mark_end
+                or len(line) == 1 or any(w[1] < mark_end for w in line[1:])):
+            raise ValueError(UNCLEAR)
+        line = line[1:]
+    return " ".join(word[0] for word in line).strip()
+
+
 def read(h, m, entries, eyes):
     """Match a complete OCR line to each native command rectangle, even in a DPI-virtualized app."""
     from PIL import Image
@@ -81,6 +128,9 @@ def read(h, m, entries, eyes):
     if not old:
         raise ValueError(UNCLEAR)
     try:
+        mark = u.GetSystemMetricsForDpi(71, u.GetDpiForWindow(h))  # SM_CXMENUCHECK
+        if mark <= 0:
+            raise ValueError(UNCLEAR)
         boxes = []
         for i in range(len(entries)):
             r = w.RECT()
@@ -112,16 +162,17 @@ def read(h, m, entries, eyes):
     for line in eyes.words(data.getvalue()):
         if not line:
             raise ValueError(UNCLEAR)
-        name = " ".join(word[0] for word in line).strip()
-        if (not name or len(name) > 64 or not name.isprintable() or not any(ch.isalnum() for ch in name)
-                or any(ch in name for ch in '"[]{}<>\\|')):
-            raise ValueError(UNCLEAR)
         hits = [i for i, (l, t, r, b) in enumerate(boxes)
                 if all(l <= left + x / 3 < left + (x + width) / 3 <= r and
                        t <= top + y / 3 < top + (y + height) / 3 <= b for _, x, y, width, height in line)]
         if len(hits) != 1 or names[hits[0]]:
             raise ValueError(UNCLEAR)
-        names[hits[0]] = name
+        i = hits[0]
+        name = caption(line, entries[i][4], 3 * (boxes[i][0] - left + mark))
+        if (not name or len(name) > 64 or not name.isprintable() or not any(ch.isalnum() for ch in name)
+                or any(ch in name for ch in '"[]{}<>\\|')):
+            raise ValueError(UNCLEAR)
+        names[i] = name
     distinct, items = set(), []
     for i, (label, enabled, deep, command, state) in enumerate(entries):
         name = names[i]
@@ -140,19 +191,37 @@ def read(h, m, entries, eyes):
 
 
 class Menu:
-    def __init__(self, window, row, check, offer=None, choice=None):
+    def __init__(self, window, row, check, offer=None, choice=None, *, clear=False):
         self.window, self.row, self.check = window, row, check
         self.offer, self.choice = offer, choice
         self.hwnd, self.pid = window.at["window_id"], window.at["pid"]
         self.tid = thread(self.hwnd)
         self.popup = None
+        self.clear, self.sent = clear, False
 
     def press(self):
+        if self.sent:
+            raise Unproven("I already tried that menu item once.")
         # ready() can update the picture origin without replacing a row.
         # Its original absolute rectangle may now point at a different button.
         self.box = self.window.sight.outer(self.row["box"])
         x, y, r, b = self.box
-        return tk.press(self.hwnd, (x + r) // 2, (y + b) // 2, menu=self)
+        try:
+            result = tk.press(self.hwnd, (x + r) // 2, (y + b) // 2, menu=self)
+            if not self.clear:
+                return result
+            self.check()
+            if self.sent:
+                # Bind to the same opener, with no choice: this second read cannot send Enter.
+                after = Menu(self.window, self.row, self.check, self.offer).press()
+                self.check()
+                if isinstance(after, Offer) and self.offer.cleared(self.choice, after):
+                    return Receipt(f'"{self.offer.items[self.choice][0]}" is no longer checked.')
+        except (ValueError, OSError, knobs.COMError) as exc:
+            if not self.sent:
+                raise
+            raise Unproven("I tried the menu item once but couldn't verify the result.") from exc
+        raise Unproven("I couldn't verify that the check mark cleared. I didn't try again.")
 
     def bind(self, hwnd, part, x, y):
         self.part, self.at = part, (x, y)
@@ -256,9 +325,10 @@ class Menu:
             h, m, *_ = self.popup
             time.sleep(.06)                  # let the program paint the owner-drawn labels
             items = self.inspect()
-            if not self.offer:
+            if not self.offer or self.choice is None:
                 return Offer(self.opener, items, time.monotonic() + 45)
-            if items != self.offer.items or not items[self.choice][1]:
+            if (items != self.offer.items or not items[self.choice][1]
+                    or bool(items[self.choice][3] & CHECKED) != self.clear):
                 raise ValueError(CHANGED)
             self.check()
             knobs.send(h, 0x1E5, self.choice)
@@ -267,8 +337,10 @@ class Menu:
             self.check()
             if not u.PostMessageW(h, 0x100, knobs.ENTER, 1):
                 raise ValueError("the menu did not take the key")
-            sent = True
+            sent = self.sent = True
             if not knobs.until(lambda: not u.IsWindowVisible(h), .65):
+                if self.clear:
+                    raise Unproven(tk.NOWHERE)
                 raise Unconfirmed(tk.NOWHERE)
         finally:
             # A late popup may appear after Stop or a timed-out button down.

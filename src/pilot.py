@@ -1785,13 +1785,22 @@ class TerpPilot:
             if do == "click" and row["role"] == "ComboBox":
                 raise Stop("do not open a drop-down; use set with one of its options")
         page, has = hasattr(window, "tap"), lambda: getattr(window, "painted", None)        # has: something was found in its picture
-        choice = None
+        choice = setting = None
         if menu_offer:
             try:
                 choice = menu_offer.choose(row, step["path"])
+                setting = menu_offer.setting(choice, self.goal)
             except ValueError as e:
                 raise Stop(str(e))
             self.behind(window, step["id"])
+            if setting == "keep":
+                # Re-read after the planner delay, with no choice to activate.
+                latest = self.knob(tkmenu.Menu(window, row, lambda: check(final=True), menu_offer).press)["back"]
+                check(final=True)
+                if (not isinstance(latest, tkmenu.Offer) or latest.items != menu_offer.items
+                        or latest.opener != menu_offer.opener or time.monotonic() > menu_offer.expires):
+                    raise tkmenu.Unconfirmed("I couldn't confirm that menu setting. I left it alone.")
+                return tkmenu.Receipt(f'"{step["path"][0]}" was already checked when I read the menu. I left it alone.')
         elif do == "menu" and row and row.get("seen") and native.kind(window.at["window_id"]) == tk.KIND:
             raise Stop("click the menu button first so I can read its choices")
         painted = do == "point" or choice is not None or do in ("click", "set") and bool(row.get("seen"))
@@ -1844,7 +1853,8 @@ class TerpPilot:
             return (window.look if has() else window.read)().describe(), window.text, [(r.get("selected"), r.get("enabled")) for r in window.rows.values()]       # the last: of a very full window not every line is described
         what = None if flow else self.risk(step, window) or self.struck(step, window) or step.get("careful")     # careful: an add-on knows that this one needs a yes
         if menu_offer and not what:
-            what = f'Choose "{step["path"][0]}" in "{row["label"]}"'
+            verb = "Uncheck" if setting == "clear" else "Choose"
+            what = f'{verb} "{step["path"][0]}" in "{row["label"]}"'
         if anew and not what:                       # it asked before, so by now it is about something else
             raise Stop("the window changed while waiting for approval, so the approval was dropped")
         if what and page and do == "click" and not painted:
@@ -1984,7 +1994,8 @@ class TerpPilot:
         if menu_offer or discover:
             # No foreground fallback for a Tk menu. This also covers stale
             # painted rows, a changed offer and indeterminate key delivery.
-            r = self.knob(tkmenu.Menu(window, row, lambda: check(final=True), menu_offer, choice).press)
+            r = self.knob(tkmenu.Menu(window, row, lambda: check(final=True), menu_offer, choice,
+                                      clear=setting == "clear").press)
             if isinstance(r["back"], tkmenu.Offer):
                 stir()
                 done(None)
@@ -2101,6 +2112,10 @@ class TerpPilot:
         if row and do in ("click", "set", "type") or do in ("key", "menu") and step.get("path") != []:       # that was only a look into a right-click menu
             self.learn(row, window, what, step)
         self.steps.append(dict(step, ms=r["ms"]))
+        if menu_offer and isinstance(r["back"], tkmenu.Receipt):
+            check(final=True)
+            press.sure = True
+            return r["back"]
         if java.waits(window.at["window_id"]):
             raise His("java")
         self.even = self.past.count
@@ -3511,13 +3526,16 @@ class TerpPilot:
                             pin["discover"] = True
                         try:
                             revealed = self.act(step, self.window, meant, **pin)
+                            if isinstance(revealed, tkmenu.Receipt):
+                                self.drop()
+                                return finish("done", revealed.text)
                             if isinstance(revealed, tkmenu.Offer):
                                 menu_seen = (calls + 1, goal, self.window, revealed)
                                 ending = dict(do="look")    # discard all steps planned before the choices were visible
                                 continue
                         except tkmenu.Unconfirmed as e:
                             self.drop()
-                            return finish("ask", str(e))
+                            return finish("unproven" if isinstance(e, tkmenu.Unproven) else "ask", str(e))
                         except Changed as e:
                             prior = None
                             self.goes_on = None         # he has just answered about it
@@ -3941,6 +3959,8 @@ class TerpPilot:
                 menu = menu_seen[3]
                 told = [*told, {"opened and closed menu": menu.opener[1], "enabled choices": [
                     name for name, enabled, *_ in menu.items if name and enabled
+                ], "checked choices": [
+                    name for name, _, _, state, _ in menu.items if name and state & tkmenu.CHECKED
                 ], "use": {"do": "menu", "path": [menu.opener[1], "one exact choice"]}}]
             text = text if forgot else opened or (fits("skills", "guide") if more else "")       # "..., with my release notes skill" may come after the pause
             unheard = (unheard if forgot else "") + (

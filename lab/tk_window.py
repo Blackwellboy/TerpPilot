@@ -22,13 +22,26 @@ button(row, "Louder", lambda: do(volume=S["volume"] + 1)); button(row, "Delete a
 tick = tk.IntVar(); tk.Checkbutton(row, text="Loud", variable=tick, font=font, command=lambda: do(tick=tick.get())).pack(side="left")
 menu = tk.Menubutton(row, text="Options", font=font, relief="raised", padx=10, pady=4); inner = tk.Menu(menu, tearoff=0); menu["menu"] = inner; menu.pack(side="left", padx=8)
 S.update(menu_calls=0, menu_case="normal")
+wrap, speed = tk.BooleanVar(), tk.StringVar()
 def choose(label):
     S["menu_calls"] += 1
-    do(menu=label)
+    if S["menu_case"] == "locked":
+        wrap.set(True)               # the callback fired but did not accept the change
+    S.update(wrap=wrap.get(), speed=speed.get())
+    do(menu=label, calls=S["menu_calls"])
 sub = tk.Menu(inner, tearoff=0)
 sub.add_command(label="Nested", command=lambda: choose("Nested"))
 def options(case):
     inner.delete(0, "end")
+    S["menu_case"] = case
+    if case in ("settings", "locked", "unmarked"):
+        wrap.set(case != "unmarked")
+        speed.set("Fast")
+        S.update(wrap=wrap.get(), speed=speed.get())
+        inner.add_checkbutton(label="Wrap lines", variable=wrap, command=lambda: choose("Wrap lines"))
+        for label in ("Fast", "Slow"):
+            inner.add_radiobutton(label=label, variable=speed, value=label, command=lambda label=label: choose(label))
+        return
     first, second = ("Slow", "Fast") if case == "changed" else ("Fast", "Slow")
     if case == "danger":
         second = "Delete all"
@@ -39,7 +52,6 @@ def options(case):
         inner.add_command(label="Fast" if case == "duplicate" else second,
                           state="disabled" if case == "disabled" else "normal",
                           command=lambda: choose("Second Fast" if case == "duplicate" else second))
-    S["menu_case"] = case
 options("normal")
 
 if "menu-input" in sys.argv:
