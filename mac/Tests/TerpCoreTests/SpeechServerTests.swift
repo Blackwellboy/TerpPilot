@@ -331,6 +331,34 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func wakingForAnOpenQuestionKeepsItsAnswerLocal(dismissed: Bool) async {
+        let events = Events()
+        let ears = Ears(recognize: { _, _, _ in events.add("remote"); return "no" },
+                        local: { _ in events.add("local"); return "yes" })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        ears.cut(question: true)
+        let previous = ears.age
+        // Keep the physical microphone closed. Exercise the actual open path
+        // and deliver synthetic speech before releasing the old wake listener.
+        let (wait, gate) = AsyncStream<Void>.makeStream()
+        let before = Task { for await _ in wait {} }
+        let start = ears.open(after: before, answering: true)
+        if dismissed { ears.answered() }
+        #expect(ears.beginBatch())
+        let sound = [Float](repeating: 0.2, count: 4000)
+        ears.capture(sound, age: previous)
+        ears.capture(sound, age: ears.age)
+        await ears.flush()
+        let answer = ears.latest.flatMap { ears.consumeApproval($0) }
+        #expect(events.log == (dismissed ? ["remote"] : ["local"]))
+        #expect(answer?.text == (dismissed ? nil : "yes"))
+        let closing = ears.close()
+        gate.finish()
+        _ = await start.value
+        await closing.value
+    }
+
     @Test(arguments: ["answer", "reconfigure", "localFailure"])
     func confirmationCannotComeFromTheServer(_ action: String) async {
         let events = Events()
@@ -406,6 +434,67 @@ import Testing
         await ears.close().value
         await ears.flush()
         #expect(events.log.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func anUndecodableAnswerTailWithdrawsYesButKeepsFreshSpeech(queued: Bool) async throws {
+        let events = Events()
+        let ears = Ears(recognize: { _, _, _ in Issue.record("Uploaded an approval"); return "" },
+                        local: { samples in
+            guard samples.first == Float(0.3) else { return "yes" }
+            // A fresh answer can already be queued when the empty result arrives.
+            if queued, let e = events.ears {
+                e.capture([Float](repeating: 0.4, count: 4000), age: e.age)
+                e.capture([Float](repeating: 0, count: 8000), age: e.age)
+            }
+            return queued ? "." : ""
+        })
+        events.ears = ears
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        ears.cut(question: true)
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        let old = try #require(ears.latest)
+        #expect(old.text == "yes" && !ears.transcribing)
+        // Simulate capture racing a timer which already checked transcribing.
+        ears.capture([Float](repeating: 0.3, count: 4000), age: ears.age)
+        #expect(ears.transcribing && ears.latest === old)
+        #expect(ears.consumeApproval(old) == nil)
+        await ears.flush()
+        #expect(ears.consumeApproval(old) == nil)
+        if !queued {
+            #expect(ears.latest == nil)
+            ears.capture([Float](repeating: 0.4, count: 4000), age: ears.age)
+            await ears.flush()
+        }
+        let fresh = try #require(ears.latest)
+        #expect(fresh !== old && fresh.text == "yes")
+        #expect(ears.consumeApproval(fresh)?.text == "yes")
+    }
+
+    @Test(arguments: ["yes", "no"])
+    func aShortVoicedTailAtKeyUpCannotAuthorizeAnAction(_ answer: String) async throws {
+        let ears = Ears(recognize: { _, _, _ in Issue.record("Uploaded an approval"); return "" },
+                        local: { _ in answer })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        ears.finishCapture()
+        ears.cut(question: true)
+        #expect(ears.holdForAnswer())
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        let first = try #require(ears.latest)
+        ears.capture([Float](repeating: 0.3, count: 400), age: ears.age)
+        ears.finishCapture()
+        await ears.flush()
+        #expect(!ears.transcribing)
+        if answer == "yes" {
+            #expect(ears.consumeApproval(first) == nil)
+            #expect(ears.latest == nil)
+        } else {
+            #expect(ears.consume(first, finishing: true)?.text == "no")
+        }
     }
 
     @Test func aFreshHoldAnswersLocallyAndNeverResumesUploads() async {
