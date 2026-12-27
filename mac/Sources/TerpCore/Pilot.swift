@@ -562,6 +562,12 @@ public final class Pilot: @unchecked Sendable {
             if !guest, Knacks.asked(goal) == nil, let r = Reflexes.react(goal) { return await react(r, talk) }
             return await planned(goal, talk, [])
         }
+        // A short recognition result can also be a fuzzy match for the only
+        // installed app from a vendor. Ask before attempting that match.
+        if tongue == .en, Words.incompleteLaunch(goal) {
+            if quick { return nil }
+            return finish(.ask, "Which app should I open?")
+        }
         let split = tongue.parts(goal), parts = split.isEmpty ? [goal] : split
         if quick && parts.count > 1 { return nil }
         if Self.skillSearch(goal, parts: parts) == .local {

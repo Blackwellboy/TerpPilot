@@ -211,6 +211,10 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     private static let nicknames: [String: String] = ["settings": "system settings", "system preferences": "system settings", "chrome": "google chrome", "vs code": "visual studio code", "vscode": "visual studio code", "code": "visual studio code", "word": "microsoft word", "excel": "microsoft excel",
                                                       "powerpoint": "microsoft powerpoint", "outlook": "microsoft outlook", "teams": "microsoft teams", "zoom": "zoom us", "brave": "brave browser", "edge": "microsoft edge", "browser": "", "my browser": ""]
 
+    static func isMicrosoftApp(_ name: String) -> Bool {
+        name.hasPrefix("microsoft ") && nicknames.values.contains(name)
+    }
+
     /// Installed apps by the name people say.
     private func installed(refresh: Bool = false) -> [String: URL] {
         lock.lock(); defer { lock.unlock() }
