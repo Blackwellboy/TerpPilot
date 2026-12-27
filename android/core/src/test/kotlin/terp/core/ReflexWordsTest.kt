@@ -1,6 +1,7 @@
 package terp.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.text.Normalizer
@@ -82,6 +83,18 @@ class ReflexWordsTest {
         assertEquals(null, Reflexes.read("七時に起こして", null, apps))
         assertEquals(null, Reflexes.read("下午十二点叫醒我", null, apps))
         assertEquals(null, Reflexes.read("Väck mig klockan sju", null, apps))
+    }
+
+    /** A short word that starts a longer one must not leave the rest of it in the time or the number. */
+    @Test fun `the longer form of a word is read whole`() {
+        fun read(text: String) = Reflexes.read(text, null, apps)
+        assertNotNull(read("المنبه الساعة 7:30 في الصباح"))
+        assertEquals(read("المنبه الساعة 7:30 في الصباح"), read("اضبط المنبه على الساعة 7:30 في الصباح"))
+        assertNotNull(read("设7:30的闹钟"))
+        assertEquals(read("设7:30的闹钟"), read("设置7:30的闹钟"))
+        assertEquals(read("设7:30的闹钟"), read("設定7:30的鬧鐘"))
+        assertEquals(timer(300), read("设置五分钟的计时器"))
+        assertEquals(timer(300), read("設定五分鐘的計時器"))
     }
 
     @Test fun `plain open keeps its existing English app and address meanings`() {

@@ -2,7 +2,9 @@ package terp.core
 
 /** Fill a draft or a box only when both the destination and the literal text are explicit. */
 internal object ReflexForms {
-    private const val NUMBER = """(\+?[0-9]{7,15}|(?:\+?[1-9][0-9]{0,2}[ -])?[0-9]{3}[ -][0-9]{3}[ -][0-9]{3,4})"""
+    private const val PREFIX = """(?:\+?[1-9][0-9]{0,2}[ -])?"""
+    private const val AREA = """(?:[0-9]{2,4}[ -]|\([0-9]{2,4}\) ?)"""
+    private const val NUMBER = """(\+?[0-9]{7,15}|$PREFIX$AREA[0-9]{3,4}[ -][0-9]{3,4})"""
     private const val PAD = "(?:the |my )?(?:dialler|dialer|dial ?pad)"
     private const val QUOTED = """("[^"“”]+"|“[^"“”]+”)"""
     private val enter = Regex("(?:put|enter|type) $NUMBER (?:in|into) $PAD", RegexOption.IGNORE_CASE)
@@ -25,11 +27,11 @@ internal object ReflexForms {
     private const val LABEL = """[a-z0-9]+(?:[ -][a-z0-9]+){0,3}"""
     private val switch = Regex("(?:turn|switch) (on|off) ($LABEL)", RegexOption.IGNORE_CASE)
     private val switchAfter = Regex("(?:turn|switch) ($LABEL) (on|off)", RegexOption.IGNORE_CASE)
-    private val excludedSwitch = setOf("phone", "device", "my phone", "the phone", "it", "this", "that", "on", "off")
+    private val excludedSwitch = setOf("phone", "device", "my phone", "my device", "this phone", "this device", "it", "this", "that", "on", "off")
     private val unclear = Regex("""\b(?:and|or|then|but|unless|if|not|never|when|after|before|until|later|tomorrow|instead|without)\b""", RegexOption.IGNORE_CASE)
     private val hidden = Regex("""[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]""")
 
-    private fun number(raw: String) = raw.replace(" ", "").replace("-", "").takeUnless { it.startsWith("+0") }
+    private fun number(raw: String) = raw.filter { it == '+' || it.isDigit() }.takeUnless { it.startsWith("+0") }
 
     private fun literal(raw: String) = raw.drop(1).dropLast(1).takeUnless { it.isBlank() || hidden.containsMatchIn(it) }
 
@@ -42,8 +44,9 @@ internal object ReflexForms {
             return Step("do" to "message", "to" to (number(to) ?: return null), "text" to (literal(body) ?: return null))
         }
         if (screen == null || screen.closed != null || screen.partial || screen.dialog != null || screen.isBrowser) return null
-        fun target(label: String) = screen.rows.singleOrNull {
-            it.label.ifBlank { it.hint }.equals(label, ignoreCase = true)
+        fun target(label: String, alternative: String = label) = screen.rows.singleOrNull {
+            val name = it.label.ifBlank { it.hint }
+            name.equals(label, true) || name.equals(alternative, true)
         }?.takeIf { it.enabled && !it.secret && !it.web }
 
         fun write(label: String, value: String): Step? {
@@ -68,8 +71,9 @@ internal object ReflexForms {
             ?: switchAfter.matchEntire(text)?.let { it.groupValues[2] to it.groupValues[1] }
         toggle?.let { (state, label) ->
             // “Turn off phone” means the phone, not a switch of that name.
-            if (unclear.containsMatchIn(label) || label.lowercase() in excludedSwitch) return null
-            val row = target(label) ?: return null
+            val bare = label.lowercase().removePrefix("the ")
+            if (unclear.containsMatchIn(label) || bare in excludedSwitch) return null
+            val row = target(label, bare) ?: return null
             // Pilot checks this exact row, including its state, again before the press.
             val desired = state.equals("on", ignoreCase = true)
             if (row.kind != Kind.CHECKBOX || row.selected == null || row.selected == desired) return null

@@ -45,7 +45,7 @@ object Reflexes {
     private const val NOTICES = "(?:the |my )?notifications?(?: (?:panel|shade|drawer|bar|tray|cent(?:er|re)))?"
     private const val QUICK = "(?:the |my )?quick (?:settings(?: panel)?|panel)"
     private const val BATTERY = "(?:the |my )?(?:phone(?:'s)? )?battery"
-    private const val QUIET = "(?:do not disturb|dnd)(?: mode)?"
+    private const val QUIET = "(?:do not disturb|do-not-disturb|dnd)(?: mode)?"
     private const val RINGER_TARGET = "(?:(?:the |my |this )?(?:phone|device|ringer|ringtone|sound)|it)"
 
     private val fixed = listOf(
