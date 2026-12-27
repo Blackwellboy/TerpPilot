@@ -292,10 +292,13 @@ public enum Reflexes {
     private static let searchWithin = Rule(#"\#(sourceFirst)\#(sourceName)\#(localSource)(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){0,5})? for\b"#)
     // A named site disambiguates "indexing in databases", never "in my databases".
     private static let unspecifiedScope = Rule(#"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b"#)
+    private static let appLesson = Rule(#"(?:tips|tutorials?) on (?:apple notes|notion)(?: for beginners)?"#)
     private static let category = Rule(localSource)
     private static let mediaTitle = Rule(#"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+"#)
+    // A personal clause identifies the source before the query, as in "the files I downloaded for X".
     private static let localQuery = Rule(
-        #"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"#
+        #"\#(sourceFirst)\#(sourceName)\#(localSource) (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"#
+        + #"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"#
         + #"(?!\bin databases$)\#(sourceIn)(?!history$)\#(sourceName)\#(localSource)\b|"#
         + #"(?:\#(sourceFirst)|\bon )(?:my|our|this|that|these|those|local|saved|private) \#(sourceName)\#(localSource)\b|"#
         + #"\#(sourceFirst)(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){0,5}"#
@@ -892,7 +895,7 @@ public enum Reflexes {
             let inBox = boxed.has(Words.joined(text)) && category.full(topic) != nil
             let title = site != nil && mediaTitle.full(topic) != nil
             if !inBox && !title,
-               localQuery.has(topic) || site == nil && unspecifiedScope.has(topic) || m[4] != nil && searchWithin.has(topic) { return nil }
+               localQuery.has(topic) || (site == nil && unspecifiedScope.has(topic) && appLesson.full(topic) == nil) || m[4] != nil && searchWithin.has(topic) { return nil }
         }
         if exactly == nil, question.has(Words.joined(what)) || what.split(separator: " ").count > 12 || itself.contains(Words.joined(what)) { return nil }      // an answer is wanted, not results
         let rows = screen == nil ? [] : look()               // first, or the address is the one of the tab before

@@ -729,6 +729,12 @@ def test_search_on_a_site_with_no_words():
     "Search for rent in Chrome history",
     "Search for rent in Safari history on Google",
     "Search for budget in the files I downloaded",
+    "Search the notes I took yesterday for Project Canary",
+    "Search the files I downloaded for budget",
+    "Search the files on my desktop for budget",
+    "Search the documents that we saved last week for budget on Google",
+    "Search Project Atlas logs I copied for rent",
+    "Search for tips on Notion in my notes",
     "Search for rent in the notes I took yesterday",
     "Search for Apollo in the Project Atlas logs",
     "Search for rent in Apple Notes",
@@ -779,6 +785,8 @@ def test_named_search_box_can_receive_a_bare_category():
     ('Search for "project alpha in the log"', "project alpha in the log", "google"),
     ("Search for flights to Miami in July", "flights to Miami in July", "google"),
     ("Search for great moments in history", "great moments in history", "google"),
+    ("Search for tutorials on Apple Notes for beginners", "tutorials on Apple Notes for beginners", "google"),
+    ("Search for tips on Notion", "tips on Notion", "google"),
     ("Search for log cabins", "log cabins", "google"),
 ])
 def test_named_engine_literal_and_travel_searches_keep_their_query(text, query, engine):

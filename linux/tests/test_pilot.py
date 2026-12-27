@@ -73,6 +73,12 @@ def make(d, *answers, services=None, gate=None, words=False, yes=None, **brain):
     "Search for rent in Chrome history",
     "Search for rent in Safari history on Google",
     "Search for budget in the files I downloaded",
+    "Search the notes I took yesterday for Project Canary",
+    "Search the files I downloaded for budget",
+    "Search the files on my desktop for budget",
+    "Search the documents that we saved last week for budget on Google",
+    "Search Project Atlas logs I copied for rent",
+    "Search for tips on Notion in my notes",
     "Search for rent in the notes I took yesterday",
     "Search for Apollo in the Project Atlas logs",
     "Search for rent in Apple Notes",
@@ -112,6 +118,8 @@ def test_local_search_does_not_launch_a_browser(text, quick, destination):
     ("Search for 'rent in my notes' on YouTube", "https://www.youtube.com/results?search_query=rent+in+my+notes"),
     ("Search for meeting notes templates", "https://www.google.com/search?q=meeting+notes+templates"),
     ("Search for great moments in history", "https://www.google.com/search?q=great+moments+in+history"),
+    ("Search for tutorials on Apple Notes for beginners", "https://www.google.com/search?q=tutorials+on+Apple+Notes+for+beginners"),
+    ("Search for tips on Notion", "https://www.google.com/search?q=tips+on+Notion"),
 ])
 def test_web_search_preserves_the_topic_and_destination(text, url, quick):
     s = FakeScreen([row(1, "text", "Draft")])

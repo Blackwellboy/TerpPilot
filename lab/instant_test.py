@@ -261,6 +261,12 @@ class Shop(Page):
     url, tabs = "https://shop.example/", [tab(20, "Lamps - Shop", True), tab(22, "Home / X")]
     body = [row(1, "Edit", "Search"), row(2, "Hyperlink", "New", "https://shop.example/new"), row(3, "Button", "Like"), row(4, "Button", "Save"), row(5, "Hyperlink", "Orders", "https://shop.example/orders")]
 LOCAL_SEARCHES = (
+    "Search the notes I took yesterday for Project Canary",
+    "Search the files I downloaded for budget",
+    "Search the files on my desktop for budget",
+    "Search the documents that we saved last week for budget on Google",
+    "Search Project Atlas logs I copied for rent",
+    "Search for tips on Notion in my notes",
     "Search my Desktop for Project Canary",
     "Search Desktop for Project Canary",
     "Search for Project Canary in Finder",
@@ -333,6 +339,8 @@ for text in LOCAL_SEARCHES:
     got = search_run(text)
     check("asks before any web search: " + text, got == ("ask", [], 1), got)
 check("the box receives a web topic", search_run("Search for log cabins") == ("done", ["log cabins"], 0))
+check("the box receives tutorials on Apple Notes for beginners", search_run("Search for tutorials on Apple Notes for beginners") == ("done", ["tutorials on apple notes for beginners"], 0))
+check("the box receives tips on Notion", search_run("Search for tips on Notion") == ("done", ["tips on notion"], 0))
 check("the named site receives a web topic", search_run("Search Google for history of Rome") == ("done", ["https://www.google.com/search?q=history+of+rome"], 0))
 check("a media title can name a notebook", search_run("Search for songs from The Notebook on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=songs+from+the+notebook"], 0))

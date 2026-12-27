@@ -50,6 +50,12 @@ import Testing
         "Search for rent in saved notes",
         "Search for rent in Chrome history",
         "Search for budget in the files I downloaded",
+        "Search the notes I took yesterday for Project Canary",
+        "Search the files I downloaded for budget",
+        "Search the files on my desktop for budget",
+        "Search the documents that we saved last week for budget on Google",
+        "Search Project Atlas logs I copied for rent",
+        "Search for tips on Notion in my notes",
         "Search for rent in the notes I took yesterday",
         "Search for Apollo in the Project Atlas logs",
         "Search for rent in Apple Notes",
@@ -68,6 +74,8 @@ import Testing
 
     @Test(arguments: [
         ("Search history of Rome", "history of Rome"),
+        ("Search for tutorials on Apple Notes for beginners", "tutorials on Apple Notes for beginners"),
+        ("Search for tips on Notion", "tips on Notion"),
         ("Search for great moments in history", "great moments in history"),
         ("Search for meeting notes templates", "meeting notes templates"),
         ("Search log cabins", "log cabins"),

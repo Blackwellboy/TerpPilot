@@ -981,8 +981,11 @@ _SEARCH_LITERAL = re.compile(_QUOTED.pattern + r"|(?<!\w)['‘]((?:[^'‘’\r\n
 _SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
 # A named site disambiguates "indexing in databases", never "in my databases".
 _UNSPECIFIED_SCOPE = re.compile(r"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
+_APP_LESSON = re.compile(r"(?:tips|tutorials?) on (?:apple notes|notion)(?: for beginners)?")
 _MEDIA_TITLE = re.compile(r"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+")
+# A personal clause identifies the source before the query, as in "the files I downloaded for X".
 _LOCAL_QUERY = re.compile(
+    rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"
     rf"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"
     rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
@@ -1007,7 +1010,7 @@ def _hunting(m: re.Match, text: str, at: _Look, exactly: str | None = None) -> l
         category = _BOXED.search(clean(text)) and re.fullmatch(_LOCAL_SOURCE, topic)
         title = site and _MEDIA_TITLE.fullmatch(topic)
         if not (category or title) and (
-                _LOCAL_QUERY.search(topic) or not site and _UNSPECIFIED_SCOPE.search(topic) or m[4] and _SEARCH_WITHIN.match(topic)):
+                _LOCAL_QUERY.search(topic) or (not site and _UNSPECIFIED_SCOPE.search(topic) and not _APP_LESSON.fullmatch(topic)) or m[4] and _SEARCH_WITHIN.match(topic)):
             return None
     if not what or exactly is None and (_QUESTION.match(clean(what)) or len(what.split()) > 12 or _NO_SEARCH.fullmatch(clean(what)) or clean(what) in ENGINES and not site or re.match(r"(?:my|our|this|these|those|the (?:page|document|file|web|internet|folder))\b", clean(what)) or re.search(r"\b(?:my|our) (?:files|computer|documents|downloads|mail|emails?|photos|notes|disk|drive)$|\bon (?:my|this) \w+$", clean(what))):
         return None                                 # an answer is wanted, or something of their own, not a page of results

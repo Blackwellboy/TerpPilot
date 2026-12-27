@@ -1343,9 +1343,12 @@ _SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
 _SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
 # A named site disambiguates "indexing in databases", never "in my databases".
 _UNSPECIFIED_SCOPE = re.compile(r"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
+_APP_LESSON = re.compile(r"(?:tips|tutorials?) on (?:apple notes|notion)(?: for beginners)?")
 _BOXED_SEARCH = re.compile(r"\bsearch (?:box|bar|field)\b")
 _MEDIA_TITLE = re.compile(r"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+")
+# A personal clause identifies the source before the query, as in "the files I downloaded for X".
 _LOCAL_QUERY = re.compile(
+    rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"
     rf"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"
     rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
@@ -1395,7 +1398,7 @@ def hunt(text, page, look, tabs, recent, desktop):
     category = _BOXED_SEARCH.search(plain(text)) and re.fullmatch(_LOCAL_SOURCE, what)
     title = site and _MEDIA_TITLE.fullmatch(what)
     if not (m[1] or m[8] or category or title) and (
-            _LOCAL_QUERY.search(what) or not site and _UNSPECIFIED_SCOPE.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
+            _LOCAL_QUERY.search(what) or (not site and _UNSPECIFIED_SCOPE.search(what) and not _APP_LESSON.fullmatch(what)) or m[4] and _SEARCH_WITHIN.match(what)):
         return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
