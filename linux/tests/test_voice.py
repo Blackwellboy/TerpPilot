@@ -248,23 +248,37 @@ class Pactl:
 
     def __init__(self, fixed=False):
         self.now, self.set, self.fixed = ["100%", "90%"], [], fixed
+        self.index, self.denied, self.sink = "42", False, 65536
+
+    @property
+    def now(self):
+        return [f"{round(x * 100 / 65536)}%" for x in self.raw]
+
+    @now.setter
+    def now(self, values):
+        self.raw = [round(int(x[:-1]) * 65536 / 100) if x.endswith("%") else int(x) for x in values]
 
     def __call__(self, *cmd, wait=2):
         if cmd[1] == "get-default-source":
             return "mic\n"
+        if cmd[1:4] == ("list", "short", "sources"):
+            return f"{self.index}\tmic\tmodule-alsa-card.c\n"
         if cmd[1] == "get-sink-mute":
             return "Mute: no\n"
+        if cmd[1] == "get-sink-volume":
+            return f"Volume: mono: {self.sink} / {round(self.sink * 100 / 65536)}% / 0.00 dB"
         if cmd[1] == "get-source-volume" and self.fixed:
             return ""
         if cmd[1] == "get-source-volume":
-            return "Volume: front-left: 65536 / %s / 0.00 dB,   front-right: 58982 / %s / -2.75 dB\n        balance -0.10\n" % tuple(self.now)
-        assert cmd[1:3] == ("set-source-volume", "mic")
+            return "Volume: front-left: %d / %s / 0.00 dB,   front-right: %d / %s / -2.75 dB\n        balance -0.10\n" % (self.raw[0], self.now[0], self.raw[1], self.now[1])
+        assert cmd[1] == "set-source-volume" and cmd[2] in (self.index, "mic")
         self.set.append(list(cmd[3:]))
-        self.now = list(cmd[3:]) * (2 if len(cmd) == 4 else 1)
+        if not self.denied:
+            self.now = list(cmd[3:]) * (2 if len(cmd) == 4 else 1)
         return ""
 
 
-@pytest.mark.parametrize("fixed, limit, now, clean, loud", [(False, 55, ["50%", "50%"], True, 100), (False, 100, ["100%", "90%"], True, 100), (False, 17, ["20%", "20%"], True, 80), (False, 5, ["100%", "90%"], False, 100),
+@pytest.mark.parametrize("fixed, limit, now, clean, loud", [(False, 55, ["50%", "45%"], True, 100), (False, 100, ["100%", "90%"], True, 100), (False, 17, ["20%", "18%"], True, 80), (False, 5, ["100%", "90%"], False, 100),
                                                             (False, "stop", ["100%", "90%"], None, 0), (True, 100, ["100%", "90%"], True, 100), (True, 65, ["100%", "90%"], True, 60), (True, 5, ["100%", "90%"], False, 100)])
 def test_the_microphone_is_left_well(monkeypatch, fixed, limit, now, clean, loud):
     """At the level that was found, or exactly as it was: when nothing helped, and after a stop. Where the lowest is too loud, or it is fixed, the voice gets softer."""
@@ -292,6 +306,166 @@ def test_the_microphone_is_left_well(monkeypatch, fixed, limit, now, clean, loud
         got = check.run(voice)
         assert got.clean is clean and got.voice == loud and (got.before, got.level) == ((None, None) if fixed else (100, int(now[0][:-1]))) and got.say.endswith(".")
     assert server.now == now and not (fixed and server.set)
+
+
+@pytest.fixture
+def sound_server(monkeypatch):
+    server = Pactl()
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+    return server
+
+
+def test_sound_check_preserves_silent_channels_and_exact_undo(sound_server):
+    sound_server.raw = [65367, 0]
+    source = check.Source()
+    source.set(60)
+    assert sound_server.now == ["60%", "0%"]
+    sound_server.denied = True
+    with pytest.raises(core.Down):
+        source.back()
+    assert source.changed
+    sound_server.denied = False
+    source.back()
+    assert sound_server.raw == [65367, 0] and not source.changed
+
+
+@pytest.mark.parametrize("change", ["user", "replacement", "denied"])
+def test_sound_check_requires_its_own_verified_levels(sound_server, change):
+    source = check.Source()
+    source.back()
+    assert not sound_server.set
+    if change == "denied":
+        sound_server.denied = True
+        with pytest.raises(core.Down):
+            source.set(60)
+        assert not source.changed
+        return
+    source.set(60)
+    if change == "user":
+        sound_server.raw[1] -= 1  # The rounded percentage still matches.
+    else:
+        sound_server.index = "43"
+    with pytest.raises(core.Down):
+        source.set(40)
+    with pytest.raises(core.Down):
+        source.back()
+    assert len(sound_server.set) == 1
+
+
+@pytest.mark.parametrize("stop_at", [1, 2])
+def test_sound_check_stop_before_the_next_write(monkeypatch, sound_server, stop_at):
+    samples = []
+    def hear(voice):
+        samples.append(voice)
+        return check.Heard(.01, .01)
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(SimpleNamespace(hear=hear)))
+    source = check.Source()
+    with pytest.raises(core.Halt):
+        check.run(SimpleNamespace(routed=True), source, stopped=lambda: len(samples) >= stop_at)
+    assert len(samples) == stop_at and len(sound_server.set) == 2 * (stop_at - 1)
+    assert sound_server.now == ["100%", "90%"] and not source.changed
+
+
+def test_sound_check_wont_assess_a_silent_speaker(monkeypatch, sound_server):
+    sound_server.sink = 0
+    monkeypatch.setattr(check, "Room", lambda *a: pytest.fail("opened the microphone"))
+    with pytest.raises(core.Down, match="loudspeaker"):
+        check.run(SimpleNamespace(routed=True))
+
+
+def test_sound_check_never_retries_a_different_microphone(monkeypatch):
+    seen = []
+    def fail(end, how, device):
+        seen.append((how, device))
+        return "gone", mic.GONE
+    m = mic.Mic(lambda _: None, device="chosen", pinned=True)
+    monkeypatch.setattr(m, "_program", fail)
+    monkeypatch.setattr(mic, "tool", lambda: "parec")
+    monkeypatch.setattr(mic, "devices", lambda: [])
+    monkeypatch.setattr(mic, "AGAIN", (0,))
+    m._loop(threading.Event())
+    assert seen == [("parec", "chosen")] and m.trouble == "gone"
+
+
+@pytest.mark.parametrize("stage", ["synthesis", "playback"])
+def test_sound_check_stop_closes_both_streams_during_blocked_io(monkeypatch, stage):
+    stopped, release, finished = threading.Event(), threading.Event(), threading.Event()
+    closed, interrupted = [], []
+
+    def sound(*args):
+        stopped.set()
+        interrupted.append(release.wait(2))
+        finished.set()
+        return b"\1\0", 16000
+
+    def play(*args):
+        stopped.set()
+        assert release.wait(2), "Stop did not interrupt the player"
+
+    room = check.Room(SimpleNamespace(sound=sound), "mic", stopped.is_set)
+    monkeypatch.setattr(room.cancel, "start", lambda _: True)
+    monkeypatch.setattr(room.cancel, "stop", lambda: closed.append("echo"))
+    monkeypatch.setattr(mic.Mic, "start", lambda m: m.on_frame(b"\1\0"))
+    monkeypatch.setattr(mic.Mic, "stop", lambda m: closed.append(m.device))
+    monkeypatch.setattr(room.speaker, "quiet", release.set)
+    monkeypatch.setattr(room.speaker, "play", play)
+    try:
+        with pytest.raises(core.Halt), room:
+            assert all(m.pinned for m in room.mics)
+            if stage == "playback":
+                room._say(b"\1\0" * 16000, 16000)
+            else:
+                room.hear(100)
+        assert closed == ["mic", check.Own.EAR, "echo"]
+        if stage == "synthesis":
+            assert finished.wait(1) and interrupted == [True]
+    finally:
+        release.set()
+
+
+def test_sound_check_rejects_silent_voice(monkeypatch):
+    room = check.Room(SimpleNamespace(sound=lambda *a: (bytes(320), 16000)), "mic", lambda: False)
+    monkeypatch.setattr(room, "_say", lambda *a: pytest.fail("played silence"))
+    with pytest.raises(core.Down, match="no sound"):
+        room.hear(100)
+
+
+def test_sound_check_permission_error_ends_capture(monkeypatch):
+    closed = []
+    room = check.Room(None, "mic", lambda: False)
+    monkeypatch.setattr(room.cancel, "start", lambda _: True)
+    monkeypatch.setattr(room.cancel, "stop", lambda: closed.append("echo"))
+    monkeypatch.setattr(mic.Mic, "start", lambda m: m._tell("none", mic.SHUT))
+    monkeypatch.setattr(mic.Mic, "stop", lambda m: closed.append(m.device))
+    with pytest.raises(core.Down, match=mic.SHUT):
+        room.__enter__()
+    assert closed == ["mic", check.Own.EAR, "echo"]
+
+
+@pytest.mark.parametrize("when", ["before", "during", "rollback"])
+def test_sound_check_recovery_never_overwrites_another_adjustment(monkeypatch, sound_server, when):
+    source = check.Source()
+    def hear(voice):
+        if when == "before":
+            sound_server.now = ["15%", "0%"]
+        elif source.changed:
+            if when == "rollback":
+                sound_server.denied = True
+            else:
+                sound_server.now = ["15%", "0%"]
+            raise core.Halt()
+        return check.Heard(.01, .01)
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(SimpleNamespace(hear=hear)))
+    with pytest.raises(core.Down):
+        check.run(SimpleNamespace(routed=True), source)
+    if when == "rollback":
+        assert source.changed and sound_server.now == ["80%", "72%"]
+        sound_server.denied = False
+        source.back()
+        assert sound_server.now == ["100%", "90%"] and not source.changed
+    else:
+        assert sound_server.now == ["15%", "0%"] and len(sound_server.set) == int(when == "during")
 
 
 @pytest.mark.parametrize("now, muted, why", [("0%", False, "muted"), ("100%", True, "muted")])
@@ -340,6 +514,18 @@ def test_the_voice_is_never_louder_than_the_user_has_it(monkeypatch, spoke, limi
     (check.Result(20, 20, True, 80, 80), "The microphone is fine at 20%.", False), (check.Result(None, None, True, 60, 100), "The microphone was too loud. I made my voice softer, 60%.", True)])
 def test_it_tells_what_changed(result, said, changed):
     assert result.say == said and result.changed is changed
+
+
+def test_sound_check_rejects_a_timed_out_drain_even_if_the_pipe_closes_cleanly(monkeypatch):
+    room = check.Room(None, "mic", lambda: False)
+    interrupted = threading.Event()
+    monkeypatch.setattr(check, "LATE", .03)
+    monkeypatch.setattr(room.speaker, "play", lambda *args: None)
+    monkeypatch.setattr(room.speaker, "quiet", interrupted.set)
+    monkeypatch.setattr(room.speaker, "drain", lambda go: interrupted.wait(2))
+    with pytest.raises(core.Down, match="too long"):
+        room._say(b"\1\0", 16000)
+    assert interrupted.is_set()
 
 
 def test_a_loudspeaker_that_takes_nothing_is_not_waited_for(monkeypatch):

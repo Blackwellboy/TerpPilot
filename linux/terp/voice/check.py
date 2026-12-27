@@ -6,8 +6,10 @@ the whole sound), and TerpPilot hears words that nobody said. It begins with the
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable
 
@@ -74,26 +76,80 @@ def settle(start: int, hear: Callable[[int], Heard]) -> tuple[int | None, list[t
     return level, tried
 
 
+def _volumes(kind: str, name: str) -> tuple[int, ...]:
+    # pactl prints "front-left: 65536 / 100% / 0.00 dB". The percentages
+    # lose enough precision to miss another app changing the channel balance.
+    got = mic_.run("pactl", f"get-{kind}-volume", name, wait=.5)
+    return tuple(map(int, re.findall(r"\b(\d+)\s*/\s*\d+%", got)))
+
+
+def _still(stopped: Callable[[], bool]) -> None:
+    if stopped():
+        raise core.Halt()
+
+
 class Source:
-    """The level of one microphone, as the sound server has it."""
+    """One Pulse source. Only undo the exact channel levels we left on it."""
 
     def __init__(self, name: str = ""):
-        self.name = name or mic_.run("pactl", "get-default-source").strip()
-        got = mic_.run("pactl", "get-source-volume", self.name) if self.name else ""
-        self.was = [x.strip().rstrip("%") for x in got.split("/") if x.strip().endswith("%")]           # one for each channel
-        if not all(x.isdigit() for x in self.was):
-            self.was = []
+        self.name = name or mic_.run("pactl", "get-default-source", wait=.5).strip()
+        if not self.name or self.name.endswith(".monitor"):
+            raise core.Down(mic_.NONE)
+        self.index = self._index()
+        self.was = self.current = _volumes("source", self.index)
+
+    def _index(self) -> str:
+        for row in mic_.run("pactl", "list", "short", "sources", wait=.5).splitlines():
+            fields = row.split("\t")
+            if len(fields) > 1 and fields[1] == self.name and fields[0].isdigit():
+                return fields[0]
+        raise core.Down(mic_.GONE)
+
+    def _read(self) -> tuple[int, ...]:
+        if self._index() != self.index:
+            raise core.Down(mic_.GONE)
+        return _volumes("source", self.index)
+
+    def verify(self) -> None:
+        if self._read() != self.current:
+            raise core.Down("The microphone level changed or I couldn't check it. Please check your sound settings.")
 
     @property
     def level(self) -> int | None:
-        return max(map(int, self.was)) if self.was else None
+        return round(max(self.was) * 100 / 65536) if self.was else None
 
-    def set(self, level: int) -> None:
-        mic_.run("pactl", "set-source-volume", self.name, f"{level}%")
+    @property
+    def changed(self) -> bool:
+        return self.current != self.was
+
+    def _write(self, target: tuple[int, ...], stopped: Callable[[], bool]) -> None:
+        _still(stopped)
+        self.verify()
+        _still(stopped)
+        if target == self.current:
+            return
+        previous = self.current
+        mic_.run("pactl", "set-source-volume", self.index, *map(str, target), wait=.5)
+        # If readback itself fails, a later Undo must still be able to check
+        # the attempted levels. A failed Undo retains the original receipt.
+        if target != self.was:
+            self.current = target
+        actual = self._read()
+        if actual != target:
+            if actual == previous:
+                self.current = previous
+            raise core.Down("I couldn't verify the new microphone level. Please check your sound settings.")
+        self.current = target
+
+    def set(self, level: int, stopped: Callable[[], bool] = lambda: False) -> None:
+        if level <= 0 or not self.was or not max(self.was):
+            raise core.Down(mic_.MUTED)
+        factor = min(1., (65536 * level / 100) / max(self.was))
+        self._write(tuple(round(channel * factor) for channel in self.was), stopped)
 
     def back(self) -> None:
-        if self.was:
-            mic_.run("pactl", "set-source-volume", self.name, *(f"{x}%" for x in self.was))
+        if self.changed:
+            self._write(self.was, lambda: False)
 
 
 class Own(Cancel):
@@ -108,18 +164,25 @@ class Room:
         self.engine, self.source, self.stopped, self.n = engine, source, stopped, 0
         self.cancel, self.raw, self.left, self.speaker = Own(), [], [], tongue_.Speaker()
         self.mics: list[mic_.Mic] = []
+        self.failure = ""
+
+    def _trouble(self, kind: str, text: str) -> None:
+        if kind:
+            self.failure = text or mic_.GONE
 
     def __enter__(self) -> "Room":
         self._still()
         try:
             if not self.cancel.start(self.source):
                 raise core.Down("I can't set up echo cancelling with this sound system, so there is nothing to check. A headset always helps")
+            self._still()
             self.speaker.sink = Own.MOUTH
-            self.mics = [mic_.Mic(self.raw.append, device=self.source), mic_.Mic(self.left.append, device=Own.EAR)]
+            self.mics = [mic_.Mic(self.raw.append, self._trouble, self.source, pinned=True),
+                         mic_.Mic(self.left.append, self._trouble, Own.EAR, pinned=True)]
             for m in self.mics:
+                self._still()
                 m.start()
             self._until(lambda: self.raw and self.left, 4)
-            self._still()
             if not self.raw or not self.left:
                 raise core.Down(mic_.NONE)
         except BaseException:
@@ -134,38 +197,75 @@ class Room:
         self.cancel.stop()
 
     def _still(self) -> None:
-        if self.stopped():
-            raise core.Halt()
+        _still(self.stopped)
+        if self.failure:
+            raise core.Down(self.failure)
 
     def _until(self, good: Callable[[], object], seconds: float) -> None:
         end = time.monotonic() + seconds
-        while time.monotonic() < end and not good() and not self.stopped():
+        while time.monotonic() < end and not good():
+            self._still()
             time.sleep(.02)
+        self._still()
 
     def _say(self, raw: bytes, rate: int) -> None:
         """In small pieces, so that a stop counts at once. A loudspeaker that takes nothing any more is not waited for."""
-        go = lambda: "over" if self.stopped() else ""
-        late = threading.Timer(len(raw) / 2 / rate + LATE, self.speaker.quiet)
-        late.daemon = True
-        late.start()
+        self._still()
+        end = time.monotonic() + len(raw) / 2 / rate + LATE
+        done, expired = threading.Event(), threading.Event()
+        go = lambda: "over" if self.stopped() or self.failure or expired.is_set() else ""
+
+        def interrupt():
+            # A blocked pipe write cannot poll go() until the player exits.
+            while not done.wait(.03):
+                if not go() and time.monotonic() >= end:
+                    expired.set()
+                if go():
+                    self.speaker.quiet()
+                    return
+        guard = threading.Thread(target=interrupt, name="sound check stop", daemon=True)
+        guard.start()
         try:
             self.speaker.play(raw, rate, go)
             self.speaker.drain(go)
+        except core.Down:
+            self._still()
+            raise
         finally:
-            late.cancel()
+            done.set()
+            guard.join()
         self._still()
+        if expired.is_set():
+            raise core.Down("The loudspeaker took too long to play the test.")
         self.speaker.rest()
 
     def hear(self, voice: int) -> Heard:
         np = ears_.np
-        raw, rate = self.engine.sound(SENTENCES[self.n % len(SENTENCES)], 1)
+        self._still()
+        # Synthesis can be waiting on a server. It gets just the test phrase.
+        # Never leave the two recording streams open waiting for it after Stop.
+        sound = Future()
+        engine, phrase = self.engine, SENTENCES[self.n % len(SENTENCES)]
+
+        def render():
+            try:
+                sound.set_result(engine.sound(phrase, 1))
+            except Exception as e:
+                sound.set_exception(e)
+        threading.Thread(target=render, name="sound check voice", daemon=True).start()
+        self._until(sound.done, 30)
+        if not sound.done():
+            raise core.Down("The voice took too long to start.")
+        raw, rate = sound.result()
+        raw = tongue_.softer(raw, voice)
+        if not any(raw):
+            raise core.Down("The voice gave no sound. Please check the selected voice.")
         self.n += 1
         self._until(lambda: False, .4)                          # the new level has to arrive first
         self.raw.clear()
         self.left.clear()
-        self._say(tongue_.softer(raw, voice), rate)
+        self._say(raw, rate)
         self._until(lambda: False, .5)                          # the last of it is still on its way
-        self._still()
         x = np.abs(np.frombuffer(b"".join(self.raw), "<i2").astype(np.float32)) / 32768
         loud = sorted(tongue_.loud(f) for f in list(self.left))
         if not len(x) or not loud:
@@ -175,24 +275,36 @@ class Room:
         return Heard(float((x >= FULL).mean()), loud[int(.95 * len(loud))])
 
 
-def run(engine, source: str = "", spoke: int = 100, told: Callable[[int | None, int, Heard], None] = lambda level, voice, h: None, stopped: Callable[[], bool] = lambda: False) -> Result:
-    """Finds the level and leaves the microphone there. After a stop, a mistake, or when nothing helps, it is as it was. The voice is up to whoever asked; `spoke`: how loud it is now."""
+def run(engine, source: str | Source = "", spoke: int = 100, told: Callable[[int | None, int, Heard], None] = lambda level, voice, h: None, stopped: Callable[[], bool] = lambda: False) -> Result:
+    """Leave a verified level on success. Otherwise restore only our own writes. The caller sets the voice."""
     if ears_.np is None or not engine or not engine.routed:
         raise core.Down("The sound check needs one of my own voices and the Python package numpy")
-    at, good = Source(source), False
+    _still(stopped)
+    at = Source(source) if isinstance(source, str) else source
     if at.level == 0 or mic_.is_muted(at.name):
         raise core.Down(mic_.MUTED)
-    if "yes" in mic_.run("pactl", "get-sink-mute", "@DEFAULT_SINK@"):
+    _still(stopped)
+    mute = mic_.run("pactl", "get-sink-mute", "@DEFAULT_SINK@", wait=.5)
+    sink = _volumes("sink", "@DEFAULT_SINK@")
+    if not mute or not sink:
+        raise core.Down("I couldn't check the loudspeaker. Please check your sound settings.")
+    if "yes" in mute or not any(sink):
         raise core.Down("The loudspeaker is muted, so I can't hear myself. Unmute it first")
+    _still(stopped)
+    at.verify()
+    good = False
     try:
         with Room(engine, at.name, stopped) as room:
             now = [at.level]
 
             def hear(level: int | None, voice: int = spoke) -> Heard:
+                _still(stopped)
                 if level != now[0]:
-                    at.set(level)
+                    at.set(level, stopped)
                     now[0] = level
+                _still(stopped)
                 h = room.hear(voice)
+                _still(stopped)
                 told(level, voice, h)
                 return h
             fixed, voice = at.level is None, spoke
@@ -201,8 +313,12 @@ def run(engine, source: str = "", spoke: int = 100, told: Callable[[int | None, 
                 level = None if fixed else min(at.level, LEAST)
                 voice = next((v for v in SOFTER if v < spoke and hear(level, v).clean), 0)
             if voice and level != now[0]:
-                at.set(level)
-        good = bool(voice) and level != at.level
+                _still(stopped)
+                at.set(level, stopped)
+        _still(stopped)
+        at.verify()
+        _still(stopped)
+        good = bool(voice)
         return Result(at.level, level, True, voice, spoke) if voice else Result(at.level, at.level, False, spoke, spoke)
     finally:
         if not good:

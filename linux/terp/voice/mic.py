@@ -130,8 +130,9 @@ def loudness(frame: bytes) -> float:
 class Mic:
     """on_frame(bytes) gets 20 ms at a time, on its own thread. on_trouble(kind, text): "" when it is well again, "muted" or "silent" while it goes on, and "gone", "taken" or "none" when it has given up."""
 
-    def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = ""):
+    def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = "", *, pinned: bool = False):
         self.on_frame, self.on_trouble, self.device = on_frame, on_trouble, device
+        self.pinned = pinned
         self.lock, self.job, self.trouble, self.used = threading.Lock(), None, "", ""
 
     @property
@@ -172,6 +173,13 @@ class Mic:
     def _loop(self, end: threading.Event) -> None:
         try:
             tries, device = 0, self.device
+            # A sound check measures a specific Pulse source and its echo
+            # reference. Retrying with a different device invalidates both.
+            if self.pinned:
+                why = self._program(end, "parec", device) if device else ("none", NONE)
+                if not end.is_set():
+                    self._tell(*why)
+                return
             while not end.is_set():
                 how = tool()
                 if device and how and tries:            # the one that was chosen is not there any more: any other is better than none

@@ -619,7 +619,10 @@ class Window:
             self._later(what, hold, make)
             rows.append(line(title, about, hold))
         rows.append(line("The language you speak", "Terp hears better when it need not guess.", choose(LANGUAGES, self.host.get("language", "") or "", self._set("language"), "The language you speak")))
-        much = choose([(n, f"{n}%") for n in (100, 80, 60, 40)], int(self.host.get("voice_level", 100) or 100), lambda v: v and self.host.setting("voice_level", int(v)), "How loud Terp speaks")
+        def set_level(v):
+            if v and not getattr(much, "reflecting", False):
+                self.host.setting("voice_level", int(v))
+        much = choose([(n, f"{n}%") for n in (100, 80, 60, 40)], int(self.host.get("voice_level", 100) or 100), set_level, "How loud Terp speaks")
         rows.append(line("How loud Terp speaks", "Only Terp. Your speakers stay as they are. The desktop's own voice does not follow this.", much))
         rows.append(self._sound_check(much))
         rows.append(line("Talking over it stops it", "Turn this off if it still hears its own voice from your speakers.", switch(self.host.get("barge", True), self._set("barge"), "Talking over it stops it")))
@@ -646,7 +649,13 @@ class Window:
             if "back" in got:
                 back.set_visible(got["back"])
             if loudness and "voice" in got:
-                loudness.set_active_id(str(got["voice"]))
+                # A result is a receipt, never a new user change. The user
+                # could have adjusted this control while the reply travelled.
+                loudness.reflecting = True
+                try:
+                    loudness.set_active_id(str(self.host.get("voice_level", got["voice"])))
+                finally:
+                    loudness.reflecting = False
 
         def start():
             tell("Listening to my own voice. Please be quiet for a moment.")

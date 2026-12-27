@@ -330,10 +330,21 @@ class Settings:
 
     def set(self, **new: Any) -> set[str]:
         """All of them, or none if one is wrong. Gives the names that are different now."""
+        return self.set_if({}, **new)
+
+    def set_if(self, expected: dict, **new: Any) -> set[str]:
+        """An old sound check or its Undo must not overwrite a newer setting."""
         good = {ALSO.get(name, name): fitted(name, v) for name, v in new.items()}
+
+        def change(d):
+            for key, value in expected.items():
+                if fitted(key, d.get(key, FIELDS[key].default)) != value:
+                    raise Trouble("Your settings changed in the meantime. I left the newer choice alone.")
+            return {**d, **good}
+
         with self._lock:
             before = self.all()
-            self.store.change("settings", {}, lambda d: {**d, **good})
+            self.store.change("settings", {}, change)
             self._read()
             changed = {n for n in FIELDS if self._all[n] != before[n]}
         self._tell(changed)

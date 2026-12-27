@@ -103,6 +103,10 @@ class Assistant:
         self.watches: list[Any] = []
         self._watch_epoch = 0
         self._visit = 0
+        self._sound_guard = threading.Lock()
+        self._sound_check: threading.Event | None = None
+        self._sound_idle = threading.Event()
+        self._sound_idle.set()
         # what goes on
         self.job: Next | None = None
         self.trial: Trial | None = None
@@ -283,7 +287,32 @@ class Assistant:
     def hush(self, on: bool | None = None) -> None:
         self._do(self._quiet, on)
 
+    def begin_sound_check(self) -> threading.Event:
+        """One cancellation ticket per check, even if a call starts and ends between samples."""
+        with self._sound_guard:
+            if self._sound_check is not None:
+                raise Trouble("A sound check is already running.")
+            if self.open or self.closing or self.over.is_set() or self.locked:
+                raise Halt()
+            self._sound_idle.clear()
+            self._sound_check = threading.Event()
+            return self._sound_check
+
+    def _cancel_sound_check(self) -> None:
+        with self._sound_guard:
+            if self._sound_check is not None:
+                self._sound_check.set()
+
+    def end_sound_check(self, ticket: threading.Event, *, commit=False) -> None:
+        with self._sound_guard:
+            if self._sound_check is ticket:
+                if commit and ticket.is_set():
+                    raise Halt()       # keep the ticket until rollback has finished
+                self._sound_check = None
+                self._sound_idle.set()
+
     def stop(self) -> None:
+        self._cancel_sound_check()
         self._do(self._stop)
 
     def escape(self) -> None:
@@ -360,12 +389,14 @@ class Assistant:
             return sentence(e)
 
     def quit(self) -> None:
+        self._cancel_sound_check()
         self._do(self._quit)
 
     def _quit(self) -> None:
         if self.closing:
             return
         self.closing = True
+        self._cancel_sound_check()
         gone = [n for n in (self.job, *self.waiting) if n]
         if self.job:
             self._stop()
@@ -383,6 +414,7 @@ class Assistant:
         if threading.current_thread() is not self._thread and self._thread.is_alive():
             self._thread.join(wait)
         self.over.set()
+        self._sound_idle.wait(wait)
         self.parts.close()
 
     # ---- parts that come up later, and changes ----
@@ -422,12 +454,16 @@ class Assistant:
 
     def away(self, gone: bool) -> None:
         """The screen is locked, or the PC goes to sleep. Nobody is there to talk to: the microphone closes, and nothing waits for a yes."""
+        if gone:
+            self._cancel_sound_check()
+
         def go() -> None:
             if self.locked != gone:
                 self._visit += 1
                 self._watch_epoch += 1
             self.locked = gone
             if gone:
+                self._cancel_sound_check()
                 if not self.looking:
                     for w in self.watches:
                         if getattr(w, "repeat", False):
@@ -508,6 +544,7 @@ class Assistant:
         self.partial = self.tried = ""
         self.held_final = None
         self.open, self.last_word = True, time.monotonic()
+        self._cancel_sound_check()
         if self.phase == "asleep":
             self.phase = "listening"
         if not self.busy:
@@ -1120,6 +1157,7 @@ class Assistant:
             self._reply(False)
 
     def _stop(self, *, end_watches: bool = True) -> None:
+        self._cancel_sound_check()
         if self.pushing or self.settling:
             self._hang_up()  # discard the held recording, including a queued final read
         self.chess_report = ""
@@ -1156,7 +1194,7 @@ class Assistant:
         now = time.monotonic()
         if now - self.escaped < .7 and self.parts.pilot:
             self.parts.pilot.drop_side()
-        if now - self.escaped < .7 and (self.job or self.speaking or self.dictating or self.parts.pilot and self.parts.pilot.rolling
+        if now - self.escaped < .7 and (self._sound_check is not None or self.job or self.speaking or self.dictating or self.parts.pilot and self.parts.pilot.rolling
                                        or any(getattr(w, "repeat", False) for w in self.watches)):
             self._stop()
         self.escaped = now

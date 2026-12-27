@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable
 
 from . import __version__, login
-from .core import Halt, Trouble
+from .core import Down, Halt, Trouble
 from .app import Assistant, sentence, trace
 
 log = logging.getLogger("terp")
@@ -263,7 +263,6 @@ class Face:
         except Trouble as e:
             return sentence(e)
         except Exception as e:
-            from .core import Down
             if isinstance(e, Down):
                 return sentence(e)
             log.error("window %s: %s", what, trace(e))
@@ -305,12 +304,7 @@ class Face:
         elif what == "sound_check":
             return self.sound_check()
         elif what == "sound_back":
-            if self.before:
-                source, voice = self.before
-                source.back()
-                app.settings.set(voice_level=voice)
-                self.before = None
-                return dict(voice=voice)
+            return self.sound_back()
         elif what == "set_key":
             from .brains import keys
             slot = self.slot(m["slot"])
@@ -338,8 +332,25 @@ class Face:
             return "That is not possible here."
         return ""
 
+    def sound_back(self) -> dict | str:
+        if not self.checking.acquire(blocking=False):
+            return "Please wait for the current sound check to finish."
+        try:
+            if not self.before:
+                return ""
+            if self.app.open or self.app.closing or self.app._nobody():
+                return "Please finish the call and unlock the screen before putting the level back."
+            source, original, applied = self.before
+            source.back()
+            if applied != original:
+                self.app.settings.set_if({"voice_level": applied}, voice_level=original)
+            self.before = None
+            return dict(voice=self.app.settings.get("voice_level", 100))
+        finally:
+            self.checking.release()
+
     def sound_check(self) -> dict | str:
-        """Says a few sentences and turns the microphone down if they drown it. A sentence when it could not, else what came of it."""
+        """Only commit a check that still owns the microphone, voice and cancellation ticket."""
         from .voice import check
         app, v = self.app, self.app.parts.voice
         if not v:
@@ -348,22 +359,65 @@ class Face:
             return "Hang up first, then try again."
         if not self.checking.acquire(blocking=False):
             return "It is running already."
-        busy = lambda: app.open or v.speaking or v.pending                              # also a timer that has something to say
+        ticket = source = None
+        returned = False
         try:
-            v.hush()
-            v.tongue.up.wait(30)
-            end = time.monotonic() + 2
-            while (v.speaking or v.pending) and time.monotonic() < end:
-                time.sleep(.02)
-            source, voice = check.Source(app.settings.get("mic") or ""), int(app.settings.get("voice_level") or 100)
-            got = check.run(v.tongue.engine, source.name, voice, stopped=busy)
+            ticket = app.begin_sound_check()
+            mic, voice = app.settings.get("mic", ""), app.settings.get("voice_level", 100)
+            applied = voice
+
+            def busy():
+                return (ticket.is_set() or app.open or app.busy or app.locked or app.closing or app.over.is_set()
+                        or v is not app.parts.voice or v.speaking or v.pending or app.settings.get("mic", "") != mic)
+
+            if app._nobody() or busy():
+                raise Halt()
+            end = time.monotonic() + 30
+            while not v.tongue.up.wait(.05):
+                if busy():
+                    raise Halt()
+                if time.monotonic() >= end:
+                    return "The voice is still starting. Please try again later."
+            source = check.Source(mic)
+            got = check.run(v.tongue.engine, source, voice, stopped=busy)
+            returned = True
+            if busy() or app.settings.get("voice_level", 100) != voice:
+                raise Halt()
+            if got.voice != voice:
+                app.settings.set_if(dict(mic=mic, voice_level=voice), voice_level=got.voice)
+                applied = got.voice
+            if busy():
+                raise Halt()
+            app.end_sound_check(ticket, commit=True)
             if got.changed:
-                self.before = source, voice
-                app.settings.set(voice_level=got.voice)
+                self.before = source, voice, applied
             return dict(say=got.say, back=bool(self.before), voice=got.voice)
-        except Halt:
-            return "Something else began to talk or listen, so I stopped. The microphone is as it was."
+        except Exception as e:
+            # check.run handles its own rollback. A later cancellation or a
+            # failed settings write means the successful result also needs one.
+            if source is not None and (source.changed or applied != voice):
+                if returned:
+                    try:
+                        source.back()
+                    except (Down, Trouble) as failure:
+                        e = failure
+                    if applied != voice:
+                        try:
+                            app.settings.set_if(dict(voice_level=applied), voice_level=voice)
+                            applied = voice
+                        except Trouble as failure:
+                            e = failure
+                if source.changed or applied != voice:
+                    self.before = source, voice, applied
+                    return dict(say="I couldn’t put the sound settings back. Please check them or try Put it back.", back=True)
+            if isinstance(e, Halt):
+                return "The sound check stopped. I kept no changes."
+            if isinstance(e, (Down, Trouble)):
+                return sentence(e)
+            raise
         finally:
+            if ticket is not None:
+                app.end_sound_check(ticket)
             self.checking.release()
 
     def try_brain(self) -> str:
