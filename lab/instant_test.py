@@ -261,6 +261,17 @@ class Shop(Page):
     url, tabs = "https://shop.example/", [tab(20, "Lamps - Shop", True), tab(22, "Home / X")]
     body = [row(1, "Edit", "Search"), row(2, "Hyperlink", "New", "https://shop.example/new"), row(3, "Button", "Like"), row(4, "Button", "Save"), row(5, "Hyperlink", "Orders", "https://shop.example/orders")]
 LOCAL_SEARCHES = (
+    "Search my Desktop for Project Canary",
+    "Search Desktop for Project Canary",
+    "Search for Project Canary in Finder",
+    "Search for Project Canary on the desktop",
+    "Search for Project Canary in File Explorer",
+    "Search for Project Canary in my OneDrive folder",
+    "Search for rent in my notes on Google",
+    "Search for 'Project Canary' in my notes",
+    "Search for ‘Project Canary’ in Finder on Google",
+    "Search for rent in our databases on YouTube",
+    "Search for rent in saved notes in databases on YouTube",
     'Search saved notes for "Project Canary"', 'Search the log for "Project Canary" on Google',
     "Search for Project Canary in my logs from yesterday", "Search for rent in Chrome history",
     "Search for budget in the files I downloaded", "Search for rent in the notes I took yesterday",
@@ -320,6 +331,14 @@ for text in LOCAL_SEARCHES:
     check("asks before any web search: " + text, got == ("ask", [], 1), got)
 check("the box receives a web topic", search_run("Search for log cabins") == ("done", ["log cabins"], 0))
 check("the named site receives a web topic", search_run("Search Google for history of Rome") == ("done", ["https://www.google.com/search?q=history+of+rome"], 0))
+check("Search for indexing in databases on YouTube", search_run("Search for indexing in databases on YouTube") ==
+      ("done", ["https://www.youtube.com/results?search_query=indexing+in+databases"], 0))
+check("Search for 'indexing in databases'", search_run("Search for 'indexing in databases'") ==
+      ("done", ["indexing in databases"], 0))
+check("Search for ‘rent in saved notes’", search_run("Search for ‘rent in saved notes’") ==
+      ("done", ["rent in saved notes"], 0))
+check("Search for 'rent in my notes' on YouTube", search_run("Search for 'rent in my notes' on YouTube") ==
+      ("done", ["https://www.youtube.com/results?search_query=rent+in+my+notes"], 0))
 check("databases can be a lecture topic", search_run("Search for lectures on databases on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=lectures+on+databases"], 0))
 check("piano notes can be a web topic", search_run("Search for piano notes for beginners on YouTube") ==
