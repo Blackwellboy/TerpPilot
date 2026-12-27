@@ -862,10 +862,13 @@ def test_firefox_menu(monkeypatch):
 
 def test_spreadsheet(monkeypatch):
     """A sheet has more than a thousand million cells. Only those in sight are asked for, and nobody looks through all of them for the cursor."""
+    from types import SimpleNamespace
+
     cells = {(y, x): Thing(56, f"{'ABCDEF'[x]}{y + 1}", (x * 50, 100 + y * 20, 50, 20), text="") for y in range(10) for x in range(6)}
     cells[1, 2].text = "Lamp"
     table = Thing(55, "Sheet1", (0, 100, 300, 200), states=ON | S.EDITABLE | S.MANAGES)
-    w = window(table, title="Prices — LibreOffice Calc")
+    button = Thing(43, "Sort", states=ON | S.FOCUSABLE)
+    w = window(button, table, title="Prices — LibreOffice Calc")
     bus = Bus(monkeypatch, w, name="soffice")
     for c in cells.values():
         c.up = table
@@ -873,6 +876,8 @@ def test_spreadsheet(monkeypatch):
     usual = bus.answer
 
     def answer(a, iface, method, sig="", *args):
+        if a == button.acc and method == "GrabFocus":
+            return True  # acknowledgement alone doesn't say which control has focus
         if bus.all.get(a) is table:
             if method == "Get" and args[1] == "ChildCount":
                 return 2 ** 31 - 1
@@ -893,6 +898,25 @@ def test_spreadsheet(monkeypatch):
     assert s._never_secret() is None and not any(m == "GetMatches" for _, _, m in bus.asked)
     with pytest.raises(Trouble, match="real keys"):
         s.set(got["A1"], "5")
+
+    assert s._cells and not any(r.kind == "checkbox" for r in s.rows)
+    sent = []
+    s.hands = SimpleNamespace(type=sent.append, key=sent.append)
+    monkeypatch.setattr(s, "_ahead", lambda: True)
+    monkeypatch.setattr(s, "_focused", lambda: pytest.fail("ordinary cell typing searched for focus"))
+    s.type("Lamp shade")
+    assert sent == ["Lamp shade"]
+
+    s.frame = None  # toolbar button without an AT-SPI action or pointer fallback
+    for wrong in (None, cells[0, 0].acc):
+        monkeypatch.setattr(s, "_focused", lambda: wrong)
+        with pytest.raises(Unsure):
+            s.press(got["Sort"])
+    assert sent == ["Lamp shade"]
+    button.states |= S.FOCUSED
+    monkeypatch.setattr(s, "_focused", lambda: button.acc)
+    s.press(got["Sort"])
+    assert sent == ["Lamp shade", "space"]
 
 
 def test_a_program_that_terp_started_is_not_terp_itself(monkeypatch):

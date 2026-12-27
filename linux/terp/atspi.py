@@ -1472,12 +1472,15 @@ class AtspiScreen:
             time.sleep(.02)
         raise Trouble(f"I could not bring the window of {self.app} to the front")
 
-    def _never_secret(self, *, activation: bool = False) -> Acc | None:
+    def _never_secret(self, *, activation: bool = False, target: Acc | None = None) -> Acc | None:
         """The cursor may be in a password box without anybody having said so. Nothing is ever typed there."""
-        # Avoid an expensive focus search in a spreadsheet without checkboxes.
-        if self._cells and not (activation and any(r.kind == "checkbox" for r in self.rows)):
+        # Cell typing can skip the expensive search. A key sent in place of
+        # a click must always prove which control took focus, even on a sheet.
+        if target is None and self._cells and not (activation and any(r.kind == "checkbox" for r in self.rows)):
             return None
         f = self._focused()
+        if target is not None and f != target:
+            raise Unsure("the requested control didn't take focus, so I left it alone")
         if not f:
             if activation and any(r.kind == "checkbox" and (r.selected is None or r.node == self._focus) for r in self.rows):
                 raise Unsure("I couldn't tell which checkbox would receive the key")
@@ -1662,8 +1665,7 @@ class AtspiScreen:
                 self._front()
                 if before:
                     before()
-                if self._never_secret(activation=True) != n.acc:
-                    raise Unsure("the requested control didn't take focus, so I left it alone")
+                self._never_secret(activation=True, target=n.acc)
                 return self.hands.key("space" if row.kind in ("checkbox", "radio", "button") else "enter")
         raise Trouble(f"{quote(row.name)} could not be pressed. It offers no way to do it from outside" + ("" if self.hands else ", and there is no mouse I can use here"))
 
