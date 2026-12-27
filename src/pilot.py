@@ -1732,7 +1732,7 @@ class TerpPilot:
             raise Stop('menu needs "path": the names to choose, from the menu bar on')
         return dict(step, path=path)
 
-    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, menu_offer=None, discover=False):
+    def act(self, step, window, meant=None, anew=False, part=None, *, bound=None, colour_point=None, menu_offer=None, discover=False, pair_ready=None):
         """anew: he has said yes to this already, and then something changed. part: what scrolls there, if that was looked up just now."""
         def check(final=False):
             self.check()
@@ -1740,6 +1740,8 @@ class TerpPilot:
                 if horizon.target(window) != bound or final and not horizon.same_page(window, bound):
                     raise Halt()
                 if final:
+                    if pair_ready and not pair_ready(step):
+                        raise Halt()
                     self.check()                    # Stop may also arrive during the live address read
 
         do, self.led, self.kept, given = step["do"], False, None, step
@@ -1987,7 +1989,7 @@ class TerpPilot:
             check()
             if time.perf_counter() - t > .2:    # he said something that was no part of it, and the window had time to change
                 self.goes_on = None             # once is enough: a television that talks on and on must not keep the step waiting
-                return self.act(given, window, meant, bound=bound, menu_offer=menu_offer, discover=discover)
+                return self.act(given, window, meant, bound=bound, menu_offer=menu_offer, discover=discover, pair_ready=pair_ready)
         if do in ("click", "set") and what:     # it can have come up while he was asked
             self.behind(window, step.get("id"))
         if menu_offer:
@@ -3438,6 +3440,7 @@ class TerpPilot:
             lines, trouble, ending, misheard, more, opened, fault, stale = queue.Queue(), None, None, None, None, "", True, False        # opened: the text of a skill, for the next look; stale: this answer is about a page that is gone
             glance, had, rethink = None, len(self.steps), False
             source_square, before_square = "", None
+            source_frame = horizon.square_frame(self.window, game.positions) if game and self.window and not game.launching else None
             actions = []
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3535,6 +3538,7 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
+                    pair_ready = None
                     played = game and not game.launching and (game.played or len(self.steps) > had)
                     if game and (game.tracking or played) and step.get("do") != "look":
                         if not self.window or left_target():
@@ -3571,10 +3575,20 @@ class TerpPilot:
                         board_labels = horizon.board_text(self.window)
                         if (len(self.steps) != had + 1 or not source_square or not dest or dest == source_square
                                 or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest
-                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)
-                                or any(horizon.current_turn(line) for line in board_labels)):
+                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)):
                             ending = dict(do="look")
                             continue
+                        if any(horizon.current_turn(line) for line in board_labels):
+                            # Some boards keep "Your turn" while a piece is selected.
+                            # Recheck the exact choice through act's final refresh.
+                            dest_id = step["id"]
+                            def pair_ready(action):
+                                return (source_frame is not None and action["do"] == "click" and action.get("id") == dest_id
+                                        and self.window.rows.get(dest_id, {}).get("enabled", True)
+                                        and horizon.square_frame(self.window, game.positions, source_square) == source_frame)
+                            if not pair_ready(step):
+                                ending = dict(do="look")
+                                continue
                         time.sleep(.16)
                         self.check()
                         try:
@@ -3586,6 +3600,7 @@ class TerpPilot:
                             return finish("stopped", "")
                         if (getattr(self.window, "partial", False) or game.displaced(self.window)
                                 or horizon.board_text(self.window) != board_labels
+                                or pair_ready and not pair_ready(step)
                                 or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest):
                             ending = dict(do="look")
                             continue
@@ -3663,10 +3678,15 @@ class TerpPilot:
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         if tapped and len(self.steps) == had:
                             source_square, before_square = tapped, horizon.board_text(self.window)
+                            if source_frame and (self.saw[1].get(step["id"]) != (row.get("role"), row.get("label"))
+                                                 or horizon.square_frame(self.window, game.positions) != source_frame):
+                                source_frame = None
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        if pair_ready:
+                            pin["pair_ready"] = pair_ready
                         if offer and step["do"] == "menu":
                             pin["menu_offer"] = offer[3]
                         elif (step["do"] == "click" and not (game or self.guest or guard or hasattr(self.window, "tap"))
@@ -3690,6 +3710,7 @@ class TerpPilot:
                         except Changed as e:
                             prior = None
                             tapped = None
+                            source_frame = None
                             self.goes_on = None         # he has just answered about it
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
