@@ -1839,6 +1839,34 @@ class Turns(unittest.TestCase):
                 self.assertEqual((r["status"], r.get("proof")),
                                  (expected, [dict(shows=first if len(squares) == 1 else "White won")]))
 
+    def test_a_new_hint_cannot_hide_a_delayed_result_or_changed_destination(self):
+        for change in ("result", "target", "stop"):
+            with self.subTest(change=change):
+                w = Stage(True)
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("Checkmate in 3")
+                    reads = []
+                    def read():
+                        reads.append(True)
+                        if len(reads) == 2:
+                            if change == "target":
+                                w.rows[2]["label"] = "Square h8"
+                            elif change == "stop":
+                                p.halted = True
+                            else:
+                                w.mark("White won")
+                        return w
+                    w.read = read
+                w.click = click
+                p, d = planner(w, lambda _: [dict(do="fail", say="Board changed")] if w.did else [
+                    dict(do="click", id=1), dict(do="click", id=2)])
+                r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Square b1"])
+                if change != "target":
+                    self.assertEqual(r["status"], "done" if change == "result" else "stopped")
+
     def test_stop_on_result_confirmation_cancels_the_queued_square(self):
         for goal in (GAME, GAME + " Tell me who won."):
             with self.subTest(goal=goal):
