@@ -697,11 +697,50 @@ def menu(window, path, row=None, check=lambda: None):
     if row is None and (done := bar(top, path, window, check)) is not None:
         return done
     before, shown = tops(window.at["pid"]), []
+    opened = None
+
+    def state_of(pattern):
+        with contextlib.suppress(COMError):
+            return pattern.CurrentExpandCollapseState
+
+    def late_popup():
+        """Stop can arrive after a right click, before the menu is visible.
+        Only dismiss a single new, native menu of this exact window."""
+        from chords import Focus
+        pid = w.DWORD()
+        thread = u.GetWindowThreadProcessId(top, c.byref(pid))
+        if not thread or pid.value != window.at["pid"]:
+            return None
+        candidates = [h for h in tops(pid.value) if h not in before and native.kind(h) == POPUP
+                      and u.GetWindowThreadProcessId(h, None) == thread]
+        if len(candidates) != 1:
+            return None
+        info = Focus(c.sizeof(Focus))
+        if not u.GetGUIThreadInfo(thread, c.byref(info)) or not info.flags & 4:  # GUI_INMENUMODE
+            return None
+        if (info.menu or info.active) != top:
+            return None
+        h = candidates[0]
+        if (u.GetWindowThreadProcessId(h, c.byref(pid)) == thread and pid.value == window.at["pid"]
+                and native.kind(h) == POPUP and u.GetWindowThreadProcessId(top, None) == thread):
+            return h
 
     def popped(wait=3):
         """The menu that just came up: its window, and what is in it. On a slow PC that takes a while, and one that came after nobody waited any more would stay open."""
         end = time.perf_counter() + wait
         while time.perf_counter() < end:
+            try:
+                check()
+            except BaseException:
+                if not shown:                   # leave() already owns the open menus
+                    with contextlib.suppress(Exception):   # never mask Stop with a cleanup error
+                        # A WinForms dropdown and its shadow have no owner HWND.
+                        # Ask only the exact menu we expanded, never scan other windows on Stop.
+                        if opened is not None and state_of(opened) == 1:
+                            opened.Collapse()
+                        elif late := until(late_popup, .25):
+                            shown.append(late)
+                raise
             for h in tops(window.at["pid"]):
                 if h in before:
                     continue
@@ -718,7 +757,6 @@ def menu(window, path, row=None, check=lambda: None):
                     before.append(h)
                     shown.append(h)
                     return h, menu_handle, got
-            check()
             time.sleep(.015)
         return None, None, []
 
@@ -739,6 +777,8 @@ def menu(window, path, row=None, check=lambda: None):
         el = element(window, first[0]) if len(first) == 1 else None
         if not el or not (expand := opener(el)):
             return None
+        if state_of(expand) == 0:               # don't close one that was already open
+            opened = expand
         check()
         expand.Expand()
         left, said = path[1:], path[:1]

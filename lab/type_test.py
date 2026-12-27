@@ -109,8 +109,10 @@ def main():
         # a menu command hands the keyboard back to where it was, but not to a bar that is done with it
         front, bar, brought = native.u.GetForegroundWindow, server.windows["capsule"], []
         def menu():
-            seen = iter([bar]); native.u.GetForegroundWindow = lambda: next(seen, 1); brought.clear()
-            with native.keep_focus(1, lambda **at: brought.append(at["window_id"])): pass
+            target = server.windows["overlays"][0]["hwnd"]
+            seen = iter([bar]); native.u.GetForegroundWindow = lambda: next(seen, target); brought.clear()
+            with native.keep_focus(target, lambda **at: brought.append(at["window_id"])): pass
+            assert all(h == bar for h in brought)
             return bool(brought)
         try:
             his(); done = menu(); the_key(); check("a menu command gives the keyboard back to the bar only while he types there", not done and menu(), (done, brought))
