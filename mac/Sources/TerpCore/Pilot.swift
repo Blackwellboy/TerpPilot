@@ -2771,6 +2771,7 @@ public final class Pilot: @unchecked Sendable {
         if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
         var choice: PlanProgress.Choice?
+        var changedDraft = false
         func matchesForm(read: Bool = false) -> Bool {
             guard live != nil || choice != nil else { return true }
             guard let s = screen, !read || (try? s.read()) != nil, desktop.current()?.key == s.key else { return false }
@@ -2814,6 +2815,7 @@ public final class Pilot: @unchecked Sendable {
                 guard case .step(let step) = piece, trouble == nil, asked == nil, ending == nil else { continue }     // nothing runs after a problem or an ending
                 // A new observation lets the model ask an informed question.
                 // It cannot turn the new field into an implicit retry target.
+                if changedDraft && !["ask", "fail"].contains(step.act) { return changedForm() }
                 if lostCursor && !["ask", "fail"].contains(step.act) {
                     brain.stop()
                     return finish(.ask, "The text box changed. Click where you want me to write and ask again.")
@@ -2940,9 +2942,10 @@ public final class Pilot: @unchecked Sendable {
                                     progress.observe([checked], on: s, turn: turn + 1, resumable: resumable, clickIndex: ran.count - 1)
                                     if verified.rebound { ending = Step(["do": "look"]) }
                                 } else {
-                                    // A new page needs a fresh plan. A changed draft
-                                    // on this page needs the user's input.
-                                    if edit.samePage(s) { return changedForm() }
+                                    // Discard the rest of this reply without credit.
+                                    // A fresh look may clarify an uncertain choice,
+                                    // but cannot authorize edits to a changed draft.
+                                    changedDraft = edit.samePage(s) && edit.draftChanged(s)
                                     ending = Step(["do": "look"])
                                 }
                             } else { edits.append(edit) }

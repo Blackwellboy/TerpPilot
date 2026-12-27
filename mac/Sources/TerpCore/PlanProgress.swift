@@ -98,6 +98,18 @@ struct PlanProgress {
             return before.sameWindow(now) && before.fields == now.fields
         }
 
+        // If the browser lost only the radio signal, the next plan may
+        // consider a different option. A change elsewhere needs user input.
+        func draftChanged(_ s: Screen) -> Bool {
+            guard let before = radioBefore, let now = Form(s, checkingRadio: true),
+                  before.sameWindow(now), before.fields.keys == now.fields.keys else { return true }
+            return before.fields.contains { key, field in
+                guard let after = now.fields[key] else { return true }
+                if key != id { return field != after }
+                return field.identity != after.identity || field.label != after.label || field.nameParts != after.nameParts
+            }
+        }
+
         func matches(_ s: Screen) -> Bool {
             guard samePage(s),
                   let row = s.row(id), row.kind == kind, row.label == label,
