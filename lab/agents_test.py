@@ -324,21 +324,30 @@ def background_briefing(at):
                         a.stop()
                     return row
 
-                with patch.object(a, "find", lookup), patch.object(agents, "threading", wraps=threading) as scheduler:
-                    scheduler.Thread.return_value = SimpleNamespace(start=lambda: None)
+                # Other Agents instances can still be warming up on their
+                # own threads. Suspend only work dispatched by this call.
+                caller, scheduled = threading.current_thread(), []
+
+                def schedule(*args, **kwargs):
+                    if threading.current_thread() is not caller:
+                        return threading.Thread(*args, **kwargs)
+                    scheduled.append(kwargs["target"])
+                    return SimpleNamespace(start=lambda: None)
+
+                with patch.object(a, "find", lookup), patch.object(agents, "threading", wraps=threading, Thread=schedule):
                     if at in ("Cart", "Receipts"):
                         fails(lambda: a.serve(briefing))
                         assert looked == (["Cart"] if at == "Cart" else ["Cart", "Receipts"])
-                        assert not scheduler.Thread.called and not a.writing
+                        assert not scheduled and not a.writing, (at, scheduled, a.writing)
                     else:
                         a.serve(briefing)
                         assert looked == ["Cart", "Receipts"] and a.writing and a.cancellable()
-                        target = scheduler.Thread.call_args.kwargs["target"]
+                        target, = scheduled
                         if at == "registered":
                             a.stop()
                             assert not a.cancellable()
                             a.serve(briefing)   # the same words can start a new briefing
-                            assert scheduler.Thread.call_count == 2
+                            assert len(scheduled) == 2
                         release.set()
                         worker = threading.Thread(target=target, daemon=True)
                         worker.start()
