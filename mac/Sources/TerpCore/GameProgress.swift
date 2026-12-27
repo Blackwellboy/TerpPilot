@@ -108,11 +108,13 @@ enum ChessMatch {
     // Only an affirmative choice about this game can relax a requested win.
     // Only the game, side and opponent qualify an instruction about our result.
     // An opponent can itself be trained to play to win or resign.
+    private static let opponentWord = #"(?!(?:to|and|then|for|until|till|as|if|or|don['’]t|not|never|who|that|trained|programmed|trying|wants?)\b)[\w'’-]+"#
+    private static let opponentIntro = #"(?:against|versus|vs\.?) "#
     private static let outcomeLead = #"^(?:(?:please|now|can you|could you|would you|will you|i want you to) )*"# +
         #"(?:(?:play(?: out)?|finish|continue(?: playing)?|keep playing) "# +
         #"(?:(?:a|the|my|this|our|whole|full|entire|online|current|new|game|match|of|on|chess|lichess) ){0,9}"# +
         #"(?:(?:for me|with me|(?:playing )?as (?:white|black)) ){0,2}"# +
-        #"(?:(?:against|versus|vs\.?) (?:(?!(?:to|and|then|for|until|till|as|if|or|don['’]t|not|never|who|that|trained|programmed|trying|wants?)\b)[\w'’-]+ ){1,5})?"# +
+        #"(?:\#(opponentIntro)(?:\#(opponentWord) ){1,5})?"# +
         #"(?:(?:for me|with me|(?:playing )?as (?:white|black)) ){0,2}"# +
         #"(?:(?:and (?:then )?|then )(?:play to )?|(?:until|till) (?:we |you |i )?|to ))?(?:either )?"#
     private static let moveDescription = #"(?:the |your |our )?(?:best|winning|last|final) moves?"#
@@ -265,6 +267,24 @@ enum ChessMatch {
         request.command = resultOrder.replace(paired, "$1")
         return request
     }
+    private static let nextApp = Rule(#"(.+?)[.!?;,]? (?:and )?then (?:please )?(?:open|launch) (.+?)\.?"#)
+    private static let appName = Rule(#"[\p{L}][\p{L}\d-]*(?: [\p{L}\d-]+){0,4}"#)
+    private static let qualified = Rule(#"["“”‘’]|[']|\b(?:only|if|unless|except|otherwise|instead|before|when|once|not|never|provided)\b"#)
+    private static let extra = Rule(#"\b(?:at|in|after|then|but|and|or|until|with|tomorrow|tonight|later|wait|open|play|start|chess|game|move|rematch|launch|send|delete|click|close|it|that)\b"#)
+
+    /// The next app comes from a direct request, never the model's remaining steps.
+    static func afterReport(_ goal: String, in screen: Screen?) -> (game: String, app: String)? {
+        guard goal.utf8.count <= 1200, let split = nextApp.full(goal.flat.lowercased()),
+              let game = split[1], let app = split[2], let last = report.all(game).last,
+              last.range.upperBound == game.endIndex, last[1] != nil, requested(game, in: screen) else { return nil }
+        let parts = reports(game)
+        guard !parts.now.isEmpty, parts.later.isEmpty else { return nil }
+        if qualified.has(goal.lowercased()) || extra.has(app) || app.count > 64 || appName.full(app) == nil {
+            return (game, "")
+        }
+        return (game, app)
+    }
+
     static func reports(_ goal: String) -> Reports { analyze(goal).reports }
     static func wantsScore(_ goal: String) -> Bool {
         let r = reports(goal)
@@ -286,6 +306,10 @@ enum ChessMatch {
     }
     private static let resultTail = #"(?: (?:a |this |the |my |our )?(?:(?:chess |lichess )?(?:game|match)|chess|lichess))?(?: (?:for me|with me|(?:playing )?as (?:white|black))){0,2}[.!?]?$"#
     private static let winGoal = Rule(outcomeLead + #"win\b(?! or lose\b)"#, .caseInsensitive)
+    // Keep a draw condition on either side of a trailing opponent name.
+    // Match before flattening commas so the name cannot absorb another clause.
+    private static let suffixWord = #"(?!(?:only|by|through|via|but|unless|except|no|without|when|decline|reject|avoid)\b)\#(opponentWord)"#
+    private static let drawOpponent = Rule(#" \#(opponentIntro)\#(suffixWord)(?: \#(suffixWord)){0,4}(?=(?: (?:only )?(?:by|through|via) [\w -]+)?[.!?]?$)"#, .caseInsensitive)
     private static let winOrDraw = Rule(outcomeLead + #"(?:win or (?:(?:accept|take|settle for) )?(?:a )?(?:draw|tie)(?: (?:only )?(?:by|through|via) ([\w -]+?))?|(?:draw|tie) or win)"# + resultTail, .caseInsensitive)
     private static let resignAllowed = Rule(outcomeLead + #"win or resign"# + resultTail, .caseInsensitive)
     private static let drawAllowed = Rule(#"(?:^|[.!?;] )(?:either )?(?:a )?(?:win or (?:a )?(?:draw|tie)|(?:draw|tie) or (?:a )?win) (?:is|are) (?:fine|okay|ok|acceptable)(?: (?:with|for) (?:me|us))?[.!]?$"#, .caseInsensitive)
@@ -350,7 +374,7 @@ enum ChessMatch {
             return score == (us == "white" ? "1-0" : "0-1")
         }
         let choice = request.replacingOccurrences(of: ",", with: " ").flat
-        let draw = winOrDraw.find(choice)
+        let draw = winOrDraw.find(drawOpponent.replace(request, "").replacingOccurrences(of: ",", with: " ").flat)
         let mayResign = resignAllowed.has(choice)
         if mayResign && ["you resigned", "you have resigned", "you resign"].contains(result) { return true }
         if draw != nil || drawAllowed.has(request) {
@@ -1231,6 +1255,17 @@ enum ChessMatch {
             // omits one-off winners, but they still rule out a contrary one.
             for previous in [first, middle].compactMap({ $0 }) {
                 guard let before = previous.localResults(replacing: prior).first else { return nil }
+                // A shared winner is not enough if the last visible pair
+                // changes between readings. Compare only overlapping plies,
+                // allowing a clipped caption and a fuller native history.
+                if let table = previous.adjacent, let current = adjacent,
+                   !current.continues(table) { return nil }
+                let ply = max(previous.recordedPly, recordedPly)
+                if ply > 0 {
+                    let lastPair = (ply.isMultiple(of: 2) ? ply - 1 : ply)...ply
+                    guard let old = previous.movesByPly(in: lastPair), let fresh = movesByPly(in: lastPair),
+                          old.allSatisfy({ fresh[$0.key] == nil || fresh[$0.key] == $0.value }) else { return nil }
+                }
                 let a = resultKey(before)
                 if a == b {
                     guard candidate(now, replacing: prior, pending: previous) else { return nil }

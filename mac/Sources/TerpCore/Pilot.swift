@@ -190,6 +190,7 @@ public final class Pilot: @unchecked Sendable {
     private struct SideQuestion {
         let goal: String, key: Int, bundle: String, page: String
         let board: ChessMatch.Board
+        let nextApp: String?
         let expires = ContinuousClock.now.advanced(by: .seconds(45))
         func matches(_ s: Screen) -> Bool {
             ContinuousClock.now < expires && !s.isClosed && s.key == key && s.bundle == bundle &&
@@ -398,7 +399,7 @@ public final class Pilot: @unchecked Sendable {
                       lock.withLock({ startedIn == conversation }) else {
                     return finish(.ask, "The board changed. Please tell me what to play here.")
                 }
-                return try await play(spoken, "", brain, answering: question, side: side)
+                return try await play(spoken, "", brain, answering: question, side: side, nextApp: question.nextApp)
             } catch is Halt { return finish(.stopped, "", aloud: false) }
             catch { return finish(halted ? .stopped : .error, halted ? "" : plainly(error)) }
         }
@@ -443,6 +444,13 @@ public final class Pilot: @unchecked Sendable {
                 if !more, fix == nil, ChessMatch.suggestion(goal) { return await suggestMove(goal) }
             }
             return finish(.ask, "I haven't moved any pieces. To play, give the exact move.")
+        }
+        if interactive, Self.followTarget == nil, let after = ChessMatch.afterReport(goal, in: screen) {
+            if quick { return nil }
+            guard !after.app.isEmpty else { return finish(.ask, "Which one app should I open after the chess result?") }
+            dropNumbers(); endGuide(); stopRolling(); sought = nil
+            spoken = after.game; words = after.game
+            return await planned(after.game, talk, [], version: version, nextApp: after.app)
         }
         if quick && Reflexes.wantsSong(goal) { return nil }     // a title or an artist might follow
         let pair = Reflexes.openThenQuit(goal)
@@ -597,8 +605,8 @@ public final class Pilot: @unchecked Sendable {
         if already.isEmpty, let what = tongue.stump(goal) { return finish(.ask, what) }
         return await planned(goal, talk, already, version: interactive ? version : nil)
     }
-    private func planned(_ goal: String, _ talk: [String], _ already: [String], version: Int? = nil, resuming previous: PlanProgress.Pause? = nil) async -> Outcome {
-        do { return counted(try await plan(goal, talk, already, version: version, resuming: previous)) }
+    private func planned(_ goal: String, _ talk: [String], _ already: [String], version: Int? = nil, resuming previous: PlanProgress.Pause? = nil, nextApp: String? = nil) async -> Outcome {
+        do { return counted(try await plan(goal, talk, already, version: version, resuming: previous, nextApp: nextApp)) }
         catch is Halt { return finish(.stopped, tallies.map { $0.report(stopped: true) }.joined(separator: " "), aloud: false) }
         catch let d as Declined { return finish(.declined, "Okay, I left it: \(d.what.cut(60)).") }
         catch { return counted(finish(halted ? .stopped : .error, halted ? "" : plainly(error))) }
@@ -738,6 +746,25 @@ public final class Pilot: @unchecked Sendable {
         return OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
     }
 
+    private func openVerified(_ name: String, on desk: WatchDesktop) throws -> String {
+        try check()
+        let opened = try desk.openExact(name), target = opened.window
+        try check()
+        // Preview.app may appear as “Aperçu”. Verify the launched process and its window.
+        guard !opened.bundle.isEmpty, opened.pid > 0, target.key > 0, !target.isClosed,
+              target.bundle == opened.bundle, desk.owner(of: target) == opened.pid,
+              let front = desk.current(), front.key == target.key, !front.isClosed,
+              front.bundle == opened.bundle, desk.owner(of: front) == opened.pid else {
+            throw Trouble("I couldn't verify the window I opened")
+        }
+        try check()
+        screen = target
+        openedHere = nil
+        let line = "Opened \(target.app)"
+        steps.append(line); emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(started))))
+        return line
+    }
+
     private func openAfterTransition(_ part: String, afterClose: Bool) async -> Outcome {
         do {
             try check()
@@ -752,20 +779,7 @@ public final class Pilot: @unchecked Sendable {
                 try await Task.sleep(for: .milliseconds(40))
             }
             try check()
-            let opened = try desk.openExact(name), target = opened.window
-            try check()
-            // Preview.app may appear as “Aperçu”. Verify the launched process and its window.
-            guard !opened.bundle.isEmpty, opened.pid > 0, target.key > 0, !target.isClosed,
-                  target.bundle == opened.bundle, desk.owner(of: target) == opened.pid,
-                  let front = desk.current(), front.key == target.key, !front.isClosed,
-                  front.bundle == opened.bundle, desk.owner(of: front) == opened.pid else {
-                throw Trouble("I couldn't verify the window I opened")
-            }
-            try check()
-            screen = target
-            openedHere = nil
-            let line = "Opened \(target.app)"
-            steps.append(line); emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(started))))
+            _ = try openVerified(name, on: desk)
             return finish(.done, "", aloud: false)
         } catch is Halt { return finish(.stopped, "", aloud: false) }
         catch { return finish(.fail, plainly(error)) }
@@ -1842,7 +1856,7 @@ public final class Pilot: @unchecked Sendable {
     }
 
     /// Looks, moves and looks again, until the game is over, the user says stop, or nothing answers any more.
-    private func play(_ goal: String, _ how: String, _ brain: Brain, direct: Bool = false, answering: SideQuestion? = nil, side: String? = nil) async throws -> Outcome {
+    private func play(_ goal: String, _ how: String, _ brain: Brain, direct: Bool = false, answering: SideQuestion? = nil, side: String? = nil, nextApp: String? = nil) async throws -> Outcome {
         if screen is Display { screen = desktop.current() }
         guard var s = screen else { throw Trouble("there is no window in front; open the game first") }
         guard !Gate.isShell(s, nil) else { return finish(.fail, "\(s.app) is no game, so I don't play in it.") }
@@ -1901,7 +1915,19 @@ public final class Pilot: @unchecked Sendable {
                 }
                 return sentences.joined(separator: " ")
             }
-            if requests.later.isEmpty { return finish(status, describe(requests.now, split: false)) }
+            if requests.later.isEmpty {
+                let report = describe(requests.now, split: false)
+                guard let name = nextApp, status == .done, missingEnding == nil else { return finish(status, report) }
+                guard !s.partial, let desk = desktop as? WatchDesktop,
+                      case .app(let app)? = Reflexes.find("open " + name, screen: nil, desktop: desk, rows: { [] }),
+                      app == name else { return finish(.unproven, report + " I couldn't identify that app.") }
+                guard sameGame(s), lock.withLock({ startedIn == conversation }) else { return finish(.stopped, "", aloud: false) }
+                do {
+                    let line = try openVerified(app, on: desk)
+                    return finish(.done, report + " " + line + ".")
+                } catch is Halt { return finish(.stopped, "", aloud: false) }
+                catch { return finish(.unproven, report + " " + plainly(error)) }
+            }
             let split = !requests.now.isEmpty
             let now = split ? describe(requests.now, split: true) : ChessReport.ready
             var outcome = finish(status, now, aloud: split)
@@ -1931,7 +1957,13 @@ public final class Pilot: @unchecked Sendable {
             guard desktop.current()?.key == s.key else { return finish(.fail, "Another window is in front now, so the yes was dropped.") }
         }
         guard var now = try await gameView(s) else { return finish(.fail, "To play I have to see the game. Switch on “Pictures of windows” in Settings and allow it there.") }
-        try? s.read()
+        // A follow-up opens a different app. Don't release it based on
+        // stale rows from a failed read or a partial accessibility tree.
+        func readPosition() -> Bool {
+            let read = (try? s.read()) != nil
+            return nextApp == nil || read && !s.partial
+        }
+        guard readPosition() else { return finish(.unproven, "I couldn't verify the whole chessboard.") }
         let sees = brain.sees && now.image != nil
         if !sees, now.lines.isEmpty, s.rows.count < 3 { return finish(.fail, "I can't see this game: there are no words in it, and " + (brain.sees ? "“Pictures of windows” is off in Settings." : "the brain you chose can't look at pictures.")) }
         playing = true; eyes = true
@@ -1996,7 +2028,7 @@ public final class Pilot: @unchecked Sendable {
                     let score: String? = wantsScore && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
                         earlierScores?.contains($0) == false ? $0 : nil
                     } : nil
-                    if !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
+                    if nextApp == nil, !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
                         return reportMatch(result, ending: ending, mate: nil, score: nil)
                     }
                     // Allow two fresh readings to clear a stale turn label. Also
@@ -2019,7 +2051,7 @@ public final class Pilot: @unchecked Sendable {
                 if pending == nil { lastStatus.rememberHistory(board) }
                 if pending == nil && misplaced == 0 && board.needsSide {
                     if direct && moves == 0 && !s.partial && board.canAskSide && sameGame(s) {
-                        let question = SideQuestion(goal: goal, key: s.key, bundle: s.bundle, page: page, board: board)
+                        let question = SideQuestion(goal: goal, key: s.key, bundle: s.bundle, page: page, board: board, nextApp: nextApp)
                         lock.withLock {
                             if startedIn == conversation && !_halted { sideQuestion = question }
                         }
@@ -2035,7 +2067,9 @@ public final class Pilot: @unchecked Sendable {
                     // Keep Stop and focus checks live while the opponent thinks. No planner calls here.
                     for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(50)) }
                     guard let view = try await gameView(s) else { return finish(.fail, "I can't see the game any more.") }
-                    try check(); now = view; try? s.read(); board = ChessMatch.Board(now, s.rows, tracking: lastStatus)
+                    try check(); now = view
+                    guard readPosition() else { return finish(.unproven, "I couldn't confirm the result on the chessboard.") }
+                    board = ChessMatch.Board(now, s.rows, tracking: lastStatus)
                     continue
                 }
             }
@@ -2084,29 +2118,34 @@ public final class Pilot: @unchecked Sendable {
                 // A new game can replace the live board in the same tab
                 // while the model is thinking, even before the first click.
                 if chess, made > 0 || waited || board.hasBoundHistory, ["key", "point", "drag", "hold", "turn", "wheel", "click", "type"].contains(step.act) {
-                    if made > 0 || waited {
-                        for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                    // The first capture may still show the previous turn
+                    // while a move animation or a result is being painted.
+                    for _ in 0..<(made > 0 ? 2 : 1) {
+                        if made > 0 || waited {
+                            for _ in 0..<12 { try check(); try? await Task.sleep(for: .milliseconds(20)) }
+                        }
+                        guard let view = try await gameView(s) else { brain.stop(); return finish(.fail, "I can't see the game any more.") }
+                        // A partial AX tree can hide a second board or preserve
+                        // the old move buttons after a same-tab game change.
+                        let read = (try? s.read()) != nil
+                        guard sameGame(s) else { throw Halt() }
+                        try check()
+                        if (board.hasAdjacentTable || nextApp != nil) && (!read || s.partial) {
+                            brain.stop()
+                            return finish(.unproven, "I couldn't verify the chessboard before moving.")
+                        }
+                        let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
+                        // A verified resize preserves the game, not the places
+                        // chosen by the old plan. Start again on this capture.
+                        if now.frame != view.frame || current.waiting || current.lostTurn ||
+                            current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
+                            handoff = (view, current)
+                            brain.stop()
+                            break
+                        }
+                        glance = (s.key, view)               // judge the next target as it looks now
                     }
-                    guard let view = try await gameView(s) else { brain.stop(); return finish(.fail, "I can't see the game any more.") }
-                    // A partial AX tree can hide a second board or preserve
-                    // the old move buttons after a same-tab game change.
-                    let read = (try? s.read()) != nil
-                    guard sameGame(s) else { throw Halt() }
-                    try check()
-                    if board.hasAdjacentTable && (!read || s.partial) {
-                        brain.stop()
-                        return finish(.unproven, "I couldn't verify the chessboard before moving.")
-                    }
-                    let current = ChessMatch.Board(view, s.rows, tracking: lastStatus)
-                    // A verified resize preserves the game, not the places
-                    // chosen by the old plan. Start again on this capture.
-                    if now.frame != view.frame || current.waiting || current.lostTurn ||
-                        current.advanced(from: board) || !current.localResults(replacing: lastStatus).isEmpty {
-                        handoff = (view, current)
-                        brain.stop()
-                        break
-                    }
-                    glance = (s.key, view)               // judge the next target as it looks now
+                    if handoff != nil { break }
                 }
                 do {
                     switch step.act {
@@ -2178,7 +2217,7 @@ public final class Pilot: @unchecked Sendable {
                 guard let view = try await gameView(s) else { return finish(.fail, "I can't see the game any more.") }
                 after = view
                 if made > 0, !after.differs(now) { for _ in 0..<17 { try check(); try? await Task.sleep(for: .milliseconds(20)) }; after = try await gameView(s) ?? after; try check() }
-                try? s.read()
+                guard readPosition() else { return finish(.unproven, "I couldn't verify the whole chessboard.") }
             }
             let pictureChanged = made > 0 && after.differs(now)
             now = after
@@ -2582,7 +2621,7 @@ public final class Pilot: @unchecked Sendable {
         return (stream, { [self] in job.cancel(); late.cancel(); lock.withLock { asking = nil; leave = nil } })
     }
 
-    private func plan(_ goal: String, _ talk: [String], _ already: [String], version: Int? = nil, resuming previous: PlanProgress.Pause? = nil) async throws -> Outcome {
+    private func plan(_ goal: String, _ talk: [String], _ already: [String], version: Int? = nil, resuming previous: PlanProgress.Pause? = nil, nextApp: String? = nil) async throws -> Outcome {
         defer { shownText = [:] }
         usedModel = true
         var typing = TypingPlace(screen)
@@ -2855,7 +2894,7 @@ public final class Pilot: @unchecked Sendable {
                 case "fail": return finish(.fail, e.say.isEmpty ? "I can't do that here." : e.say)
                 case "play":
                     if once != nil { brain.fresh() }
-                    return try await play(goal, e.string("how") ?? "", brain, direct: version != nil)
+                    return try await play(goal, e.string("how") ?? "", brain, direct: version != nil, nextApp: nextApp)
                 case "see":
                     // Move by move in here it would run out of turns.
                     if let s = screen, !(s is Display), ran.contains(where: { Self.reaching.contains($0.act) }), Gate.start(spoken, s) == nil { trouble = "the user wants you to play, and you have begun. Go on with {\"do\":\"play\",\"how\":\"...\"} as the only line, not with see" }

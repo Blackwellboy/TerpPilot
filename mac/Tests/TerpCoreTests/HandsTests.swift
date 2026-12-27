@@ -1438,6 +1438,38 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(ChessMatch.winShown("Play chess", "Stalemate"))
     }
 
+    @Test func anOpponentAfterTheDrawKeepsTheOwnersConditions() {
+        for goal in ["Play chess and win or draw against the computer.",
+                     "Play chess against the computer and win or draw.",
+                     "Play chess and win or draw as White versus Ada Jones.",
+                     "Play chess and win or draw against GambitDecliner.",
+                     "Play chess and draw or win vs. Stockfish."] {
+            #expect(ChessMatch.requested(goal, in: nil))
+            #expect(ChessMatch.winShown(goal, "Stalemate"))
+            #expect(ChessMatch.winShown(goal, "You won"))
+            #expect(!ChessMatch.winShown(goal, "You lost"))
+            #expect(!ChessMatch.winShown(goal, "You resigned"))
+        }
+        for goal in ["Play chess and win or draw only by repetition against the computer.",
+                     "Play chess and win or draw against the computer only by repetition."] {
+            #expect(ChessMatch.winShown(goal, "Draw by repetition"))
+            #expect(!ChessMatch.winShown(goal, "Draw by agreement"))
+            #expect(!ChessMatch.winShown(goal, "Stalemate"))
+        }
+        #expect(!ChessMatch.winShown("Play chess and win against a bot trained to win or draw.", "Stalemate"))
+        #expect(!ChessMatch.winShown("Play chess and win or draw against the computer, but don't draw.", "Stalemate"))
+        #expect(!ChessMatch.winShown("Play chess and win or draw against Ada, decline draws.", "Stalemate"))
+        // A speech transcript need not put a comma after the opponent.
+        for goal in ["Play chess and win or draw against Ada decline draws.",
+                     "Play chess and win or draw against the computer reject draws.",
+                     "Play chess and win or draw against Ada avoid draws."] {
+            #expect(!ChessMatch.winShown(goal, "Stalemate"))
+            #expect(!ChessMatch.winShown(goal, "Draw by agreement"))
+            #expect(ChessMatch.winShown(goal, "You won"))
+        }
+        #expect(!ChessMatch.winShown("Play chess and win or draw as White against the computer.", "Black won"))
+    }
+
     @Test func numberedMovesCanAdvanceBetweenReadingsOfTheSameTurn() {
         func board(_ line: String) -> ChessMatch.Board {
             ChessMatch.Board(see([("Your turn", 300, 100), (line, 600, 240)]), [])
@@ -1622,6 +1654,86 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         let o = await p.run("Play a game of chess")
         #expect(o?.status == .done && o?.say.contains("resigned") == true)
         #expect(s.touched.count == limit && reads == 2 && brain.asked.count == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func aStaleTurnAfterMateCannotReleaseAnotherSquare(_ repeatDestination: Bool) async {
+        let s = blank(), mate = #"{"do":"point","x":700,"y":275,"on":"f7"}"#
+        let queued = repeatDestination ? mate : #"{"do":"point","x":800,"y":375,"on":"g6"}"#
+        let (p, brain) = pilot(Desk(s), [go, mate + "\n" + queued])
+        // The queen is already selected. Qxf7# takes just one click, but
+        // the old turn can survive for a frame even as the picture changes.
+        let selected = [("Your turn", 300.0, 100.0), ("Queen on h5 selected", 900.0, 475.0)]
+        var reads = 0
+        p.sight = { _ in
+            if s.touched.isEmpty { return see(selected) }
+            reads += 1
+            if reads > 5 { p.halt() }
+            if reads == 1 { return see(selected, repeatDestination ? 0 : 90) }
+            return see([("White won by checkmate", 300, 100)], 180)
+        }
+        let result = await p.run("Play a game of chess as White")
+        #expect(result?.status == .done && result?.say.contains("White won") == true)
+        #expect(s.touched == [.click(see(selected).place(700, 275, in: room), right: false, times: 1, seconds: 0.05)])
+        #expect(reads >= 2 && brain.asked.count == 2)
+    }
+
+    @Test(arguments: ["winner", "draw", "changed", "stop", "different window", "missing score", "not installed",
+                      "same ply", "conflicting ply", "partial first", "failed second"])
+    func openOneNamedAppOnlyAfterTheRequestedChessReport(_ mode: String) async {
+        let s = blank(), desk = Desk(s), app = Fake([])
+        app.app = "Calculator"; app.bundle = "test.calc"; app.key = 2; app.ownerPID = 24
+        if mode != "not installed" { desk.exactApps["calculator"] = (app.bundle, 24) }
+        desk.onOpen = { _ in
+            if mode != "different window" { desk.front = app }
+            return app
+        }
+        let move = #"{"do":"key","keys":"left"}"#
+        let (p, brain) = pilot(desk, [go, move + "\n" + move])
+        let history = mode == "same ply" || mode == "conflicting ply"
+        var reads = 0
+        p.sight = { _ in
+            if s.touched.isEmpty {
+                if history { return see([("Your turn", 300, 100), ("2. Nf3 Nc6", 300, 220)]) }
+                return see([("Your turn", 300, 100)])
+            }
+            reads += 1
+            if reads > 6 || mode == "stop" && reads == 2 { p.halt() }
+            if history {
+                // Both endings could follow Nc6, but they cannot be the same final position.
+                let last = mode == "conflicting ply" && reads > 1 ? "3. Bc4" : "3. Bb5"
+                return see([("White won", 300, 100), ("2. Nf3 Nc6", 300, 220), (last, 300, 260)], 160)
+            }
+            if mode == "partial first" { s.partial = reads == 1 }
+            if mode == "failed second" && reads == 2 { s.readFailure = Trouble("The window stopped answering") }
+            let winner = mode == "draw" ? "Stalemate" : "White won"
+            return see([(mode == "changed" && reads > 1 ? "Black won" : winner, 300, 100)], 160)
+        }
+        let task = mode == "missing score" ? "Play chess and tell me the final score. Then launch Calculator." :
+            "Play chess, tell me who won, then open Calculator."
+        let partial = await p.run(task, quick: true, direct: true)
+        #expect(partial == nil && desk.did.isEmpty && brain.asked.isEmpty)
+        let o = await p.run(task, direct: true)
+        #expect(brain.asked.count == 2 && s.touched.count == 1)
+        #expect(!brain.asked.contains { $0.lowercased().contains("then open calculator") })
+        if history || mode == "failed second" { #expect(reads == 2) }
+        if mode == "winner" || mode == "draw" || mode == "same ply" {
+            #expect(o?.status == .done && o?.say.contains("Opened Calculator") == true)
+            #expect(o?.say.contains(mode == "draw" ? "Stalemate" : "White won") == true)
+            #expect(desk.did == ["open calculator"] && o?.onReturn == nil)
+        } else {
+            #expect(desk.did == (mode == "different window" ? ["open calculator"] : []))
+            #expect(o?.status == (mode == "stop" ? .stopped : .unproven))
+        }
+    }
+
+    @Test func onlyAnImmediateChessReportCanAuthorizeAnApp() {
+        let game = "Play chess. Tell me who won", s = blank()
+        #expect(ChessMatch.afterReport(game + ". Then open Notes.", in: s)?.app == "notes")
+        #expect(ChessMatch.afterReport(game + " when I get back. Then open Notes.", in: s) == nil)
+        for target in ["Notes if I win", "Notes or Music", "Notes and run a script", "Notes tomorrow", "a rematch"] {
+            #expect(ChessMatch.afterReport(game + ", then open " + target, in: s)?.app.isEmpty == true)
+        }
     }
 
     @Test func aQuickReplyStillRequiresANewPlanForTheNextPosition() async {
@@ -2102,6 +2214,7 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
 
     @Test func moveApprovalPrecedesBothKindsOfPlay() async {
         for goal in ["Play a full game of chess. Show me the best move, but don’t play it without asking me first.",
+                     "Play chess. Let me approve each move.",
                      "Play chess. Wait for my approval before playing.",
                      "Play a full game of chess. Ask each turn.",
                      "Play a full game of chess. Only move when I say so.",
@@ -2540,6 +2653,40 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
             #expect(own == entry.say && repeated == nil)
             #expect(queue == [Turn(goal: "Open Notes")])
         }
+    }
+
+    @Test(arguments: ["Stalemate", "Black won"])
+    func aVerifiedDrawOrDeferredLossEndsOneMatch(_ result: String) async {
+        let s = blank(), key = #"{"do":"key","keys":"left"}"#
+        let (p, brain) = pilot(Desk(s), [go, key, key])
+        let lost = result == "Black won"
+        let goal = lost ? "Play chess and win as White. Tell me who won when I get back." :
+            "Play chess and win or draw against the computer."
+        var reads = 0
+        p.sight = { _ in
+            reads += 1
+            if reads > 6 { p.halt() }
+            if s.touched.isEmpty { return see([("Your turn", 300, 100)]) }
+            return see([(result, 300, 100)], 180)
+        }
+        let outcome = await p.run(goal)
+        #expect(s.touched.count == 1 && brain.asked.count == 2 && brain.lines.count == 1)
+        if !lost {
+            #expect(outcome?.status == .done && outcome?.say.contains(result) == true)
+            #expect(outcome?.onReturn == nil)
+            return
+        }
+        #expect(outcome?.status == .unproven && outcome?.say == ChessReport.ready)
+        #expect(outcome?.resultSpeech(redirected: false) == nil && outcome?.kept == nil)
+        let deferred = outcome?.onReturn ?? ""
+        #expect(deferred.contains(result) && !deferred.contains("White won"))
+        let saved = ChessReport.history(outcome?.say ?? "", later: deferred)
+        let entry = Record(goal: goal, say: saved, status: .unproven, steps: [], ms: 1, usedModel: true, app: "Game")
+        var report = ChessReport()
+        report.remember(entry.id, deferred: deferred)
+        let first = report.take("I'm back", from: [entry])
+        let again = report.take("I'm back", from: [entry])
+        #expect(first == deferred && again == nil)
     }
 
     @Test(arguments: ["winner first", "score first", "advice"])
