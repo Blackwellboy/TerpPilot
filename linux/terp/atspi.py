@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlsplit
 
 from .core import Halt, Rect, Row, Trouble, TruncatedField, Unsure, cut, flat, quote
+from .fields import insertion_text
 from .hands.combo import activates
 
 # ---- the wire ----
@@ -1790,9 +1791,7 @@ class AtspiScreen:
             return self._turn(row, n, value)
         if not row.holds_text:
             raise Trouble(f"{quote(row.name)} does not hold text")
-        if row.kind == "field":
-            value = re.sub(r"[ \t]*[\r\n]\s*", " ", value)              # a new line in a box of one line could send the form
-        value = value.replace("\r\n", "\n").replace("\r", "\n")
+        value = insertion_text(value, single=row.kind == "field")
         was = self.whole(row)
         gap = "" if not add or not was or was.endswith(("\n", " ")) or value.startswith("\n") else " "
         text = was + gap + value if add else value
@@ -2133,7 +2132,7 @@ class AtspiScreen:
 
     def _typed(self, text: str, lines: bool = True) -> None:
         """Types it with real keys. A new line is one, never "send", and a tab is a space: as a key it goes to the next control, and a space behind it presses that."""
-        parts = text.replace("\t", " ").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        parts = insertion_text(text, single=False, keys=True).split("\n")
         for i, line in enumerate(parts):
             if i:
                 if self.stopped():
@@ -2147,18 +2146,20 @@ class AtspiScreen:
                 self._soon(lambda: line[-20:] in _or(self._all(f), line), .5)
 
     def type(self, text: str) -> None:
+        self.type_in_field(text, None)
+
+    def type_in_field(self, text: str, target: Acc | None) -> None:
         self._check()
         if self.hands:
             self._front()
-            f = self._never_secret(activation=True)
-            single = bool(f) and "\n" in text and not self._state(f) & MULTI_LINE
-            return self._typed(re.sub(r"[ \t]*[\r\n]\s*", " ", text) if single else text)
-        f = self._never_secret()
+            f = self._never_secret(activation=True, target=target)
+            single = bool(f) and ("\n" in text or "\r" in text) and not self._state(f) & MULTI_LINE
+            return self._typed(insertion_text(text, single=single, typing=True))
+        f = self._never_secret(target=target)
         if not f:
             raise Trouble("the cursor is in no text box")
         st, caret = self._state(f), ask_all([_get(f, TEXT, "CaretOffset")], .5)[0]
-        if not st & MULTI_LINE:
-            text = re.sub(r"[ \t]*[\r\n]\s*", " ", text)
+        text = insertion_text(text, single=not st & MULTI_LINE, typing=True)
         spot = self._marked(f)
         if spot:
             ask_all([(f, EDIT, "DeleteText", "ii", *spot)], .6)
