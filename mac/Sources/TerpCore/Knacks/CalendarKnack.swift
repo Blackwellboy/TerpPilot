@@ -105,7 +105,7 @@ struct CalendarKnack: Knack {
 
     // MARK: what is asked first, and what is told
 
-    private static let subject = Rule("\\b(?:\(cal)|\(one)s?|day|days|week|weekend|today|tonight|tomorrow|morning|afternoon|evening|night|\(CalendarWhen.week.joined(separator: "|"))|\(CalendarWhen.months.joined(separator: "|"))|when|busy|free|available|plan|plans|planned|time|date|book|booked|doing)\\b")
+    private static let subject = Rule("\\b(?:\(cal)|\(one)s?|day|days|week|weekend|today|tonight|tomorrow|morning|afternoon|evening|night|\(CalendarWhen.week.joined(separator: "|"))|\(CalendarWhen.months.joined(separator: "|"))|when|busy|free|available|plan|plans|planned|time|date|book|booked|doing|kalender|termin\\w*|tag|tage|woche\\w*|wochenende|heute|morgen|vormittag|nachmittag|abend|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag|wann|frei)\\b")
 
     func question(_ step: Step, spoken: String) -> String? {
         if step.act == "event" {

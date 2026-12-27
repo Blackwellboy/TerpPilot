@@ -194,8 +194,11 @@ public enum Reflexes {
         return total
     }
     /// 90 is "1 minute 30 seconds".
-    static func lasting(_ s: Int) -> String {
-        [(s / 3600, "hour"), (s % 3600 / 60, "minute"), (s % 60, "second")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
+    static func lasting(_ s: Int, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            return [(s / 3600, "Stunde", "Stunden"), (s % 3600 / 60, "Minute", "Minuten"), (s % 60, "Sekunde", "Sekunden")].filter { $0.0 > 0 }.map { "\($0.0) \($0.0 == 1 ? $0.1 : $0.2)" }.joined(separator: " ")
+        }
+        return [(s / 3600, "hour"), (s % 3600 / 60, "minute"), (s % 60, "second")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
     }
 
     // MARK: naming a thing

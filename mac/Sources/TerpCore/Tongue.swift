@@ -272,8 +272,14 @@ final class Lingo: @unchecked Sendable {
     private static let frenchLayout = Rule(#"([\p{L}\p{N}]+) [aà] (gauche|droite)(?: et)? ([\p{L}\p{N}]+) [aà] (gauche|droite)"#)
     /// The English command for one of this language, or nothing.
     func command(_ raw: String) -> String? {
+        if tongue == .de, let priority = GermanCommands.priorityCommand(raw) { return priority }
+        return coreCommand(raw) ?? (tongue == .de ? GermanCommands.command(Self.tidy(raw)) : nil)
+    }
+
+    /// Matches only the shared `TongueTable` patterns (`fixed` and `open`).
+    private func coreCommand(_ raw: String) -> String? {
         let text = Self.tidy(raw)
-        if let left = uncalled(text), let done = command(left) { return done }
+        if let left = uncalled(text), let done = coreCommand(left) { return done }
         let (whole, at) = Self.flat(text), (said, first) = peel(whole)
         if let f = fixed[whole] ?? fixed[said] { return f }          // "ya está" as well, though "ya" is only polite elsewhere
         if tongue == .fr {
@@ -440,7 +446,11 @@ final class Lingo: @unchecked Sendable {
         return tells.start(bare(said)) != nil ? 1.4 : 0.75
     }
     func wantsWords(_ text: String) -> Bool {
-        if turned(text).allSatisfy(\.known) { return false }
+        if tongue == .de {
+            if coreCommand(Self.tidy(text)) != nil { return false }
+        } else if turned(text).allSatisfy(\.known) {
+            return false
+        }
         if tongue == .zh { return text.contains("？") || text.contains("?") || table.asks.contains(where: { text.contains($0) }) }
         let said = Self.plain(text)
         return text.contains("?") && front.start(said) == nil || asks.has(said)
@@ -598,7 +608,7 @@ private enum Mandarin {
 
 // German phrase boundaries adapted from #83. Reuse the language
 // command and approval paths, including their stricter yes/no rules.
-private enum GermanStart {
+enum GermanStart {
     private static let verbs = #"offne|starte|geh(?:e)?|klick(?:e)?|druck(?:e)?|wahl(?:e)?|wechsel|wechsle|schreib(?:e)?|tipp(?:e)?|such(?:e)?|find(?:e)?|zeig(?:e)?|sag(?:e)?|schalt(?:e)?|stell(?:e)?|setz(?:e)?|trag(?:e)?|losch(?:e)?|entfern(?:e)?|verschieb(?:e)?|zieh(?:e)?|scroll(?:e)?|mach(?:e)?|schließ(?:e)?|schliess(?:e)?|schick(?:e)?|send(?:e)?"#
     private static let starts = "(?:\(verbs))(?: (?:mir|mal|auf|nach|zu|zum|zur|in))?(?: (?:der|die|den|dem|ein|eine|einen|mein|meine|meinen))?"
     private static let fragments = #"(?:was|wer|wo|wann|wie|warum|wieso|weshalb|welche[rsnm]?|(?:was|wer|wo|wann|wie|warum|wieso|weshalb) (?:ist|sind|war|waren|wird|werden|hat|haben|kann|kannst|soll|muss|steht|stehen|gibt|liegt|liegen|kommt|kommen|macht|machen|passiert|heisst|heißt|bedeutet|kostet|kosten|braucht|brauchen|sagt|sagen)(?: (?:der|die|den|dem|ein|eine|einen|einem|mein|meine|meinen))?|wie (?:spat|viel|viele|lange|oft|hoch|gross|groß|weit|alt)(?: (?:ist|sind|war|waren))?|(?:kannst|konntest|wurdest|magst|darfst) du(?: (?:mir|mal|bitte))?|ich (?:mochte|will|brauche|hatte gern|wurde gern)(?: (?:ein|eine|einen|den|die|das|mal|bitte))?)"#

@@ -457,7 +457,7 @@ struct MCPSession {
         let language = prefs.language
         Task.detached(priority: .utility) { await Ears.warmInstalled(language) }
     }
-    private func speakIn(_ t: Tongue) { ears.tongue = t; waker.tongue = t; pilot.tongue = t; Task.detached(priority: .utility) { t.warm() } }
+    private func speakIn(_ t: Tongue) { ears.tongue = t; waker.tongue = t; pilot.tongue = t; services.tongue = t; Task.detached(priority: .utility) { t.warm() } }
     func applySpeechServer() {
         discardHints()
         let config = prefs.speechServer

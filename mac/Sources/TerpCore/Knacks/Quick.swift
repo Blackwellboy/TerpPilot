@@ -14,7 +14,7 @@ struct QuickKnack: Knack {
     func asked(_ said: String, _ text: String) -> [String: String]? { reply(text) == nil ? nil : ["do": "quick", "ask": text] }
     func told(_ step: Step) -> String { "Answered at once" }
     func serve(_ step: Step, _ m: Moment) throws -> String {
-        guard let r = reply(step.string("ask") ?? "") else { throw Pass() }
+        guard let r = reply(step.string("ask") ?? "", tongue: m.tongue) else { throw Pass() }
         return r()
     }
 
@@ -40,12 +40,12 @@ struct QuickKnack: Knack {
                                                "calculate", "compute", "work", "convert", "a", "an", "the", "half", "minus", "negative", "square", "point", "three", "two", "one", "percent"]
 
     /// How to answer, or nothing. What is left to chance is only drawn when it is told.
-    func reply(_ text: String) -> (() -> String)? {
+    func reply(_ text: String, tongue: Tongue = .en) -> (() -> String)? {
         guard text.count < 160, let w = Self.heard(text), let first = w.split(separator: " ").first.map(String.init), Self.openers.contains(first) || QuickSums.isNumber(first) else { return nil }
-        if let s = clock(w) ?? day(w) ?? weekday(w) ?? count(w) ?? Self.spelled(w, text) { return { s } }
-        if let r = random(w) { return r }
+        if let s = clock(w, tongue: tongue) ?? day(w, tongue: tongue) ?? weekday(w, tongue: tongue) ?? count(w, tongue: tongue) ?? Self.spelled(w, text, tongue: tongue) { return { s } }
+        if let r = random(w, tongue: tongue) { return r }
         let bare = Self.lead(w)
-        if let s = QuickSums.answer(bare) ?? QuickUnits.answer(bare, region: region) { return { s } }
+        if let s = QuickSums.answer(bare, tongue: tongue) ?? QuickUnits.answer(bare, region: region, tongue: tongue) { return { s } }
         return nil
     }
 
@@ -65,20 +65,31 @@ struct QuickKnack: Knack {
     private static let time = Rule(#"(?:(?:what|tell me what|do you know what) time (?:is it|it is)|(?:what's|whats|what is|tell me|do you have|do you know) the (?:current |exact |local )?time|time)(?: (?:right )?now)?(?: in (.+))?"#)
     private static let theirs = Rule(#"(?:what|tell me what|do you know what) (?:day|date) (?:is it|it is)(?: (?:right )?now)? in (.+)"#)
 
-    private func clock(_ w: String) -> String? {
-        if let m = Self.theirs.full(w), let p = m[1].flatMap(QuickPlaces.find) {
-            let d = parts(now(), p.zone); return "It's \(Self.days[d.weekday - 1]), \(date(d, year: false)) in \(p.name)."
+    private func clock(_ w: String, tongue: Tongue) -> String? {
+        let de = tongue == .de
+        if let m = Self.theirs.full(w), let p = m[1].flatMap({ QuickPlaces.find($0, tongue: tongue) }) {
+            let d = parts(now(), p.zone)
+            return de ? "In \(p.name) ist heute \(Self.deDays[d.weekday - 1]), \(date(d, year: false, tongue: tongue))."
+                      : "It's \(Self.days[d.weekday - 1]), \(date(d, year: false)) in \(p.name)."
         }
         guard let m = Self.time.full(w) else { return nil }
-        guard let there = m[1] else { return w == "time" ? nil : "It's \(hour(now(), zone()))." }
-        guard let p = QuickPlaces.find(there) else { return nil }
+        guard let there = m[1] else {
+            if w == "time" { return nil }
+            return de ? "Es ist \(hour(now(), zone(), tongue: tongue))." : "It's \(hour(now(), zone()))."
+        }
+        guard let p = QuickPlaces.find(there, tongue: tongue) else { return nil }
         let a = parts(now(), zone()), b = parts(now(), p.zone)
         let ahead = (b.year, b.month, b.day) > (a.year, a.month, a.day)
+        if de {
+            let other = a.day == b.day ? "" : ", \(ahead ? "schon" : "noch") \(Self.deDays[b.weekday - 1])"
+            return "In \(p.name) ist es \(hour(now(), p.zone, tongue: tongue))\(other)."
+        }
         let other = a.day == b.day ? "" : ", \(ahead ? "already" : "still") \(Self.days[b.weekday - 1])"
         return "It's \(hour(now(), p.zone)) in \(p.name)\(other)."
     }
-    private func hour(_ d: Date, _ z: TimeZone) -> String {
+    private func hour(_ d: Date, _ z: TimeZone, tongue: Tongue = .en) -> String {
         let p = parts(d, z), min = p.minute < 10 ? "0\(p.minute)" : "\(p.minute)"
+        if tongue == .de { return "\(p.hour):\(min) Uhr" }
         let shape = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale()) ?? "h"
         if shape.contains("H") || shape.contains("k") { return "\(p.hour):\(min)" }
         let h = (p.hour + 11) % 12 + 1, side = p.hour < 12 ? "AM" : "PM"
@@ -94,11 +105,14 @@ struct QuickKnack: Knack {
         return Parts(year: p.year ?? 0, month: p.month ?? 1, day: p.day ?? 1, weekday: p.weekday ?? 1, hour: p.hour ?? 0, minute: p.minute ?? 0)
     }
     static let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    static let deDays = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"]
     static let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    static let deMonths = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
     static func nth(_ n: Int) -> String { "\(n)" + ((11...13).contains(n % 100) ? "th" : [1: "st", 2: "nd", 3: "rd"][n % 10] ?? "th") }
 
     /// "December 25th, 2026" in America, "the 25th of December 2026" elsewhere.
-    private func date(_ p: Parts, year: Bool) -> String {
+    private func date(_ p: Parts, year: Bool, tongue: Tongue = .en) -> String {
+        if tongue == .de { return "der \(p.day). \(Self.deMonths[p.month - 1])" + (year ? " \(p.year)" : "") }
         let m = Self.months[p.month - 1]
         if region == "US" { return "\(m) \(Self.nth(p.day))" + (year ? ", \(p.year)" : "") }
         return "the \(Self.nth(p.day)) of \(m)" + (year ? " \(p.year)" : "")
@@ -117,27 +131,32 @@ struct QuickKnack: Knack {
     private static let onDay = Rule(#"(?:what (?:date|day of the month) is(?: it on)?|(?:what's|whats|what is) the date(?: on)?) (?:this )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)"#)
     private static let year = Rule(#"what (year|month|week)(?: number| of the year)? (?:is it|it is|are we in)(?: (?:today|now))?|what(?:'s|s| is) the (?:current )?(year|month|week number)"#)
 
-    private func day(_ w: String) -> String? {
+    private func day(_ w: String, tongue: Tongue) -> String? {
+        let de = tongue == .de
         if let m = Self.which.full(w) {
-            // "What day is" has not ended yet.
-            // "What was the date" is about something else than today.
             if w.contains(" was"), !w.contains("yesterday") { return nil }
             guard !w.hasSuffix(" is") && !w.hasSuffix(" was") || w.hasSuffix("it is") else { return nil }
             let dated = m.groups.contains("date") || w.contains("today's date"), off = w.contains("tomorrow") ? 1 : w.contains("yesterday") ? -1 : 0, p = parts(plus(off, today))
+            if de {
+                let start = ["Gestern war", "Heute ist", "Morgen ist"][off + 1]
+                return "\(start) \(Self.deDays[p.weekday - 1]), \(date(p, year: dated, tongue: tongue))."
+            }
             let start = ["Yesterday was", "It's", "Tomorrow is"][off + 1]
             return "\(start) \(Self.days[p.weekday - 1]), \(date(p, year: dated))."
         }
         if let d = Self.onDay.full(w)?[1], let i = Self.days.firstIndex(of: d.capital) {
-            let x = plus((i + 1 - parts(today).weekday + 6) % 7 + 1, today); return "The next \(Self.days[i]) is \(date(parts(x), year: false))."
+            let x = plus((i + 1 - parts(today).weekday + 6) % 7 + 1, today)
+            return de ? "Der nächste \(Self.deDays[i]) ist \(date(parts(x), year: false, tongue: tongue))."
+                      : "The next \(Self.days[i]) is \(date(parts(x), year: false))."
         }
         guard let what = Self.year.full(w)?.first else { return nil }
         let p = parts(today)
-        if what == "year" { return "It's \(p.year)." }
-        if what == "month" { return "It's \(Self.months[p.month - 1])." }
-        // The first of January is always in week one in America. Elsewhere weeks begin on Monday and belong to the year most of their days are in.
-        var c = calendar; c.firstWeekday = region == "US" ? 1 : 2; c.minimumDaysInFirstWeek = region == "US" ? 1 : 4
+        if what == "year" { return de ? "Wir haben \(p.year)." : "It's \(p.year)." }
+        if what == "month" { return de ? "Wir haben \(Self.deMonths[p.month - 1])." : "It's \(Self.months[p.month - 1])." }
+        var c = calendar; c.firstWeekday = region == "US" && !de ? 1 : 2; c.minimumDaysInFirstWeek = region == "US" && !de ? 1 : 4
         let k = c.dateComponents([.weekOfYear, .yearForWeekOfYear], from: today)
         guard let n = k.weekOfYear, let y = k.yearForWeekOfYear else { return nil }
+        if de { return "Wir haben Kalenderwoche \(n)" + (y == p.year ? "." : " von \(y).") }
         return "It's week \(n)" + (y == p.year ? "." : " of \(y).")
     }
 
@@ -201,36 +220,66 @@ struct QuickKnack: Knack {
 
     private static let falls = Rule(#"(?:tell me )?(?:what|which) (?:day|weekday)(?: of the week)? (?:(is|was) (?:it on )?(.+)|(?:does|will|did) (.+) (?:fall|be)(?: on)?|(.+) (?:falls on|falls|is))|(?:when is|when's|when was|what (?:date|day) is) (.+)"#)
 
-    private func weekday(_ w: String) -> String? {
+    private func weekday(_ w: String, tongue: Tongue) -> String? {
         guard let m = Self.falls.full(w) else { return nil }
-        let past = m[1] == "was" || w.contains(" did ") || w.hasPrefix("when was")
+        let past = m[1] == "was" || w.contains(" did ") || w.hasPrefix("when was"), de = tongue == .de
         guard let t = m[2] ?? m[3] ?? m[4] ?? m[5] else { return nil }
-        if m[5] == nil, t.hasPrefix("the "), let d = Self.ordinal(String(t.dropFirst(4))) {          // "the 14th": of this month, or of the next one
+        if m[5] == nil, t.hasPrefix("the "), let d = Self.ordinal(String(t.dropFirst(4))) {
             let p = parts(today), k = past ? (d <= p.day ? 0 : -1) : (d >= p.day ? 0 : 1), n = p.month - 1 + k
-            return make(p.year + (n < 0 ? -1 : n / 12), (n + 12) % 12 + 1, d).map(falling)
+            return make(p.year + (n < 0 ? -1 : n / 12), (n + 12) % 12 + 1, d).map { falling($0, tongue: tongue) }
         }
         guard let n = named(t), let d = find(n, past: past) else { return nil }
-        guard let name = n.name else { return m[5] == nil ? falling(d) : nil }          // "when is the 14th of March" wants something else
-        let p = parts(d), verb = d < today ? "was" : "is"
+        guard let name = n.name else { return m[5] == nil ? falling(d, tongue: tongue) : nil }
+        let p = parts(d)
+        if de {
+            let deName = Self.deFeast(name), deDay = Self.deDays[p.weekday - 1]
+            if d == today { return "\(deName) ist heute, \(deDay)." }
+            return "\(deName) \(d < today ? "war" : "ist") am \(deDay), \(date(p, year: p.year != parts(today).year, tongue: tongue))."
+        }
+        let verb = d < today ? "was" : "is"
         if d == today { return "\(name) is today, \(Self.days[p.weekday - 1])." }
         return "\(name) \(verb) on \(Self.days[p.weekday - 1]), \(date(p, year: p.year != parts(today).year))."
     }
-    private func falling(_ d: Date) -> String {
-        let p = parts(d); return "\(date(p, year: p.year != parts(today).year).capital) \(d < today ? "was" : "is") a \(Self.days[p.weekday - 1])."
+    private func falling(_ d: Date, tongue: Tongue = .en) -> String {
+        let p = parts(d)
+        if tongue == .de { return "\(date(p, year: p.year != parts(today).year, tongue: tongue).capital) \(d < today ? "war" : "ist") ein \(Self.deDays[p.weekday - 1])." }
+        return "\(date(p, year: p.year != parts(today).year).capital) \(d < today ? "was" : "is") a \(Self.days[p.weekday - 1])."
     }
 
     private static let until = Rule(#"(?:tell me )?how (many days|many weeks|many sleeps|long)(?: (?:is it|are there|are left|left|is there|do we have|do i have))?(?: left)? (until|till|til|to|before|since) (.+)"#)
+    private static func deFeast(_ name: String) -> String {
+        ["Christmas": "Weihnachten", "Christmas Eve": "Heiligabend", "Boxing Day": "der zweite Weihnachtstag",
+         "New Year's Day": "Neujahr", "New Year's Eve": "Silvester", "Halloween": "Halloween",
+         "Valentine's Day": "Valentinstag", "Saint Patrick's Day": "Saint Patrick's Day"][name] ?? name
+    }
 
-    private func count(_ w: String) -> String? {
+    private func count(_ w: String, tongue: Tongue) -> String? {
         guard let m = Self.until.full(w), let unit = m[1], let way = m[2], let t = m[3] else { return nil }
-        if way == "to", unit == "long" { return nil }          // "how long to London"
-        let since = way == "since"
+        if way == "to", unit == "long" { return nil }
+        let since = way == "since", de = tongue == .de
         if !since, let i = Self.days.firstIndex(of: (t.hasPrefix("this ") ? String(t.dropFirst(5)) : t).capital) {
             let n = (i + 1 - parts(today).weekday + 7) % 7
+            if de {
+                let dName = Self.deDays[i]
+                return n == 0 ? "Heute ist \(dName). Der nächste ist in 7 Tagen." : n == 1 ? "\(dName) ist morgen." : "Noch \(n) Tage bis \(dName)."
+            }
             return n == 0 ? "Today is \(Self.days[i]). The next one is in 7 days." : n == 1 ? "\(Self.days[i]) is tomorrow." : "There are \(n) days until \(Self.days[i])."
         }
         guard let n = named(t), let d = find(n, past: since) else { return nil }
-        let k = between(today, d), what = n.name.map { $0 + (n.year.map { " \($0)" } ?? "") } ?? date(parts(d), year: n.year != nil), far = Self.stretch(abs(k), weeks: unit == "many weeks")
+        let k = between(today, d)
+        if de {
+            let what = n.name.map { Self.deFeast($0) + (n.year.map { " \($0)" } ?? "") } ?? date(parts(d), year: n.year != nil, tongue: .de)
+            let far = Self.stretch(abs(k), weeks: unit == "many weeks", german: true)
+            if k == 0 {
+                if since || n.year != nil { return "\(what) ist heute." }
+                let next = make(parts(d).year + 1, n.month, n.day).map { " Bis zum nächsten sind es noch \(Self.stretch(between(today, $0), weeks: unit == "many weeks", german: true))." } ?? ""
+                return "\(what) ist heute.\(next)"
+            }
+            if since { return k < 0 ? "Seit \(what) sind \(far) vergangen." : nil }
+            if k < 0 { return "\(what) war vor \(far)." }
+            return k == 1 ? "\(what) ist morgen." : "Noch \(far) bis \(what)."
+        }
+        let what = n.name.map { $0 + (n.year.map { " \($0)" } ?? "") } ?? date(parts(d), year: n.year != nil), far = Self.stretch(abs(k), weeks: unit == "many weeks")
         if k == 0 {
             if since || n.year != nil { return "\(what.capital) is today." }
             let next = make(parts(d).year + 1, n.month, n.day).map { " The next one is in \(Self.stretch(between(today, $0), weeks: unit == "many weeks"))." } ?? ""
@@ -240,7 +289,12 @@ struct QuickKnack: Knack {
         if k < 0 { return "\(what.capital) was \(far) ago." }
         return k == 1 ? "\(what.capital) is tomorrow." : "There \(far == "1 week" ? "is" : "are") \(far) until \(what)."
     }
-    static func stretch(_ days: Int, weeks: Bool) -> String {
+    static func stretch(_ days: Int, weeks: Bool, german: Bool = false) -> String {
+        if german {
+            func many(_ n: Int, _ one: String, _ more: String) -> String { "\(QuickSums.said(Decimal(n), german: true)?.text ?? "\(n)") \(n == 1 ? one : more)" }
+            guard weeks, days >= 7 else { return many(days, "Tag", "Tage") }
+            return many(days / 7, "Woche", "Wochen") + (days % 7 == 0 ? "" : " und " + many(days % 7, "Tag", "Tage"))
+        }
         func many(_ n: Int, _ s: String) -> String { "\(QuickSums.said(Decimal(n))?.text ?? "\(n)") \(s)\(n == 1 ? "" : "s")" }
         guard weeks, days >= 7 else { return many(days, "day") }
         return many(days / 7, "week") + (days % 7 == 0 ? "" : " and " + many(days % 7, "day"))
@@ -257,23 +311,25 @@ struct QuickKnack: Knack {
         if kind.hasPrefix("di") { return many == nil ? 6 : QuickSums.whole(many ?? "") }
         return many == nil ? Int(kind.dropFirst()) : nil
     }
-    private func random(_ w: String) -> (() -> String)? {
-        let chance = chance
-        if Self.coin.full(w) != nil { return { chance(0...1) == 0 ? "Heads." : "Tails." } }
-        // "Roll the dice" is a button in a game.
+    private func random(_ w: String, tongue: Tongue) -> (() -> String)? {
+        let chance = chance, de = tongue == .de
+        if Self.coin.full(w) != nil { return { chance(0...1) == 0 ? (de ? "Kopf." : "Heads.") : (de ? "Zahl." : "Tails.") } }
         if let m = Self.dice.full(w), let kind = m[3], let many = m[1] {
             guard let n = ["a", "an"].contains(many) ? 1 : QuickSums.whole(many), n > 0, let sides = Self.sides(kind, m[2]), sides > 1 else { return nil }
             if n > 1, kind == "die" { return nil }
             return {
                 let r: [Int] = (0..<n).map { _ in chance(1...sides) }
+                if de {
+                    return n == 1 ? "Du hast eine \(r[0]) gewürfelt." : "Du hast \(r.dropLast().map(String.init).joined(separator: ", ")) und \(r[n - 1]) gewürfelt, zusammen \(r.reduce(0, +))."
+                }
                 let all: [String] = r.map { [8, 11, 18].contains($0) || (80...89).contains($0) ? "an \($0)" : "a \($0)" }
                 return n == 1 ? "You rolled \(all[0])." : "You rolled \(all.dropLast().joined(separator: ", ")) and \(all[n - 1]), \(r.reduce(0, +)) in all."
             }
         }
         guard let t = Self.between.full(w)?[1] else { return nil }
-        for cut in Self.ends.all(t) {          // "a hundred and one and two hundred": where both sides are numbers
+        for cut in Self.ends.all(t) {
             guard let a = QuickSums.whole(String(t[..<cut.range.lowerBound])), let b = QuickSums.whole(String(t[cut.range.upperBound...])), a != b else { continue }
-            return { (QuickSums.said(Decimal(chance(min(a, b)...max(a, b))))?.text ?? "") + "." }
+            return { (QuickSums.said(Decimal(chance(min(a, b)...max(a, b))), german: de)?.text ?? "") + "." }
         }
         return nil
     }
@@ -281,13 +337,13 @@ struct QuickKnack: Knack {
     // MARK: spelling
 
     private static let spell = Rule(#"(?:spell|how do (?:you|i) spell|how is|how's)(?: the word)? (\p{L}{2,30})( spelled| spelt)?"#)
-    // Not a word to spell, or one that sounds like another.
     private static let unclear: Set<String> = ["it", "that", "this", "these", "those", "them", "him", "her", "his", "my", "your", "out", "check", "checker", "checking", "everything", "something", "name", "again", "word", "words", "the",
                                                "their", "there", "theyre", "to", "too", "two", "for", "four", "youre", "its", "here", "hear", "by", "buy", "bye", "right", "write", "rite", "no", "know", "one", "won", "where", "wear", "ware",
                                                "which", "witch", "weather", "whether", "whose", "than", "affect", "effect", "see", "sea", "son", "sun", "peace", "piece", "week", "weak", "principal", "principle", "stationary", "stationery"]
-    private static func spelled(_ w: String, _ text: String) -> String? {
+    private static func spelled(_ w: String, _ text: String, tongue: Tongue = .en) -> String? {
         guard let m = spell.full(w), let word = m[1], w.hasPrefix("how is") || w.hasPrefix("how's") ? m[2] != nil : m[2] == nil, !unclear.contains(word) else { return nil }
         let real = Words.original(word, in: text).trimmingCharacters(in: CharacterSet.letters.inverted)
-        return "\(real.capital) is spelled " + real.uppercased().map(String.init).joined(separator: ", ") + "."
+        let letters = real.uppercased().map(String.init).joined(separator: ", ")
+        return tongue == .de ? "\(real.capital) buchstabiert man \(letters)." : "\(real.capital) is spelled \(letters)."
     }
 }
