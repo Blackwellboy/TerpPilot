@@ -60,6 +60,8 @@ public enum Tongue: String, Codable, CaseIterable, Sendable {
 
     /// English stops work in every language, for whoever falls back into it.
     public func isStop(_ text: String) -> Bool { Words.isStop(text) || lingo?.stops(text) ?? false }
+    /// A stop, or a clear request to stop that is only honoured while a job is running.
+    public func isStopRequest(_ text: String, hearing spoken: String? = nil) -> Bool { lingo?.stops(text) == true || Words.isStopRequest(text, hearing: spoken) }
     public func isEnough(_ text: String) -> Bool { Words.isEnough(command(text)) || isStop(text) }
     /// "Para" stops, but it is also how "para mañana" begins. While a sentence is still being heard, it needs a moment of quiet.
     public func isOpen(_ stop: String) -> Bool { (self == .es || self == .pt) && Lingo.plain(stop) == "para" && !Words.isStop(stop) }

@@ -142,6 +142,136 @@ func calm() async {
 func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory.appendingPathComponent("terp-test-\(UUID().uuidString)")) }
 
 @Suite struct PausesAndFollowUps {
+    private final class Requests: Services {
+        var steps: [Step] = []
+        func serve(_ step: Step, _ screen: Screen?) throws -> String { steps.append(step); return "" }
+        func facts() -> String { "" }
+    }
+
+    @Test func twoPausesBeforeASongOrADuration() async throws {
+        let at = Date()
+        for (lead, middle, tail, whole, action, key, value) in [
+            ("Can you?", "play me", "a song", "Can you play me a song", "pc", "act", "play song"),
+            ("Can you", "play me", "Blue Train by John Coltrane", "Can you play me Blue Train by John Coltrane", "music", "what", "Blue Train"),
+            ("Can you", "make a timer for", "ten minutes", "Can you make a timer for ten minutes", "timer", "seconds", "600"),
+            ("How about", "a timer for", "ten minutes", "How about a timer for ten minutes", "timer", "seconds", "600"),
+            ("I want you", "to set a timer for", "half an hour", "I want you to set a timer for half an hour", "timer", "seconds", "1800")
+        ] {
+            var pending = Words.Beginning()
+            let start = pending.take(lead, listening: true, at: at)
+            let next = pending.take(middle, listening: true, at: at.addingTimeInterval(3))
+            #expect(start == nil && next == nil && pending.waiting(at: at.addingTimeInterval(6)))
+            let result = pending.take(tail, listening: true, at: at.addingTimeInterval(6))
+            let command = try #require(result)
+            #expect(command == whole && !pending.waiting(at: at.addingTimeInterval(6)))
+            let services = Requests(), (p, brain) = pilot(Desk(Fake([])), [], services)
+            let outcome = await p.run(command)
+            #expect(outcome?.status == .done && brain.asked.isEmpty)
+            #expect(services.steps.count == 1 && services.steps.first?.act == action && services.steps.first?.string(key) == value)
+            if action == "music" {
+                #expect(services.steps.first?.string("by") == "John Coltrane")
+                #expect(services.steps.first?.string("act") == "play")
+                #expect(!Reflexes.shaped(command))
+            }
+        }
+    }
+
+    @Test func aPauseBeforeTheDurationKeepsTheEntireTimer() throws {
+        for verb in ["Set", "Start", "Make", "Put on", "Give me", "Add", "Create"] {
+            let head = verb + " a timer for", tail = "ten minutes for Minute Rice"
+            var pending = Words.Beginning()
+            let held = pending.take(head, listening: true)
+            let result = pending.take(tail, listening: true)
+            let whole = try #require(result)
+            #expect(held == nil && whole == head + " " + tail)
+            let timer = try #require(Reflexes.clock(Reflexes.plain(whole)))
+            #expect(timer.seconds == 600 && timer.what == "minute rice")
+        }
+        for tail in ["ten minutes in two hours", "ten minutes tomorrow", "ten minutes at seven", "ten minutes if I leave"] {
+            let whole = Words.whole("Set a timer for", tail)
+            #expect(whole == "Set a timer for " + tail)
+            #expect(Reflexes.clock(Reflexes.plain(whole)) == nil)
+        }
+    }
+
+    @Test func aRepeatedTimerLinkOrAReplacement() throws {
+        for (head, tail, expected, label) in [
+            ("Set a timer to", "to ten minutes", "Set a timer to ten minutes", ""),
+            ("Set a timer for", "for ten minutes for Minute Rice", "Set a timer for ten minutes for Minute Rice", "minute rice"),
+            ("Start a timer of", "of ten minutes", "Start a timer of ten minutes", ""),
+            ("Make a timer for", "Ten minute timer for pasta", "Ten minute timer for pasta", "pasta"),
+            ("Set a timer to", "A ten minute timer named tea", "A ten minute timer named tea", "tea")
+        ] {
+            var pending = Words.Beginning()
+            let held = pending.take(head, listening: true)
+            let result = pending.take(tail, listening: true)
+            let request = try #require(result)
+            #expect(held == nil && request == expected && !pending.waiting())
+            let timer = try #require(Reflexes.clock(Reflexes.plain(request)))
+            #expect(timer.seconds == 600 && timer.what == label)
+        }
+        let later = Words.whole("Set a timer to", "to ten minutes tomorrow")
+        #expect(later == "Set a timer to ten minutes tomorrow" && Reflexes.clock(Reflexes.plain(later)) == nil)
+        #expect(Words.whole("Set a timer to", "to open Notes") == "to open Notes")
+    }
+
+    @Test func aSongTitleCanStartLikeAQuestion() throws {
+        for (tail, title) in [("Do I Wanna Know on Spotify", "Do I Wanna Know"),
+                              ("What Is Love by Haddaway", "What Is Love")] {
+            var pending = Words.Beginning()
+            let head = pending.take("Can you play me", listening: true)
+            let result = pending.take(tail, listening: true)
+            let request = try #require(result)
+            #expect(head == nil && request == "Can you play me " + tail)
+            let song = try #require(MusicKnack().asked(Reflexes.plain(request), request))
+            #expect(song["act"] == "play" && song["what"] == title)
+        }
+        for next in ["What's playing on Spotify", "Recommend some jazz on Spotify", "Stop",
+                     "How do I find podcasts on Spotify", "Do I need a subscription on Spotify?",
+                     "What songs were written by Taylor Swift?", "How much does Premium cost on Spotify",
+                     "What songs were written by Taylor Swift", "Where do I find my playlists on Spotify",
+                     "Explain Spotify", "What time is it", "Open Notes", "Play a song on Spotify"] {
+            #expect(Words.whole("Can you play me", next) == next)
+        }
+    }
+
+    @Test func musicAdviceIsNotATitleOrArtist() {
+        for head in ["Can you play me", "Play a song by"] {
+            for rest in ["Recommend some jazz", "Please suggest some blues", "Propose a song", "Explain jazz"] {
+                var pending = Words.Beginning()
+                let held = pending.take(head, listening: true)
+                let result = pending.take(rest, listening: true)
+                #expect(held == nil && result == rest && !pending.waiting(), "\(head) / \(rest)")
+                #expect(reflex(result ?? "") == nil)
+            }
+        }
+        #expect(Words.whole("Can you play me", "some jazz") == "Can you play me some jazz")
+        #expect(Words.whole("Play a song by", "The Who") == "Play a song by The Who")
+    }
+
+    @Test func aMissingObjectCannotTakeOverANewIntent() {
+        for head in ["Can you play me", "How about a timer for"] {
+            for next in ["Stop", "Cancel", "Open Notes", "Play a song", "Set a timer for two minutes", "Type ten minutes"] {
+                var pending = Words.Beginning()
+                let held = pending.take(head, listening: true)
+                let result = pending.take(next, listening: true)
+                #expect(held == nil && result == next && !pending.waiting(), "\(head) / \(next)")
+            }
+        }
+        for text in ["Play", "Click Play", "Type play me", "Write set a timer for", "Write a timer for",
+                     "Stop the timer for", "Cancel a timer for", "Don't make a timer for", "What is the timer for?"] {
+            #expect(Words.stump(text) == nil, "\(text)")
+        }
+        for text in ["Type Blue Train by John Coltrane", "Play Blue Train by John Coltrane", "Listen to Blue Train by John Coltrane",
+                     "Cancel", "Stop", "Never mind"] {
+            #expect(Words.whole("Can you play me", text) == text)
+        }
+        let song = Words.whole("Can you play me", "a song by Alice")
+        #expect(song == "Can you play me a song by Alice" && !Reflexes.wantsSong(song))
+        let later = Words.whole("How about a timer for", "ten minutes when I get back")
+        #expect(later == "How about a timer for ten minutes when I get back" && Reflexes.clock(Reflexes.plain(later)) == nil)
+    }
+
     @Test func multiplePausesStillUseTheLocalCommands() async throws {
         var pending = Words.Beginning()
         let lead = pending.take("I want you", listening: true)
@@ -484,6 +614,38 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
 @Suite struct TheWords {
     @Test(arguments: ["stop", "Stop!", "okay stop", "stop it", "Oh no, stop!", "Oh stop", "Oh, please cancel"]) func stops(_ t: String) { #expect(Words.isStop(t)) }
     @Test(arguments: ["stop the timer in ten minutes and open mail", "don't stop believing", "nonstop flights", "oh don’t stop", "oh stop the timer tomorrow"]) func isNoStop(_ t: String) { #expect(!Words.isStop(t)) }
+    @Test(arguments: ["That's the wrong window, stop", "I said stop", "Can you stop", "Didn't I tell you to stop?", "That'll do", "Scrap that"]) func clearStopRequests(_ t: String) {
+        #expect(!Words.isStop(t)); #expect(!Tongue.en.isStop(t)); #expect(Words.isStopRequest(t)); #expect(Tongue.en.isStopRequest(t))
+    }
+    @Test(arguments: ["Don't stop", "until I tell you to stop"]) func theseAreNotStops(_ t: String) { #expect(!Words.isStop(t) && !Words.isStopRequest(t)) }
+    @Test(arguments: ["“Can you stop?”", "\"Scrap that\"", "I said “stop”", "‘That’ll do’",
+                      "`I told you to stop`", "I said `stop`", "«Can you stop»", "「Scrap that」"])
+    func quotedRequestsAreNotInterruptions(_ t: String) {
+        #expect(!Words.isStopRequest(t))
+        #expect(!Tongue.en.isStopRequest(t))
+    }
+    @Test func ownSpeechEchoIsNotAStopRequest() {
+        #expect(!Words.isStopRequest("Can you stop", hearing: "I heard you say, Can you stop, before."))
+        #expect(!Words.isStopRequest("Scrap that", hearing: "I will scrap that plan."))
+        #expect(!Words.isStopRequest("That'll do", hearing: "They said that’ll do it."))
+        #expect(!Tongue.en.isStopRequest("Scrap that", hearing: "I will scrap that plan."))
+        #expect(Words.isStopRequest("Can you stop", hearing: "I am working on the files."))
+        #expect(Words.isStopRequest("Scrap that", hearing: "I will open that plan."))
+        #expect(Words.isStopRequest("That'll do", hearing: "I am still working."))
+        #expect(Words.isStopRequest("stop", hearing: "Please stop everything."))          // legacy Stop still gets through
+        #expect(Words.isStop("And stop!"))
+        #expect(Tongue.en.isStopRequest("And stop!", hearing: "And stop!"))
+        #expect(!Words.isStopRequest("And stop the timer"))
+    }
+    @Test(arguments: ["That's the wrong window — stop!", "That is the wrong window, so stop please.", "Wrong window, stop now.", "I said stop!", "I said, please stop.", "I told you to stop", "I asked you to stop",
+                      "I want you to stop", "I need you to stop", "Could you stop?", "Would you stop now?", "Will you please stop?", "You can stop now.", "Did I not tell you to stop?", "Didn't I tell you to just stop?",
+                      "I wanted you to stop.", "I needed you to stop.", "I've told you to stop.", "Didn't I ask you to stop?", "That'll do.", "That will do.", "That’ll do.", "That’ll do, thanks.", "That'll do, thanks.", "That will do, thank you.",
+                      "Thatll do.", "Thats the wrong window, stop.", "Didnt I tell you to stop?", "Oh, that'll do.", "No, that's the wrong window, stop.", "Please scrap that.", "Just scrap that.", "Terp, scrap that.", "Scrap that.", "Scrap this, please.", "Scrap it now."]) func clearStopVariants(_ t: String) { #expect(Words.isStopRequest(t)) }
+    @Test(arguments: ["Don't stop", "Do not stop", "Please don't stop", "Don't you dare stop", "I don't want you to stop", "I don't need you to stop", "I didn't say stop", "I never said stop", "I didn't tell you to stop",
+                      "I never told you to stop", "Didn't I tell you not to stop?", "until I tell you to stop", "Keep going until I tell you to stop", "Don't stop until I say stop", "When I say stop", "If I tell you to stop",
+                      "Can you stop the timer?", "Can you stop the music?", "Could you stop listening?", "I said stop the timer", "I told you to stop the music", "That's the wrong window, stop the music", "I said don't stop",
+                      "I told you not to stop", "That will do the job", "That'll do nicely", "Scrap that idea", "Scrap that plan", "Scrapping that", "Will that do?", "That'll do it quickly", "Scrap that and open Mail",
+                      "That'll do that.", "That'll do this.", "That'll do it immediately.", "That'll do it right away.", "That'll do it now.", "That'll do it at once.", "That'll do?", "That'll do it?", "Scrap that?", "That'll do now?"]) func nearbyWordsAreNotStops(_ t: String) { #expect(!Words.isStop(t) && !Words.isStopRequest(t)) }
     @Test(arguments: ["yes", "Yes, do it.", "yeah go ahead", "sure"]) func yes(_ t: String) { #expect(Words.verdict(t) == true) }
     @Test(arguments: ["no", "No, don't.", "don't send it", "wait", "yes no wait"]) func no(_ t: String) { #expect(Words.verdict(t) != true) }
     @Test(arguments: ["what is this about?", "the yesterday report"]) func unclear(_ t: String) { #expect(Words.verdict(t) == nil) }

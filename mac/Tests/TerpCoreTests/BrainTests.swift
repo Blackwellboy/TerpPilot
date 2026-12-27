@@ -120,6 +120,34 @@ import Testing
         #expect(ClaudeBrain.status(true, #"{"loggedIn":true,"authMethod":"other"}"#) == .unknown)
         #expect(ClaudeBrain.status(false, "command failed") == .unknown)
     }
+    @Test func codexAccountRequiresACompleteStatus() async throws {
+        let f = folder(), exe = f.appendingPathComponent("status-fixture")
+        defer { try? FileManager.default.removeItem(at: f) }
+        func status(_ script: String, seconds: Double = 5) async throws -> Doctor.Sign {
+            try program(exe, "#!/bin/sh\n[ \"$*\" = 'login status' ] || exit 2\n" + script + "\n")
+            return await DoctorMac.codex(exe, seconds: seconds)
+        }
+        let yes = "printf '%s' 'Logged in using ChatGPT'"
+        #expect(try await status(yes) == .yes)
+        #expect(try await status("printf 'WARNING: PATH unavailable\\n'; " + yes) == .yes)
+        #expect(try await status("exec 1>&-; " + yes + " >&2") == .yes)
+        #expect(try await status("printf '%s' 'Logged in using an API key - synthetic' >&2") == .key)
+        let configured = "printf '%s' 'API key configured - ***' >&2"
+        let note = "printf '\\nAuthentication is checked when you send a request.' >&2"
+        #expect(try await status(configured) == .key)
+        #expect(try await status(configured + "; " + note) == .key)
+        #expect(try await status(note) == .unknown)
+        #expect(try await status(configured + "; " + note + "; exit 1") == .unknown)
+        #expect(try await status(yes + "; " + configured + "; " + note) == .unknown)
+        #expect(try await status(configured + "; printf '\\nNot logged in' >&2") == .unknown)
+        #expect(try await status("printf 'Not logged in' >&2; exit 1") == .no)
+        #expect(try await status(yes + "; exit 1") == .unknown)
+        #expect(try await status(yes + "; printf 'Not logged in' >&2") == .unknown)
+        #expect(try await status(yes + "; printf 'Logged in with an API key' >&2") == .unknown)
+        #expect(try await status(yes + "; printf '%20001s' '' >&2") == .unknown)
+        #expect(try await status(yes + "; exec sleep 30", seconds: 0.3) == .unknown)
+    }
+
     @Test func signingIn() async throws {
         let f = folder(), exe = f.appendingPathComponent("tool"); defer { try? FileManager.default.removeItem(at: f) }
         try program(exe, "#!/bin/sh\nif [ \"$1\" = in ]; then touch \"$(dirname \"$0\")/yes\"; else [ -e \"$(dirname \"$0\")/yes\" ]; fi\n")
