@@ -1,0 +1,182 @@
+import Testing
+@testable import TerpCore
+
+@Suite struct WebSubmissionTests {
+    private let goal = "Create one instance using the settings in this form."
+    private let click = #"{"do":"click","id":3}"#
+    private let look = #"{"do":"look"}"#
+    private let changed = #"{"do":"done","say":"Created.","expect":[{"changed":0}]}"#
+    private let confirmed = #"{"do":"done","say":"Created.","expect":[{"shows":"Instance created"}]}"#
+
+    private func wizard(web: Bool = true, button: String = "Create") -> Fake {
+        let s = Fake([
+            Row(id: 1, kind: .field, label: "Image", value: "Debian", web: web),
+            Row(id: 2, kind: .field, label: "Boot disk", value: "20 GB", web: web),
+            Row(id: 3, kind: .button, label: button, web: web),
+            Row(id: 4, kind: .text, label: "Clock 12:00", web: web)
+        ])
+        s.title = "New instance"
+        if web {
+            s.isBrowser = true
+            s.app = "Google Chrome"
+            s.bundle = "com.google.Chrome"
+            s.url = "https://console.example.test/instances/new"
+        }
+        s.onPress = { s, _ in s.rows[3].label = "Clock 12:01" }
+        return s
+    }
+
+    @Test func decliningPlainCreateLeavesTheFormAlone() async {
+        let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + changed])
+        var questions: [String] = []
+        p.approve = { questions.append($0); return false }
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .declined)
+        #expect(questions.count == 1 && questions.first?.contains("Create") == true)
+        #expect(s.did.isEmpty)
+    }
+
+    @Test(arguments: ["submit", "create"])
+    func aRefusalBlocksCreateBeforeApproval(_ verb: String) async {
+        let s = wizard(), (p, b) = pilot(Desk(s), [click + "\n" + changed])
+        var asked = false
+        p.approve = { _ in asked = true; return true }
+        _ = await p.run("Prepare the instance form but do not \(verb) it.", direct: true)
+        #expect(!b.asked.isEmpty && !asked && s.did.isEmpty)
+    }
+
+    @Test(arguments: ["return", "space"])
+    func focusedCreateNeedsApprovalAndCannotBeRepeatedByClick(_ key: String) async {
+        let s = wizard()
+        s.at = 3
+        s.onKey = { s, _ in s.rows[3].label = "Clock 12:01" }
+        let activate = #"{"do":"key","keys":"\#(key)"}"#
+        let (p, _) = pilot(Desk(s), [activate + "\n" + look, click + "\n" + changed])
+        var questions = 0
+        p.approve = { _ in questions += 1; return true }
+        let result = await p.run(goal, direct: true)
+        #expect(questions == 1 && s.did == ["key \(key)"])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: ["price", "target", "space", "return"])
+    func anApprovalCannotFollowAChangedFormOrFocus(_ change: String) async {
+        let s = wizard()
+        s.at = 3
+        s.rows.append(Row(id: 5, kind: .text, label: "Monthly cost $20", web: true))
+        s.rows.append(Row(id: 6, kind: .button, label: "Create", web: true))
+        let action = change == "space" || change == "return" ? #"{"do":"key","keys":"\#(change)"}"# : click
+        let (p, _) = pilot(Desk(s), [action + "\n" + changed])
+        var asked = false
+        p.approve = { _ in
+            asked = true
+            switch change {
+            case "price": s.rows[4].label = "Monthly cost $200"
+            case "target": s.url = "https://console.example.test/other-project/instances/new"
+            default: s.at = 6   // Same caption, different button.
+            }
+            return true
+        }
+        _ = await p.run(goal, direct: true)
+        #expect(asked && s.did.isEmpty)
+    }
+
+    @Test(arguments: [3, 17])
+    func aClockTickDoesNotAuthorizeAnotherSubmission(_ nextID: Int) async {
+        let s = wizard()
+        s.onPress = { s, _ in
+            s.rows[2].id = nextID
+            s.rows[3].label = "Clock 12:01"
+        }
+        let again = #"{"do":"click","id":\#(nextID)}"#
+        let (p, b) = pilot(Desk(s), [click + "\n" + look, again + "\n" + changed, changed, changed])
+        var questions = 0
+        p.approve = { _ in questions += 1; return true }
+        let result = await p.run(goal, direct: true)
+        #expect(b.asked.count >= 2)
+        #expect(questions == 1 && s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: ["change", "clock", "stale confirmation"])
+    func anUnrelatedChangeCannotProveCreation(_ check: String) async {
+        let s = wizard()
+        let proof: String
+        switch check {
+        case "clock": proof = #"{"do":"done","say":"Created.","expect":[{"shows":"Clock 12:01"}]}"#
+        case "stale confirmation":
+            s.rows.append(Row(id: 5, kind: .text, label: "Instance created", web: true))
+            proof = #"{"do":"done","say":"Created.","expect":[{"shows":"Instance created"},{"changed":0}]}"#
+        default: proof = changed
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + proof, proof, proof, proof])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test func aFreshConfirmationWorksAfterAnotherLook() async {
+        let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + look, confirmed])
+        s.onPress = { s, _ in s.rows[3].label = "Instance created" }
+        var questions = 0
+        p.approve = { _ in questions += 1; return true }
+        let result = await p.run(goal, direct: true)
+        #expect(questions == 1 && s.pressed == [3])
+        #expect(result?.status == .done)
+    }
+
+    @Test(arguments: ["Instance created?", "No instance created"])
+    func aSubstringInsideAQuestionOrDenialIsNotAReceipt(_ label: String) async {
+        let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + confirmed, confirmed, confirmed])
+        s.onPress = { s, _ in s.rows[3].label = label }
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: ["Database created", "Created successfully", "Instance creation failed"])
+    func anUnrelatedReceiptIsNotEnough(_ label: String) async {
+        let s = wizard(button: "Create instance")
+        s.onPress = { s, _ in s.rows[3].label = label }
+        let (p, _) = pilot(Desk(s), [click + "\n" + changed, changed, changed])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test func aStatusOnAnotherSiteDoesNotConfirmTheRequest() async {
+        let s = wizard()
+        s.onPress = { s, _ in
+            s.url = "https://elsewhere.example.test/"
+            s.rows[3].label = "Instance created"
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + changed, changed, changed])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test func anIndirectPressNeedsANumberedButton() {
+        let s = wizard()
+        s.at = 1
+        #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), s, goal: goal) != nil)
+        s.at = 3
+        #expect(Gate.ruledOut(Step(["do": "hold", "keys": "space"]), s, goal: goal) != nil)
+        #expect(Gate.ruledOut(Step(["do": "point", "on": "Create"]), s, goal: goal) != nil)
+        #expect(Gate.ruledOut(Step(["do": "point", "on": "Finish"]), s, goal: goal, seen: ["Create"]) != nil)
+        #expect(Gate.ruledOut(Step(["do": "point", "on": "Create", "how": "hover"]), s, goal: goal) == nil)
+        #expect(Gate.ruledOut(Step(["do": "click", "id": 3]), s, goal: goal) == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func browserRefreshAndNativeCreateKeepTheirUsualChecks(_ web: Bool) async {
+        let s = wizard(web: web, button: web ? "Refresh" : "Create")
+        let (p, _) = pilot(Desk(s), [click + "\n" + #"{"do":"done","expect":[{"changed":0}]}"#])
+        let result = await p.run(web ? "Update the information in this form." : goal, direct: true)
+        #expect(s.pressed == [3] && result?.status == .done)
+    }
+}

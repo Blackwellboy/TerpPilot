@@ -78,5 +78,48 @@ struct Press {
     }
     var isCommit: Bool { Self.commits.has(name) }
 }
+
+/// A form submission can reach the service with little visible change.
+/// Only a fresh, affirmative status on the same site can confirm it.
+struct WebCreation {
+    static let resource = #"(?:instance|resource|server|cluster|database|deployment|virtual machine|vm)"#
+    private static let noun = Rule(#"\b\#(resource)\b"#)
+    private static let created = Rule(#"(?:(?:(?:your|the) )?\#(resource)(?: was| has been)? (?:successfully )?created(?: successfully)?|created successfully|successfully created (?:the |an? )?\#(resource))"#)
+    static let uncertain = "I couldn't verify whether Create went through. Check the resource list before trying again."
+    private let key: Int
+    private let host: String?
+    private let expected: String?
+    private let earlier: Set<String>
+    var verified = false
+
+    private static func subject(_ text: String) -> String? {
+        guard let word = noun.find(Words.joined(text))?[0] else { return nil }
+        return word == "vm" ? "virtual machine" : word
+    }
+
+    private static func confirmations(_ s: Screen) -> Set<String> {
+        Set(s.rows.compactMap { row in
+            guard row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }
+            let label = Words.joined(row.label)
+            return created.full(label) != nil ? label : nil
+        })
+    }
+
+    init(_ s: Screen, button: String, goal: String) {
+        key = s.key
+        host = URL(string: s.url)?.host?.lowercased()
+        expected = Self.subject(button) ?? Self.subject(goal) ?? Self.subject(s.title)
+        earlier = Self.confirmations(s)
+    }
+
+    func confirmed(on s: Screen) -> Bool {
+        guard !s.partial, s.isBrowser, s.key == key, let host, !host.isEmpty,
+              URL(string: s.url)?.host?.lowercased() == host else { return false }
+        return Self.confirmations(s).subtracting(earlier).contains {
+            expected == nil || Self.subject($0) == expected
+        }
+    }
+}
+
 /// Something the brain has to look at before it goes on. No mistake of its own.
 struct News: Error, CustomStringConvertible { let description: String }

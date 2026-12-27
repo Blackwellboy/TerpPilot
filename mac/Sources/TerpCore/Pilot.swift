@@ -321,6 +321,7 @@ public final class Pilot: @unchecked Sendable {
     private var fix: Slips.Fix?, granted: [String] = []     // this job corrects another one, and what was said yes to in both
     private var held = false                                // this job has asked for a yes
     private var last: Press?                                // what was pressed last, and the window before it
+    private var webCreation: WebCreation?
     private var told: [String] = [], hushed: [String] = [], served = 0, usedModel = false
     private var after: (goal: String?, used: Watch?)?       // what the user wants once that has happened, for a brain that says how to see it
     private var vow: (watch: Watch, line: String)?          // what was waited for last
@@ -337,7 +338,19 @@ public final class Pilot: @unchecked Sendable {
     private var firstLook: [Int: Seen] = [:], shownIDs: Set<Int> = [], shownAs: [Int: String] = [:]          // and the controls the brain was shown last
     private var shownText: [Int: Row] = [:]
 
+    // Only a fresh read can settle an earlier submission.
+    private func creationConfirmed() -> Bool {
+        guard let pending = webCreation, !pending.verified else { return true }
+        guard let s = screen, desktop.current()?.key == s.key, (try? s.read()) != nil,
+              pending.confirmed(on: s) else { return false }
+        webCreation?.verified = true
+        return true
+    }
+
     private func finish(_ status: Status, _ say: String, aloud: Bool = true, keepingPlan: Bool = false) -> Outcome {
+        if (status == .done || status == .answer), !creationConfirmed() {
+            return finish(.unproven, WebCreation.uncertain)
+        }
         lock.withLock {
             if !keepingPlan { paused = nil }
             real = job
@@ -366,6 +379,7 @@ public final class Pilot: @unchecked Sendable {
         self.fix = fix; granted = fix?.granted ?? []
         if halted { return Outcome(status: .stopped, say: "", steps: [], ms: 0, usedModel: false, aloud: false, granted: granted) }
         steps = []; ran = []; filled = []; shownAs = [:]; aged = false; started = Date(); waited = 0; typed = nil; picked = false; draft = quick || Reflexes.isErase(tongue.command(goal)) ? draft : nil; marking = nil; shownMark = false; moved = false; held = false; self.guest = guest; words = guest ? "" : goal + " " + talk.filter { $0.hasPrefix("user:") }.joined(separator: " "); told = []; hushed = []; heard = ""; served = 0; usedModel = false; firstLook = [:]; shownIDs = []; prior = [:]; last = nil; eyes = false; glance = nil; before = nil; firstGlance = [:]; playing = false; after = nil; tallies = []; bulked = []
+        webCreation = nil
         screen = desktop.current(); spoken = goal
         openedHere = nil
         startedIn = lock.withLock { conversation }
@@ -1322,19 +1336,20 @@ public final class Pilot: @unchecked Sendable {
         let runs = Film.isOpen(s.url) ? Film.slider(s.rows)?.id : nil           // a video that plays moves its own slider
         let chosen = s.rows.filter { $0.selected == true && [.row, .tab, .radio, .checkbox].contains($0.kind) || $0.kind == .popup || $0.kind == .slider && $0.id != runs }.map { "\($0.id) \($0.label)=\($0.value)" }.joined(separator: "¦")
         let named = (s.row(step.id)?.label ?? "") + " " + step.strings("path").joined(separator: " ")
-        let buys = step.act == "key" || Pilot.buying.has(named) || Gate.label(named)         // then the sum has to be the same, too
+        let buys = step.act == "key" || Pilot.buying.has(named) || Gate.label(named) || Gate.webCreation(step, s) != nil         // then the sum has to be the same, too
         // Whom it goes to often stands there as plain words.
         let whom = s.rows.filter { $0.kind == .text && (Pilot.person.has($0.label)) }.map(\.label).joined(separator: "¦")
         let prices = buys ? s.rows.filter { Pilot.money.has($0.label) }.map(\.label).joined(separator: "¦") : ""
         let title = Pilot.counter.replace(s.title, "").flat
         let isReturn = step.act == "key" && Chord(step.string("keys") ?? "")?.key == "return"
-        let focus = isReturn ? s.focused() : nil
+        let checksFocus = isReturn || step.act == "key" && Gate.webCreation(step, s) != nil
+        let focus = checksFocus ? s.focused() : nil
         let panels = focus.map { row in s.returnPanels.filter { $0.controls.contains(row.id) } } ?? []
         let members = Set(panels.flatMap(\.controls))
         let panelRows = members.isEmpty ? [] : s.rows.filter { members.contains($0.id) }
         let details = "\(s.key)|\(title)|\(s.url)|\(prices)|\(whom)|\(s.dialog?.joined(separator: "¦") ?? "")|\(s.row(step.id).map { "\($0.kind)\($0.label)" } ?? "-")|\(boxes)|\(chosen)|\(["key", "type", "replace", "menu"].contains(step.act) ? (s.focused()?.wording ?? "-") + "|" + (s.selection ?? "") : "")"
         return ApprovalState(details: details, focus: focus, panels: panels, panelRows: panelRows,
-                             panelWords: panels.isEmpty ? nil : s.dialog, incomplete: isReturn && s.partial)
+                             panelWords: panels.isEmpty ? nil : s.dialog, incomplete: checksFocus && s.partial)
     }
     /// What moves on by itself in a title: "(3) Inbox", "Inbox (12)", "Inbox, 4 unread". Other numbers may mean something: "Invoice (12)", "Booking 10:30", "Delete 2 messages".
     static let counter = Rule(#"^\s*[(\[]\d[\d.,]*\+?[)\]]|(?<=\b(?:inbox|unread|chats|messages|notifications|mentions|posteingang|réception|entrada)) ?[(\[]\d[\d.,]*\+?[)\]]|(?<=^|[,|•·—–-] )\d[\d.,]*\+? (?=(?:unread|new (?:messages?|notifications?|e?mails?|chats?)|notifications?)\b)|(?<=[,|•·—–-] )\d[\d.,]*\+? (?=messages?\b)"#, .caseInsensitive)
@@ -1402,10 +1417,13 @@ public final class Pilot: @unchecked Sendable {
         } else if step.act == "menu" { try? s.read() }
         if !playing, ["click", "key", "menu"].contains(step.act) { try await notice(step, row, s) }
         if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
+        if webCreation != nil, Gate.webCreation(step, s) != nil {
+            throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
+        }
         var approved: String?
         // In a game its own buttons are moves, too.
         func risk(present: (GermanText.Source) -> Void = { _ in }) -> String? {
-            if playing && step.act == "click" && !Gate.isOwn(s.bundle) {
+            if playing && step.act == "click" && !Gate.isOwn(s.bundle) && Gate.webCreation(step, s) == nil {
                 return Gate.reach([s.row(step.id)?.name ?? ""], on: "", playing: true)
             }
             return Gate.risk(step, s, typed: written(s), spoken: words, known: known, picked: picked, present: present) ?? (guest ? Guests.question(step, s) : nil)
@@ -1436,6 +1454,12 @@ public final class Pilot: @unchecked Sendable {
         try stillHere()
         try checkFollowTarget()
         try check()
+        if let button = Gate.webCreation(step, s) {
+            guard approved != nil, webCreation == nil, !s.partial else {
+                throw Trouble("the form needs a complete review before submission")
+            }
+            webCreation = WebCreation(s, button: button, goal: spoken)
+        }
         do {
             switch step.act {
             case "click":
@@ -2731,6 +2755,17 @@ public final class Pilot: @unchecked Sendable {
                 if step.act != "look" && step.act != "see" { scroll = nil }
                 do {
                     if guest, let no = Guests.barred(step) { throw Trouble(no) }
+                    if let pending = webCreation, !pending.verified,
+                       !Self.endings.contains(step.act) || step.act == "play" {
+                        guard creationConfirmed() else {
+                            brain.stop()
+                            return finish(.unproven, WebCreation.uncertain)
+                        }
+                        if let s = screen, Gate.webCreation(step, s) != nil {
+                            brain.stop()
+                            return finish(.ask, "The form already confirmed creation. Did you want to create another one?")
+                        }
+                    }
                     if localSearch, !["skill", "look", "answer", "ask", "fail", "done"].contains(step.act) {
                         throw Trouble("search only the local skill index with the skill step, or ask for clarification")
                     }
