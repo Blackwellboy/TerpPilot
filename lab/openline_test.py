@@ -166,6 +166,44 @@ def abandoned():
             b.kill(); s.shutdown()
 
 
+def reused():
+    """A second request can block before headers without a new connect event."""
+    waiting, ended = threading.Event(), threading.Event()
+
+    class Held(Service):
+        def do_POST(self):
+            if self.server.asked != 1:
+                return super().do_POST()
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.server.asked += 1
+            self.close_connection = True
+            self.connection.settimeout(4)
+            waiting.set()
+            try:
+                if not self.connection.recv(1):
+                    ended.set()
+            except ConnectionResetError:
+                ended.set()
+
+    with Server(("127.0.0.1", 0), Held) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = others(f"http://127.0.0.1:{s.server_port}")
+        results = []
+        try:
+            if b.ask("first")["text"] != "look\n":
+                return False
+            time.sleep(.2)  # let the delayed chunk terminator return the line to the pool
+            t = threading.Thread(target=lambda: results.append(b.ask("second")["text"]), daemon=True)
+            t.start()
+            if not waiting.wait(3) or s.calls != 1:
+                return False
+            b.drop(); t.join(1)
+            return (results == [""] and ended.wait(1) and b.ask("third")["text"] == "look\n"
+                    and (s.calls, s.asked) == (2, 3))
+        finally:
+            b.kill(); s.shutdown()
+
+
 def buffered():
     """Dropping from a callback also cuts off the remainder of that same chunk."""
     class Burst(Service):
@@ -208,6 +246,8 @@ ended = cut(); bad += not ended; print("ok   " if ended else "WRONG", "an answer
 for closed in (True, False): ended = endless(closed); bad += not ended; print("ok   " if ended else "WRONG", "a service that never ends its answer holds neither a thread nor a line,", "once the brain is closed" if closed else "after a moment")
 ok = abandoned(); bad += not ok
 print("ok   " if ok else "WRONG", "five dropped HTTP waits release their connections and allow a sixth request")
+ok = reused(); bad += not ok
+print("ok   " if ok else "WRONG", "drop before headers releases the reused connection and leaves the next reply intact")
 ok = buffered(); bad += not ok
 print("ok   " if ok else "WRONG", "no stale callback even in the same chunk")
 for headers in (False, True):
