@@ -1006,8 +1006,8 @@ def removing():
 
 def choosing():
     """configure.py, in this Python, with servers that are not there."""
+    from unittest.mock import patch
     os.environ["TERPPILOT_SETUP"] = str(HOME / "chosen.toml")
-    os.environ.pop("OPENROUTER_API_KEY", None), os.environ.pop("AIMLAPI_API_KEY", None)
     sys.path.insert(0, str(first / "src"))
     import configure
     import parts
@@ -1033,8 +1033,10 @@ def choosing():
             return answer.pop(0)
         builtins.input, sys.argv = ask, ["configure.py", *args]
         try:
-            configure.main()
-            return parts.read()
+            # An unset environment variable can still resolve through the Windows registry.
+            with patch.object(parts, "key", return_value=""), patch.object(parts, "has", return_value=False):
+                configure.main()
+                return parts.read()
         except EOFError:
             return SystemExit(1)                # as the program itself does it
         except (SystemExit, parts.Wrong) as e:
@@ -1114,7 +1116,9 @@ def choosing():
     s = go("--brain", "api", "--voice", "none", "--key", "OTHER_KEY", "--address", "http://api.example.com/v1", "--model", "m", "--yes")
     check("  with http in front it is taken, with a warning", s["brain"]["address"] == "http://api.example.com/v1" and any("Careful with api.example.com" in x for x in said), (s, said))
     s = go("--brain", "api", "--voice", "none", "--key", "OTHER_KEY", "--address", "gateway.lan:4000", "--model", "m", "--yes")
-    check("  a gateway at home stays as it was, without one", s["brain"]["address"] == "http://gateway.lan:4000/v1" and not any("Careful" in x for x in said), (s, said))
+    check("  a dotted gateway name without a scheme also defaults to HTTPS", s["brain"]["address"] == "https://gateway.lan:4000/v1" and not any("Careful" in x for x in said), (s, said))
+    s = go("--brain", "api", "--voice", "none", "--key", "OTHER_KEY", "--address", "http://gateway.lan:4000", "--model", "m", "--yes")
+    check("  explicit HTTP at home keeps its scheme and port without a public address warning", s["brain"]["address"] == "http://gateway.lan:4000/v1" and not any("Careful" in x for x in said), (s, said))
     had, body = file.read_text("utf-8"), "aB3dE5fG7hJ9" * 3
     for named, one in ("Groq", "gs" + "k_" + body), ("Google", "AI" + "za" + body), ("one without a beginning of its own", body[:32]), ("Hugging Face", "h" + "f_" + body):
         s = go("--brain", "api", "--voice", "none", "--key", one, "--address", "https://api.example.com/v1", "--model", "m", "--yes")
