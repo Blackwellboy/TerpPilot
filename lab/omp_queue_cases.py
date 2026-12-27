@@ -48,7 +48,7 @@ def run(check):
                     pass
                 check("a name or incomplete session cannot be queued", not a.kept)
                 a.kept.clear()
-            for changes in (dict(extra=r"D:\work\shop"), dict(_file=r"D:\work\shop\one.jsonl"),
+            for changes in (dict(extra=r"D:\folder\work\shop"), dict(_file=r"D:\folder\work\shop\one.jsonl"),
                             dict(_connection="2" * 32), dict(title="Different")):
                 for restart in (False, True):
                     saved = queue()
@@ -102,7 +102,7 @@ def run(check):
                   send.call_count == 1 and not a.kept and "confirm delivery" in spoken[-1] and "did not go out" not in spoken[-1])
             resumed.clear()
             item = dict(conv=closed, receipt=dict(text="check"), since=time.time())
-            rows.update(rows=[dict(live, extra=r"D:\work\shop")])
+            rows.update(rows=[dict(live, extra=r"D:\folder\work\shop")])
             a.take_up(dict(kept=[], open=[item]), {("omp", "one"): rows["rows"][0]})
             check("an answer is not restored against a different project", not resumed)
             rows.update(rows=[live])

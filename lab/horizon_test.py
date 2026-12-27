@@ -4133,7 +4133,7 @@ class ProviderWatches(unittest.TestCase):
                 self.omp.list.reset_mock()
                 self.rows[:] = [dict(self.target, **changes)]
                 if reason == "two folders":
-                    self.rows.append(dict(self.other, extra=r"D:\other\Atlas", place="Atlas"))
+                    self.rows.append(dict(self.other, extra=r"D:\folder\other\Atlas", place="Atlas"))
                 with self.assertRaises(LookupError):
                     horizon.Watch(1, goal, horizon.watching(goal), self.s)
                 self.omp.list.assert_called()
