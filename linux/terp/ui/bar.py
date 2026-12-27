@@ -139,7 +139,7 @@ class Bar:
 
         self.tools = G.Box(spacing=u(2), halign=G.Align.END)
         self.t_type = look.round_("keyboard", "Type instead", self.toggle_typing, size=17)
-        self.t_open = look.round_("window", "Open TerpPilot", lambda: (self._settle_after_click(), self.host.open_settings("home")), size=17)
+        self.t_open = look.round_("window", "Open TerpPilot", lambda: (self._settle_after_click(), self.host.on_open()), size=17)
         self.t_voice = look.round_("speaker", "Stop answering out loud", self._voice, size=17)
         self.t_mic = look.round_("mic", "Mute the microphone", self._mute, size=17)
         self.t_end = look.button("End", self.host.talk, name="Stop listening")

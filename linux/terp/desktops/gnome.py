@@ -296,6 +296,7 @@ class Gnome:
         out = [i for _, i in found]
         if own and found and found[0][0] == 1:
             out[0].current = True               # TerpPilot's own window has the keyboard: the one behind it is meant
+            out[0].behind_terppilot = True
         for n, i in enumerate(out, 1):
             i.number = n
         return out

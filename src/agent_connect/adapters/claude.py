@@ -172,15 +172,23 @@ class ClaudeAdapter(Adapter):
 
     def _conv(self, reg: dict, rec: Optional[dict] = None) -> dict:
         cwd, status, rec = reg.get("cwd") or "", reg.get("status") or "?", rec or {}
+        # A host can start another CLI session before the desktop record
+        # refreshes. Its title and last question belong to the same session.
+        sid, folder = reg.get("sessionId"), rec.get("cwd")
+        identified = isinstance(sid, str) and sid.strip()
+        conflict = (rec.get("cliSessionId") and rec["cliSessionId"] != sid
+                    or rec.get("sessionId") and rec["sessionId"] != reg.get("hostSessionId")
+                    or folder and (not isinstance(folder, str) or not isinstance(cwd, str) or not cwd
+                                   or os.path.normcase(os.path.normpath(folder)) != os.path.normcase(os.path.normpath(cwd))))
+        if conflict or not identified or rec.get("cliSessionId") != sid:
+            rec = {}
         changed = reg.get("statusUpdatedAt") or reg.get("updatedAt") or ""
         state = WORKING if status not in ("idle", "?", "blocked", "waiting") else \
             NEEDS_YOU if status in ("blocked", "waiting") else self._rest(rec, changed)
         # Process and folder labels remain useful for browsing. They cannot
         # identify the particular chat and task someone asked us to stop.
         title = rec.get("title") or reg.get("name")
-        sid = reg.get("sessionId")
-        explicit = (isinstance(sid, str) and sid.strip() and isinstance(title, str) and title.strip()
-                    and (not rec.get("cliSessionId") or rec["cliSessionId"] == sid))
+        explicit = identified and not conflict and isinstance(title, str) and title.strip()
         return {"app": "claude", "id": sid or str(reg["_pid"]), "_binding": self._binding(reg),
                 "title": title or os.path.basename(cwd.rstrip("\\/")) or "(unnamed)",
                 "_stop_source": (reg.get("hostSessionId"), bool(rec.get("title"))) if explicit else None,
@@ -253,6 +261,13 @@ class ClaudeAdapter(Adapter):
             if (reg.get("sessionId") or str(conv["_pid"])) != conv["id"]:
                 raise ConnectError("claude: that session changed")
             reg["_pid"] = conv["_pid"]
+            if conv.get("_in_project"):
+                source = conv.get("_stop_source")
+                if (not source or not reg.get("sessionId") or self._binding(reg) != conv.get("_binding")
+                        or (reg.get("cwd") or "") != conv.get("extra") or reg.get("status") != conv.get("status")
+                        or (reg.get("updatedAt") or "") != conv.get("updated")
+                        or not source[1] and reg.get("name") != conv.get("title")):
+                    raise ConnectError("claude: the project session changed")
             return reg
         except (OSError, ValueError) as e:
             raise NotOpen(f"claude: that session is closed now ({e.__class__.__name__})")
@@ -385,7 +400,7 @@ class ClaudeAdapter(Adapter):
             return ""
         return super().landed(conv, receipt) or ("held" if time.time() - receipt["at"] > 8 else "")
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         if not conv.get("_pid"):
             raise NotOpen("claude: that session is closed. Open it in Claude once, then it can be reached")
         reg = self._send_reg(conv)
@@ -416,6 +431,8 @@ class ClaudeAdapter(Adapter):
         # WriteFile for the frames, then non-blocking PeekNamedPipe to detect the
         # fast close a bad auth frame triggers (~50 ms). No ack bytes ever arrive
         # on success, so absence of a fast close = accepted.
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         k32 = ctypes.windll.kernel32
         INVALID = ctypes.c_void_p(-1).value
         k32.CreateFileW.restype = ctypes.c_void_p
@@ -425,6 +442,9 @@ class ClaudeAdapter(Adapter):
                                f"GetLastError={k32.GetLastError()}")
         try:
             for line in frames:
+                # Opening the connection and sending the first frame can both block.
+                if cancelled and cancelled():
+                    raise ConnectError("Stopped, so nothing was sent.")
                 data = line.encode() + b"\n"
                 off = 0
                 while off < len(data):

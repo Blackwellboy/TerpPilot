@@ -79,6 +79,10 @@ def known(setup):
     for m in (*had, setup["thinker"], dict(use="claude"), dict(use="chatgpt")):
         try:
             m = parts.mind(dict(m), 0, parts.FILE)
+            # This offer explicitly promises a subscription, even for a
+            # previously configured CLI. Recheck it whenever a process starts.
+            if m["use"] == "claude":
+                m["plan_only"] = True
         except (parts.Wrong, LookupError, TypeError, AttributeError, ValueError):
             continue
         if m["use"] in parts.BRAINS and not any(m["use"] == x["use"] and (m["use"] in accounts.NAMES or parts.where(m) == parts.where(x)) for x in out):
@@ -89,8 +93,8 @@ def known(setup):
 def answers(m):
     """Could it be used right now? Nothing of his goes there to find that out."""
     try:
-        if m["use"] == "claude" and os.environ.get("ANTHROPIC_API_KEY"):
-            return False                        # Claude Code would take that key and bill it, see accounts.billed
+        if m["use"] == "claude":
+            return accounts.claude_plan() == "in"
         if m["use"] in accounts.NAMES:
             return accounts.state(m["use"]) == "in"
         if m["use"] == "api":

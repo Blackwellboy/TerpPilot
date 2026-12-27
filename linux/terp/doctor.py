@@ -348,7 +348,18 @@ def brain(ask: bool = False) -> list[dict]:
         out.append(row("Your model server", have is not None, "it answers" if have is not None else "nothing answers at the configured address", "Start it, or correct the address in TerpPilot's settings"))
         if have:
             want = s.get("server_model") or have[0]
-            out.append(row("Your model", want in have or want + ":latest" in have, want, f"The server has: {', '.join(have[:12])}. Choose one in TerpPilot's settings"))
+            listed = want in have or want + ":latest" in have
+            fix = ""
+            if not listed:
+                # Google's OpenAI endpoint may list the full resource name far
+                # down the catalog. Suggest only that exact ID, never an alias.
+                full = "models/" + want
+                if (re.fullmatch(r"(?i:https://generativelanguage\.googleapis\.com)(?::443)?/v1(?:beta)?/openai", address.rstrip("/"))
+                        and re.fullmatch(r"gemini-[A-Za-z0-9][A-Za-z0-9._-]{0,127}", want) and full in have):
+                    fix = f"The server lists {full} with the models/ prefix. Enter that ID in Settings → Brain → Model, press Enter and run Doctor again."
+                else:
+                    fix = f"The server has: {', '.join(have[:12])}. Choose one in Settings → Brain → Model and press Enter."
+            out.append(row("Your model", listed, want, fix))
         elif have is not None:
             out.append(row("Your model", False, "the server has none", "Load one in the server, then try again"))
     if use == "anthropic" or use == "server" and s.get("server_key"):

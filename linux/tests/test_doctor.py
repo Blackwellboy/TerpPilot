@@ -102,6 +102,45 @@ def test_setup_keeps_the_server_address_out_of_messages(monkeypatch, capsys):
     assert "private.example" not in text and "hidden" not in text
 
 
+def test_gemini_doctor_suggests_the_listed_id_without_changing_the_model(monkeypatch):
+    model = "gemini-3.5-flash"
+    full = "models/" + model
+    config = dict(brain="server", server_address="https://generativelanguage.googleapis.com/v1beta/openai/",
+                  server_key="TEST_KEY", server_model=model)
+    monkeypatch.setattr(d, "settings", lambda: config)
+    monkeypatch.setattr(d, "kept", lambda: config)
+    monkeypatch.setattr(d, "key_of", lambda _: "private-test-value")
+    monkeypatch.setattr(d, "models_at", lambda *_: [f"other-{i}" for i in range(48)] + [full])
+    asked = []
+    monkeypatch.setattr(d, "answer", lambda s: asked.append(s["server_model"]) or d.row("The brain answers", True))
+
+    rows = d.brain(ask=True)
+    check = rows[1]
+    assert not check["ok"] and check["needed"] and check["detail"] == model
+    assert full in check["fix"] and "Settings → Brain → Model" in check["fix"] and "Enter" in check["fix"]
+    assert "other-" not in str(rows) and "private-test-value" not in str(rows)
+    assert not asked and config["server_model"] == model
+    config["server_model"] = full
+    assert all(r["ok"] and not r["fix"] for r in d.brain(ask=True))
+    assert asked == [full]
+
+
+@pytest.mark.parametrize("host,listed,ok", [
+    ("generativelanguage.googleapis.com", ["gemini-3.5-flash", "models/gemini-3.5-flash"], True),
+    ("generativelanguage.googleapis.com", ["models/gemini-3.5-flash-lite"], False),
+    ("generativelanguage.googleapis.com.example.org", ["models/gemini-3.5-flash"], False),
+    ("example.org", ["gemini-3.5-flash:latest"], True),
+])
+def test_gemini_doctor_needs_the_right_server_and_a_missing_exact_id(monkeypatch, host, listed, ok):
+    config = dict(brain="server", server_address=f"https://{host}/v1beta/openai", server_model="gemini-3.5-flash")
+    monkeypatch.setattr(d, "settings", lambda: config)
+    monkeypatch.setattr(d, "kept", lambda: config)
+    monkeypatch.setattr(d, "models_at", lambda *_: listed)
+    check = d.brain()[1]
+    assert check["ok"] is ok and bool(check["fix"]) != ok
+    assert "models/ prefix" not in check["fix"]
+
+
 def test_server_brain(server):
     address, seen = server
     assert d.choose([f"address={address}", "brain=local", "model=", "voice=none", "key="]) == 0

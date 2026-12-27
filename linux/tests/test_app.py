@@ -127,6 +127,7 @@ def test_typed(terp):
 
 
 CHESS = "Play chess and tell me who won when I get back"
+CURRENT_GAME = "Finish this game, tell me who won, then open Notes"
 READY = "Chess report ready. Say “I’m back”."
 
 
@@ -134,8 +135,8 @@ def chess_report(text="White won."):
     return Told(status="done", say=READY, aloud=False, on_return=text)
 
 
-def play_chess(terp):
-    terp.pilot.does[CHESS] = chess_report()
+def play_chess(terp, result="White won."):
+    terp.pilot.does[CHESS] = chess_report(result)
     terp.said(CHESS)
     assert until(lambda: terp.state()["line"] == READY) and idle(terp)
 
@@ -186,6 +187,122 @@ def test_only_the_owners_next_answer_can_continue_a_chess_report(terp, before):
         assert until(lambda: "White won" in terp.state()["line"]) and not terp.chess_report
     else:
         assert not s.pressed and not brain.freshened and not terp.chess_report
+
+
+@pytest.mark.parametrize("mode", ["browser", "multiple windows", "stop", "unknown result", "no proof",
+                                  "current game", "current replace", "current side", "current clear"])
+def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
+    from fake import FakeBrain
+    from terp.pilot import Pilot as RealPilot
+
+    s = FakeScreen([row(1, "button", "Square e4"), row(2, "text", "Your turn"),
+                    row(3, "text", "Move 2"), row(4, "text", "00:59")], app="Chess")
+    s.on_press = lambda screen, _: screen.swap(2, label="Game over" if mode == "unknown result" else "White won")
+    app = "Firefox" if mode == "browser" else "Notes"
+    dest = FakeScreen(app=app, bundle=app.lower(), key=7, pid=76)
+    dest.is_browser = mode == "browser"
+    d = FakeDesktop(s, apps=(app,), **{app.lower(): dest})
+    brain, seen, opened = FakeBrain(dict(do="click", id=1)), [], []
+    previous = []
+
+    def focused(name):
+        opened.append((name, terp.state()["line"], tuple(terp.v.said)))
+        if mode == "no proof":
+            from terp.core import Trouble
+            raise Trouble("I couldn't verify the window that opened")
+        return d.open(name)
+
+    def emit(what, **more):
+        if what == "said" and mode == "current replace":
+            previous.append(terp.chess_report)
+        if what == "said" and mode == "current clear":
+            terp.clear_history()  # ahead of publication in the app's queue
+        ok = terp.tell(what, **more)
+        if what == "said":
+            seen.append(terp.state()["line"])
+            if mode == "stop":
+                p.halt()
+        return ok
+
+    d.open_focused = focused
+    p = RealPilot(d, None, lambda: brain, lambda web: brain, emit=emit)
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    if mode in ("current replace", "current side"):
+        play_chess(terp, "Black won.")
+    terp.parts.desktop, terp.parts.pilot = d, p
+    if mode == "current side":
+        s.swap(2, label="White to move")
+        terp.said("Please finish this match. Tell me who won. Then open Notes.")
+        assert until(lambda: p.answering_chess_side("White")) and idle(terp)
+        assert not terp.chess_report
+        assert not s.pressed and not opened and not seen and not brain.asked
+        terp.said("White")
+    elif mode.startswith("current"):
+        terp.said(CURRENT_GAME)
+    else:
+        terp.said(f"Play chess, tell me the result, then open {app}.")
+    assert until(lambda: s.pressed) and idle(terp)
+    assert s.pressed == [1]
+    assert not terp.chess_report
+    if mode == "current clear":
+        assert not opened and not d.did and "White won" not in repr((seen, terp.v.said, terp.state()))
+        return
+    if mode == "unknown result":
+        assert not opened and not seen and "verify" in terp.state()["line"]
+        return
+    if mode == "current replace":
+        assert previous == ["Black won."]
+        assert "Black won" not in repr((opened, terp.v.said, terp.talk_))
+    assert len(seen) == 1 and "White won" in seen[0]
+    assert sum("White won" in line for line in terp.v.said) == 1
+    if mode == "stop":
+        assert not opened and not d.did
+        return
+    assert len(opened) == 1 and opened[0][0] == app and "White won" in opened[0][1]
+    assert any("White won" in line for line in opened[0][2])
+    assert p._last_open is None
+    if mode == "no proof":
+        assert not d.did and "verify" in terp.state()["line"]
+    else:
+        assert d.did == [f"open {app}"] and f"Opened {app}" in terp.state()["line"]
+
+
+@pytest.mark.parametrize("mode", ["other game", "private", "changed", "stop", "clear_history"])
+def test_unverified_current_game_keeps_the_previous_chess_report(terp, mode):
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    play_chess(terp)
+    s = FakeScreen([row(1, "button", "Square e4"), row(2, "text", "Your turn"),
+                    row(3, "text", "Move 2")], app="Chess" if mode in ("private", "changed") else "Checkers")
+    d, brain, services = FakeDesktop(s), FakeBrain(), FakeServices()
+    if mode == "private":
+        services.closed_to.add("chess")
+
+    def reading(screen):
+        if mode == "changed" and screen.reads == 2:
+            screen.swap(3, label="Move 3")  # between initial recognition and pinning the position
+        if mode in ("stop", "clear_history"):
+            getattr(terp, mode)()
+
+    s.on_read = reading
+    p = RealPilot(d, services, lambda: brain, lambda web: brain, emit=terp.tell)
+    terp.parts.desktop, terp.parts.pilot = d, p
+    terp.said(CURRENT_GAME)
+    assert until(lambda: s.reads or "Which game" in terp.state()["line"]) and idle(terp)
+    assert not s.did and not d.did and not brain.asked
+    assert "White won" not in repr((terp.state(), terp.talk_, terp.history(), terp.v.said))
+    if mode in ("stop", "clear_history"):
+        assert not terp.chess_report
+        return
+    if mode == "private":
+        assert not s.reads
+    assert ("same chess position" if mode == "changed" else "Which game") in terp.state()["line"]
+    assert terp.chess_report == "White won."
+    d.front = FakeScreen()
+    terp.said("I'm back")
+    assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
+    assert not terp.chess_report and terp.v.said.count("White won.") == 1 and not brain.asked
 
 
 def test_chess_report_is_private_until_the_owner_returns_once(terp, caplog):
@@ -266,6 +383,18 @@ def test_queued_return_uses_the_finished_game_without_another_plan(terp):
         release.set()
     assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
     assert terp.pilot.ran == [CHESS]
+
+
+@pytest.mark.parametrize("source", ["you", "codex"])
+def test_a_caller_cannot_claim_the_current_game(terp, source):
+    play_chess(terp)
+    got = []
+    terp.pilot.does[CURRENT_GAME] = chess_report("Black won.")
+    terp.request(CURRENT_GAME, source=source, done=got.append)
+    assert until(lambda: got) and idle(terp)
+    assert terp.chess_report == "White won." and not got[0].on_return
+    for result in ("White won", "Black won"):
+        assert result not in repr((got, terp.v.said, terp.talk_))
 
 
 @pytest.mark.parametrize("source", ["codex", "schedule", "routine"])
@@ -1408,6 +1537,102 @@ def face(terp):
     return Face(terp, True, Ui())
 
 
+@pytest.mark.parametrize("action", ["talk", "shortcut", "reopen", "tray", "fallback"])
+def test_unfinished_setup_resumes_before_listening(terp, face, action):
+    terp.parts.tests = False                 # exercise first run with the fake desktop and voice
+    terp.settings["ready"] = False
+    if action == "shortcut":
+        terp.key(True)
+        terp.key(False)
+    elif action == "reopen":
+        terp.show("home")
+    elif action == "tray":
+        face.ui.on_open()
+    elif action == "fallback":
+        terp.show("unknown-page")
+    else:
+        face.ui.on_talk()
+    assert until(lambda: face.ui.named("first_start") or face.ui.named("open_settings"))
+    assert face.ui.named("first_start") and not face.ui.named("open_settings")
+    assert not terp.settings["ready"] and not terp.state()["open"] and not terp.v.did
+
+    face.setting("ready", True)
+    if action == "shortcut":
+        terp.key(True)
+        terp.key(False)
+    else:
+        face.ui.on_talk()
+    assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
+@pytest.mark.parametrize("action", ["talk", "toggle", "shortcut"])
+@pytest.mark.parametrize("before", [True, False])
+def test_setup_must_be_done_when_pressing_talk_and_when_listening(terp, face, action, before):
+    terp.parts.tests = False
+    terp.settings["ready"] = not before
+    release, entered, drained = threading.Event(), threading.Event(), threading.Event()
+    def wait_for_settings():
+        entered.set()
+        release.wait(4)
+    def press():
+        if action == "shortcut":
+            terp.key(True)
+            terp.key(False)
+        elif action == "toggle":
+            face.ui.on_talk()
+        else:
+            terp.talk()
+    terp._do(wait_for_settings)
+    try:
+        assert entered.wait(2)
+        press()
+        # The settings worker can save Done before the assistant handles a press.
+        # Conversely, a reset after a valid press must still prevent capture.
+        terp.settings["ready"] = before
+        terp._do(drained.set)
+    finally:
+        release.set()
+    assert drained.wait(2)
+    assert not terp.state()["open"] and "start" not in terp.v.did and "press" not in terp.v.did
+    terp.settings["ready"] = True
+    press()
+    assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_settings_command_opens_the_tray_page(terp, face, monkeypatch, ready):
+    from terp import __main__ as cli
+
+    def deliver(message):
+        assert message["cmd"] == "show"
+        terp.show(message["page"])
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "ask", deliver)  # replace only the trip through the socket
+    terp.parts.tests = False
+    terp.settings["ready"] = ready
+    assert cli.main(["settings"]) == 0
+    assert until(lambda: face.ui.named("open_settings") or face.ui.named("first_start"))
+    assert face.ui.named("open_settings") == [(("brain",), {})] and not face.ui.named("first_start")
+    assert terp.settings["ready"] is ready and not terp.state()["open"] and not terp.v.did
+
+
+def test_setup_keeps_settings_and_typing_available(terp, face):
+    terp.parts.tests = False
+    terp.settings.update(ready=False, ears="off")
+    terp.show("voice")
+    terp.show("type")
+    assert until(lambda: face.ui.named("show"))
+    assert face.ui.named("open_settings") == [(("voice",), {})]
+    assert face.ui.named("show")[-1][0] == ("typing",)
+    face.setting("ready", True)
+    terp.show("home")
+    face.ui.on_talk()
+    assert until(lambda: len(face.ui.named("show")) == 2)
+    assert face.ui.named("open_settings")[-1][0] == ("home",)
+    assert face.ui.named("show")[-1][0] == ("typing",) and "start" not in terp.v.did
+
+
 def test_window_shows_a_job(terp, face):
     terp.pilot.does["long"] = lambda p, g: time.sleep(.15) or Outcome("done", "Over", ms=1500)
     terp.said("long")
@@ -1441,6 +1666,16 @@ def test_window_listens(terp, face):
     assert ("level", (.5,), {}) in face.ui.told
     terp.hang_up()
     assert until(lambda: face.ui.named("show")[-1][0] == ("hidden",))
+
+
+def test_find_models_only_offers_an_address_to_the_page(terp, face, monkeypatch):
+    from terp import brains
+    from terp.brains import keys
+    monkeypatch.setattr(keys, "key_where", lambda slot: "")
+    monkeypatch.setattr(brains, "models", lambda address, key: ("https://example.invalid/v1", [dict(id="models/xyz")]))
+    before = terp.settings.get("server_address")
+    assert face.do("find_models", address="example.invalid") == dict(address="https://example.invalid/v1", names=["models/xyz"])
+    assert terp.settings.get("server_address") == before
 
 
 def test_names_of_settings(tmp_path, monkeypatch):
