@@ -312,6 +312,17 @@ public enum Doctor {
 
     // MARK: the report
 
+    /// The revision is optional on copies built from a source archive.
+    /// Do not put arbitrary build-machine text into a shareable report.
+    public static func buildDescription(_ info: [String: Any]) -> String {
+        let version = info["CFBundleShortVersionString"] as? String ?? "from a build folder"
+        let number = info["CFBundleVersion"] as? String ?? ""
+        let name = "TerpPilot for Mac \(version)" + (number.isEmpty ? "" : " (\(number))")
+        guard let revision = info["TerpPilotRevision"] as? String,
+              Rule(#"[0-9a-f]{12}(?:-modified)?"#).full(revision) != nil else { return name }
+        return name + " · " + revision
+    }
+
     /// To paste into a request for help. `facts`: what kind of Mac this is, a line each. Nothing is sent anywhere.
     public static func report(_ all: [Check], facts: [String], names: [String], secrets: [String]) -> String {
         func c(_ t: String) -> String { clean(t, names: names, secrets: secrets) }
