@@ -351,10 +351,15 @@ public enum Words {
     /// A partial command belongs to one conversation. While it is held an early
     /// reflex must not consume the second half before it can be joined.
     public struct Beginning {
-        private var piece: (text: String, at: Date, tongue: Tongue)?
+        private var piece: (text: String, at: Date, tongue: Tongue, nextAge: Int?)?
 
         public init() {}
         public mutating func clear() { piece = nil }
+        /// A delayed notice must not discard a newer beginning, or a retry
+        /// that recovered the audio without breaking the recognition stream.
+        public mutating func discardBefore(_ age: Int) {
+            if let expected = piece?.nextAge, expected < age { clear() }
+        }
         public func waiting(at now: Date = Date()) -> Bool {
             guard let piece else { return false }
             return (0..<12).contains(now.timeIntervalSince(piece.at))
@@ -374,14 +379,17 @@ public enum Words {
 
         /// A nil result leaves the mic listening. Speaking a question here
         /// would mask the continuation and discard audio while the voice talks.
-        public mutating func take(_ text: String, listening: Bool, tongue: Tongue = .en, at now: Date = Date()) -> String? {
-            let start = waiting(at: now) && piece?.tongue == tongue ? piece?.text : nil
+        public mutating func take(_ text: String, listening: Bool, tongue: Tongue = .en,
+                                  phrase: Ears.Phrase? = nil, at now: Date = Date()) -> String? {
+            let age = phrase?.receipt.age
+            if let expected = piece?.nextAge, let age, age < expected { return nil }
+            let start = waiting(at: now) && piece?.tongue == tongue && piece?.nextAge == age ? piece?.text : nil
             clear()
             if tongue != .en {
                 guard !tongue.isStop(text), tongue.verdict(text) == nil, !Words.isGoodbye(tongue.command(text)) else { return text }
                 let all = start.map { tongue.whole($0, text) } ?? text
                 guard tongue.stump(all) != nil else { return all }
-                piece = (all, now, tongue)
+                piece = (all, now, tongue, phrase?.nextAge)
                 return listening ? nil : all
             }
             if Words.isStop(text) || Words.isGoodbye(text) { return text }
@@ -389,7 +397,7 @@ public enum Words {
             if !restriction, Words.leadIn.full(text) == nil, Words.verdict(text) != nil, Words.onlyAnswer(text) { return text }
             let all = start.map { Words.whole($0, text) } ?? text
             guard Words.stump(all) != nil else { return all }
-            piece = (all, now, tongue)
+            piece = (all, now, tongue, phrase?.nextAge)
             let command = Words.joined(all)
             if listening, Words.leadIn.full(all) != nil || Words.begun.full(command) != nil || Words.missing(command) != nil || Words.openEnding(all) { return nil }
             return all
