@@ -1,4 +1,5 @@
 """Hearing and talking, without a microphone, a loudspeaker or a model. With real sound: lab/voice.py"""
+import contextlib
 import hashlib
 import http.server
 import io
@@ -15,7 +16,7 @@ import pytest
 np = pytest.importorskip("numpy")
 
 from terp import core
-from terp.voice import aloud, ears, mic, models, talk, tongue
+from terp.voice import aloud, check, ears, mic, models, talk, tongue
 
 
 # ---- when is a sentence over ----
@@ -121,9 +122,9 @@ def _while_working(language, own, *phrases, barge=False):
         if kind == "heard":
             Assistant._heard(job, *args, 1)
 
-    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False,
+    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False, wary=False,
                         settings=dict(language=language, barge=barge), _own=lambda: own, _send=send,
-                        _go_on=lambda: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
+                        _go_on=lambda nod=False: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
     for text, final in phrases:
         talk.Talk._heard(t, ears.tidy(text), final)
     return events
@@ -166,6 +167,219 @@ def test_echo_or_somebody():
     e.mic.extend((now - 2 + i * .02, float(x)) for i, x in enumerate(np.abs(np.convolve(rng.normal(0, .1, 100), np.ones(4) / 2, "same"))))
     assert e.alike(played) < .6
     assert not talk.Echo().somebody(played)
+
+
+def test_a_noisy_room_is_nobody(monkeypatch):
+    """A fan, and a voice that begins: it takes a moment until it comes back through the microphone."""
+    now = [100.0]
+    monkeypatch.setattr(talk, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    e, rng, played = talk.Echo(), np.random.default_rng(3), []
+    e.gain, e.late = .2, .1
+
+    def moment(level):
+        now[0] += .02
+        e.take(level)
+        return e.somebody(played)
+    fan = lambda: .012 * rng.uniform(.8, 1.2)
+    assert not any([moment(fan()) for _ in range(200)])
+    for i in range(50):
+        played.append((now[0], .1))
+        assert not moment(fan() + (.02 if i > 5 else 0))
+    assert any([moment(.12) for _ in range(6)])                 # and this is somebody
+
+
+def test_fooled_twice_it_talks_on():
+    """Whatever keeps sounding like somebody, an answer is not begun again and again."""
+    t = talk.Talk(dict(ears="off", echo="off"))
+    held = []
+    t.live, t.tongue = True, SimpleNamespace(speaking=True, waiting=[[1, "x", 0]], speaker=SimpleNamespace(played=[]), pause=held.append, recent=lambda seconds: "", warm=lambda: None)
+    t.echo.somebody, t.echo.alike = lambda played: True, lambda played: 0.0
+
+    def answer():
+        held.clear()
+        t._talks()
+        for _ in range(6):
+            t._over_it()
+            t.held_at -= 2                                      # and nobody said anything
+            t._over_it()
+            t._begins()
+            t._nothing()
+        return held.count(True)
+    assert answer() == 2 and not t.paused
+    t._spotted()
+    assert t.paused                                             # "stop" always counts
+    t._go_on()
+    assert t.wary and answer() == 0                             # the third time in a call: from now on only that
+    t._spotted()
+    assert t.paused
+    t.live = t.paused = False                                   # hung up
+    t.start()
+    assert not t.wary and answer() == 2                         # the next call begins anew
+
+
+@pytest.mark.parametrize("text, ended, taken", [("Check out the next one.", 0.0, False), ("Check out the next one.", 101.0, False), ("Stop.", 0.0, True), ("Open the calculator.", 99.0, True)])
+def test_once_wary_only_stop_counts_over_the_voice(monkeypatch, text, ended, taken):
+    """What began while it talked is nobody, also when it is read a moment later. What begins afterwards counts as always."""
+    got = []
+    t = talk.Talk(dict(ears="off", echo="off"))
+    monkeypatch.setattr(t, "_send", lambda what, *more: got.append(more[0]) if what == "heard" else None)
+    t.live, t.wary, t.ears.began = True, True, 100.0
+    t.tongue = SimpleNamespace(speaking=not ended, waiting=[] if ended else [[1, SAID, 0]], spoken=[(ended, SAID)], recent=lambda seconds: SAID, hush=lambda: ("", ""), pause=lambda on: None)
+    t._heard(text, True)
+    assert got == ([text] if taken else [])
+
+
+# ---- the sound check ----
+
+def loud_from(limit):
+    """A microphone that cuts off above this level."""
+    return lambda level: check.Heard(.01 if level > limit else 0, .001)
+
+
+@pytest.mark.parametrize("start, limit, level, tried", [(100, 100, 100, [100]), (100, 55, 50, [100, 80, 60, 40, 50]), (100, 46, 40, [100, 80, 60, 40, 50]), (70, 69, 60, [70, 50, 60]), (35, 30, 30, [35, 20, 30]),
+                                                         (30, 25, 20, [30, 20]), (100, 5, None, [100, 80, 60, 40, 20])])
+def test_the_loudest_clean_level(start, limit, level, tried):
+    got, all_ = check.settle(start, loud_from(limit))
+    assert got == level and [x for x, _ in all_] == tried
+
+
+class Pactl:
+    """A sound server with one microphone, whose two channels differ."""
+
+    def __init__(self, fixed=False):
+        self.now, self.set, self.fixed = ["100%", "90%"], [], fixed
+
+    def __call__(self, *cmd, wait=2):
+        if cmd[1] == "get-default-source":
+            return "mic\n"
+        if cmd[1] == "get-sink-mute":
+            return "Mute: no\n"
+        if cmd[1] == "get-source-volume" and self.fixed:
+            return ""
+        if cmd[1] == "get-source-volume":
+            return "Volume: front-left: 65536 / %s / 0.00 dB,   front-right: 58982 / %s / -2.75 dB\n        balance -0.10\n" % tuple(self.now)
+        assert cmd[1:3] == ("set-source-volume", "mic")
+        self.set.append(list(cmd[3:]))
+        self.now = list(cmd[3:]) * (2 if len(cmd) == 4 else 1)
+        return ""
+
+
+@pytest.mark.parametrize("fixed, limit, now, clean, loud", [(False, 55, ["50%", "50%"], True, 100), (False, 100, ["100%", "90%"], True, 100), (False, 17, ["20%", "20%"], True, 80), (False, 5, ["100%", "90%"], False, 100),
+                                                            (False, "stop", ["100%", "90%"], None, 0), (True, 100, ["100%", "90%"], True, 100), (True, 65, ["100%", "90%"], True, 60), (True, 5, ["100%", "90%"], False, 100)])
+def test_the_microphone_is_left_well(monkeypatch, fixed, limit, now, clean, loud):
+    """At the level that was found, or exactly as it was: when nothing helped, and after a stop. Where the lowest is too loud, or it is fixed, the voice gets softer."""
+    server = Pactl(fixed)
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+
+    class Made:
+        n = 0
+        def __init__(self, *a): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+        def hear(self, voice):
+            self.n += 1
+            if limit == "stop" and self.n == 2:
+                raise core.Halt()
+            return loud_from(0 if limit == "stop" else limit)(int(server.now[0][:-1]) * voice / 100)
+    monkeypatch.setattr(check, "Room", Made)
+    voice = SimpleNamespace(routed=True)
+    if clean is None:
+        with pytest.raises(core.Halt):
+            check.run(voice)
+    else:
+        got = check.run(voice)
+        assert got.clean is clean and got.voice == loud and (got.before, got.level) == ((None, None) if fixed else (100, int(now[0][:-1]))) and got.say.endswith(".")
+    assert server.now == now and not (fixed and server.set)
+
+
+@pytest.mark.parametrize("now, muted, why", [("0%", False, "muted"), ("100%", True, "muted")])
+def test_a_microphone_that_hears_nothing_is_not_fine(monkeypatch, now, muted, why):
+    server = Pactl()
+    server.now = [now, now]
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": muted)
+    with pytest.raises(core.Down, match=why):
+        check.run(SimpleNamespace(routed=True))
+    assert not server.set
+
+
+@pytest.mark.parametrize("limit, clean, voice", [(9, True, 80), (1, False, 100)])
+def test_a_soft_microphone_is_never_turned_up(monkeypatch, limit, clean, voice):
+    server = Pactl()
+    server.now = ["10%", "10%"]
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+    room = SimpleNamespace(hear=lambda voice: loud_from(limit)(10 * voice / 100))
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(room))
+    got = check.run(SimpleNamespace(routed=True))
+    assert (got.clean, got.voice, got.level) == (clean, voice, 10) and all(x == ["10%", "10%"] for x in server.set)
+
+
+@pytest.mark.parametrize("spoke, limit, clean, voice, level, tried", [
+    (40, 100, True, 40, 100, {40}), (60, 100, True, 60, 100, {60}), (60, 30, True, 60, 50, {60}),
+    (80, 13, True, 60, 20, {80, 60}), (60, 5, False, 60, 100, {60}), (40, 5, False, 40, 100, {40})])
+def test_the_voice_is_never_louder_than_the_user_has_it(monkeypatch, spoke, limit, clean, voice, level, tried):
+    server, went = Pactl(), []
+    monkeypatch.setattr(mic, "run", server)
+    monkeypatch.setattr(mic, "is_muted", lambda device="": False)
+
+    def hear(voice):
+        went.append(voice)
+        return loud_from(limit)(int(server.now[0][:-1]) * voice / 100)
+    monkeypatch.setattr(check, "Room", lambda *a: contextlib.nullcontext(SimpleNamespace(hear=hear)))
+    got = check.run(SimpleNamespace(routed=True), spoke=spoke)
+    assert (got.clean, got.voice, got.level) == (clean, voice, level) and set(went) == tried
+    assert got.changed is (voice != spoke or level != 100) and "back at" not in got.say
+
+
+@pytest.mark.parametrize("result, said, changed", [
+    (check.Result(100, 60, True), "The microphone was too loud. I turned it down from 100% to 60%.", True),
+    (check.Result(100, 20, True, 60, 80), "The microphone was too loud. I turned it down from 100% to 20% and made my voice softer, 60%.", True),
+    (check.Result(20, 20, True, 80, 80), "The microphone is fine at 20%.", False), (check.Result(None, None, True, 60, 100), "The microphone was too loud. I made my voice softer, 60%.", True)])
+def test_it_tells_what_changed(result, said, changed):
+    assert result.say == said and result.changed is changed
+
+
+def test_a_loudspeaker_that_takes_nothing_is_not_waited_for(monkeypatch):
+    monkeypatch.setattr(tongue, "player", lambda rate, sink="": ["sleep", "30"])
+    monkeypatch.setattr(check, "LATE", .3)
+    began = time.monotonic()
+    with pytest.raises(core.Down):
+        check.Room(None, "mic", lambda: False)._say(bytes(800_000), 1_000_000)
+    assert time.monotonic() - began < 3
+
+
+def test_a_stop_ends_the_sound_check_at_once(monkeypatch):
+    monkeypatch.setattr(tongue, "player", lambda rate, sink="": ["cat"])
+    began = time.monotonic()
+    room = check.Room(None, "mic", lambda: time.monotonic() - began > .2)
+    with pytest.raises(core.Halt):
+        room._say(bytes(10 * 2 * 16000), 16000)
+    assert time.monotonic() - began < 1
+    with pytest.raises(core.Halt):                              # and nothing is set up for it any more
+        room.__enter__()
+    assert not room.cancel.module and check.Own.EAR != talk.Cancel.EAR and talk.Cancel.EAR not in check.Own.EAR
+
+
+def test_nods_alone_do_not_make_it_wary():
+    t = talk.Talk(dict(ears="off", echo="off"))
+    t.tongue = SimpleNamespace(speaking=True, pause=lambda on: None)
+
+    def again(nod):
+        t.paused = True
+        t._go_on(nod)
+    for _ in range(4):
+        again(True)
+    assert not t.wary
+    again(False)
+    assert t.wary                                               # its own voice comes back as "Yeah." as well
+
+
+def test_softer():
+    raw = np.array([0, 1000, -20000], "<i2").tobytes()
+    assert tongue.softer(raw, 100) == raw and list(np.frombuffer(tongue.softer(raw, 80), "<i2")) == [0, 512, -10240]
 
 
 # ---- a phrase from beginning to end, with a model that is only pretended ----

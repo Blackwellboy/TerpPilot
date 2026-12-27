@@ -21,7 +21,7 @@ from . import tongue as tongue_
 from .ears import words
 
 DEFAULTS = dict(ears="local", ears_model="", ears_address="", ears_server_model="", ears_key="", voice="local", voice_name="", voice_address="", voice_server_model="", voice_key="",
-                language="en", speed=100, mic="", mode="free", barge=True, echo="auto")
+                language="en", speed=100, voice_level=100, mic="", mode="free", barge=True, echo="auto")
 DIGITS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
 STOP = re.compile(r"(?:(?:no|nah|okay|ok|hey|oh|wait|terp|please|just|now) )*(?:stop|cancel|quiet|be quiet|shut up|hush|enough|hold on|wait|never ?mind|no|nope|stop (?:it|that|talking|reading|there)|that's enough)(?: (?:please|now|it|that|thanks|thank you|stop|terp))*")
 # What people say while somebody else talks. It asks for nothing.
@@ -71,10 +71,12 @@ class Echo:
 
     def __init__(self):
         self.mic: collections.deque = collections.deque(maxlen=60)       # (when, how loud) of the last 1.2 s
+        self.lately: collections.deque = collections.deque(maxlen=150)   # how loud the last 3 s were, to know the room
         self.gain, self.late, self.over = 0.0, 0.0, 0                     # how loud the voice comes back, how much later, and for how many moments something was louder than that
 
     def take(self, level: float) -> None:
         self.mic.append((time.monotonic(), level))
+        self.lately.append(level)
 
     def alike(self, played: list) -> float:
         """How alike the two are, 0 to 1, at the delay where they are most alike."""
@@ -106,12 +108,14 @@ class Echo:
         return best
 
     def somebody(self, played: list) -> bool:
-        """Something is much louder than the voice can be from here, for a tenth of a second: somebody talks over it."""
+        """Something is much louder than the voice and the room can be from here, for a tenth of a second: somebody talks over it.
+        Before the voice has reached the microphone there is only the room, and a fan alone must not count as somebody."""
         if not self.gain or not self.mic:
             return False
         at, level = self.mic[-1]
         mine = max((x for t, x in list(played)[-60:] if abs(t + self.late - at) < .07), default=0.0) * self.gain
-        self.over = min(12, self.over + 1) if level > 2.0 * mine + .008 else max(0, self.over - 2)
+        room = sorted(self.lately)[len(self.lately) // 8] if self.lately else 0.0       # as in ears.py: even while somebody talks there are gaps
+        self.over = min(12, self.over + 1) if level > 2.0 * (mine + room) + .008 else max(0, self.over - 2)
         return self.over >= 5
 
 
@@ -170,6 +174,9 @@ class Talk:
         self.mic: mic_.Mic | None = None
         self.answers = 0                                # push to talk outside a call: it is closed again after so many sentences
         self.closed, self.held_at, self.count = False, 0.0, 0
+        self.fooled = 0                                 # how often it held still in this answer, and it was nobody
+        self.alarms: collections.deque = collections.deque(maxlen=3)     # when that was, in this call, and whether it was a mere "yeah"
+        self.wary = False                               # too often: until the call ends, only "stop" counts while it talks
         self.stop_at = 0.0                              # when "stop" was heard over the voice, until it is clear whether that was all
         self.out: queue.Queue = queue.Queue()
         threading.Thread(target=self._hand_over, name="voice-events", daemon=True).start()
@@ -271,7 +278,8 @@ class Talk:
         if self.live or self.closed:
             return
         self.capture_done = False
-        self.live, self.muted, self.trouble, self.doing = True, False, "", ""
+        self.live, self.muted, self.trouble, self.doing, self.wary = True, False, "", "", False
+        self.alarms.clear()
         self.warm()
         self._show()
         self.line.put(self._open)
@@ -465,13 +473,17 @@ class Talk:
                 self.held_at = time.monotonic()
             elif time.monotonic() - self.held_at > 1:   # it was nothing
                 self._go_on()
-        elif self.tongue.speaking and self.settings["barge"] and not self.held and self.echo.somebody(self.tongue.speaker.played):
+        elif self._gives_way() and self.echo.somebody(self.tongue.speaker.played):
             self.echo.over = 0
             self.held_at, self.paused = time.monotonic(), True
             self.tongue.pause(True)
             self.ears.reset()
             for frame in list(self.before)[-14:]:
                 self.ears.feed(frame)
+
+    def _gives_way(self) -> bool:
+        """Does it hold still for a mere sound? Not a third time in one answer when it was nobody twice: it would begin again and again. Words and "stop" still end it."""
+        return self.tongue.speaking and self.settings["barge"] and not self.wary and not self.held and self.fooled < 2
 
     # ---- who said that?
 
@@ -481,7 +493,7 @@ class Talk:
 
     def _begins(self) -> None:
         self.doing = "hearing"
-        if self.tongue.speaking and self.settings["barge"] and not self.held and self.echo.alike(self.tongue.speaker.played) < .6:
+        if self._gives_way() and self.echo.alike(self.tongue.speaker.played) < .6:
             self.held_at, self.paused = time.monotonic(), True      # quiet first, and then it is seen whether that was anything
             self.tongue.pause(True)
         self._show()
@@ -494,9 +506,15 @@ class Talk:
             self.tongue.pause(True)
             self._show()
 
-    def _go_on(self) -> None:
+    def _go_on(self, nod: bool = False) -> None:
+        """It was nobody, or somebody who only nods. Its own voice often comes back as "Yeah." too, so that counts, but never alone."""
         if self.paused:
             self.paused = False
+            self.fooled += 1
+            self.alarms.append((time.monotonic(), nod))
+            if not self.wary and len(self.alarms) == self.alarms.maxlen and self.alarms[-1][0] - self.alarms[0][0] < 120 and not all(n for _, n in self.alarms):
+                self.wary = True
+                self._note("I keep hearing my own voice. Until you hang up, only “stop” interrupts me. Then try the sound check under Settings, Voice, or a headset.")
             self.tongue.pause(False)
 
     def _nothing(self) -> None:
@@ -520,6 +538,11 @@ class Talk:
             if rest:
                 self._send("cut", said, rest)
 
+    def _began_over(self) -> bool:
+        """Did what is heard now begin while the voice talked? Then most of it can be the voice."""
+        said = self.tongue.spoken
+        return bool(said) and (not said[-1][0] or self.ears.began < said[-1][0] + .1)
+
     def _heard(self, text: str, final: bool) -> None:
         during = bool(self.tongue.waiting) and not self.held
         self.stop_at = 0.0 if final else self.stop_at
@@ -541,11 +564,13 @@ class Talk:
                 stop = True
         if during and said and not stop and (not self.settings["barge"] or NOD.fullmatch(said) and "?" not in own):
             left = ""
+        elif self.wary and own and not stop and self._began_over():
+            left = ""
         elif own and "?" not in own and not stop and not asks_something(said):
             left = ""
         if not left:
             if final or during and own and self.paused:
-                self._go_on()
+                self._go_on(bool(NOD.fullmatch(said)))
             if final:
                 self._over()
             return
@@ -558,7 +583,7 @@ class Talk:
             self._over()
 
     def _talks(self) -> None:
-        self.ears.soon = True
+        self.ears.soon, self.fooled = True, 0
         self._show()
 
     def _silent(self) -> None:

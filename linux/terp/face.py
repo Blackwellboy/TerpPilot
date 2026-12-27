@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable
 
 from . import __version__, login
-from .core import Trouble
+from .core import Halt, Trouble
 from .app import Assistant, sentence, trace
 
 log = logging.getLogger("terp")
@@ -36,6 +36,7 @@ class Face:
             from .ui import Ui
             ui = Ui(self.names, look=self.look, do=self.do)
         self.ui, self.up = ui, True
+        self.checking, self.before = threading.Lock(), None     # the sound check, and the microphone and the loudness of the voice before the last one
         self.asked = 0.0
         self.now: tuple = ()
         self.loud = self.speaking = False
@@ -180,6 +181,8 @@ class Face:
             from .voice import ears
             here = ears.installed()
             return [dict(id="", title="What suits this PC" if here else "None yet: choose one to download")] + [dict(id=e, title=self.title(ears, e)) for e in here] + self.others(ears, here) + [dict(id="off", title="None: I only type")]
+        if what == "sound_before":
+            return bool(self.before)
         if what == "mics":
             from .voice import mic
             return [dict(id="", title="The one the system uses")] + [dict(id=m.name, title=m.title) for m in mic.devices()]
@@ -299,6 +302,15 @@ class Face:
             from .wiring import voice_settings
             v.change(**dict(voice_settings(app.settings), voice_name=str(m.get("voice") or "")))
             v.say("Hi, this is how I sound.")
+        elif what == "sound_check":
+            return self.sound_check()
+        elif what == "sound_back":
+            if self.before:
+                source, voice = self.before
+                source.back()
+                app.settings.set(voice_level=voice)
+                self.before = None
+                return dict(voice=voice)
         elif what == "set_key":
             from .brains import keys
             slot = self.slot(m["slot"])
@@ -325,6 +337,34 @@ class Face:
         else:
             return "That is not possible here."
         return ""
+
+    def sound_check(self) -> dict | str:
+        """Says a few sentences and turns the microphone down if they drown it. A sentence when it could not, else what came of it."""
+        from .voice import check
+        app, v = self.app, self.app.parts.voice
+        if not v:
+            return app.parts.why("voice") or "There is no voice here."
+        if app.open:
+            return "Hang up first, then try again."
+        if not self.checking.acquire(blocking=False):
+            return "It is running already."
+        busy = lambda: app.open or v.speaking or v.pending                              # also a timer that has something to say
+        try:
+            v.hush()
+            v.tongue.up.wait(30)
+            end = time.monotonic() + 2
+            while (v.speaking or v.pending) and time.monotonic() < end:
+                time.sleep(.02)
+            source, voice = check.Source(app.settings.get("mic") or ""), int(app.settings.get("voice_level") or 100)
+            got = check.run(v.tongue.engine, source.name, voice, stopped=busy)
+            if got.changed:
+                self.before = source, voice
+                app.settings.set(voice_level=got.voice)
+            return dict(say=got.say, back=bool(self.before), voice=got.voice)
+        except Halt:
+            return "Something else began to talk or listen, so I stopped. The microphone is as it was."
+        finally:
+            self.checking.release()
 
     def try_brain(self) -> str:
         """Does it answer? With a brain of its own, so that a job that runs is not disturbed."""

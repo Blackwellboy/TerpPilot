@@ -3,6 +3,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1619,6 +1620,37 @@ def test_what_the_window_can_do(terp, face):
     assert face.do("nonsense") and face.do("routine_remove", name="no such").endswith(".")
     assert any(r["name"] == "The key that works now" for r in face.look("health")) and len(face.look("brains")) == 4
     assert {"parakeet", "off"} <= {e["id"].removeprefix("download:") for e in face.look("ears")}
+
+
+def test_sound_check_from_the_window(terp, face, monkeypatch):
+    from terp.voice import check
+    did, level, voice = [], [60], [100]
+
+    class Source:
+        def __init__(self, name): self.name = name or "mic"
+        def back(self): did.append("back")
+
+    def run(engine, name, spoke, stopped):
+        did.append((engine, name))
+        assert not stopped()
+        if level[0] is None:
+            raise Halt()
+        return check.Result(100, level[0], True, voice[0], spoke)
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    terp.v.tongue, terp.v.speaking, terp.v.pending = SimpleNamespace(up=threading.Event(), engine="voice"), False, False
+    terp.v.tongue.up.set()
+    assert face.do("sound_check") == dict(say="The microphone was too loud. I turned it down from 100% to 60%.", back=True, voice=100) and face.look("sound_before") is True and did == [("voice", "mic")]
+    assert face.do("sound_back") == dict(voice=100) and face.do("sound_back") == "" and face.look("sound_before") is False and did.count("back") == 1
+    level[0] = 100
+    assert face.do("sound_check")["back"] is False
+    level[0], voice[0] = 20, 80
+    assert "softer, 80%" in face.do("sound_check")["say"] and terp.settings.get("voice_level") == 80
+    assert face.do("sound_back") == dict(voice=100) and terp.settings.get("voice_level") == 100
+    level[0] = None
+    assert "as it was" in face.do("sound_check")
+    terp.open = True
+    assert face.do("sound_check").startswith("Hang up first") and len(did) == 6
 
 
 # ---- two things at once ----
