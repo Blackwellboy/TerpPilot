@@ -512,6 +512,9 @@ class Pilot(
             if (atCursor && shown != null && (shown?.row(shown?.focus) != row || page?.selection != shown?.selection))
                 throw Trouble(changed)
             if (row?.secret == true) throw Trouble("I cannot use a password field.")
+            // By its package, because its name is another one in every language.
+            if (row != null && step.act in presses && row.label.length in 2..60)
+                Words.vaultIcon(row.label, runInterruptible { phone.apps() })?.let { throw Blocked(it) }
             if (row?.enabled == false && step.act != "mark") throw Trouble("That control is disabled.")
             if (step.act == "type" && row?.kind?.holdsText != true) throw Trouble("Tap a text box first.")
             if (step.act == "swipe") place(step, page ?: throw Trouble(changed), "to")

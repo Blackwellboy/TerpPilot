@@ -49,6 +49,16 @@ class PilotPromisesTest {
         }
     }
 
+    @Test fun `the icon of a locked place is not pressed, a button about a password is`() = runBlocking {
+        val apps = listOf(AppInfo("Sicherer Ordner", "com.samsung.knox.securefolder"), AppInfo("Samsung Pass", "com.samsung.android.samsungpass"), AppInfo("Maps", "example.maps"))
+        for ((label, shut) in listOf("Sicherer Ordner" to true, "Samsung Pass" to true, "Samsung Pass, 2 notifications" to true, "Maps" to false, "Forgot password?" to false, "Next" to false)) {
+            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, label))).apply { installed = apps }
+            val result = pilot(phone, Planner(press, fail)).run("Look around")
+            assertEquals(label, !shut, "press $label" in phone.did)
+            if (shut) assertTrue(result.say, "yourself. I stay out of passwords" in result.say)
+        }
+    }
+
     @Test fun `an email and a contact show their details and wait for a yes, on a screen that cannot be read too`() = runBlocking {
         for ((goal, detail) in listOf("draft an email to mia@example.org subject Trip text See you at six" to "See you at six",
             "add a new contact Mia with phone number +12025550111" to "+12025550111")) {
