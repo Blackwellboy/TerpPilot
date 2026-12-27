@@ -4394,21 +4394,25 @@ class Turns(unittest.TestCase):
 
 
 class ChessSidebar(unittest.TestCase):
-    def rapid_board(self, sidebar=""):
+    def rapid_board(self, sidebar="", *, drag=False, black=False):
         # The local practice board replies immediately. Neither the square
         # names nor "Your turn" changes when a pair of moves is complete.
         moves = ("e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 "
                  "Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#").split()
-        white = ("e2 e4 g1 f3 d2 d4 d4 e5 d1 f3 f1 c4 f3 b3 b1 c3 c1 g5 c3 b5 "
+        ours = ("e2 e4 g1 f3 d2 d4 d4 e5 d1 f3 f1 c4 f3 b3 b1 c3 c1 g5 c3 b5 "
                  "c4 b5 e1 c1 d1 d7 h1 d1 b5 d7 b3 b8 d1 d8").split()
+        if black:
+            moves = "Nf3 f5 Nd4 Na6 h4 Rb8 Rh2 Kf7 Nc6 Ke8 Nc3 Nf6 Nd5 Nc5 Ne3 b6 Rh1 Na6 c3 Rg8 Qc2 Nd5 Rh2 Nf6 Qa4 Nb4 Qb3 e6 Nd1 e5 Qc2 Nxc2#".split()
+            ours = "f7 f5 b8 a6 a8 b8 e8 f7 f7 e8 g8 f6 a6 c5 b7 b6 c5 a6 h8 g8 f6 d5 d5 f6 a6 b4 e7 e6 e6 e5 b4 c2".split()
+        winner = "Black" if black else "White"
         w = rig.Page(title="Offline chess", url="https://practice.invalid/board")
-        squares = [dict(role="Button", label=f"Square {file}{8-rank}",
+        squares = [dict(role="Button", label=f"Square {file}{rank+1 if black else 8-rank}",
                         at=(12+64*i, 40+64*rank, 76+64*i, 104+64*rank))
-                   for rank in range(8) for i, file in enumerate("abcdefgh")]
+                   for rank in range(8) for i, file in enumerate("hgfedcba" if black else "abcdefgh")]
         def render():
             n = len(w.did) // 2
-            mate = not sidebar and len(w.did) == len(white)
-            rows = [dict(role="Text", label="White won by checkmate" if mate else "Your turn",
+            mate = not sidebar and len(w.did) == len(ours)
+            rows = [dict(role="Text", label=winner + " won by checkmate" if mate else "Your turn",
                          at=(0, 8, 216 if mate else 92, 32))]
             if sidebar and sidebar not in ("wrong move", "replaced"):
                 rows.append(dict(role="Text", label=sidebar, at=(544, 36, 740, 62)))
@@ -4416,10 +4420,12 @@ class ChessSidebar(unittest.TestCase):
                 rows.append(dict(role="Text", label=f"White wins: {12 + n}", at=(544, 62, 740, 88)))
                 rows.append(dict(role="Text", label="Black wins: 9", at=(544, 88, 740, 114)))
             else:
-                for j in range(n):
+                # When playing Black the list already contains White's first move.
+                plies = 2 * n + int(black and not mate)
+                for j in range((plies + 1) // 2):
                     y = 36 + 26 * (j + bool(sidebar))
                     rows.append(dict(role="Text", label=f"{j + 1}.", at=(544, y, 584, y + 26)))
-                    for k, move in enumerate(moves[2*j:2*j+2]):
+                    for k, move in enumerate(moves[2*j:min(2*j+2, plies)]):
                         if sidebar == "wrong move" or sidebar == "replaced" and n >= 2 and j == k == 0:
                             move = "a6"
                         x = 584 + 78*k
@@ -4433,17 +4439,30 @@ class ChessSidebar(unittest.TestCase):
             if len(w.did) == 6 and not early:
                 early.append(True)
                 return [dict(do="done", say="Done.", expect=[dict(shows="Your turn")])]
-            if len(w.did) == len(white):
-                return [dict(do="done", say="White won.", expect=[dict(shows="White won by checkmate")])]
-            square = "Square " + white[len(w.did)]
-            target = next(i for i, row in w.rows.items() if row["label"] == square)
-            return [dict(do="click", id=target), dict(do="look")]
+            if len(w.did) == len(ours):
+                return [dict(do="done", say=winner + " won.", expect=[dict(shows=winner + " won by checkmate")])]
+            def target(square):
+                return next(i for i, row in w.rows.items() if row["label"] == "Square " + square)
+            n = len(w.did)
+            if drag:
+                return [{"do": "drag", "from": target(ours[n]), "to": target(ours[n + 1])}, dict(do="look")]
+            return [dict(do="click", id=target(ours[n])), dict(do="look")]
         render()
         w.click = click
         p, d = planner(w, plan)
+        if drag:
+            def serve(step, window):
+                # Simulate one completed drag. The board redraws only after
+                # both points have passed the planner's dispatch check.
+                pair = [window.rows[step[key]] for key in ("from", "to")]
+                step.before_drag(*(window.point(row) for row in pair))
+                window.did.extend(row["label"] for row in pair)
+                render()
+            part = Fake(DO={"drag"}, serve=serve)
+            p.host = Fake(addons={"strokes": part}, owner=lambda do: part if do == "drag" else None)
         with patch.object(pilot.native.u, "IsWindow", return_value=True):
             result = p.run("Play a full game of chess for me and don't stop after three moves", w, pilot.LOCAL_TURNS, d)
-        return result, w.did, ["Square " + x for x in white], early
+        return result, w.did, ["Square " + x for x in ours], early
 
     def test_adjacent_split_moves_keep_the_live_board_playing_after_move_three(self):
         result, clicks, expected, early = self.rapid_board()
@@ -4451,6 +4470,30 @@ class ChessSidebar(unittest.TestCase):
         self.assertEqual(clicks, expected)
         self.assertEqual(result["status"], "done")
         self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_adjacent_split_moves_renew_play_after_verified_drags(self):
+        result, endpoints, expected, early = self.rapid_board(drag=True)
+        self.assertEqual(early, [True])
+        self.assertEqual(endpoints, expected)
+        self.assertGreater(result["calls"], horizon.PATIENCE)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["proof"], [dict(shows="White won by checkmate")])
+
+    def test_black_drags_start_after_white_and_follow_the_rotated_board(self):
+        result, endpoints, expected, early = self.rapid_board(drag=True, black=True)
+        self.assertEqual(early, [True])
+        self.assertEqual(endpoints, expected)
+        self.assertGreater(result["calls"], horizon.PATIENCE)
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["proof"], [dict(shows="Black won by checkmate")])
+
+    def test_adjacent_moves_to_another_square_cannot_renew_drags(self):
+        result, endpoints, expected, early = self.rapid_board("wrong move", drag=True)
+        self.assertEqual(early, [True])
+        self.assertEqual(endpoints, expected[:len(endpoints)])
+        self.assertLessEqual(result["calls"], horizon.PATIENCE)
+        self.assertNotEqual(result["status"], "done")
+        self.assertNotIn("proof", result)
 
     def test_changing_an_accepted_move_stops_before_the_next_click(self):
         result, clicks, expected, _ = self.rapid_board("replaced")

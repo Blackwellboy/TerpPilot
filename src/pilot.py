@@ -3951,7 +3951,9 @@ class TerpPilot:
                         acted = True
                         step["do"] == "undo" and step.pop("who", None)       # whose work goes back is his to say, in his own words
                         step = door.Given(step)     # only what the brain wrote: a part knows the steps of its own by which object they are
-                        if game and step["do"] == "drag":
+                        dragged = [] if game and step["do"] == "drag" else None
+                        if dragged is not None:
+                            game.square("")  # Never pair an earlier tap with this move.
                             if (not drag_board or step.get("act") or step.get("hold") or "slide" in step
                                     or step.get("file") or step.get("select") or step.get("edge") or step.get("by")
                                     or step.get("button", "left") != "left"):
@@ -3961,7 +3963,7 @@ class TerpPilot:
                                 return finish("unverified", "I need both ends of the chess move.")
 
                             def before_drag(start, end, *, board=drag_board, window=drag_window,
-                                            run=lines, match=game, pair=tuple(path)):
+                                            squares=dragged, run=lines, match=game, pair=tuple(path)):
                                 # The add-on may still be preparing a move when Stop
                                 # retires this answer. Never let it act on a new call.
                                 def still_here():
@@ -3981,12 +3983,18 @@ class TerpPilot:
                                 if a is None or b is None or a == b:
                                     raise BoardChanged("I couldn't verify both ends of the chess move.")
                                 still_here()
+                                squares[:] = [horizon.square_button(window.rows[i]) for i in (a, b)]
 
                             # This attribute belongs to the live step only. It
                             # cannot come from JSON or survive a saved replay.
                             step.before_drag = before_drag
                         try:
                             self.serve(step, self.window)
+                            # Save what was actually dragged, only after dispatch.
+                            # A new move in the adjacent list must still match it.
+                            if dragged and all(dragged):
+                                for square in dragged:
+                                    game.square(square)
                         except BoardChanged as e:
                             if self.halted or self.gone():
                                 return finish("stopped", "")
