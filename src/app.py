@@ -3021,7 +3021,9 @@ class Session:
             self.terppilot.halted = True
             watch, self.standing = self.standing, None
         if not quiet:
-            door.ask(self.host, "agents", "letgo")      # what is only being put together for him to hear. Before the rest, which can take a moment
+            # A normal Stop leaves independent briefings and watches alive.
+            # "Stop everything" retires their generation before waiting on other add-ons.
+            door.ask(self.host, "agents", "stop" if everybody else "letgo")
         if watch and not self.active and not quiet and not lined:
             self.push(t="result", status="stopped", text="Stopped watching.", ms=0)
         self.unasked()

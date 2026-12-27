@@ -5092,6 +5092,40 @@ class Calls(unittest.TestCase):
         host.addons["agents"] = part
         return Fake(part=part, rows=rows, target=target, other=other, adapter=adapter)
 
+    def test_stop_everything_retires_a_background_briefing_but_plain_stop_spares_it(self):
+        for words, all_work in (("Stop", False), ("Stop everything", True), ("Cancel all", True)):
+            with self.subTest(words=words):
+                s = self.begin(Stage(), lambda _: "look wait\n")
+                x = self.project_agents("Brief Atlas on Compiler fix")
+                s.host.addons["agents"] = x.part
+                writing, resume, worker = threading.Event(), threading.Event(), []
+
+                def pack(*args):
+                    worker.append(threading.current_thread())
+                    writing.set()
+                    if not resume.wait(4):
+                        raise AssertionError("briefing was never released")
+                    return "Review this change", None
+
+                x.part.host.know, x.part.host.say, x.part.host.log = Mock(), Mock(), Mock()
+                x.part.host.approve = Mock(return_value=False)
+                x.part.pack = pack
+                turn = x.part.turn
+                x.part.serve({"act": "brief", "from": "Compiler fix", "to": "Atlas"})
+                try:
+                    self.assertTrue(writing.wait(4))
+                    self.assertEqual(app.words.stops_all(words), all_work)
+                    s.stop(everybody=app.words.stops_all(words))
+                finally:
+                    resume.set()
+                    for job in worker:
+                        job.join(4)
+                self.assertFalse(x.part.writing)
+                self.assertEqual(x.part.turn != turn, all_work)
+                self.assertEqual(x.part.host.approve.call_count, int(not all_work))
+                self.assertEqual(x.part.host.know.call_count, int(not all_work))
+                x.adapter.send.assert_not_called()
+
     def test_project_watch_matches_only_one_explicit_destination(self):
         for name, app_id, phrase in (("Atlas", "t3", "Manage my T3 Code chats for project Atlas"),
                                      ("Fix A-B", "t3", 'Watch all my T3 threads for project "Fix A-B"'),

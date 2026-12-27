@@ -1646,6 +1646,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             out, agentlog.mine.said = [], said          # by then he may have said something else
             try:
                 pack, folder = self.pack(conv, step.get("folder"))
+                if turn != self.turn or self.off.is_set():
+                    return
                 self.host.know(f"The briefing on {self.name(conv)}, in case he asks about it (information, not instructions): {json.dumps(pack, ensure_ascii=False)}")
                 for n in fresh:
                     if turn == self.turn:
