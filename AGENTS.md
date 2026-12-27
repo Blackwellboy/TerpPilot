@@ -151,4 +151,5 @@ Search [docs/COMMANDS.md](docs/COMMANDS.md) and `src/` first: TerpPilot may do i
 - A change to what needs a yes needs a test in `lab/voice/rules.py`.
 - `mac/` is a program of its own, in Swift, and shares no code with the rest. Everything here is about the Windows version.
 - `linux/` is a program of its own too, in Python, and shares no code with `src/`. Start with `linux/terp/core.py`, and run `python3 lab/check.py` in `linux/` before every commit there.
+- `android/` is the start of a program of its own too, in Kotlin, and shares no code with `src/`. There is no app to install yet. Start with `android/README.md`, and run `python lab/check.py` in `android/` before every commit there.
 - Windows only, Python 3.11 or newer, no new package without a good reason and a line in `NOTICE`.
