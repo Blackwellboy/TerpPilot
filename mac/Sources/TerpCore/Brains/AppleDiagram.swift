@@ -72,6 +72,14 @@ enum AppleDiagram {
         return local.full(topic) != nil
     }
 
+    /// A headline may be all that is visible of one article, with the
+    /// only paragraph elsewhere on the page. Check before filtering rows.
+    static func headingsMatch(_ rows: [Row]) -> Bool {
+        guard let heading = rows.first(where: \.isHeading) else { return true }
+        guard let group = heading.passageGroup else { return false }
+        return rows.allSatisfy { $0.kind != .text || $0.passageGroup == group }
+    }
+
     static func plan(_ prompt: String, generate: (String) async throws -> Draft) async throws -> String? {
         let lines = prompt.components(separatedBy: "\n")
         guard let first = lines.first, first.hasPrefix("Goal: "), let goal = unquote(String(first.dropFirst(6))),

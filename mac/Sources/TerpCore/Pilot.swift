@@ -2105,6 +2105,7 @@ public final class Pilot: @unchecked Sendable {
         // A caption that only repeats the name of the control beside it says nothing new.
         let named = Set(rows.filter { $0.kind != .text }.map(\.label))
         let headings = selected == nil && apple?.drawsPassage(goal) == true
+        if headings && !AppleDiagram.headingsMatch(rows) { return "No unambiguous passage is selected." }
         // A suppressed caption could be a second short post. Keep it out of
         // the prompt, but don't treat the remaining post as the only one.
         let omittedPost = headings && rows.contains { $0.kind == .text && !$0.isHeading && named.contains($0.label) && !Words.clean($0.label).isEmpty }

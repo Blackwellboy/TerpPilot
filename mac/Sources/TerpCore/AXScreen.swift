@@ -196,6 +196,22 @@ public final class AXScreen: Screen, @unchecked Sendable {
         for i in start..<rows.count where rows[i].kind == .text { rows[i].isHeading = true }
     }
 
+    /// Only an explicit article or region establishes a scope. Plain groups
+    /// can pass it down, but a web root, sidebar or other landmark cannot.
+    static func passageGroup(_ role: String, _ subrole: String, parent: Int?, visit: Int) -> Int? {
+        switch role {
+        case "AXDocumentArticle", "AXArticle", "AXLandmarkRegion": return visit
+        case "AXGroup":
+            switch subrole {
+            case "AXDocumentArticle", "AXArticle", "AXLandmarkRegion": return visit
+            case "", "AXParagraph": return parent
+            default: return nil
+            }
+        case "AXHeading", "AXStaticText", "AXParagraph": return parent
+        default: return nil
+        }
+    }
+
     private func number(_ e: AXUIElement) -> Int {
         if let n = numbers[e] { return n }
         numbers[e] = next; next += 1
@@ -256,9 +272,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
             return n.kids.prefix(40).flatMap { words($0, depth + 1) }
         }
 
-        func walk(_ e: AXUIElement, _ n: Node, web: Bool, depth: Int, clip: CGRect) {
+        func walk(_ e: AXUIElement, _ n: Node, web: Bool, depth: Int, clip: CGRect, parent: Int? = nil) {
             visits += 1
             guard depth < 60, more() else { return }
+            let group = Self.passageGroup(n.role, n.sub, parent: parent, visit: visits)
             let panel = n.role == "AXSheet" || ["AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog"].contains(n.sub)
             let start = out.count, nativePanel = panel && !web
             if panel { asking = true }
@@ -293,7 +310,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
             let secret = n.sub == "AXSecureTextField" || n.role == "AXSecureTextField"
             let caption = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(n.sub)
             guard kind != .other, !secret, !caption else {
-                if !secret && !caption && n.role != "AXScrollBar" && n.role != "AXMenuBar" { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip) } } }
+                if !secret && !caption && n.role != "AXScrollBar" && n.role != "AXMenuBar" { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group) } } }
                 return
             }
             var label = !n.title.isEmpty ? n.title : n.about, value = "", chosen = n.selected
@@ -301,7 +318,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
             case .text:
                 label = (n.value as? String)?.flat ?? label
                 if label.isEmpty { label = n.title.isEmpty ? n.about : n.title }
-                if label.isEmpty { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip) } }; return }
+                if label.isEmpty { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group) } }; return }
                 chosen = nil
             case .field, .area:
                 value = n.value as? String ?? ""; chosen = nil
@@ -331,6 +348,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 let id = number(e)
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
+                if kind == .text { out[out.count - 1].passageGroup = group }
                 if kind.holdsText { out[out.count - 1].clipField() }
                 if let rowName { out[out.count - 1].nameParts = rowName }
                 if chosenFolder { out[out.count - 1].completion = completion?.joined(separator: ", ") ?? n.original }
