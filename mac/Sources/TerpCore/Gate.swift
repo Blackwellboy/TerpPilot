@@ -195,7 +195,7 @@ public enum Gate {
         func creation(_ name: String) -> Bool {
             let label = Words.joined(name)
             guard createButton.full(label) != nil else { return false }
-            return s.partial || label != "create" || s.rows.contains {
+            return s.partial || label != "create" || WebCreation.isReview(s) || s.rows.contains {
                 [.radio, .popup, .checkbox, .slider].contains($0.kind) || $0.kind.holdsText && !searches($0.name, $0.hint)
             }
         }
