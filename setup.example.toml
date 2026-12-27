@@ -7,6 +7,9 @@
 [brain]                         # plans every step on the screen. Fast matters most here.
 # use = "claude"                # your Claude plan, through Claude Code
 # plan_only = true              # for Claude Code, require a subscription sign-in and refuse separate billing or routing
+# Quick setup selects subscription only. To allow Claude Code's own billing or provider settings later,
+# run install.cmd -Brain claude -Voice none (typing only) and answer yes to the billing question.
+# Choose your usual -Voice instead to keep voice on. Enter and -Yes both keep the subscription requirement.
 # use = "chatgpt"               # your ChatGPT plan, through Codex
 # use = "api"                   # a key, billed per use
 # use = "local"                 # a model on your own PC: Ollama, LM Studio, llama.cpp, vLLM
@@ -34,6 +37,7 @@
 
 
 [thinker]                       # hard questions, diagrams, drawings, lessons. It takes the same settings as [brain]. Without this part it is the same source as the brain.
+# same_api_model = true         # quick API setup follows the current brain and its exact API model until you set a separate thinker
 # use = "claude"
 # model = "claude-opus-5-6"
 

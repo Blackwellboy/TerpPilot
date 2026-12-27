@@ -166,6 +166,30 @@ def deferred_plan():
             check("refuse plan_only on an API", False)
 
 
+def linked_api():
+    """Change only the planner in Settings. Which model would be warmed for a hard question?"""
+    from unittest.mock import patch
+    import choices
+    api = dict(use="api", maker="openai", address="https://old.example/v1", key="OLD_API_KEY", model="paid")
+    at = "at http://127.0.0.1:1234/v1"
+    page = choices.Choices.__new__(choices.Choices)
+    page.known, page.tried, page.halt = {at: dict(model="on-pc")}, {}, threading.Event()
+    page.say = lambda *_: None
+    saved = []
+    page.put = lambda said, **kw: saved.append(parts.read(said=said))
+    with patch.object(choices, "fitted", side_effect=lambda m, *_: m), patch.object(choices, "trial", return_value="OK"), \
+            patch.object(app.brains, "make", side_effect=lambda role, text, setup: Fake(warm=lambda: setup[role])):
+        for separate in (False, True):
+            page.said = lambda: dict(brain=dict(api), thinker=dict(api) if separate else dict(same_api_model=True), voice=dict(use="none"))
+            page.to_mind(dict(what="brain", id=at, model="on-pc"), False)
+            setup = saved[-1]
+            warmed = app.Session.new_thinker(None, setup)
+            check("a deliberate independent thinker survives" if separate else "a linked thinker warms only the local model",
+                  setup["brain"]["use"] == "local" and
+                  (warmed == parts.mind(dict(api), 1, parts.FILE) if separate else
+                   warmed == setup["brain"] and warmed["model"] == "on-pc" and "key" not in warmed))
+
+
 def billed():
     """A key lies in Windows, and he chose his plan. Claude Code takes the key first, so he is told; it keeps every way to sign in. Nothing is started here."""
     import parts
@@ -458,6 +482,7 @@ def failures():
 
 says()
 deferred_plan()
+linked_api()
 billed()
 names()
 language()

@@ -1134,6 +1134,18 @@ def preset(provider):
     return table
 
 
+def routes():
+    """Say which billing rule was saved, without guessing how Claude Code is signed in."""
+    setup = parts.read()
+    told = parts.told(setup)
+    for role in ("brain", "thinker"):
+        model = setup[role]
+        if model["use"] == "claude":
+            billing = "Claude subscription only" if model.get("plan_only") else "Claude Code settings (may bill a key or use a custom provider)"
+            told[role] = f"{parts.called(model['model'])}, {billing}"
+    return told
+
+
 def setup(a):
     if a.brain in ("", "api"):
         parts.check_address(a.maker, a.address)     # before even looking for keys on this PC
@@ -1144,8 +1156,8 @@ def setup(a):
     source, spoke = was.get("use", "claude"), had.get("voice", {}).get("use", "chatgpt")
     more = a.model or a.address or a.key or a.maker         # something else about the brain
     if parts.FILE.is_file() and not (a.brain or a.voice or more) and (had or a.yes):
-        told = parts.told(parts.read())                     # with a mistake in it, this stops and says which
-        if choose("It is set up already.", [(True, f"Leave it as it is: {told['brain']}; voice: {told['voice']}"), (False, "Choose again")], a.yes):
+        told = routes()                     # with a mistake in it, this stops and says which
+        if choose("It is set up already.", [(True, f"Leave it as it is: {told['brain']}; hard questions: {told['thinker']}; voice: {told['voice']}"), (False, "Choose again")], a.yes):
             return print("    data/setup.toml stays as it is")
     asked = not a.brain and not (had and (a.voice or more))
     talk = not a.voice and (asked or bool(a.brain) or not had)              # is the voice a question as well?
@@ -1168,7 +1180,7 @@ def setup(a):
                 stop(why)
             if a.brain in (*SERVICES, "ANTHROPIC", "OPENAI"):
                 picked = dict(preset(a.brain), model=a.model)
-                chosen = dict(picked)    # one API model was shown and selected for both jobs
+                chosen = dict(same_api_model=True)    # never pin a second copy of the API route
                 a.brain = "api"
             else:
                 chosen = dict(use=a.brain, model=hard)
@@ -1182,7 +1194,8 @@ def setup(a):
         itself(a, brain)
         a.address = placed(a.address) if brain == "api" else a.address
         unused(a, brain, asked and not a.yes)
-        now = parts.read()["brain"] if had and brain == source else None                        # the same source: what he does not name about it stays
+        current = parts.read() if had and brain == source else None
+        now = current["brain"] if current else None            # the same source: what he does not name about it stays
         if now and brain == "api" and (more or a.yes):
             carried(a, now, was.get("model", ""))
         elif now and brain == "local" and more and not a.brain:
@@ -1205,13 +1218,20 @@ def setup(a):
     if verify and brain == "claude":
         # The picker offered a subscription, even if Claude Code is installed later.
         table["plan_only"] = thinker["plan_only"] = True
+    elif current and a.brain == "claude" and not a.yes and sys.stdin.isatty():
+        # Only an explicit interactive -Brain claude may relax a saved subscription requirement.
+        roles = [name for role, name in (("brain", "planning"), ("thinker", "hard questions")) if current[role].get("plan_only")]
+        if roles and agreed(f"Allow Claude Code settings for {' and '.join(roles)}? This may bill a key or use a custom provider. No keeps the Claude subscription requirement."):
+            for model in (table, thinker):
+                if model.get("plan_only"):
+                    model.pop("plan_only")
     if verify and (why := verify()):
         stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
-    if had.get("thinker") and brain != source:
+    if had.get("thinker") and had["thinker"] != dict(same_api_model=True) and brain != source:
         print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
-    told = parts.told(parts.read())
-    print(f"\n    Brain: {told['brain']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
+    told = routes()
+    print(f"\n    Brain: {told['brain']}\n    Hard questions: {told['thinker']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")
 
 
 if __name__ == "__main__":

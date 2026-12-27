@@ -93,12 +93,15 @@ with patch.dict(sys.modules, accounts=types.SimpleNamespace(program=lambda name:
 # ---- the whole way, with somebody who presses Enter ----
 import welcome
 home = configure.local
-def go(*args, found=None, answer=()):
-    answer, said, looked, real = list(answer), [], [], builtins.input
+def go(*args, found=None, answer=(), output=None):
+    answer, said, looked, real = list(answer), output if output is not None else [], [], builtins.input
     configure.look = lambda brain=True, **k: looked.append(brain) or found
     configure.local = lambda a, previous=None: dict(use="local", model="m", address="http://127.0.0.1:1234/v1")
     configure.print = lambda *a, **k: said.append(" ".join(map(str, a)))
-    builtins.input, sys.argv = lambda q="": answer.pop(0), ["configure.py", *args]
+    def reply(question=""):
+        said.append(question)
+        return answer.pop(0)
+    builtins.input, sys.argv = reply, ["configure.py", *args]
     try:
         configure.main()
     finally:
@@ -138,8 +141,37 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
     loaded = parts.read()
     check("deferred Claude installation keeps the subscription requirement for both models",
           all(loaded[role].get("plan_only") is True for role in ("brain", "thinker")))
+    advanced = ("--brain", "claude", "--voice", "none")
+    for args, answers, interactive in [(advanced, [""], True), (advanced, ["no"], True),
+                                       ((*advanced, "--yes"), [], True), (advanced, [], False),
+                                       (("--voice", "local"), [], True), ((), [""], True)]:
+        out = []
+        with patch.object(sys.stdin, "isatty", return_value=interactive):
+            result = go(*args, answer=answers, output=out)
+        check(f"subscription kept {args} {answers} tty={interactive}",
+              result[2] == 0 and all(parts.read()[r].get("plan_only") for r in ("brain", "thinker")) and
+              (not args or "Claude subscription only" in out[-1]))
+    out = []
+    with patch.dict(registry, ANTHROPIC_API_KEY="test-only-secret"):
+        go(*advanced, answer=["yes"], output=out)
+    accepted = parts.read()
+    check("only an explicit yes enables Claude Code billing for both named roles",
+          any("planning and hard questions" in line and "bill a key" in line and "[n]" in line for line in out) and
+          out[-1].count("Claude Code settings") == 2 and "test-only-secret" not in str(out) and
+          all(not accepted[r].get("plan_only") and accepted[r]["model"] == loaded[r]["model"] for r in ("brain", "thinker")))
+    other = dict(use="chatgpt", model="my-choice")
+    configure.write(dict(brain=dict(use="claude", plan_only=True), thinker=other, voice=dict(use="none")))
+    out = []
+    go(*advanced, answer=["y"], output=out)
+    check("an independent thinker is outside the Claude billing change",
+          any("for planning?" in line and "hard questions" not in line for line in out) and
+          "Hard questions: my-choice" in out[-1] and configure.before()["thinker"] == other)
     fresh()
-    go("--brain", "claude", "--voice", "none", "--yes")
+    out = []
+    go(*advanced, output=out)
+    check("fresh advanced Claude identifies Claude Code as the billing authority", out[-1].count("Claude Code settings") == 2)
+    fresh()
+    go(*advanced, "--yes")
     check("advanced Claude Code setup keeps its own billing choice",
           not any(parts.read()[role].get("plan_only") for role in ("brain", "thinker")))
     for setting, value in (("ANTHROPIC_BASE_URL", "https://gateway.example"), ("ANTHROPIC_API_KEY", "test-only-secret"),
@@ -161,6 +193,31 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
                   loaded["voice"]["engine"] == "server" and loaded["voice"]["key"] == "XAI_API_KEY" and
                   loaded["voice"]["address"] == "https://api.grok.com/v1" and
                   "test-only-secret" not in parts.FILE.read_text("utf-8"), loaded["brain"].get("address"))
+            raw = configure.before()
+            raw["brain"] = dict(use="local", model="offline")
+            moved = parts.read(said=raw)
+            check(provider + " follows the planner to local without a second key or endpoint",
+                  moved["thinker"] == moved["brain"] and "key" not in moved["thinker"])
+
+        fresh()
+        picker.return_value = ("ANTHROPIC", "picked", "", "none", {"ANTHROPIC_API_KEY": welcome.credential("ANTHROPIC_API_KEY")[1]})
+        go("--welcome", found=pc())
+        original = configure.before()
+        with patch.object(configure, "tried", return_value=(["next"], "")) as sent:
+            try:
+                go("--address", "https://other.example/v1", "--model", "next", "--yes")
+            except SystemExit as stopped:
+                check("no inherited key goes to an unknown service", stopped.code == 1 and not sent.called and configure.before() == original)
+            else:
+                check("address change requires its own key", False)
+            go("--address", "https://api.groq.com/openai/v1", "--model", "next", "--yes")
+            switched = parts.read()
+            check("only the new service is tried and reloaded for both roles",
+                  sent.call_count == 1 and sent.call_args.args[0]["key"] == "GROQ_API_KEY" and
+                  switched["brain"] == switched["thinker"] and switched["thinker"]["model"] == "next" and
+                  switched["thinker"]["key"] == "GROQ_API_KEY" and switched["thinker"]["address"] == "https://api.groq.com/openai/v1")
+        check("existing independent API setups retain the usual stronger model when unspecified",
+              parts.read(said=dict(brain=original["brain"]))["thinker"]["model"] == parts.MODELS["anthropic"][1])
     # Run the real model picker without Tk, threads or a network request.
     wizard = welcome.Welcome.__new__(welcome.Welcome)
     wizard.page = wizard.models = lambda *args: None
