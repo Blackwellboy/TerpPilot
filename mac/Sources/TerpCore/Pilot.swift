@@ -1433,6 +1433,7 @@ public final class Pilot: @unchecked Sendable {
     private struct ApprovalState: Equatable {
         let details: String
         let review: [String]
+        let creationScope: [String]
         let focus: Row?
         let panels: [ReturnPanel]
         let panelRows: [Row]
@@ -1460,9 +1461,11 @@ public final class Pilot: @unchecked Sendable {
         let details = "\(s.key)|\(title)|\(s.url)|\(prices)|\(whom)|\(s.dialog?.joined(separator: "¦") ?? "")|\(s.row(step.id).map { "\($0.kind)\($0.label)" } ?? "-")|\(boxes)|\(chosen)|\(["key", "type", "replace", "menu"].contains(step.act) ? (s.focused()?.wording ?? "-") + "|" + (s.selection ?? "") : "")"
         // Read-only review pages have no field values to compare. Keep their
         // document text for the duration of this question only.
-        let review = Gate.webCreation(step, s) != nil && WebCreation.isReview(s)
+        let creating = Gate.webCreation(step, s) != nil
+        let review = creating && WebCreation.isReview(s)
             ? s.rows.filter { $0.web && $0.kind == .text }.flatMap { [$0.label, $0.value] } : []
-        return ApprovalState(details: details, review: review, focus: focus, panels: panels, panelRows: panelRows,
+        return ApprovalState(details: details, review: review, creationScope: creating ? WebCreation.scopeRows(s) : [],
+                             focus: focus, panels: panels, panelRows: panelRows,
                              panelWords: panels.isEmpty ? nil : s.dialog, incomplete: checksFocus && s.partial)
     }
     /// What moves on by itself in a title: "(3) Inbox", "Inbox (12)", "Inbox, 4 unread". Other numbers may mean something: "Invoice (12)", "Booking 10:30", "Delete 2 messages".

@@ -198,7 +198,6 @@ struct PlanProgress {
         private let actions: [Int: Field]
         // A web console may label the selected account outside any input.
         // Compare the labels without retaining their text across a pause.
-        private static let scope = Rule(#"\b(?:account|tenant|project|subscription|organi[sz]ation|workspace|region|zone|compartment|namespace|resource group)\b"#, .caseInsensitive)
         private let context: [Int]
 
         init?(_ s: Screen, readingFill: Bool = false, checkingRadio: Bool = false) {
@@ -210,9 +209,8 @@ struct PlanProgress {
             // A choice can enable Continue or change a link's destination. These
             // actions must not count as fields or overlapping rows after a scroll.
             let checkActions = checkingRadio || (!readingFill && s.isBrowser && s.rows.contains { $0.web && $0.kind == .radio })
-            context = checkActions ? s.rows.compactMap { row -> Int? in
-                guard row.web, row.kind == .text,
-                      Self.scope.has(row.label) || Self.scope.has(row.hint) || Self.scope.has(row.value) else { return nil }
+            context = s.isBrowser && !readingFill ? s.rows.compactMap { row -> Int? in
+                guard row.kind == .text, WebCreation.identifiesScope(row) else { return nil }
                 return [row.label, row.hint, row.value].hashValue
             }.sorted() : []
             for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind)
