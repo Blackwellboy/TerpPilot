@@ -162,11 +162,25 @@ struct WebCreation {
         earlier = Self.confirmations(s)
     }
 
+    // A new success banner may sit beside an error. Neither a repeated
+    // model answer nor the order of the two banners settles that conflict.
+    private static let action = Rule(#"\b(?:creat(?:e|ed|ing|ion)|provision(?:ed|ing)?)\b"#)
+    private static let denied = Rule(#"\b(?:cancelled|canceled|unsuccessful|aborted|not created|no \#(resource) (?:was )?created)\b"#)
+    private static func contradicts(_ text: String, _ expected: String) -> Bool {
+        let words = Words.joined(text)
+        guard action.has(words), Press.bad(text) || denied.has(words) else { return false }
+        guard let other = subject(words) else { return true }
+        let compute = ["server", "instance", "virtual machine"]
+        return other == expected || other == "resource" || compute.contains(expected) && compute.contains(other)
+    }
+
     func confirmed(on s: Screen) throws -> Bool {
         guard !s.partial, s.isBrowser, s.key == key, let origin,
               try Self.selectedTab(s) == tab, tab != .unavailable,
               !s.partial, Self.site(s) == origin else { return false }
         guard let expected else { return false }
+        let notices = s.rows.filter { $0.web && $0.kind == .text }.flatMap { [$0.label, $0.value] }
+        guard !(notices + (s.dialog ?? []) + [s.title]).contains(where: { Self.contradicts($0, expected) }) else { return false }
         return Self.confirmations(s).subtracting(earlier).contains { Self.subject($0) == expected }
     }
 }

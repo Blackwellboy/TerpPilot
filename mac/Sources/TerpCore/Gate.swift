@@ -189,7 +189,7 @@ public enum Gate {
     // "Create" on its own can open a local document. On a browser form
     // it can submit a configured resource. A focused button also accepts
     // Return or Space, without the model ever writing a click step.
-    private static let createButton = Rule(#"create(?: (?:an? )?\#(WebCreation.resource))?"#, .caseInsensitive)
+    private static let createButton = Rule(#"create(?: (?:an? |the )?(?:new |another )?\#(WebCreation.resource))?"#, .caseInsensitive)
     static func webCreation(_ step: Step, _ s: Screen, seen: [String] = [], includingLaunchers: Bool = false) -> String? {
         guard s.isBrowser else { return nil }
         func creation(_ name: String) -> Bool {
