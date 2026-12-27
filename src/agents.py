@@ -589,7 +589,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             said = self.without(text).replace("agent", "one")
             if THAT.fullmatch(said):            # the one that was spoken of last, and never the next best one instead
                 r = self.that_one(False)
-                if there := r and next((x for x in inside if (x["app"], x["id"]) == (r["app"], r["id"])), None):
+                if there := r and next((x for x in inside if (x["app"], x["id"]) == (r["app"], r["id"])
+                                             and (x["app"] != "tern" or not x["_pid"] or not r["_pid"] or x["_pid"] == r["_pid"])), None):      # another one can sit in its place by now
                     return there
                 raise pc.Trouble("which agent in Tern do you mean?")
             if THIS.fullmatch(said) or OTHER.fullmatch(said):

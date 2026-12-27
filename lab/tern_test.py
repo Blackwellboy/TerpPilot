@@ -131,6 +131,7 @@ def by_voice():
     apps["claude"].rows = (*apps["claude"].rows, dict(id="c3", title="Elsewhere", state="needs_you")); apps["tern"].rows[2]["state"] = "needs_you"
     check("how it stands counts for those in Tern only", who("the one that is waiting in tern", first=True) == ("tern", "3") and "none like that" in trouble(lambda: a.find("the claude agent that is waiting in tern")))
     rows = {r["id"]: r for r in apps["tern"].list()}; a.meant = (rows["3"], time.time()); a.last["tern"] = (rows["1"], time.time()); check("that one in Tern is the one that was spoken of", who("that one in tern") == ("tern", "3"))
+    a.meant = (dict(rows["3"], _pid=5), time.time()); apps["tern"].rows[2]["_pid"] = 6; check("nor another program in the same place", "which agent" in trouble(lambda: a.find("that one in tern"))); apps["tern"].rows[2]["_pid"] = 0
     a.meant = (dict(app="claude", id="c2", title="Garden"), time.time()); check("and not another one instead", "which agent" in trouble(lambda: a.find("that one in tern")) and "called" in trouble(lambda: a.find("this one in tern"))); a.meant = None; a.last.clear()
     apps["t3"] = a.hub.apps["t3"] = App("t3", dict(id="t1", title="Tern migration", by="claude", seen=0, pulls=[], linked=[])); check("a thread that is called Tern", who("the tern migration thread in t3 code") == ("t3", "t1")); del a.hub.apps["t3"]
     check("a chat elsewhere is not looked for in Tern", "not in Claude" in trouble(lambda: a.go(dict(to="garden in claude"))))
