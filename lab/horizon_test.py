@@ -1043,9 +1043,12 @@ class Turns(unittest.TestCase):
         w.click = step
         p, d = planner(w, lambda t: [dict(do="done", expect=[dict(shows="White won")])] if len(w.did) >= horizon.MOST + 10
                        else [dict(do="click", id=1), dict(do="look")])
-        p.brain.max_calls = horizon.MOST + 11
+        # The board is conclusive after the final input. No extra model
+        # turn to say "done", even after crossing the ordinary allowance.
+        p.brain.max_calls = horizon.MOST + 10
         result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
-        self.assertEqual((result["status"], len(w.did), result["calls"]), ("done", horizon.MOST + 10, horizon.MOST + 11))
+        self.assertEqual((result["status"], len(w.did), result["calls"]), ("done", horizon.MOST + 10, horizon.MOST + 10))
+        self.assertEqual(result.get("proof"), [dict(shows="White won by checkmate")])
 
     def test_result_uses_the_same_punctuation_as_the_proof(self):
         w = Stage(True)
@@ -1741,6 +1744,49 @@ class Turns(unittest.TestCase):
         r = p.run(task, w, pilot.LOCAL_TURNS, d)
         self.assertEqual((r["status"], len(w.did), r["calls"]), (status, 1, 1), (task, score))
         return r
+
+    def test_plain_game_checks_the_result_before_the_next_queued_square(self):
+        for first, expected, squares in (("Black won by checkmate", "fail", ["Square b1"]),
+                                         ("White won", "done", ["Square b1"]),
+                                         ("Checkmate in 3", "done", ["Square b1", "Square c3"])):
+            with self.subTest(first=first):
+                w = Stage(True)
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(first if len(w.did) == 1 else "White won")
+                def plan(text):
+                    if w.did:
+                        return [dict(do="fail", say="Asked again after the result.")]
+                    return [dict(do="click", id=1), dict(do="click", id=2), dict(do="look")]
+                w.click = click
+                p, d = planner(w, plan)
+                r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.did, len(p.brain.prompts)), (squares, 1))
+                self.assertEqual((r["status"], r.get("proof")),
+                                 (expected, [dict(shows=first if len(squares) == 1 else "White won")]))
+
+    def test_stop_on_result_confirmation_cancels_the_queued_square(self):
+        for goal in (GAME, GAME + " Tell me who won."):
+            with self.subTest(goal=goal):
+                w, reads = Stage(True), []
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("White won")
+                def read():
+                    if w.did:
+                        reads.append(w.words)
+                        if len(reads) == 2:  # Stop during the independent confirmation.
+                            p.halted = True
+                    return w
+                w.click, w.read = click, read
+                p, d = planner(w, lambda t: [dict(do="click", id=1), dict(do="click", id=2), dict(do="look")])
+                p.brain.max_calls = 1
+                r = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(reads, ["White won", "White won"])
+                self.assertEqual((r["status"], w.did, len(p.brain.prompts)), ("stopped", ["Square b1"], 1))
+                self.assertNotIn("proof", r)
 
     def test_winner_report_stops_queued_play_on_a_verified_board_result(self):
         goal = "Play chess until we win or lose, whichever comes first. Tell me who won."
@@ -2478,6 +2524,12 @@ class ChessSidebar(unittest.TestCase):
         self.assertIsNone(horizon.waiting(w, game))
 
     def test_result_wakes_before_the_opponent_label_clears(self):
+        self.check_result_wake(GAME + " Tell me who won.")
+
+    def test_plain_game_wakes_before_the_opponent_label_clears(self):
+        self.check_result_wake(GAME)
+
+    def check_result_wake(self, goal):
         for score, clears, expected in (("Black won by checkmate", True, "fail"),
                                         ("Draw by agreement", True, "fail"),
                                         ("Black timed out", True, "done"),
@@ -2520,7 +2572,7 @@ class ChessSidebar(unittest.TestCase):
                 w.click, w.read = click, read
                 p, d = planner(w, plan)
                 with patch.object(horizon, "time", clock):
-                    result = p.run(GAME + " Tell me who won.", w, pilot.LOCAL_TURNS, d)
+                    result = p.run(goal, w, pilot.LOCAL_TURNS, d)
                 self.assertEqual((w.did, len(p.brain.prompts)), (["Square g2", "Square g4"], 3))
                 self.assertTrue(2 <= len(reads) <= 20)
                 self.assertEqual(result["status"], expected)

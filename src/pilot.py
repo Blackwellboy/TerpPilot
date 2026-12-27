@@ -3161,8 +3161,8 @@ class TerpPilot:
                         first_action_ms=self.first, total_ms=round(1000 * total), focus_ms=round(self.focus_ms), **extra)
 
         def board_ending():
-            # A recap needs no further action or call. Recheck a result on
-            # this board even if another click was already in the answer.
+            # A verified result ends play even when nobody asked for a recap.
+            # Recheck before another click, including one already in the plan.
             if not self.window or left_target():
                 return finish("stopped", "")
             try:
@@ -3311,7 +3311,8 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
-                    if game and (game.tracking or game.recap and len(self.steps) > had) and step.get("do") != "look":
+                    played = game and not game.launching and (game.played or len(self.steps) > had)
+                    if game and (game.tracking or played) and step.get("do") != "look":
                         if not self.window or left_target():
                             return finish("stopped", "")
                         self.check()
@@ -3326,7 +3327,11 @@ class TerpPilot:
                             # these control numbers could belong to a replay.
                             ending = dict(do="look")
                             continue
-                        if game.recap and len(self.steps) > had and (final := board_ending()):
+                        # A board without a prior move or turn can still use
+                        # the normal proof path, but never spend a queued click
+                        # through a new result while waiting for that proof.
+                        if (played and (game.local_finish or step["do"] not in ("done", "answer"))
+                                and (final := board_ending())):
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
@@ -3810,7 +3815,7 @@ class TerpPilot:
                                 break
                         else:
                             return finish("unverified", "I can't tell the live board from a previous game.")
-                    if game.recap and (final := board_ending()):
+                    if game.local_finish and (final := board_ending()):
                         return final
             except Stop as e:
                 if not desktop:

@@ -1619,8 +1619,14 @@ class Match:
         lines, ambiguous, displaced = self._panel(window)
         return set() if ambiguous or displaced else fresh_decisions(decisions(lines), self.earlier)
 
+    @property
+    def local_finish(self):
+        # A scheduled report has its own proof and approval path. Leave
+        # those steps in place when all he wants now is to play the game.
+        return self.recap or self.bound and not self.followup.timed
+
     def terminal(self, window, acted, *, reread=None):
-        """For a recap, stop locally at a new full result line. None means
+        """Stop locally at a new full result line. None means
         still playing. An ambiguous result stops play without a claim."""
         if not window or self.where != target(window):
             return None
