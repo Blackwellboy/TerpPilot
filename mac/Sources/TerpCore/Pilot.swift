@@ -323,7 +323,7 @@ public final class Pilot: @unchecked Sendable {
     private var held = false                                // this job has asked for a yes
     private var last: Press?                                // what was pressed last, and the window before it
     private var told: [String] = [], hushed: [String] = [], served = 0, usedModel = false
-    private var after: (goal: String?, used: Watch?)?       // what the user wants once that has happened, for a brain that says how to see it
+    private var after: (goal: String?, used: Watch?, handoff: ChessMatch.Handoff?)?       // what the user wants once that has happened, for a brain that says how to see it
     private var vow: (watch: Watch, line: String)?          // what was waited for last
     private var heard = ""                              // everything that came back in this job
     /// What a brain was told besides the window. None of it may leave in a web address unasked.
@@ -561,17 +561,20 @@ public final class Pilot: @unchecked Sendable {
             case .wait(let w) where w.until == .bar && ChessMatch.stopAfterGame(goal)
                 && !ChessMatch.stopAfterGame(w.goal ?? "") && ChessMatch.requested(goal, in: screen):
                 if quick { return nil }
-            default: return quick ? nil : await react(r, talk)
+            default: return quick ? nil : await react(r, talk, direct: interactive && Self.followTarget == nil)
             }
         }
         // Give a separate trigger the same wait as every other command.
         // Only a request that is ready to run can enter the game now.
-        if interactive, Self.followTarget == nil, let after = ChessMatch.afterReport(goal, in: screen) {
+        let watched = Self.followTarget?.watch
+        let immediate = interactive && watched == nil ? ChessMatch.afterReport(goal, in: screen) : nil
+        let deferred = watched?.goal == goal ? watched?.handoff : nil
+        if let after = immediate ?? deferred {
             if quick { return nil }
             guard !after.app.isEmpty else { return finish(.ask, "Which one app should I open after the chess result?") }
             dropNumbers(); endGuide(); stopRolling(); sought = nil
             spoken = after.game; words = after.game
-            return await planned(after.game, talk, [], version: version, nextApp: after.app)
+            return await planned(after.game, talk, [], version: interactive ? version : nil, nextApp: after.app)
         }
         // What comes after waiting would run now, not then.
         if parts.dropLast().contains(where: tongue.isLater) { return finish(.fail, "I did not understand what to wait for. Say it like this: as soon as it says Uploaded, open Twitch.") }
@@ -626,12 +629,13 @@ public final class Pilot: @unchecked Sendable {
     }
 
     /// Waits for something in this window, and keeps in the user's own words what is to happen then.
-    private func react(_ h: Heard, _ talk: [String]) async -> Outcome {
+    private func react(_ h: Heard, _ talk: [String], direct: Bool = false) async -> Outcome {
         guard case .wait(let r) = h else { if case .no(let why) = h { return finish(.fail, why) }; return finish(.fail, "") }
         stopRolling()
         do {
             guard let s = screen else { throw Trouble("there is no window in front to watch") }
-            guard let until = r.until else { return try await led(r, talk) }
+            let handoff = direct ? r.goal.flatMap { ChessMatch.afterReport($0, in: s) } : nil
+            guard let until = r.until else { return try await led(r, talk, handoff) }
             var question: String?, until2 = until, more = ""
             if case .there(let n) = until {
                 if Reflexes.human.has(n) { throw Trouble("that is a check for people, so you have to press it yourself") }
@@ -644,7 +648,11 @@ public final class Pilot: @unchecked Sendable {
             }
             let w: Watch
             // Keep this exact watch private until the user has approved it. Never recapture its site after asking.
-            do { w = try Watch(s, until2, goal: r.goal, allowed: question != nil) } catch { if until == .bar || error is Watch.Missing { return try await led(r, talk) }; throw error }          // the brain may know what to look for
+            do { w = try Watch(s, until2, goal: r.goal, allowed: question != nil, handoff: handoff) }
+            catch {
+                if until == .bar || error is Watch.Missing { return try await led(r, talk, handoff) }
+                throw error
+            }
             if let question {
                 try await ask(question, at: nil)
                 try w.requireTarget(desktop.current())
@@ -657,8 +665,8 @@ public final class Pilot: @unchecked Sendable {
         } catch { return finish(.fail, plainly(error)) }
     }
     /// A brain says which words will show it. It gets only that part, as something to tell, and never what comes then.
-    private func led(_ r: Wait, _ talk: [String]) async throws -> Outcome {
-        after = (r.goal, nil)
+    private func led(_ r: Wait, _ talk: [String], _ handoff: ChessMatch.Handoff?) async throws -> Outcome {
+        after = (r.goal, nil, handoff)
         let o = try await plan("tell me when " + r.said, talk, [])
         guard let goal = r.goal, after?.used == nil, [.done, .answer].contains(o.status) else { return o }
         return finish(.fail, (o.say.isEmpty ? "" : o.say + " ") + "But I can't see here when that happens, so I won't do this by myself then: \(goal.cut(80)).")
@@ -1872,6 +1880,8 @@ public final class Pilot: @unchecked Sendable {
         }
         let recap = chess && ChessMatch.wantsRecap(goal)
         let wantsScore = chess && ChessMatch.wantsScore(goal)
+        // A result without a named winner may also depend on fresh scores.
+        let checkScore = wantsScore || nextApp != nil
         let wantsEnding = chess && ChessMatch.missingEnding(goal, shown: .unknown) != nil
         func reportMatch(_ line: String, ending: ChessMatch.Ending, mate: String?, score: String?) -> Outcome {
             let requests = ChessMatch.reports(goal)
@@ -1925,6 +1935,7 @@ public final class Pilot: @unchecked Sendable {
                       app == name else { return finish(.unproven, report + " I couldn't identify that app.") }
                 guard sameGame(s), lock.withLock({ startedIn == conversation }) else { return finish(.stopped, "", aloud: false) }
                 do {
+                    try checkFollowTarget()
                     let line = try openVerified(app, on: desk)
                     return finish(.done, report + " " + line + ".")
                 } catch is Halt { return finish(.stopped, "", aloud: false) }
@@ -1939,6 +1950,7 @@ public final class Pilot: @unchecked Sendable {
         func sameGame(_ window: Screen) -> Bool {
             guard !window.isClosed else { return false }
             if chess && desktop.current()?.key != window.key { return false }
+            if chess, Self.followTarget != nil, (try? checkFollowTarget()) == nil { return false }
             if chess && window.isBrowser { return !page.isEmpty && page == window.currentPage }
             return window.host == home
         }
@@ -2028,7 +2040,7 @@ public final class Pilot: @unchecked Sendable {
                     if board.confirmAtAnchor && s.partial { return finish(.unproven, "I couldn't read the whole result.") }
                     let ending: ChessMatch.Ending = s.partial ? .unknown : board.candidateEnding(result, replacing: lastStatus)
                     let mate = recap && !s.partial && ChessMatch.winShown(goal, result, side: side, ending: ending) ? board.matingMove(result, replacing: lastStatus, after: earlierPly) : nil
-                    let score: String? = (wantsScore || nextApp != nil) && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
+                    let score: String? = checkScore && !s.partial ? board.finalScore(result, replacing: lastStatus).flatMap {
                         earlierScores?.contains($0) == false ? $0 : nil
                     } : nil
                     if nextApp == nil, !board.confirmAtAnchor, mate == nil && score == nil, !wantsEnding || ending == .unknown, !board.hasTurn {
@@ -2062,7 +2074,7 @@ public final class Pilot: @unchecked Sendable {
                     return finish(.ask, "Are you playing White or Black? I need to know which side is yours before moving.")
                 }
                 if recap && pending == nil && misplaced == 0 { earlierPly = s.partial ? Int.max : max(earlierPly, board.recordedPly) }
-                if wantsScore && pending == nil && misplaced == 0 {
+                if checkScore && pending == nil && misplaced == 0 {
                     if s.partial { earlierScores = nil }
                     else { earlierScores?.formUnion(board.localScores(replacing: lastStatus)) }
                 }
@@ -2371,7 +2383,7 @@ public final class Pilot: @unchecked Sendable {
         } else {
             if step.act == "watch" {
                 guard let s = screen else { throw Trouble("there is no window in front") }
-                let w = try Watch(s, Watch.until(step), goal: after?.goal)
+                let w = try Watch(s, Watch.until(step), goal: after?.goal, handoff: after?.handoff)
                 try await reserve(w)
                 if after?.used != nil, after?.goal != nil { throw Trouble("one watch is enough, and there is one now. End with done") }          // or it would be done twice
                 let line = "Waiting for \(w.what)"          // by its name, so that a correction finds it

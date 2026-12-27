@@ -273,7 +273,8 @@ enum ChessMatch {
     private static let extra = Rule(#"\b(?:at|in|after|then|but|and|or|until|with|tomorrow|tonight|later|wait|open|play|start|chess|game|move|rematch|launch|send|delete|click|close|it|that)\b"#)
 
     /// The next app comes from a direct request, never the model's remaining steps.
-    static func afterReport(_ goal: String, in screen: Screen?) -> (game: String, app: String)? {
+    typealias Handoff = (game: String, app: String)
+    static func afterReport(_ goal: String, in screen: Screen?) -> Handoff? {
         guard goal.utf8.count <= 1200, let split = nextApp.full(goal.flat.lowercased()),
               let game = split[1], let app = split[2], let last = report.all(game).last,
               last.range.upperBound == game.endIndex, last[1] != nil, requested(game, in: screen) else { return nil }

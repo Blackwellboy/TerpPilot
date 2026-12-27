@@ -1698,7 +1698,7 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
 
     @Test(arguments: ["winner", "draw", "changed", "stop", "different window", "missing score", "not installed",
                       "same ply", "conflicting ply", "conflicting mate", "partial first", "failed second",
-                      "result missing", "result changed", "result stable", "result named"])
+                      "result missing", "result changed", "result earlier", "result stable", "result named"])
     func openOneNamedAppOnlyAfterTheRequestedChessReport(_ mode: String) async {
         let s = blank(), desk = Desk(s), app = Fake([])
         app.app = "Calculator"; app.bundle = "test.calc"; app.key = 2; app.ownerPID = 24
@@ -1731,6 +1731,9 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
             }
             if mode == "partial first" { s.partial = reads == 1 }
             if mode == "failed second" && reads == 2 { s.readFailure = Trouble("The window stopped answering") }
+            if mode == "result earlier" && reads == 1 {
+                return see([("Opponent's turn", 300, 100), ("0-1", 300, 140)], 90)
+            }
             if report && mode != "result named" {
                 var words: [(String, Double, Double)] = [("Game over", 300, 100)]
                 if mode != "result missing" { words.append((mode == "result changed" && reads > 1 ? "1-0" : "0-1", 300, 140)) }
@@ -1747,7 +1750,8 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         let o = await p.run(task, direct: true)
         #expect(brain.asked.count == 2 && s.touched.count == 1)
         #expect(!brain.asked.contains { $0.lowercased().contains("then open calculator") })
-        if history || mode == "failed second" || report { #expect(reads == 2) }
+        if mode == "result earlier" { #expect(reads == 3) }
+        else if history || mode == "failed second" || report { #expect(reads == 2) }
         if mode == "winner" || mode == "draw" || mode == "same ply" || mode == "result stable" || mode == "result named" {
             #expect(o?.status == .done && o?.say.contains("Opened Calculator") == true)
             let expected = mode == "result stable" ? "Black won" : mode == "draw" ? "Stalemate" : "White won"
@@ -1760,18 +1764,50 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         }
     }
 
-    @Test func aDownloadMustFinishBeforeTheGameAndItsFollowUp() async {
-        let s = blank(), desk = Desk(s)
-        desk.exactApps["calculator"] = ("test.calc", 24)
+    @Test(arguments: ["winner", "missing winner", "cancelled", "replaced window"])
+    func aDownloadMustFinishBeforeTheGameAndItsFollowUp(_ mode: String) async throws {
+        let s = blank(), desk = Desk(s), app = Fake([]), other = blank()
+        app.app = "Calculator"; app.bundle = "test.calc"; app.key = 2; app.ownerPID = 24
+        desk.exactApps["calculator"] = (app.bundle, 24)
+        desk.onOpen = { [weak desk] _ in desk?.front = app; return app }
+        other.bundle = "test.other" // The same window number is not the same target.
         s.rows = [Row(id: 1, kind: .progress, label: "Download", value: "50%")]
         let (p, brain) = pilot(desk, [go, #"{"do":"key","keys":"left"}"#])
-        var watch: Watch?
-        p.emit = { if case .watch(let w) = $0 { watch = w } }
-        p.sight = { _ in s.touched.isEmpty ? see([("Your turn", 300, 100)]) : see([("White won", 300, 100)], 160) }
+        var watches: [Watch] = [], reads = 0
+        p.emit = { if case .watch(let w) = $0 { watches.append(w) } }
+        p.sight = { _ in
+            if s.touched.isEmpty && other.touched.isEmpty { return see([("Your turn", 300, 100)]) }
+            reads += 1
+            if reads > 4 { p.halt() }
+            return see([(mode == "missing winner" ? "Game over" : "White won", 300, 100)], 160)
+        }
         let result = await p.run("As soon as the download ends, play chess, tell me who won, then open Calculator", direct: true)
-        #expect(result?.status == .done)
-        #expect(Words.clean(watch?.goal ?? "") == Words.clean("play chess, tell me who won, then open Calculator"))
+        #expect(result?.status == .done && watches.count == 1)
+        let watch = try #require(watches.first)
+        #expect(Words.clean(watch.goal ?? "") == Words.clean("play chess, tell me who won, then open Calculator"))
+        #expect(watch.look() == .nothing)
+        s.rows[0].value = "100%"
+        #expect(watch.look() == .nothing)
+        guard case .happened = watch.look() else { Issue.record("The completed download didn't fire"); return }
         #expect(brain.asked.isEmpty && s.touched.isEmpty && desk.did.isEmpty)
+
+        if mode == "cancelled" { watch.drop() }
+        if mode == "replaced window" { desk.front = other }
+        let follow = await p.follow(watch)
+        #expect(watches.count == 1 && other.touched.isEmpty)
+        if mode == "cancelled" || mode == "replaced window" {
+            #expect(follow?.status == (mode == "cancelled" ? .stopped : .fail))
+            #expect(brain.asked.isEmpty && s.touched.isEmpty && desk.did.isEmpty)
+            return
+        }
+        #expect(s.touched.count == 1 && reads == 2 && brain.asked.count == 2)
+        #expect(!brain.asked.contains { $0.lowercased().contains("then open calculator") })
+        if mode == "winner" {
+            #expect(follow?.status == .done && follow?.say.contains("White won") == true)
+            #expect(follow?.say.contains("Opened Calculator") == true && desk.did == ["open calculator"])
+        } else {
+            #expect(follow?.status == .unproven && desk.did.isEmpty)
+        }
     }
 
     @Test func onlyAnImmediateChessReportCanAuthorizeAnApp() {
