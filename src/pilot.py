@@ -2097,7 +2097,7 @@ class TerpPilot:
             if press:
                 press.sure = bool(saw)
             if not saw and menu_offer:
-                raise tkmenu.Unconfirmed("I chose that item once, but could not verify the result. Please check the window.")
+                raise tkmenu.Unconfirmed("I tried that menu item once and saw no change. Did it take effect?")
             if not saw and not box:
                 raise Stop(f"{'typed it' if do == 'type' else 'pressed ' + json.dumps(row['label'] or step.get('target'), ensure_ascii=False)}, but nothing in the picture changed" + ("" if page else ". Some programs take no presses from the background; if it fails again, say so"))
         if save:                                # it was pressed now, not when it is known what came of it
