@@ -6,12 +6,15 @@ import os
 import re
 import shlex
 import stat
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from .core import Trouble
 
 NAME = "org.onlyterp.TerpPilot.desktop"
 PACKAGED = Path("/usr/share/applications")            # where a .deb or .rpm puts it, for everybody
+_DIR_FD = os.open in os.supports_dir_fd
 
 
 def _at(var: str, or_: str) -> Path:
@@ -20,37 +23,102 @@ def _at(var: str, or_: str) -> Path:
 
 def menu() -> Path:
     own, all_ = _at("XDG_DATA_HOME", ".local/share") / "applications" / NAME, PACKAGED / NAME
-    return all_ if all_.is_file() and not own.exists() and not own.is_symlink() else own
+    # Even a dangling local override takes precedence over the package.
+    with _pin(own) as local:
+        if local and local.info() is not None:
+            return own
+    with _pin(all_, packaged=True) as system:
+        return all_ if system and system.info() is not None else own
 
 
 def file() -> Path:
     return _at("XDG_CONFIG_HOME", ".config") / "autostart" / NAME
 
 
-def _open_entry(path: str, flags: int) -> int:
-    """Pin the applications/autostart directory and never follow a link at the filename."""
-    if os.open not in os.supports_dir_fd:
-        return os.open(path, flags, 0o644)
-    folder, name = os.path.split(path)
-    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+@dataclass
+class _Location:
+    path: Path
+    fd: int | None
+    link: os.stat_result
+    folder: os.stat_result
+
+    @property
+    def name(self):
+        return self.path.name if self.fd is not None else self.path
+
+    def check(self) -> None:
+        """A directory link may point into dotfiles, but cannot change mid-operation."""
+        link = self.path.parent.lstat()
+        folder = self.path.parent.stat()
+        if (not os.path.samestat(self.link, link) or not os.path.samestat(self.folder, folder)
+                or (stat.S_ISLNK(link.st_mode) and self.link.st_ctime_ns != link.st_ctime_ns)
+                or link.st_uid != self.folder.st_uid or folder.st_uid != self.folder.st_uid
+                or (os.name == "posix" and folder.st_mode & stat.S_IWOTH)):
+            raise Trouble(f"{self.path.parent} changed or is not safe to use")
+
+    def info(self) -> os.stat_result | None:
+        self.check()
+        try:
+            return os.stat(self.name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+
+    def regular(self, info: os.stat_result) -> bool:
+        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and info.st_uid == self.folder.st_uid and (os.name != "posix" or not info.st_mode & stat.S_IWOTH))
+
+    def verify(self, before) -> None:
+        now = self.info()
+        if (not now or not self.regular(now) or not os.path.samestat(before, now)
+                or before.st_ctime_ns != now.st_ctime_ns):
+            raise Trouble(f"{self.path} changed and was left alone")
+
+
+@contextmanager
+def _pin(at: Path, *, packaged=False):
+    """Bind all filename operations to one verified directory descriptor."""
     try:
-        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=directory)
+        link = at.parent.lstat()
+    except FileNotFoundError:
+        yield None
+        return
+    folder = at.parent.stat()
+    if hasattr(os, "geteuid") and folder.st_uid != os.geteuid() and not (packaged and folder.st_uid == 0):
+        raise Trouble(f"{at.parent} belongs to another user")
+    fd = None
+    if _DIR_FD:
+        fd = os.open(at.parent.resolve(strict=True), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    elif stat.S_ISLNK(link.st_mode):
+        raise Trouble(f"Cannot safely use the link at {at.parent}")
+    try:
+        if fd is not None and not os.path.samestat(folder, os.fstat(fd)):
+            raise Trouble(f"{at.parent} changed and was left alone")
+        pinned = _Location(at, fd, link, folder)
+        pinned.check()
+        yield pinned
     finally:
-        os.close(directory)
+        if fd is not None:
+            os.close(fd)
 
 
-def _entry(at: Path) -> tuple[os.stat_result, str] | None:
+def _open_entry(at: _Location, flags: int) -> int:
+    at.check()
+    if at.fd is not None:
+        flags |= os.O_NOFOLLOW | os.O_NONBLOCK
+    return os.open(at.name, flags, 0o644, dir_fd=at.fd)
+
+
+def _entry(at: _Location | None) -> tuple[os.stat_result, str] | None:
     """Only a regular, enabled desktop entry with the installer's exact mark."""
-    if at.parent.is_symlink():
+    if not at or not (info := at.info()) or not at.regular(info):
         return None
     try:
-        info = at.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            return None
-        with open(at, encoding="utf-8", opener=_open_entry) as entry:
-            if not os.path.samestat(info, os.fstat(entry.fileno())):
+        with os.fdopen(_open_entry(at, os.O_RDONLY), encoding="utf-8") as entry:
+            opened = os.fstat(entry.fileno())
+            if not at.regular(opened) or not os.path.samestat(info, opened):
                 return None
             text = entry.read()
+            at.verify(info)
     except (FileNotFoundError, UnicodeError):
         return None
     lines = text.split("\n")
@@ -62,8 +130,9 @@ def _entry(at: Path) -> tuple[os.stat_result, str] | None:
 
 def is_on() -> bool:
     try:
-        return _entry(file()) is not None
-    except OSError:
+        with _pin(file()) as dest:
+            return _entry(dest) is not None
+    except (OSError, Trouble):
         return False
 
 
@@ -71,27 +140,36 @@ def set_on(on: bool) -> None:
     """Raises Trouble if it did not take."""
     at = file()
     try:
-        old = _entry(at)
-        if not on:
-            if old and os.path.samestat(old[0], at.lstat()):
-                at.unlink()
-            return
-        source = _entry(menu())
-        if not source:
-            raise Trouble("TerpPilot is not in the menu yet. Run ./install.sh --keep in its folder linux/")
-        if at.parent.is_symlink() or at.is_symlink() or (not old and at.exists()):
-            raise Trouble(f"{at} is there and is not an enabled TerpPilot entry")
-        text = re.sub(r"(?m)^(Exec=.*?)(?: --quiet)?$", r"\1 --quiet", source[1])
-        at.parent.mkdir(parents=True, exist_ok=True)
-        # Create exclusively. On upgrade, never truncate before checking the
-        # opened file itself, including a replacement after the first read.
-        with open(at, "r+" if old else "x", encoding="utf-8", opener=_open_entry) as out:
+        with ExitStack() as stack:
+            dest = stack.enter_context(_pin(at))
+            old = _entry(dest)
+            if not on:
+                if old:
+                    dest.verify(old[0])
+                    os.unlink(dest.name, dir_fd=dest.fd)
+                return
+            path = menu()
+            origin = stack.enter_context(_pin(path, packaged=path.parent == PACKAGED))
+            source = _entry(origin)
+            if not source:
+                raise Trouble("TerpPilot is not in the menu yet. Run ./install.sh --keep in its folder linux/")
+            if dest is None:
+                at.parent.mkdir(parents=True)
+                dest = stack.enter_context(_pin(at))
+            if dest is None or (not old and dest.info() is not None):
+                raise Trouble(f"{at} is there and is not an enabled TerpPilot entry")
+            text = re.sub(r"(?m)^(Exec=.*?)(?: --quiet)?$", r"\1 --quiet", source[1])
+            origin.verify(source[0])
+            # Never truncate on open. Check both the opened entry and its name.
+            flags = os.O_RDWR if old else os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            out = stack.enter_context(os.fdopen(_open_entry(dest, flags), "r+" if old else "w", encoding="utf-8"))
+            opened = os.fstat(out.fileno())
             if old:
-                opened = os.fstat(out.fileno())
-                if (opened.st_nlink != 1 or not os.path.samestat(opened, old[0])
-                        or not os.path.samestat(opened, at.lstat()) or out.read() != old[1]):
+                if not dest.regular(opened) or not os.path.samestat(opened, old[0]) or out.read() != old[1]:
                     raise Trouble(f"{at} changed and was left alone")
                 out.seek(0)
+            origin.verify(source[0])
+            dest.verify(old[0] if old else opened)
             out.write(text)
             out.truncate()
             if not old and hasattr(os, "fchmod"):

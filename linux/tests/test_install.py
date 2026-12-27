@@ -582,6 +582,119 @@ def test_login_rechecks_before_refresh(tmp_path, monkeypatch, swap):
         assert moved.read_text() == old
 
 
+@pytest.fixture
+def linked_login(tmp_path, monkeypatch):
+    from terp import login
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(login, "PACKAGED", tmp_path / "system")
+    menu, dest = tmp_path / "share/applications" / login.NAME, login.file()
+    for at in (menu, dest):
+        at.parent.parent.mkdir()
+        real = tmp_path / "my dotfiles" / at.parent.name
+        real.mkdir(parents=True)
+        at.parent.symlink_to(os.path.relpath(real, at.parent.parent), target_is_directory=True)
+    menu.write_text("[Desktop Entry]\nExec=terppilot\nX-TerpPilot=yes\n")
+    return menu, dest
+
+
+def test_login_in_linked_user_directories(linked_login):
+    from terp import login
+    menu, dest = linked_login
+    login.set_on(True)
+    assert login.is_on() and "Exec=terppilot --quiet" in dest.read_text()
+    menu.write_text(menu.read_text().replace("terppilot", "/updated/terppilot"))
+    login.set_on(True)
+    assert "Exec=/updated/terppilot --quiet" in dest.read_text()
+    menu.unlink()  # switching off only needs the user's enabled login entry
+    login.set_on(False)
+    assert not login.is_on() and not dest.exists() and dest.parent.is_symlink()
+
+
+@pytest.mark.parametrize("source", [True, False], ids=["menu", "login"])
+@pytest.mark.parametrize("unsafe", ["hardlink", "linked file", "world writable"])
+def test_login_linked_parent_still_protects_other_files(linked_login, tmp_path, source, unsafe):
+    from terp import login, core
+    menu, dest = linked_login
+    owned = menu.read_text()
+    at = menu if source else dest
+    at.write_text(owned)
+    other = tmp_path / "other"
+    if unsafe == "hardlink":
+        other.hardlink_to(at)
+    elif unsafe == "linked file":
+        at.rename(other)
+        at.symlink_to(other)
+    else:
+        at.parent.chmod(0o777)
+    assert not login.is_on()
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    if not source and unsafe != "world writable":
+        login.set_on(False)
+    assert at.read_text() == owned and (not source or not dest.exists())
+    if unsafe != "world writable":
+        assert other.read_text() == owned
+
+
+@pytest.mark.parametrize("change", ["disable", "refresh", "menu", "replace file"])
+def test_login_link_retargeted_after_read(linked_login, tmp_path, monkeypatch, change):
+    from terp import login, core
+    menu, dest = linked_login
+    dest.write_text(menu.read_text().replace("terppilot", "/previous/terppilot"))
+    at = menu if change == "menu" else dest
+    old, original = at.read_text(), dest.read_text()
+    first = at.resolve()
+    second = tmp_path / "replacement" / at.name
+    second.parent.mkdir()
+    second.write_text(old)
+    read = login._entry
+
+    def retarget(*args):
+        entry = read(*args)
+        if entry and entry[1] == old:
+            if change == "replace file":
+                second.replace(at)
+            else:
+                at.parent.unlink()
+                at.parent.symlink_to(second.parent, target_is_directory=True)
+        return entry
+
+    monkeypatch.setattr(login, "_entry", retarget)
+    with pytest.raises(core.Trouble):
+        login.set_on(change in ("refresh", "menu"))
+    assert dest.read_text() == original
+    if change != "replace file":
+        assert at.resolve() == second and first.read_text() == second.read_text() == old
+
+
+@pytest.mark.parametrize("mismatch", ["link", "directory", "entry"])
+def test_login_rejects_mixed_owners(linked_login, monkeypatch, mismatch):
+    from terp import login, core
+    menu, dest = linked_login
+    old = menu.read_text()
+    dest.write_text(old)
+    real = os.stat
+
+    def mixed(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if ((mismatch == "entry" and path == login.NAME and kwargs.get("dir_fd") is not None)
+                or (path == dest.parent and mismatch == ("link" if stat.S_ISLNK(info.st_mode) else "directory"))):
+            fields = list(info)
+            fields[stat.ST_UID] += 1
+            return os.stat_result(fields)
+        return info
+
+    if mismatch == "link":
+        monkeypatch.setattr(Path, "lstat", lambda path: mixed(path, follow_symlinks=False))
+    else:
+        monkeypatch.setattr(os, "stat", mixed)
+    assert not login.is_on()
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    assert dest.read_text() == old
+
+
 def test_update(tmp_path):
     """A copy made with git gets what is new, and one with changes of its own is left alone."""
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
