@@ -277,6 +277,25 @@ import Testing
         #expect(s.rows[3].value.isEmpty)
     }
 
+    @Test func aPrematureFormReportCanBeRepairedButNeverResetsTheLimit() async {
+        let end = #"{"do":"done","expect":[{"id":3,"value":"Ada"}]}"#
+        for mistakes in [0, 2] {
+            let s = form(3)
+            var attempts = [edits[0], edits[2], end]
+            if mistakes > 0 { attempts.append(wrongID) }
+            attempts.append(edits[1])
+            if mistakes > 0 { attempts.append(wrongID) }
+            let (p, b) = pilot(Desk(s), attempts + [end])
+            let o = await p.run("Fill all 3 rows with Ada.")
+            #expect(s.rows.allSatisfy { $0.value == "Ada" })
+            if mistakes == 0 {
+                #expect(o?.status == .done && b.asked.count == 5)
+            } else {
+                #expect(o?.status == .unproven && b.asked.count == 6)
+            }
+        }
+    }
+
     @Test func aRepairedPlanStillCannotPause() async {
         let s = form(), (p, b) = pilot(Desk(s), [wrongID] + stalled)
         let result = await p.run(goal, direct: true)

@@ -2855,7 +2855,12 @@ public final class Pilot: @unchecked Sendable {
             if let fill, trouble == nil, kind == "done" || kind == "answer" {
                 guard let s = screen, (try? s.read()) != nil, desktop.current()?.key == s.key else { return changedForm() }
                 try check()
-                trouble = progress.missingField(fill, on: s)
+                if let missing = progress.missingField(fill, on: s) {
+                    // A partial form disproves completion, even when the
+                    // model's own check for the last field already passes.
+                    failed = true
+                    trouble = missing
+                }
             }
             if kind == "done", trouble == nil, halves, one {
                 halves = false; asked = "only one step was done so far, and the goal has more than one part. Do the rest now. If that step was all of it, end the same way again"
