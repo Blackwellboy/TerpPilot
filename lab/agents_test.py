@@ -234,6 +234,70 @@ def stop_before_dispatch(at, restart=False, ordinary=False):
         a.close()
 
 
+def background_briefing(at):
+    """Local Stop spares a briefing in progress, but it still needs its own yes."""
+    from unittest.mock import patch
+
+    h = Host("Brief Receipts in Codex on what Claude did.")
+    h.terppilot = SimpleNamespace(halted=False, window=None)
+    h.s = SimpleNamespace(epoch=1, terppilot=h.terppilot)
+    ad = App("codex", [("x1", "Receipts", IDLE, 10, "idle")])
+    source = App("claude", [("c1", "Cart", IDLE, 12, "idle")])
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(h, Hub({"claude": source, "codex": ad}))
+    a.private, a.session_rules = lambda *args: False, lambda: ()
+    started, release, workers = threading.Event(), threading.Event(), []
+    report = "Briefing on Cart\nGoal: a discount.\nChanged: cart.py.\nTests: not run."
+    text = "" if at == "brief" else "Check the discount."
+    message = "\n\n".join(filter(None, (text, report)))
+
+    def pack(conv, folder):
+        workers.append(threading.current_thread())
+        started.set()
+        assert release.wait(4) and conv["id"] == "c1"
+        return report, None
+
+    def approve(what, item="", many=(), **kwargs):
+        h.asked.append((what, many, list(ad.sent)))
+        if at == "approval":
+            a.stop()
+        elif at == "foreground":
+            h.s.epoch += 1   # a new job already cleared halted
+            a.letgo()
+        return at != "decline"
+
+    try:
+        with patch.object(a, "pack", pack), patch.object(h, "approve", approve), \
+                patch.object(a, "book"), patch.object(a, "follow"), patch.object(a, "seen", return_value="landed"):
+            if at == "foreground":
+                # A step containing the same pack is still an ordinary foreground request.
+                request = dict(act="ask", to=["Receipts"], text=text, pack=report)
+                h.terppilot.halted = True
+                fails(lambda: a.serve(request))
+                assert not h.asked and not ad.sent
+                h.terppilot.halted = False
+                fails(lambda: a.serve(request))  # local Stop during approval
+            else:
+                a.serve({"act": "brief", "from": "Cart", "to": "Receipts", "text": text})
+                assert started.wait(4)
+                if at == "writing":
+                    a.stop()
+                else:
+                    h.s.epoch += 1
+                    h.terppilot.halted = True
+                    a.letgo()
+                release.set()
+                workers[0].join(4)
+                assert not workers[0].is_alive() and not a.writing
+            card = ("Send this to Receipts in Codex", [line for line in message.splitlines() if line], [])
+            assert h.asked == ([] if at == "writing" else [card]), (at, h.asked, h.spoken, h.logged)
+            expected = [("x1", message, ME, agents.ASKED if text else NOTE)] if at in ("accept", "brief") else []
+            assert ad.sent == expected and not source.sent and not a.kept, (at, ad.sent, h.spoken)
+    finally:
+        release.set()
+        a.close()
+
+
 def stop_by_task():
     from unittest.mock import patch
     from agent_connect.adapters import claude as adapter
@@ -248,6 +312,8 @@ def stop_by_task():
                 stop_before_dispatch(at, restart, ordinary)
         stop_before_dispatch("uninterrupted", ordinary=ordinary)
     stop_before_dispatch("background")
+    for at in ("accept", "brief", "decline", "writing", "approval", "foreground"):
+        background_briefing(at)
     assert not words.is_stop(raw) and not any(begun.stops(raw))
     assert words.is_stop("Stop") and begun.stops("Stop")[1]
     with patch.object(agents.parts, "stays", return_value=True):

@@ -1497,12 +1497,19 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             task = STOP_TASK.fullmatch(str(names[0]).lower())
             if task and text.lower().rstrip(".") in ("stop", "stop " + task["work"]):
                 return self.request_stop(task)
-        cancelled = self.local_cancellation()
+        dispatch_turn, cancelled = self.turn, self.local_cancellation()
         quoted = str(step.get("pack") or "") or (self.quote(step["from"]) if step.get("from") else "")
+        return self.send_to_chats(act, names, text, quoted, window, dispatch_turn, cancelled)
+
+    def send_to_chats(self, act, names, text, quoted, window, dispatch_turn, cancelled):
+        """Ordinary sends belong to the current request. Briefings have their own lifetime.
+        Both still need a current destination, approval and the same agent generation."""
+        if self.turn != dispatch_turn or cancelled():
+            raise ChangedThread()
         text = "\n\n".join(x for x in (text, quoted) if x)
         if not text:
             raise pc.Trouble("there is nothing to send yet; what should I tell them?")
-        found, shut, unclear, dispatch_turn = {}, {}, [], self.turn       # all known before any is written to
+        found, shut, unclear = {}, {}, []       # all known before any is written to
         for n in names:
             try:
                 c = dict(self.find(n, reach=True, window=window))   # an adapter can reuse its row during approval
@@ -1534,7 +1541,11 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 raise ChangedThread()
             with agentlog.asking() as asks[k]:
                 self.allow(text, c["title"], c["app"], bool(quoted), his[k])
-        asked = {n: self.allow(text, n, e.app, bool(quoted), False if e.app == "t3" or self.by_pull([n], text=text) else None) for n, e in shut.items()}
+        asked = {}
+        for n, e in shut.items():
+            if self.turn != dispatch_turn or cancelled():
+                raise ChangedThread()
+            asked[n] = self.allow(text, n, e.app, bool(quoted), False if e.app == "t3" or self.by_pull([n], text=text) else None)
         if self.turn != dispatch_turn or cancelled():
             raise ChangedThread()
         had = self.partly[1] if self.partly and self.partly[0] == text and time.time() - self.partly[2] < 60 else set()
@@ -1640,7 +1651,9 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                     if turn == self.turn:
                         out.append(self.new(dict(app=n, text=f"{text}\n\n{pack}".strip(), title=f"Takes over {short(conv['title'])}", folder=str(folder or ""), pack=True)))
                 if (rest := [n for n in names if n not in fresh]) and turn == self.turn:
-                    out.append(self.serve(dict(act="ask" if text else "send", to=rest, text=text, pack=pack)))
+                    # Only this worker, never a field in a planner's step, may
+                    # detach a briefing from the current foreground request.
+                    out.append(self.send_to_chats("ask" if text else "send", rest, text, pack, None, turn, self.off.is_set))
                 if out:
                     self.host.say(". ".join(out) + ".")
             except (pc.Trouble, ConnectError) as e:
