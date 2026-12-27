@@ -36,6 +36,7 @@ WAITS = re.compile(r"\W*(?:please wait|one moment|(?:loading|saving|sending|subm
 COMMITS = re.compile(r"\b(?:save|add|create|send|submit|post|publish|book|order|pay|buy|confirm|register|sign up|upload|import|apply|insert|duplicate|delete|remove|invite|reply|share)\b", re.I)
 HARMLESS = re.compile(r"\b(?:more|next|previous|back|forward|open|show|view|expand|collapse|menu|refresh|reload|search|close|dismiss|cancel|play|pause|zoom|scroll)\b", re.I)
 SILENT = re.compile(r"\b(?:copy|play|pause|mute|unmute|next|previous|volume|print|refresh|reload|bold|italic|underline)\b", re.I)
+FILE_BUSY = re.compile(r"not saved[.:!] (?:the )?file (?:is|was) (?:busy|locked|in use)[.!]?(?: (?:please )?(?:press save|try) again[.!]?)?", re.I)
 
 
 def bad(t: str) -> bool:
@@ -58,6 +59,25 @@ class Press:
         self.told: set[str] = set()     # what was passed on already
         self.no: str | None = None      # the last thing that read like a no
         self.silent, self.commits = bool(SILENT.search(self.name)), bool(COMMITS.search(self.name))
+        self.save = self._save_target(s, row) if step.act == "click" and row and self.kind == "button" else None
+
+    @staticmethod
+    def _save_target(s: Screen, row: Row) -> tuple | None:
+        if (not re.fullmatch(r"save(?: changes| file| sign-up)?", flat(row.name), re.I)
+                or s.is_browser or s.url or row.web or row.secret or not row.enabled or s.dialog is not None
+                or s.partial or hasattr(s, "bare")):
+            return None
+        return (s.key, s.pid, s.app, s.title, row.id,
+                tuple((r.id, r.kind, r.looks) for r in s.rows if r.kind != "text"))
+
+    def reported_busy_file(self) -> bool:
+        return any(FILE_BUSY.fullmatch(message) for message in self.told)
+
+    def refused_save(self, s: Screen, row: Row | None) -> bool:
+        """A new, still visible status, not a field value or another page."""
+        return bool(self.save and row and self._save_target(s, row) == self.save
+                    and self.no and FILE_BUSY.fullmatch(self.no) and self._fresh(s) == [self.no]
+                    and self.complaint(s) == self.no)
 
     @staticmethod
     def _texts(s: Screen) -> list[str]:
