@@ -286,7 +286,8 @@ public enum Reflexes {
     private static let sourceIn = #"\b(?:in|inside|from|through|across|within|under) "#
     // A leading "search for" already introduces the topic, as in
     // "search for piano notes for beginners".
-    private static let searchWithin = Rule(#"\#(sourceFirst)\#(sourceName)\#(localSource) for\b"#)
+    private static let searchWithin = Rule(#"\#(sourceFirst)\#(sourceName)\#(localSource)(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){0,5})? for\b"#)
+    private static let noteApp = Rule(#"\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b"#)
     private static let localQuery = Rule(
         #"\#(sourceIn)(?!history$)\#(sourceName)\#(localSource)\b|"#
         + #"(?:\#(sourceFirst)|\bon )(?:my|our|this|that|these|those|local|saved|private) \#(sourceName)\#(localSource)\b|"#
@@ -858,7 +859,7 @@ public enum Reflexes {
         let site = [m[1], m[3], m[5], m[7], m[8]].compactMap { $0 }.first
         if exactly == nil, m[1] == nil, m[8] == nil {
             let topic = Words.joined(what)
-            if localQuery.has(topic) || m[4] != nil && searchWithin.has(topic) { return nil }
+            if localQuery.has(topic) || site == nil && noteApp.has(topic) || m[4] != nil && searchWithin.has(topic) { return nil }
         }
         if exactly == nil, question.has(Words.joined(what)) || what.split(separator: " ").count > 12 || itself.contains(Words.joined(what)) { return nil }      // an answer is wanted, not results
         let rows = screen == nil ? [] : look()               // first, or the address is the one of the tab before

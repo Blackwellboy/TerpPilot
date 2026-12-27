@@ -39,6 +39,9 @@ import Testing
         "Search for rent in the notes I took yesterday",
         "Search for Apollo in the Project Atlas logs",
         "Search for rent in Apple Notes",
+        "Search for Project Canary on Apple Notes",
+        "Search meeting notes from yesterday for Project Canary",
+        "Search in my handwritten meeting notes for Project Canary",
         "Search yesterday's logs for Apollo",
         "Search yesterday’s logs for Apollo",
         "Search for rent in Safari history on Google",
@@ -52,6 +55,7 @@ import Testing
     @Test(arguments: [
         ("Search history of Rome", "history of Rome"),
         ("Search for great moments in history", "great moments in history"),
+        ("Search for meeting notes templates", "meeting notes templates"),
         ("Search log cabins", "log cabins"),
         (#"Search for "rent in saved notes""#, "rent in saved notes"),
         ("Search “the log for Project Canary”", "the log for Project Canary")
@@ -65,7 +69,7 @@ import Testing
         #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
     }
 
-    @Test(arguments: ["lectures on databases", "piano notes for beginners"])
+    @Test(arguments: ["lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
     func anOrdinaryTopicCanStillChooseADestinationAtTheEnd(_ words: String) async {
         let goal = "Search for " + words + " on YouTube"
         let url = "https://www.youtube.com/results?search_query=" + Reflexes.query(words)
