@@ -40,11 +40,18 @@ PLAIN = set("this that these those with from into onto then them they have what 
 NOTE_APP = re.compile(r"\b(?:obsidian|onenote|notion|evernote|notepad(?:\+\+| plus plus)?)(?![\w+])")
 NOTES = re.compile(r"\b(?:notes?|notepad)\b")
 NOTE_AT = re.compile(r"\b(?:use|using|from|in|into|to|on|with|against|compare|check|and|versus|vs) (?:the |my |our |that |this )?$")
+# "Don't look at or use my notes" binds both verbs to the same object.
+# A change of subject ("don't send it and use my notes") ends that scope.
+_NOTE_VERB = (r"(?:use|using|read(?:ing)?|check(?:ing)?|consult(?:ing)?|include|including|look(?:ing)?|"
+              r"open(?:ing)?|access(?:ing)?|refer|referring|rely(?:ing)?|pull(?:ing)?|search(?:ing)?|"
+              r"quote|quoting|retrieve|retrieving|fetch(?:ing)?|browse|browsing|scan|scanning)")
+_NOTE_PREP = r"(?:from|in|at|to|on|of|through|into|up)"
 OMIT_NOTE = re.compile(r"\b(?:not|never|don['’]?t|without|ignore|skip|avoid|except|exclude|excluding|leave out|instead of|no) "
-                       r"(?:(?:want|need) (?:you )?to )?"
-                       r"(?:(?:use|using|read|reading|check|checking|consult|consulting|include|including|look|looking|open|opening|access|accessing|refer|referring|rely|relying|pull|pulling) )?"
+                       r"(?:(?:(?:want|need) (?:you )?)?to )?(?:ever )?"
+                       rf"(?:{_NOTE_VERB}(?: {_NOTE_PREP})?(?:, (?:and |or )?| (?:and|or|nor) )){{0,3}}"
+                       rf"(?:{_NOTE_VERB} )?"
                        r"(?:(?:anything|(?:any |the )?(?:text|data|information|content|details)) (?:taken )?)?"
-                       r"(?:(?:from|in|at|to|on|of) )?(?:(?:all|any|either) (?:of )?)?"
+                       rf"(?:{_NOTE_PREP} )?(?:(?:all|any|either) (?:of )?)?"
                        r"(?:(?:the|my|our|that|this|these|those) (?:(?!(?:and|or|but|then|use|read) )\w+ ){0,2}?)?"
                        rf"(?={NOTE_APP.pattern}|{NOTES.pattern})")
 NOTE_BREAK = re.compile(r"[.;!?]|\b(?:but|instead|then)\b|(?:,|\band) (?:use|read|check|consult|compare)\b")

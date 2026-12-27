@@ -194,7 +194,12 @@ def note_sources():
                  "I do not want you to read anything in OneNote", "Use no notes to answer this",
                  "Answer without reading the content of my notes"):
         expect(text, [])
+    expect("Don't look at or use my Obsidian notes", [])
+    expect("Do not read or quote my Obsidian notes", [])
+    expect("Answer this without opening or searching my Obsidian notes", [])
     check("excluded notes do not even list other windows", not visits, visits)
+    expect("Read or quote my Obsidian notes", [3])
+    expect("Use my OneNote notes, but don't send or post the draft", [7])
     expect("Use my OneNote notes, not my Obsidian notes", [7])
     expect("Use my OneNote notes to answer this, but do not use my Obsidian notes", [7])
     expect("Do not use my Obsidian notes, use my OneNote notes", [7])
@@ -365,6 +370,10 @@ def note_planner(history_only=False):
     case("a malformed window step cannot bypass the exclusion", 1, dict(do="peek", window=[3]))
     case("a near window changed owners", 1, dict(do="window", window=2), replace=True)
     case("the named source and unrelated foreground are still available", 1, expected=(ordinary, allowed))
+    draft = "Use my OneNote notes to list the deadlines, then draft a reply"
+    for ending in (". Do not use my Obsidian notes.", ". Don't look at or use my Obsidian notes.",
+                   ". Do not read or quote my Obsidian notes.", " without opening or searching my Obsidian notes."):
+        case("multi-step request: " + ending.lstrip(". "), 1, request=draft + ending, expected=(ordinary, allowed))
     case("the allowed note in front", 2, expected=(allowed,))
     case("an unrelated request in the editor", 1, request="What is this?", expected=(ordinary,))
 
