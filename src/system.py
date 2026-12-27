@@ -746,6 +746,13 @@ def named_note(text):
             return title, folder
 
 
+class FilenameSearch(dict):
+    """Only quick can supply the spoken clause. Keep it out of the recorded step."""
+    def __init__(self, clause):
+        super().__init__(do="sys", act="filenames")
+        self.clause = clause
+
+
 class Files:
     """What is in his usual folders, kept in memory. Windows says which folder changed, and only that one is looked at again."""
     ask = None                                  # a test can put a stand-in here for the question to the Windows index
@@ -890,6 +897,9 @@ class Files:
     def filenames(self, query):
         """A bounded look at names already in memory. No index query, disk refresh or content fallback."""
         terms = tidy.wanted(query)
+        # A requested extension belongs at the end. A version like "v2.0"
+        # or a period inside a phrase is still a partial name.
+        suffix = ending[0].casefold() if (ending := re.search(r"\.(?!\d+$)[\w-]+$", query)) else ""
         with self.lock:
             folders = list(itertools.islice(self.dirs.items(), 10_000))
             partial = len(folders) < len(self.dirs) or bool(self.dirty or self.rest) or any(not e.is_set() for e in self.ready.values())
@@ -904,7 +914,7 @@ class Files:
                 if ext == "folder" or name.startswith(".") or name == "Thumbs.db":
                     continue
                 low = name.casefold()
-                if terms and all(t in low for t in terms) and words.same_numbers(query, name):
+                if terms and low.endswith(suffix) and all(t in low for t in terms) and words.same_numbers(query, name):
                     hits.append(f"{name} in {os.path.basename(folder)}")
         return hits, partial
 
@@ -2380,8 +2390,17 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         """Only the user's current request supplies the terms. The list is informational, never a file selection."""
         job = self.host.terppilot
         goal = getattr(job, "goal", "").strip()
-        local = reflex.local_files(goal)
-        if not local or (self.host.said or "").partition(" user:")[0].strip() != goal:
+        clause = step.clause.strip() if isinstance(step, FilenameSearch) else ""
+        if not clause or getattr(job, "guest", False) or (self.host.said or "").partition(" user:")[0].strip() != goal:
+            raise Trouble("Ask to search your computer for a filename.")
+        # A prior quick action can leave just the final search. Don't take
+        # an arbitrary substring, a quoted instruction or a model's terms.
+        if clause != goal:
+            parts = reflex.parts(goal)
+            if len(parts) < 2 or clause != parts[-1].strip():
+                raise Trouble("Ask to search your computer for a filename.")
+        local = reflex.local_files(clause)
+        if not local:
             raise Trouble("Ask to search your computer for a filename.")
         self.found, self.every, self.files.stopped = [], [], False
         if getattr(job, "halted", False):
@@ -2389,8 +2408,12 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         query, web = local
         if web:
             return "I kept that off the web. Ask for a local filename or make a separate web search."
-        if not tidy.wanted(query) or len(query) > 160 or len(query.split()) > 12 or len(reflex.parts(goal)) != 1:
+        if not tidy.wanted(query) or len(query) > 160 or len(query.split()) > 12 or len(reflex.parts(clause)) != 1:
             return 'Give a short filename, like "search my computer for invoice 42".'
+        # plain() keeps a quoted extension but turns an unquoted dot into a space.
+        stem, _, end = query.rpartition(" ")
+        if stem and re.search(rf"(?<=\w)\.{re.escape(end)}(?=\s|[.!?]*$)", clause, re.I):
+            query = stem + "." + end
         hits, partial = self.files.filenames(query)
         more = " This list is incomplete." if partial else ""
         if hits:
@@ -3373,8 +3396,9 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         t = " ".join(text.split())
         if t.startswith(("search ", "look ")):
             raw = getattr(self.host, "hummed", "")
-            if reflex.local_files(raw if raw and reflex.plain(raw) == t else t):
-                return dict(do="sys", act="filenames")
+            clause = raw if raw and reflex.plain(raw) == t else t
+            if reflex.local_files(clause):
+                return FilenameSearch(clause)
         if not t or len(t) > 110:
             return None
         if done := self.kept["done"]:
