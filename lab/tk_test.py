@@ -146,7 +146,9 @@ def popup_checks():
     offer = tkmenu.Offer(menu.opener, items, time.monotonic() + 45)
     once = "Activate Wrap lines once in Options"
     for i, goal in ((0, "Uncheck Wrap lines"), (1, "Turn off Fast"), (1, once), (2, once),
-                    (0, "Activate Wrap lines once in View"), (0, once + " and again")):
+                    (0, "Activate Wrap lines once in View"), (0, once + " and again"),
+                    (1, "Activate Fast in Options"), (2, "Activate Slow in View"),
+                    (2, "Activate Slow in Options and again"), (2, "Activate Slo in Options")):
         try:
             offer.setting(i, goal)
         except tkmenu.Unconfirmed:
@@ -154,6 +156,8 @@ def popup_checks():
         else:
             check("only the user's exact activation can proceed to approval", False, (i, goal))
     check("activation names the exact checked item and opener", offer.setting(0, once) == "activate")
+    check("an exact unchecked activation follows ordinary approval",
+          offer.setting(2, "Activate Slow in Options") is None and offer.setting(2, "Please activate Slow once under Options.") is None)
     cleared = offer._replace(items=(("Wrap lines", True, 18, 0x100, side), *items[1:]))
     check("only the bound mark can change on readback", offer.cleared(0, cleared)
           and not offer.cleared(0, offer) and not offer.cleared(0, cleared._replace(opener=(6, "Other")))
@@ -244,6 +248,9 @@ def menu_checks(t, L, run, where):
         check(f"{how} during the last OCR read: no Enter and the menu closes",
               reads == 3 and unchanged() and (how != "stop" or r["status"] == "stopped"), r)
 
+    r = select("Fast", "Activate Fast in Options", yes=False)
+    check("an ordinary activation offers a choice and honors No",
+          r["status"] == "declined" and len(r["asked"]) == 1 and "Fast" in r["asked"][0] and unchanged(), r)
     r = select("Fast", "Turn on Fast")
     check("an ordinary command is no proof of an unchecked setting", r["status"] == "ask" and not r["asked"] and unchanged(), r)
     t.menu("settings")
@@ -295,6 +302,10 @@ def menu_checks(t, L, run, where):
         check(f"the exact {word} command, once with approval", unchanged() and r["status"] == "done"
               and r["S"]["menu"] == word and len(r["asked"]) == 1 and word in r["asked"][0]
               and len(r["steps"]) == 1 and r["steps"][0].get("path") == [word], r)
+    r = select("Slow", "Activate Slow in Options")
+    count += 1
+    check("activate an ordinary command once with approval", unchanged() and r["status"] == "done"
+          and len(r["asked"]) == 1 and "Slow" in r["asked"][0] and r["S"]["menu"] == "Slow", r)
     check("no menu kept the keyboard or moved the mouse", until(lambda: tk.chords.focus(t.hwnd) is None and where() == before))
 
 

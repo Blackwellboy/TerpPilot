@@ -77,6 +77,8 @@ class Offer(NamedTuple):
         def asks(action):
             return re.fullmatch(rf"(?:please )?(?:{action})(?: (?:in|under) {title})?", words)
         if re.match(r"(?:please )?activate\b", words):
+            if not state & CHECKED and asks(rf"activate {leaf}(?: once)?"):
+                return None                     # ordinary command, still requires approval
             if state & CHECKED and re.fullmatch(rf"(?:please )?activate {leaf} once in {title}", words):
                 return "activate"
             raise Unconfirmed("I couldn't match that request to the selected item and its menu. I left it alone.")
