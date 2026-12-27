@@ -3398,6 +3398,9 @@ class TerpPilot:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
                         prior = progress.before(self.window, step, goal, mode) if progress and not game else None
+                        if prior and progress.already_inserted(goal, step, prior, actions):
+                            self.drop()
+                            return finish("ask", "I stopped before repeating that edit. Should I add the text again?")
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
@@ -3835,6 +3838,9 @@ class TerpPilot:
                 advanced = progress.update(self.window, len(self.steps) > had, told, repairs, game)
                 if not (advanced or game or mode or trouble or told) and len(self.steps) == had + 1:
                     advanced = progress.checked_clock(self.window, actions)
+                if advanced and actions and not (game or trouble):
+                    if progress.repeated_insertions(self.window, actions) and len(actions) == len(self.steps) - had:
+                        advanced = False
                 if advanced:
                     if actions and not trouble and not game:
                         progress.extend(calls, self.window, actions, goal, mode)

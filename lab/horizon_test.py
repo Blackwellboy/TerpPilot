@@ -597,6 +597,77 @@ class Turns(unittest.TestCase):
         w.rows[1]["is_password"] = True
         self.assertIsNone(progress.before(w, step, WORK, ""))
 
+    def append_run(self, goal, edits, typing=False):
+        # Keep the original field snapshots intact for the final checks.
+        w = rig.Page(*(dict(role="Edit", label=f"Caption {i}", value="Draft", focused=i == 1)
+                       for i in range(1, max(i for i, _ in edits) + 1)), url="https://practice.invalid/notes")
+        def write(row, value):
+            w.did.append((row["id"], value))
+            w.rows = {**w.rows, row["id"]: dict(row, value=value)}
+        w.set = write
+        w.write = lambda text, lines: w.add(w.cursor(), text)
+        wanted = {i: "Draft" for i in w.rows}
+        for i, text in edits:
+            wanted[i] += text
+        def plan(prompt):
+            n = len(p.brain.prompts) - 1
+            if n < len(edits):
+                i, text = edits[n]
+                use_type = n % 2 if typing == "both" else typing
+                step = dict(do="type", text=text) if use_type else dict(do="set", id=i, value=text, add=True)
+                return [step, dict(do="look")]
+            return [dict(do="done", expect=[dict(id=i, value=value) for i, value in wanted.items()])]
+        p, d = planner(w, plan)
+        p.brain.max_calls = len(edits) + 1
+        with patch.object(horizon, "MOST", 12):
+            result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+        return result, w, wanted
+
+    def test_repeated_appends_do_not_renew_the_limit_with_a_growing_field(self):
+        for typing, cycle in ((False, [" Intro"]), (False, [" Intro", " End"]), (True, [" Intro"]), ("both", [" Intro", " Outro"])):
+            with self.subTest(typing=typing, cycle=cycle):
+                edits = [(1, cycle[n % len(cycle)]) for n in range(15)]
+                r, w, _ = self.append_run("Add the caption to my notes.", edits, typing)
+                self.assertLessEqual(r["calls"], 12)
+                self.assertIn(r["status"], ("ask", "unverified"))
+                self.assertNotIn("proof", r)
+                self.assertGreaterEqual(len(w.did), len(cycle))
+                self.assertEqual(w.rows[1]["value"], "Draft" + "".join(t for _, t in edits[:len(w.did)]))
+
+    def test_distinct_appends_or_targets_can_cross_the_limit(self):
+        lines = [(1, f" Line {i}.") for i in range(1, 16)]
+        fields = [(i, " edited") for i in range(1, 16)]
+        for typing, edits in ((False, lines), (True, lines), (False, fields)):
+            with self.subTest(typing=typing, fields=edits is fields):
+                goal = "Append edited to every caption" if edits is fields else "Append each line to my notes"
+                r, w, wanted = self.append_run(goal, edits, typing)
+                self.assertEqual((r["status"], r["calls"], len(w.did)), ("done", 16, 15), r["say"])
+                self.assertEqual({i: row["value"] for i, row in w.rows.items()}, wanted)
+
+    def test_queued_duplicate_does_not_append_twice(self):
+        w = rig.Page(dict(role="Edit", label="Caption", value="Draft", focused=True), url="https://practice.invalid/notes")
+        def write(row, value):
+            w.did.append(value)
+            w.rows = {1: dict(row, value=value)}
+        w.set = write
+        w.write = lambda text, lines: w.add(w.cursor(), text)
+        def plan(prompt):
+            if len(p.brain.prompts) == 1:
+                return [dict(do="set", id=1, value=" Intro", add=True), dict(do="type", text=" Intro"), dict(do="look")]
+            return [dict(do="done", expect=[dict(id=1, value="Draft Intro")])]
+        p, d = planner(w, plan)
+        result = p.run("Add the caption once.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual(w.did, ["Draft Intro"])
+        self.assertIn(result["status"], ("ask", "done"))
+
+    def test_one_append_does_not_land_twice(self):
+        for typing in (False, True, "both"):
+            r, w, _ = self.append_run("Add the caption to my notes once.", [(1, " Intro")] * 4, typing)
+            self.assertEqual(w.rows[1]["value"], "Draft Intro")
+            self.assertEqual(len(w.did), 1)
+            self.assertEqual(r["status"], "ask")
+            self.assertNotIn("proof", r)
+
     def test_noise_does_not_turn_repeated_edits_or_presses_into_progress(self):
         for kind in ("ignored", "toggle", "click"):
             with self.subTest(kind=kind), patch.object(horizon, "MOST", 12):
@@ -3973,6 +4044,54 @@ class ManagementRecovery(unittest.TestCase):
         self.poll(True, claude=2, codex=0)
 
 
+class SessionAging(unittest.TestCase):
+    """Cross the adapter's actual freshness boundary between two polls."""
+    def setUp(self):
+        from agent_connect import core
+        finished = 1_900_000_000
+        self.before = finished + core.FRESH - 5
+        self.enterContext(patch.object(core, "time", Fake(time=lambda: self.now)))
+        self.other = dict(id="other", state="working", updated=finished)
+        def look(wait):
+            old = dict(id="old", state=core.rest_state(finished), updated=finished)
+            return [dict(app="claude", ok=True, rows=[old, dict(self.other)])]
+        part = Fake(known=[], fresh=0., look=look)
+        self.s = Fake(host=Fake(addons={"agents": part}), epoch=1, pending=False, dictation=Fake(on=False),
+                      terppilot=Fake(steps=[], written=str), push=lambda **kw: None)
+
+    def start(self, goal):
+        self.now = self.before
+        self.other.update(state="working")
+        self.s.standing = horizon.Watch(1, goal, "sessions", self.s)
+        return self.s.standing
+
+    def poll(self):
+        self.now += 10
+        self.s.jobs = Fake(get=Mock(side_effect=[queue.Empty, None]), empty=lambda: True)
+        return self.s.standing.next_job(self.s)
+
+    def test_only_aging_then_a_real_question(self):
+        for goal in (SESSIONS, "Watch all my sessions until I say stop"):
+            with self.subTest(goal=goal):
+                watch = self.start(goal)
+                self.assertIsNone(self.poll())
+                self.assertIsNone(self.poll())
+                self.other.update(state="needs_you")
+                self.assertEqual(self.poll(), (1, goal, [], watch))
+                self.assertFalse(watch.error)
+                if watch.local_alerts:
+                    self.assertIn("needs you", watch.announcement)
+
+    def test_aging_does_not_hide_a_simultaneous_change(self):
+        for state in ("needs_you", "idle"):
+            with self.subTest(state=state):
+                watch = self.start(SESSIONS)
+                self.other.update(state=state)
+                self.assertEqual(self.poll(), (1, SESSIONS, [], watch))
+                self.assertFalse(watch.error)
+                self.assertEqual(watch.due, {"claude"} if state == "needs_you" else set())
+
+
 class Calls(unittest.TestCase):
     def begin(self, w, plan):
         s = session(w, plan)
@@ -4459,6 +4578,33 @@ class Calls(unittest.TestCase):
                 self.assertEqual(x.actions, [action])
                 self.assertEqual(len(x.calls), 2)
                 s.stop()
+
+    def test_aging_does_not_call_an_offline_planner(self):
+        state, reads = "done", []
+        def look(wait):
+            row = dict(app="claude", id="one", state=state, updated=1)
+            reads.append(row["state"])
+            return [dict(app="claude", ok=True, rows=[row])]
+        def plan(text):
+            if state == "idle":
+                raise app.line.Away(("test", "test.invalid", 443))
+            return "look wait\n"
+        self.enterContext(patch.object(app.line, "reaches", return_value=False))
+        s = self.begin(Stage(), plan)
+        s.host.addons["agents"] = Fake(known=[], fresh=0., look=look)
+        prompts = s.terppilot.brain.prompts
+        s.jobs.put((s.epoch, SESSIONS, [], None))
+        self.until(s, lambda: s.standing)
+        watch = s.standing
+        state = "idle"
+        self.until(s, lambda: not s.standing or reads.count("idle") >= 2)
+        self.assertEqual(len(prompts), 1)
+        self.assertIs(s.standing, watch)
+        state = "needs_you"
+        self.until(s, lambda: s.standing is not watch)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("1 waiting", s.standing.line)
 
     def test_completing_one_session_does_not_end_the_watch(self):
         w = Stage()

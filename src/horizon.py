@@ -642,9 +642,13 @@ class Watch:
         """Clearing A while B still waits is not another question from B.
         Other apps and older rows identify a new question by its timestamp."""
         added = after - before
-        prior = {key: ids for key, _, ids in before - after if isinstance(ids, tuple)}
+        removed = before - after
+        prior = {key: ids for key, _, ids in removed if isinstance(ids, tuple)}
+        # rest_state() ages a finished session into idle after an hour. No
+        # work arrived. Still wake for every other change in this same poll.
         return {(key, state, ids) for key, state, ids in added
-                if not isinstance(ids, tuple) or not set(ids).issubset(prior.get(key, ()))}
+                if not (state == "idle" and (key, "done", None) in removed)
+                and (not isinstance(ids, tuple) or not set(ids).issubset(prior.get(key, ())))}
 
     def notice(self, now, *, only_partial=False):
         """Use only the two filtered observations. Never read a conversation
@@ -2299,6 +2303,7 @@ class Progress:
         self.awaiting, self.repairs, self.idle = False, 0, 0
         self.questioned = -2
         self.clock_fields = set()
+        self.insertions = {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
@@ -2344,10 +2349,52 @@ class Progress:
                     continue
                 if hash(got) == old or not (got == wanted or (step["do"] == "type" or step.get("add")) and wanted and got.endswith(wanted)):
                     continue
-                receipt = window.at["window_id"], i, name, hash(got)
+                receipt = window.at["window_id"], i, name, hash(wanted)
             if receipt and receipt not in self.receipts:
                 self.receipts.append(receipt)
                 self.limit = max(self.limit, calls + PATIENCE)
+
+    @staticmethod
+    def insertion(step, prior):
+        """Identify the edit, not the entire document that grows with it.
+        Typing and appending the same text to the same field are one edit."""
+        where, action, field = prior
+        if action != step.get("do") or not (action == "type" or action == "set" and step.get("add")):
+            return None
+        i, role, name, _ = field
+        text = step.get("text" if action == "type" else "value")
+        if isinstance(text, str) and text and (action == "type" or step.get("id") == i):
+            return hash((where, i, role, name, text))
+
+    def already_inserted(self, goal, step, prior, pending):
+        if not (self.insertions or pending) or not re.search(r"\bonce[.!?]*\s*$", goal, re.I):
+            return False
+        key = self.insertion(step, prior)
+        return key is not None and (self.insertions.get(key) == prior[2][-1]
+                                    or any(self.insertion(action, at) == key for action, at in pending))
+
+    def repeated_insertions(self, window, actions):
+        """Only verified edits enter this job's history. Keep hashes, not field text."""
+        repeats = 0
+        for step, prior in actions:
+            key = self.insertion(step, prior)
+            if key is None or prior[0] != target(window):
+                continue
+            i, role, name, old = prior[2]
+            row = window.rows.get(i)
+            if (not row or row.get("is_password") or row.get("role") != role or row.get("label") != name
+                    or prior[1] == "type" and not row.get("focused")):
+                continue
+            got = row.get("value")
+            text = step["text" if prior[1] == "type" else "value"]
+            if not isinstance(got, str) or hash(got) == old or not got.endswith(text):
+                continue
+            if got != text and hash(got[:-len(text)]) != old:
+                continue
+            if key in self.insertions:
+                repeats += 1
+            self.insertions[key] = hash(got)
+        return repeats == len(actions)
 
     def checked_clock(self, window, actions):
         """Clock text is masked in scene(). Credit a verified navigation
