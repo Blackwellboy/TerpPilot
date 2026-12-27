@@ -100,6 +100,46 @@ import Testing
         #expect(AppleBrain.only("Open Project 11.pdf", [link], []) == nil)
     }
 
+    @Test(arguments: [
+        ("Open 2026 Project Canary.pdf", "2026 Project Canary.pdf"),
+        ("Open Final Project Canary.pdf", "Final Project Canary.pdf"),
+        (#"Open "2026 Project Canary.pdf""#, "2026 Project Canary.pdf")
+    ])
+    func aSoleFileLinkMustMatchTheWholeRequestedName(_ goal: String, _ filename: String) {
+        let short = AppleBrain.Control(id: 1, kind: "link", name: "Project Canary.pdf", on: false)
+        let exact = AppleBrain.Control(id: 2, kind: "link", name: filename, on: false)
+        #expect(AppleBrain.only(goal, [short], []) == nil)
+        #expect(AppleBrain.only(goal, [exact], [])?["id"] as? Int == exact.id)
+        let wrong = AppleBrain.Move(action: "press button", control: short.name)
+        let right = AppleBrain.Move(action: "press button", control: exact.name)
+        #expect(AppleBrain.odd([wrong], goal, "", controls: [short]) != nil)
+        #expect(AppleBrain.odd([right], goal, "", controls: [exact]) == nil)
+    }
+
+    @Test func theWindowTitleMustIncludeTheRequestedYear() {
+        let goal = "Switch to 2026 Project Canary.pdf"
+        let older = AppleBrain.Window(number: 1, app: "Preview", title: "Project Canary.pdf", here: false)
+        let exact = AppleBrain.Window(number: 2, app: "Preview", title: "2026 Project Canary.pdf", here: false)
+        #expect(AppleBrain.only(goal, [], [older]) == nil)
+        #expect(AppleBrain.only(goal, [], [older, exact])?["window"] as? Int == 2)
+        let wrong = AppleBrain.Move(action: "switch window", control: older.name)
+        #expect(AppleBrain.odd([wrong], goal, "", windows: [older, exact]) != nil)
+        let right = AppleBrain.Move(action: "switch window", control: exact.name)
+        #expect(AppleBrain.odd([right], goal, "", windows: [older, exact]) == nil)
+    }
+
+    @Test(arguments: ["Open 2026 Project Canary.pdf", "Open 2026 Project Canary.pdf in Preview"])
+    func aPlannerShorthandMustResolveToTheNamedFile(_ goal: String) {
+        let short = AppleBrain.Control(id: 1, kind: "row", name: "Project Canary.pdf", on: false)
+        let exact = AppleBrain.Control(id: 2, kind: "row", name: "2026 Project Canary.pdf", on: false)
+        let move = AppleBrain.Move(action: "select row", control: "Project Canary")
+        // Both lists resolve the same shorthand. Only one names the requested document.
+        #expect(AppleBrain.pick(move.control, move.action, [short])?.id == short.id)
+        #expect(AppleBrain.odd([move], goal, "", controls: [short]) != nil)
+        #expect(AppleBrain.odd([move], goal, "", controls: [exact]) == nil)
+        #expect(AppleBrain.lines([move], [exact]).first?["id"] as? Int == exact.id)
+    }
+
     @Test func aPlannerFollowUpCannotRetryWithoutTheDocumentItRefersTo() async throws {
         enum Problem: Error { case exceededContextWindowSize }
         let goal = "What is its deadline?"
