@@ -1569,6 +1569,54 @@ def a_final_hint_belongs_only_to_the_task_that_heard_it():
     return ok
 
 
+def live_switches_and_side_commands():
+    for command in ("Hey, I need you to pull up Calculator.", "Switch gears, summarize the quarterly report.",
+                    "Could you set an alarm for seven?", "Remind me to walk the dog in ten minutes."):
+        s = steer_game()
+        part(s, command); hand(s, command); hear(s, command)
+        if not s.terppilot.halted or [j[1] for j in s.jobs.queue] != [command]: return False
+    s = steer_game()
+    for text in ("Please next open Calculator", "Actually make it blue", "Instead don't send it",
+                 "When you're done, summarize the quarterly report.", "Switch gears after this."):
+        if s.steer(text, time.perf_counter(), confirmed=True): return False
+    sounds = []
+    s.sounded = sounds.append
+    s.desktop = Fake(current=lambda: None)
+    text = "Pause the music."
+    part(s, text); hand(s, text); hear(s, text)
+    return (waits(lambda: sounds, 1) and [step["act"] for step in sounds] == ["pause"]
+            and not s.terppilot.halted and s.jobs.empty())
+
+
+def switch_during_a_slow_answer():
+    s, did = working(long="never", think=.01)
+    run, waiting, dropped = s.terppilot.run, threading.Event(), threading.Event()
+    spoken = []
+    s.speak = spoken.append
+    question, command = "Explain how the sun works.", "Open Calculator."
+    def plan(*args, **kwargs):
+        r = run(*args, **kwargs)
+        if r and words.clean(did[-1][0]) == words.clean(question):
+            return dict(status="think", steps=[], calls=1, say="")
+        return r
+    def answer(*args):
+        s.pondering = True
+        waiting.set()
+        dropped.wait(4)
+        return "Late answer"
+    s.terppilot.run, s.think = plan, answer
+    s.thinker = Fake(drop=dropped.set)
+    try:
+        part(s, question); hand(s, question); hear(s, question)
+        if not waiting.wait(2): return False
+        part(s, command); hand(s, command); hear(s, command)
+        return (dropped.wait(1) and waits(lambda: len(did) >= 2, 2)
+                and [words.clean(t) for t, _ in did] == [words.clean(question), words.clean(command)]
+                and "Late answer" not in str(s.pushed) and not any(t != "Done." for t in spoken) and s.jobs.empty())
+    finally:
+        dropped.set()
+
+
 def new_command_takes_the_hands():
     s, did = working(long="chess", takes=15, think=.01)
     game = "Win this game of chess."
@@ -2397,6 +2445,7 @@ TESTS += (a_spent_turn_without_a_final_does_not_take_the_next_request, a_spent_t
 TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
+TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

@@ -2130,8 +2130,12 @@ class Session:
                 return False
             # A fresh command takes the hands. Never turn a correction like
             # "no, use the blue one" into an unrelated job with new authority.
-            new = re.sub(r"^(?:(?:actually|instead|now|please|hey|can you|could you|would you|switch gears|real quick) )+", "", line)
-            change = re.match(r"^(?:open|launch|switch to|go to|bring up|show me|look up|search for|find me|start|play|pause|resume|set a timer|set an alarm|scroll|turn (?:up|down)|mute|unmute|take a screenshot|what time is it)\b", new)
+            new = re.sub(r"^(?:(?:actually|instead|now|please|hey|just|ok|okay|can you|could you|would you|will you|i (?:need|want) you to|i'd like you to|go ahead and|switch gears|new task|real quick) )+", "", line)
+            change = re.match(r"^(?:open|launch|switch (?:over )?to|go to|bring up|pull up|show me|look up|search for|google|find me|start|play|pause|resume|set (?:a|an) (?:timer|alarm|reminder)|remind me|scroll|turn (?:up|down)|mute|unmute|take a screenshot|what time is it)\b", new)
+            # An explicit switch can name a complex task in its own words.
+            # Keep corrections, literal text and scheduled work on their normal routes.
+            if not change and re.match(r"^(?:(?:hey|please|actually|okay|ok) )*(?:switch gears|instead|new task) ", line):
+                change = words.has_order(new) and not words.corrects(new) and not re.match(r"^(?:and|then|next|after|when|once|queue|later|also|not|don't|dont|do not)\b", new)
             if (not change or new == active or line == active
                     or re.match(r"^(?:open|play|start|resume|pause|go to|switch to) (?:it|that|this|the other one|home|the (?:next|previous) (?:page|tab|step))$", new)):
                 return False
@@ -2845,6 +2849,11 @@ class Session:
         self.phrase, self.began = len(self.turn), None      # what comes next is judged on its own
         now = time.perf_counter()
         since, until = self.going.again if self.going else (0.0, 0.0)
+        # A service-only media command gets the same window-free route as
+        # the local listener. It should not cancel the foreground job.
+        if (getattr(self.terppilot, "live_task", None) and not self.pending
+                and SOUNDS.search(" ".join(words.clean(tongue.en(text)))) and self.beside(text)):
+            return
         if self.steer(text, now, confirmed=True):
             return
         if self.adds(text, since if now - until < within() + 1 else now - within(), self.ear - .3 if self.ear else now):       # about when he said it
@@ -4132,7 +4141,8 @@ class Session:
                 turns = 8 if early or errand and (errand.waits or getattr(errand, "phone", False)) else LOCAL_TURNS
 
                 local_command = turns is LOCAL_TURNS and not (returning or ours or went or about) and (not errand or getattr(errand, "here", False))
-                if local_command and not (getattr(self.terppilot, "guest", None) or self.from_phone()):
+                steerable = local_command and not (getattr(self.terppilot, "guest", None) or self.from_phone())
+                if steerable:
                     self.terppilot.live_task = live
                 def back_for_game(text):
                     return (local_command and self.chess_report and text and not any(q in text for q in '"“”«»')
@@ -4266,11 +4276,21 @@ class Session:
                         continue
                     self.push(t="job", text=goal)
                 if r["status"] == "think":
+                    # A hard question may spend most of its time in a second
+                    # model. Its answer still belongs to the same local task.
                     try:
+                        if steerable:
+                            with self.lane:
+                                self.terppilot.live_task = live
                         context = [] if r.pop("question_only", False) else talk
                         r = self.drawn(goal, dict(r, say=self.think(goal, context, r.get("needs")), status="answer"))
                     except (NoPicture, NoSearch) as e:
                         r = dict(r, status="fail", say=str(e))
+                    finally:
+                        with self.lane:
+                            self.terppilot.live_task = None
+                    if live.switched:
+                        r = dict(r, status="stopped", say="")
                 if r["status"] in ("done", "answer") and r.get("steps") and all(step.get("do") == "feedback" for step in r["steps"]):
                     if re.search(r"\b(?:ask\w*|approv\w*|confirm\w*|permission\w*|questions?)\b", goal, re.I):
                         r = dict(r, status="answer", say="I noted your feedback. Your approval settings haven't changed.", quick=False)
@@ -4323,7 +4343,7 @@ class Session:
             if ours:
                 ours.over = ours.held = True    # its steps are among those of this request now
             start = head and head.sure or start
-            stopped, turn = r["status"] == "stopped" or epoch != self.epoch or bool(errand and (errand.over or errand.off)), r.pop("turn", None)
+            stopped, turn = live.switched or r["status"] == "stopped" or epoch != self.epoch or bool(errand and (errand.over or errand.off)), r.pop("turn", None)
             if turn and not stopped and door.ask(self.host, "handover", "wait", turn, goal, talk, back := errand or Errand(), epoch):
                 r["status"], errand = "turn", None      # whoever waits for what comes of it waits until he has done his part
                 if back.off:                    # his phone ended it just before it began to wait
@@ -4374,7 +4394,10 @@ class Session:
                 if errand and ("user", goal) in self.recent:        # "ok do it after all" has to know what "it" is. Behind his words, because he may have typed on since
                     at = len(self.recent) - self.recent[::-1].index(("user", goal))
                     self.recent = (self.recent[:at] + [("assistant", say)] + self.recent[at:])[-8:]
-                if self.state == "live" and not (routine and errand.late):      # the routine says it itself
+                # The old task keeps a receipt. Don't speak a generic Stop
+                # over the replacement command, but keep specific warnings.
+                if self.state == "live" and not (routine and errand.late) and (
+                        not live.switched or r.get("saved_reminders") or r.get("report")):
                     self.speak(say)
             elif pickup:
                 # Only the owner here may collect it, once. Recheck after the
