@@ -55,6 +55,13 @@ def close_followup():
     first = l.run("Go to Apple Music", None, desktop=desk)
     opened = pilot.opened_app(first, l.window, lambda: True)
     check("the local open identifies the app", opened and first["calls"] == 0, first)
+    request = dict(first, steps=[dict(do="open", name="VS Code")])
+    def alias(app):
+        return pilot.opened_app(request, Fake(app=app, title="VS Code", at=music.at), lambda: True)
+    check("an exact installed alias names its own executable only", alias("Code.exe") and not any(alias(a) for a in ("other.exe", "Chrome.exe", "mycode.exe")), request)
+    for target in ("Chrome", "Firefox", "DuckDuckGo", "Whale", "Thorium"):
+        attempt = dict(first, steps=[dict(do="open", name=target)])
+        check("a browser is not a closeable app follow-up " + target, not pilot.opened_app(attempt, Fake(app=target + ".exe", at=music.at), lambda: True), attempt)
     def follow(target=opened, text="And shut it down.", **options):
         return l.run(text, music, desktop=desk, voice_app=target, **options)
     with (patch.object(pilot.native.u, "GetForegroundWindow", return_value=77) as front,

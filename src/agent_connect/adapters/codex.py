@@ -187,6 +187,7 @@ class CodexAdapter(Adapter):
         self._lock = threading.Lock()
         self._working = set()
         self._pending = {}
+        self._unverified = {}                       # thread -> last turn at clearance, "" for empty, None for unknown
         self._finished = {}
 
     def _server(self) -> AppServer:
@@ -332,11 +333,22 @@ class CodexAdapter(Adapter):
             rows = [r for r in rows if r["id"] not in unknown]
         # A shorter panel read may omit a waiting thread from the watch.
         pending = self._pending.copy() if threads.partial else {k: v for k, v in self._pending.items() if k in unknown}
+        unverified = self._unverified.copy() if threads.partial else {k: v for k, v in self._unverified.items() if k in unknown}
         for r in rows:
-            if r["state"] == NEEDS_YOU:
-                pending[r["id"]] = r.pop("_pending")
+            # An intervening panel read must not turn an unbound wait into
+            # a completion on the next watch poll. Publish only after the scan.
+            tid = r["id"]
+            if "_baseline" in r:
+                unverified[tid] = r.pop("_baseline")
+            elif tid in self._unverified and (r["state"] == IDLE or r["state"] == WORKING and self._unverified[tid]):
+                unverified[tid] = self._unverified[tid]  # even a delayed inProgress cannot make the same ID new
             else:
-                pending.pop(r["id"], None)
+                unverified.pop(tid, None)
+            if r["state"] == NEEDS_YOU:
+                pending[tid] = r.pop("_pending")
+            else:
+                pending.pop(tid, None)
+        self._unverified = unverified
         self._pending = pending
         self._working = (self._working & unknown) | {r["id"] for r in rows if r["state"] in (WORKING, NEEDS_YOU)}
         return ThreadList(rows, limit, partial=threads.partial or unknown)
@@ -378,6 +390,9 @@ class CodexAdapter(Adapter):
         if turn is None and tid not in self._working and tid not in self._pending:
             return IDLE                            # an empty thread has not finished a job
         status = (turn or {}).get("status")
+        ident = (turn or {}).get("id")
+        if not isinstance(ident, str) or not ident.strip():
+            ident = None
         current = None
         if tid in self._pending:
             # A stale index can still point at the completed turn before
@@ -386,8 +401,30 @@ class CodexAdapter(Adapter):
             if current.get("type") == "active":
                 return self._active_state(current, conv, turn or {})
             expected, _ = self._pending[tid]
-            if current.get("type") not in ("idle", "notLoaded") or not expected or (turn or {}).get("id") != expected:
+            if not expected:
+                # The question came and went before an in-progress ID was
+                # available. Live idle can clear it, never prove it finished.
+                if current.get("type") == "idle" and not current.get("activeFlags") and (
+                        turn is None or status in ("completed", "failed", "interrupted")):
+                    conv["_baseline"] = "" if turn is None else ident
+                    return IDLE
                 return None
+            if current.get("type") not in ("idle", "notLoaded") or ident != expected:
+                return None
+        if tid in self._unverified and status in ("completed", "failed", "interrupted"):
+            # A short turn may finish between two polls. Learning the old
+            # turn's ID late is not proof of a different one.
+            baseline = self._unverified[tid]
+            if baseline is None:
+                conv["_baseline"] = ident
+            if baseline is None or not ident or ident == baseline:
+                return IDLE
+            if status == "completed":
+                current = self._live(srv, tid, remaining())
+                if current.get("type") == "active":
+                    return self._active_state(current, conv, turn)
+                if current.get("type") not in ("idle", "notLoaded") or current.get("activeFlags"):
+                    return None
         if status == "completed":
             return rest_state(conv["updated"])
         if status in ("failed", "interrupted"):
@@ -493,6 +530,8 @@ class CodexAdapter(Adapter):
             return tid in self._pending and (not expected or turn.get("id") != expected)
         if turn.get("status") != "inProgress":
             raise ConnectError("codex: incomplete turn status")
+        if tid in self._pending:
+            return True                             # an old file cannot clear a question
         try:                                        # a turn whose program was killed says "inProgress" for ever
             return time.time() - os.path.getmtime(conv.get("_path") or "") < 1800
         except OSError:

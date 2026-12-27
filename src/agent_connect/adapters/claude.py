@@ -88,8 +88,8 @@ class ClaudeAdapter(Adapter):
     def available(self) -> bool:
         return os.path.isdir(_sessions_dir())
 
-    def _records(self) -> dict:
-        """What the desktop app knows about each session, by its own id. A file is read again only when it changed."""
+    def _records(self, *, verify=None) -> dict:
+        """Cache the desktop list, but always reread a chat gaining a live process during approval."""
         out, now = {}, time.time()
         for f in (e for d in glob.glob(os.path.join(_desktop_dir(), "*", "*")) if os.path.isdir(d) for e in os.scandir(d)
                   if e.name.startswith("local_") and e.name.endswith(".json")):
@@ -97,7 +97,7 @@ class ClaudeAdapter(Adapter):
                 m, f = f.stat().st_mtime, f.path        # Windows hands the time over with the folder listing: no call per file
                 old = self._seen.get(f)
                 # They can be close to 1 MB and a working session rewrites its own all the time: every 5 s is enough.
-                if not old or old[0] != m and now - old[2] > 5:
+                if not old or (old[0] != m and now - old[2] > 5) or (verify and old[1].get("sessionId") == verify):
                     d = {}
                     if now - m < _SLEEPS:
                         with open(f, encoding="utf-8") as fh:
@@ -108,6 +108,8 @@ class ClaudeAdapter(Adapter):
                 continue
             r = self._seen[f][1]
             if r.get("sessionId") and not r["isArchived"]:
+                if verify == r["sessionId"] and verify in out:
+                    return {}                  # conflicting desktop records cannot prove a destination
                 out[r["sessionId"]] = r
         return out
 
@@ -205,8 +207,28 @@ class ClaudeAdapter(Adapter):
             rows.append({"app": "claude", "id": r["cliSessionId"], "title": r.get("title") or "(unnamed)", "status": "closed",
                          "state": self._rest(r, r["lastActivityAt"]) if time.time() - r["lastActivityAt"] / 1000 < 86400 else IDLE,
                          "updated": r["lastActivityAt"], "steps": 0, "extra": r.get("cwd") or "", "kind": "claude-desktop",
-                         "_pid": 0, "_regfile": ""})
+                         "_pid": 0, "_regfile": "", "_binding": ["desktop", k] if r.get("title") else None})
         return ThreadList(rows, len(rows), partial=live.partial)
+
+    def reopened(self, before: dict, live: dict) -> bool:
+        """Only a desktop conversation can gain a process during approval.
+        Keep the new process binding intact for both reads before dispatch."""
+        binding = live.get("_binding")
+        if (before.get("status") != "closed" or before.get("_pid") != 0 or not live.get("_pid")
+                or live.get("status") == "closed" or not isinstance(binding, list) or len(binding) != 4
+                or binding[0] is not True or not binding[2] or before.get("_binding") != ["desktop", binding[1]]):
+            return False
+        host, sid, cwd, title = binding[1], live["id"], live.get("extra"), live.get("title")
+        if not all(isinstance(v, str) and v.strip() for v in (host, sid, cwd, title)):
+            return False
+        if not os.path.isabs(cwd) or not os.path.splitdrive(cwd)[0]:
+            return False
+        try:
+            rec = self._records(verify=host).get(host) or {}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
+        return (rec.get("sessionId") == host and rec.get("cliSessionId") == sid == before.get("id")
+                and rec.get("cwd") == cwd == before.get("extra") and rec.get("title") == title == before.get("title"))
 
     def list(self, limit: int = 20) -> List[dict]:
         rows = self._all()
@@ -309,8 +331,15 @@ class ClaudeAdapter(Adapter):
         return pos, msgs
 
     def _send_reg(self, conv: dict) -> dict:
-        reg = self._reg(conv)
+        try:
+            reg = self._reg(conv)
+        except NotOpen:
+            if not conv.get("_reopened"):
+                raise
+            # The queue cannot carry the desktop and workspace proof forward.
+            raise ConnectError("claude: that session changed before I could send the message") from None
         if ((reg.get("sessionId") or str(conv["_pid"])) != conv["id"]
+                or conv.get("_reopened") and (reg.get("cwd") != conv["extra"] or reg.get("status") == "closed")
                 or "_binding" in conv and self._binding(reg) != conv["_binding"]):
             # NotOpen would queue an ordinary message for a later retry.
             raise ConnectError("claude: that session changed before I could send the message")
