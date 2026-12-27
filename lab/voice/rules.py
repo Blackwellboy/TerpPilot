@@ -1480,7 +1480,9 @@ def only_he_goes_on_with_a_routine():      # what a page says can reach a model,
     steps = ["open OBS", "write Sam that we are live", "open Twitch"]; h, asked_, did, yes = habits.Habits.__new__(habits.Habits), [], [], [False]
     h.state = dict(routines={"stream mode": dict(steps=list(steps))}, course=course.new("stream mode", steps)); h.running, h.sign, h.which, h.own, h.lately, h.lesson = set(), "a" * 16, None, False, ("", 0), Fake(begin=lambda name: did.append("lesson"), do=lambda edit: did.append("lesson"), state="")
     course.mark(h.state["course"], 0, "done"); course.stop(h.state["course"], 1, "failed", "it did not load"); h.host = Fake(said="go on with stream mode", addons={}, approve=lambda what, item="": asked_.append((what, item)) or yes[0])
-    h.pick_up, h.start, h.store = lambda how, at=None: did.append(how), lambda *a: did.append("long"), lambda *a, **k: did.append("edit")
+    def pick_up(how, at=None, *, ask_again):
+        did.append((how, at, ask_again))
+    h.pick_up, h.start, h.store = pick_up, lambda *a: did.append("long"), lambda *a, **k: did.append("edit")
     h.forget_run = lambda run: did.append("forget" if run is h.state["course"] else "wrong run")
     def serve(step):
         try: h.serve(dict(step, do="habit"))
@@ -1489,11 +1491,12 @@ def only_he_goes_on_with_a_routine():      # what a page says can reach a model,
     no = [serve(dict(x, **sign)) for x in ways for sign in signs]; ok = did == [] and set(no) == {pc.Declined} and len(asked_) == len(no)
     if not ok: return print("   ", no, asked_, did)
     go_on, all_ = asked_[0][1], asked_[3 * len(signs)][1]; ok = ok and steps[1] in go_on and steps[2] in go_on and steps[0] not in go_on and all(x in all_ for x in steps) and "Left out" not in go_on + all_ and "Left out: " + steps[1] in asked_[len(signs)][1]       # exactly what would be done
-    yes[0] = True; ok = ok and [serve(x) for x in ways] == [None] * 7 and did == [x["how"] for x in ways]; did.clear(); asked_.clear()
+    # Approving a model's request to resume does not answer a paused step's own question.
+    yes[0] = True; ok = ok and [serve(x) for x in ways] == [None] * 7 and did == [(x["how"], x["step"], True) for x in ways[:-1]] + ["forget"]; did.clear(); asked_.clear()
     made = [dict(act="edit", edit=dict(act="remove", name="stream mode", step=1)), dict(act="long", steps=["pay the rent"]), dict(act="lesson", start="rent"), dict(act="lesson", edit=dict(act="done"))]
     ok = ok and {serve(dict(x, **sign)) for x in made for sign in signs} == {pc.Trouble} and did == asked_ == []       # refused, also when he would say yes to anything
     guest = outside.Outside.__new__(outside.Outside); guest.s = Fake(host=Fake(owner=lambda do: h if do == "habit" else None)); ok = ok and all("no step" in str(guest.barred(dict(x, do="habit"))) for x in [*ways, *made, dict(act="run", name="stream mode")])
-    his = [serve(h.sure(x.pop("act"), **x)) for x in map(dict, [ways[0], *made[:3]])]; ok = ok and his == [None] * 4 and did == ["resume", "edit", "long", "lesson"] and not asked_       # his own words need no second yes
+    his = [serve(h.sure(x.pop("act"), **x)) for x in map(dict, [ways[0], *made[:3]])]; ok = ok and his == [None] * 4 and did == [("resume", 1, False), "edit", "long", "lesson"] and not asked_       # his own words need no second yes
     h.host.said = ""; ok = ok and serve(h.sure("long", steps=["pay the rent"])) is pc.Trouble and len(did) == 4
     return ok or print("   ", no, asked_, did, his)
 def a_file_goes_only_where_he_agreed():

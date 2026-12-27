@@ -3053,10 +3053,11 @@ class Session:
             return f"Should I {what[0].lower() + what[1:]}?"
         return f"{what}{': ' + below(item) if item else ''}. Should I?"
 
-    def approve(self, what, chosen="", who="", many=(), *, expiry=None):
+    def approve(self, what, chosen="", who="", many=(), *, expiry=None, literal_lines=False):
         """Blocks the job until the user says or clicks yes. Anything unclear, late or missing is a no.
         Work in the background may ask as well, so one question waits for the one before it. who: the other program that wants it.
-        many: a list this one yes is for. All of it is on the card, the first few are said."""
+        many: a list this one yes is for. All of it is on the card, the first few are said.
+        literal_lines: the caller supplied the final labels and data. Still check the display text."""
         while not self.asking.acquire(timeout=.2):
             if door.left():
                 return False
@@ -3064,7 +3065,7 @@ class Session:
             if p and p.get("lent"):                 # that one can wait, and is open somewhere else as well
                 self.answer(False, "later", p)
         try:
-            return not door.left() and self.ask_him(what, chosen, who or getattr(extras.ASKING, "who", ""), many, own=who.startswith("The add-on "), expiry=expiry) and not door.left()       # a step that nobody waits for any more gets no yes
+            return not door.left() and self.ask_him(what, chosen, who or getattr(extras.ASKING, "who", ""), many, own=who.startswith("The add-on "), expiry=expiry, literal_lines=literal_lines) and not door.left()       # a step that nobody waits for any more gets no yes
         finally:
             self.asking.release()
 
@@ -3105,7 +3106,7 @@ class Session:
         job = who and self.outside.now
         return self.outside.about(job) if job and job.who == who else ""
 
-    def ask_him(self, what, chosen, who="", many=(), lent=None, own=False, *, expiry=None):
+    def ask_him(self, what, chosen, who="", many=(), lent=None, own=False, *, expiry=None, literal_lines=False):
         of = what, chosen
         item = "\n".join(map(words.shown, many)) or (chosen if isinstance(chosen, str) else ", ".join(filter(None, map(words.shown, chosen))))        # the card shows all of it, the voice the beginning
         room = 30000 if many else 6000
@@ -3117,7 +3118,14 @@ class Session:
         card = {k: [words.shown(x) for x in v] if isinstance(v, list) else words.shown(v) for k, v in card.items() if k != "names"}
         full = narrates(self)
         some = 20 if full else 3
-        first = "; ".join(re.sub(r"^\d+\. |[.!?]+(?!\w)", "", x if x[:1].isdigit() else tongue.say(x))[:80] for x in map(words.shown, many[:some])) + ("; " + tongue.say(f"and {len(many) - some} more, all on your screen") if len(many) > some else "")
+        def spoken_line(x):
+            if literal_lines:
+                # The operation is already localized. Punctuation belongs to
+                # the path. Mark a long preview as such rather than silently
+                # ending it in the middle of a filename.
+                return x if len(x) <= 260 else x[:257] + "..."
+            return re.sub(r"^\d+\. |[.!?]+(?!\w)", "", x if x[:1].isdigit() else tongue.say(x))[:80]
+        first = "; ".join(spoken_line(x) for x in map(words.shown, many[:some])) + ("; " + tongue.say(f"and {len(many) - some} more, all on your screen") if len(many) > some else "")
         question = tongue.say(lent["ask"]) if lent and lent["ask"] else ((tongue.say(f"{who} wants something.") + " " if who else "") + (tongue.say("Something changed there meanwhile.") + " " if card.get("again") else "") + (f"{first}. " if many else "") +
                     tongue.say(f"{what}{': ' + item[:2000 if full else 200] if item else ''}. Should I?" if own else self.question(what.replace('", then "', f'"{tongue.say(", then ")}"') if many else what, "" if many else item[:6000 if full else 600] if isinstance(chosen, str) else item[:2000 if full else 200], card, full)))
         names = {} if card or who else effects.own(what)            # a question of its own: the buttons say what it does. The words of an add-on never become a button
@@ -3139,7 +3147,7 @@ class Session:
             by = "\n".join(filter(None, (tongue.say(f"Asked from the phone {phone}."), by)))
         if tongue.code != "en" and "head" not in card and not who:
             names = names | {k: tongue.say(x) for k, x in dict(yes="Yes, do it", no="No, leave it").items()}
-        p["card"] = dict({k: v for k, v in (card | names).items() if v and k != "again"}, t="hold", item=tongue.about(item) if told else item, who=who, what=told or what, of=secrets.token_hex(8), **(dict(many=True) if many else {}), **(dict(told=True) if told else {}), **(dict(by=by) if by else {}))        # "again" is said aloud. To the bar it means that he pressed Answer, and it would take the keyboard
+        p["card"] = dict({k: v for k, v in (card | names).items() if v and k != "again"}, t="hold", item=tongue.about(item) if told and not literal_lines else item, who=who, what=told or what, of=secrets.token_hex(8), **(dict(many=True) if many else {}), **(dict(told=True) if told else {}), **(dict(by=by) if by else {}))        # "again" is said aloud. To the bar it means that he pressed Answer, and it would take the keyboard
         if others := aside or self.state == "live" and (self.live(p) and "live" or self.speakers.others()):
             p["card"]["press"] = "live" if others == "live" else True
         with self.showing:

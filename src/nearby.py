@@ -555,6 +555,31 @@ def samples(data, keyed=False):
     raise Failed("it sent a kind of WAV file that is not known here")
 
 
+def grok_samples(out):
+    """Decode the native /tts MP3 response with Whisper's audio dependency."""
+    import io
+    if len(out) > 6_000_000 or not (out.startswith(b"ID3") or (len(out) > 1 and out[0] == 255 and out[1] & 224 == 224)):
+        raise Failed("Grok did not send MP3 audio")
+    try:
+        import av
+        frames, count = [], 0
+        with av.open(io.BytesIO(out), format="mp3") as audio:
+            convert = av.AudioResampler(format="s16", layout="mono", rate=24000)
+            for frame in audio.decode(audio=0):
+                for block in convert.resample(frame):
+                    count += block.samples
+                    if count > 24000 * 180:
+                        raise Failed("Grok sent too much audio")
+                    frames.append(block.to_ndarray().reshape(-1))
+            frames.extend(block.to_ndarray().reshape(-1) for block in convert.resample(None))
+        samples = np.concatenate(frames)
+    except (ImportError, ValueError, OSError, RuntimeError, IndexError):
+        raise Failed("Grok audio could not be decoded") from None
+    if not np.any(np.abs(samples.astype(np.int32)) > 150):
+        raise Failed("it sent only silence")
+    return samples, 24000
+
+
 class Says:
     """Asks a server for the sound of one sentence."""
 
@@ -566,6 +591,15 @@ class Says:
 
     def ask(self, text, wait=0, *, halt=None):
         w = self.want
+        if w["address"].rstrip("/") == "https://api.grok.com/v1":
+            if not self.way.key:
+                raise Failed("Grok spoken replies need an API key")
+            data = json.dumps(dict(text=text, voice_id=w.get("speaker") or "eve")).encode()
+            status, out = self.way.ask("/tts", data, wait=wait or self.wait, halt=halt)
+            if status != 200:
+                raise failed(status, out)
+            got, self.wait = grok_samples(out), WAIT
+            return got
         body = dict(model=w.get("model") or "tts-1", input=text, response_format="wav", **(dict(voice=w["speaker"]) if w.get("speaker") else {}), **(dict(speed=w["speed"] / 100) if w.get("speed", 100) != 100 else {}))
         status, out = self.way.ask("/audio/speech", json.dumps(body).encode(), wait=wait or self.wait, halt=halt)
         if status != 200:

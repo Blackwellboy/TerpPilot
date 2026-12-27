@@ -40,7 +40,8 @@ BEST = ((23, "qwen3.8:27b-q4_K_M", 18, "the best one measured so far"),         
 SMALL = "holds a small model, but none of those is reliable enough yet"         # from 8 GB on. docs/LOCAL.md says the same
 OWN = "terppilot-"              # what the copies that this program makes in Ollama are called
 SERVICES = dict(OPENROUTER="https://openrouter.ai/api/v1", GROQ="https://api.groq.com/openai/v1", MISTRAL="https://api.mistral.ai/v1",
-                DEEPSEEK="https://api.deepseek.com/v1", GEMINI="https://generativelanguage.googleapis.com/v1beta/openai", AIMLAPI="https://api.aimlapi.com/v1")      # by the name of the key
+                DEEPSEEK="https://api.deepseek.com/v1", GEMINI="https://generativelanguage.googleapis.com/v1beta/openai", AIMLAPI="https://api.aimlapi.com/v1",
+                XAI="https://api.grok.com/v1")      # by the name of the key
 WEIGHT = {"distil-large-v3": "1.5 GB", "small.en": "480 MB", "base.en": "145 MB", "tiny.en": "75 MB",
           "large-v3-turbo": "1.6 GB", "small": "480 MB", "tiny": "75 MB"}
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))           # a company's proxy cannot reach this PC itself, nor a server at home
@@ -554,10 +555,10 @@ def local(a, previous=None):
     return out
 
 
-LABELS = dict(ANTHROPIC="Anthropic", OPENAI="OpenAI", OPENROUTER="OpenRouter", MISTRAL="Mistral", DEEPSEEK="DeepSeek", GEMINI="Google Gemini", AIMLAPI="AI/ML API")       # where the name of the key does not say it well
+LABELS = dict(XAI="Grok", ANTHROPIC="Anthropic", OPENAI="OpenAI", OPENROUTER="OpenRouter", MISTRAL="Mistral", DEEPSEEK="DeepSeek", GEMINI="Google Gemini", AIMLAPI="AI/ML API")       # where the name of the key does not say it well
 ALSO = dict(GEMINI=["GOOGLE_API_KEY"])          # other names that a key of theirs often has
 TESTED = r"claude-sonnet-5[.-]6", r"gpt-6\.2-sol"        # docs/MODELS.md. Offered where the service has one of them
-CALLED = {"claude": "ANTHROPIC", "chatgpt": "OPENAI", "gpt": "OPENAI", "google": "GEMINI", "open router": "OPENROUTER"}          # what people type for them
+CALLED = {"grok": "XAI", "claude": "ANTHROPIC", "chatgpt": "OPENAI", "gpt": "OPENAI", "google": "GEMINI", "open router": "OPENROUTER"}          # what people type for them
 NAME = r"[A-Za-z_][A-Za-z0-9_]{2,60}"
 
 
@@ -1101,6 +1102,7 @@ def main():
     for n in "brain voice model address key maker ears".split():
         p.add_argument("--" + n, default="", choices=dict(brain=["", *parts.BRAINS], voice=["", "chatgpt", "local", "none"], ears=["", "gpu", "cpu"]).get(n))
     p.add_argument("--speaker", default="", choices=["", *SPEAKERS])
+    p.add_argument("--welcome", action="store_true", help="Show the first-install account picker")
     for n in ("yes", "uses", "servers", "device", "languages"):
         p.add_argument("--" + n, action="store_true")
     a = p.parse_args()
@@ -1116,6 +1118,17 @@ def main():
         return setup(a)
     except parts.AddressConflict as e:
         stop(str(e))
+
+
+def preset(provider):
+    """Bind new installer choices to the provider's own endpoint and variable."""
+    address = dict(SERVICES, OPENAI="https://api.openai.com/v1", ANTHROPIC="")[provider]
+    table = dict(use="api", maker="anthropic" if provider == "ANTHROPIC" else "openai", key=provider + "_API_KEY")
+    if address:
+        table["address"] = address
+    elif asked_at(table) != "https://api.anthropic.com/v1":
+        raise ValueError("Custom Anthropic endpoint. Use advanced setup to check it.")
+    return table
 
 
 def setup(a):
@@ -1136,6 +1149,26 @@ def setup(a):
     if (asked or talk) and not a.yes:
         print("\n    Looking at what is on this PC already. That takes a few seconds", flush=True)
         found = look(asked)
+    chosen = picked = replies = None
+    if (getattr(a, "welcome", False) and not (a.yes or had or more or a.voice or a.brain)
+            and not parts.FILE.exists() and sys.stdin.isatty()):
+        import welcome
+        choice = welcome.choose(found)
+        if choice is None:
+            stop("Setup cancelled. Nothing was saved.")
+        if choice != "manual":
+            a = argparse.Namespace(**vars(a))
+            a.brain, a.model, hard, a.voice = choice
+            if a.brain in (*SERVICES, "ANTHROPIC", "OPENAI"):
+                picked = dict(preset(a.brain), model=a.model)
+                a.brain = "api"
+            else:
+                chosen = dict(use=a.brain, model=hard)
+            if a.voice == "grok":
+                if not parts.key("XAI_API_KEY", fresh=True):
+                    stop("Set XAI_API_KEY for Grok spoken replies.")
+                a.voice = "local"
+                replies = dict(use="local", engine="server", address=SERVICES["XAI"], key="XAI_API_KEY", speaker="eve")
     named = dict(vars(a), back=asked and not a.yes)
     a = argparse.Namespace(**named)
     while True:
@@ -1153,7 +1186,7 @@ def setup(a):
         same = had and not a.brain and not more and not asked                  # only the voice is new
         try:
             explicit = "effort" in was and not isinstance(was["effort"], Probed)
-            table = dict(was) if same else local(a, now if explicit else None) if brain == "local" else api(a, now) if brain == "api" else dict(use=brain, **(dict(model=a.model) if a.model else {}))
+            table = dict(was) if same else local(a, now if explicit else None) if brain == "local" else (picked or api(a, now)) if brain == "api" else dict(use=brain, **(dict(model=a.model) if a.model else {}))
             break
         except Back:
             a = argparse.Namespace(**named)
@@ -1162,7 +1195,8 @@ def setup(a):
     hears = had.get("ears") or (dict(use="small") if voice == "local" else {})
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
-    write(dict(had, brain=table, thinker=had.get("thinker", {}) if brain == source else {}, voice=dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
+    thinker = chosen or (had.get("thinker", {}) if brain == source else {})
+    write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
     if had.get("thinker") and brain != source:
         print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
     told = parts.told(parts.read())

@@ -434,11 +434,26 @@ class Trip:
                 self.release()
                 raise Trouble("the page began to carry that, but did not say what")
             data, may = self.data, self.may
-        effect, who = w.DWORD(), Bring(self)
+        effect, who, where, was = w.DWORD(), Bring(self), self.where, None
         try:
+            if self.files and (path := self.path):
+                target = top(self.hwnd, w.POINT(*path[-1]))
+                if u.GetWindowLongW(w.HWND(target), -20) & 16:     # WS_EX_ACCEPTFILES: the old way uses the program's own scale
+                    points = {}
+                    for at in path:
+                        p = w.POINT(*at)
+                        if not u.PhysicalToLogicalPointForPerMonitorDPI(w.HWND(target), c.byref(p)):
+                            raise Trouble("I could not find that place in the window")
+                        points[at] = p.x, p.y
+                    if points[path[-1]] != path[-1]:
+                        where = lambda: points.get(self.where())   # what he sees stays in screen pixels
+                        u.GetWindowDpiAwarenessContext.restype = u.SetThreadDpiAwarenessContext.restype = c.c_void_p
+                        was = u.SetThreadDpiAwarenessContext(c.c_void_p(u.GetWindowDpiAwarenessContext(w.HWND(target))))
+                        if not was or top(self.hwnd, w.POINT(*points[path[-1]])) != target:
+                            raise Trouble("I could not find that place in the window")
             for again in (True, True, False):
                 try:
-                    with Elsewhere(self.hwnd, self.where, self.keys, not self.files):
+                    with Elsewhere(self.hwnd, where, self.keys, not self.files):
                         got = ole.DoDragDrop(data, who.QueryInterface(Source), may, c.byref(effect))
                     break
                 except OSError as e:            # now and then Windows gives up with "failed" before anything was let go
@@ -448,6 +463,8 @@ class Trip:
             self.dropped = got & 0xFFFFFFFF == DROP
             self.came = effect.value & 7 if self.dropped else 0
         finally:
+            if was:
+                u.SetThreadDpiAwarenessContext(c.c_void_p(was))
             if not self.files:
                 self.release()
 

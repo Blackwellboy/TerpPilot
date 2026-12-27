@@ -262,24 +262,56 @@ class keep_focus:
     def __init__(self, target, bring):
         self.target, self.bring, self.ms, self.back = target, bring, 0.0, True
 
+    @staticmethod
+    def identity(hwnd):
+        pid = w.DWORD()
+        thread = u.GetWindowThreadProcessId(hwnd, c.byref(pid)) if hwnd else 0
+        return thread, pid.value
+
     def __enter__(self):
         self.before, self.start = u.GetForegroundWindow(), time.perf_counter()
+        self.original, self.destination = self.identity(self.before), self.identity(self.target)
+        self.owner = home(self.target)
+        self.owner_id = self.identity(self.owner)
         return self
+
+    def ours(self, front):
+        """An owned dialog may take over, or close back to its owner.
+        Another document in the same program is still his choice."""
+        if not self.destination[1]:
+            return False
+        if not u.IsWindow(self.target):
+            return (front == self.owner and self.owner_id[1] == self.destination[1]
+                    and self.identity(front) == self.owner_id)
+        for _ in range(10):
+            if front == self.target:
+                return self.identity(front) == self.destination
+            if not front or self.identity(front)[1] != self.destination[1]:
+                break
+            front = home(front)
+        return False
 
     def __exit__(self, *_):
         end = time.perf_counter() + .08         # activation can arrive late
-        while u.GetForegroundWindow() == self.before and time.perf_counter() < end:
-            time.sleep(.005)
-        # The bar he just typed in may still have been in front. It wants no keyboard any more (that mark), and nobody could type in anything if it got it back.
-        if self.before and u.GetForegroundWindow() != self.before and u.IsWindow(self.before) and not c.windll.user32.GetWindowLongW(w.HWND(self.before), -20) & 0x08000000:
-            pid = w.DWORD()
-            u.GetWindowThreadProcessId(self.before, c.byref(pid))
-            for _ in range(3):                  # Windows may refuse this process, so the driver does it
-                self.bring(pid=pid.value, window_id=self.before)
-                time.sleep(.02)
-                self.back = u.GetForegroundWindow() == self.before
-                if self.back:
-                    break
+        front = u.GetForegroundWindow()
+        for attempt in range(3):                # Windows may refuse this process, so the driver does it
+            while (not front or not attempt and front == self.before) and time.perf_counter() < end:
+                time.sleep(.005)
+                front = u.GetForegroundWindow()
+            if front == self.before:
+                self.back = True
+                break
+            if not front or not self.original[1] or not self.ours(front):
+                break
+            # A finished typing bar no longer accepts the keyboard. Check
+            # the recipient and foreground again before each attempt.
+            if (self.identity(self.before) != self.original or u.GetWindowLongW(w.HWND(self.before), -20) & 0x08000000
+                    or u.GetForegroundWindow() != front):
+                break
+            self.bring(pid=self.original[1], window_id=self.before)
+            time.sleep(.02)
+            front = u.GetForegroundWindow()
+            self.back = front == self.before
             self.ms = 1000 * (time.perf_counter() - self.start)
         return False
 
