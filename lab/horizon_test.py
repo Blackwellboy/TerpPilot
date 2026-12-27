@@ -3702,6 +3702,65 @@ class ChessSidebar(unittest.TestCase):
 
 
 class WindowEdits(unittest.TestCase):
+    def test_an_answer_cannot_stand_in_for_a_verified_count(self):
+        for writes, changed in ((0, False), (1, False), (2, True), (2, False)):
+            with self.subTest(writes=writes, changed=changed):
+                w = rig.Page(dict(role="Edit", label="Summary", value="Draft"))
+                def write(row, value):
+                    w.did.append(value)
+                    row["value"] = value
+                w.set = write
+                def plan(_):
+                    if len(w.did) < writes:
+                        return [dict(do="set", id=1, value=" Ada", add=True), dict(do="look")]
+                    if changed:
+                        def read():
+                            w.rows[1]["value"] = "Replaced"
+                            return w
+                        w.read = read
+                    return [dict(do="answer", say="Appended Ada twice.")]
+                p, d = planner(w, plan)
+                result = p.run("Append Ada to Summary twice.", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Draft Ada", "Draft Ada Ada"][:writes])
+                if writes == 2 and not changed:
+                    self.assertEqual((result["status"], result["say"]), ("answer", "Appended Ada twice."))
+                else:
+                    self.assertEqual(result["status"], "unproven", result["say"])
+                    self.assertNotIn("Appended Ada twice.", result["say"])
+                    self.assertNotIn("proof", result)
+        p, d = planner(w, lambda _: [dict(do="answer", say="Two.")])
+        answer = p.run('How many times does "Append Ada to Summary twice" ask for?', w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((answer["status"], answer["say"]), ("answer", "Two."))
+
+    def test_an_answer_does_not_prove_a_quoted_or_multifield_append(self):
+        for goal in ('Please append “Trip to Paris” twice to the Summary.',
+                     'Append Ada once to Summary and twice to Notes, please.'):
+            with self.subTest(goal=goal):
+                w = rig.Page(dict(role="Edit", label="Summary", value="Draft"))
+                p, d = planner(w, lambda _: [dict(do="answer", say="All added.")])
+                result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(result["status"], "unproven", result)
+                self.assertNotIn("All added.", result["say"])
+                self.assertFalse(w.did)
+
+    def test_stop_during_answer_readback_stays_stopped(self):
+        w = rig.Page(dict(role="Edit", label="Summary", value="Draft"))
+        def write(row, value):
+            w.did.append(value)
+            row["value"] = value
+        w.set = write
+        def plan(_):
+            if not w.did:
+                return [dict(do="set", id=1, value=" Ada", add=True), dict(do="look")]
+            def cancelled():
+                raise pilot.Halt()
+            w.read = cancelled
+            return [dict(do="answer", say="All added.")]
+        p, d = planner(w, plan)
+        result = p.run("Append Ada to Summary once.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((result["status"], result["say"]), ("stopped", ""))
+        self.assertEqual(w.did, ["Draft Ada"])
+
     def test_two_verified_histories_cannot_prove_a_single_named_destination(self):
         goal = "Append Ada to Summary once."
         step = dict(do="set", id=1, value=" Ada", add=True)

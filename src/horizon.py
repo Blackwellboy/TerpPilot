@@ -2854,7 +2854,7 @@ class EditTarget(NamedTuple):
 
 
 class Progress:
-    def __init__(self, window):
+    def __init__(self, window, goal=""):
         self.last = scene(window)
         self.recent = deque((self.last,), RECENT)
         self.results = deque(maxlen=RECENT)
@@ -2863,7 +2863,7 @@ class Progress:
         self.clock_fields = set()
         self.insertions, self.attempts = set(), Counter()
         self.native_labels, self.tab_identity = {}, {}
-        self.requested_edits, self.field_edits = {}, {}
+        self.requested_edits, self.field_edits = self.named_appends(goal), {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
@@ -2959,6 +2959,24 @@ class Progress:
                 return {}
             limits[label] = 2 if (before or after) == "twice" else 1
         return limits
+
+    @classmethod
+    def named_appends(cls, goal):
+        """An answer with no actions still owes the explicitly counted fields."""
+        if not goal or "append" not in goal.casefold():
+            return {}
+        request = re.sub(r",? please$", "", batch_name(goal).rstrip(".!?"))
+        verb = re.match(r"(?:please )?append ", request)
+        if not verb:
+            return {}
+        body = request[verb.end():]
+        if quoted := QUOTED.match(body):
+            literal = quoted[0][1:-1]
+        elif match := re.match(r"(.+?) (?:(?:once|twice) )?(?:to|into|in|on|at) ", body):
+            literal = match[1]
+        else:
+            return {}
+        return cls.destinations(request, literal)
 
     @classmethod
     def insertion_policy(cls, goal, step, prior):

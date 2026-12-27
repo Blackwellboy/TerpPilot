@@ -3199,7 +3199,7 @@ class TerpPilot:
             if not desktop:
                 raise
             view = f"The window in front cannot be read ({e})."
-        progress = horizon.Progress(self.window) if local else None
+        progress = horizon.Progress(self.window, goal) if local else None
         if turns is LOCAL_TURNS:
             turns = horizon.PATIENCE
         game = horizon.match(goal, self.window, talk) if progress else None
@@ -3353,8 +3353,14 @@ class TerpPilot:
                 status, say, later = horizon.report_match(score, goal, talk, game.mate, evidence=evidence)
                 # A proved loss can miss the win objective and still answer the private question.
                 missed_goal = bool(score) and status == "fail"
-            if status == "done" and progress and progress.requested_edits:
+            if status in ("done", "answer") and progress and progress.requested_edits:
                 try:
+                    # An answer can arrive well after the last look. Verify the
+                    # same destination again before speaking about the edits.
+                    if status == "answer" and any(where == horizon.target(self.window) for _, where in progress.field_edits):
+                        self.check()
+                        self.window.read()
+                        self.check()
                     verified = progress.verified_edits(self.window, earlier_edit)
                 except (Stop, LookupError, OSError):
                     verified = False
@@ -3363,7 +3369,7 @@ class TerpPilot:
                     status, say = "stopped", ""
                 if self.halted or self.gone():
                     status, say = "stopped", ""
-                elif status == "done" and not verified:
+                elif status != "stopped" and not verified:
                     status, say = "unproven", "I couldn't verify all the requested additions. Please check the fields."
                 if status != "done":
                     extra.pop("proof", None)
