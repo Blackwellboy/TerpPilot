@@ -2768,7 +2768,7 @@ public final class Pilot: @unchecked Sendable {
                             guard let s = screen, (try? s.read()) != nil, desktop.current()?.key == s.key else { return changedForm() }
                             try check()
                         }
-                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
+                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen, trackingDefault: live == nil)
                         // A selected or replaced radio may no longer produce an Edit.
                         // Never let a fresh look turn an uncertain press into a retry.
                         if step.act == "click", let s = screen, let id = step.id,
@@ -2817,7 +2817,7 @@ public final class Pilot: @unchecked Sendable {
                                 guard matchesForm() else { return false }
                                 guard let edit, edit.isRadio else { return true }
                                 guard let s = self.screen else { return false }
-                                return edit.awaitingRadio(s) && s.currentPage == s.url
+                                return edit.unchangedRadio(s) && s.currentPage == s.url
                             }, stillHere: stillThere, willPress: { s, row in
                                 if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
                             })
@@ -3152,7 +3152,7 @@ public final class Pilot: @unchecked Sendable {
                   front.key == s.key, front.bundle == s.bundle, !front.isClosed,
                   s.currentPage == s.url else { return false }
             try check()
-            if !edit.awaitingRadio(s) { return true }
+            if edit.alreadySelected || !edit.unchangedRadio(s) { return true }
         }
         throw Unsure("I couldn't verify the selection, so I didn't press it again")
     }

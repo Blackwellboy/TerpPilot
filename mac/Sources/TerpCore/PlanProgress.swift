@@ -29,9 +29,10 @@ struct PlanProgress {
         fileprivate var clearedRadio: Int?
         fileprivate var restoring = false
         var isRadio: Bool { radioBefore != nil }
+        var alreadySelected: Bool { radioBefore?.fields[id]?.selected == true }
         fileprivate let scrollOrigin: (title: Int, area: Int?)?
 
-        init?(_ step: Step, on screen: Screen?) {
+        init?(_ step: Step, on screen: Screen?, trackingDefault: Bool = false) {
             guard let s = screen, !s.isClosed else { return nil }
             let typing = step.act == "type"
             guard ["set", "type", "click"].contains(step.act),
@@ -42,10 +43,11 @@ struct PlanProgress {
                 ? (s.title.hashValue, s.scrollAnchor) : nil
             if step.act == "click" {
                 if r.kind == .radio {
-                    // Only a new, named choice on a complete page counts. A different
-                    // field changing with it could mean the form was replaced.
+                    // An initial press on a known group's default can establish
+                    // where to return, but only a changed choice earns progress.
                     guard s.isBrowser, r.web, !s.url.isEmpty, !r.label.flat.isEmpty,
-                          r.selected == false, s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
+                          r.selected == false || (trackingDefault && r.selected == true && r.radioGroup != nil),
+                          s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
                           let before = Form(s, checkingRadio: true) else { return nil }
                     radioBefore = before
                     selected = true
@@ -95,10 +97,10 @@ struct PlanProgress {
         }
 
         // A click may move focus before the browser publishes its selection.
-        // Only that unchanged, still-unselected form is safe to read again.
-        func awaitingRadio(_ s: Screen) -> Bool {
+        // The control values (including the initial selection) must still agree.
+        func unchangedRadio(_ s: Screen) -> Bool {
             guard let before = radioBefore, s.isBrowser, s.url == page,
-                  s.row(id)?.selected == false, s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
                   let now = Form(s, checkingRadio: true) else { return false }
             return before.sameWindow(now) && before.fields == now.fields
         }
@@ -108,6 +110,7 @@ struct PlanProgress {
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
             if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
+            if alreadySelected { return unchangedRadio(s) }
             if let before = radioBefore {
                 guard s.isBrowser, row.web, row.enabled, row.selected == true,
                       s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
@@ -322,7 +325,7 @@ struct PlanProgress {
     // A warning or an approval can still interrupt this proposal.
     func prepareRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
         let retry = radios.pressed[s.key]?.contains(id) == true
-        guard var proposed = edit, let now = proposed.radioBefore else { return !retry }
+        guard var proposed = edit, !proposed.alreadySelected, let now = proposed.radioBefore else { return !retry }
         if let last = radios.last, let group = now.fields[id]?.radioGroup,
            now.fields[last.id]?.radioGroup == group, now.fields[last.id]?.selected == true,
            last.before.agrees(with: now, except: last.id) {
@@ -669,6 +672,11 @@ struct PlanProgress {
 
     private mutating func credit(_ edit: Edit, turn: Int) {
         let mark = edit.mark
+        if edit.alreadySelected, let before = edit.radioBefore {
+            // We verified a starting point, not an edit or a new allowance.
+            radios.last = (before, mark.control, nil)
+            return
+        }
         if !mark.restored && recent.insert(mark.credit).inserted {
             last = turn; verified += 1
         } else {
