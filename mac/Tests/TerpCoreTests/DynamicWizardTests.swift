@@ -129,6 +129,73 @@ import Testing
         #expect(s.pressed == [2] && s.row(2)?.selected == true)
     }
 
+    @Test func aQuestionAfterTheDiskWriteKeepsBothVerifiedEdits() async {
+        let s = wizard { $0.rows[3].id = 14 }
+        let ask = #"{"do":"ask","say":"Ubuntu selected and disk set to 32. Shall I continue?"}"#
+        let (p, b) = pilot(Desk(s), [choose, disk, ask, choose])
+        let first = await p.run(goal, direct: true)
+        let edits = ["press Ubuntu", "set Disk size=32"]
+        #expect(first?.status == .ask && b.asked.count == 3 && p.continuesPlan("Continue"))
+        #expect(s.did == edits && s.row(14)?.value == "32")
+
+        let next = await p.run("Continue", direct: true)
+        let prompt = b.asked.dropFirst(3).first ?? ""
+        #expect(prompt.contains("Goal: \(goal.json)") && prompt.contains("2 edits were verified"))
+        #expect(next?.status == .ask || next?.status == .unproven)
+        #expect(s.did == edits && s.pressed == [2] && s.row(2)?.selected == true && s.row(14)?.value == "32")
+    }
+
+    @Test func anotherContinueCannotTreatARejectedReplayAsAnInitialChoice() async {
+        let s = wizard { $0.rows[3].id = 14 }
+        let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
+        let (p, b) = pilot(Desk(s), [choose, ask, choose, choose])
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .ask && b.asked.count == 2 && p.continuesPlan("Continue"))
+        let next = await p.run("Continue", direct: true)
+        #expect(next?.status == .ask && b.asked.count == 3)
+        #expect(b.asked.last?.contains("Goal: \(goal.json)") == true && s.pressed == [2])
+
+        // Without the guard a fresh plan can press an already selected group default.
+        let again = await p.run("Continue", direct: true)
+        #expect(again?.status == .ask || again?.status == .unproven)
+        #expect(b.asked.dropFirst(3).allSatisfy { $0.contains("Goal: \(goal.json)") })
+        #expect(s.did == ["press Ubuntu"] && s.pressed == [2] && s.row(2)?.selected == true)
+        #expect(s.row(14)?.value == "")
+    }
+
+    @Test(arguments: ["changed project", "stop"])
+    func interruptedDiskEditCannotRestartTheWizardOnAnotherContinue(_ mode: String) async {
+        let s = wizard { $0.rows[3].id = 14 }
+        let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
+        // Leave a stale radio press queued if a second Continue starts over.
+        let (p, b) = pilot(Desk(s), [choose, ask, disk, choose])
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .ask && p.continuesPlan("Continue") && b.asked.count == 2)
+        #expect(s.did == ["press Ubuntu"] && s.row(14)?.value == "" && s.row(5)?.value == "test")
+
+        var highlighted = false
+        p.emit = { [weak p] event in
+            guard case .touch(_, false) = event, !highlighted else { return }
+            highlighted = true
+            if mode == "stop" { p?.halt() }
+            else { s.rows[4].value = "another project" }
+        }
+        let resumed = await p.run("Continue", direct: true)
+        p.emit = { _ in }
+        #expect(highlighted && b.asked.count == 3)
+        if mode == "stop" {
+            #expect(resumed?.status == .stopped)
+        } else {
+            #expect(resumed?.status == .ask || resumed?.status == .unproven)
+        }
+        #expect(s.did == ["press Ubuntu"] && s.row(14)?.value == "")
+
+        let again = await p.run("Continue", direct: true)
+        #expect(again?.status == .ask && b.asked.count == 3)
+        #expect(s.pressed == [2] && s.row(2)?.selected == true && s.row(14)?.value == "")
+        #expect(s.row(5)?.value == (mode == "stop" ? "test" : "another project"))
+    }
+
     @Test(arguments: ["user value", "same id", "different project", "ambiguous disk", "reselect", "submit",
                       "new destination", "button enabled"])
     func aRedrawCannotAuthorizeAnOverwriteOrSubmission(_ mode: String) async {

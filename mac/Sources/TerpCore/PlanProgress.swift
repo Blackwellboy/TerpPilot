@@ -151,6 +151,7 @@ struct PlanProgress {
         fileprivate let known: [Int: Form.Field]
         fileprivate let readbacks: FillReadbacks
         fileprivate let radios: RadioHistory
+        var afterQuestion = false
 
         func stillApplies(_ screen: Screen?, now: Date = Date()) -> Bool {
             guard now < expires, let screen else { return false }
@@ -397,6 +398,13 @@ struct PlanProgress {
         var last: (before: Form, id: Int, cleared: Int?)?
     }
     private var radios: RadioHistory
+
+    // The transient Choice ends when a dependent field is edited. The
+    // verified form can still prove that the same selection survived.
+    var hasCheckedChoice: Bool {
+        guard let last = radios.last, let form = lastForm, last.before.sameWindow(form) else { return false }
+        return form.fields[last.id]?.selected == true
+    }
 
     // A warning or an approval can still interrupt this proposal.
     func prepareRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {

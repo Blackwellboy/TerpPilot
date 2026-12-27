@@ -463,7 +463,13 @@ public final class Pilot: @unchecked Sendable {
             // Go straight to a new plan. Never replay the fast path, past
             // approvals or an earlier response. The original limits still apply.
             spoken = previous.goal; words = previous.goal
-            return await planned(previous.goal, [], [], version: version, resuming: previous)
+            let resumed = await planned(previous.goal, [], [], version: version, resuming: previous)
+            // The offer is consumed before the first step. A stopped resume
+            // or rejected answer must not expose a Continue button on retry.
+            if resumed.status == .stopped || previous.afterQuestion && [.ask, .unproven].contains(resumed.status) {
+                stalePlan()
+            }
+            return resumed
         }
         // What the old request waited for would happen as well as the new one.
         if let fix, let v = vow, fix.steps.contains(v.line) { v.watch.drop(); emit(.drop(v.watch)); vow = nil }
@@ -2772,6 +2778,7 @@ public final class Pilot: @unchecked Sendable {
         var live = previous.map(PlanProgress.LiveForm.init)
         var choice: PlanProgress.Choice?
         var changedDraft = false
+        struct ChangedForm: Error {}
         func matchesForm(read: Bool = false) -> Bool {
             guard live != nil || choice != nil else { return true }
             guard let s = screen, !read || (try? s.read()) != nil, desktop.current()?.key == s.key else { return false }
@@ -2790,10 +2797,11 @@ public final class Pilot: @unchecked Sendable {
             if previous != nil { stalePlan() }
             return halted ? finish(.stopped, "", aloud: false) : finish(.ask, "The form changed. Please tell me what to do here.")
         }
-        func keepCheckedPlan() -> PlanProgress.Pause? {
+        func keepCheckedPlan(afterQuestion: Bool = false) -> PlanProgress.Pause? {
             guard resumable, !hadRepair, !failed, !held, !changedDraft, granted.isEmpty, let version,
-                  let pause = progress.pause(goal, ran, on: screen, prior: previous),
+                  var pause = progress.pause(goal, ran, on: screen, prior: previous),
                   desktop.current()?.key == screen?.key else { return nil }
+            pause.afterQuestion = afterQuestion
             return lock.withLock {
                 guard !self._halted, version == pauseVersion else { return nil }
                 paused = pause
@@ -2907,15 +2915,27 @@ public final class Pilot: @unchecked Sendable {
                                 } else if fill != nil { return changedForm() }
                             }
                         }
+                        func validEdit(refresh: Bool) -> Bool {
+                            guard matchesForm(read: refresh) else { return false }
+                            guard let edit, edit.isRadio else { return true }
+                            guard let s = self.screen else { return false }
+                            if refresh && live == nil && choice == nil && (try? s.read()) == nil { return false }
+                            return edit.unchangedRadio(s) && s.currentPage == s.url
+                        }
                         do {
                             try await act(step, typing: typing, checkingTab: requiredTab, stillValid: {
-                                guard matchesForm() else { return false }
-                                guard let edit, edit.isRadio else { return true }
-                                guard let s = self.screen else { return false }
-                                return edit.unchangedRadio(s) && s.currentPage == s.url
-                            }, stillHere: stillThere, willPress: { s, row in
+                                validEdit(refresh: false)
+                            }, stillHere: {
+                                try check()
+                                // A project, account or region can change while
+                                // the target is highlighted, even on the same tab.
+                                guard validEdit(refresh: true) else { throw ChangedForm() }
+                                try stillThere()
+                            }, willPress: { s, row in
                                 if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
                             })
+                        } catch is ChangedForm {
+                            return changedForm()
                         } catch {
                             if step.act == "type" { lostCursor = true }
                             throw error
@@ -3053,7 +3073,7 @@ public final class Pilot: @unchecked Sendable {
                     // After a verified radio choice a planner may ask whether
                     // to continue. A direct Continue must revalidate the draft,
                     // not start over and press the selected radio again.
-                    let saved = choice != nil && keepCheckedPlan() != nil
+                    let saved = progress.hasCheckedChoice && keepCheckedPlan(afterQuestion: true) != nil
                     return finish(.ask, e.say, keepingPlan: saved)
                 case "fail": return finish(.fail, e.say.isEmpty ? "I can't do that here." : e.say)
                 case "play":
