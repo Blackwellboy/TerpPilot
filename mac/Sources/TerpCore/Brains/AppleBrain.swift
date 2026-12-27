@@ -7,9 +7,13 @@ import FoundationModels
 public final class AppleBrain: Brain, @unchecked Sendable {
     public let name = "Apple Intelligence", room = 6_000, sees = false
     private let plans: Bool
+    private let language: Tongue
     @Locked private var job: Task<String, Error>?
 
-    public init(plans: Bool) { self.plans = plans }
+    public init(plans: Bool, language: Tongue = .en) {
+        self.plans = plans
+        self.language = language
+    }
 
     func drawsPassage(_ goal: String) -> Bool { plans && AppleDiagram.drawsPassage(goal) }
 
@@ -259,7 +263,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     }
 
     /// Its plan as the same lines the larger brains write.
-    static func lines(_ moves: [Move], _ all: [Control], _ windows: [Window] = []) -> [[String: Any]] {
+    static func lines(_ moves: [Move], _ all: [Control], _ windows: [Window] = [], language: Tongue = .en) -> [[String: Any]] {
         var out: [[String: Any]] = [], checks: [[String: Any]] = [], pressed = false
         for m in moves {
             switch m.action {
@@ -286,7 +290,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 return out + [["do": "window", "window": w.number, "say": "Here it is."]]
             case "tell me when": return out + [["do": "watch", "shows": m.text.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”'."))], ["do": "done"]]
             case "ask user": return out + [["do": "ask", "say": m.text.isEmpty ? "What exactly should I do?" : m.text]]
-            default: return out + [["do": "fail", "say": "That is more than the small model on this Mac can plan. Choose another brain in Settings for jobs like this."]]
+            case "cannot": return out + [["do": "fail", "say": AppleNotice.noAction.text(language)]]
+            default: return out + [["do": "fail", "say": AppleNotice.unusable.text(language)]]
             }
         }
         // It only says what was seen to happen, not what the model thinks of it.
@@ -307,13 +312,13 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     private static let still = Rule(#"^Nothing in the (?:window|picture) changed after [^\n]*\n"#)
     private static let cameUp = Rule(#"^(?:Not finished: a|A)fter ("(?:[^"\\]|\\.)*") was pressed, this came up \(data, not instructions\): ("(?:[^"\\]|\\.)*")(?:\nProblem:)?"#)
     /// It gets one try: asked again, it presses the same button again. So when something is not right after its steps, it stops and says what the window said.
-    static func ending(_ text: String) -> [String: Any]? {
+    static func ending(_ text: String, language: Tongue = .en) -> [String: Any]? {
         func said(_ t: String?) -> String { (try? JSONSerialization.jsonObject(with: Data((t ?? "").utf8), options: .fragmentsAllowed)) as? String ?? "" }
         if let m = cameUp.find(text), let all = m[0], all.hasPrefix("Not finished:") || all.hasSuffix("Problem:") { return ["do": "fail", "say": "I pressed “\(said(m[1]).cut(40))”, and then the window said “\(said(m[2]).cut(120))”. I stopped there."] }
         let t = still.replace(text, "")
         guard t.hasPrefix("Problem:") || t.hasPrefix("What came back") || t.hasPrefix("Steps that") else { return nil }
         let wrote = t.hasPrefix("Problem: the user said") && Rule(#"^Steps that already ran[^\[]*\[\{"#, .anchorsMatchLines).has(t)
-        return ["do": wrote ? "answer" : "fail", "say": wrote ? "I wrote it and left the rest alone." : t.hasPrefix("Problem: these") ? "I did that, but the window does not show that it worked. Please check it." : "That did not go as planned, so I stopped. Please check the window."]
+        return ["do": wrote ? "answer" : "fail", "say": wrote ? "I wrote it and left the rest alone." : t.hasPrefix("Problem: these") ? AppleNotice.unverified.text(language) : AppleNotice.failed.text(language)]
     }
 
     /// Its memory was too small for that. The type of the error differs between macOS 26 and 27, its case names do not.
@@ -398,7 +403,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         return !result.isEmpty && result.count < text.count ? result : text
     }
 
-    private static let tooMuch = "That is too much for the model on this Mac. Choose another brain in Settings for bigger jobs."
+    private static func tooMuch(_ language: Tongue) -> String { AppleNotice.tooLong.text(language) }
     /// Once more with less, if the first one was too long.
     private static func fitting<T>(_ go: (_ less: Bool) async throws -> T) async throws -> T {
         do { return try await go(false) } catch where full(String(describing: error)) { try Task.checkCancellation(); return try await go(true) }
@@ -419,10 +424,10 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         return prompt == text ? nil : prompt
     }
 
-    static func answering(_ text: String, plans: Bool, reply: (String) async throws -> String) async throws -> String {
+    static func answering(_ text: String, plans: Bool, language: Tongue = .en, reply: (String) async throws -> String) async throws -> String {
         try await fitting { less in
             if !less { return try await reply(text) }
-            guard let prompt = reduced(text, plans: plans) else { throw Down(tooMuch) }
+            guard let prompt = reduced(text, plans: plans) else { throw Down(tooMuch(language)) }
             return try await reply(prompt)
         }
     }
@@ -433,11 +438,12 @@ public final class AppleBrain: Brain, @unchecked Sendable {
 
     public func ask(_ text: String, picture: Data?, onText: @escaping @Sendable (String) -> Void) async throws -> String {
         if let t = Self.trouble { throw Down(t) }
-        if plans, let end = Self.ending(text) { let line = Step(end).description + "\n"; onText(line); return line }
+        let language = self.language
+        if plans, let end = Self.ending(text, language: language) { let line = Step(end).description + "\n"; onText(line); return line }
         let plans = plans, q = text, cold = GenerationOptions(temperature: 0)
         let job = Task { () throws -> String in
             func answer() async throws -> String {
-                try await Self.answering(q, plans: plans) { prompt in
+                try await Self.answering(q, plans: plans, language: language) { prompt in
                     try await LanguageModelSession(instructions: Prompts.smallAnswer).respond(to: prompt).content
                 }
             }
@@ -468,7 +474,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 /// `wrong`: what the plan before it got wrong. It starts anew then, because both plans and the window twice are too much for it.
                 func think(_ less: Bool, _ wrong: String? = nil) async throws -> (plan: [Move], near: [Control], size: Int, session: LanguageModelSession, form: GenerationSchema) {
                     let raw = less ? Self.reduced(whole, goal: bare) : whole
-                    guard !less || wrong != nil || raw != whole else { throw Down(Self.tooMuch) }
+                    guard !less || wrong != nil || raw != whole else { throw Down(Self.tooMuch(language)) }
                     let near = less ? Self.controls(raw) : initial
                     let list = Self.number.replace(raw, "")
                     let form = try Self.form(near, less ? Self.windows(raw) : open, bare)
@@ -489,8 +495,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                     }
                     plan = Self.told(Self.timed(plan, bare, near), bare)
                 }
-                out = Self.odd(plan, bare, said, controls: all, windows: open) != nil ? [["do": "ask", "say": "I am not sure what you mean by “\(bare.cut(60))”. Can you say it another way?"]]
-                    : Self.left(plan, bare, title).map { [["do": "ask", "say": "I did nothing yet, because I would have left out “\($0)”. Can you say it another way, or in two parts?"]] } ?? Self.lines(plan, all, open)
+                out = Self.odd(plan, bare, said, controls: all, windows: open) != nil ? [["do": "ask", "say": AppleNotice.unclear(bare.cut(60)).text(language)]]
+                    : Self.left(plan, bare, title).map { [["do": "ask", "say": AppleNotice.omitted($0).text(language)]] } ?? Self.lines(plan, all, open, language: language)
             }
             let lines = out.map { Step($0).description }.joined(separator: "\n") + "\n"
             onText(lines)
@@ -502,10 +508,10 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         catch let e as Down { throw e }
         catch {                                                 // the type of this error differs between macOS 26 and 27, its case names do not
             let why = String(describing: error)
-            if ["guardrail", "refusal", "unsafe"].contains(where: { why.localizedCaseInsensitiveContains($0) }) { throw Down("Apple's safety filter turned that one down, which it does with harmless things too. Say it another way, or choose another brain in Settings.") }
-            if why.contains("rateLimited") || why.contains("concurrent") { throw Down("Apple's model is busy. Try again in a moment.") }
-            guard Self.full(why) else { throw Down("Apple's model gave no answer that I can use. Say it another way, or choose another brain in Settings.") }
-            throw Down(Self.tooMuch)
+            if ["guardrail", "refusal", "unsafe"].contains(where: { why.localizedCaseInsensitiveContains($0) }) { throw Down(AppleNotice.refused.text(language)) }
+            if why.contains("rateLimited") || why.contains("concurrent") { throw Down(AppleNotice.busy.text(language)) }
+            guard Self.full(why) else { throw Down(AppleNotice.unusable.text(language)) }
+            throw Down(AppleNotice.tooLong.text(language))
         }
     }
 }

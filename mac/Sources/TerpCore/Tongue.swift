@@ -267,12 +267,26 @@ final class Lingo: @unchecked Sendable {
     }
 
     private static let ends = CharacterSet(charactersIn: " .,!?;:…\"“”„«»")
+    // Two bare app names. A longer phrase can be dictation or a question about the layout.
+    private static let frenchShortcut = Rule(#"^(?:lance|lancez|lancer) (?:mon |le |un )?raccourci\b"#)
+    private static let frenchLayout = Rule(#"([\p{L}\p{N}]+) [aà] (gauche|droite)(?: et)? ([\p{L}\p{N}]+) [aà] (gauche|droite)"#)
     /// The English command for one of this language, or nothing.
     func command(_ raw: String) -> String? {
         let text = Self.tidy(raw)
         if let left = uncalled(text), let done = command(left) { return done }
         let (whole, at) = Self.flat(text), (said, first) = peel(whole)
         if let f = fixed[whole] ?? fixed[said] { return f }          // "ya está" as well, though "ya" is only polite elsewhere
+        if tongue == .fr {
+            // “Lance mon raccourci…” names a shortcut, not an app or a button.
+            if Self.frenchShortcut.has(said) { return nil }
+            if said == "ouvre calculette" || said == "ouvre la calculette" { return "open Calculator" }
+            if said == "previens moi quand ce sera fini" { return "tell me when this is done" }
+            if !text.contains("?"), !text.contains("？"), let m = Self.frenchLayout.full(said),
+               let a = m[1], let x = m[2], let b = m[3], let y = m[4],
+               a != b, x != y, !no.has(said), orders.start(said) == nil, asking.start(said) == nil {
+                return "\(a) \(x == "gauche" ? "left" : "right"), \(b) \(y == "gauche" ? "left" : "right")"
+            }
+        }
         for o in open where said.hasPrefix(o.starts) && said.hasSuffix(o.ends) {
             guard let r = try? NSRegularExpression(pattern: "^(?:\(o.pattern))$"), let m = r.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)) else { continue }
             var english = o.english

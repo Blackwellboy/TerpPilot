@@ -105,6 +105,12 @@ private func helperDone(_ task: String, _ state: Helper.State = .done, ago: Doub
         #expect(x.deed == .read && x.helper?.answer == "Take the Air.")
         let one = try Helpers.save(x.helper!, in: s.folder), two = try Helpers.save(x.helper!, in: s.folder)
         #expect(one.lastPathComponent == "Laptop comparison.txt" && two.lastPathComponent == "Laptop comparison 2.txt")
+        let fr = try Helpers.saveReply(language: .fr) { try Helpers.save(x.helper!, in: s.folder) }
+        let en = try Helpers.saveReply(language: .en) { try Helpers.save(x.helper!, in: s.folder) }
+        #expect(fr == "Je l'ai enregistré dans Téléchargements sous le nom Laptop comparison 3.txt.")
+        #expect(en == "I saved it in Downloads as Laptop comparison 4.txt.")
+        let names = try FileManager.default.contentsOfDirectory(atPath: s.folder.path)
+        #expect(names.filter { $0.hasSuffix(".txt") }.count == 4)
         // After a restart it is still there, but the window is not.
         let later = r.helpers(s)
         #expect(later.all.first?.answer == "Take the Air." && later.obey(later.asked("tell the laptop one to be brief")!).say == Helpers.unseen)
