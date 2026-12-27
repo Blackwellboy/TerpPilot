@@ -188,6 +188,7 @@ class Voice:
 
     def __init__(self, on_event):
         self.on_event, self.about, self.p = on_event, "", None
+        self.spent_turn, self.spent_prefix = None, ""
         self.n, self.lock, self.waiting = 0, threading.Lock(), {}
         self.answers, self.live, self.stopped_turns = queue.Queue(), False, 0
         self.turn, self.thread = dict(user="", assistant=""), None
@@ -236,6 +237,7 @@ class Voice:
         while not self.answers.empty():
             self.answers.get()
         self.turn = dict(user="", assistant="")
+        self.spent_prefix = ""
         request = dict(threadId=self.thread, outputModality="audio", transport=dict(type="webrtc", sdp=sdp), version="v3",
                        includeStartupContext=False, clientManagedHandoffs=True, prompt=PERSONA + self.about, delegationAckFiller=False,
                        initialItems=[dict(role=r, text=t) for r, t in items])
@@ -387,10 +389,25 @@ class Voice:
                 self.on_event("ended", p.get("reason") or "the call ended")
         elif kind in ("transcript/delta", "transcript/done"):
             role, final = p["role"], kind.endswith("done")
-            self.turn[role] = p["text"] if final else self.turn[role] + p["delta"]
-            self.on_event("heard" if role == "user" else "said", dict(text=self.turn[role].strip(), final=final))
-            if final:
-                self.turn[role] = ""
+            previous = self.turn[role]
+            text = p["text"] if final else p["delta"]
+            if role == "user":
+                # A handoff may have spent this whole input without a matching
+                # done. Only the session knows whether a new utterance began.
+                if previous and self.spent_turn and self.spent_turn(previous, text if final else None):
+                    self.spent_prefix = previous.strip()
+                    previous = ""
+                if final and self.spent_prefix:
+                    if text.strip() == self.spent_prefix and previous.strip() != self.spent_prefix:
+                        return    # the old done arrived after the next input began
+                    prefix, self.spent_prefix = self.spent_prefix, ""
+                    # Some finals cover both inputs, others only the new one.
+                    # A freshly repeated command is still a new command.
+                    if text.startswith(prefix) and not previous.lstrip().startswith(prefix) and text[len(prefix):].strip():
+                        text = text[len(prefix):]
+            text = text if final else previous + text
+            self.turn[role] = "" if final else text
+            self.on_event("heard" if role == "user" else "said", dict(text=text.strip(), final=final))
         elif kind == "itemAdded" and p["item"].get("type") == "handoff_request":
             i = p["item"]
             talk = [(t.get("role"), (t.get("text") or "").strip()) for t in i.get("active_transcript") or []]
