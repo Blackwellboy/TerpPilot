@@ -703,6 +703,34 @@ private let twice = [Row(id: 1, kind: .button, label: "Remove", frame: at(300, 2
         #expect(!e.accept(again))
         #expect(e.accept(answer))
     }
+    @Test(arguments: [false, true])
+    func anAnswerCannotBeginBeforeItsQuestion(_ isFinal: Bool) throws {
+        let e = Ears()
+        e.cut(question: true)
+        e.got("yes", at(0.3, 1), true)
+        let previous = try #require(e.latest)
+        e.answered()
+        e.cut(question: true)
+        for start in [0.975, 0.990, 0.999] {
+            e.got("yes", at(start, 1.3), isFinal)
+            #expect(e.latest == nil)
+        }
+        e.got("yes", at(1.1, 1.4), true)
+        let fresh = try #require(e.latest)
+        #expect(fresh.text == "yes" && fresh.age != previous.age)
+        #expect(!e.accept(previous))
+        #expect(e.accept(fresh))
+    }
+    @Test func ordinarySpeechStillAllowsTimingOverlapAfterAnAnswer() {
+        let e = Ears()
+        e.got("open", at(0.3, 1), true)
+        e.cut(question: true)
+        e.got("yes", at(1, 1.3), true) // First frame at the cut.
+        #expect(e.latest?.text == "yes")
+        e.answered()
+        e.got("Next song", at(1.29, 1.6), true)
+        #expect(e.latest?.text == "Next song")
+    }
     @Test func threeInOneBreath() {
         let e = Ears(); e.got("Next song", at(0.3, 1), false); #expect(e.cut(to(1)) == "")
         e.got("Next song, mute", at(0.3, 1.8), true); #expect(e.cut(to(1)) == "mute"); #expect(e.cut(to(1.8)) == "")

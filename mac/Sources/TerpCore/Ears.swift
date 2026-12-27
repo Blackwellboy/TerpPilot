@@ -496,8 +496,11 @@ public final class Ears: @unchecked Sendable {
     func got(_ raw: String, _ range: CMTimeRange, _ final: Bool, session: UInt64? = nil) {
         let new: (String, Int)? = lock.withLock {
             if let session, session != sessionID || failed || _muted { return nil }
-            let slack = CMTime(value: 1, timescale: 40)
-            if range.start < hard - slack { return nil }                // never split an earlier phrase into an answer or held dictation
+            // Don't apply ordinary transcription tolerance to an answer.
+            // Even a partial must begin at or after the current question's cut.
+            if answering {
+                guard range.start.isNumeric, range.start >= from else { return nil }
+            } else if range.start < hard - CMTime(value: 1, timescale: 40) { return nil }
             guard let text = left(raw, range.start, range.end, final) else { return nil }
             partial = !final
             told = max(told, range.end)
