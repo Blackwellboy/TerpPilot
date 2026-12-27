@@ -745,6 +745,10 @@ every = ["los {d}", "cada {d}", "todos los {d}"]
 "every weekend" = ["los fines de semana", "cada fin de semana", "todos los fines de semana"]
 
 [es.says]
+"I asked Hermes to stop. Work already done may remain." = "Le he pedido a Hermes que se detenga. Puede que se conserve el trabajo ya hecho."
+"Hermes is still working." = "Hermes sigue trabajando."
+"Hermes had already finished." = "Hermes ya había terminado."
+"There is no active Hermes turn here to stop." = "No hay ninguna tarea de Hermes en curso aquí que pueda detener."
 "Nothing answers at {}. I go on when it is back." = "No hay respuesta en {}. Continuaré cuando vuelva a responder."
 "{} cannot be reached. I go on when it is back." = "No puedo conectar con {}. Continuaré cuando vuelva la conexión."
 "Nothing answers at your model server. I go on when it is back." = "Tu servidor de modelos no responde. Continuaré cuando vuelva a responder."
@@ -1103,6 +1107,11 @@ every = ["los {d}", "cada {d}", "todos los {d}"]
 "{} things are late: {}. Should I do that now?" = "{} cosas van con retraso: {}. ¿Lo hago?"
 
 [es.cards]          # what it asks a yes for, said with the question at the end and shown on the bar
+"Send to Hermes in T3 Code" = "Enviar a Hermes en T3 Code"
+"Send to Hermes Agent" = "Enviar a Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Iniciar un hilo con Hermes en T3 Code"
+"Start a chat in Hermes Agent" = "Iniciar un chat en Hermes Agent"
+"Stop Hermes in {}" = "Detener a Hermes en {}"
 # Keep the names and the time together. There is no separator between them.
 "Send excerpts from {} to your model for a summary" = "Enviar a tu modelo fragmentos de {} para que los resuma"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Enviar a tu modelo fragmentos de {} desde tu último mensaje en cada chat para que los resuma"
@@ -1331,6 +1340,8 @@ every = ["los {d}", "cada {d}", "todos los {d}"]
 "Do these {} now" = "Hacer estos {} ahora"
 
 [es.about]           # what stands below such a question, if this program wrote it. Never his own words: those stay to the letter
+"Hermes can use its own tools in this folder." = "Hermes puede usar sus propias herramientas en esta carpeta."
+"Work already done will remain" = "Se conservará el trabajo ya hecho"
 "Other people on a call are heard too. It stays in memory, and is gone when you stop it. While you talk with me, the voice you use gets the sentence with that word" = "También se oye a los demás en una llamada. Se queda en la memoria y desaparece cuando lo paras. Mientras hablas conmigo, la voz que usas recibe la frase con esa palabra"
 "One line in .accessibility.properties in your user folder. It counts for every Java program you start after that. One that comes with a cut-down Java may refuse to start until you say: switch Java's bridge off" = "Una línea en .accessibility.properties en tu carpeta de usuario. Vale para cada programa de Java que abras después. Uno que trae un Java recortado puede negarse a arrancar hasta que digas: switch Java's bridge off"
 "At {}. The picture is in {}" = "En {}. La imagen está en {}"
@@ -1667,6 +1678,10 @@ every = ["jeden {d}", "{d}s"]
 "every weekend" = ["jedes wochenende", "an wochenenden", "an den wochenenden"]
 
 [de.says]
+"I asked Hermes to stop. Work already done may remain." = "Ich habe Hermes gebeten, aufzuhören. Bereits erledigte Arbeit bleibt möglicherweise erhalten."
+"Hermes is still working." = "Hermes arbeitet noch."
+"Hermes had already finished." = "Hermes war schon fertig."
+"There is no active Hermes turn here to stop." = "Hier läuft keine Hermes-Aufgabe, die ich stoppen könnte."
 "Nothing answers at {}. I go on when it is back." = "Unter {} antwortet nichts. Sobald es wieder geht, mache ich weiter."
 "{} cannot be reached. I go on when it is back." = "{} ist nicht erreichbar. Sobald es wieder geht, mache ich weiter."
 "Nothing answers at your model server. I go on when it is back." = "Dein Modellserver antwortet nicht. Sobald es wieder geht, mache ich weiter."
@@ -2025,6 +2040,11 @@ every = ["jeden {d}", "{d}s"]
 "{} things are late: {}. Should I do that now?" = "{} Dinge sind überfällig: {}. Soll ich das tun?"
 
 [de.cards]
+"Send to Hermes in T3 Code" = "An Hermes in T3 Code senden"
+"Send to Hermes Agent" = "An Hermes Agent senden"
+"Start a Hermes thread in T3 Code" = "Einen Thread mit Hermes in T3 Code starten"
+"Start a chat in Hermes Agent" = "Einen Chat in Hermes Agent starten"
+"Stop Hermes in {}" = "Hermes in {} stoppen"
 "Send excerpts from {} to your model for a summary" = "Auszüge aus {} für eine Zusammenfassung an dein Modell senden"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Auszüge aus {} seit deiner letzten Nachricht im jeweiligen Chat für eine Zusammenfassung an dein Modell senden"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Auszüge aus allen Chats deiner Agenten {} für eine Zusammenfassung an dein Modell senden"
@@ -2252,6 +2272,8 @@ every = ["jeden {d}", "{d}s"]
 "Do these {} now" = "Diese {} jetzt machen"
 
 [de.about]
+"Hermes can use its own tools in this folder." = "Hermes kann in diesem Ordner eigene Werkzeuge verwenden."
+"Work already done will remain" = "Bereits erledigte Arbeit bleibt erhalten"
 "Other people on a call are heard too. It stays in memory, and is gone when you stop it. While you talk with me, the voice you use gets the sentence with that word" = "Andere in einem Anruf werden auch gehört. Es bleibt im Arbeitsspeicher und ist weg, wenn du es beendest. Während du mit mir sprichst, bekommt die Stimme, die du benutzt, den Satz mit diesem Wort"
 "One line in .accessibility.properties in your user folder. It counts for every Java program you start after that. One that comes with a cut-down Java may refuse to start until you say: switch Java's bridge off" = "Eine Zeile in .accessibility.properties in deinem Benutzerordner. Sie gilt für jedes Java-Programm, das du danach startest. Eines mit einem gekürzten Java startet vielleicht nicht, bis du sagst: switch Java's bridge off"
 "At {}. The picture is in {}" = "Bei {}. Das Bild liegt in {}"
@@ -2588,6 +2610,10 @@ every = ["le {d}", "tous les {d}s", "chaque {d}"]
 "every weekend" = ["le week-end", "tous les week-ends", "chaque week-end"]
 
 [fr.says]
+"I asked Hermes to stop. Work already done may remain." = "J’ai demandé à Hermes de s’arrêter. Le travail déjà effectué peut subsister."
+"Hermes is still working." = "Hermes travaille encore."
+"Hermes had already finished." = "Hermes avait déjà terminé."
+"There is no active Hermes turn here to stop." = "Il n’y a aucune tâche Hermes en cours à arrêter ici."
 "Nothing answers at {}. I go on when it is back." = "Pas de réponse de {}. Je reprendrai dès que la connexion sera rétablie."
 "{} cannot be reached. I go on when it is back." = "{} est inaccessible. Je reprendrai dès que la connexion sera rétablie."
 "Nothing answers at your model server. I go on when it is back." = "Ton serveur de modèles ne répond pas. Je reprendrai dès que la connexion sera rétablie."
@@ -2946,6 +2972,11 @@ every = ["le {d}", "tous les {d}s", "chaque {d}"]
 "{} things are late: {}. Should I do that now?" = "{} choses sont en retard : {}. Je le fais ?"
 
 [fr.cards]
+"Send to Hermes in T3 Code" = "Envoyer à Hermes dans T3 Code"
+"Send to Hermes Agent" = "Envoyer à Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Démarrer un fil avec Hermes dans T3 Code"
+"Start a chat in Hermes Agent" = "Démarrer une conversation dans Hermes Agent"
+"Stop Hermes in {}" = "Arrêter Hermes dans {}"
 "Send excerpts from {} to your model for a summary" = "Envoyer à ton modèle des extraits de {} pour qu’il les résume"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Envoyer à ton modèle des extraits de {} depuis ton dernier message dans chaque conversation pour qu’il les résume"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Envoyer à ton modèle des extraits de toutes les conversations de tes agents {} pour qu’il les résume"
@@ -3173,6 +3204,8 @@ every = ["le {d}", "tous les {d}s", "chaque {d}"]
 "Do these {} now" = "Faire ces {} maintenant"
 
 [fr.about]
+"Hermes can use its own tools in this folder." = "Hermes peut utiliser ses propres outils dans ce dossier."
+"Work already done will remain" = "Le travail déjà effectué sera conservé"
 "Other people on a call are heard too. It stays in memory, and is gone when you stop it. While you talk with me, the voice you use gets the sentence with that word" = "Les autres personnes d'un appel sont entendues aussi. Cela reste en mémoire et disparaît quand tu l'arrêtes. Pendant que tu me parles, la voix que tu utilises reçoit la phrase avec ce mot"
 "One line in .accessibility.properties in your user folder. It counts for every Java program you start after that. One that comes with a cut-down Java may refuse to start until you say: switch Java's bridge off" = "Une ligne dans .accessibility.properties dans ton dossier utilisateur. Elle vaut pour chaque programme Java que tu lances ensuite. Un programme livré avec un Java réduit peut refuser de démarrer jusqu'à ce que tu dises : switch Java's bridge off"
 "At {}. The picture is in {}" = "À {}. L'image est dans {}"
@@ -3512,6 +3545,10 @@ every = ["toda {d}", "todas as {d}s", "todo {d}", "todos os {d}s"]
 "every weekend" = ["aos fins de semana", "nos fins de semana", "todo fim de semana", "todos os fins de semana"]
 
 [pt.says]
+"I asked Hermes to stop. Work already done may remain." = "Pedi para o Hermes parar. O trabalho já feito pode ser mantido."
+"Hermes is still working." = "O Hermes ainda está trabalhando."
+"Hermes had already finished." = "O Hermes já tinha terminado."
+"There is no active Hermes turn here to stop." = "Não há uma tarefa do Hermes em andamento aqui para interromper."
 "Nothing answers at {}. I go on when it is back." = "Sem resposta em {}. Continuo quando voltar a responder."
 "{} cannot be reached. I go on when it is back." = "Não consigo alcançar {}. Continuo quando a conexão voltar."
 "Nothing answers at your model server. I go on when it is back." = "Seu servidor de modelos não responde. Continuo quando voltar a responder."
@@ -3870,6 +3907,11 @@ every = ["toda {d}", "todas as {d}s", "todo {d}", "todos os {d}s"]
 "{} things are late: {}. Should I do that now?" = "{} coisas estão atrasadas: {}. Posso fazer?"
 
 [pt.cards]
+"Send to Hermes in T3 Code" = "Enviar para o Hermes no T3 Code"
+"Send to Hermes Agent" = "Enviar para o Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Iniciar uma conversa com o Hermes no T3 Code"
+"Start a chat in Hermes Agent" = "Iniciar uma conversa no Hermes Agent"
+"Stop Hermes in {}" = "Parar o Hermes em {}"
 "Send excerpts from {} to your model for a summary" = "Enviar trechos de {} ao seu modelo para que ele os resuma"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Enviar trechos de {} desde a sua última mensagem em cada conversa ao seu modelo para que ele os resuma"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Enviar trechos de todas as conversas dos seus agentes {} ao seu modelo para que ele os resuma"
@@ -4097,6 +4139,8 @@ every = ["toda {d}", "todas as {d}s", "todo {d}", "todos os {d}s"]
 "Do these {} now" = "Fazer estes {} agora"
 
 [pt.about]
+"Hermes can use its own tools in this folder." = "O Hermes pode usar as próprias ferramentas nesta pasta."
+"Work already done will remain" = "O trabalho já feito será mantido"
 "Other people on a call are heard too. It stays in memory, and is gone when you stop it. While you talk with me, the voice you use gets the sentence with that word" = "As outras pessoas numa chamada também são ouvidas. Fica na memória e some quando você para. Enquanto você fala comigo, a voz que você usa recebe a frase com essa palavra"
 "One line in .accessibility.properties in your user folder. It counts for every Java program you start after that. One that comes with a cut-down Java may refuse to start until you say: switch Java's bridge off" = "Uma linha em .accessibility.properties na sua pasta de usuário. Vale para cada programa Java que você abrir depois. Um que traz um Java reduzido pode não abrir até você dizer: switch Java's bridge off"
 "At {}. The picture is in {}" = "Em {}. A imagem está em {}"
@@ -4432,6 +4476,10 @@ every = ["ogni {d}", "tutti i {d}"]
 "every weekend" = ["nei weekend", "nei fine settimana", "ogni weekend", "ogni fine settimana"]
 
 [it.says]
+"I asked Hermes to stop. Work already done may remain." = "Ho chiesto a Hermes di fermarsi. Il lavoro già svolto potrebbe rimanere."
+"Hermes is still working." = "Hermes sta ancora lavorando."
+"Hermes had already finished." = "Hermes aveva già finito."
+"There is no active Hermes turn here to stop." = "Qui non ci sono attività di Hermes da interrompere."
 "Nothing answers at {}. I go on when it is back." = "Nessuna risposta da {}. Riprenderò quando risponderà di nuovo."
 "{} cannot be reached. I go on when it is back." = "{} non è raggiungibile. Riprenderò appena tornerà disponibile."
 "Nothing answers at your model server. I go on when it is back." = "Il tuo server dei modelli non risponde. Riprenderò quando risponderà di nuovo."
@@ -4790,6 +4838,11 @@ every = ["ogni {d}", "tutti i {d}"]
 "{} things are late: {}. Should I do that now?" = "{} cose sono in ritardo: {}. Lo faccio?"
 
 [it.cards]
+"Send to Hermes in T3 Code" = "Invia a Hermes in T3 Code"
+"Send to Hermes Agent" = "Invia a Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Inizia una conversazione con Hermes in T3 Code"
+"Start a chat in Hermes Agent" = "Inizia una chat in Hermes Agent"
+"Stop Hermes in {}" = "Ferma Hermes in {}"
 "Send excerpts from {} to your model for a summary" = "Inviare al tuo modello estratti di {} per farli riassumere"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Inviare al tuo modello estratti di {} a partire dal tuo ultimo messaggio in ogni chat per farli riassumere"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Inviare al tuo modello estratti di tutte le chat dei tuoi agenti {} per farli riassumere"
@@ -5017,6 +5070,8 @@ every = ["ogni {d}", "tutti i {d}"]
 "Do these {} now" = "Fare questi {} adesso"
 
 [it.about]
+"Hermes can use its own tools in this folder." = "Hermes può usare i propri strumenti in questa cartella."
+"Work already done will remain" = "Il lavoro già svolto verrà conservato"
 "Other people on a call are heard too. It stays in memory, and is gone when you stop it. While you talk with me, the voice you use gets the sentence with that word" = "Si sentono anche le altre persone in una chiamata. Resta in memoria e sparisce quando lo fermi. Mentre parli con me, la voce che usi riceve la frase con quella parola"
 "One line in .accessibility.properties in your user folder. It counts for every Java program you start after that. One that comes with a cut-down Java may refuse to start until you say: switch Java's bridge off" = "Una riga in .accessibility.properties nella tua cartella utente. Vale per ogni programma Java che avvii dopo. Uno con un Java ridotto può rifiutarsi di partire finché non dici: switch Java's bridge off"
 "At {}. The picture is in {}" = "A {}. L'immagine è in {}"

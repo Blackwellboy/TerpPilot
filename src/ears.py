@@ -238,6 +238,10 @@ def read(model, sound, likely=None, *, prompt=False):
             return ""                           # but nobody's yes is made of that
         said = " ".join(p.text.strip() for p in all_)        # he did say it, and the quiet came behind it: with all that was heard, it counts for as much as it always did
     said = unlooped(said, len(sound) / RATE)
+    if words.native_address(said, heard=True):
+        # Names on the screen and shortcuts such as OpenChrome do not
+        # correct a project name or the message to another agent.
+        return clean(said)
     if likely and said and language == "en":
         sure = sum(p.avg_logprob * (len(p.tokens) + 1) for p in parts) > -.69      # the whole sentence is more likely right than not: no name needed, and no time spent
         try:

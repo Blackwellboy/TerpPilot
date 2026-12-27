@@ -257,6 +257,13 @@ object Gate {
             (seeks.containsMatchIn(h) || !writes.containsMatchIn(h) && searchy.containsMatchIn("$n $h"))
     }
 
+    // These labels add the screen-text check only. In a dialer, for example,
+    // “Ara” can mean Call and must not grant the search shortcut.
+    private val searchLabels = listOf("zoeken", "szukaj", "wyszukaj", "sök", "søg", "søk", "ara", "поиск", "пошук",
+        "検索", "검색", "搜索", "搜尋", "بحث", "खोजें", "cari", "telusuri", "tìm kiếm").map(::plain).toSet()
+    private fun maySearch(name: String, hint: String) =
+        searches(name, hint) || plain(name) in searchLabels || plain(hint) in searchLabels
+
     private fun search(s: Screen, field: Row?, text: String, spoken: String, known: String): String? {
         val other = known + "\n" + seen(s, field)
         return when {
@@ -266,10 +273,15 @@ object Gate {
         }
     }
 
-    private val money = Regex("""[$€£¥₹₩₽]\s?\d|\d\s?(?:[$€£¥₹₩₽]|usd|aud|eur|gbp)""")
-    private val payment = Regex("""\b(?:google pay|gpay|payment|checkout|kasse|pay now|1[- ]tap|one[- ]tap|card number|billing|cvc|cvv|agree to pay|be charged)\b""")
+    private const val currency = """(?:(?:us|au|nz|ca|hk)?\p{Sc}|usd|aud|eur|gbp|chf|pln|zł|sek|nok|dkk|kr|uah|brl|inr|idr|vnd|jpy|cny|krw|rub)"""
+    private val money = Regex("""$currency\s?\p{Nd}|\p{Nd}\s?$currency""")
+    private val checkoutLabels = listOf("Pago", "Pagar", "Paiement", "Pagamento", "Betaling", "Płatność", "Betalning",
+        "Ödeme", "Оплата", "お支払い", "결제", "付款", "支付", "الدفع", "भुगतान", "Pembayaran", "Thanh toán")
+        .joinToString("|") { Regex.escape(plain(it)) }
+    private val payment = Regex("""\b(?:$checkoutLabels|google pay|gpay|payment|checkout|kasse|pay now|1[- ]tap|one[- ]tap|card number|billing|cvc|cvv|agree to pay|be charged)\b""")
     // A price on its own is a buy button.
-    private val price = Regex("""\W*(?:from )?(?:(?:us|au|nz|ca|hk)?[$€£¥₹₩₽]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[$€£¥₹₩₽]|usd|aud|eur|gbp))(?:\s?/\s?(?:mo|month|yr|year|week))?\W*""")
+    private const val amount = """\p{Nd}[\p{Nd}.,٫٬]*"""
+    private val price = Regex("""\W*(?:from )?(?:$currency\s?$amount|$amount\s?$currency)(?:\s?/\s?(?:mo|month|yr|year|week))?\W*""")
     private fun paying(s: Screen): Boolean {
         val text = plain(s.title + " " + s.rows.filterNot { it.secret }.joinToString(" ") { it.label })
         return payment.containsMatchIn(text) || s.pack.contains("wallet") ||
@@ -351,7 +363,11 @@ object Gate {
             set -> "Set $called to “$value”"
             step.act == "hold" -> "Long press $called"
             step.act == "key" -> "Press Enter on $called"
-            r.kind == Kind.CHECKBOX -> "Turn " + (if (r.selected == true) "off " else "on ") + called
+            r.kind == Kind.CHECKBOX -> when (r.selected) {
+                true -> "Turn off $called"
+                false -> "Turn on $called"
+                null -> "Toggle $called"
+            }
             else -> "Press $called"
         }
         fun ask(why: String = "") = question(s, what + (if (r.url.isBlank()) "" else " leading to “${r.url}”"), typed) +
@@ -410,7 +426,7 @@ object Gate {
                 !it.secret && it.kind.holdsText && !searches(it.label, it.hint) &&
                     (writes.containsMatchIn(plain(it.label + " " + it.hint)) || receiver.containsMatchIn(plain(it.label)))
             }) return ask()
-        if (searches(n, r.hint)) {
+        if (maySearch(n, r.hint)) {
             for (field in s.rows.filter { !it.secret && it.kind.holdsText }) {
                 search(s, field, s.whole(field), spoken, known)?.let { return it }
             }
@@ -594,7 +610,7 @@ object Gate {
                         if (old != text && (old.length > 1500 || old.isNotBlank() && text.isBlank()) && old != typed?.text)
                             return question(s, "Replace all ${old.length} characters of “${title(r)}” with “$text”", typed)
                     }
-                    if (searches(r.label, r.hint)) return search(s, r, text, spoken, known)
+                    if (maySearch(r.label, r.hint)) return search(s, r, text, spoken, known)
                     return null
                 }
                 if (r == null) return question(s, "Use an unidentified control", typed)

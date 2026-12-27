@@ -460,6 +460,15 @@ class Played(guide.Lesson):
             self.speak(f"I can't find this here: {line(self.steps[self.i])}. If you see it, do it and say next. Or say skip.")
 
     # ---- what he does --------------------------------------------------------------
+    def watch_picture(self, s, now):
+        if not self.open:
+            return
+        if not s and self.i < self.of and self.looked < self.since:
+            # Next or Skip may have revealed the next control in this same window.
+            # Read it once before a thumbnail tick advances looked. Check the front again before pointing.
+            return self.look()
+        return super().watch_picture(s, now)
+
     def watch(self):
         s, now = self.step, time.perf_counter()
         self.hot = self.hot or bool(s and s.act == "scroll")            # scrolling rings no bell
@@ -539,7 +548,15 @@ class Played(guide.Lesson):
         self.turn, self.tells = self.turn + 1, True
         self.think(what)
 
-    def hear(self, key, raw):
+    def no_picture(self, mode):
+        """Only the optional pointer is missing. He can still follow the recorded instruction."""
+        if self.i >= self.of:
+            return super().no_picture(mode)
+        self.lost = False
+        if not self.step:
+            self.cannot()
+
+    def reply(self, key, raw):
         if not self.open or key and key[0] != self.turn:
             return
         if raw.get("over"):
@@ -557,10 +574,11 @@ class Played(guide.Lesson):
         if raw.get("end") and self.had and not self.after():
             return self.finish("That was the last step.", True)
         if {"on", "at"} & set(raw):
-            self.take(raw, None)
+            self.take(raw, None, key[-2] == "image")
 
-    def take(self, raw, shown):
+    def take(self, raw, shown, pictured=False):
         s = guide.Step(raw)
+        s.pictured = pictured and (self.sight.blind or bool(s.at))
         s.way_there, s.text, s.line, s.pick = True, None, s.say.rstrip("."), None
         self.stamp(s)
         row = self.find(s)

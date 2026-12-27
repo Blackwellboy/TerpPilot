@@ -1,5 +1,6 @@
 """What other agents may do with this PC: every refusal, and what they get when it works. With the real pilot and gate, in windows that a test makes."""
 import json
+import shlex
 import stat
 import sys
 import threading
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake import FakeDesktop, FakeScreen, row  # noqa: E402
-from terp import guests  # noqa: E402
+from terp import guests, ipc  # noqa: E402
 from terp.__main__ import step as said_step  # noqa: E402
 from terp.app import Assistant  # noqa: E402
 from terp.core import Outcome, Step, Trouble  # noqa: E402
@@ -116,6 +117,36 @@ def test_off_until_the_user_turns_it_on(pc):
     for m in (dict(cmd="look"), dict(cmd="act", steps=[{"do": "click", "id": 3}]), dict(cmd="check", shows="x")):
         assert pc.desk.handle(m, Peer(), lambda m: True)["error"] == OFF                  # also without saying that it is an agent, and by hand
     assert pc.order.reads <= 1 and not pc.order.did and not pc.questions
+
+
+def test_the_installed_mcp_command_keeps_the_hosts_separate(pc, monkeypatch):
+    # Use the real launcher, including the -I -c wrapper and source directory.
+    here = Path(__file__).resolve().parents[1]
+    line = next(s for s in (here / "terppilot").read_text().splitlines() if s.strip().startswith('exec "$py"'))
+    bridge = ["/bin/python3", *shlex.split(line)[2:-2], str(here), "mcp"]
+    parent = ["/bin/python3", "/opt/hermes/bin/hermes", "/usr/bin/terppilot", "mcp"]
+    bridge_pid = 10_000_002  # outside the real process table
+    monkeypatch.setattr(Peer, "pid", bridge_pid)
+    monkeypatch.setattr(ipc, "_args", lambda pid: bridge if pid == bridge_pid else parent)
+    monkeypatch.setattr(ipc, "_stat", lambda pid: ["S", str(bridge_pid - 1) if pid == bridge_pid else "1"])
+    assert pc.ask("look", source="mcp")["ok"]
+    assert len(pc.questions) == 1 and "/opt/hermes/bin/hermes" in pc.questions[0]
+    assert pc.ask("look", source="mcp")["ok"] and len(pc.questions) == 1
+    parent[:] = ["node", "/opt/t3/bin/t3code.js", "/usr/bin/terppilot", "mcp"]
+    pc.yes = False
+    refused = pc.ask("look", source="mcp")
+    assert refused["status"] == "declined" and "view" not in refused
+    assert len(pc.questions) == 2 and "/opt/t3/bin/t3code.js" in pc.questions[-1]
+    parent[:] = ["/usr/bin/python3", "-m", "hermes_cli.main", "chat"]
+    assert guests.program(bridge_pid).endswith(" -m hermes_cli.main")
+    parent[:] = ["/opt/bin/t3-code", "/usr/bin/terppilot", "mcp"]
+    assert guests.program(bridge_pid) == "/opt/bin/t3-code"
+    assert ipc.agent(bridge)
+    assert not ipc.agent([*bridge[:-1], "status"])
+    assert not ipc.agent([*bridge[:3], "print(1)", *bridge[4:]])
+    assert not ipc.agent([*bridge[:4], "/somewhere/else", "mcp"])
+    bridge[:] = ["/usr/bin/python3", "-I", "-m", "terp", "mcp"]
+    assert guests.program(bridge_pid) == "/opt/bin/t3-code"
 
 
 def test_the_first_request_needs_a_yes(pc):
@@ -446,6 +477,28 @@ def test_terminals_and_other_agents_always_ask(pc, window, step):
     pc.yes = False
     got = pc.act(step, window=window)
     assert got["status"] == "declined" and not pc.shell.did and not pc.agent.did and len(pc.questions) == 1
+
+
+@pytest.mark.parametrize("app,bundle", [("Hermes Agent", "desktop"), ("T3 Code (Nightly)", "desktop"),
+                                        ("Electron", "org.example.hermes-agent.desktop"), ("Electron", "t3code.desktop")])
+def test_agent_app_needs_its_own_yes(pc, app, bundle):
+    pc.in_()
+    pc.agent.app, pc.agent.bundle, pc.agent.title = app, bundle, "Workspace"
+    pc.yes = False
+    got = pc.act({"do": "click", "name": "Continue"}, window="Workspace")
+    assert got["status"] == "declined" and not pc.agent.did and len(pc.questions) == 1
+    assert "another agent" in pc.questions[0]
+
+
+def test_agent_names_are_whole_words(pc):
+    for name in ("Hermes", "hermes-agent", "T3 Code", "t3-code", "T3Code"):
+        assert guests.more(Step({"do": "open", "app": name}), None, None, None)
+    for name in ("MyHermes", "Hermescope", "T3", "T3 Codec", "At3Code"):
+        assert guests.more(Step({"do": "open", "app": name}), None, None, None) is None
+    pc.in_()
+    pc.agent.app, pc.agent.bundle, pc.agent.title = "T3", "code", "Hermes Agent"
+    assert pc.act({"do": "click", "name": "Continue"}, window="Hermes Agent")["ok"]
+    assert pc.agent.did == ["press Continue"] and not pc.questions
 
 
 def test_passwords(pc):

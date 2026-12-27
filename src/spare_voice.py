@@ -42,7 +42,10 @@ def lacks(ears):
 
 def whole(s):
     """What makes ears that only wait for short commands into ears that hear everything: the same as in Session.new_ears, without loading the model again."""
-    return dict(heard=s.turn_here, whole=True, longest=28 * 16000, begins=s.begins, nothing=s.nothing, watch=lambda: s.speaking and not s.far(), partly=s.partly, waited=lambda: None)
+    ears = s.ears
+    def heard(text, began, ended):
+        s.turn_here(text, began, ended, capture=s.voice_capture(ears))
+    return dict(heard=heard, whole=True, longest=28 * 16000, begins=s.begins, nothing=s.nothing, watch=lambda: s.speaking and not s.far(), partly=s.partly, waited=lambda: None)
 
 
 class Look:

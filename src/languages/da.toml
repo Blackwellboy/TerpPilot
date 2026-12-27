@@ -269,6 +269,10 @@ snooze = ["snooze [alarmen]", "(udsæt|udsætte) (alarmen|vækningen|påmindelse
 "leave the call" = ["forlad (opkaldet|mødet|samtalen)"]
 
 [da.says]
+"I asked Hermes to stop. Work already done may remain." = "Jeg har bedt Hermes om at stoppe. Det, der allerede er gjort, bliver måske bevaret."
+"Hermes is still working." = "Hermes arbejder stadig."
+"Hermes had already finished." = "Hermes var allerede færdig."
+"There is no active Hermes turn here to stop." = "Her er ingen igangværende Hermes-opgave, jeg kan stoppe."
 "You have a reminder." = "Du har en påmindelse."
 "While others saw your screen: {}" = "Mens andre så din skærm: {}"
 "This comes from your phone." = "Det her kommer fra din telefon."
@@ -627,6 +631,11 @@ blank = "tomt felt"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Dit abonnements livestemme er brugt op for nu, så dette opkald bruger pc'ens egen stemme."
 
 [da.cards]
+"Send to Hermes in T3 Code" = "Sende til Hermes i T3 Code"
+"Send to Hermes Agent" = "Sende til Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Starte en tråd med Hermes i T3 Code"
+"Start a chat in Hermes Agent" = "Starte en chat i Hermes Agent"
+"Stop Hermes in {}" = "Stoppe Hermes i {}"
 "Send excerpts from {} to your model for a summary" = "Sende uddrag fra {} til din model for at få et resumé"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Sende uddrag fra {} siden din seneste besked i hver chat til din model for at få et resumé"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Sende uddrag fra alle dine agenters chats {} til din model for at få et resumé"
@@ -854,6 +863,8 @@ blank = "tomt felt"
 "Copy a table with the formula \"{}\" in it" = "Kopiere en tabel med formlen \"{}\" i"
 
 [da.about]
+"Hermes can use its own tools in this folder." = "Hermes kan bruge sine egne værktøjer i denne mappe."
+"Work already done will remain" = "Det, der allerede er gjort, bliver bevaret"
 "Corrections: {}" = "Rettelser: {}"
 "Quick ways: {}" = "Hurtige måder: {}"
 "What you told me to remember stays" = "Det, du har bedt mig huske, bliver"

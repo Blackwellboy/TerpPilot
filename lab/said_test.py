@@ -586,8 +586,21 @@ def main():
     for k, (at, said, now) in every.items():
         if k in thought or came[k] in ("typed", "rung") or came[k].startswith("type "): continue
         say(s, said, k); plain = same()
+        # A forwarded message is literal. The microphone variant also changes the message
+        # (including a final "please"), so require the same address AND the exact new words.
+        forward = (len(STEP) == 1 and isinstance(STEP[0], dict) and STEP[0].get("do") == "agent"
+                   and STEP[0].get("act") in ("ask", "new") and STEP[0].get("text") == said.partition(" to ")[2]
+                   and re.match(r"(?i)(?:ask|start) (?:a (?:new )?)?(?:hermes|t3 code)\b", said))
         for how, text in spoken(said, now):
-            _, asked, _ = say(s, words.names(text), k)
+            heard = words.names(text)
+            _, asked, _ = say(s, heard, k)
+            if forward:
+                body = heard.partition(" to ")[2]
+                expected = json.loads(plain[1])
+                expected[0]["text"] = body.lower()
+                check(f"same agent, literal message: {text}", not asked and body and same() == (plain[0], json.dumps(expected))
+                      and STEP[0]["text"] == body, (at, plain, STEP))
+                continue
             if same() != plain: worse[text] = f"{how}: {'planner' if asked else same()} instead of {plain}"
             check(f"said another way: {text}", same() == plain if now else asked or same() == plain, worse.get(text, ""))
     for x in worse.items(): print("     ", *x)

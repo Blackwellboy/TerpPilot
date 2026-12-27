@@ -118,7 +118,47 @@ def script():
     check("nothing is pressed without a request", s.steps("Warm up.") == [dict(do="look")])
 
 
+def firefox_form():
+    """Only the current practice page can release the first request. No program is started here."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    import fresh, native, page
+    url = "http://127.0.0.1:12345/"
+    name, send = dict(role="Edit", label="Name", enabled=True), dict(role="Button", label="Send", enabled=True)
+    def form(*rows, address=url):
+        p = page.Page(None, 7, 11)
+        p.read, p.body, p.url = lambda: p, rows, address
+        return p
+    now, owner, front = [0], [7], [11]
+    clock = Fake(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    def wait(get):
+        now[0] = 0
+        try: return real_test.firefox_ready(Fake(current=get), 11, 7, url)
+        except real_test.Left: return None
+    with patch.object(real_test, "time", clock), patch.object(native.u, "GetForegroundWindow", lambda: front[0]), patch.object(fresh, "owner", lambda _: owner[0]):
+        ready = form(name, send)
+        stages = iter([pilot.Window(None, 7, 11), form(send), form(name, send, address=url + "other"), ready])
+        check("the native reader and a half-built page give way to the right form", wait(lambda: next(stages)) is ready)
+        for wrong in (form(name, name, send), form(name, dict(send, enabled=False)), form(name, send, address=url + "other")):
+            check("an ambiguous, disabled or different form times out", wait(lambda: wrong) is None and 12 <= now[0] < 12.2)
+        check("a different window of the same process is refused", wait(lambda: pilot.Window(None, 7, 12)) is None and now[0] == 0)
+        owner[0] = 8
+        check("the same window number in another process is refused", wait(lambda: ready) is None and now[0] == 0)
+        owner[0] = 7
+        ready.read = lambda: front.__setitem__(0, 12)
+        check("another window came forward while reading", wait(lambda: ready) is None and now[0] == 0)
+        front[0] = 11
+        def refused(): raise pilot.Private("private")
+        ready.read = refused
+        try: wait(lambda: ready); stopped = False
+        except pilot.Private: stopped = True
+        check("a refusal ends the wait at once", stopped and now[0] == 0)
+    plan = real_parts.Plan()
+    real_parts.browser(plan, "Firefox", ["firefox.exe"])
+    check("one preflight and one request for each answer", sum("waited" in x for x in plan.lines) == 1 and sum("put the word into Name" in x for x in plan.lines) == 2)
+
+
 if __name__ == "__main__":
-    refuses(); lists(); tables(); rows(); rights(); script()
+    refuses(); lists(); tables(); rows(); rights(); script(); firefox_form()
     if FLOW: flow()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))

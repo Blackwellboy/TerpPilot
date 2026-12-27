@@ -28,7 +28,7 @@ PATIENCE = 1.5                                          # seconds one that has j
 known = {}                                              # (window, process) -> does it describe itself; until when that is believed
 
 
-def ours(hwnd):
+def ours(hwnd, *, selecting=False):
     """Is this a window of Firefox that can be worked like a page?"""
     if native.kind(hwnd) != KIND:
         return False
@@ -36,7 +36,9 @@ def ours(hwnd):
     pid = w.DWORD()
     u.GetWindowThreadProcessId(w.HWND(hwnd), c.byref(pid))
     says, until = known.get((hwnd, pid.value), (None, 0))
-    if time.monotonic() > until:
+    # Background looks keep their two-second negative cache. When choosing the
+    # reader for a job, give a provider that has since woken up one fresh look.
+    if time.monotonic() > until or selecting and says is False:
         end, says = time.monotonic() + PATIENCE * (says is None), False        # the first question wakes the part of it that answers, and that takes a moment
         fox = privacy.program(pid.value).casefold() in reflex.FOXES            # Thunderbird has windows of this kind, too
         while fox and not says:
@@ -48,7 +50,8 @@ def ours(hwnd):
             if says or time.monotonic() >= end:
                 break
             time.sleep(.05)
-        known[hwnd, pid.value] = says, time.monotonic() + (3600 if says else 2)
+        if says or time.monotonic() > until:           # a quick miss must not prolong the old one
+            known[hwnd, pid.value] = says, time.monotonic() + (3600 if says else 2)
     return says
 
 

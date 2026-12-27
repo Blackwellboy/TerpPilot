@@ -697,6 +697,94 @@ def test_search_on_a_site_with_no_words():
     assert do("Search on YouTube.")[0]["do"] == "go"
 
 
+@pytest.mark.parametrize("text", [
+    "Search the log for how to render all 12 layers",
+    "Search my notes for project alpha",
+    "Search the log",
+    "Search history",
+    "Search for rent in saved notes",
+    'Search the log for "Project Canary" on Google',
+    "Search my saved notes for Project Canary on YouTube",
+    "Search browser history for Project Canary",
+    "Search for Project Canary in my logs from yesterday",
+    "Search for Project Canary in my app logs",
+    'Search OneNote notes for "Project Canary" without using Obsidian',
+    "Search my Desktop for Project Canary",
+    "Search Desktop for Project Canary",
+    "Search for Project Canary in Finder",
+    "Search for Project Canary on the desktop",
+    "Search for Project Canary in File Explorer",
+    "Search for Project Canary in my OneDrive folder",
+    "Search for rent in my notes on Google",
+    "Search in the search box for Project Canary in my notebooks",
+    "Search for songs from my notebook on YouTube",
+    "Search for songs from the Project Canary notebook on YouTube",
+    "Search for 'Project Canary' in my notes",
+    "Search for ‘Project Canary’ in Finder on Google",
+    "Search for rent in our databases on YouTube",
+    "Search for rent in saved notes in databases on YouTube",
+    'Search my OneNote notes for "Project Canary" on Google',
+    "Search my crash logs for Project Canary",
+    "Search for launch dates in my Atlas project notes",
+    "Search for rent in Chrome history",
+    "Search for rent in Safari history on Google",
+    "Search for budget in the files I downloaded",
+    "Search for rent in the notes I took yesterday",
+    "Search for Apollo in the Project Atlas logs",
+    "Search for rent in Apple Notes",
+    "Search for Project Canary on Apple Notes",
+    "Search meeting notes from yesterday for Project Canary",
+    "Search for Project Canary in my handwritten meeting notes",
+    "Search yesterday's logs for Apollo",
+    "Search yesterday’s logs for Apollo",
+    "Search that log for rent", "Search for rent in my chat history",
+    "Search here for logs for rent", "Search here for my notes for rent",
+    "Search this document for project alpha",
+    "Search logs for how to render all 12 layers",
+    "Search local logs for project alpha",
+    "Search all my notes for project alpha",
+    "Search all files for project alpha",
+    "Search for project alpha in the log",
+    "Search for project alpha in this chat",
+    "Search for project alpha in our database",
+    'Search for "project alpha" in the log',
+    'Search all my notes for "project alpha"',
+])
+@pytest.mark.parametrize("destination", ["default", "youtube", "box"])
+def test_local_search_scope_never_uses_the_ambient_search(text, destination):
+    # No native Find menu, no box on YouTube, and an unrelated site's Search field.
+    draft = rows(("text", "Draft"))
+    screen = {"default": Screen(draft), "youtube": web("https://www.youtube.com/", draft), "box": web()}[destination]
+    assert do(text, screen) is None
+
+
+def test_named_search_box_can_receive_a_bare_category():
+    text = "Search in the search box for notebooks"
+    assert do(text, web())[0]["words"] == "notebooks"
+    assert do(text, web("https://www.youtube.com/", rows(("text", "Draft")))) is None
+
+
+@pytest.mark.parametrize("text, query, engine", [
+    ("Search Google for notes for project alpha", "notes for project alpha", "google"),
+    ("Search YouTube for local logs for beginners", "local logs for beginners", "youtube"),
+    ("Search for lectures on databases on YouTube", "lectures on databases", "youtube"),
+    ("Search for piano notes for beginners on YouTube", "piano notes for beginners", "youtube"),
+    ("Search for tips on Apple Notes on YouTube", "tips on Apple Notes", "youtube"),
+    ("Search for songs from The Notebook on YouTube", "songs from The Notebook", "youtube"),
+    ("Search for indexing in databases on YouTube", "indexing in databases", "youtube"),
+    ("Search for 'indexing in databases'", "indexing in databases", "google"),
+    ("Search for ‘rent in saved notes’", "rent in saved notes", "google"),
+    ("Search for 'rent in my notes' on YouTube", "rent in my notes", "youtube"),
+    ("Search for meeting notes templates", "meeting notes templates", "google"),
+    ('Search for "project alpha in the log"', "project alpha in the log", "google"),
+    ("Search for flights to Miami in July", "flights to Miami in July", "google"),
+    ("Search for great moments in history", "great moments in history", "google"),
+    ("Search for log cabins", "log cabins", "google"),
+])
+def test_named_engine_literal_and_travel_searches_keep_their_query(text, query, engine):
+    assert do(text, Screen()) == [dict(do="search", words=query, url=reflex.ENGINES[engine] + query.replace(" ", "+"))]
+
+
 def test_more_no_than_yes():
     yes = len(SOUND + SYSTEM + WINDOWS + APPS_ + PRESS + SCROLL + PAGES + VIDEO + TIMERS)
     assert len(NOTHING) + 60 > yes > 200

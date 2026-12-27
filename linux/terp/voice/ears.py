@@ -396,16 +396,28 @@ def load(settings: dict):
 
 # ---- when somebody talks ----
 
+DETECTOR_FAILURE = "The installed speech detector could not start. Hands-free commands are off."
+DETECTOR_HELP = "Hold the Talk shortcut while speaking or type. Check sherpa-onnx and vad.onnx, then restart TerpPilot."
+
+
 class Gate:
-    """Is this sound somebody talking? The small Silero model says so, and it has to be louder than the room. Without the model loudness alone decides."""
+    """Use Silero and the room level. Loudness alone is intentional only when no detector is installed."""
 
     def __init__(self):
         self.lately, self.vad, self.calm = collections.deque(maxlen=110), None, 0         # how loud the last 3.5 s were
+        self.failed = False
         try:
+            if not models.have("vad"):
+                return
             import sherpa_onnx as so
-            self.vad = so.VadModel.create(so.VadModelConfig(silero_vad=so.SileroVadModelConfig(model=str(models.place("vad")), threshold=.45, min_silence_duration=.01, min_speech_duration=.01, window_size=WINDOW), sample_rate=RATE)) if models.have("vad") else None
-        except Exception:               # another version of it
+            config = so.SileroVadModelConfig(model=str(models.place("vad")), threshold=.45,
+                                             min_silence_duration=.01, min_speech_duration=.01, window_size=WINDOW)
+            vad = so.VadModel.create(so.VadModelConfig(silero_vad=config, sample_rate=RATE))
+            if callable(vad.is_speech) and callable(vad.reset):
+                self.vad = vad
+        except Exception:               # the package or model can be incompatible
             pass
+        self.failed = self.vad is None
 
     def talks(self, window, top: float) -> tuple[bool, float]:
         """top: how loud the phrase is that goes on right now, or 0. Far below that is somebody else, or a television."""
@@ -467,6 +479,7 @@ class Ears:
         self.sound: queue.Queue = queue.Queue(maxsize=1500)         # half a minute
         self.jobs, self.model, self.spare, self.failed, self.fell = Latest(), None, None, "", 0.0
         self.missing_local = False
+        self.detector_failed = False
         self.ready, self.lock, self.up, self.holding, self.took = threading.Event(), threading.Lock(), False, False, .3
         self.talking, self.level, self.began, self.still = False, 0.0, 0.0, 0          # still: quiet windows since somebody talked
         self.last: dict = {}            # of the latest sentence: ended, told (monotonic seconds), took: for the tests and the doctor
@@ -506,9 +519,9 @@ class Ears:
         """Forget what is being said right now."""
         self._put((0.0, what))
 
-    def hold(self, on: bool) -> None:
+    def hold(self, on: bool, *, tapped: bool = False) -> None:
         """While a key is held everything counts, and the sentence is over when it is let go."""
-        self._put((time.monotonic(), "hold" if on else "let go"))
+        self._put((time.monotonic(), "hold" if on else "tap" if tapped else "let go"))
 
     def expect(self, names: Iterable[str]) -> None:
         self.names = names_of(names)
@@ -576,6 +589,12 @@ class Ears:
         loud, quiet, begun, buffered_at = 0, 0, False, 0.0
         top, held, turn, kept, text, read_at, asked, last = 0.0, False, 0, "", None, -1, 0, 0.0
         tell = self._tell
+        self.detector_failed = broken = getattr(gate, "failed", False)
+        if broken:
+            tell(self.note, DETECTOR_FAILURE + " " + DETECTOR_HELP)
+        # Normally the sentence decoder double-checks a slower Stop. When it is
+        # disabled, give the independent spotter that same bounded window.
+        stop_limit = STOPS[1] if broken else STOPS[0]
 
         def ask(final: bool, sound_) -> None:
             nonlocal asked
@@ -628,13 +647,19 @@ class Ears:
                 continue
             if isinstance(got, str):
                 if got == "hold":
+                    if broken:
+                        # Audio heard only by the Stop spotter must not become
+                        # part of a held request, even across a partial window.
+                        before.clear()
+                        rest = np.zeros(0, np.float32)
                     held, phrase, loud, quiet, turn, kept, text, asked = True, lead_in(at), 0, 0, turn + 1, "", None, 0
                     self.talking, top, stop = True, 0.0, False
-                elif got == "let go":
+                elif got in ("let go", "tap"):
                     if held:
                         held, last = None, at
                         rest = np.zeros(0, np.float32)   # no fragment of the hold belongs to the next sentence
-                        if phrase and loud > 2:
+                        # A tap starts out just like a hold, but opens hands-free listening.
+                        if phrase and loud > 2 and not (broken and got == "tap"):
                             read_at = len(phrase)
                             tell(self.reading)
                             ask(True, list(phrase))
@@ -656,6 +681,8 @@ class Ears:
                 start, buffered_at = buffered_at, at - len(rest) / RATE
                 talking, level = gate.talks(window, top)
                 self.level, self.still = level, 0 if talking else self.still + 1
+                if broken and not held and not spots:
+                    continue
                 if not phrase and not held:
                     before.append((window, start if talking else 0.0))
                     loud = loud + 1 if talking else 0
@@ -672,19 +699,26 @@ class Ears:
                     loud, quiet, last = loud + 1, 0, at
                     if text is not None or read_at >= 0:        # he goes on: what was read is not all of it
                         text, read_at = None, -1
-                    if loud >= (4 if self.soon else SURE) and not begun and not held:
+                    if loud >= (4 if self.soon else SURE) and not begun and not held and not broken:
                         begun = True
                         tell(self.begins)
                 else:
                     quiet += 1
-                if spots and not held and (spots.hears(window) or quiet == READ and loud <= STOPS[0] and spots.hears(np.zeros(RATE // 2, np.float32))):     # it answers a third of a second late, so a short one is pushed through
+                if spots and not held and (spots.hears(window) or quiet == READ and loud <= stop_limit
+                                            and spots.hears(np.zeros(RATE // 2, np.float32))):
                     stop = True
                     tell(self.spotted)
-                if stop and quiet >= READ and not kept and 2 < loud <= STOPS[0]:       # and nothing else was said
+                if stop and quiet >= READ and not kept and 2 < loud <= stop_limit:
                     over("Stop.")
                     continue
+                # The independent Stop spotter can still cancel. Never send hands-free
+                # audio to the recognizer, or preview a hold that may turn out to be a tap.
+                if broken and not held:
+                    if quiet >= READ or len(phrase) * WINDOW > LONGEST:
+                        over("")
+                    continue
                 gap = max(12, int(3 * self.took / .032))        # as often as the PC can take
-                if loud >= SURE and not quiet and len(phrase) - max(asked, BEFORE) >= gap and jobs.idle and self.ready.is_set():
+                if not broken and loud >= SURE and not quiet and len(phrase) - max(asked, BEFORE) >= gap and jobs.idle and self.ready.is_set():
                     ask(False, list(phrase))
                 if len(phrase) * WINDOW > LONGEST:              # cut where it is quietest
                     n = len(phrase)

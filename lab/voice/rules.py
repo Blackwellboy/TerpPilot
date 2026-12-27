@@ -7,6 +7,7 @@ from types import SimpleNamespace as Fake
 sys.path.insert(0, ROOT)
 from app import Session
 from host import Host
+from speech import LocalVoice
 from voice import Voice
 import words
 
@@ -28,7 +29,7 @@ def fresh(voice=Voice):
     s.forget()
     return s
 
-def hear(s, text): s.on_voice("heard", dict(text=text, final=False)); s.on_voice("heard", dict(text=text, final=True))
+def hear(s, text): part(s, text); s.on_voice("heard", dict(text=text, final=True))
 def says(s, text): s.on_voice("said", dict(text=text, final=True))
 def hand(s, text): s.on_voice("handoff", dict(id="x", text=text, talk=[], at=time.perf_counter()))
 def asked(s):
@@ -42,7 +43,11 @@ def twice_if_said_twice():
     s = fresh(); [(hear(s, "Add a lamp"), hand(s, "Add a lamp")) for _ in range(2)]; return s.jobs.qsize() == 2
 def nothing_said():
     s = fresh(); hand(s, "Delete everything"); return s.jobs.qsize() == 0
-def part(s, text): s.on_voice("heard", dict(text=text, final=False))
+def part(s, text):
+    # Two listeners. The PC hears this phrase first, the service writes the entire turn.
+    if s.pending and not s.began:
+        s.captured_answer(words.tail(text, len(words.clean(text)) - s.phrase), time.perf_counter())
+    s.on_voice("heard", dict(text=text, final=False))
 def goes_on():
     s = fresh(); part(s, "Add a lamp"); hand(s, "Add a lamp"); part(s, "Add a lamp, and make it urgent"); hand(s, "Add a lamp, and make it urgent"); s.jobs.get(); return s.jobs.get_nowait()[1] == "and make it urgent"
 def late_word():
@@ -52,9 +57,16 @@ def stop_in_same_breath():
 def stop_after_a_pause():
     s = fresh(); s.active = "job"; part(s, "Let me see"); time.sleep(.9); part(s, "Let me see stop"); settle(.6); return s.terppilot.halted
 def yes_in_an_open_turn():
-    s = fresh(); part(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Delete the mat yes"); part(s, "Delete the mat yes do it"); t.join(2); return out == [True]
+    s = fresh(); part(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Delete the mat yes"); part(s, "Delete the mat yes do it")
+    assert not out
+    s.on_voice("heard", dict(text="Delete the mat yes do it", final=True))
+    t.join(2); return out == [True]
 def leftover_of_a_yes():
-    s = fresh(); hear(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Yes"); time.sleep(.8); part(s, "Yes, do it"); hand(s, "it"); hand(s, "do it"); hand(s, "Delete the mat"); t.join(2); return out == [True] and s.jobs.qsize() == 1
+    s = fresh(); hear(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Yes"); time.sleep(.8)
+    assert not out
+    part(s, "Yes, do it")
+    s.on_voice("heard", dict(text="Yes, do it", final=True))
+    hand(s, "it"); hand(s, "do it"); hand(s, "Delete the mat"); t.join(2); return out == [True] and s.jobs.qsize() == 1
 def old_request_again():
     s = fresh(); [(hear(s, x), hand(s, x)) for x in ("Add an order for a lamp", "What time is it")]; hand(s, "Add an order for a lamp"); return s.jobs.qsize() == 2
 def silent_voice_is_told_again():
@@ -63,7 +75,7 @@ def not_told_twice():
     s = fresh(); hear(s, "Who won"); hand(s, "Who won"); s.tell("Max won."); time.sleep(.25); says(s, "Max won."); hand(s, "Who won"); return s.told == ["Max won."]
 def swallowed():
     """The voice is given the answer of an agent, and says nothing or something else."""
-    s = fresh(); s.voice.sure, s.call, s.mode = False, 1, ""; s.host = Host.__new__(Host); s.host.s, s.host.push, s.host.addons, s.host.log = s, s.push, {}, s.log; a = dict(heard=False); s.host.say(NEWS, of=a); return s, a
+    s = fresh(); s.call, s.mode = 1, ""; s.host = Host.__new__(Host); s.host.s, s.host.push, s.host.addons, s.host.log = s, s.push, {}, s.log; a = dict(heard=False); s.host.say(NEWS, of=a); return s, a
 NEWS = "Billing says: All 212 passed."
 def settle(long):
     """Until everything that comes within that time has come. On a full PC what is due by then gets its turn a little later, so a few turns more."""
@@ -120,12 +132,93 @@ def yes_before():
 def yes_overlapping():
     s = fresh(); t, out = asked(s); s.on_voice("heard", dict(text="yes", final=False)); says(s, "Delete the standing mat order?"); s.on_voice("heard", dict(text="yes", final=True))
     time.sleep(.1); open_ = not out; s.answer(False, "test"); t.join(2); return open_
-def yes_said_before_but_written_after():       # the voice service writes it down up to a second or two late, and the microphone knows when he talked
-    def one(ear, text):              # ear: how many seconds ago the microphone went quiet. None: he still talks
-        s = fresh(); t, out = asked(s); s.ear = ear and time.perf_counter() - ear; says(s, "Delete the standing mat order?"); time.sleep(.05); hear(s, text); time.sleep(.1); got = list(out); s.answer(False, "test"); t.join(2); return got
-    def again():
-        s = fresh(); t, out = asked(s); s.ear = time.perf_counter() - 1; says(s, "Delete the standing mat order?"); time.sleep(.05); hear(s, "Yeah."); open_ = not out; s.ear = time.perf_counter() + .4; hear(s, "Yeah."); t.join(.5); return open_ and out == [True]
-    got = [one(1, "Yeah."), one(None, "Yeah."), one(8, "Yeah."), one(1, "No."), again()]; return got == [[], [True], [True], [False], True] or print("   ", got)
+def yes_said_before_but_written_after():
+    def one(age, text, again=False):
+        s = fresh(); t, out = asked(s); p = s.pending; s.ear = age and time.perf_counter() - age
+        says(s, "Delete the standing mat order?")
+        s.ears.talking = again       # a new phrase began while the earlier transcript was on the way
+        if age is None: s.captured_answer(text, time.perf_counter())
+        s.on_voice("heard", dict(text=text, final=True))
+        if again:
+            if p["done"].is_set(): return False
+            hear(s, "Yeah.")
+        approved = p["done"].is_set()
+        if not approved: s.answer(False, "test")
+        t.join(2)
+        return out if approved else []
+    got = [one(1, "Yeah."), one(None, "Yeah."), one(8, "Yeah."), one(1, "No."), one(1, "Yeah.", True)]
+    return got == [[], [True], [], [False], [True]] or print("   ", got)
+def a_pause_is_not_a_final_yes():
+    """Either listener may finish first. The service can replace its whole preview, even after a pause."""
+    from unittest.mock import patch
+    from voice import Voice
+    wrong = []
+    for local in ("before preview", "after pause", "after final"):
+        for final in ("Yes, but not now.", "No.", "Stop.", "Yes.", "interrupted"):
+            s = fresh()
+            s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+            s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+            s.whose = Fake(doubt=lambda *_: "")
+            s.ears.talking = True
+            voice = Voice(s.on_voice)       # just the event decoder
+            onset = time.perf_counter() - .01
+            def pc():
+                s.captured_answer("Yes.", onset)
+                s.ears.talking = False
+            if local == "before preview": pc()
+            with patch.object(threading.Timer, "start", lambda timer: None):
+                voice.realtime("transcript/delta", dict(role="user", delta="Yes"))
+            timer = s.quiet
+            if timer: timer.function(*timer.args, **timer.kwargs)
+            if local == "after pause": pc()
+            early = p["done"].is_set()
+            if final == "interrupted": s.stop()
+            voice.realtime("transcript/done", dict(role="user", text="Yes." if final == "interrupted" else final))
+            if local == "after final":
+                early |= final == "Yes." and p["done"].is_set()
+                pc()
+            if (early or not p["done"].is_set() or p.get("yes") != (final == "Yes.")
+                    or final in ("Stop.", "interrupted") and p.get("how") != "stop"):
+                wrong.append((local, final, early, p.get("yes"), p.get("how")))
+    return not wrong or print("   ", wrong)
+
+def the_whole_answer_survives_a_pause():
+    """A service delta may end mid-word. The final replaces it, it isn't just the tail."""
+    import app
+    from unittest.mock import patch
+    from voice import Voice
+    wrong = []
+    for first in (True, False):       # this PC finishes before the preview, or after its pause
+        for prefix, final, want in (("He said", "He said yes.", None), ("I cannot say", "I cannot say yes.", None),
+                                    ("Ye", "Yes.", True), ("Go", "Go ahead.", True), ("Ye", "No.", False),
+                                    ("Yes", "", None)):
+            s = fresh()
+            s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+            s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+            s.whose = Fake(doubt=lambda *_: "")
+            onset = time.perf_counter() - .5
+            with patch.object(app, "Ears", lambda heard, **kw: Fake(heard=heard, since=onset, talking=True)):
+                s.ears = s.new_ears(dict(voice=dict(use="chatgpt"), ears={}))
+            def pc():
+                s.ears.heard("Yes.", onset, onset + .4)
+                s.ears.talking = False
+            voice = Voice(s.on_voice)
+            if first: pc()
+            with patch.object(threading.Timer, "start", lambda timer: None):
+                voice.realtime("transcript/delta", dict(role="user", delta=prefix))
+            timer = s.quiet
+            if timer: timer.function(*timer.args, **timer.kwargs)
+            if not first: pc()
+            early = p["done"].is_set()
+            voice.realtime("transcript/done", dict(role="user", text=final))
+            if not final:       # the PC's earlier yes cannot be reused by a later transcript
+                early |= p["done"].is_set()
+                voice.realtime("transcript/done", dict(role="user", text="Yes."))
+            got = p.get("yes") if p["done"].is_set() else None
+            if early or got is not want:
+                wrong.append((first, prefix, final, early, got))
+    return not wrong or print("   ", wrong)
+
 def yes_and_is_not_over():
     # Wait for the rest. A second instruction can change what the yes was about.
     for want, phrases in ((None, ("Yes, and", "Yeah, so...", "Yes and, um", "Yes, and send it.", "Definitely so far.", "Do so and")),
@@ -172,7 +265,7 @@ def no():
     s = fresh(); t, out = asked(s); says(s, "Delete the standing mat order?"); hear(s, "No, delete the lamp order instead."); hand(s, "No, delete the lamp order instead."); t.join(2); return out == [False] and s.jobs.qsize() == 1
 def no_and_then_something_else():       # the local voice: what follows the no used to be lost
     def after(text):
-        s = fresh(); s.voice = Fake(say=s.told.append, know=lambda t: None, kind="local", sure=True, hush=lambda: None, go_on=lambda: None); t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
+        s = fresh(LocalVoice); s.voice.hush = s.voice.go_on = lambda: None; t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
         now = time.perf_counter(); s.turn_here(text, now - 1, now); t.join(2); time.sleep(2.2); return out == [False] and [s.jobs.get()[1] for _ in range(s.jobs.qsize())]
     return (after("No, just open the folder, it's on my desktop.") == ["No, just open the folder, it's on my desktop."]
             and all(after(x) == [] for x in ("No.", "No, leave it.", "No, don't open it.", "No, never open that.")))
@@ -651,6 +744,115 @@ def a_half_heard_stop_holds_up_nothing_later():
 def frozen_then_stopped():
     s = fresh(); s.active = "job"; s.on_voice("heard", dict(text="Stop", final=False)); settle(.6); return s.terppilot.halted and s.terppilot.clear.is_set()
 
+def partial_timer(s, text, *, sooner=False):
+    """Keep the callback so we can deliver it after cancel() lost the race with its timer."""
+    from unittest.mock import patch
+    here, start, timers = threading.current_thread(), threading.Timer.start, []
+    with patch.object(threading.Timer, "start", lambda timer: timers.append(timer) if threading.current_thread() is here else start(timer)):
+        part(s, text)
+    if sooner:  # A busy first part has its own Stop timer besides the ordinary pause.
+        return next((t for t in timers if t is not s.quiet and t.interval == .35), None)
+    return s.quiet
+
+def longer_words_replace_a_possible_stop():
+    for prefix, full in (("Cancel", "Cancel the order for Priya."), ("Never mind,", "Never mind, keep going.")):
+        s = fresh(); s.active = FORM
+        epoch, old = s.epoch, partial_timer(s, prefix)
+        partial_timer(s, full)
+        old.function(*old.args, **old.kwargs)
+        hand(s, full)
+        if (s.epoch != epoch or s.terppilot.halted or not s.terppilot.clear.is_set()
+                or s.jobs.qsize() != 1 or s.jobs.get_nowait()[:2] != (epoch, full)):
+            return False
+    return True
+
+def only_the_latest_stop_timer_counts():
+    s = fresh(); s.active = FORM
+    epoch, old = s.epoch, partial_timer(s, "Stop")
+    partial_timer(s, "Stop the music")
+    current = partial_timer(s, "Stop")
+    old.function(*old.args, **old.kwargs)
+    held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
+    current.function(*current.args, **current.kwargs)
+    return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set() and s.jobs.empty()
+
+def dictation_and_a_withheld_final_retire_an_early_stop():
+    import begun
+    s = fresh()
+    s.begun = begun.Begun((s.turns, s.taken))
+    s.begun.next = "Open Notepad"
+    s.begun.begins()
+    epoch, text = s.epoch, "Open Notepad and stop"
+    old = partial_timer(s, text, sooner=True)
+    if not old or s.terppilot.clear.is_set():
+        return False
+    # The correction belongs to dictation. Its final arrives after leaving
+    # that mode. Neither event should let a pending command fire.
+    s.mode = "dictate"
+    partial_timer(s, text + " the music")
+    s.mode = ""
+    s.on_voice("heard", dict(text=text + " the music", final=True))
+    old.function(*old.args, **old.kwargs)
+    return s.epoch == epoch and not s.terppilot.halted and s.terppilot.clear.is_set() and not s.recent
+
+def only_the_latest_stop_timer_counts_during_a_first_part():
+    import begun
+    s = fresh()
+    s.begun = begun.Begun((s.turns, s.taken))
+    s.begun.next = "Open Notepad"
+    s.begun.begins()  # leave the first part busy without running it
+    epoch, text = s.epoch, "Open Notepad and stop"
+    old = partial_timer(s, text, sooner=True)
+    if not old or s.terppilot.clear.is_set():
+        return False
+    partial_timer(s, text + " the music")
+    if not s.terppilot.clear.is_set():
+        return False
+    current = partial_timer(s, text, sooner=True)
+    if not current or s.terppilot.clear.is_set():
+        return False
+    old.function(*old.args, **old.kwargs)  # same words again, but the new pause has only just begun
+    held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
+    current.function(*current.args, **current.kwargs)
+    return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set()
+
+def a_replacement_during_playback_check_retires_stop():
+    for replace in (False, True):
+        s = fresh(); s.active = FORM
+        old, seen = partial_timer(s, "Cancel"), []
+        def video(text):
+            seen.append(text)
+            if replace: partial_timer(s, "Cancel the order for Priya.")
+            return False
+        s.in_video = video
+        epoch = s.epoch
+        old.function(*old.args, **old.kwargs)
+        if not seen or s.epoch != epoch + (not replace) or s.terppilot.halted == replace:
+            return False
+    return True
+
+def a_replacement_during_speaker_check_retires_yes():
+    for replace in (False, True):
+        s, checked = fresh(), []
+        def doubt(asked, began):
+            checked.append(True)
+            if replace: partial_timer(s, "Yes, but don't do it yet")
+            return ""
+        s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+        s.whose = Fake(doubt=doubt)
+        s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+        s.live = lambda p: False
+        s.played = lambda *a: False
+        s.captured_answer("Yes.", time.perf_counter() - .01)
+        old = partial_timer(s, "Yes.")
+        old.function(*old.args, **old.kwargs)
+        if p["done"].is_set() or p.get("yes"):
+            return False  # A recognizer preview and a PC vote are still not a final answer.
+        s.on_voice("heard", dict(text="Yes.", final=True))
+        if not checked or p["done"].is_set() == replace or bool(p.get("yes")) == replace:
+            return False
+    return True
+
 def terminal_needs_a_yes():
     import native, terminal; from pilot import TerpPilot
     real, native.kind = native.kind, lambda window_id: window_id        # the fake windows below carry their class as their id
@@ -845,6 +1047,84 @@ def tried(result, slow=0.0, busy=None):
     s.terppilot.run = run
     s.done_quietly = lambda goal, said: None; threading.Thread(target=s.work, daemon=True).start(); return s, ran
 def speaks(s, text): part(s, text); s.ear = time.perf_counter()
+def a_spent_turn_without_a_final_does_not_take_the_next_request():
+    for end in ("own", "cumulative", "final only", "late old final", "space first"):
+        s = fresh()
+        v = s.voice = Voice(s.on_voice)
+        v.start = lambda *args: None
+        s.ring_up("", None, [])
+        first, next_ = "Open chess.com.", "Find my next appointment."
+        s.tries(first, time.perf_counter())
+        s.jobs.get_nowait()
+        s.tried_it(first, -1, True)
+        v.realtime("transcript/delta", dict(role="user", delta=first))
+        assert s.taken == len(words.clean(first)) and not s.unsaid()
+        # A different utterance after the local claim expired. No done for the first.
+        s.wrote -= 30
+        s.claim["until"] -= 30
+        s.caught = s.heard_from = time.perf_counter()
+        if end == "space first":
+            v.realtime("transcript/delta", dict(role="user", delta=" "))
+        if end != "final only":
+            v.realtime("transcript/delta", dict(role="user", delta=" Find my"))
+            if end == "late old final":
+                v.realtime("transcript/done", dict(role="user", text=first))
+            assert s.raw == "Find my" and s.unsaid() == "Find my" and not s.taken
+        text = first + " " + next_ if end == "cumulative" else next_
+        v.realtime("transcript/done", dict(role="user", text=text))
+        assert s.recent[-1] == ("user", next_) and s.since == words.clean(next_)
+        hand(s, first)
+        assert s.jobs.empty()
+        hand(s, next_)
+        assert s.jobs.get_nowait()[1] == next_ and s.jobs.empty()
+    return True
+
+def a_spent_command_can_be_spoken_again():
+    s = fresh()
+    v = s.voice = Voice(s.on_voice)
+    v.start = lambda *args: None
+    s.ring_up("", None, [])
+    first = "Open Chrome"
+    for repeat in (False, True):
+        v.realtime("transcript/delta", dict(role="user", delta=first))
+        if repeat:
+            v.realtime("transcript/done", dict(role="user", text=first))
+        hand(s, first)
+        assert s.jobs.get_nowait()[1] == first and s.jobs.empty()
+        s.wrote -= 30
+        s.caught = s.heard_from = time.perf_counter()
+    return True
+
+def a_visible_result_retires_the_earlier_answer():
+    s, notes = fresh(), []
+    s.voice.know = notes.append
+    s.done_quietly("Open Chrome", "Opened Chrome.")
+    assert not s.told and len(notes) == 1
+    assert "Open Chrome" in notes[0] and "End any earlier unfinished answer" in notes[0]
+    return "Do not resume it unless the user asks" in notes[0] and "Stay silent until the next request" in notes[0]
+
+def a_spent_turn_keeps_a_real_continuation():
+    for fresh_onset in (True, False):
+        s = fresh()
+        v = s.voice = Voice(s.on_voice)
+        v.start = lambda *args: None
+        s.ring_up("", None, [])
+        first, rest = "Open Chrome", "and then find a lamp."
+        v.realtime("transcript/delta", dict(role="user", delta=first))
+        hand(s, first)
+        assert s.jobs.get_nowait()[1] == first
+        if fresh_onset:
+            s.heard_from = time.perf_counter()    # short pause
+        else:
+            s.wrote -= 30                        # long delivery delay, no speech
+        whole = first + " " + rest
+        v.realtime("transcript/delta", dict(role="user", delta=" " + rest))
+        assert s.raw == whole and s.unsaid() == rest
+        hand(s, whole)
+        assert s.jobs.get_nowait()[1] == rest and s.jobs.empty()
+        if s.quiet: s.quiet.cancel()
+    return True
+
 def short_command_runs_before_the_voice_passes_it_on():
     s, ran = tried(True); speaks(s, "Go to home"); time.sleep(.5); early_ = ran == [("Go to home", True)]; hand(s, "Go to home"); hear(s, "Go to home"); settle(.4); return early_ and len(ran) == 1
 def passed_on_while_it_is_being_tried():
@@ -885,7 +1165,8 @@ def heard_here_while_the_voice_talks():
     says(s, "The Twitter tab is open."); here(s, "Go to home."); time.sleep(.2); return echo and len(ran) == 1
 def reacting_to_an_event_never_waits():     # the answer to a message comes in on the thread that reads events, so that one may not wait for it
     import json as j; from voice import Voice
-    v = Voice.__new__(Voice); sent, v.lock, v.n, v.waiting, v.thread, v.live, v.turn, v.stopped_turns, v.answers = [], threading.RLock(), 0, {}, "t", True, dict(user="", assistant=""), 0, queue.Queue()
+    v = Voice(None)
+    sent, v.thread, v.live = [], "t", True
     v.p = Fake(stdin=Fake(write=sent.append, flush=lambda: None), stdout=[j.dumps(dict(method="thread/realtime/transcript/done", params=dict(threadId="t", role="user", text="That was wrong."))).encode()])
     v.on_event = lambda kind, data: kind == "heard" and (v.know("written down"), v.say("Sorry."))
     a = time.perf_counter(); t = threading.Thread(target=v.listen, args=(v.p,), daemon=True); t.start(); t.join(3); return len(sent) == 2 and time.perf_counter() - a < 1
@@ -1155,7 +1436,12 @@ def taken_back_is_told_unless_something_new_began():     # the page showed it as
     return told == ["VIP went back to how it was, so it did not work."] and shown[0]["status"] == "unproven" and run(active="job") == ([], []) and run(epoch=2) == ([], []) and run(ears=Fake(talking=True)) == ([], [])
 
 # ---- one request after another, with the timing of a real call ----
-def spoken(s, *phrases, ears=True, lag=.9, closes=True):
+def stop_origin(end, due, ready, delivered, already):
+    """Exclude only the feeder's oversleep. A slow prior callback or a Stop
+    triggered by an earlier partial must still count against the deadline."""
+    return end if already else end + max(0, delivered - max(ready, due))
+
+def spoken(s, *phrases, ears=True, lag=.9, closes=True, time_stop=False):
     """He says these, each some seconds after the one before was over: 0.2 s a word. This PC's ears have a phrase a quarter of a second after its end, the voice service writes each word down `lag`
     after it was said and passes the phrase on a little after that. closes: it ends its turn after each phrase, otherwise all of them are one turn. Gives when the last word was over."""
     events, at, written = [], 0.0, ""
@@ -1169,8 +1455,177 @@ def spoken(s, *phrases, ears=True, lag=.9, closes=True):
         if closes: events.append((at + lag + .5, lambda full=full: s.on_voice("heard", dict(text=full, final=True))))
         written = "" if closes else full
     t0 = time.perf_counter()
-    for t, what in sorted(events, key=lambda x: x[0]): time.sleep(max(0, t0 + t - time.perf_counter())); what()
-    return t0 + at
+    end, epoch = t0 + at, s.epoch if time_stop else None
+    # The last local transcript, or the service's last word before handoff.
+    due = at + (.25 if ears else lag) if time_stop else None
+    for t, what in sorted(events, key=lambda x: x[0]):
+        ready = time.perf_counter()
+        time.sleep(max(0, t0 + t - ready))
+        if t == due:
+            end = stop_origin(end, t0 + t, ready, time.perf_counter(), s.epoch != epoch)
+        what()
+    return end
+
+def steer_game():
+    from app import LiveTask, Head
+    s = fresh()
+    s.active = "All right. I want you to win this game of chess."
+    s.going = Head(s.active)
+    s.going.begun, s.going.ended = True, time.perf_counter() - 38
+    s.terppilot.live_task, s.terppilot.gone = LiveTask(s.epoch), lambda: False
+    return s
+
+def live_feedback_is_not_a_job():
+    s = steer_game()
+    now = time.perf_counter()
+    s.here("Without cheating.", now - .6, now)
+    fair = s.terppilot.live_task.hints[0]
+    # The service passes back the original goal plus the new words.
+    whole = s.active + " Without cheating."
+    part(s, whole); hand(s, whole); hear(s, whole)
+    s.here("Faster, bro.", now + .1, now + .5)
+    hear(s, "Faster, bro."); hand(s, "Faster, bro.")
+    rule, pace = s.terppilot.live_task.hints
+    return bool(fair and rule == fair and pace and s.jobs.empty() and not s.going.added and not s.terppilot.halted)
+
+def live_feedback_without_a_local_preview():
+    service = steer_game()
+    hear(service, "Faster, bro.")
+    if not service.terppilot.live_task.fast or not service.jobs.empty(): return False
+    hear(service, "Slow down.")
+    if service.terppilot.live_task.fast: return False
+    s = steer_game()
+    for text in ("Without cheating.", "Faster, bro."):
+        part(s, text); hand(s, text); hear(s, text)
+    return all(s.terppilot.live_task.hints) and s.jobs.empty() and not s.going.added
+
+def offline_steering_does_not_widen_consent():
+    s = steer_game()
+    s.alone = True
+    for text in ("Without cheating.", "Go faster, please."):
+        s.onset = time.perf_counter()
+        s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+    if not all(s.terppilot.live_task.hints) or not s.jobs.empty(): return False
+    s = steer_game()
+    for text in ("Type faster, bro", "After this open Notes", "Next, go to the store", "Stop", "Yes", "Don't go faster"):
+        if s.steer(text, time.perf_counter(), confirmed=True): return False
+    if s.steer("Play faster by someone", time.perf_counter()) or any(s.terppilot.live_task.hints): return False
+    for change in (dict(mode="dictate"), dict(mode="hold"), dict(pending=dict(what="Create")), dict(epoch=2)):
+        s = steer_game()
+        vars(s).update(change)
+        if s.steer("Open Notepad", time.perf_counter(), confirmed=True) or s.steer("Faster", time.perf_counter()): return False
+    return True
+
+def steering_replay_keeps_only_the_new_command():
+    # The service can repeat the active order or a hint already heard here.
+    # Only the new command should take the hands, once, in either event order.
+    game, hint, command = "Play this bot.", "Faster, bro.", "Open Calculator."
+    ok = True
+    for first, preview in ((game, ""), (game, command), (hint, hint), ("", command)):
+        for final_first in (False, True):
+            s = steer_game()
+            s.active = s.going.text = game
+            s.handed = words.clean(game)
+            if preview:
+                now = time.perf_counter()
+                s.here(preview, now - .4, now)
+                ok &= not s.terppilot.halted and s.jobs.empty()
+                ok &= s.terppilot.live_task.fast == (preview == hint)
+            text = (first + " " + command).strip()
+            if final_first:
+                hear(s, text)
+                hand(s, text)
+            else:
+                part(s, text)
+                hand(s, text)
+                s.on_voice("heard", dict(text=text, final=True))
+            hand(s, text)   # a duplicate tool request is not a second utterance
+            ok &= s.terppilot.halted and s.terppilot.live_task.switched
+            ok &= [j[1] for j in s.jobs.queue] == [command]
+    return ok
+
+
+def a_final_hint_belongs_only_to_the_task_that_heard_it():
+    from app import Head, LiveTask
+    ok = True
+    for next_task in ("", "Draft a report."):
+        s = steer_game()
+        hint = "Faster, bro."
+        hear(s, hint)       # no local preview or tool request before the game ends
+        ok &= s.terppilot.live_task.fast and s.jobs.empty()
+        s.active = s.going = s.terppilot.live_task = None
+        if next_task:
+            # Normal completion does not bump the Stop epoch.
+            s.active, s.going = next_task, Head(next_task)
+            s.going.begun, s.going.ended = True, time.perf_counter()
+            s.terppilot.live_task = LiveTask(s.epoch)
+        hand(s, hint)
+        ok &= s.jobs.empty() and not s.terppilot.halted
+        if next_task:
+            ok &= not s.terppilot.live_task.fast and not s.going.added
+            hear(s, hint)   # saying it again to the next task is intentional
+            hand(s, hint)
+            ok &= s.terppilot.live_task.fast and not s.going.added and s.jobs.empty()
+    return ok
+
+
+def live_switches_and_side_commands():
+    for command in ("Hey, I need you to pull up Calculator.", "Switch gears, summarize the quarterly report.",
+                    "Could you set an alarm for seven?", "Remind me to walk the dog in ten minutes."):
+        s = steer_game()
+        part(s, command); hand(s, command); hear(s, command)
+        if not s.terppilot.halted or [j[1] for j in s.jobs.queue] != [command]: return False
+    s = steer_game()
+    for text in ("Please next open Calculator", "Actually make it blue", "Instead don't send it",
+                 "When you're done, summarize the quarterly report.", "Switch gears after this."):
+        if s.steer(text, time.perf_counter(), confirmed=True): return False
+    sounds = []
+    s.sounded = sounds.append
+    s.desktop = Fake(current=lambda: None)
+    text = "Pause the music."
+    part(s, text); hand(s, text); hear(s, text)
+    return (waits(lambda: sounds, 1) and [step["act"] for step in sounds] == ["pause"]
+            and not s.terppilot.halted and s.jobs.empty())
+
+
+def switch_during_a_slow_answer():
+    s, did = working(long="never", think=.01)
+    run, waiting, dropped = s.terppilot.run, threading.Event(), threading.Event()
+    spoken = []
+    s.speak = spoken.append
+    question, command = "Explain how the sun works.", "Open Calculator."
+    def plan(*args, **kwargs):
+        r = run(*args, **kwargs)
+        if r and words.clean(did[-1][0]) == words.clean(question):
+            return dict(status="think", steps=[], calls=1, say="")
+        return r
+    def answer(*args):
+        s.pondering = True
+        waiting.set()
+        dropped.wait(4)
+        return "Late answer"
+    s.terppilot.run, s.think = plan, answer
+    s.thinker = Fake(drop=dropped.set)
+    try:
+        part(s, question); hand(s, question); hear(s, question)
+        if not waiting.wait(2): return False
+        part(s, command); hand(s, command); hear(s, command)
+        return (dropped.wait(1) and waits(lambda: len(did) >= 2, 2)
+                and [words.clean(t) for t, _ in did] == [words.clean(question), words.clean(command)]
+                and "Late answer" not in str(s.pushed) and not any(t != "Done." for t in spoken) and s.jobs.empty())
+    finally:
+        dropped.set()
+
+
+def new_command_takes_the_hands():
+    s, did = working(long="chess", takes=15, think=.01)
+    game = "Win this game of chess."
+    part(s, game); hand(s, game); hear(s, game)
+    if not waits(lambda: did, 3): return False
+    for text in ("Without cheating.", "Faster, bro.", "Open Calculator."):
+        part(s, text); hand(s, text); hear(s, text)
+    return waits(lambda: len(did) >= 3, 2) and [words.clean(t) for t, _ in did] == [words.clean(game), ["stopped"], ["open", "calculator"]] and s.jobs.empty()
+
 def working(long="form", takes=6.0, think=.3):
     """A call whose stand-in for the planner compares the words as the real one does, and is at the request with `long` in it until it is stopped. Gives what began and what was stopped, and when."""
     s = watched(); s.voice.sure, s.desktop, s.goals, s.thinker = True, Fake(current=lambda: None), 0, None; s.tell = s.speak = lambda t: None; s.done_quietly = lambda *a: None; did = []
@@ -1191,7 +1646,10 @@ def working(long="form", takes=6.0, think=.3):
 def together(cases, one):
     """All of these calls at the same time, because most of each is waiting."""
     out = {}; ts = [threading.Thread(target=lambda c=c: out.update({c: one(*c)}), daemon=True) for c in cases]; [t.start() for t in ts]; [t.join(40) for t in ts]
-    bad_ = [(c, out.get(c)) for c in cases if out.get(c) is not True]; [print("   ", *x) for x in bad_]; return not bad_
+    bad_ = [(c, out.get(c)) for c in cases if out.get(c) is not True]
+    for case, result in bad_:
+        print(f"FAIL {one.__qualname__} {case!r}: {result!r}")
+    return not bad_
 PAIRS = (("Set the monitor arm to three.", "How much do the brass gears cost?"), ("Add an order for a lamp.", "Is Priya in that list?"), ("Open the sales report.", "What was the best month?"), ("Add an order for a lamp.", "Set the desk to five."),
          ("Put on some jazz.", "I think the second one is nicer."), ("Close the calculator.", "Which of these is the cheapest?"))
 def question_after_an_order_is_what_runs():         # the order ran a second time and the question was lost: it was compared with the words of the order before it
@@ -1228,10 +1686,25 @@ def cancel_reaches_the_real_planner():
     return len(old) > 3 and max(old) < .5 and [g for g, _ in pressed_[len(old):]] == ["add an order for a lamp."]
 def new_order_ends_the_old_one():
     """"Cancel that and go home" while it works: the old request ends, the new one runs once, and nobody writes its words down in time to end that one as well."""
+    def timely(halt, begun, ears, lag):
+        return halt < (.5 if ears else lag + .3) and begun < (1 if ears else lag + 1.5)
+
+    # The same 320 ms stall is harmless before delivery, never afterwards.
+    for ears, lag in ((True, 1.4), (False, .5)):
+        due = 10 + (.25 if ears else lag)
+        late = due + .32
+        for ready, earlier, want in ((10, False, True), (late, False, False), (10, True, False)):
+            end = stop_origin(10, due, ready, late, earlier)
+            if timely(late + .01 - end, late + .03 - end, ears, lag) != want:
+                return False
+        end = stop_origin(10, due, 10, late, False)
+        if timely(late + .32 - end, late + .34 - end, ears, lag) or timely(late + .01 - end, late + 1.6 - end, ears, lag):
+            return False
+
     def one(text, want, ears, lag):
-        s, did = working(); s.speaking = False; end = spoken(s, (0, FORM), (1.5, text), ears=ears, lag=lag); time.sleep(1.6); ran = [words.clean(g) for g, _ in did]
+        s, did = working(); s.speaking = False; end = spoken(s, (0, FORM), (1.5, text), ears=ears, lag=lag, time_stop=True); time.sleep(1.6); ran = [words.clean(g) for g, _ in did]
         halt = next((t for g, t in did if g == "stopped"), 99e9) - end; begun = (did or [("", 99e9)])[-1][1] - end
-        return ran == [words.clean(FORM), ["stopped"], words.clean(want)] and halt < (.5 if ears else lag + .3) and begun < (1 if ears else lag + 1.5) or (ran, round(halt, 2), round(begun, 2))
+        return ran == [words.clean(FORM), ["stopped"], words.clean(want)] and timely(halt, begun, ears, lag) or (ran, round(halt, 2), round(begun, 2))
     said = (("Cancel that and go to home.", "go to home"), ("Never mind, go back.", "go back"), ("Actually, open the calculator instead.", "open the calculator"), ("No, forget the form. Go to home.", "Go to home."), ("Scratch that, add an order for a lamp.", "add an order for a lamp"))
     return together([(*x, True, lag) for x in said for lag in (.4, .9, 1.4)] + [(*x, False, .5) for x in said], one)
 def cancel_and_the_new_order_in_two_breaths():
@@ -1395,6 +1868,25 @@ def last_buttons_ask_in_every_language():       # before money goes out or somet
     ask += "|Cancel your subscription|Annuler l'abonnement|Annuler mon abonnement"
     free = "Schedule|Make a payment|Payment history|Zahlungsarten|Mes commandes|Ver pedido|Nova transferência|Prenotazioni|Als Tabelle formatieren|Sign in|Sign up|Sign language|Signature settings|Signatures|Cancel|Cancel search|Annuler|Mon abonnement"
     return all(map(asks, ask.split("|"))) and not any(map(asks, free.split("|")))
+def only_the_current_request_names_the_attachment():
+    import pickers
+    goal = "attach the bench plan"
+    talk = ["user: attach yesterday's invoice.pdf", "assistant: Done.", "user: " + goal]
+    host = Fake(goal=goal, order=words.order(goal, talk), said=goal + " " + " ".join(t for t in talk if t.startswith("user:")))
+    picker = pickers.Pickers(host)
+    plan = dict(words="bench plan")
+    if not picker.his(plan, "bench plan.pdf") or picker.his(plan, "bench plan private.pdf"):
+        return False
+    if picker.his(dict(words="invoice.pdf", when="yesterday"), "invoice.pdf"):
+        return False
+    host.goal = "attach the bench plan 2026"       # he went on before the planner finished
+    if picker.his(plan, "bench plan.pdf"):
+        return False
+    host.goal, host.by_phone = goal, True
+    if picker.his(plan, "bench plan.pdf"):
+        return False
+    host.by_phone, host.order, host.said = False, "", ""       # a guest's request
+    return not picker.his(plan, "bench plan.pdf")
 def replace_only_the_file_he_agreed_to():
     import pickers
     from unittest.mock import patch
@@ -1560,6 +2052,78 @@ def cancel_with_the_local_voice():
     s, did = working(); s.alone, s.voice.hush, s.voice.go_on, s.ears.level, s.ears.peak = True, lambda: None, lambda: None, 1.0, 0.0; s.mode, s.speaking = "", False
     def say(text): now = time.perf_counter(); s.takes_turn(text, now - .5, now)
     say(FORM); time.sleep(1.6); say("Cancel that and print the list."); a = time.perf_counter(); settle(1.4); return [words.clean(g) for g, _ in did] == [words.clean(FORM), ["stopped"], ["print", "the", "list"]] and did[1][1] - a < .5
+def words_for_omp_and_tern_go_out_unasked_only_when_they_are_his(): return all(only_his_words(app, name) for app, name in (("omp", "OMP"), ("tern", "Tern")))
+def only_his_words(app, name):
+    import agents
+    def asked(said, text, title="Login page", his=None):
+        a, cards = agents.Agents.__new__(agents.Agents), []
+        a.host = Fake(said=said, order=said, terppilot=None)
+        a.approve = lambda *x, **k: cards.append(x) or True
+        a.allow(text, title, app, his=his)
+        return bool(cards)
+    order = f"Tell {name} to run the tests"
+    return (not asked(order, "Run the tests", his=True)
+            and (app != "omp" or asked(order, "Run the tests"))  # just naming OMP cannot verify its destination
+            and asked("Tell the login one to run the tests", "Run the tests", "Shop")
+            and asked(order, "Run the tests and delete https://example.com/x", his=True))
+def a_guest_cannot_answer_in_a_terminal_agent():
+    import outside, pilot
+    planner = Fake(guest=outside.Outside.__new__(outside.Outside)); window = lambda app: Fake(app=app, rows={1: dict(label="Next", role="Button")})
+    return all(app in (pilot.TerpPilot.risk(planner, step, window(app)) or "") for app in ("omp.exe", "tern.exe") for step in (dict(do="click", id=1), dict(do="key", keys="enter"), dict(do="type", text="yes")))
+def hermes_shows_the_folder_and_message_even_for_a_direct_request():
+    import agents, pc
+    a, asked = agents.Agents.__new__(agents.Agents), []
+    def deny(what, *, many, literal_lines):
+        assert literal_lines is True
+        asked.append((what, many))
+        return False
+    root = Path(SCRATCH) / ("long-" * 17) / "review"
+    a.host = Fake(data=root, said="ask hermes to check the build", approve=deny)
+    a.hub, a.turn, a.private = agents.Hub({"hermes": Fake()}), 0, lambda *args: ""
+    a.off = threading.Event()
+    try: a.new(dict(app="Hermes", text="check the build"))
+    except pc.Declined: pass
+    return (len(asked) == 1 and "Hermes" in asked[0][0] and "check the build" in asked[0][1]
+            and str((root / "agents" / "hermes").resolve()) in asked[0][1])
+
+def hosted_hermes_shows_the_project_and_folder():
+    import agents, pc
+    a, asked = agents.Agents.__new__(agents.Agents), []
+    def deny(what, *, many, literal_lines):
+        assert literal_lines is True
+        asked.append((what, many))
+        return False
+    a.host = Fake(data=SCRATCH, said="Start a T3 Code thread with Hermes to check the build", approve=deny)
+    a.hub, a.off, a.turn, a.private = agents.Hub({"t3": Fake()}), threading.Event(), 0, lambda *args: ""
+    folder = Path(SCRATCH) / ("long-" * 17) / "release"
+    a.project = lambda *args: (dict(id="shop", title="Shop", folder=str(folder)), True, ["Hermes"])
+    try: a.new(dict(app="Hermes in T3 Code", text="check the build"))
+    except pc.Declined: pass
+    return (len(asked) == 1 and "T3 Code" in asked[0][0] and "Hermes" in asked[0][0]
+            and "Shop" in asked[0][1][0] and str(folder) in asked[0][1] and "check the build" in asked[0][1])
+
+def a_hermes_follow_up_shows_the_host_and_project():
+    import agents, pc
+    a, asked = agents.Agents.__new__(agents.Agents), []
+    def deny(what, *, many, literal_lines):
+        asked.append((what, many, literal_lines))
+        return False
+    a.host = Fake(data=SCRATCH, said="ask hermes in t3 code to check the build", approve=deny)
+    a.turn = 0
+    thread = dict(app="t3", by="hermes", title="Tests", place="Lamp Shop", extra=str(SCRATCH))
+    try: a.allow("check the build", "Tests", "t3", True, True, thread=thread)
+    except pc.Declined: pass
+    return asked == [("Send to Hermes in T3 Code", ["Tests in Lamp Shop", str(SCRATCH), "check the build"], True)]
+
+def a_guest_cannot_answer_in_hermes_or_t3_code():
+    import outside, pilot
+    planner = Fake(guest=outside.Outside.__new__(outside.Outside))
+    for app in ("Hermes.exe", "T3 Code (Nightly).exe"):
+        window = Fake(app=app, rows={1: dict(label="Next", role="Button")})
+        for step in (dict(do="click", id=1), dict(do="key", keys="enter"), dict(do="type", text="yes")):
+            if app not in (pilot.TerpPilot.risk(planner, step, window) or ""): return False
+    return True
+
 def an_agents_command_is_asked_every_time():    # the same words run what stands in a file, and that can be another one by then. A plain question of his is no wish to be told later either
     import habits, tempfile, tongue, workers as W
     s, tripped = fresh(), []; w = W.Worker.__new__(W.Worker); w.lock, w.state, w.step, w.claude, w.name, w.card, w.save, w.once = threading.RLock(), "working", "", None, "Harbor", lambda: None, lambda: None, lambda what: w.did.append(what)
@@ -1742,8 +2306,9 @@ def a_first_part_never_needs_a_yes():
 def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model may pick any of them, and an agent works in it at once
     import agents, pc
     a, asked, there = agents.Agents.__new__(agents.Agents), [], [dict(id="p1", title="lamp-shop", folder="no/lamp"), dict(id="p2", title="weather notes", folder="no/weather")]
-    a.host, a.hub, a.turn = Fake(approve=lambda what, item="", **k: asked.append(what) and False), {"t3": Fake(projects=lambda: there)}, 0; a.private, a.look, a.been = lambda *x: "", lambda **k: [], lambda *x, **k: (dict(_project="p1"), [])
+    a.host, a.hub, a.turn = Fake(approve=lambda what, item="", **k: asked.append(what) and False), agents.Hub({"t3": Fake(projects=lambda: there)}), 0
     a.off = threading.Event()
+    a.private, a.look, a.been = lambda *x: "", lambda **k: [], lambda *x, **k: (dict(_project="p1"), [])
     def shown(said, folder, **more):
         asked.clear(); a.host.said = said
         try: a.new(dict(app="T3 Code", text="Check the prices", folder=folder, **more))
@@ -1852,28 +2417,58 @@ def a_project_reply_waits_for_a_clear_yes():
 bad = 0
 came = {}
 CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, question_after_an_order_is_what_runs, words_after_a_pause_do_not_run_the_first_ones_again, order_is_pressed_once_with_the_real_planner, cancel_reaches_the_real_planner, new_order_ends_the_old_one, cancel_and_the_new_order_in_two_breaths, order_without_a_cancel_waits_its_turn)
-HALF = sys.argv[1] if sys.argv[1:] else ""         # paint: only those in the stand-in for Paint. talk: all the others. They take a minute each, so lab/check.py runs the halves side by side
+HALF = sys.argv[1] if __name__ == "__main__" and sys.argv[1:] else ""         # paint: only those in the stand-in for Paint. talk: all the others. They take a minute each, so lab/check.py runs the halves side by side
 TESTS = (a_plain_yes_asks_under_a_question_in_every_language, half_a_sentence_is_no_yes, a_stop_is_heard_while_the_ears_write, talk_right_after_silent_waits_for_the_voice, a_voice_that_gave_up_ends_only_its_own, a_video_of_another_job_is_left_alone, a_text_that_arrives_as_keys_asks_like_a_key, the_account_address_hides_no_other_rule, a_note_goes_only_when_he_wants_it_gone, an_agents_command_is_asked_every_time, last_buttons_ask_in_every_language, a_next_that_places_the_order_asks, the_last_buttons_of_the_web_ask, only_the_timer_he_named_goes, a_routine_asks_before_it_replaces_a_long_text, only_he_goes_on_with_a_routine, renames_only_the_files_he_heard_of, a_no_tells_what_was_done_already, opening_is_not_all_of_it, one_step_of_two_is_not_all, no_guessing_in_a_menu, closed_is_proof, a_folder_without_being_told_so, no_and_then_something_else, a_no_ends_the_request, opens_folders_and_asks_for_programs, the_folder_with_that_very_name, proof_in_ordinary_windows, that_file_is_not_the_file_menu, report_after_a_stop, *CALLS, half_a_word_is_waited_for, what_this_pc_has_not_heard_yet_is_waited_for, cancel_is_told_from_content, stop_said_more_than_once, cancel_in_a_message_with_the_local_voice, cancel_in_a_message_after_a_pause, cancel_in_other_languages, cancel_at_a_question_is_a_no, a_question_of_his_is_no_yes, asked_back_he_hears_the_question_again, yes_with_a_no_in_it, no_and_what_else_he_says, stop_in_his_own_words, cancel_typed_in_the_bar, every_stop_counts, stop_counts_while_the_window_is_found, cancel_with_the_local_voice, taken_back_is_told_unless_something_new_began, two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, advice_while_the_first_half_is_not_taken_up, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, yes_said_before_but_written_after, yes_and_is_not_over, yes_and_stop_ends_the_job, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, a_half_heard_stop_holds_up_nothing_later, frozen_then_stopped, terminal_needs_a_yes, asked_to_hear_it_so_it_is_said, long_message_is_asked_about_shortly, a_call_starts_with_what_came_in_before, open_the_picture_is_not_the_pdf, drawings_meant_for_paint, a_tree_is_a_tree, shapes_on_paper, undo_goes_where_the_drawing_is, the_page_ends_where_paint_ends_it, nothing_on_the_page_is_drawn_over, it_lands_where_it_was_meant_to, undo_in_paint_spares_what_he_did_since, his_clipboard_waits_until_paint_has_taken_it, only_into_paint_itself, stopping_a_drawing_lets_the_model_go, an_old_drawing_never_reaches_a_new_one, sliders_over_the_page_hide_no_corner, ink_beside_the_page_is_taken_back, a_full_page_with_a_thin_margin_is_full, quiet_and_more_is_no_yes, quiet_and_a_request_beside_a_question_that_waits, programs_that_let_others_in_are_asked_about, not_quite_a_yes, a_question_about_the_same_thing_is_not_ours, stop_said_in_panic)
 TESTS += (a_question_about_another_button_is_not_ours, no_server_presses_in_his_game, many_tabs_close_only_after_a_yes_to_the_list)
-TESTS += (replace_only_the_file_he_agreed_to,)
+TESTS += (only_the_current_request_names_the_attachment, replace_only_the_file_he_agreed_to)
 TESTS += (a_close_follows_only_his_verified_opening, closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
 TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_in_no_language, keys_ask_under_any_name, a_click_counts_for_its_own_card,)
 TESTS += (voice_new_documents_need_a_new_yes,)
+TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_counts)
+TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
 TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
+TESTS += (hermes_shows_the_folder_and_message_even_for_a_direct_request, hosted_hermes_shows_the_project_and_folder)
+TESTS += (a_hermes_follow_up_shows_the_host_and_project, a_guest_cannot_answer_in_hermes_or_t3_code)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
+TESTS += (words_for_omp_and_tern_go_out_unasked_only_when_they_are_his, a_guest_cannot_answer_in_a_terminal_agent)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (only_the_latest_stop_timer_counts_during_a_first_part, dictation_and_a_withheld_final_retire_an_early_stop)
+TESTS += (a_pause_is_not_a_final_yes,)
+TESTS += (the_whole_answer_survives_a_pause,)
 TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a_clear_yes)
 TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
+TESTS += (a_spent_turn_without_a_final_does_not_take_the_next_request, a_spent_turn_keeps_a_real_continuation, a_visible_result_retires_the_earlier_answer)
+TESTS += (a_spent_command_can_be_spoken_again,)
+TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
+TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
+TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
-# Each correction test already starts a group of calls against a real clock.
-# Keep those groups separate from the other timed voice calls.
-parallel = tuple(f for f in CALLS if f not in (new_order_ends_the_old_one, order_without_a_cancel_waits_its_turn))
-side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in parallel if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side
-for f in TESTS:
-    ok = came.get(f) if f in parallel else f(); bad += not ok; print("PASS" if ok else "FAIL", f.__name__)
-print(f"{len(TESTS) - bad}/{len(TESTS)}"); sys.exit(bool(bad))
+if __name__ == "__main__":
+    # Timers can fail after the test that started them already passed.
+    previous_hook, died = threading.excepthook, threading.Event()
+    def thread_failed(error):
+        if error.exc_type is not SystemExit:
+            print(f"FAIL {error.thread.name}: {error.exc_value!r}", flush=True)
+            died.set()
+        previous_hook(error)
+
+    threading.excepthook = thread_failed
+    try:
+        # Each correction test already starts a group of calls against a real clock.
+        # Keep those groups separate from the other timed voice calls.
+        parallel = tuple(f for f in CALLS if f not in (new_order_ends_the_old_one, order_without_a_cancel_waits_its_turn))
+        side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in parallel if f in TESTS]
+        for t in side: t.start()
+        for t in side: t.join(90)         # mostly waiting, so side by side
+        for f in TESTS:
+            if died.is_set(): sys.exit(1)
+            ok = came.get(f) if f in parallel else f(); bad += not ok; print("PASS" if ok else "FAIL", f.__name__)
+    finally:
+        threading.excepthook = previous_hook
+    if died.is_set(): sys.exit(1)
+    print(f"{len(TESTS) - bad}/{len(TESTS)}"); sys.exit(bool(bad))

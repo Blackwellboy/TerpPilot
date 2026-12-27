@@ -124,6 +124,34 @@ def instructions():
     check("only a small model has to name what it presses", (names(short), names(wording(full, False))) == (["do", "name", "id"], ["do", "id"]))
 
 
+def points():
+    """The server constrains a whole answer, before Steps sees any of it."""
+    from jsonschema import Draft202012Validator
+    from steps import wording
+    from unittest.mock import patch
+
+    point = dict(do="point", target="the red tile")
+    bare = dict(point, at=[412, 300])
+    full = wording(pilot.SYSTEM + pilot.DESK, False)
+    for name, rules in (("short", small.RULES), ("full", full)):
+        b = Fake(name="canvas", where="local", plans=True, rules=rules, sees=True)
+        with patch.dict(small.FORM, clear=True):
+            brain.OpenBrain.slipped(b)
+        payload = json.loads(json.dumps(dict(response_format=b.form)))
+        form = payload["response_format"]["json_schema"]
+        validator = Draft202012Validator(form["schema"])
+        valid = [point, dict(point, id=12), bare, dict(point, at=[0, 1399.5])]
+        invalid = [dict(point, at=a) for a in (None, "1,2", [], [1], [1, 2, 3], [True, 2], [1, "2"],
+                                                [-1, 2], [1, 1400], [1, None], [[1], 2])]
+        invalid += [dict(do="point", at=[1, 2]), dict(bare, target=""), dict(bare, target=7), dict(bare, id=12)]
+        wrong = [s for s in valid if not validator.is_valid([s])] + [s for s in invalid if validator.is_valid([s])]
+        check(f"{name} form accepts named points and exact pixel pairs only", form["strict"] and not wrong, wrong)
+    stream = Steps()
+    got = [small.tidy(step) for c in json.dumps([bare, dict(do="look")]) for step in stream.add(c)]
+    got.extend(small.tidy(step) for step in stream.end())
+    check("the point and its following look survive a streamed answer", got == [bare, dict(do="look")], got)
+
+
 # ---- steps that are almost right -------------------------------------------
 def nearly():
     for wrote, want in [
@@ -425,6 +453,6 @@ def answers():
 
 
 if "desk" in sys.argv: desk()
-else: servers(); instructions(); nearly(); second(); whole_run(); ambiguous(); ids(); paths(); answers()
+else: servers(); instructions(); points(); nearly(); second(); whole_run(); ambiguous(); ids(); paths(); answers()
 print(f"{good}/{good + bad}")
 sys.stdout.flush(); sys.exit(bad > 0)

@@ -30,6 +30,41 @@ def old(path):
     row("pause", "Done: Paused."); row("scroll down"); (path / "2026-01-01_typed.jsonl").write_text("\n".join(out) + "\n", "utf-8")
 
 
+def agent_views(js):
+    """An old form can still receive Enter before the panel redraws. Keep all sends in this page."""
+    result = js("""(()=>{
+      const saved=[ws,apps,writing,typed,sent,open,turns,$('told').textContent],messages=[];
+      try{
+        ws={readyState:1,send:s=>messages.push(JSON.parse(s))};apps=[];writing=null;
+        typed=new Map();sent=new Map();open=new Set();turns=new Map();
+        return ['OMP','Tern'].map(app=>{
+          const id='same',key=app+'/'+id,
+            list=view=>agentEvent({do:'list',apps:[{app,agents:[{id,name:'Notes',state:'working',view}]}]}),
+            reply=(view,text)=>agentEvent({do:'answer',app,id,view,text}),
+            field=()=>alike_('to ')[0],compose=()=>alike_('say ').find(b=>b.dataset.k==='say '+key).click(),
+            type=text=>{field().value=text;field().oninput();return field().form};
+          messages.length=0;list('first');draw();compose();const stale=type('Private draft');
+          reply('first','Old answer');list('second');stale.requestSubmit();draw();
+          if(messages.length||writing||typed.size||sent.has(key))return 'carried over';
+          compose();if(field().value)return 'old text';
+          type('Fresh question');list('second');draw();field().form.requestSubmit();
+          const [m]=messages;
+          if(messages.length!==1||m.do!=='send'||m.app!==app||m.id!==id||m.view!=='second'||m.text!=='Fresh question')return 'wrong send';
+          const ack=view=>agentEvent({do:'sent',app,id,view,ok:true,name:'Notes',dispatch_only:app==='Tern'});
+          ack('first');if(sent.get(key)!=='Sending')return 'stale delivery';
+          ack('second');draw();
+          const status=app==='Tern'?'Passed to Tern':'Delivered';
+          if(!$('main').textContent.includes(status)||$('told').textContent!==(app==='Tern'?status:'Delivered to Notes'))return 'wrong status';
+          reply('second','Fresh answer');reply('first','Late answer');reply(undefined,'No recipient');draw();
+          return $('main').textContent.includes('Fresh answer')&&sent.get(key)
+        })
+      }finally{
+        [ws,apps,writing,typed,sent,open,turns,$('told').textContent]=saved;draw()
+      }
+    })()""")
+    check("a draft and a late reply stay with their recipient even when its ID is reused", result == ["Fresh answer"] * 2, result)
+
+
 def main():
     A, a = C.serve("Anna", "small-one"); C.choices.SERVERS = {a: "Ollama"}; C.accounts.state, C.accounts.used = lambda who: "in", lambda s=None: []; A.plan.update(say=[JOB])
     C.write(f'[brain]\nuse = "local"\naddress = "{a}"\nmodel = "small-one"\n[voice]\nuse = "none"\n[ears]\nuse = "off"\n[addons]\nuse = ["habits", "workers"]\n')
@@ -63,6 +98,7 @@ def main():
             answers = []; t = threading.Thread(target=lambda: answers.append(w.ask_him("Run this on your PC", "npm install --prefix invoices")), daemon=True); t.start(); until(lambda: s.pending); time.sleep(.7); go("agents")
             look = js("[...document.querySelectorAll('.item')].map(e=>[e.querySelector('.t').innerText,e.querySelector('.o').innerText,e.querySelector('.dot').className,getComputedStyle(e.querySelector('.dot')).backgroundColor,e.querySelector('.dot').ariaLabel])"); by = {x[0]: x for x in look}
             check("who waits is first, with what it wants", look[0][:2] == ["Invoices", "Run this on your PC: npm install --prefix invoices"], look); check("working is a ring, a new result is filled", by["Music"][3] == "rgba(0, 0, 0, 0)" and by["Desks"][3] == "rgb(182, 255, 59)" and (by["Music"][4], by["Desks"][4]) == ("Working", "New result"), look); check("the list says it at the side", js("$('n-agents').textContent+' '+$('n-agents').className") == "1 waiting ask"); shot("3-agents")
+            agent_views(js)
             js("document.querySelector('[aria-label=\"Stop: Music\"]').focus();1"); busy.step = "Reading another page"; busy.card(); time.sleep(.4); check("a row is drawn anew: the keyboard stays on its button, and that says whose it is", js("document.activeElement.ariaLabel") == "Stop: Music", js("document.activeElement.ariaLabel"))
             bar("holding=false;keys=false;say('Terp','','quiet');1"); check("(the card is gone from the bar)", bar("$('ask').hidden")); press("Answer"); check("Answer puts the question in the bar", until(lambda: not bar("$('ask').hidden")) and "npm install --prefix invoices" in bar("$('item').textContent+$('line').textContent"), bar("$('item').textContent"))
             time.sleep(.4); check("the keyboard is on it, and on no button", bar("[document.hasFocus(),document.activeElement.id].join()") == "true,ask", bar("[document.hasFocus(),document.activeElement.id].join()")); check("nothing was answered", w.state == "needs_you" and s.pending and not answers and js("document.querySelector('.item .t').innerText") == "Invoices"); shot("4-answer")

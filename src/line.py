@@ -22,6 +22,10 @@ class Down(RuntimeError):
     """The model cannot be used right now. The text is for him."""
 
 
+class NoReplay(Down):
+    """A tool may have run. Reconnecting must never submit this request again."""
+
+
 class Broke(Down):
     """It stopped in the middle of an answer, and may be there again already. guard() makes an Away of it, so that the request goes on: with what is left of it, never with what ran already."""
 
@@ -188,6 +192,8 @@ def guard(brain, where):
             return ask(text, heard, picture)
         except Exception as e:
             e.asked = where[0]                  # so that he is told the right name
+            if isinstance(e, NoReplay):
+                raise                           # even a simultaneous outage cannot make a replay safe
             if q.lease and q.lease.state == "killed":
                 raise                           # ended here, so it says nothing about the other end
             if q.missed > 1 or isinstance(e, Broke) or not getattr(e, "who", None) and (not isinstance(e, Down) and parts.unsealed(e, where[0]) or BROKEN.search(str(e)) and not STAYS.search(str(e)) or not reaches(*where[1:], asking=True)):       # a refusal is an answer

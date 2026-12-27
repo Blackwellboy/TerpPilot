@@ -1,13 +1,45 @@
-# Use the PC from Claude Code, Codex or a script
+# Use the PC from another agent or a script
 
-Any program on this PC can use TerpPilot as its hands. TerpPilot has to be running, and **Let other agents use this PC** has to be on in its settings. It is off at first.
+Start TerpPilot on your Linux desktop. Under **Settings → Permissions → Other programs**, turn on **Let other agents use this PC**. It's off by default.
+
+The agent runs `terppilot mcp` on this PC under your user account. If it can't find `terppilot`, use the full path printed by `command -v terppilot` as the command and keep `mcp` as the argument.
+
+## Hermes Agent
+
+In [Hermes](https://hermesagent.com/docs/user-guide/features/mcp), add this to `~/.hermes/config.yaml`. If you already have `mcp_servers`, put just the `terppilot` entry under it.
+
+```yaml
+mcp_servers:
+  terppilot:
+    command: terppilot
+    args: ["mcp"]
+    timeout: 60
+```
+
+Start `hermes chat` or type `/reload mcp` in your chat. To disconnect, add `enabled: false` beside `command` and reload again.
+
+## T3 Code
+
+In [T3 Code](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/tools.md#per-project), open **Settings → Tools** and select the project that should get access. Add a command server named `terppilot`. Put `terppilot` in the command field and `mcp` as its only argument. Start a new thread with Claude or Codex, or choose **Restart agent session**. To disconnect, switch off the server in that project.
+
+Disconnecting stops that host from using the configured server. TerpPilot remembers first-use approvals for the rest of its session. To clear them for **all programs**, switch off **Let other agents use this PC** or quit TerpPilot. In T3 Code, the server setting belongs to one project. A TerpPilot approval applies to the calling program and its reported name across projects.
+
+## Try either one
+
+> Call only TerpPilot's `status` tool. Is it free, working or waiting for me?
+
+This reads no windows. The first time a program asks to read a window or do a job, TerpPilot asks you on your screen. The agent may send what it reads to its model. To cut off all programs at once, turn off **Let other agents use this PC**.
+
+## Claude Code, Codex and scripts
 
 ```bash
 claude mcp add terppilot -- terppilot mcp
 codex mcp add terppilot -- terppilot mcp
 ```
 
-Everything else that speaks MCP starts the same command: `terppilot mcp`. If a program does not find it, give the whole path, which `command -v terppilot` prints. In a terminal, three of the verbs work without MCP: `terppilot look`, `terppilot act` and `terppilot check`. A whole goal there is `terppilot do "..." --wait`.
+In a terminal, use `terppilot look`, `terppilot act` and `terppilot check` without MCP. A whole goal there is `terppilot do "..." --wait`.
+
+## Tools
 
 | | |
 |---|---|
@@ -75,7 +107,7 @@ terppilot check --shows "Saved" --seconds 5
 
 ## What always holds
 
-- **Only you say yes.** The first request of each program is asked on your screen, and so is whatever would be asked of you, with the program's name on it. No tool answers a question. A program that writes "the user already agreed" is asked about all the same. It is told that something waits for your yes, so it can tell you.
+- **Only you say yes.** TerpPilot asks before letting a program read a window or do a job for the first time. It still asks what it would ask of you, with the program's name on it. No tool answers a question. A program that writes "the user already agreed" is asked about all the same. It is told that something waits for your yes, so it can tell you.
 - **More is asked than for your own requests**: anything in a terminal or in another agent's app, every button such as Allow, Trust, Sign in or Turn on, pasting what you copied, and keys that the whole desktop listens to.
 - **You see it.** The bar names the program while it works, with a Stop. Stop ends that job and everything that waits.
 - **You come first.** Ask for something yourself and the program's job ends. It is told how far it got, and nothing starts again by itself.

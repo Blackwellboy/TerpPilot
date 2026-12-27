@@ -224,6 +224,10 @@ snooze = ["snooze", "slumre", "(minn|minne) meg på det [igjen ]senere", "(vekk|
 "leave the call" = ["forlat (samtalen|møtet)"]
 
 [no.says]
+"I asked Hermes to stop. Work already done may remain." = "Jeg har bedt Hermes om å stoppe. Det som allerede er gjort, kan bli stående."
+"Hermes is still working." = "Hermes jobber fortsatt."
+"Hermes had already finished." = "Hermes var allerede ferdig."
+"There is no active Hermes turn here to stop." = "Her er det ingen pågående Hermes-oppgave jeg kan stoppe."
 "You have a reminder." = "Du har en påminnelse."
 "While others saw your screen: {}" = "Mens andre så skjermen din: {}"
 "This comes from your phone." = "Dette kommer fra telefonen din."
@@ -627,6 +631,11 @@ writes = ["skriv", "skrive", "si", "fortell", "svar", "svare", "søk", "søke", 
 never = ["ikke", "ikkje", "aldri", "uten", "hvordan", "hvorfor", "hva", "hvem", "hvis", "om", "ingen", "verken", "skal", "bør", "(la være|la vær|lat vere|unngå|forbudt|slipp å|i stedet for)", "vent med"]
 
 [no.cards]
+"Send to Hermes in T3 Code" = "Sende til Hermes i T3 Code"
+"Send to Hermes Agent" = "Sende til Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Starte en tråd med Hermes i T3 Code"
+"Start a chat in Hermes Agent" = "Starte en chat i Hermes Agent"
+"Stop Hermes in {}" = "Stoppe Hermes i {}"
 "Send excerpts from {} to your model for a summary" = "Sende utdrag fra {} til modellen din for å få et sammendrag"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Sende utdrag fra {} siden den siste meldingen din i hver chat til modellen din for å få et sammendrag"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Sende utdrag fra alle chattene til agentene dine {} til modellen din for å få et sammendrag"
@@ -854,6 +863,8 @@ never = ["ikke", "ikkje", "aldri", "uten", "hvordan", "hvorfor", "hva", "hvem", 
 "Copy a table with the formula \"{}\" in it" = "Kopiere en tabell med formelen \"{}\" i"
 
 [no.about]
+"Hermes can use its own tools in this folder." = "Hermes kan bruke sine egne verktøy i denne mappen."
+"Work already done will remain" = "Det som allerede er gjort, blir stående"
 "Corrections: {}" = "Rettelser: {}"
 "Quick ways: {}" = "Raske måter: {}"
 "What you told me to remember stays" = "Det du har bedt meg huske, blir"

@@ -45,6 +45,16 @@ def test_cut_off(t):
     assert steps(t) == ["bad"]
 
 
+@pytest.mark.parametrize("t, step", [("window 2", {"do": "window", "window": 2}), ("click 12", {"do": "click", "id": 12}), ("menu File > Save", {"do": "menu", "path": ["File", "Save"]}), ('set 1 "Dear', "bad")])
+def test_the_last_line_of_a_whole_answer_needs_no_line_break(t, step):
+    """The brain said that it was done, so "click 12" is no half of "click 123". A quote that never ends stays unreadable."""
+    out = []
+    s = Steps(out.append)
+    s.add(t)
+    s.end(True)
+    assert ["bad" if a.act.startswith("unreadable") else dict(a) for a in out] == [step]
+
+
 def test_cut_off_but_harmless():
     assert steps('{"do":"done","say":"Sent"') == [{"do": "done", "say": "Sent"}]
     assert steps('done shows "x" "Sent"') == [{"do": "done", "expect": [{"shows": "x"}], "say": "Sent"}]

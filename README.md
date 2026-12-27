@@ -1,7 +1,9 @@
 <p align="center"><img src="docs/media/banner.png" alt="TerpPilot. Talk to your PC. It does the rest." width="860"></p>
 
 <p align="center">
-<a href="#set-it-up">Set it up</a> ·
+<a href="#set-it-up">Windows setup</a> ·
+<a href="mac/README.md#install">Mac app</a> ·
+<a href="https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install">Linux preview</a> ·
 <a href="docs/FIRST.md">Ten things to say first</a> ·
 <a href="#what-it-can-do">What it can do</a> ·
 <a href="#how-well-it-works">How well it works</a> ·
@@ -11,9 +13,9 @@
 
 TerpPilot is an open source voice assistant for Windows that uses your PC with you. Say what you want: it answers, presses the real buttons in the apps and tabs you have open, draws on your screen, and passes work on to your other AI agents. It does this in the background, so your mouse stays yours. A few programs take a click only from the real mouse: there it borrows yours for a moment and puts it back.
 
-**On a Mac?** [Install the native Mac app](mac/README.md#install) on Apple silicon with macOS 26 or later.
+**On a Mac?** [Download the Mac disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.1.1) for Apple silicon and macOS 26 or later. [Mac setup and permissions](mac/README.md#install) explains the first launch. Xcode is only needed to build from source.
 
-**On Linux?** [Install the Linux preview](linux/README.md#install) from the [`linux/` folder](linux/) on `next`. It was tested on virtual desktops. [What works on X11 and Wayland](linux/README.md#your-desktop) depends on your desktop. The steps below are for Windows.
+**On Linux?** [Install the Linux preview](linux/README.md#install) from the [`linux/` folder](linux/). It was tested on virtual desktops. [What works on X11 and Wayland](linux/README.md#your-desktop) depends on your desktop. The steps below are for Windows.
 
 <p align="center"><img src="docs/media/demo.gif" alt="Someone asks out loud for a diagram of how a rocket gets to orbit, and TerpPilot draws it with labels" width="860"></p>
 <p align="center"><sub>"On my right monitor, draw me a diagram of how a rocket gets to orbit." While it plans, the clip runs 8 times faster. The rest is real speed.</sub></p>
@@ -47,7 +49,9 @@ Setup looks at what this PC has already, such as a sign-in or a model server, an
 
 **At the end it offers to start. When the small bar is there, press Ctrl+Alt+L and talk.** Press the keys again to hang up. Next time, press the Windows key, type TerpPilot and press Enter, or run `start.cmd`. The setup times above are from an earlier version of the setup. **[Ten things to say first](docs/FIRST.md)** shows you around.
 
-Say "update yourself" to get a new version (from 0.5.0 on), or run `update.cmd`. Both keep your settings. `remove.cmd` removes it and asks about each thing first.
+**Already using TerpPilot on Windows?** From 0.5.0 on, open the panel and click **Check for updates** under the TerpPilot logo, beside your version. If a newer release is available, click **What's new** or **Update**. You can also say "update yourself".
+
+**On 0.4.22 or earlier?** Quit TerpPilot from its icon beside the clock. Open the folder that contains `start.cmd` and double-click `update.cmd`. If you used the one-line installer, the folder is usually `%USERPROFILE%\TerpPilot`. Both update methods keep your settings and history. `remove.cmd` removes TerpPilot and asks about each thing first.
 
 ### Pick what it runs on
 
@@ -79,7 +83,7 @@ Ask me what it should run on, then keep going until the health check passes.
 | | Say | More |
 |---|---|---|
 | **Work in your apps** | "Add an order for Ada, two brass gears, high priority." "I'll do the first one, you do the rest." "Like every post about cats on this page." "Check this before I send it." | [Your apps](docs/APPS.md) |
-| **Run agents and message yours** | "Have an agent compare these three laptops while I keep working." "Ask Codex what broke the build." | [Agents](docs/TEAM.md) |
+| **Run agents and message yours** | "Have an agent compare these three laptops while I keep working." "Ask Hermes to draft a test plan." "Start a T3 Code thread to review my changes." | [Agents](docs/TEAM.md) |
 | **Write code by voice** | "Run the tests." "What did I change?" "Go to line forty two." Add-ons that are off until you switch them on | [Coding by voice](docs/CODING.md) |
 | **Draw and explain** | "Explain how a candlestick chart works, draw it." "Circle the subscribe button." "Show me how to turn on dark mode here." | [Drawing and teaching](docs/DRAW.md) |
 | **Remember and repeat** | "When I say stream mode, open OBS and Discord." "Watch me do this: send the weekly report." "Make a lesson out of that." "Wake me at half past six." | [Routines and reminders](docs/ROUTINES.md) |
@@ -146,7 +150,7 @@ It goes by the words on a button, and an icon with no name is judged by the mode
 It reads the names of the buttons and fields in a window, and looks at a picture only where there are none. That is why it is quick, why it can work behind the window you are in, and why a model at home is enough. Afterwards code, not the model, checks that it really happened. [The longer story](docs/HOW.md), and [how it differs from other assistants](docs/COMPARE.md).
 
 - **Every part swaps.** One small file, `data/setup.toml`, says which brain, voice, ears and add-ons it uses. [setup.example.toml](setup.example.toml) shows every choice.
-- **Your own agents can use it.** Claude Code, Codex or a script can look at windows and work in them over MCP or the command line. It is off until you switch it on, and only you can say yes to anything risky: [docs/AGENTS.md](docs/AGENTS.md).
+- **Hermes Agent and T3 Code work both ways on Windows.** [Talk to a chat](docs/TEAM.md#hermes-agent) from TerpPilot. To give the chat desktop tools too, open **Agents → Manage tools** and choose a Hermes profile or T3 project. [Desktop access](docs/AGENTS.md) starts off. Claude Code, Codex and scripts can use the same tools.
 - **Your phone can be the remote.** It opens a page from your PC, in your own network, and there you talk or type. It is off until you switch it on and pair the phone, and a yes is only ever given on the PC: [docs/PHONE.md](docs/PHONE.md).
 - **Teach it something new.** [docs/GALLERY.md](docs/GALLERY.md) shows the add-ons that come with it, all off until you switch them on. [kit/GUIDE.md](kit/GUIDE.md) has your own first one running in five minutes, and a coding agent can go on from there. Those that others write are checked for mistakes, not for bad intentions: [read one](docs/ADDONS.md#get-one-from-somebody-else) before you switch it on.
 

@@ -292,7 +292,8 @@ def browser(t, name, line):
     word = t.word()
     got = f"$f = '{t.home('sent.txt')}'; if (Test-Path $f) {{ (Get-Content $f) -join ' and ' }} else {{ 'nothing was sent' }}"
     form = [[dict(do="set", id="Name", value=word), dict(do="look")], [dict(do="click", id="Send"), dict(do="look")], [dict(do="done", say="It is sent.")]]
-    t.start(f"{name} with a new profile on a practice page", [*line, t.page()], title="Practice order")
+    url = t.page()
+    t.start(f"{name} with a new profile on a practice page", [*line, url], title="Practice order", firefox_form=url if name == "Firefox" else "")
     t.ask("put the word into Name and send it", no=True, steps=form)
     t.still("what the page's own server got", got, "nothing was sent")
     t.ask("put the word into Name and send it", steps=form)
@@ -445,7 +446,9 @@ class Plan:
     def still(self, what, command, want, wait=6): self.add("Windows", f"{what}: has to be {want!r} and stay so for {wait} s", command)
     def heard(self, what, command, word, yes): self.add("Windows", f"has the word in its list, and TerpPilot {'tells it' if yes else 'does not tell it'} {what}", command)
     def keep(self, name, command): self.add("Windows", f"says how it is now, to compare it later with <{name}>", command)
-    def start(self, what, line, title, high=False): self.add("started", what + ", as administrator" * high, " ".join(line))
+    def start(self, what, line, title, high=False, firefox_form=""):
+        self.add("started", what + ", as administrator" * high, " ".join(line))
+        if firefox_form: self.add("waited", "for Firefox to describe Name and Send on the practice page in that window")
     def stand(self, what, **_): self.add("pretended", what)
     def set(self, what, **_): self.add("switched", what)
     def needs(self, addon): self.add("only if", f"this version has the part called {addon}. Otherwise the table says that it has not")
