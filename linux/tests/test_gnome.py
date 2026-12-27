@@ -55,6 +55,7 @@ def test_order_and_own_windows(shell):
     shell(window(1, "io.github.onlyterp.TerpPilot", focused=True), window(2, here=False), window(3, minimized=True), window(4, title="a \n b"), window(5, "", wm_class="terppilot"), window(6, "", wm_class="XTerm", app=""))
     ws = g.Gnome().windows()
     assert [(w.handle, w.number, w.current) for w in ws] == [(4, 1, True), (6, 2, False), (2, 3, False), (3, 4, False)]
+    assert ws[0].behind_terppilot
     assert ws[0].title == "a b" and ws[0].bundle == "org.gnome.calculator" and ws[0].buffer == Rect(-9, -9, 118, 118) and ws[1].app == "XTerm" and ws[1].bundle == "xterm"
 
 

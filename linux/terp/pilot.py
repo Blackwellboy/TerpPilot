@@ -337,7 +337,7 @@ class Pilot:
     PROOF = 1.8, 4.0                    # seconds that a check may take to come true: in an app, in a browser
 
     def __init__(self, desktop: Desktop, services: Services | None, planner: Callable[[], Brain], thinker: Callable[[bool], Brain], *, reflex: Any = OWN, gate: Any = OWN,
-                 sight: Callable[[Screen], Any] | None = None, approve: Callable[[str], bool] | None = None, emit: Callable[..., None] | None = None):
+                 sight: Callable[[Screen], Any] | None = None, approve: Callable[[str], bool] | None = None, emit: Callable[..., bool | None] | None = None):
         self.desktop, self.services, self.planner, self.thinker = desktop, services, planner, thinker
         self.reflex = _part("reflex") if reflex is OWN else reflex  # None: every goal goes to a brain
         self.gate = _part("gate") if gate is OWN else gate          # without a gate nothing runs
@@ -598,6 +598,13 @@ class Pilot:
             return self._finish("unproven", "I couldn't verify the result. I left the next app alone.")
         # “My notes” can also mean a folder or several apps. has() alone
         # accepts both, so require a named app before attempting to open it.
+        # The report is part of the requested sequence, not just the last
+        # line after a launch. Wait for the app to publish it before asking
+        # about the next action, then recheck Stop and the board at dispatch.
+        self._same_game(dispatch=True, final=(result.status, result.say))
+        if self.emit("said", text=result.say, before_open=True) is False:
+            raise Halt()
+        self._check()
         if app.casefold().startswith("my "):
             named = getattr(self.desktop, "named", None)
             if not named or not named(app):
@@ -607,14 +614,14 @@ class Pilot:
         self._opened_app = None
         self.words = self.spoken = f"Open {app}"
         try:
-            self._move(Step({"do": "open", "app": app}), final=(result.status, result.say))
+            focused = self._move(Step({"do": "open", "app": app}), final=(result.status, result.say))
         except Declined:
             self._check()
             return self._finish("declined", result.say + " I left the app alone.")
         except (Trouble, Unsure) as e:
             self._check()
             return self._finish("unproven", result.say + " " + self._plainly(e))
-        active = self._opened_app and self._opened_handle(self._opened_app) is not None
+        active = focused or self._opened_app and self._opened_handle(self._opened_app) is not None
         self._check()
         if not active:
             return self._finish("unproven", result.say + f" I couldn't confirm that {app} opened.")
@@ -3088,7 +3095,8 @@ class Pilot:
             raise Trouble("this desktop gives no picture of the whole screen") from None
         return Whole(frame, getattr(self.desktop, "hands", None))
 
-    def _move(self, e: Step, *, final: tuple[str, str] | None = None) -> None:
+    def _move(self, e: Step, *, final: tuple[str, str] | None = None) -> bool:
+        verified_focus = False
         self._check()
         t, s = time.monotonic(), self.screen
         front = None if isinstance(s, Whole) else s
@@ -3105,10 +3113,16 @@ class Pilot:
             app = str(e.get("app") or "").strip()
             if not app:
                 raise Trouble("open needs \"app\"")
+            focused = getattr(self.desktop, "open_focused", None) if final else None
             identify = getattr(self.desktop, "open_identified", None)
             if final:
                 self._same_game(dispatch=True, final=final)
-            if identify and (final or not self.used_model):
+            if focused:
+                # An exact focused browser or one of several app windows is
+                # enough for this launch. Never turn it into a close handle.
+                new, expected = focused(app), None
+                verified_focus = new is not None
+            elif identify and (final or not self.used_model):
                 new, expected = identify(app)
             else:
                 new, expected = self.desktop.open(app), app
@@ -3121,6 +3135,7 @@ class Pilot:
         self.ran.append(e)
         self.served += 1                                            # the desktop itself saw it come up
         self._note(told(e, self.screen.title if self.screen is not None else ""), t)
+        return verified_focus
 
     def _settle(self) -> None:
         """Wait until the window stops changing, but never long."""
