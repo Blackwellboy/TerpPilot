@@ -552,6 +552,7 @@ for t, want in {"Überweisung ausführen": "Transfer?", "Zahlung bestätigen": "
 tongue.use("es")
 def session():
     s = app.Session.__new__(app.Session); s.pushed, s.told = [], []; s.push = lambda **m: s.pushed.append(m)
+    s.ears = Fake(talking=False, sound=object(), since=0., hung_up=False)
     s.voice, s.terppilot = Fake(say=s.told.append, know=lambda t: None, kind="chatgpt"), Fake(halted=False, sent=0, window=None, brain=Fake(drop=lambda: False), clear=threading.Event(), roll=Fake(on=False, stop=lambda: False))
     s.jobs, s.pending, s.answered, s.active, s.state, s.epoch, s.alone = queue.Queue(), None, 0.0, "job", "live", 1, False
     s.lane, s.asking, s.log, s.host, s.head, s.last = threading.RLock(), threading.Lock(), lambda *a, **k: None, Fake(stop=lambda: None, heard=lambda t: None), None, None
@@ -562,10 +563,18 @@ def answer(*lines):
     while not s.told and time.time() < end: time.sleep(.001)
     for who, text in lines:
         text = s.told[0] if text == "?" else text
-        s.on_voice("said", dict(text=text, final=True)) if who == "it" else s.settled(text, time.perf_counter())
+        if who == "it":
+            s.on_voice("said", dict(text=text, final=True))
+        else:
+            began = s.ears.since = time.perf_counter()
+            capture = s.voice_capture()
+            if who == "stale":
+                s.ears.sound = object()
+            s.settled(text, began, capture=capture)
     time.sleep(.02); held = tongue.asked; s.answer(False, "test"); t.join(2); return out[0], held, s.told[0]
 yes, held, q = answer(("it", "?"), ("he", "Sí, hazlo."))
 ok(f"a yes after the question {q!r}", yes is True and q.endswith("¿Lo hago?"))
+ok("a yes from a replaced capture", answer(("it", "?"), ("stale", "Sí, hazlo."))[0] is False)
 ok("a yes before the question", answer(("he", "Sí, hazlo."))[0] is False)
 ok("a yes to a question of its own", answer(("it", "¿Qué tal tu día con hola?"), ("he", "Sí."))[0] is False)
 ok("an unclear answer", answer(("it", "?"), ("he", "Si..."), ("he", "Vale.")) [:2] == (False, True))

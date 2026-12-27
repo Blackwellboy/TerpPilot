@@ -53,9 +53,16 @@ def stop_in_same_breath():
 def stop_after_a_pause():
     s = fresh(); s.active = "job"; part(s, "Let me see"); time.sleep(.9); part(s, "Let me see stop"); settle(.6); return s.terppilot.halted
 def yes_in_an_open_turn():
-    s = fresh(); part(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Delete the mat yes"); part(s, "Delete the mat yes do it"); t.join(2); return out == [True]
+    s = fresh(); part(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Delete the mat yes"); part(s, "Delete the mat yes do it")
+    assert not out
+    s.on_voice("heard", dict(text="Delete the mat yes do it", final=True))
+    t.join(2); return out == [True]
 def leftover_of_a_yes():
-    s = fresh(); hear(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Yes"); time.sleep(.8); part(s, "Yes, do it"); hand(s, "it"); hand(s, "do it"); hand(s, "Delete the mat"); t.join(2); return out == [True] and s.jobs.qsize() == 1
+    s = fresh(); hear(s, "Delete the mat"); hand(s, "Delete the mat"); t, out = asked(s); says(s, "Delete the standing mat order?"); part(s, "Yes"); time.sleep(.8)
+    assert not out
+    part(s, "Yes, do it")
+    s.on_voice("heard", dict(text="Yes, do it", final=True))
+    hand(s, "it"); hand(s, "do it"); hand(s, "Delete the mat"); t.join(2); return out == [True] and s.jobs.qsize() == 1
 def old_request_again():
     s = fresh(); [(hear(s, x), hand(s, x)) for x in ("Add an order for a lamp", "What time is it")]; hand(s, "Add an order for a lamp"); return s.jobs.qsize() == 2
 def silent_voice_is_told_again():
@@ -137,6 +144,77 @@ def yes_said_before_but_written_after():
         return out if approved else []
     got = [one(1, "Yeah."), one(None, "Yeah."), one(8, "Yeah."), one(1, "No."), one(1, "Yeah.", True)]
     return got == [[], [True], [], [False], [True]] or print("   ", got)
+def a_pause_is_not_a_final_yes():
+    """Either listener may finish first. The service can replace its whole preview, even after a pause."""
+    from unittest.mock import patch
+    from voice import Voice
+    wrong = []
+    for local in ("before preview", "after pause", "after final"):
+        for final in ("Yes, but not now.", "No.", "Stop.", "Yes.", "interrupted"):
+            s = fresh()
+            s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+            s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+            s.whose = Fake(doubt=lambda *_: "")
+            s.ears.talking = True
+            voice = Voice(s.on_voice)       # just the event decoder
+            onset = time.perf_counter() - .01
+            def pc():
+                s.captured_answer("Yes.", onset)
+                s.ears.talking = False
+            if local == "before preview": pc()
+            with patch.object(threading.Timer, "start", lambda timer: None):
+                voice.realtime("transcript/delta", dict(role="user", delta="Yes"))
+            timer = s.quiet
+            if timer: timer.function(*timer.args, **timer.kwargs)
+            if local == "after pause": pc()
+            early = p["done"].is_set()
+            if final == "interrupted": s.stop()
+            voice.realtime("transcript/done", dict(role="user", text="Yes." if final == "interrupted" else final))
+            if local == "after final":
+                early |= final == "Yes." and p["done"].is_set()
+                pc()
+            if (early or not p["done"].is_set() or p.get("yes") != (final == "Yes.")
+                    or final in ("Stop.", "interrupted") and p.get("how") != "stop"):
+                wrong.append((local, final, early, p.get("yes"), p.get("how")))
+    return not wrong or print("   ", wrong)
+
+def the_whole_answer_survives_a_pause():
+    """A service delta may end mid-word. The final replaces it, it isn't just the tail."""
+    import app
+    from unittest.mock import patch
+    from voice import Voice
+    wrong = []
+    for first in (True, False):       # this PC finishes before the preview, or after its pause
+        for prefix, final, want in (("He said", "He said yes.", None), ("I cannot say", "I cannot say yes.", None),
+                                    ("Ye", "Yes.", True), ("Go", "Go ahead.", True), ("Ye", "No.", False),
+                                    ("Yes", "", None)):
+            s = fresh()
+            s.pending = p = dict(what="Delete order", at=1, put=2, shown=1, done=threading.Event())
+            s.speakers = Fake(others=lambda: False, theirs=lambda *a: None)
+            s.whose = Fake(doubt=lambda *_: "")
+            onset = time.perf_counter() - .5
+            with patch.object(app, "Ears", lambda heard, **kw: Fake(heard=heard, since=onset, talking=True)):
+                s.ears = s.new_ears(dict(voice=dict(use="chatgpt"), ears={}))
+            def pc():
+                s.ears.heard("Yes.", onset, onset + .4)
+                s.ears.talking = False
+            voice = Voice(s.on_voice)
+            if first: pc()
+            with patch.object(threading.Timer, "start", lambda timer: None):
+                voice.realtime("transcript/delta", dict(role="user", delta=prefix))
+            timer = s.quiet
+            if timer: timer.function(*timer.args, **timer.kwargs)
+            if not first: pc()
+            early = p["done"].is_set()
+            voice.realtime("transcript/done", dict(role="user", text=final))
+            if not final:       # the PC's earlier yes cannot be reused by a later transcript
+                early |= p["done"].is_set()
+                voice.realtime("transcript/done", dict(role="user", text="Yes."))
+            got = p.get("yes") if p["done"].is_set() else None
+            if early or got is not want:
+                wrong.append((first, prefix, final, early, got))
+    return not wrong or print("   ", wrong)
+
 def yes_and_is_not_over():
     # Wait for the rest. A second instruction can change what the yes was about.
     for want, phrases in ((None, ("Yes, and", "Yeah, so...", "Yes and, um", "Yes, and send it.", "Definitely so far.", "Do so and")),
@@ -708,6 +786,9 @@ def a_replacement_during_speaker_check_retires_yes():
         s.captured_answer("Yes.", time.perf_counter() - .01)
         old = partial_timer(s, "Yes.")
         old.function(*old.args, **old.kwargs)
+        if p["done"].is_set() or p.get("yes"):
+            return False  # A recognizer preview and a PC vote are still not a final answer.
+        s.on_voice("heard", dict(text="Yes.", final=True))
         if not checked or p["done"].is_set() == replace or bool(p.get("yes")) == replace:
             return False
     return True
@@ -1848,6 +1929,8 @@ TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
 TESTS += (only_the_latest_stop_timer_counts_during_a_first_part, dictation_and_a_withheld_final_retire_an_early_stop)
+TESTS += (a_pause_is_not_a_final_yes,)
+TESTS += (the_whole_answer_survives_a_pause,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in CALLS if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side

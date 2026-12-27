@@ -2774,6 +2774,15 @@ class Session:
                         return
                     self.quiet = timer
                 timer.start()
+        elif final:
+            # An empty correction has no words for settled(), but still
+            # cancels both halves of a tentative answer, including a late PC read.
+            with self.showing:
+                p = self.pending
+                if p and self.current_transcript(revision):
+                    p.pop("captured_yes", None)
+                    p.pop("service_yes", None)
+                    p["retired_capture"] = self.transcript_capture
         if final or not phrase:
             self.release_transcript(revision)
         if final:
@@ -2791,10 +2800,11 @@ class Session:
         revision = cut, self.transcript_revision if serial is None else serial
         if not self.current_transcript(revision):
             return
-        self.settled(phrase, began, revision=revision)
-        # A provisional yes can still become a one-word "No" or "Stop".
+        self.settled(phrase, began, revision=revision, preview=True)
+        # The final replaces the whole preview. Advancing over "He said"
+        # would turn "He said yes" into an affirmative answer.
         p = self.pending
-        waiting = p and not p["done"].is_set() and self.verdict(p, phrase) is True
+        waiting = p and not p["done"].is_set()
         with self.showing:
             if not self.current_transcript(revision):
                 return
@@ -2920,7 +2930,7 @@ class Session:
         with self.showing:
             if self.pending is not p or p["put"] != put or p.get("stopped") or p["done"].is_set():
                 return False
-            if yes and not self.same_capture(capture):
+            if yes and (not self.same_capture(capture) or self.same_capture(p.get("retired_capture"))):
                 return True
             service, revision, source = p.pop("service_yes", (0, None, None))
             p.pop("captured_yes", None)
@@ -2934,7 +2944,7 @@ class Session:
         self.settled(text, service, revision=revision)
         return True
 
-    def settled(self, text, began, *, revision=None, capture=None):
+    def settled(self, text, began, *, revision=None, capture=None, preview=False):
         """The user paused. Act on a stop, or on the answer to an open question."""
         cut = self.speech_cut
         capture = getattr(self, "transcript_capture", None) if revision is not None else capture or self.voice_capture()
@@ -2961,6 +2971,10 @@ class Session:
             return
         asked, put = p.get("at"), p.get("put")
         yes = self.verdict(p, text)
+        # A pause is enough to stop or decline. It is never a final yes,
+        # even when this PC heard "yes" in the same microphone capture.
+        if preview and yes is not False:
+            return
         if revision is not None and not yes:
             # A continuation can turn "yes" into "yes, but ...". A later
             # recognition must not complete the earlier half of that answer.
