@@ -390,6 +390,65 @@ import TerpCore
         DispatchQueue.main.asyncAfter(deadline: .now() + 55) { print("BAD  too slow: \(t.phase) “\(t.line)” “\(t.sub)” question “\(t.question)”"); exit(3) }
         func check(_ what: String, _ ok: Bool) { print(ok ? "ok  " : "BAD ", what); if !ok { bad += 1 } }
         modelChoices(check)
+        let watched = Assistant(store: Store(folder: dir.appendingPathComponent("setup-watch")))
+        watched.prefs.ready = true
+        watched.pretend(.asleep, open: false, "", watches: [Watch(picture: "Ready", "Build", goal: "open Calculator")])
+        watched.restartSetup()
+        check("a pending watch blocks setup changes", watched.prefs.ready && watched.setupOriginal == nil)
+        let beforeSetup = t.prefs
+        t.restartSetup()
+        t.prefs.liveVoice = true
+        check("rerunning setup preserves saved choices until finished", !t.prefs.ready && t.store.load("settings", Preferences()) == beforeSetup)
+        t.stageKey("anthropic", "unsaved-test-value")
+        let replySlot = Keychain.speechVoice(SpeechServer.grok)
+        t.stageKey(replySlot, "")
+        t.prefs.speechServer.ttsEnabled = false
+        check("explicit reply key deletion survives switching off the voice", t.setupRemovals == [replySlot])
+        let lookupRevision = t.setupRevision
+        check("setup stages a key before confirmation", t.pendingKey("anthropic") == "unsaved-test-value")
+        t.cancelSetup()
+        check("cancel drops key edits and invalidates in-flight model discovery", t.pendingKey("anthropic") == nil && t.setupRemovals.isEmpty && lookupRevision != t.setupRevision)
+        check("cancel restores the current setup", t.prefs == beforeSetup && t.setupOriginal == nil)
+        t.restartSetup()
+        t.prefs.speechServer.ttsAddress = SpeechServer.grok
+        t.prefs.speechServer.ttsEnabled = true
+        t.stageKey(replySlot, "test-only")
+        t.stageKey("anthropic", "")
+        var attemptedSlots: [String] = []
+        t.completeSetup(keys: SetupKeys(read: { _ in Data([1]) }) { slot, _, _ in
+            attemptedSlots.append(slot); return slot != "anthropic"
+        })
+        check("failed removal blocks voice activation", attemptedSlots == ["anthropic"] && t.setupError != nil && !t.prefs.ready)
+        t.cancelSetup()
+        check("failed confirmation can be discarded", t.prefs == beforeSetup && t.pendingKey(replySlot) == nil)
+        t.restartSetup()
+        t.prefs.brain = .anthropic
+        t.prefs.speechServer.ttsAddress = SpeechServer.grok
+        t.prefs.speechServer.ttsEnabled = true
+        t.stageKey("anthropic", "replacement")
+        t.stageKey(replySlot, "test-only")
+        let otherSlot = Keychain.server("https://other.example/v1")
+        t.stageKey(otherSlot, "discarded-choice")
+        let originalKeys = ["anthropic": Data([1]), otherSlot: Data([2])]
+        var fakeKeys = originalKeys
+        attemptedSlots = []
+        t.completeSetup(keys: SetupKeys(read: { fakeKeys[$0] }) { slot, _, value in
+            attemptedSlots.append(slot)
+            guard slot != replySlot else { return false }
+            fakeKeys[slot] = value
+            return true
+        })
+        check("a failed voice save restores the original model key and keeps both changes for retry",
+              attemptedSlots == ["anthropic", replySlot, "anthropic"] && fakeKeys == originalKeys &&
+              t.pendingKey("anthropic") == "replacement" && t.pendingKey(replySlot) == "test-only" &&
+              t.setupError != nil && !t.prefs.ready && t.store.load("settings", Preferences()) == beforeSetup)
+        t.cancelSetup()
+        check("cancel leaves the restored and unrelated keys intact", fakeKeys == originalKeys && t.prefs == beforeSetup)
+        t.restartSetup()
+        t.prefs.liveVoice = true
+        t.completeSetup()
+        check("confirm commits the new setup", t.prefs.ready && t.store.load("settings", Preferences()).liveVoice)
+        t.prefs = beforeSetup
         localTools(check)
         localGuides(check)
         check("guide loading starts off in the app's own folder", t.guides == .off &&
@@ -404,6 +463,49 @@ import TerpCore
         func wait(_ s: Double, _ until: () -> Bool = { false }) async { let end = Date() + s; while Date() < end && !until() { try? await Task.sleep(for: .milliseconds(20)) } }
         Task { @MainActor in
             checkPlayback(check)
+            // A disconnected live call and inert job exercise the real approval,
+            // close and result routes. Capture either speech destination in memory.
+            do {
+                let a = Assistant(store: Store(folder: dir.appendingPathComponent("approval-\(UUID().uuidString)")))
+                a.prefs.ready = true; a.prefs.speaks = true; a.prefs.buttonApprovals = false
+                let voice = a.demoVoice
+                var spoken = [String]()
+                voice.localForTest = { spoken.append("Mac " + $0) }
+                voice.playbackForTest = { text, _, _, _ in
+                    spoken.append("server " + text)
+                    return Task { @MainActor in }
+                }
+                voice.configureSpeechServer(SpeechServerConfig(ttsEnabled: true, ttsAddress: "https://voice.invalid/test"), key: "")
+                for route in ["approve", "decline", "already stopped", "hang up", "stop", "lock", "new job", "new owner", "quiet"] {
+                    spoken.removeAll()
+                    a.demoLiveJob()
+                    if route == "already stopped" { a.stopReading() }
+                    let old = voice.replyID
+                    _ = voice.result("queued", from: old, voice: "", .en, speed: 1, wakeCall: 7, listening: true)
+                    async let choice = a.pretendAsk("Continue the practice task?")
+                    await wait(1) { a.phase == .holding }
+                    a.reply(true)
+                    check("live approval closes playback and requires a click: \(route)",
+                          a.phase == .holding && !a.open && !a.speaking && voice.replyID != old && voice.wakeReplies.isEmpty)
+                    a.agePromptForTest(by: 1)
+                    if route == "stop" { a.stop() }
+                    else if route == "lock" { a.awayFromKeyboard() }
+                    else { a.click(route != "decline", asked: a.questionID) }
+                    if a.phase == .holding { a.reply(false) }
+                    let yes = await choice
+                    switch route {
+                    case "hang up": a.hangUp()
+                    case "new job": a.demoJob(Task {})
+                    case "new owner": voice.configureSpeechServer(SpeechServerConfig(), key: "")
+                    case "quiet": a.said("quiet mode")
+                    default: break
+                    }
+                    a.demoLiveReceipt(yes ? "Approved" : "Declined")
+                    let expected = route == "approve" ? ["Mac Approved"] : route == "decline" ? ["Mac Declined"] : []
+                    check("only the active live task gets its local receipt: \(route)",
+                          yes == !["decline", "stop", "lock"].contains(route) && spoken == expected && (route != "quiet" || a.quiet))
+                }
+            }
             await wait(1); check("the bar is on screen", bar.isVisible)
             if let count = FolderCount(files: 12, folders: 1, place: "desktop") {
                 // No microphone, model or access to the runner's actual folders.

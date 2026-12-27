@@ -14,6 +14,26 @@ public enum Doctor {
 
     /// `unknown`: macOS answers for the program that started this one, such as Terminal, so the answer would be about that.
     public enum Permit: Sendable { case yes, no, unasked, unknown }
+    /// Screen Recording lets Terp read drawn text locally. Sending an image
+    /// also depends on the selected brain and the Pictures switch.
+    public enum WindowInput: Sendable {
+        case apple, antigravity, textServer, images
+
+        public func sharing(pictures: Bool) -> String {
+            switch self {
+            case .apple: "Apple Intelligence uses only the words, on this Mac"
+            case .antigravity: "Antigravity accepts text only. Words read from windows can go to Google even with Pictures off"
+            case .textServer: "Your server is set to text only. Words read from windows can go to it even with Pictures off"
+            case .images: pictures
+                ? "With screen access, Terp can send pictures and words from windows to the selected brain"
+                : "With Pictures off, the selected brain can still receive words. Turn on Pictures to share images too"
+            }
+        }
+    }
+
+    public static let captureHelp = "Optional for ordinary controls. Allows screenshots and lets Terp read text drawn in windows on this Mac, even with Pictures off."
+    public static let captureFix = "For screen access, turn on TerpPilot in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen TerpPilot"
+
     public enum Signature: Sendable { case none, broken, adhoc, certificate }
     /// `key`: signed in with a key that costs per use, where a plan was meant.
     public enum Sign: Sendable { case notNeeded, yes, no, key, unknown }
@@ -38,6 +58,7 @@ public enum Doctor {
         public var place = "/Applications/TerpPilot.app", home = "/Users/me", readOnly = false
         public var signature = Signature.certificate
         public var hands = Permit.yes, mic = Permit.yes, microphone = true, picture = Permit.yes, pictures = false
+        public var windowInput = WindowInput.apple
         private(set) var selectedAppsOnly = false
         public mutating func accessibility(_ reach: Trust.Reach) {
             hands = reach == .none ? .no : .yes
@@ -61,6 +82,27 @@ public enum Doctor {
         /// Nothing: not known from here.
         public var shortcut: Bool? = true
         public var shortcutName = "⌃⌥L", speaks = true, voice = true
+        // Registration is observable inside the running app. A command-line
+        // report cannot infer it from the Talk key or the saved preference.
+        fileprivate var pen: Check?
+        public mutating func dictation(preferred: Int?, active: Int?) {
+            let keys = TalkShortcut.pens
+            let retry = "In Settings under Talking, retry Dictation or choose another key"
+            guard let active, keys.indices.contains(active) else {
+                pen = Check(Doctor.dictationKey, false, seen: "no key registered", fix: retry, needed: false)
+                return
+            }
+            let key = keys[active].name
+            let wanted = preferred ?? 0
+            if active == wanted {
+                pen = Check(Doctor.dictationKey, true, seen: "\(key) registered", needed: false)
+            } else {
+                let requested = keys.indices.contains(wanted) ? keys[wanted].name : "saved key"
+                let state = preferred == nil ? "automatic fallback" : "previous key retained"
+                pen = Check(Doctor.dictationKey, false, seen: "\(key) registered (\(state), \(requested) unavailable)",
+                            fix: retry, needed: false)
+            }
+        }
         public var free: Int64? = 50_000_000_000, writable = true
         public init() {}
     }
@@ -83,7 +125,7 @@ public enum Doctor {
         }
         all.append(permit("Microphone allowed", f.mic, fix: "System Settings, Privacy & Security, Microphone: switch TerpPilot on. Until then you can type"))
         all.append(microphone(f))
-        if f.pictures { all.append(permit("Pictures of windows", f.picture, fix: "System Settings, Privacy & Security, Screen & System Audio Recording: switch TerpPilot on, then quit it and open it again")) }
+        all.append(screenRecording(f))
         for a in f.automation {
             let what = "Controlling \(a.app)"
             switch a.permit {
@@ -100,12 +142,15 @@ public enum Doctor {
         all += brain(f)
         if let free = f.shortcut { all.append(Check("Shortcut", free, seen: f.shortcutName, fix: "Retry or choose a different shortcut in TerpPilot's Settings, under Talking")) }
         else { all.append(Check("Shortcut", false, seen: "\(f.shortcutName), not known from here whether it is free", fix: elsewhere, needed: false)) }
+        if let pen = f.pen { all.append(pen) }
+        else if f.shortcut == nil { all.append(Check(dictationKey, false, seen: "registration not known from here", fix: elsewhere, needed: false)) }
         if f.speaks { all.append(Check("\(f.language.english) voice", f.voice, fix: "In System Settings under Accessibility, Spoken Content, add a voice for \(f.language.english)", needed: false)) }
         if let b = f.free { all.append(Check("Disk space", b >= 2_000_000_000, seen: size(b), fix: "Empty the Trash or move something big away. System Settings, General, Storage shows what is big", needed: b < 300_000_000)) }
         all.append(Check("Its own folder", f.writable, fix: "Settings and history cannot be saved. In your Library, Application Support, select the folder TerpPilot, press ⌘I, and allow yourself to read and write"))
         return all
     }
 
+    private static let dictationKey = "Dictation shortcut"
     private static let server = "Speech server"
     private static let selected = "access is limited to selected apps"
     private static func recognition(_ f: Facts) -> Check {
@@ -139,6 +184,16 @@ public enum Doctor {
             return Check("Microphone", false, seen: "\(source) volume is zero", fix: "Raise Input volume in \(settings) or choose another microphone", needed: false)
         }
         return Check("Microphone", true, seen: "\(source) detected. Audio not tested. In \(settings), choose your microphone and watch Input level as you speak")
+    }
+
+    private static func screenRecording(_ f: Facts) -> Check {
+        let name = "Screen Recording"
+        guard f.picture != .unknown else { return Check(name, false, seen: "not known from here", fix: elsewhere, needed: false) }
+        let allowed = f.picture == .yes
+        let access = allowed ? "allowed" : "unavailable for screenshots and reading drawn text on this Mac"
+        let sharing = f.windowInput.sharing(pictures: f.pictures)
+        return Check(name, allowed, seen: "\(access). \(sharing)", fix: captureFix,
+                     needed: f.pictures && f.windowInput == .images)
     }
 
     private static func permit(_ name: String, _ p: Permit, fix: String) -> Check {
@@ -214,6 +269,11 @@ public enum Doctor {
                           "If dictation is blocked, check your selected apps under “Choose Apps” in System Settings",
                           "I can work in selected apps only. \(access.fix)"))
         }
+        if let pen = notes.first(where: { $0.name == dictationKey && $0.fix != elsewhere }) {
+            let spoken = pen.seen.replacingOccurrences(of: "⌃⌥", with: "Control Option ")
+            let brief = "For dictation, " + spoken
+            parts.append(("Check the dictation shortcut", brief, brief + ". " + pen.fix))
+        }
         if let speech = notes.first(where: { $0.name == server }) {
             parts.append(("Speech server not tested", "I didn't test the speech server", "I didn't test the speech server. \(speech.fix)"))
         }
@@ -236,12 +296,32 @@ public enum Doctor {
         let bad = all.filter(\.bad), notes = all.filter { !$0.ok && !$0.needed }
         func one(_ c: Check) -> String { "\(c.name): \(c.fix.prefix(1).lowercased() + c.fix.dropFirst())." }
         if let first = bad.first { return bad.count == 1 ? "One thing is not right. " + one(first) : "\(bad.count) things are not right. The first is \(one(first)) Check everything in my Settings shows the rest." }
-        if let summary = voiceSummary(all) { return summary.spoken }
-        if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) }
-        return "I checked, and everything I need is here."
+        let shortcut = all.first { $0.name == dictationKey && $0.ok }.map {
+            " For dictation, " + $0.seen.replacingOccurrences(of: "⌃⌥", with: "Control Option ") + "."
+        } ?? ""
+        if let summary = voiceSummary(all) { return summary.spoken + shortcut }
+        if let first = notes.first {
+            // Optional screen access should not displace a concrete setup fix.
+            let advice = first.fix == captureFix
+                ? notes.first { !$0.fix.isEmpty && $0.fix != captureFix && $0.fix != elsewhere } ?? first
+                : first
+            return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(advice) + shortcut
+        }
+        return "I checked, and everything I need is here." + shortcut
     }
 
     // MARK: the report
+
+    /// The revision is optional on copies built from a source archive.
+    /// Do not put arbitrary build-machine text into a shareable report.
+    public static func buildDescription(_ info: [String: Any]) -> String {
+        let version = info["CFBundleShortVersionString"] as? String ?? "from a build folder"
+        let number = info["CFBundleVersion"] as? String ?? ""
+        let name = "TerpPilot for Mac \(version)" + (number.isEmpty ? "" : " (\(number))")
+        guard let revision = info["TerpPilotRevision"] as? String,
+              Rule(#"[0-9a-f]{12}(?:-modified)?"#).full(revision) != nil else { return name }
+        return name + " · " + revision
+    }
 
     /// To paste into a request for help. `facts`: what kind of Mac this is, a line each. Nothing is sent anywhere.
     public static func report(_ all: [Check], facts: [String], names: [String], secrets: [String]) -> String {

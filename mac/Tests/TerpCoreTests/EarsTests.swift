@@ -53,6 +53,246 @@ import Testing
     }
 }
 
+@Suite struct RecognitionHints {
+    @Test(arguments: ["ready", "private", "vault", "empty", "window", "title", "trust", "rules", "no access", "already private"])
+    func chromiumMustExposeASafePageBeforeReadingAnyControls(_ change: String) {
+        let closed = Closed([Shut(name: "private.example")]), bundle = "org.chromium.Chromium"
+        let page = Locked(wrappedValue: change == "already private" ? "https://private.example" : "")
+        let title = Locked(wrappedValue: "Practice  Page"), key = Locked(wrappedValue: 1)
+        let access = Locked(wrappedValue: change != "no access"), reads = Locked(wrappedValue: 0)
+        let wake = SpeechHints.Wake()
+        var attempts = 0
+        func hints() -> SpeechHints? {
+            SpeechHints.read(app: "Chromium", bundle: bundle, routines: ["Daily"], closed: closed,
+                             trusted: { access.wrappedValue }, window: {
+                let s = Fake([Row(id: 1, kind: .button, label: "Continue")])
+                s.bundle = bundle; s.isBrowser = true; s.title = title.wrappedValue
+                s.key = key.wrappedValue; s.url = page.wrappedValue
+                s.onRead = {
+                    reads.wrappedValue += 1
+                    $0.title = $0.title.flat; $0.url = page.wrappedValue
+                }
+                return s
+            }, apps: { [] }, wake: { _ in
+                guard wake.claim() else { return false }
+                attempts += 1
+                page.wrappedValue = "https://example.org"
+                switch change {
+                case "private": page.wrappedValue = "https://private.example"
+                case "vault": page.wrappedValue = "https://vault.bitwarden.com"
+                case "empty": page.wrappedValue = ""
+                case "window": key.wrappedValue += 1
+                case "title": title.wrappedValue = "Practice Page"
+                case "trust": access.wrappedValue = false
+                case "rules": closed.all = [Shut(name: "Chromium")]
+                default: break
+                }
+                return true
+            })
+        }
+        let result = hints()
+        if change == "ready" {
+            #expect(result?.names == ["Daily", "Continue"] && result?.current() == true)
+            page.wrappedValue = "https://example.org/next"
+            #expect(result?.current() == false)
+        } else if change == "no access" {
+            #expect(result?.names == ["Daily"])
+        } else {
+            #expect(result == nil)
+            if change == "empty" { #expect(hints() == nil) }
+        }
+        #expect(reads.wrappedValue == (change == "ready" ? 1 : 0))
+        #expect(attempts == (["already private", "no access"].contains(change) ? 0 : 1))
+    }
+
+    @Test func missingAccessKeepsFilteredLocalNamesWithoutLookingAtTheWindow() throws {
+        let trust = Locked(wrappedValue: false), closed = Closed([Shut(name: "Vault", bundle: "test.vault")])
+        func read(_ bundle: String) -> SpeechHints? {
+            SpeechHints.read(app: "Practice", bundle: bundle, routines: ["Daily", "Vault"], closed: closed,
+                             trusted: { trust.wrappedValue },
+                             window: { Issue.record("A window was requested without access"); return nil },
+                             apps: { ["Vault", "Notes", "notes"] })
+        }
+        let local = try #require(read("test.practice"))
+        #expect(local.names == ["Daily", "Notes"] && local.current())
+        #expect(read("test.vault") == nil)
+        #expect(read("com.apple.Passwords") == nil)
+        trust.wrappedValue = true
+        #expect(!local.current())
+    }
+
+    @Test func theNextWindowAndTabGetFreshLabelsDespiteExtraSpaces() throws {
+        let title = Locked(wrappedValue: "Practice  Window"), key = Locked(wrappedValue: 1)
+        let page = Locked(wrappedValue: "https://example.org/first")
+        let closed = Closed([Shut(name: "private.example")])
+        func read() -> SpeechHints? {
+            SpeechHints.read(app: "Browser", bundle: "test.browser", routines: [], closed: closed, trusted: { true },
+                             window: {
+                let label = page.wrappedValue.hasSuffix("first") ? "First label" : "Second label"
+                let s = Fake([Row(id: 1, kind: .button, label: label)])
+                s.bundle = "test.browser"; s.title = title.wrappedValue; s.key = key.wrappedValue
+                s.isBrowser = true; s.url = page.wrappedValue
+                s.onRead = { $0.title = $0.title.flat }
+                return s
+            }, apps: { [] })
+        }
+        let first = try #require(read())
+        #expect(first.current() && first.names == ["First label"])
+        page.wrappedValue = "https://example.org/second"
+        #expect(!first.current())
+        let second = try #require(read())
+        #expect(second.current() && second.names == ["Second label"])
+        key.wrappedValue = 2
+        #expect(!second.current())
+        let next = try #require(read())
+        title.wrappedValue = "Practice Window" // Two raw titles differ even though both flatten alike.
+        #expect(!next.current())
+        page.wrappedValue = "https://private.example/"
+        #expect(read() == nil)
+        page.wrappedValue = ""
+        #expect(read() == nil)
+    }
+
+    @Test func aChangeDuringTheReadCannotPublishOldLabels() {
+        let closed = Closed(), s = Fake([Row(id: 1, kind: .button, label: "Old label")])
+        let screen = Locked(wrappedValue: s)
+        func read() -> SpeechHints? {
+            SpeechHints.read(app: s.app, bundle: s.bundle, routines: ["Daily"], closed: closed, trusted: { true },
+                             window: { screen.wrappedValue }, apps: { [] })
+        }
+        s.onRead = { $0.key += 1 }
+        #expect(read() == nil)
+        s.onRead = { _ in closed.all = [Shut(name: "Notes")] }
+        #expect(read() == nil)
+        closed.all = []
+        s.cover = Shut(name: "Private")
+        s.onRead = { _ in Issue.record("Read a private window") }
+        #expect(read() == nil)
+    }
+
+    @Test func privateAppsAndEditableCellValuesStayOutOfLocalHints() {
+        let closed = Closed([Shut(name: "Vault", bundle: "example.vault"), Shut(name: "private.example")])
+        var editable = Row(id: 1, kind: .row, label: "Unpublished value")
+        editable.nameParts = [.init(field: 2, text: 0)]
+        let labels = [editable, Row(id: 2, kind: .field, label: "Private field"),
+                      Row(id: 3, kind: .button, label: "Continue"), Row(id: 4, kind: .tab, label: "private.example")]
+        let hints = Ears.localHints(routines: ["Daily", "Vault"], rows: labels, apps: ["Vault", "Notes", "notes"], closed: closed)
+        #expect(hints == ["Daily", "Continue", "Notes"])
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedClearRetiresOnlyTheAffectedCall(_ failClear: Bool) async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        let publish = try #require(ears.requestHints())
+        publish(["Old window"])
+        _ = ears.pretendHintSink(initial: ["Old window"]) { names in
+            if failClear && names.isEmpty { throw Down("Could not restore speech context") }
+        }
+        let clear = try #require(ears.revokeHints())
+        await clear.value
+        #expect((ears.requestHints() == nil) == failClear)
+        await ears.stop()
+        ears.pretendCall()
+        #expect(ears.requestHints() != nil)
+        await ears.stop()
+    }
+
+    @Test func revokingTheWindowRestoresBaseHintsAfterAnInFlightUpdate() async throws {
+        let ears = Ears(), applied = Locked(wrappedValue: [[String]]())
+        let (entered, signal) = AsyncStream<Bool>.makeStream()
+        let (paused, resume) = AsyncStream<Void>.makeStream()
+        defer { signal.finish(); resume.finish() }
+        ears.pretendCall()
+        _ = ears.pretendHintSink(initial: []) { labels in
+            if labels == ["Old window"] {
+                signal.yield(true)
+                for await _ in paused {}
+            }
+            applied.wrappedValue.append(labels)
+        }
+        let first = try #require(ears.requestHints())
+        first(["Old window"])
+        let started = await Ears.bounded(.seconds(2)) {
+            for await started in entered { return started }
+            return false
+        }
+        try #require(started)
+        let queued = try #require(ears.requestHints())
+        queued(["No longer allowed"])
+        let late = try #require(ears.requestHints())
+        let clearing = try #require(ears.revokeHints())
+        late(["No longer allowed"])
+        #expect(ears.recognitionHints.isEmpty)
+        resume.finish()
+        await clearing.value
+        #expect(applied.wrappedValue == [["Old window"], []])
+        let fresh = try #require(ears.requestHints())
+        fresh(["Public window"])
+        #expect(ears.recognitionHints == ["Public window"])
+        await ears.stop()
+    }
+
+    @Test(arguments: [true, false])
+    func aLateScreenReadCannotFollowTheUserIntoAnotherCall(beforeFreshRead: Bool) async throws {
+        let ears = Ears()
+        ears.pretendCall()
+        let first = try #require(ears.requestHints())
+        first(["First window"])
+        #expect(ears.recognitionHints == ["First window"])
+        let delayed = try #require(ears.requestHints())
+        let closing = ears.close()
+        #expect(ears.recognitionHints.isEmpty && ears.requestHints() == nil)
+        await closing.value
+
+        ears.pretendCall()
+        if beforeFreshRead { delayed(["Old button"]) }
+        #expect(ears.recognitionHints.isEmpty)
+        let fresh = try #require(ears.requestHints())
+        fresh(["Second window"])
+        if !beforeFreshRead { delayed(["Old button"]) }
+        #expect(ears.recognitionHints == ["Second window"])
+        await ears.stop()
+    }
+
+    @Test func aNewerWindowWinsWhileTheAnalyzerWarmsUp() async throws {
+        let ears = Ears(), applied = Locked(wrappedValue: [String]())
+        ears.pretendCall(warming: true)
+        let initial = ears.recognitionHints
+        let old = try #require(ears.requestHints())
+        let fresh = try #require(ears.requestHints())
+        fresh(["Current window"])
+        old(["Previous window"])
+        let update = try #require(ears.pretendHintSink(initial: initial) { applied.wrappedValue = $0 })
+        await update.value
+        #expect(applied.wrappedValue == ["Current window"])
+
+        let cancelled = try #require(ears.requestHints())
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            cancelled(["Cancelled read"])
+        }.value
+        #expect(ears.recognitionHints == ["Current window"])
+        await ears.stop()
+    }
+
+    @Test func wakeHintsAreReadyBeforeStartupAndRetiredOnClose() async {
+        let ears = Ears(sieve: WakeSieve())
+        let (wait, gate) = AsyncStream<Void>.makeStream()
+        let before = Task { for await _ in wait {} }
+        let start = ears.open(after: before, hints: [Wake.phrase])
+        ears.revokeHints()
+        #expect(ears.recognitionHints == [Wake.phrase] && ears.requestHints() == nil)
+        let closing = ears.close()
+        gate.finish()
+        let result = await start.value
+        if case .success = result { Issue.record("A cancelled wake listener started") }
+        if case .failure(let error) = result { #expect(error is CancellationError) }
+        await closing.value
+        #expect(ears.recognitionHints.isEmpty)
+    }
+}
+
 @Suite struct AppleDictationWindow {
     /// What the analyzer asks for on a Mac. On macOS 27 it ends the program when it is given Float32.
     private func heard() throws -> AVAudioFormat { try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)) }
@@ -70,6 +310,44 @@ import Testing
 
     private func range(_ start: Int64, _ end: Int64) -> CMTimeRange {
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
+    }
+
+    @Test func anApplePauseAdvancesTheReceiptWithoutLosingTheBeginning() throws {
+        let ears = Ears()
+        var beginning = Words.Beginning()
+        ears.got("Can you delete", range(0, 600), true)
+        let first = try #require(ears.latest)
+        let start = try #require(ears.consume(first))
+        #expect(ears.age != first.age)
+        #expect(beginning.take(start.text, listening: true, phrase: start) == nil)
+        ears.got("the draft", range(900, 1400), true)
+        let next = try #require(ears.latest)
+        beginning.discardBefore(next.age)
+        let tail = try #require(ears.consume(next))
+        #expect(beginning.take(tail.text, listening: true, phrase: tail) == "Can you delete the draft")
+    }
+
+    @Test func aGapAndALateReceiptCannotSpendANewerBeginning() throws {
+        let ears = Ears()
+        var beginning = Words.Beginning()
+        func phrase(_ text: String, _ at: Int64) throws -> Ears.Phrase {
+            ears.got(text, range(at, at + 500), true)
+            let current = try #require(ears.latest)
+            return try #require(ears.consume(current))
+        }
+        let old = try phrase("Can you delete", 0)
+        #expect(beginning.take(old.text, listening: true, phrase: old) == nil)
+        ears.cut()
+        beginning.discardBefore(ears.age)
+        #expect(!beginning.waiting())
+        let fresh = try phrase("Click", 900)
+        #expect(beginning.take(fresh.text, listening: true, phrase: fresh) == nil)
+        beginning.discardBefore(old.receipt.age)
+        #expect(!ears.accept(old.receipt))
+        #expect(beginning.take(old.text, listening: true, phrase: old) == nil)
+        #expect(beginning.waiting())
+        let tail = try phrase("Copy", 1800)
+        #expect(beginning.take(tail.text, listening: true, phrase: tail) == "Click Copy")
     }
 
     @Test func interruptionTimestampsUseTheCaptureClock() throws {
