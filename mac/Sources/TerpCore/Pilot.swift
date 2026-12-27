@@ -342,14 +342,16 @@ public final class Pilot: @unchecked Sendable {
     private func creationConfirmed() -> Bool {
         guard let pending = webCreation, !pending.verified else { return true }
         guard let s = screen, desktop.current()?.key == s.key, (try? s.read()) != nil,
-              (try? pending.confirmed(on: s)) == true, desktop.current()?.key == s.key else { return false }
+              (try? pending.confirmed(on: s)) == true, desktop.current()?.key == s.key, !halted else { return false }
         webCreation?.verified = true
         return true
     }
 
     private func finish(_ status: Status, _ say: String, aloud: Bool = true, keepingPlan: Bool = false) -> Outcome {
-        if (status == .done || status == .answer), !creationConfirmed() {
-            return finish(.unproven, WebCreation.uncertain)
+        if (status == .done || status == .answer), webCreation != nil {
+            let confirmed = creationConfirmed()
+            if halted { return finish(.stopped, "", aloud: false) }
+            if !confirmed { return finish(.unproven, WebCreation.uncertain) }
         }
         lock.withLock {
             if !keepingPlan { paused = nil }
@@ -1421,7 +1423,7 @@ public final class Pilot: @unchecked Sendable {
             throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
         }
         var approved: String?
-        var submission: (state: ApprovalState, tab: Int?)?
+        var submission: (state: ApprovalState, tab: WebCreation.Tab)?
         // In a game its own buttons are moves, too.
         func risk(present: (GermanText.Source) -> Void = { _ in }) -> String? {
             if playing && step.act == "click" && !Gate.isOwn(s.bundle) && Gate.webCreation(step, s) == nil {
@@ -2778,7 +2780,9 @@ public final class Pilot: @unchecked Sendable {
                     if guest, let no = Guests.barred(step) { throw Trouble(no) }
                     if let pending = webCreation, !pending.verified,
                        !Self.endings.contains(step.act) || step.act == "play" {
-                        guard creationConfirmed() else {
+                        let confirmed = creationConfirmed()
+                        try check()
+                        guard confirmed else {
                             brain.stop()
                             return finish(.unproven, WebCreation.uncertain)
                         }

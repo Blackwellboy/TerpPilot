@@ -21,6 +21,7 @@ import Testing
             s.app = "Google Chrome"
             s.bundle = "com.google.Chrome"
             s.url = "https://console.example.test/instances/new"
+            s.onNativeTabs = { $0.tabs }  // A complete scan can return an empty strip.
         }
         s.onPress = { s, _ in s.rows[3].label = "Clock 12:01" }
         return s
@@ -191,7 +192,6 @@ import Testing
         let s = wizard()
         s.rows += [Row(id: 11, kind: .tab, label: "Compute console", selected: true),
                    Row(id: 12, kind: .tab, label: "Compute console", selected: false)]
-        s.onNativeTabs = { $0.tabs }
         s.onPress = { s, _ in
             // Same window, URL and captions. Only native selection distinguishes the tabs.
             var tabs = s.tabs
@@ -223,6 +223,40 @@ import Testing
         #expect(s.pressed == [3])
         if change == "same" { #expect(result?.status == .done) }
         else { #expect(result?.status == .unproven || result?.status == .ask) }
+    }
+
+    @Test func twoUnavailableTabReadsCannotIdentifyAReplacementDocument() async {
+        let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + confirmed])
+        var before = false, after = false
+        s.onNativeTabs = { page in
+            if page.pressed.isEmpty { before = true } else { after = true }
+            return nil
+        }
+        s.onPress = { page, _ in
+            page.url = "https://console.example.test/instances/42"
+            page.rows = [Row(id: 21, kind: .text, label: "Instance created", web: true)]
+        }
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(before && after && s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test func stopDuringTheReceiptTabReadWinsOverConfirmation() async {
+        let s = wizard(), (p, _) = pilot(Desk(s), [click + "\n" + confirmed])
+        var stopped = false
+        s.onNativeTabs = { [weak p] page in
+            if !page.pressed.isEmpty {
+                stopped = true
+                p?.halt()
+            }
+            return [Row(id: 11, kind: .tab, label: "Console", selected: true)]
+        }
+        s.onPress = { page, _ in page.rows[3].label = "Instance created" }
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(stopped && s.pressed == [3])
+        #expect(result?.status == .stopped)
     }
 
     @Test(arguments: ["image", "disabled", "stop"])
