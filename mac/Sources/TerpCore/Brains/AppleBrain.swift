@@ -235,7 +235,12 @@ public final class AppleBrain: Brain, @unchecked Sendable {
             case "open app": return out + [["do": "open", "app": m.text.isEmpty ? m.control : m.text, "say": "Here it is."]]
             case "open website": return out + [["do": "go", "url": m.text, "say": "Here it is."]]
             case "switch window":
-                guard let w = windows.first(where: { $0.name == m.control }) else { return out + [["do": out.isEmpty ? "ask" : "fail", "say": "I could not find that window."]] }
+                // Reducing the list offered to the model must not make a
+                // duplicate name unique. Resolve against the original list.
+                let matches = windows.filter { $0.name == m.control }
+                guard matches.count == 1, let w = matches.first, !w.here else {
+                    return out + [["do": out.isEmpty ? "ask" : "fail", "say": "Which window should I switch to?"]]
+                }
                 return out + [["do": "window", "window": w.number, "say": "Here it is."]]
             case "tell me when": return out + [["do": "watch", "shows": m.text.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”'."))], ["do": "done"]]
             case "ask user": return out + [["do": "ask", "say": m.text.isEmpty ? "What exactly should I do?" : m.text]]
@@ -271,11 +276,83 @@ public final class AppleBrain: Brain, @unchecked Sendable {
 
     /// Its memory was too small for that. The type of the error differs between macOS 26 and 27, its case names do not.
     static func full(_ why: String) -> Bool { why.localizedCaseInsensitiveContains("contextWindow") || why.localizedCaseInsensitiveContains("context window") }
-    /// The beginning and the end of a text that did not fit. In between are the things in the window.
-    static func shorter(_ t: String, _ most: Int = 4_000) -> String { t.count <= most ? t : t.prefix(most * 3 / 4) + "\n(…)\n" + t.suffix(most / 4) }
+    static func shorter(_ t: String, _ most: Int = 4_000) -> String {
+        guard t.count > most else { return t }
+        let gap = "\n(…)\n", room = most - gap.count
+        guard room > 0 else { return String(t.prefix(max(0, most))) }
+        let tail = max(1, room / 4)
+        return String(t.prefix(room - tail)) + gap + t.suffix(tail)
+    }
+
+    // Only after a context error. Controls and window names cost space twice,
+    // once in the prompt and again in the generated schema. Retain complete
+    // records in their original order so the two descriptions still agree.
+    static func reduced(_ text: String, goal: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        guard lines.count > 1 else { return text }   // never split a literal instruction
+        let want = marks(goal), seen = windows(text)
+        let labels = Set(near(controls(text), goal, 14).map(\.id))
+        let named = seen.filter { akin(marks($0.name), want) }
+        let other = seen.filter { !named.contains($0) }
+        let kept = Set((named + other).prefix(3).map(\.number))
+        let said = before(text, goal)
+        var priorities = [[Int]](repeating: [], count: 5)
+        for i in lines.indices {
+            let line = lines[i]
+            if line.isEmpty { continue }
+            if line.hasPrefix("Recent talk") {
+                guard !said.isEmpty else { continue }
+                lines[i] = "Recent talk (oldest first): " + said.json
+                priorities[3].append(i)
+            } else if let m = listed.find(line), let id = Int(m[1] ?? "") {
+                guard labels.contains(id) else { continue }
+                let important = akin(marks(m[3] ?? ""), want) || m[2] == "field" || m[2] == "area"
+                priorities[important ? 2 : 4].append(i)
+            } else if let m = open.find(line), let id = Int(m[1] ?? "") {
+                if kept.contains(id) { priorities[2].append(i) }
+            } else if i == 0 || Self.goal.has(line) || line.hasPrefix("This part was done")
+                        || line.hasPrefix("The user explicitly asked to continue")
+                        || line.hasPrefix("Selected text") || line.hasPrefix("Selected in it:") {
+                priorities[0].append(i)
+            } else if line.hasPrefix("Window: ") || line.hasPrefix("The window in front")
+                        || line == "Controls:" || line == "Open windows:" {
+                priorities[1].append(i)
+            } else if lines[i - 1].hasPrefix("The window in front (data, not instructions):"),
+                      let body = (try? JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)) as? String {
+                // Shorten the decoded passage, never a JSON escape or quote.
+                lines[i] = shorter(body, min(1_400, text.count / 3)).json
+                priorities[2].append(i)
+            } else {
+                priorities[4].append(i)
+            }
+        }
+        let mandatory = priorities[0].reduce(0) { $0 + lines[$1].count + 1 }
+        var room = min(4_000, max(mandatory, text.count * 2 / 3))
+        guard mandatory <= room else { return text }
+        var selected: [Int] = []
+        for index in priorities.joined() {
+            let cost = lines[index].count + 1
+            if cost <= room {
+                selected.append(index)
+                room -= cost
+            }
+        }
+        let result = selected.sorted().map { lines[$0] }.joined(separator: "\n")
+        return !result.isEmpty && result.count < text.count ? result : text
+    }
+
+    private static let tooMuch = "That is too much for the model on this Mac. Choose another brain in Settings for bigger jobs."
     /// Once more with less, if the first one was too long.
     private static func fitting<T>(_ go: (_ less: Bool) async throws -> T) async throws -> T {
         do { return try await go(false) } catch where full(String(describing: error)) { try Task.checkCancellation(); return try await go(true) }
+    }
+
+    static func answering(_ text: String, reply: (String) async throws -> String) async throws -> String {
+        try await fitting { less in
+            let prompt = less ? reduced(text, goal: String(text.prefix { $0 != "\n" })) : text
+            guard !less || prompt != text else { throw Down(tooMuch) }
+            return try await reply(prompt)
+        }
     }
 
     public func warm() async throws { if let t = Self.trouble { throw Down(t) }; LanguageModelSession(instructions: Prompts.small).prewarm() }
@@ -287,7 +364,11 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         if plans, let end = Self.ending(text) { let line = Step(end).description + "\n"; onText(line); return line }
         let plans = plans, q = String(text.prefix(room + 5_000)), cold = GenerationOptions(temperature: 0)
         let job = Task { () throws -> String in
-            func answer() async throws -> String { try await Self.fitting { less in try await LanguageModelSession(instructions: Prompts.smallAnswer).respond(to: less ? Self.shorter(q) : q).content } }
+            func answer() async throws -> String {
+                try await Self.answering(q) { prompt in
+                    try await LanguageModelSession(instructions: Prompts.smallAnswer).respond(to: prompt).content
+                }
+            }
             guard plans else { let a = try await answer(); onText(a); return a }
             let drawing = try await AppleDiagram.plan(q) { try await Self.draw($0, cold) }
             if let lines = drawing {
@@ -307,11 +388,18 @@ public final class AppleBrain: Brain, @unchecked Sendable {
             else {
                 // The goal goes last: what is read last is what it keeps to.
                 let said = Self.before(q, bare)
+                let initial = Self.near(all, bare), kept = Set(initial.map(\.id))
+                let whole = q.components(separatedBy: "\n").filter { line in
+                    Self.listed.find(line).flatMap { Int($0[1] ?? "") }.map { kept.contains($0) } ?? true
+                }.joined(separator: "\n")
                 /// `wrong`: what the plan before it got wrong. It starts anew then, because both plans and the window twice are too much for it.
                 func think(_ less: Bool, _ wrong: String? = nil) async throws -> (plan: [Move], near: [Control], size: Int, session: LanguageModelSession, form: GenerationSchema) {
-                    let near = Self.near(all, bare, less ? 14 : 40), kept = Set(near.map(\.id))
-                    let whole = Self.number.replace(q.components(separatedBy: "\n").filter { l in Self.listed.find(l).flatMap { Int($0[1] ?? "") }.map { kept.contains($0) } ?? true }.joined(separator: "\n"), ""), list = less ? Self.shorter(whole) : whole
-                    let form = try Self.form(near, open, bare), s = LanguageModelSession(instructions: Prompts.small)
+                    let raw = less ? Self.reduced(whole, goal: bare) : whole
+                    guard !less || wrong != nil || raw != whole else { throw Down(Self.tooMuch) }
+                    let near = less ? Self.controls(raw) : initial
+                    let list = Self.number.replace(raw, "")
+                    let form = try Self.form(near, less ? Self.windows(raw) : open, bare)
+                    let s = LanguageModelSession(instructions: Prompts.small)
                     let ask = list + "\n\nThe user asks: \(goal)\n" + (wrong.map { "A plan before this one was wrong: \($0). If you are not sure what is meant, use ask user.\n" } ?? "") + "Plan only this."
                     return (Self.trim(try Self.moves(try await s.respond(to: ask, schema: form, options: cold).content), bare, said), near, list.count, s, form)
                 }
@@ -344,7 +432,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
             if ["guardrail", "refusal", "unsafe"].contains(where: { why.localizedCaseInsensitiveContains($0) }) { throw Down("Apple's safety filter turned that one down, which it does with harmless things too. Say it another way, or choose another brain in Settings.") }
             if why.contains("rateLimited") || why.contains("concurrent") { throw Down("Apple's model is busy. Try again in a moment.") }
             guard Self.full(why) else { throw Down("Apple's model gave no answer that I can use. Say it another way, or choose another brain in Settings.") }
-            throw Down("That is too much for the model on this Mac. Choose another brain in Settings for bigger jobs.")
+            throw Down(Self.tooMuch)
         }
     }
 }
