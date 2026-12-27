@@ -34,7 +34,14 @@ import Testing
         "Search all my notes for project alpha",
         "Search my files for Project Canary on Google",
         "Search for rent in saved notes",
-        "Search the log",
+        "Search for rent in Chrome history",
+        "Search for budget in the files I downloaded",
+        "Search for rent in the notes I took yesterday",
+        "Search for Apollo in the Project Atlas logs",
+        "Search for rent in Apple Notes",
+        "Search yesterday's logs for Apollo",
+        "Search yesterday’s logs for Apollo",
+        "Search for rent in Safari history on Google",
         #"Search the log for "Project Canary" on Google"#,
         "Search history for Project Canary"
     ], ["default", "site", "box"])
@@ -44,6 +51,7 @@ import Testing
 
     @Test(arguments: [
         ("Search history of Rome", "history of Rome"),
+        ("Search for great moments in history", "great moments in history"),
         ("Search log cabins", "log cabins"),
         (#"Search for "rent in saved notes""#, "rent in saved notes"),
         ("Search “the log for Project Canary”", "the log for Project Canary")
@@ -57,10 +65,16 @@ import Testing
         #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
     }
 
-    @Test func anOrdinaryTopicCanStillChooseADestinationAtTheEnd() {
-        let words = "lectures on databases"
+    @Test(arguments: ["lectures on databases", "piano notes for beginners"])
+    func anOrdinaryTopicCanStillChooseADestinationAtTheEnd(_ words: String) async {
+        let goal = "Search for " + words + " on YouTube"
         let url = "https://www.youtube.com/results?search_query=" + Reflexes.query(words)
-        #expect(reflex("Search for lectures on databases on YouTube", page("default")) == .search(nil, words, url))
+        let s = page("default"), desk = Desk(s)
+        #expect(reflex(goal, s) == .search(nil, words, url))
+        let (p, b) = pilot(desk, [])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .done && desk.did == ["go " + url])
+        #expect(b.asked.isEmpty && s.did.isEmpty)
     }
 
     @Test(arguments: ["history of Rome", "saved notes"])
