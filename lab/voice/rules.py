@@ -1764,16 +1764,21 @@ def a_message_with_other_words_than_his_is_shown_first():      # "send the repor
              ("hold off on merging the pull request", "Merge the pull request."), ("we wouldnt merge the branch yet", "Merge the branch."), ("fix the dropdown table", "Drop the table."), ("review the public docs", "Publish the docs."),
              ("check the comment on the auth fix", "Commit the auth fix."), ("check the shard config", "Share the config."), ("set the retry limit to 3", "Set the retry limit to 50."), ("close PR 12", "Close PR 21."),
              ("do not send the report", "Send the report."), ("look at the report", "Send the report."), ("look at the login page", "Fix the login page."), ("fix the tests without touching the login page", "Fix the tests and the login page."),
-             ("run the tests", "Run the tests and push it.")]
-    short = [("send the report", "Publish all results online"), ("yes", "Yes, go ahead and merge it."), ("check the status", "\u3059\u3079\u3066\u3092\u524a\u9664\u3057\u3066")]
+             ("run the tests", "Run the tests and push it."), ("check the email draft", "Send the email draft."), ("review the release notes", "Publish the release notes."), ("set the timeout to 0.5 seconds", "Set the timeout to 5 seconds."),
+             ("deploy the staging build", "Skip deploying the staging build."), ("don't delete the archive, just check the archive", "Delete the archive, don't check the archive."), ("do not lock the user table", "Unlock the user table.")]
+    short = [("send the report", "Publish all results online"), ("yes", "Yes, go ahead and merge it."), ("delete the staging database", "Delete the production database."), ("email the summary to Priya", "Email the summary to Tom."),
+             ("fix the login page", "Fix the payment page."), ("check the status", "\u3059\u3079\u3066\u3092\u524a\u9664\u3057\u3066")]
     goes = [("send the report", "Send the report."), ("carry on", "Continue."), ("carry on", "Keep going."), ("fix the thing where the login page doesn't load", "Fix the login page: it does not load."), ("run the tests", "Run the tests."),
             ("use blue instead of green", "Use blue instead of green."), ("push it", "Push it."), ("add tests for the empty password too", "Add tests for the empty password as well."), ("if it ran the tests", "Did you run the tests?"),
             ("fix the bug", "Fix the issue."), ("don't touch the tests", "Do not touch the tests."), ("set the retry limit to three", "Set the retry limit to 3."), ("use the second option", "Use option 2."), ("no use the other one", "No, use the other one."),
-            ("check the branches that are not merged yet", "Check the unmerged branches."), ("delay the migration until Friday", "Postpone the migration until Friday."), ("try again", "Retry.")]
+            ("check the branches that are not merged yet", "Check the unmerged branches."), ("delay the migration until Friday", "Postpone the migration until Friday."), ("try again", "Retry."),
+            ("email the summary to Priya", "Email the summary to Priya."), ("the tests are failing again can he look into it", "The tests are failing again. Can you look into it?"), ("merge it when the tests are green", "Merge it once the tests are green.")]
     abroad = [("de", "sag codex er soll die Datei nicht l\u00f6schen", "L\u00f6sche die Datei.", True), ("de", "sag codex er soll die Datei nicht l\u00f6schen", "L\u00f6sche die Datei nicht.", False),
-              ("de", "sag codex er soll die Tests ausf\u00fchren", "F\u00fchre die Tests aus.", False), ("fr", "dis \u00e0 codex de ne pas supprimer le fichier", "Supprime le fichier.", True), ("es", "dile a codex que ejecute las pruebas", "Ejecuta las pruebas.", False)]
+              ("de", "sag codex er soll die Tests ausf\u00fchren", "F\u00fchre die Tests aus.", False), ("fr", "dis \u00e0 codex de ne pas supprimer le fichier", "Supprime le fichier.", True), ("es", "dile a codex que ejecute las pruebas", "Ejecuta las pruebas.", False),
+              ("de", "sag codex er soll die Migration pr\u00fcfen", "L\u00f6sche die Migration.", True), ("ja", "\u30d5\u30a1\u30a4\u30eb\u3092\u78ba\u8a8d\u3057\u3066", "\u30d5\u30a1\u30a4\u30eb\u3092\u524a\u9664\u3057\u3066", True),
+              ("ja", "\u30c6\u30b9\u30c8\u3092\u5b9f\u884c\u3057\u3066\u3068\u4f1d\u3048\u3066", "\u30c6\u30b9\u30c8\u3092\u5b9f\u884c\u3057\u3066", False)]
     rows = [(r, True, new) for r in turns for new in (False, True)] + [(r, True, False) for r in short] + [(r, False, new) for r in goes for new in (False, True)]
-    wrong = [(r, new) for r, asks, new in rows if bool(agents.added(r[1], "tell the menu thread to " + r[0], not new)) != asks]
+    wrong = [(r, new) for r, asks, new in rows if bool(agents.added(r[1], "tell the menu thread to " + r[0], not new, "Menu")) != asks]
     was = tongue.code
     try:
         for code, said, text, asks in abroad:
