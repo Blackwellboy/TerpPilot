@@ -296,6 +296,8 @@ def research():
                      "Use web search to explain how to schedule a disk check for the next restart",
                      "Use web search to explain how to queue a scan on the next reboot please",
                      "Use web search to explain how to fix flickering after brightness changes",
+                     "Use web search to explain how to fix flickering after brightness up button presses",
+                     "Use web search to explain how to fix crackling after volume down arrow presses",
                      "Use web search to explain how to increase brightness",
                      "Use web search to explain how to turn volume all the way down",
                      "Look up on the web how to place a window next to another",
@@ -311,6 +313,8 @@ def research():
                      "next increase brightness", "next decrease brightness", "next brighten the monitor",
                      "next brightness up ten", "next volume all the way down", "next volume all the way up",
                      "next volume down thirty five", "next brightness down thirty five", "next brightness to 120",
+                     "after brightness up thirty five", "after volume down by 120", "after volume up a lot",
+                     "after brightness up send a message",
                      "next skip ahead ten seconds", "next take a screenshot"):
             mixed = f"Use web search to explain how to {topic} {tail}"
             check("leave a second instruction to the planner: " + mixed, not app.words.web_question(mixed))
@@ -321,6 +325,7 @@ def research():
         check("keep an ambiguous or private stop out of web search: " + topic, not app.words.web_question("Use web search to explain how to " + topic))
     for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
                   "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",
+                  "Use web search to explain how to fix crackling after volume down key presses",
                   *(goal[:-1] + tail for tail in (" without using the internet", " and do it", " then send a message",
                                                   " using my notes", " from this screen", ", no, stop", " in Documents/Work"))):
         check("not a standalone search question: " + other, not app.words.web_question(other))
