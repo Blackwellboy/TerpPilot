@@ -164,14 +164,14 @@ def in_dialogs():
 
 
 class Shelf(pilot.Window):
-    """A normal window whose rows are [role, name, enabled, the number of what it is a part of]. then: what a step turns them into, after how many seconds."""
+    """Rows are [role, name, enabled, parent number, optional value]. then: what a step turns them into, after how many seconds."""
     def __init__(self, rows, then=None, after=0): super().__init__(self, 1, 1); self.now, self.then, self.after, self.at_, self.did = rows, then, after, None, []; self.title = "Shelf"
     def call(self, tool, **a):
         if "element_token" in a: self.did.append((self.rows[int(a["element_token"].partition(":")[2])]["mark"])); self.at_ = self.at_ or time.perf_counter()
         return dict(ok=True, ms=1, text="", data={})
     def read(self):
         rows = self.then if self.then and self.at_ and time.perf_counter() - self.at_ >= self.after else self.now
-        self.rows = {i: dict(role=r[0], label=r[1], value="", enabled=r[2], parent_index=r[3], mark=(r[1], rows[r[3]][1] if r[3] is not None else None)) for i, r in enumerate(rows)}
+        self.rows = {i: dict(element_index=i, role=r[0], label=r[1], value=r[4] if len(r) > 4 else "", enabled=r[2], parent_index=r[3], mark=(r[1], rows[r[3]][1] if r[3] is not None else None)) for i, r in enumerate(rows)}
         self.snapshot, self.old, self.blind, self.options, self.labels, self.tree = "s", False, False, {}, [], ""; self.text = "\n".join(r["label"] for r in self.rows.values()); return self
 
 
@@ -189,6 +189,54 @@ def in_numbers():
         w = Shelf(bills(1002, 1001), then); r, _, _, said = job(w, w, "click 0\nclick 1\nlook"); check(f"lines that only differ in a number, {name}", [x[0] for x in w.did[1:]] == want, (w.did, said))
     w = Shelf([[B, "Refresh", True, None], [B, "Unread 3", True, None]], [[B, "Refresh", True, None], [B, "Unread 4", True, None]]); job(w, w, "click 0\nclick 1\nlook"); check("a count that goes on is still the same button", [x[0] for x in w.did[1:]] == ["Unread 4"], w.did)
     def lines(*names): return [[B, "Refresh", True, None]] + [x for n, name in enumerate(names) for x in ([L, name, True, None], [B, "Open", True, 1 + 2 * n])]
+    invoices = lines("Invoice 1001", "Invoice 1002")
+    w = Shelf(invoices, lines("Invoice 1001", "Invoice 1003")); _, asked, brain, said = job(w, w, "click 2\nclick 4\nlook")
+    check("the second invoice was replaced: stop after the first and look again", w.did == [("Open", "Invoice 1001")] and not asked and said and "the lines moved" in said[0] and "Invoice 1003" in brain.asked[-1], (w.did, asked, said))
+    w = Shelf(invoices, lines("Invoice 1002", "Invoice 1003", "Invoice 1001")); job(w, w, "click 2\nclick 4\nlook")
+    check("a new invoice and a re-sort: open the two that were meant", w.did == [("Open", "Invoice 1001"), ("Open", "Invoice 1002")], w.did)
+    for name, before, after, number in (
+            ("the only line changed", lines("Ada"), lines("Ben"), 2),
+            ("the name now stands twice", lines("Ada", "Ben"), lines("Ada", "Ada"), 2),
+            ("two of that name became one", lines("Ada", "Ada"), lines("Ada"), 2),
+            ("the invoice itself now stands twice", bills(1001, 1002), bills(1001, 1002, 1002), 2),
+            ("the invoice itself was replaced", bills(1001, 1002), bills(1001, 1003), 2),
+            ("the only invoice was replaced", bills(1002), bills(1003), 1)):
+        w = Shelf(before, after); _, _, _, said = job(w, w, f"click 0\nclick {number}\nlook")
+        check(f"{name}: no second press", w.did == [("Refresh", None)] and said, (w.did, said))
+    def nested(name): return [[B, "Refresh", True, None], ["TreeItem", name, True, None], ["Group", "Actions", True, 1], [B, "Open", True, 2]]
+    w = Shelf(nested("Ada"), nested("Ben")); job(w, w, "click 0\nclick 3\nlook")
+    check("a group between the button and the line does not hide a change", w.did == [("Refresh", None)], w.did)
+    def grouped(n): return [[B, "Refresh", True, None], ["Group", f"Invoice {n}", True, None], [B, "Open", True, 1]]
+    w = Shelf(grouped(1002), grouped(1003)); job(w, w, "click 0\nclick 2\nlook")
+    check("a group can name the line by itself", w.did == [("Refresh", None)], w.did)
+    def table(*people):
+        return [[B, "Refresh", True, None]] + [x for n, (who, amount) in enumerate(people) for x in (
+            ["DataItem", "Invoice", True, None], [B, "Open", True, 1 + 4 * n], [E, "Name", True, 1 + 4 * n, who], [E, "Amount", True, 1 + 4 * n, amount])]
+    ana, bob = ("Ana", "10"), ("Bob", "20")
+    for role, title, column in (("DataItem", "Invoice", "Invoice number"), ("DataItem", "Invoice", "Invoice #"), ("DataItem", "Order", "Order number"),
+                                (L, "", "Name"), (L, "", "ID"), ("DataItem", "", "Name"), ("DataItem", "", "ID")):
+        def records(*numbers):
+            return [[B, "Refresh", True, None]] + [x for n, number in enumerate(numbers) for x in (
+                [role, title, True, None], [B, "Open", True, 1 + 5 * n], [E, column, True, 1 + 5 * n, str(number)],
+                [E, "Recipient", True, 1 + 5 * n, "Bob"], [E, "Quantity", True, 1 + 5 * n, str(n + 1)])]
+        w = Shelf(records(1002), records(1003)); _, _, _, said = job(w, w, "click 0\nclick 2\nlook")
+        check(f"{role} {title!r}: {column} changed for the same recipient", w.did == [("Refresh", None)] and said, (w.did, said))
+        w = Shelf(records(1001, 1002), records(1002, 1001)); r, _, _, said = job(w, w, "click 0\nclick 7\nlook")
+        check(f"{role} {title!r}: follow {column} after a re-sort and a quantity change", w.did[1:] == [("Open", title)] and r["steps"][-1]["id"] == 2, (w.did, r["steps"], said))
+    for name, before, after, number, opened in (
+            ("the only recipient changed", table(bob), table(("Kim", "20")), 2, False),
+            ("the same name now stands twice with different amounts", table(ana, bob), table(("Bob", "10"), bob), 6, False),
+            ("only the number in the name changed", table(ana, ("Customer 1002", "20")), table(ana, ("Customer 1003", "20")), 6, False),
+            ("the only amount changed", table(bob), table(("Bob", "21")), 2, True),
+            ("the names have numbers and the amount changed", table(("Customer 1001", "10"), ("Customer 1002", "20")), table(("Customer 1001", "10"), ("Customer 1002", "21")), 6, True)):
+        w = Shelf(before, after); _, _, _, said = job(w, w, f"click 0\nclick {number}\nlook")
+        check(f"the name in the cell counts: {name}", w.did[1:] == [("Open", "Invoice")] * opened, (w.did, said))
+    def editor(who): return [["Group", "Details", True, None], [E, "Name", True, 0, who], [B, "Refresh", True, 0], [B, "Preview", True, 0]]
+    w = Shelf(editor("Bob"), editor("Kim")); _, _, _, said = job(w, w, 'set 1 "Kim"\nclick 2\nclick 3\nlook')
+    check("editing Name in a form still lets the next press through", [x[0] for x in w.did] == ["Name", "Refresh", "Preview"], (w.did, said))
+    for name, after, opened in (("a different person", table(ana, ("Kim", "20")), False), ("a different amount", table(ana, ("Bob", "21")), True), ("the same cells twice", table(bob, bob), False)):
+        w = Shelf(table(ana, bob), after); _, _, _, said = job(w, w, "click 0\nclick 6\nlook")
+        check(f"the lines have the same name but the cells show {name}", w.did[1:] == [("Open", "Invoice")] * opened, (w.did, said))
     for name, then, want in (("a line came on top", lines("New", "Ada", "Ben"), [("Open", "Ada")]), ("the line before it is gone", lines("Ben"), []), ("the lines changed places", lines("Ben", "Ada"), [("Open", "Ada")]), ("a line came below", lines("Ada", "Ben", "Cleo"), [("Open", "Ada")]), ("nothing moved", lines("Ada", "Ben"), [("Open", "Ada")])):
         w = Shelf(lines("Ada", "Ben"), then); r, _, _, said = job(w, w, "click 0\nclick 2\nlook"); check(f"the same button on every line, {name}: {'the one of that line' if want else 'none'}", w.did[1:] == want, (w.did, said))
 

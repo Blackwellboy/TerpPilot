@@ -247,6 +247,7 @@ PRESSES = re.compile(r"(?i)\b(?:keys?|keyboard|(?:hot|short)cuts?|hotkeys?|type|
 KNOWN = re.compile(r"(?:^|\.)(?:google|bing|duckduckgo|youtube|wikipedia)\.(?:com|org|(?:com?\.)?[a-z]{2})$")      # where a search goes
 TIME = re.compile(r"(?i)\d|\b(?:timer?|alarm|remind\w*|wake|ping|second|minute|hour|half|quarter|noon|midnight|tonight|tomorrow|morning|" + "|".join(x for x in words.DIGITS) + r")s?\b")
 ROWS = {"ListItem", "DataItem", "TreeItem"}
+ROW_NAME = re.compile(r"(?i)\b(?:name|id|identifier|recipient|customer|payee|account|e-?mail)\b|\b(?:invoice|order)\s*(?:number\b|no\b|#)")
 ENGLISH = {"System", "Minimize", "Maximize", "Restore", "Close"}
 
 
@@ -836,8 +837,46 @@ def twins(window, row):
 def line_mate(then, now, id):
     """The same button stands on every line, and in a normal window its number is only its place: after a line came or went, that is the button of another line.
     then, now: the rows as the brain saw them, and as they are. Gives the number of the one that stands with the same things as then, nothing if that does not tell them apart, and False if the one that was meant is certainly not there."""
-    key = lambda r: (r["role"], r.get("label"))
+    key = lambda r: r and (r["role"], r.get("label"))
     was, same = [i for i, r in then.items() if key(r) == key(then[id])], [i for i, r in now.items() if key(r) == key(then[id])]
+
+    def parents(rows, i):
+        up, seen, chain = rows[i].get("parent_index"), set(), []
+        while up in rows and up not in seen:
+            seen.add(up)
+            if rows[up]["role"] != "Window":       # its title changes with what is done in it
+                chain.append(key(rows[up]))
+            up = rows[up].get("parent_index")
+        return tuple(chain)
+
+    # Even a single Open can now belong to a different invoice. Keep the numbers in
+    # the line's name, and never fall back to its old position if that line went away.
+    mine = parents(then, id)
+    path = (key(then[id]), *mine)
+    high = next((k for k, (role, _) in enumerate(path) if role in ROWS), None)
+    named = any(label and (role in ROWS or role == "Group") for role, label in path)
+    if high is not None or named:
+        hits = [i for i in same if parents(now, i) == mine]
+        # Even an unnamed row can have a name or ID in its cells. Keep the digits.
+        # Amounts can change, and a form is not a row.
+        if high is not None:
+            def names(rows, some):
+                return {i: [(label, value) for _, label, value in cells if value and ROW_NAME.search(label or "")]
+                        for i, (cells, _) in beside(rows, some, high).items()}
+            before = names(then, was)
+            if before[id]:
+                was = [i for i in was if before[i] == before[id] and parents(then, i) == mine]
+                hits = [i for i, who in names(now, hits).items() if who == before[id]]
+                # A matching amount cannot settle which of two people of the same name it was.
+                return hits[0] if len(was) == len(hits) == 1 else False
+    if named:
+        if not hits:
+            return False
+        if len(hits) == 1 and all(parents(then, i) != mine for i in was if i != id):
+            return hits[0]
+        # Some tables call every line "Invoice". The cells can still tell them apart.
+        at = moved(then, now, id, key, distinct=True)
+        return at if at in hits else False
     if len(was) < 2 and len(same) < 2:
         return None
 
@@ -847,13 +886,8 @@ def line_mate(then, now, id):
         for i, r in rows.items():
             parts.setdefault(r.get("parent_index"), []).append((i, key(r)))
         for i in some:
-            up, up_, chain = rows[i].get("parent_index"), set(), []
-            while up in rows and up not in up_:
-                up_.add(up)
-                chain += [key(rows[up])] * (rows[up]["role"] != "Window")       # its title changes with what is done in it
-                up = rows[up].get("parent_index")
             mates = parts[rows[i].get("parent_index")]
-            out[i] = tuple(chain), tuple(k for j, k in mates if j != i) if len(mates) < 40 else ()      # with more it is no line but the whole list
+            out[i] = parents(rows, i), tuple(k for j, k in mates if j != i) if len(mates) < 40 else ()      # with more it is no line but the whole list
         return out
     had, has = stands(then, was), stands(now, same)
     mine, others = had[id], {had[i] for i in was if i != id}
@@ -863,8 +897,8 @@ def line_mate(then, now, id):
             return hits[0]
         if id in same and has[id] in others or not hits and same and all(has[i] in others for i in same):
             return False
-    moved = [i for i, r in then.items() if i < id and i in now and key(now[i]) != key(r)]
-    if len(was) != len(same) and moved and not (then.keys() == now.keys() and all(i in was and now[i]["role"] == then[i]["role"] or then[i]["role"] == now[i]["role"] == "Window" for i in moved)):
+    changed = [i for i, r in then.items() if i < id and i in now and key(now[i]) != key(r)]
+    if len(was) != len(same) and changed and not (then.keys() == now.keys() and all(i in was and now[i]["role"] == then[i]["role"] or then[i]["role"] == now[i]["role"] == "Window" for i in changed)):
         return False                            # one more or one less, and what is above it moved. Where only "Follow" was pressed and says "Following" now, all stands as it was
     return None
 
@@ -963,14 +997,17 @@ def beside(rows, same, high=None):
     return {n: (parts[above[n][tops[n]]], tops[n]) for n in same}
 
 
-def moved(had, now, i, name):
+def moved(had, now, i, name, distinct=False):
     """Several controls have the same name, the brain gave the number of one of them, and the window was read again since. Which number has it now? Nothing if that is not certain.
-    had, now: the controls as the brain was told them, and as they are; name: gives role and name of one, to compare."""
+    had, now: the controls as the brain was told them, and as they are; name: gives role and name of one, to compare.
+    distinct: several lines share a name, so their contents must tell them apart even if nothing moved."""
     old, new = ([n for n, r in rows.items() if name(r) == name(had[i])] for rows in (had, now))
     then = beside(had, old)
     was, is_ = ({n: x for n, (x, _) in some.items()} for some in (then, beside(now, new)))
     alone, level = list(was.values()).count(was[i]) == 1, len(old) == len(new)
-    if is_.get(i) == was[i] and (alone or level) and all(name(r) == name(now.get(n)) for n, r in had.items() if n < i):
+    if distinct and not alone:
+        return None
+    if not distinct and is_.get(i) == was[i] and (alone or level) and all(name(r) == name(now.get(n)) for n, r in had.items() if n < i):
         return i                                # nothing came or went above it, so no number up to there has moved
     fits = [n for n in new if is_[n] == was[i]]
     if not fits and len(old) == 1:              # there was one line, and now there are more: what was beside it then went further up
@@ -986,6 +1023,8 @@ def moved(had, now, i, name):
     others, still = {x for n in old if n != i for x in says(was[n])}, says(is_[i])
     own = [x for x in says(was[i]) if x not in others]
     # what a line is about stands first in it, and is seldom short: with "Ned, Rome" where "Flo, Rome" was, "Rome" alone does not make it the same line
+    if distinct and (not own or list(is_.values()).count(is_[i]) != 1):
+        return None
     return i if not own or own[0] in still and 2 * sum(x in still for x in own) >= len(own) else None
 
 
@@ -1592,13 +1631,13 @@ class TerpPilot:
             (window.look if getattr(window, "painted", None) else window.read)()
         now, meant = {i: (r["role"], r.get("label")) for i, r in window.rows.items()}, tuple(meant)
         same = [i for i, n in now.items() if n == meant]
-        if not same:                            # a count may go on, but "Invoice 1002" that was on the next line is not "Invoice 1001"
+        if not same and meant[0] not in ROWS and meant[0] != "Group":  # a count may go on, but "Invoice 1002" is not "Invoice 1001"
             known = set(self.saw[1].values()) if self.saw[0] == window.at["window_id"] else ()
             loose = [i for i, n in now.items() if name(*n) == name(*meant)]
             same = [i for i in loose if now[i] not in known and (i == step["id"] or not any(now[j] in known for j in loose))]
         if step["id"] in same and len(same) > 1 and self.names and self.names.mixed(window, meant, step):
             raise Stop(f"the dialog that came up has a {meant[1]!r} too, so it is not certain which one that number means")
-        if then and step["id"] in then and same and now[same[0]] == meant == (then[step["id"]]["role"], then[step["id"]].get("label")):
+        if then and step["id"] in then and same and meant == (then[step["id"]]["role"], then[step["id"]].get("label")):
             at = line_mate(then, window.rows, step["id"])
             if at is False:
                 raise Stop(f"the lines moved, and it is not certain any more which {meant[1]!r} that number means")
