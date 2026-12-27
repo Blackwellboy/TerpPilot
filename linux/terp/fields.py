@@ -118,12 +118,26 @@ class AppendCounts:
 
     @classmethod
     def start(cls, goal):
-        # Normalize each count independently, keeping it tied to its label.
-        line = re.sub(r" (once|twice) to ([\w-]+ \d+)(?= and |$)", r" to \2 \1", _edit_request(goal), flags=re.I)
-        m = re.fullmatch(r"(?:please )?(?:append|add) ([\w-]+) to ([\w-]+ \d+) (once|twice)"
-                         r" and to ([\w-]+ \d+) (once|twice)", line, re.I)
-        if m and m[2].casefold() != m[4].casefold() and m[3].lower() != m[5].lower():
-            return cls(m[1], {m[i].casefold(): 2 if m[i + 1].lower() == "twice" else 1 for i in (2, 4)})
+        parts = re.split(r",? and ", _edit_request(goal), maxsplit=2, flags=re.I)
+        if len(parts) != 2:
+            return None
+        # Only the second clause may omit the verb and literal. Each count
+        # belongs to its own destination, before or after the label.
+        clause = re.compile(
+            r"""(?:(?:please )?(?:append|add) (?P<text>[\w-]+|"[\w-]+"|'[\w-]+'|“[\w-]+”|‘[\w-]+’) )?"""
+            r"(?:(?P<before>once|twice) )?to (?P<label>[\w-]+ \d+)(?: (?P<after>once|twice))?", re.I)
+        value, counts = None, {}
+        for part in parts:
+            m = clause.fullmatch(part)
+            if not m or bool(m["before"]) == bool(m["after"]):
+                return None
+            literal = m["text"].strip("\"'“”‘’") if m["text"] else value
+            if not literal or value is not None and literal != value:
+                return None
+            value = literal
+            counts[m["label"].casefold()] = 2 if (m["before"] or m["after"]).lower() == "twice" else 1
+        if set(counts.values()) == {1, 2}:  # two distinct labels with different counts
+            return cls(value, counts)
 
     def reserve(self, s, row, value, shell):
         controls = identities(s, shell)
@@ -142,7 +156,7 @@ class AppendCounts:
             raise Unsure(CHANGED)
         gap = " " if row.value and not row.value.endswith((" ", "\n")) else ""
         expected = row.value + gap + value
-        if len(expected) > 512:  # field_text cannot verify a longer receipt
+        if len(expected) > 512:  # same bound on a new value as an assignment
             raise Unsure("the append would exceed the 512 characters I can verify, so I left it out")
         # A failure after dispatch must not make the allowance available again.
         self.pending = True

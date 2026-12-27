@@ -2735,7 +2735,8 @@ class Pilot:
                         if a == "set":
                             if isinstance(value := step.get("value"), Flow):
                                 step["value"] = value = self._whole(value)
-                            if step.id not in proof.values or value != proof.values[step.id] or boolean(step.get("add")):
+                            if (type(value) not in (str, int, float) or step.id not in proof.values
+                                    or str(value) != proof.values[step.id] or boolean(step.get("add"))):
                                 raise Unsure("I can only replace the requested fields with their specified values")
                             s = self._assignment_screen(proof)
                             r = row_of(s, step.id)

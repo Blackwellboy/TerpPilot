@@ -139,6 +139,21 @@ def test_rows(monkeypatch):
     assert rows(s)["Gift"].selected is True
 
 
+@pytest.mark.parametrize("length", [512, 513, 1510, S.AtspiScreen.MOST, S.AtspiScreen.MOST + 1])
+def test_existing_field_requires_an_exact_bounded_snapshot(monkeypatch, length):
+    box = Thing(61, "Name", text="x" * length, states=ON | S.EDITABLE | S.FOCUSABLE)
+    board = window(box)
+    Bus(monkeypatch, board)
+    s = S.AtspiScreen(board.acc, hands=object(), activate=lambda: pytest.fail("unexpected activation"))
+    r = rows(s)["Name"]
+    assert s.field_text(r) == (box.text if length <= s.MOST else None)
+    if length > 512:
+        box.text = "z" * length
+        assert s.field_text(r) is None
+        box.text = "x" * (length + 1)
+        assert s.field_text(r) is None
+
+
 @pytest.mark.parametrize("expected, replacement, changed", [("", "Ann", "Personal"), ("Ann", "", "Ann Smith")])
 @pytest.mark.parametrize("when", ["during_guard", "during_read", "after_guard"])
 def test_form_progress_user_edit_wins_even_when_undo_saw_our_prefix(monkeypatch, expected, replacement, changed, when):

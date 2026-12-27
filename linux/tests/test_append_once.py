@@ -2,6 +2,7 @@
 import pytest
 
 from fake import FakeBrain, FakeDesktop, FakeScreen, row
+from terp.fields import AppendCounts
 from terp.pilot import Pilot
 
 
@@ -73,6 +74,9 @@ def test_append_once_preserves_distinct_or_requested_edits(goal, second, expecte
     "Append Ada to row 1 twice and to row 2 once",
     "Add Ada once to row 2 and twice to row 1, please.",
     "Append Ada to row 2 once and to row 1 twice, please.",
+    "Append Ada once to row 2 and append Ada twice to row 1",
+    "Append Ada to row 1 twice and append Ada to row 2 once",
+    "Please add ‘Ada’ to row 2 once, and append Ada twice to row 1, please.",
 ])
 @pytest.mark.parametrize("extra", [None, 1, 2])
 def test_append_counts_belong_to_the_named_rows(extra, goal):
@@ -86,6 +90,36 @@ def test_append_counts_belong_to_the_named_rows(extra, goal):
     result = p.run(goal)
     assert result.status == ("unproven" if extra else "done")
     assert len(s.did) == 3 and s.row(7).value == "Draft Ada Ada" and s.row(8).value == "Ada"
+
+
+def test_repeated_append_preserves_a_quoted_count_as_text():
+    end = {"do": "done", "expect": [{"id": 2, "value": "Draft once once"}]}
+    out, s = run('Append "once" once to Caption 1 and add "once" to Caption 2 twice.',
+                 [append(1, "once"), append(2, "once"), append(2, "once"), end])
+    assert out.status == "done" and [r.value for r in s.rows] == ["Draft once", "Draft once once"]
+
+
+@pytest.mark.parametrize("change", ["duplicate", "missing", "other field", "other text"])
+def test_repeated_append_requires_the_named_pair(change):
+    s = FakeScreen([row(i, "field", f"Caption {i}") for i in (1, 2, 3)])
+    if change == "duplicate":
+        s.swap(3, label="CAPTION 2")
+    if change == "missing":
+        s.swap(2, label="Other")
+    brain = FakeBrain(append(3 if change == "other field" else 1, "intro" if change == "other text" else "Intro"))
+    p = Pilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    out = p.run("Append Intro once to Caption 1 and append Intro twice to Caption 2")
+    assert out.status == "unproven" and not s.did
+
+
+@pytest.mark.parametrize("other", [
+    "append Outro twice to Caption 2", "add intro twice to Caption 2",
+    "append Intro to Caption 1 twice", "type Intro twice to Caption 2",
+    "append Intro once to Caption 2 twice", "append Intro twice to Caption 2 and save",
+])
+def test_no_shared_allowance_for_different_or_ambiguous_edits(other):
+    assert AppendCounts.start("Append Intro once to Caption 1 and " + other) is None
 
 
 @pytest.mark.parametrize("size", [512, 513])

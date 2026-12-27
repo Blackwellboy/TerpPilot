@@ -150,6 +150,33 @@ def test_update_only_the_listed_populated_controls(change):
         assert [r.value for r in s.rows] == ["v1"] + ["existing"] * 4
 
 
+@pytest.mark.parametrize("number, expected, accepted", [
+    (15, "15", True), (0, "0", True), (1.5, "1.5", True),
+    (15, "015", False), (1.5, "1.50", False), (True, "True", False), (None, "None", False),
+])
+def test_named_update_requires_the_exact_numeric_text(number, expected, accepted):
+    s = screen(2, "old")
+    p, _ = pilot(s, [dict(write(1), value=number), write(2), done(2)])
+    out = p.run(goal(2).replace("v1", expected))
+    if accepted:
+        assert out.status == "done" and [r.value for r in s.rows] == [expected, "v2"]
+        assert p.undo().status == "done" and all(r.value == "old" for r in s.rows)
+    else:
+        assert out.status == "unproven" and not s.did
+
+
+def test_a_verified_long_original_is_restored_after_the_replacement():
+    s = screen(2, "old")
+    original = "draft" * 302
+    s.swap(1, value=original)
+    p, _ = pilot(s, [write(1), write(2), done(2)])
+    approvals = []
+    p.approve = lambda question: approvals.append(question) or True
+    assert p.run(goal(2)).status == "done" and len(approvals) == 1
+    assert [r.value for r in s.rows] == ["v1", "v2"]
+    assert p.undo().status == "done" and [r.value for r in s.rows] == [original, "old"]
+
+
 def test_named_update_keeps_the_existing_replacement_approval():
     s = screen(3, "x" * 1510)
     p, _ = pilot(s, write(1))

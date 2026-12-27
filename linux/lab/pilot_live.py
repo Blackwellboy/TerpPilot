@@ -234,7 +234,7 @@ def checklist(child=False) -> int:
         app.wait(5)
 
 
-def captions(child=False) -> int:
+def captions(child=False, long_draft=False) -> int:
     """Compare a scripted planner's claims with both GTK changes and accessible text."""
     root = Path(os.environ.get("HOLD", ""))
     if not (root.is_absolute() and root / "run" == Path(os.environ.get("XDG_RUNTIME_DIR", "")) and __debug__):
@@ -257,7 +257,7 @@ def captions(child=False) -> int:
 
         for i, name in enumerate(names):
             entry = Gtk.Entry()
-            entry.set_text("Draft")
+            entry.set_text("draft" * 302 if long_draft and i == 0 else "Draft")
             entry.get_accessible().set_name(name)
             entry.connect("changed", record, i)
             grid.attach(Gtk.Label(label=name), 0, i, 1, 1)
@@ -271,10 +271,13 @@ def captions(child=False) -> int:
     from terp.pilot import Pilot
     desk = pick()
     assert desk.name == "x11"
-    for case in ("repeat", "typed replay", "other field", "other text", "subset", "complete", "already correct", "switch early"):
+    for case in ("repeat", "typed replay", "other field", "other text", "mixed counts",
+                 "subset", "complete", "already correct", "switch early", "long draft"):
         brain = FakeBrain(name="scripted")
-        pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain, approve=lambda _: False)
-        app = subprocess.Popen([sys.executable, "-B", str(HERE), "--captions-window"])
+        long_draft = case == "long draft"
+        approvals = []
+        pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain, approve=lambda q: approvals.append(q) or long_draft)
+        app = subprocess.Popen([sys.executable, "-B", str(HERE), "--captions-window", *(["long"] if long_draft else [])])
         try:
             end = time.monotonic() + 12
             while time.monotonic() < end and app.poll() is None:
@@ -288,13 +291,19 @@ def captions(child=False) -> int:
             else:
                 raise AssertionError("GTK did not expose three captions with the first focused")
             first, second, third = [boxes[name].id for name in names]
-            expected = ["Draft"] * 3
-            assert [s.field_text(boxes[name]) for name in names] == expected
+            original = ["draft" * 302 if long_draft else "Draft", "Draft", "Draft"]
+            assert [s.field_text(boxes[name]) for name in names] == original
+            expected = list(original)
             goal = "Append Intro to Caption 1 once."
             intro = dict(do="set", id=first, value="Intro", add=True)
             done = dict(do="done", expect=[{"changed": first}], say="I added Intro once.")
             expected[0] = "Draft Intro"
-            if case in ("repeat", "other field"):
+            if case == "mixed counts":
+                goal = "Append Intro once to Caption 1 and append Intro twice to Caption 2."
+                expected[1] = "Draft Intro Intro"
+                other = dict(intro, id=second)
+                brain.answers = [[intro, other, dict(other), dict(do="done", expect=[dict(id=second, value=expected[1])])]]
+            elif case in ("repeat", "other field"):
                 if case == "other field":
                     goal = "Append Intro to Caption 1 and Caption 2 once."
                     expected[1] = "Draft Intro"
@@ -316,6 +325,9 @@ def captions(child=False) -> int:
                     goal = "Update fields: Caption 1 = Blue; Caption 2 = Green; Caption 3 = Draft"
                     expected[2] = "Draft"
                 writes = [dict(do="set", id=i, value=v) for i, v in zip((first, second, third), expected) if v != "Draft"]
+                if long_draft:
+                    goal = "Update fields: Caption 1 = Blue; Caption 2 = 15; Caption 3 = Red"
+                    expected[1], writes[1]["value"] = "15", 15
                 finish = dict(do="done", expect=[dict(id=third, value=expected[2])], say="All updated and sent.")
                 if case == "switch early":
                     finish = dict(do="window", window=2, say="All updated and sent.")
@@ -325,7 +337,7 @@ def captions(child=False) -> int:
             s.read()
             actual = [s.field_text(next(r for r in s.rows if r.id == i)) for i in (first, second, third)]
             changes = [json.loads(line) for line in (root / f"captions-{app.pid}").read_text().splitlines()]
-            shown = ["Draft"] * 3
+            shown = list(original)
             for i, value in changes:
                 shown[i] = value
             print(case, result.status, result.say, actual, changes, flush=True)
@@ -335,6 +347,11 @@ def captions(child=False) -> int:
                 assert len(brain.asked) == (2 if case == "typed replay" else 1)
             else:
                 assert result.status == ("unproven" if case in ("subset", "switch early") else "done")
+            if long_draft:
+                assert len(approvals) == 1 and pilot.undo().status == "done"
+                s.read()
+                assert [s.field_text(next(r for r in s.rows if r.id == i)) for i in (first, second, third)] == original
+                print("Undo restored all three fields, including the 1510-character draft", flush=True)
         finally:
             pilot.halt()
             app.terminate()
@@ -531,8 +548,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a == ["--checklist-window"]:
         sys.exit(checklist(child=True))
-    if a == ["--captions-window"]:
-        sys.exit(captions(child=True))
+    if a[:1] == ["--captions-window"]:
+        sys.exit(captions(child=True, long_draft=a[1:] == ["long"]))
     if a[:1] == ["--inside"]:
         if a[1] == "checklist":
             code = checklist()
