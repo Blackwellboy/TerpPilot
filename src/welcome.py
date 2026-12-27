@@ -1,4 +1,5 @@
 """The interactive installer, before any optional packages are installed."""
+import os
 import queue
 import threading
 
@@ -28,11 +29,57 @@ APIS = {"XAI": "Grok", "DEEPSEEK": "DeepSeek", "ANTHROPIC": "Claude", "OPENAI": 
 VOICES = {"chatgpt": "ChatGPT live voice", "grok": "Grok replies (paid API)", "local": "Whisper + Windows voice", "none": "Typing only"}
 
 
+def sources(name):
+    return parts.as_meant(os.environ.get(name, "")), parts.looked_up(name)
+
+
+def credential(name):
+    """Use one value for discovery and its echo filter. Only the in-memory
+    check survives the request. A stale process copy cannot replace a deletion."""
+    def current():
+        inherited, windows = sources(name)
+        if windows and inherited and windows != inherited:
+            return "", False   # the installer and the app would use different keys
+        return windows or inherited, bool(windows)
+
+    key, registered = current()
+    return key, lambda: bool(key) and current() == (key, registered)
+
+
+def override(brain):
+    """The quick picker offers direct Claude access. Leave gateways to advanced setup."""
+    if brain not in ("claude", "ANTHROPIC"):
+        return ""
+    for base in (os.environ.get("ANTHROPIC_BASE_URL", ""), parts.looked_up("ANTHROPIC_BASE_URL")):
+        if base and base.rstrip("/") != "https://api.anthropic.com":
+            return "Claude has a custom destination. Choose advanced setup to review it."
+    alternate = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+    if brain == "claude" and any(v.lower() not in ("", "0", "false", "no", "off") for name in alternate for v in sources(name)):
+        return "Claude is configured for another provider. Choose advanced setup to review it."
+    if parts.has("ANTHROPIC_AUTH_TOKEN") or brain == "claude" and any(parts.has(name) for name in (
+            "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS")):
+        return "Claude has separate credentials or routing. Choose advanced setup to review them."
+    return ""
+
+
+def problem(brain, voice, checks):
+    if why := override(brain):
+        return why
+    required = {brain + "_API_KEY"} if brain in APIS else set()
+    if voice == "grok":
+        required.add("XAI_API_KEY")
+    for name in required:
+        if name not in checks or not checks[name]():
+            return f"Check {name} in Windows. If it changed, reopen setup and find models again."
+    return ""
+
+
 class Welcome:
     def __init__(self, root, found, accounts):
         import tkinter as tk
         self.tk, self.root, self.found, self.accounts = tk, root, found, accounts
         self.answer = None
+        self.checks = {}
         self.busy = False
         self.signing = {}
         root.title("Set up TerpPilot")
@@ -127,7 +174,7 @@ class Welcome:
         selector.configure(menu=items)
         for code, label in APIS.items():
             items.add_command(label=label, command=lambda c=code: self.providers(c))
-        has = parts.key(provider_key, fresh=True)
+        has = parts.has(provider_key)
         self.label(self.rows, f"Found {provider_key}" if has else
                    f"In Windows, choose New under User variables. Enter {provider_key} as the name and paste your key under Value. Click OK, then Find models.",
                    15, DIM, wraplength=self.px(600)).pack(anchor="w", pady=self.px(14))
@@ -137,16 +184,22 @@ class Welcome:
         self.button(self.foot, "Find models", lambda: self.discover(provider), True).pack(side="right")
 
     def discover(self, provider):
-        if not parts.key(provider + "_API_KEY", fresh=True):
-            return self.providers(provider, "The key is still missing. Check its name in Windows.")
+        if why := override(provider):
+            return self.providers(provider, why)
+        name = provider + "_API_KEY"
+        token, current = credential(name)
+        if not token:
+            return self.providers(provider, "Check the variable in Windows. If you replaced it, restart setup in a new window.")
         self.page(2, "Finding models…", "Checking the provider’s model list. Your screen and microphone stay private.")
         answers = queue.Queue()
         def fetch():
             from configure import preset, tried, keyish
             try:
-                have, reason = tried(preset(provider))
+                if not current() or override(provider):
+                    return answers.put(([], "address"))
+                have, reason = tried(preset(provider), token=token)
                 choices = [m for m in have or [] if isinstance(m, str) and m.isprintable()
-                           and 0 < len(m) <= 150 and not keyish(m) and parts.key(provider + "_API_KEY") not in m]
+                           and 0 < len(m) <= 150 and token not in m and not keyish(m)]
                 answers.put((choices, reason))
             except Exception:
                 answers.put(([], "address"))
@@ -154,10 +207,13 @@ class Welcome:
             if answers.empty():
                 return self.root.after(100, poll)
             choices, reason = answers.get()
+            if not current():
+                return self.providers(provider, "The key changed. Find models again.")
             if not choices or reason not in ("", "open", "unsure"):
                 return self.providers(provider, "Check your key." if reason == "key" else
                                       "No models found. Check the connection or use advanced setup.")
             self.brain, self.steps, self.hard, self.voice = provider, choices[0], "", "local"
+            self.checks = {name: current}
             self.offered = choices
             self.models()
         threading.Thread(target=fetch, daemon=True).start()
@@ -169,6 +225,7 @@ class Welcome:
 
     def select(self, plan):
         self.brain, self.steps, self.hard, self.voice = profile(plan)
+        self.checks = {}
         self.models()
 
     def models(self):
@@ -213,6 +270,7 @@ class Welcome:
 
     def review(self, note=""):
         names = needed(self.brain, self.voice)
+        conflict = override(self.brain)
         if names:
             self.page(3, "Connect your accounts", "Sign in through each provider. TerpPilot never asks for your password.")
         else:
@@ -229,28 +287,31 @@ class Welcome:
         for name in names:
             row = self.tk.Frame(self.rows, bg=PANEL)
             row.pack(fill="x", pady=self.px(4))
-            state = self.found.get(name)
+            state = "override" if name == "claude" and conflict else self.found.get(name)
             info = self.tk.Frame(row, bg=PANEL)
             info.pack(side="left", padx=self.px(18), pady=self.px(13))
             self.label(info, NAMES[name], 17, bold=True).pack(anchor="w")
-            self.label(info, states.get(state, "Couldn’t verify sign-in. Check again."), 14,
+            self.label(info, states.get(state, "Check routing below." if state == "override" else "Couldn’t verify sign-in. Check again."), 14,
                        LIME if state == "in" else DIM).pack(anchor="w")
-            if state not in ("in", "missing", "unfit") and not self.busy and name not in self.signing:
+            if state not in ("in", "missing", "unfit", "override") and not self.busy and name not in self.signing:
                 self.button(row, "Sign in", lambda n=name: self.check(n), True).pack(side="right", padx=self.px(12))
         if self.voice == "grok":
-            have = parts.key("XAI_API_KEY", fresh=True)
+            if self.brain != "XAI":
+                self.checks["XAI_API_KEY"] = credential("XAI_API_KEY")[1]
+            have = self.checks["XAI_API_KEY"]()
             self.label(self.rows, "XAI_API_KEY found. Grok bills spoken replies separately." if have else
                        "In Windows, add XAI_API_KEY as a user variable with your Grok key, then check again.",
                        14, DIM, wraplength=self.px(600)).pack(anchor="w")
             if not have:
                 self.button(self.rows, "Open Windows variables", parts.variables).pack(anchor="w")
         summary = "" if self.brain in APIS else " · ".join([VOICES[self.voice], parts.called(self.steps), parts.called(self.hard)])
-        self.label(self.rows, note or summary,
+        why = conflict or problem(self.brain, self.voice, self.checks)
+        self.label(self.rows, why or note or summary,
                    14, DIM, wraplength=self.px(630)).pack(anchor="w", pady=self.px(14))
         if self.busy:
             return
         self.button(self.foot, "Back", self.models, flat=True).pack(side="left")
-        if ready(names, self.found) and self.keys_ready():
+        if ready(names, self.found) and not why:
             self.button(self.foot, "Continue installation", self.finish, True).pack(side="right")
         else:
             self.button(self.foot, "Check again", self.check).pack(side="right")
@@ -281,7 +342,7 @@ class Welcome:
         def check():
             try:
                 from configure import look
-                answers.put(look())
+                answers.put(look(welcome=True))
             except Exception:
                 answers.put({})
         def poll():
@@ -294,13 +355,11 @@ class Welcome:
         threading.Thread(target=check, daemon=True).start()
         poll()
 
-    def keys_ready(self):
-        return ((self.voice != "grok" or bool(parts.key("XAI_API_KEY", fresh=True))) and
-                (self.brain not in APIS or bool(parts.key(self.brain + "_API_KEY", fresh=True))))
-
     def finish(self):
-        if not self.busy and self.keys_ready() and ready(needed(self.brain, self.voice), self.found):
-            self.answer = self.brain, self.steps, self.hard, self.voice
+        if not self.busy and ready(needed(self.brain, self.voice), self.found):
+            if why := problem(self.brain, self.voice, self.checks):
+                return self.review(why)
+            self.answer = self.brain, self.steps, self.hard, self.voice, self.checks
             self.root.destroy()
 
 

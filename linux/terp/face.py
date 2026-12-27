@@ -310,9 +310,9 @@ class Face:
             from . import brains
             from .brains import keys
             at, found = brains.models(m["address"], keys.key_get(self.slot("server")) if keys.key_where(self.slot("server")) else "")
-            if at != m["address"]:
-                self.names.set("server_address", at)
-            return [x["id"] for x in found] or "There is a server, but no model on it."
+            # The settings page may have changed while the server answered.
+            # Let that page decide whether this address still belongs to it.
+            return dict(address=at, names=[x["id"] for x in found]) if found else "There is a server, but no model on it."
         elif what == "sign_in":
             from . import brains
             if not brains.sign_in(m["brain"]):
