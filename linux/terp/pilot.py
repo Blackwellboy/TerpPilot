@@ -383,6 +383,7 @@ class Pilot:
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
         self._turn_ids = ()
+        self._turn_squares = {}
         self._form: fields.Form | None = None
         # One request, one allowance per literal and native text box. Keep
         # nothing across requests or in the conversation log.
@@ -1568,7 +1569,7 @@ class Pilot:
         if act in ("click", "key", "menu") or not self.prior:
             self.prior = looks_of(s)
         self._fresh = None
-        self._same_game(dispatch=True)
+        self._same_game(dispatch=True, clicked=row if act == "click" else None)
         if mixed:
             self._read(s, True)
             row = row_of(s, step.id)
@@ -2483,7 +2484,19 @@ class Pilot:
         check.result_verified = False
         return check.read(board) == final and check.result_verified and check.on_return == game.on_return
 
-    def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None) -> None:
+    @staticmethod
+    def _square(s: Screen, r: Row | None) -> tuple | None:
+        if not r or r.secret or not r.enabled or not chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value)):
+            return None
+        # AT-SPI's independent reader has its own numbering. Bind the target
+        # to the accessible and its content, not the transient row number.
+        identity = getattr(s, "row_identity", lambda i: i)(r.id)
+        if identity is None:
+            return None
+        return identity, r.kind, r.label, r.value, r.selected
+
+    def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None,
+                   clicked: Row | None = None) -> None:
         """Called after refresh, approval and the final touch highlight, before input."""
         game, s = self._game, self.screen
         if game and game.target is not None:
@@ -2492,7 +2505,9 @@ class Pilot:
             f = self.desktop.current()
             if f is None or f.key != s.key or f.url and f.url != s.url:
                 raise Halt()
-            if dispatch and (final or s.is_browser or any(at.row is not None for at in game.turns)):
+            square = clicked is not None and (clicked.id in self._turn_squares
+                                              or chess_game.SQUARE_LABEL.fullmatch(flat(clicked.label or clicked.value)))
+            if dispatch and (final or square or s.is_browser or any(at.row is not None for at in game.turns)):
                 # The front window can be cached. Re-read the document or
                 # native status without replacing the controls we plan to use.
                 self._check()
@@ -2558,6 +2573,12 @@ class Pilot:
                                 board.turns[i] = spot
                     if game.blocked(board):
                         raise News("the turn or result changed before the move. Check the board again")
+                    if square:
+                        expected = self._turn_squares.get(clicked.id)
+                        if (not expected or self._square(live, clicked) != expected
+                                or self._square(live, live.row(clicked.id)) != expected
+                                or sum(self._square(probe, r) == expected for r in probe.rows if r.label == clicked.label) != 1):
+                            raise Halt()
         self._check()
 
     def _form_front(self, form: fields.Form | fields.Checklist | fields.AssignmentProof | None = None) -> None:
@@ -2651,6 +2672,8 @@ class Pilot:
                     continue
                 self._turn_ids = tuple((at, s.row_identity(at.row)) for at in board.turns
                                        if at.row is not None and hasattr(s, "row_identity"))
+                self._turn_squares = {r.id: self._square(s, r) for r in s.rows
+                                      if not r.secret and chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value))}
                 return view
             if action != "wait":
                 # A verified result can still leave a timed follow-up outstanding.
