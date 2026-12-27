@@ -290,6 +290,35 @@ def note_planner(history_only=False):
                 p.brain, p.sent = Planner(plan), 0
                 return True
             p.renew = renew
+        if correction in ("briefing", "ordinary briefing"):
+            from pilot import LARGE
+            # Desktop.describe normally appends Session.around, including local notes.
+            # Keep the same large Editor visible so a delta can quote lines that disappeared.
+            briefing = "OLD_BRIEFING_6753"
+            front.words += " Draft paragraph." * (LARGE // 16 + 1)
+            d.describe = lambda w: "Open windows:\n" + "\n".join(
+                json.dumps(dict(window=n, app=v.app, title=v.title)) for n, v in windows.items()
+            ) + "\nWhat you know about the user:\n- " + briefing
+            def after_second_call():
+                if peeked:
+                    return None
+                if len(brain.prompts) < 2:
+                    return ""
+                peeked.append(len(brain.prompts) == 2 and briefing in brain.prompts[0] and secret in brain.prompts[1]
+                              and secret in reads and any(secret in report for report in p.came))
+                reads.clear()
+                return request
+            got = p.run("Use my notes to answer this", front, 4, d, late=after_second_call)
+            excluded = correction == "briefing"
+            text = "\n".join(prompt for _, prompt in follow)
+            carried = any(secret in report for report in p.came + p.told)
+            check(name, peeked == [True] and p.goal == request and got["status"] == "ask" and got["say"] == "What else?"
+                  and len(follow) == 1 and request in text and carried == (not excluded)
+                  and (follow[0][0] is not brain and ordinary in text and briefing not in text and secret not in text
+                       and secret not in reads if excluded else follow[0][0] is brain),
+                  dict(peeked=peeked, calls=len(follow), editor=ordinary in text, briefing=briefing in text,
+                       vault=secret in text, carried=carried, status=got["status"]))
+            return
         if correction:
             from across import note_apps, omitted_notes
             def late():
@@ -393,6 +422,10 @@ def note_planner(history_only=False):
     case("retry after a late exclusion cannot recover the peek", 1, dict(do="peek", window=3), request=corrected, correction="retry")
     case("a longer request without an exclusion keeps the peek", 1, dict(do="peek", window=3),
          request="Use my notes to answer this in one sentence", correction="ordinary")
+    case("a late exclusion cannot quote removed briefing lines in a window delta", 1, dict(do="peek", window=3),
+         request=corrected, correction="briefing")
+    case("an ordinary continuation after two calls keeps the editor and peek context", 1, dict(do="peek", window=3),
+         request="Use my notes to answer this in one sentence", correction="ordinary briefing")
     case("ordinary OneNote peek reaches the thinker", 1, request="Use my OneNote notes to answer this", handoff="ordinary")
     case("excluding Obsidian preserves a OneNote peek", 1, handoff="excluded")
     case("a corrected source carries only the allowed note to the thinker", 1, handoff="corrected")

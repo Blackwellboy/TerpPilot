@@ -2822,6 +2822,10 @@ class TerpPilot:
                 self.came.clear()
                 self.left, self.unseen = "", False
                 private_steps = len(self.steps)
+                # The next prompt is built before separate_project renews the
+                # planner. A diff would quote removed lines from the old view.
+                self.shown = self.telling = self.pictured = None
+                self.read_up = None, 0, set()
             if not scope.allows(self.window):
                 self.near.clear()
                 return across.EXCLUDED
