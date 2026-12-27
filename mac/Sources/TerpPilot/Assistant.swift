@@ -84,10 +84,11 @@ struct MCPSession {
     private(set) var mcpStatus: [String: String] = [:]
     var prefs: Preferences {
         didSet {
-            guard prefs != oldValue else { return }
+            guard prefs != oldValue, setupOriginal == nil else { return }
             if oldValue.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
             if !prefs.sameBrain(as: oldValue) || !prefs.ready { disableSkills() }
-            store.save("settings", prefs); applied(oldValue)
+            store.save("settings", prefs)
+            applied(oldValue)
         }
     }
     private(set) var shortcut: String?             // the one macOS actually registered
@@ -624,11 +625,9 @@ struct MCPSession {
                     if self.tongue.isStop(text) { return self.stop() }
                     guard !self.halting else { return }
                     self.said(text, spoken: true)
-                case .audio(let data):
-                    if self.open && self.prefs.speaks && !self.quiet && !self.speaking && self.phase != .holding { mic.play(data) }
                 case .ended:
                     self.hangUp()
-                    self.tell("ChatGPT voice disconnected. Check your plan and update Codex, or choose Mac voice in Settings.", bad: true, aloud: false)
+                    self.tell("ChatGPT voice disconnected. Check your plan and update ChatGPT, or choose Mac voice in Settings.", bad: true, aloud: false)
                 }
             }
         }
@@ -948,7 +947,7 @@ struct MCPSession {
         if waker.called { shownAt = Date() }
         for a in services.due() { ring(a) }
         askKnacks()
-        if !watches.isEmpty, !looking, !locked, Date().timeIntervalSince(lookedAt) > 0.25 { lookOut() }
+        if prefs.ready, !watches.isEmpty, !looking, !locked, Date().timeIntervalSince(lookedAt) > 0.25 { lookOut() }
         if undoable, Date().timeIntervalSince(undoAt) > 9 { undoable = false }
         if !halting, let t = trial, let b = t.began, !t.shown, phase == .listening, Date().timeIntervalSince(b) > 0.3 { promote(t.goal, t.place, b) }
         if turn != nil, job == nil, !busy, !speaking { next() }
@@ -1568,7 +1567,7 @@ struct MCPSession {
         }
         if !speaking { finishPush() }
     }
-    func stopReading() { voice.stopReplies() }
+    func stopReading() { liveMic?.hush(); voice.stopReplies() }
     func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
@@ -1995,7 +1994,72 @@ struct MCPSession {
     // MARK: local tools
 
     var mcpConfigURL: URL { store.folder.appendingPathComponent("mcp.json") }
-    var canStartMCP: Bool { prefs.brain.supportsLocalTools && prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
+    private(set) var setupOriginal: Preferences?
+    private(set) var setupRevision = UUID()
+    private var pendingKeys: [String: String] = [:]
+    private(set) var setupError: String?
+
+    func pendingKey(_ slot: String) -> String? { pendingKeys[slot] }
+    var setupRemovals: [String] { pendingKeys.filter { $0.value.isEmpty }.keys.sorted() }
+    func stageKey(_ slot: String, _ key: String) {
+        guard setupOriginal != nil else { return }
+        pendingKeys[slot] = key
+        setupRevision = UUID()
+    }
+    private var freeForSettings: Bool { prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
+    var canRestartSetup: Bool { freeForSettings && watches.isEmpty && !looking }
+    var canStartMCP: Bool { prefs.brain.supportsLocalTools && freeForSettings }
+
+    func restartSetup() {
+        guard canRestartSetup, setupOriginal == nil else { return }
+        setupRevision = UUID()
+        setupOriginal = prefs
+        prefs.ready = false
+    }
+
+    func cancelSetup() {
+        guard let original = setupOriginal else { return }
+        prefs = original
+        setupOriginal = nil
+        setupRevision = UUID()
+        pendingKeys.removeAll()
+        setupError = nil
+    }
+
+    func completeSetup(save: (String, String) -> Bool = Keychain.set) {
+        setupRevision = UUID()
+        guard let original = setupOriginal else { prefs.ready = true; return }
+        var chosen = prefs
+        var slots: [String] = []
+        if chosen.brain == .server { slots.append(Keychain.server(chosen.serverAddress)) }
+        if chosen.brain == .anthropic { slots.append("anthropic") }
+        let voiceSlot = Keychain.speechVoice(chosen.speechServer.effectiveTTSAddress)
+        // Removing a reply key also disables its provider. Keep explicit deletions
+        // shown on the confirmation page even when that provider is now off.
+        let removals = setupRemovals
+        slots.removeAll { removals.contains($0) }
+        slots.append(contentsOf: removals)
+        // Write the selected voice credential last. A failed model change must
+        // never activate a draft speech destination, even briefly.
+        if chosen.speechServer.ttsEnabled && !removals.contains(voiceSlot) { slots.append(voiceSlot) }
+        let refreshVoice = chosen.speechServer.ttsEnabled && pendingKeys[voiceSlot] != nil && original.speechServer == chosen.speechServer
+        var wrote = false
+        for slot in slots {
+            guard let value = pendingKeys[slot] else { continue }
+            guard save(slot, value) else {
+                setupError = wrote ? "Some key changes were saved. Check Keychain access and retry the remaining changes." : "Could not save the key. Check Keychain access and try again."
+                return
+            }
+            pendingKeys[slot] = nil
+            wrote = true
+            if !slot.hasPrefix("speech-voice ") { renew() }
+        }
+        // Compare against the pre-wizard settings and apply side effects only once.
+        cancelSetup()
+        chosen.ready = true
+        prefs = chosen
+        if refreshVoice { applySpeechServer() }
+    }
 
     private func cancelMCPStart() {
         guard let dialog = mcpDialog else { return }
@@ -2059,9 +2123,11 @@ struct MCPSession {
 
     func test() async -> String? {
         let server = prefs.serverAddress + prefs.serverModel
+        let revision = setupRevision, asked = prefs
+        let key = pendingKeys[asked.brain == .anthropic ? "anthropic" : Keychain.server(asked.serverAddress)]
         do {
-            let sees = try await brains.test()
-            if let sees, prefs.brain == .server, server == prefs.serverAddress + prefs.serverModel, prefs.serverSees != sees { prefs.serverSees = sees }          // tried, not guessed
+            let sees = try await brains.test(asked, key: key)
+            if revision == setupRevision, let sees, prefs.brain == .server, server == prefs.serverAddress + prefs.serverModel, prefs.serverSees != sees { prefs.serverSees = sees }          // tried, not guessed
             return nil
         } catch { return (error as? Down)?.description ?? "That did not work." }
     }
@@ -2163,7 +2229,7 @@ final class Brains: @unchecked Sendable {
     func done() { lock.withLock { [plans, thinks, webs].compactMap { $0 as? AntigravityBrain } }.forEach { $0.fresh() } }
     private var count = 0
 
-    private func make(_ p: Preferences, _ thinking: Bool, web: Bool, rules own: String? = nil, checking: Bool = false) throws -> Brain {
+    private func make(_ p: Preferences, _ thinking: Bool, web: Bool, rules own: String? = nil, checking: Bool = false, testKey: String? = nil) throws -> Brain {
         let rules = own ?? (thinking ? Prompts.thinker : Prompts.planner), once = own != nil
         if let no = p.brain.missing { throw Down(no) }
         switch p.brain {
@@ -2174,12 +2240,12 @@ final class Brains: @unchecked Sendable {
             return ClaudeBrain(model: role.model(steps: p.claudeModel, questions: p.thinkerModel), rules: rules, web: web, once: once, checking: checking)
         case .antigravity: return AntigravityBrain(model: thinking ? p.geminiThinker : p.geminiModel, rules: rules, web: web, once: once)
         case .anthropic:
-            let key = Keychain.get("anthropic")
+            let key = testKey ?? Keychain.get("anthropic")
             guard !key.isEmpty else { throw Down("Add your Anthropic key in Settings first.") }
             return WebBrain(maker: .anthropic, address: "https://api.anthropic.com", key: key, model: thinking ? p.thinkerModel : p.claudeModel, rules: rules, web: web)
         case .server:
             guard !p.serverModel.isEmpty else { throw Down("Name the model in Settings first.") }
-            return WebBrain(maker: .openai, address: p.serverAddress, key: Keychain.get(Keychain.server(p.serverAddress)), model: p.serverModel, rules: rules, sees: p.serverSees, steps: !thinking, thinks: thinking || p.serverThinks)
+            return WebBrain(maker: .openai, address: p.serverAddress, key: testKey ?? Keychain.get(Keychain.server(p.serverAddress)), model: p.serverModel, rules: rules, sees: p.serverSees, steps: !thinking, thinks: thinking || p.serverThinks)
         }
     }
     /// Made outside of the lock: the Keychain may ask the user something first.
@@ -2215,10 +2281,10 @@ final class Brains: @unchecked Sendable {
     /// Whoever writes the steps, if they are the user's own machine and ready.
     var near: Brain? { lock.withLock { plans.flatMap { $0.near ? $0 : nil } } }
     /// Does it answer? And for a server of the user's own: can it see? Nothing if that is not in question.
-    func test() async throws -> Bool? {
-        var p = lock.withLock { prefs }
+    func test(_ asked: Preferences, key: String?) async throws -> Bool? {
+        var p = asked
         p.serverSees = true
-        let b = try make(p, true, web: false, checking: true)
+        let b = try make(p, true, web: false, checking: true, testKey: key)
         defer { b.close() }
         let from = Date(), late = Task { try await Task.sleep(for: .seconds(60)); b.close() }
         defer { late.cancel() }
