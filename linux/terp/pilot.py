@@ -30,7 +30,7 @@ from . import batches, chess_game, fields
 from .closed import Heard
 from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, TruncatedField, Unsure, cut, flat, quote, visible
 from .hands.combo import activates
-from .steps import Broken, Flow, Steps
+from .steps import HARMLESS, Broken, Flow, Steps
 from .watch import Press, Watch, bad, looks_of, ongoing, row_of, text_of
 
 PRIVATE = "(private)"
@@ -379,11 +379,13 @@ class Pilot:
         self.screen: Any = None
         self._opened_app = None
         self._typing_target: tuple | None = None
+        self._return_target: tuple | None = None
         self._continuation = more
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
         self._turn_ids = ()
-        self._turn_squares = {}
+        self._turn_targets = {}
+        self._turn_position = None
         self._form: fields.Form | None = None
         # One request, one allowance per literal and native text box. Keep
         # nothing across requests or in the conversation log.
@@ -716,9 +718,9 @@ class Pilot:
         return self._plan(goal, talk, already, picture)
 
     @staticmethod
-    def _words(name: str, text: str) -> Any:
+    def _words(name: str, text: str, *places: str) -> Any:
         from . import words
-        return getattr(words, name)(text)
+        return getattr(words, name)(text, *places)
 
     def _wants_words(self, goal: str) -> bool:
         return bool(self._words("wants_words", goal))
@@ -1600,6 +1602,16 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
+        if self._return_target and (act in ("set", "replace", "type") or act == "key"
+                                    and not (hasattr(self.gate, "_reads") and self.gate._reads(str(step["keys"]), s))):
+            # A model turn or a confirmation may outlast the record that
+            # was visible when we switched back. Re-read before writing.
+            self._check_return(s)
+            if row is not None:
+                current = row_of(s, row.id)
+                if current != row:
+                    raise Unsure(fields.CHANGED)
+                row = current
         if act == "type" or act == "key" and activates(str(step["keys"])):
             self._keyboard_target(s)
         receipt = typing_ref = None
@@ -2294,19 +2306,36 @@ class Pilot:
     def _listen(self, brain: Brain, question: str, shot: bytes | None) -> Iterator[Step]:
         """Asks, and gives the steps as they are being written. Whoever stops listening ends the answer."""
         got: queue.Queue = queue.Queue()
-        beat = [time.monotonic(), False]
-        steps = Steps(lambda s: got.put(("step", s)), pour=True)
+        beat = time.monotonic()
+        pieces = []
+        unconfirmed = False
+
+        def emit(step: Step) -> None:
+            # Complete, delimited steps still stream. An unfinished last line
+            # cannot authorize an action, even if it ends in a closing quote.
+            if unconfirmed and step.act not in HARMLESS:
+                step = Step(do="unreadable unfinished command")
+            got.put(("step", step))
+
+        steps = Steps(emit, pour=True)
 
         def hear(t: str) -> None:
-            beat[:] = time.monotonic(), True
+            nonlocal beat
+            beat = time.monotonic()
+            pieces.append(t)
             steps.add(t)
 
         def job() -> None:
+            nonlocal unconfirmed
             try:
                 whole = brain.ask(question, shot, hear)
-                if not beat[1] and isinstance(whole, str):          # a brain that writes nothing until it is done
+                if pieces and whole != "".join(pieces):
+                    # A completed "click 12" does not complete a streamed "click 1".
+                    raise Unsure("the final reply differed from the streamed instructions")
+                if not pieces and isinstance(whole, str):          # a brain that writes nothing until it is done
                     steps.add(whole)
-                steps.end()
+                unconfirmed = getattr(brain, "ended", False) is not True
+                steps.end(not unconfirmed)
                 got.put(("end", None))
             except BaseException as e:
                 steps.cut()
@@ -2322,7 +2351,7 @@ class Pilot:
                 try:
                     what, x = got.get(timeout=1)
                 except queue.Empty:
-                    if time.monotonic() - beat[0] > 170:            # a brain that has gone silent is not waited for
+                    if time.monotonic() - beat > 170:               # a brain that has gone silent is not waited for
                         raise Down("The model stopped answering. Ask me once more, or choose another brain in Settings.") from None
                     continue
                 if what == "step":
@@ -2531,15 +2560,26 @@ class Pilot:
         return check.read(board) == final and check.result_verified and check.on_return == game.on_return
 
     @staticmethod
-    def _square(s: Screen, r: Row | None) -> tuple | None:
-        if not r or r.secret or not r.enabled or not chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value)):
+    def _position(game: chess_game.Match, board: chess_game.Board) -> tuple:
+        """Compare the native move evidence near this turn. Clocks and past games can change independently."""
+        numbers = frozenset(n for n, at in board.counters if at.row is not None and game.local(at))
+        moves = frozenset(move for line, at in board.lines + board.cells
+                          if at.row is not None and game.local(at) for move in line.pair)
+        return numbers, moves
+
+    @staticmethod
+    def _turn_target(s: Screen, r: Row | None) -> tuple | None:
+        if not r or r.secret or not r.enabled:
             return None
         # AT-SPI's independent reader has its own numbering. Bind the target
         # to the accessible and its content, not the transient row number.
         identity = getattr(s, "row_identity", lambda i: i)(r.id)
         if identity is None:
             return None
-        return identity, r.kind, r.label, r.value, r.selected
+        # Row.wording deliberately ignores numbers. Here a digit can be a
+        # rank, even when a site puts the piece after the square name.
+        content = r.kind, r.label, r.value, r.hint, r.selected
+        return identity, hashlib.sha256(repr(content).encode()).digest()
 
     def _same_game(self, *, dispatch: bool = False, final: tuple[str, str] | None = None,
                    clicked: Row | None = None) -> None:
@@ -2551,9 +2591,9 @@ class Pilot:
             f = self.desktop.current()
             if f is None or f.key != s.key or f.url and f.url != s.url:
                 raise Halt()
-            square = clicked is not None and (clicked.id in self._turn_squares
+            target = clicked is not None and (self._turn_position is not None or clicked.id in self._turn_targets
                                               or chess_game.SQUARE_LABEL.fullmatch(flat(clicked.label or clicked.value)))
-            if dispatch and (final or square or s.is_browser or any(at.row is not None for at in game.turns)):
+            if dispatch and (final or target or s.is_browser or any(at.row is not None for at in game.turns)):
                 # The front window can be cached. Re-read the document or
                 # native status without replacing the controls we plan to use.
                 self._check()
@@ -2617,14 +2657,50 @@ class Pilot:
                                 raise Halt()
                             if not spot.at:  # Match compares frameless rows by number
                                 board.turns[i] = spot
+                                # "Move 3: Your turn" puts the count on that same accessible.
+                                board.counters = [(n, spot if where == at else where) for n, where in board.counters]
                     if game.blocked(board):
                         raise News("the turn or result changed before the move. Check the board again")
-                    if square:
-                        expected = self._turn_squares.get(clicked.id)
-                        if (not expected or self._square(live, clicked) != expected
-                                or self._square(live, live.row(clicked.id)) != expected
-                                or sum(self._square(probe, r) == expected for r in probe.rows if r.label == clicked.label) != 1):
+                    if target:
+                        if probe.dialog is not None or probe.partial and not live.partial:
+                            raise Unsure("I couldn't verify the whole chessboard")
+                        if self._turn_position is not None and self._position(game, board) != self._turn_position:
+                            raise Unsure("The position changed before I could play that move")
+                        expected = self._turn_targets.get(clicked.id)
+                        if (not expected or self._turn_target(live, clicked) != expected
+                                or self._turn_target(live, live.row(clicked.id)) != expected
+                                or sum(self._turn_target(probe, r) == expected for r in probe.rows if r.label == clicked.label) != 1):
                             raise Halt()
+        self._check()
+
+    @staticmethod
+    def _edit_destination(s: Screen) -> tuple:
+        if not s or isinstance(s, (Whole, Veil)) or not s.pid or not s.bundle:
+            return ()
+        tab = None
+        if s.is_browser:
+            if not s.url or sum(r.kind == "tab" and not r.web and r.selected is True for r in s.rows) != 1:
+                return ()
+            tab = getattr(s, "tab_identity", lambda: None)()
+            if tab is None:
+                return ()
+        return fields.target(s), s.url, tab
+
+    def _check_return(self, s: Screen) -> None:
+        if (not self._return_target or self._edit_destination(s) != self._return_target
+                or not self._reads(s) or self._edit_destination(s) != self._return_target):
+            raise Unsure("I couldn't verify the original window or tab for the edit")
+        self._check()
+        front = self.desktop.current()
+        if not front or self._off(front) or self._edit_destination(front) != self._return_target:
+            raise Unsure("the original destination is no longer in front")
+        # LinuxDesktop.current() can return the last active window. That is
+        # useful for looking, but not proof of focus for a resumed write.
+        if stack := getattr(self.desktop, "stack", None):
+            active = [w for w in stack() if w.current]
+            if (len(active) != 1 or active[0].minimized or getattr(active[0], "behind_terppilot", False)
+                    or active[0].pid and active[0].pid != front.pid):
+                raise Unsure("I couldn't verify focus on the original window")
         self._check()
 
     def _form_front(self, form: fields.Form | fields.Checklist | fields.AssignmentProof | None = None) -> None:
@@ -2718,8 +2794,9 @@ class Pilot:
                     continue
                 self._turn_ids = tuple((at, s.row_identity(at.row)) for at in board.turns
                                        if at.row is not None and hasattr(s, "row_identity"))
-                self._turn_squares = {r.id: self._square(s, r) for r in s.rows
-                                      if not r.secret and chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value))}
+                self._turn_position = self._position(game, board) if game.anchors else None
+                self._turn_targets = {r.id: self._turn_target(s, r) for r in s.rows if not r.secret
+                                      and (game.anchors or chess_game.SQUARE_LABEL.fullmatch(flat(r.label or r.value)))}
                 return view
             if action != "wait":
                 # A verified result can still leave a timed follow-up outstanding.
@@ -2802,6 +2879,10 @@ class Pilot:
         if isinstance(view, Told):
             return view
         window, shot = view
+        # Keep the original destination, not the screen object: browser tabs
+        # and records can change in place while another window is in front.
+        destination = self._edit_destination(self.screen) if not game and self._words("edits_here", goal) else None
+        navigating = False
         proof = None
         if not (game or self.guest or self._continuation or already or self.ran or isinstance(self.screen, (Whole, Veil))):
             self._form = fields.Form.start(goal, self.screen, self.gate.is_shell)
@@ -3068,6 +3149,10 @@ class Pilot:
                     batch.prompted = batch.last
                     asked = gap + " Check what is left. Do not repeat finished work."
                     ending, kind = None, ""
+            if (navigating and (kind == "done" or kind in ("answer", "think") and self._words("wants_edit", goal))
+                    and all(s.act in GOING or s.act in ("wait", "scroll", "mark") for s in self.ran)):
+                asked = "switching windows does not prove the requested work. Do the remaining work or explain what is missing"
+                ending, kind = None, ""
             if game and kind in ("answer", "done", "think"):
                 asked = "there is no new result on the board. Look at the current position and continue playing"
                 ending, kind = None, ""
@@ -3111,9 +3196,22 @@ class Pilot:
                         return self._think(goal, talk, str(ending.get("needs") or "nothing"), picture)
                     case "go" | "open" | "window":
                         try:
+                            if destination is not None:
+                                if not destination:
+                                    raise Unsure("I couldn't identify the original window or tab for the edit")
+                                self._return_target = destination
+                            was = getattr(self.screen, "key", None)
+                            repeat = bool(self.ran and self.ran[-1].act == kind == "window")
                             self._move(ending)
-                            if say and not game and not batch and not (halves and one()):
+                            places = (getattr(self.screen, "app", ""), getattr(self.screen, "title", ""), str(ending.get("app") or ""))
+                            there = self._words("only_goes", goal, *places) or (
+                                repeat and was is not None and was == getattr(self.screen, "key", None)
+                                and self._words("wants_front", goal, *places))
+                            navigating = not there
+                            if say and not game and not batch and there and not (halves and one()):
                                 return self._finish("done", say)
+                            if say and not game and not there:
+                                asked = "that only brought up a window. Do the rest of the goal now"
                             halves = False                          # it sees now where it is, and goes on from there
                             self._settle()
                             if launch:
@@ -3129,6 +3227,8 @@ class Pilot:
                                     return self._finish("unproven", "I couldn't confirm the requested window.")
                                 batch.opened = True
                                 self._require_front(batch.window)
+                            if destination and getattr(self.screen, "key", None) == destination[0][0]:
+                                self._check_return(self.screen)
                         except Declined:
                             return self._finish("declined", f"Okay, I left that page alone.{self._so_far()}")
                         except Unsure as e:
