@@ -335,6 +335,62 @@ def no_guessing_in_a_menu():
     try: one.act(dict(do="click", id=3), win); return False
     except L.Stop as e: named = "'File' is open" in str(e)
     one.act(dict(do="click", id=5), win); rows.pop(5); one.act(dict(do="click", id=4), win); return named and pressed == ["s:1", "s:5", "s:4"]        # what was in the menu is no guess, and once it is closed the old numbers hold again
+def a_tk_menu_waits_for_his_spoken_yes():
+    """The popup was read and closed. Even a harmless choice needs its own yes to reopen it."""
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+    import pilot as L, tkmenu
+
+    def try_one(leaf, reply):
+        s, presses = fresh(), []
+        one = s.terppilot = L.TerpPilot(None, s.terppilot.brain, s.approve)
+        s.active = one.goal = one.spoken = "Activate Grid once in Options" if leaf == "Grid" else "Choose Fast in Options"
+        win = one.window = L.Window(None, 0, 7)
+        win.title, win.app, one.waited = "Practice", "practice.exe", 0
+        win.rows = win.painted = {3: dict(id=3, role="Button", label="Options", seen=True, box=(0, 0, 80, 26))}
+        win.read = win.look = lambda: win
+        win.sight = Fake(scene=lambda *a: "same", ready=lambda w, row: (row, "same"), after=lambda *a: "here")
+        items = (("Fast", True, 1, 0, (0, 26, 80, 50)), ("Grid", True, 2, tkmenu.CHECKED, (0, 50, 80, 74)))
+        offer = tkmenu.Offer((3, "Options", 7, 0), items, time.monotonic() + 45)
+        step = offer.bind(dict(do="menu", path=["Options", leaf]), win)
+
+        def press(menu):
+            presses.append((menu.offer, menu.choice, menu.activate))
+            menu.check()
+            if menu.activate:
+                return tkmenu.Receipt("Grid is no longer checked.")
+
+        with patch.object(tkmenu.Menu, "press", press), ThreadPoolExecutor(max_workers=1) as pool:
+            work = pool.submit(one.act, step, win, menu_offer=offer)
+            try:
+                if not waits(lambda: s.told or work.done(), 3) or not s.told:
+                    if work.done(): work.result()
+                    return False
+                p = s.pending
+                if presses or not p or not all(x in s.told[0] for x in (leaf, "Options")):
+                    return print("   ", leaf, reply, s.told, presses)
+                says(s, s.told[0])
+                hear(s, reply)
+                try:
+                    work.result(timeout=3)
+                    outcome = "chosen"
+                except PermissionError:
+                    outcome = "declined"
+                except L.Halt:
+                    outcome = "stopped"
+            finally:
+                if not work.done(): s.stop()
+        expected = {"Yes.": "chosen", "No.": "declined", "Stop!": "stopped"}[reply]
+        wanted = [(offer, 1, True) if leaf == "Grid" else (offer, 0, False)] if expected == "chosen" else []
+        return (outcome == expected and presses == wanted and p["how"] == ("stop" if reply == "Stop!" else "voice")
+                and one.halted == (reply == "Stop!") and s.pending is None and s.jobs.empty()) or print("   ", leaf, reply, outcome, p["how"], presses)
+
+    with (patch.multiple(L.native, kind=lambda h: L.tk.KIND, popups=lambda h: [], locked=lambda: False),
+          patch.object(L.gaming, "closed", return_value=None), patch.object(L.held, "let_go"),
+          patch.object(tkmenu, "thread", return_value=11), patch.object(L.java, "waits", return_value=False),
+          patch.object(L, "menu_dialog", return_value=False)):
+        return all(try_one(leaf, reply) for leaf in ("Fast", "Grid") for reply in ("Yes.", "No.", "Stop!"))
+
 def one_step_of_two_is_not_all():
     """"Type it and save it" was over once it was typed. Asked once; what cannot have a second part in the window is left alone."""
     import pilot as L
@@ -1725,9 +1781,13 @@ TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_n
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
-side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in CALLS if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side
+# Each correction test already starts a group of calls against a real clock.
+# Keep those groups separate from the other timed voice calls.
+parallel = tuple(f for f in CALLS if f not in (new_order_ends_the_old_one, order_without_a_cancel_waits_its_turn))
+side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in parallel if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side
 for f in TESTS:
-    ok = came.get(f) if f in CALLS else f(); bad += not ok; print("PASS" if ok else "FAIL", f.__name__)
+    ok = came.get(f) if f in parallel else f(); bad += not ok; print("PASS" if ok else "FAIL", f.__name__)
 print(f"{len(TESTS) - bad}/{len(TESTS)}"); sys.exit(bool(bad))

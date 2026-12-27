@@ -33,6 +33,7 @@ sub = tk.Menu(inner, tearoff=0)
 sub.add_command(label="Nested", command=lambda: choose("Nested"))
 def options(case):
     inner.delete(0, "end")
+    menu.configure(direction=case if case in ("left", "right") else "below")
     S["menu_case"] = case
     if case in ("settings", "locked", "unmarked"):
         wrap.set(case != "unmarked")

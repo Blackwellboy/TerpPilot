@@ -68,16 +68,21 @@ class Offer(NamedTuple):
         raise ValueError("that exact name was not in the menu I read")
 
     def setting(self, i, goal):
-        """A tick can also be a selected radio. No tick looks just like a plain command."""
+        """Tk draws OBM_CHECK for both a selected radio and a checkbox.
+        Only the user's explicit one-time activation may run a checked command."""
         name, _, _, state, _ = self.items[i]
         words = " ".join(goal.casefold().split()).rstrip(".!")
         leaf = re.escape(name.casefold())
         title = re.escape(self.opener[1].casefold())
         def asks(action):
             return re.fullmatch(rf"(?:please )?(?:{action})(?: (?:in|under) {title})?", words)
+        if re.match(r"(?:please )?activate\b", words):
+            if state & CHECKED and re.fullmatch(rf"(?:please )?activate {leaf} once in {title}", words):
+                return "activate"
+            raise Unconfirmed("I couldn't match that request to the selected item and its menu. I left it alone.")
         if state & CHECKED:
             if asks(rf"(?:disable|uncheck|untick) {leaf}|(?:turn|switch) (?:off {leaf}|{leaf} off)"):
-                return "clear"
+                raise Unconfirmed(f'I can\'t tell whether "{name}" is a toggle. I left it selected.')
             if asks(rf"(?:enable|check|tick|choose|select|pick) {leaf}|(?:turn|switch) (?:on {leaf}|{leaf} on)"):
                 return "keep"
             raise Unconfirmed(f'"{name}" was already checked. I left it alone.')
@@ -90,7 +95,8 @@ class Offer(NamedTuple):
     def cleared(self, i, after):
         name, enabled, command, state, box = self.items[i]
         expected = (name, enabled, command, state & ~CHECKED, box)
-        return (state & CHECKED and after.opener == self.opener and time.monotonic() <= self.expires
+        return (state & CHECKED
+                and after.opener == self.opener and time.monotonic() <= self.expires
                 and after.items == self.items[:i] + (expected,) + self.items[i + 1:])
 
 
@@ -191,13 +197,13 @@ def read(h, m, entries, eyes):
 
 
 class Menu:
-    def __init__(self, window, row, check, offer=None, choice=None, *, clear=False):
+    def __init__(self, window, row, check, offer=None, choice=None, *, activate=False):
         self.window, self.row, self.check = window, row, check
         self.offer, self.choice = offer, choice
         self.hwnd, self.pid = window.at["window_id"], window.at["pid"]
         self.tid = thread(self.hwnd)
         self.popup = None
-        self.clear, self.sent = clear, False
+        self.activate, self.sent = activate, False
 
     def press(self):
         if self.sent:
@@ -208,7 +214,7 @@ class Menu:
         x, y, r, b = self.box
         try:
             result = tk.press(self.hwnd, (x + r) // 2, (y + b) // 2, menu=self)
-            if not self.clear:
+            if not self.activate:
                 return result
             self.check()
             if self.sent:
@@ -270,7 +276,13 @@ class Menu:
         h = found[0]
         l, t, r, b = self.opener[6]
         a, y, c_, d = knobs.rect(h)
-        if a >= r or c_ <= l or min(abs(y - b), abs(d - t)) > 8:
+        vertical = a < r and c_ > l and min(abs(y - b), abs(d - t)) <= 8
+        # Tk offsets a left-facing menu by half the button width plus
+        # four pixels. Windows adds a mark column to the requested width,
+        # so the visible gap may be smaller. Require top alignment for a gap.
+        left = abs(y - t) <= 8 and 0 <= l - c_ <= (r - l) // 2 + 12
+        beside = y < b and d > t and (min(abs(a - r), abs(c_ - l)) <= 8 or left)
+        if not (vertical or beside):
             return None
         m = knobs.send(h, 0x1E1)
         return (h, m, owner, (a, y, c_, d)) if m else None
@@ -328,7 +340,7 @@ class Menu:
             if not self.offer or self.choice is None:
                 return Offer(self.opener, items, time.monotonic() + 45)
             if (items != self.offer.items or not items[self.choice][1]
-                    or bool(items[self.choice][3] & CHECKED) != self.clear):
+                    or bool(items[self.choice][3] & CHECKED) != self.activate):
                 raise ValueError(CHANGED)
             self.check()
             knobs.send(h, 0x1E5, self.choice)
@@ -339,7 +351,7 @@ class Menu:
                 raise ValueError("the menu did not take the key")
             sent = self.sent = True
             if not knobs.until(lambda: not u.IsWindowVisible(h), .65):
-                if self.clear:
+                if self.activate:
                     raise Unproven(tk.NOWHERE)
                 raise Unconfirmed(tk.NOWHERE)
         finally:
@@ -363,8 +375,20 @@ class Menu:
                 if not self.popup:
                     time.sleep(.01)
         if self.popup:
-            if self.current() != self.popup:
-                raise ValueError(CHANGED)
             h = self.popup[0]
+            # A transient empty owner query can coincide with Stop. Retry
+            # only the observation, and never post a second key.
+            now = self.current()
+            for _ in range(3):
+                if now is not None or not u.IsWindowVisible(h):
+                    break
+                info = gui(self.tid)
+                if (info.active not in (0, self.hwnd) or info.menu not in (0, self.popup[2])
+                        or info.capture not in (0, self.popup[2])):
+                    break
+                time.sleep(.01)
+                now = self.current()
+            if now != self.popup:
+                raise ValueError(CHANGED)
             if not u.PostMessageW(h, 0x100, knobs.ESCAPE, 1) or not knobs.until(lambda: not u.IsWindowVisible(h), .45):
                 raise ValueError("the menu is still open; close it before continuing")

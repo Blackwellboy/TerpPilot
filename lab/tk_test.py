@@ -69,7 +69,7 @@ class Tool:
         time.sleep(.5)
     def state(self): return json.loads(until(lambda: self.file.read_text("utf-8")))       # empty for the moment in which the window writes it
     def menu(self, case):
-        if case not in ("normal", "disabled", "duplicate", "submenu", "changed", "danger", "settings", "locked", "unmarked"):
+        if case not in ("normal", "disabled", "duplicate", "submenu", "changed", "danger", "settings", "locked", "unmarked", "left", "right"):
             raise ValueError(case)
         request = self.file.with_suffix(".menu")
         new = self.file.with_suffix(".menu.new")
@@ -87,6 +87,77 @@ class Tool:
         me, them = native.k.GetCurrentThreadId(), u.GetWindowThreadProcessId(self.hwnd, None)
         u.AttachThreadInput(me, them, True); u.SetFocus(None); u.AttachThreadInput(me, them, False); time.sleep(.1)
         return tk.chords.focus(self.hwnd) is None
+
+
+def popup_checks():
+    """No application. Only this button's newly posted popup may receive Escape."""
+    import tkmenu
+    from unittest.mock import Mock
+    button = (100, 40, 180, 75)
+    side = (180, 40, 260, 100)
+    info = SimpleNamespace(flags=4, active=1, capture=2, menu=2)
+    api = Mock()
+    api.IsWindowVisible.return_value = False
+    with patch.object(tkmenu, "u", api), patch.object(tkmenu, "gui", return_value=info), \
+            patch.object(tkmenu, "thread", return_value=12), patch.object(tkmenu.gaming, "owner", return_value=11), \
+            patch.object(native, "kind", side_effect={2: "MenuWindowClass", 3: tk.knobs.POPUP}.get), \
+            patch.object(tk.knobs, "tops", return_value=[3]), patch.object(tk.knobs, "send", return_value=7), \
+            patch.object(tk.knobs, "rect", return_value=side) as rect:
+        menu = tkmenu.Menu(SimpleNamespace(at=dict(window_id=1, pid=11)), {}, lambda: None)
+        menu.before, menu.opener = set(), (5, "Options", 1, 11, 12, 4, button)
+        for bounds in (side, (20, 40, 100, 100), (-27, 40, 69, 104), (100, 75, 180, 135)):
+            rect.return_value = bounds
+            check("adjacent popup belongs to the opener", menu.current() == (3, 7, 2, bounds), bounds)
+        menu.popup = (3, 7, 2, side)
+        for bounds, capture, before in ((side, 4, set()), (side, 2, {3}), ((200, 100, 260, 150), 2, set()),
+                                        ((-29, 60, 67, 110), 2, set()), ((-110, 40, -14, 104), 2, set())):
+            rect.return_value, info.capture, menu.before = bounds, capture, before
+            try:
+                menu.dismiss()
+            except ValueError:
+                pass
+            check("never dismiss an unrelated popup", not api.PostMessageW.called)
+        rect.return_value, info.capture, menu.before = side, 2, set()
+        try:
+            menu.dismiss()
+        except ValueError:
+            pass
+        check("close the same side popup exactly once",
+              api.PostMessageW.call_count == 1 and api.PostMessageW.call_args.args == (3, 0x100, tk.knobs.ESCAPE, 1))
+        api.PostMessageW.reset_mock()
+        api.IsWindowVisible.side_effect = [True, False]
+        with patch.object(menu, "current", side_effect=[None, menu.popup]):
+            menu.dismiss()
+        check("a transient empty identity check retries only the observation", api.PostMessageW.call_count == 1)
+        api.PostMessageW.reset_mock()
+        api.IsWindowVisible.side_effect = None
+        api.IsWindowVisible.return_value = True
+        for observed in ([(3, 8, 2, side), menu.popup], [None, (4, 7, 2, side), menu.popup], [None] * 4):
+            with patch.object(menu, "current", side_effect=observed):
+                try:
+                    menu.dismiss()
+                except ValueError:
+                    pass
+            check("no Escape after a replacement or an unverified popup", not api.PostMessageW.called)
+
+    # Tk uses the same check mark and native state for both selected kinds.
+    items = (("Wrap lines", True, 18, 0x108, side), ("Fast", True, 19, 0x108, side),
+             ("Slow", True, 20, 0x100, side))
+    offer = tkmenu.Offer(menu.opener, items, time.monotonic() + 45)
+    once = "Activate Wrap lines once in Options"
+    for i, goal in ((0, "Uncheck Wrap lines"), (1, "Turn off Fast"), (1, once), (2, once),
+                    (0, "Activate Wrap lines once in View"), (0, once + " and again")):
+        try:
+            offer.setting(i, goal)
+        except tkmenu.Unconfirmed:
+            check("only the user's exact activation can proceed to approval", True)
+        else:
+            check("only the user's exact activation can proceed to approval", False, (i, goal))
+    check("activation names the exact checked item and opener", offer.setting(0, once) == "activate")
+    cleared = offer._replace(items=(("Wrap lines", True, 18, 0x100, side), *items[1:]))
+    check("only the bound mark can change on readback", offer.cleared(0, cleared)
+          and not offer.cleared(0, offer) and not offer.cleared(0, cleared._replace(opener=(6, "Other")))
+          and not offer.cleared(0, cleared._replace(items=cleared.items[:1])))
 
 
 def menu_checks(t, L, run, where):
@@ -116,9 +187,20 @@ def menu_checks(t, L, run, where):
     def unchanged():
         return until(closed) and t.state()["menu_calls"] == count and t.state()["volume"] == 2
 
+    with patch.object(L.hands, "call", wraps=L.hands.call) as driver:
+        r = run(t, "Choose Slow in Options", json.dumps(dict(do="menu", path=["Options", "Slow"])),
+                'fail "No opener."')
+        check("a missing Tk opener never contacts the foreground menu driver",
+              not any(c.args and c.args[0] in ("invoke_menu", "bring_to_front") for c in driver.call_args_list)
+              and r["status"] == "ask" and unchanged(), r)
     r = select(yes=False)
     check("the actual choice needs approval and No leaves it closed", r["status"] == "declined"
           and len(r["asked"]) == 1 and "Slow" in r["asked"][0] and unchanged(), r)
+    for side in ("right", "left"):
+        t.menu(side)
+        r = select(yes=False)
+        check(f"a popup posted to the {side} is read and closed on No",
+              r["status"] == "declined" and len(r["asked"]) == 1 and unchanged(), r)
     t.menu("danger")
     r = select("Delete all", yes=False)
     check("the question names the destructive leaf, not just Options", r["status"] == "declined"
@@ -144,7 +226,7 @@ def menu_checks(t, L, run, where):
     check("reordered after Yes: no choice", t.state()["menu_case"] == "changed" and unchanged(), r)
     t.menu("normal")
     read = tkmenu.read
-    for how in ("changed", "stop"):
+    def interrupted(how, *request):
         calls = []
         def interrupt(*args):
             items = read(*args)
@@ -156,13 +238,20 @@ def menu_checks(t, L, run, where):
                     return (items[0], ("Slower", *items[1][1:]))
             return items
         with patch.object(tkmenu, "read", interrupt):
-            r = select()
+            return select(*request), len(calls)
+    for how in ("changed", "stop"):
+        r, reads = interrupted(how)
         check(f"{how} during the last OCR read: no Enter and the menu closes",
-              len(calls) == 3 and unchanged() and (how != "stop" or r["status"] == "stopped"), r)
+              reads == 3 and unchanged() and (how != "stop" or r["status"] == "stopped"), r)
 
     r = select("Fast", "Turn on Fast")
     check("an ordinary command is no proof of an unchecked setting", r["status"] == "ask" and not r["asked"] and unchanged(), r)
     t.menu("settings")
+    for word, goal in (("Fast", "Turn off Fast"), ("Wrap lines", "Turn off Wrap lines")):
+        r = select(word, goal)
+        check(f"cannot tell if {word} is a toggle: no activation",
+              r["status"] == "ask" and "toggle" in r["say"] and not r["asked"] and not r["steps"]
+              and r["S"]["wrap"] and r["S"]["speed"] == "Fast" and unchanged(), r)
     for word, goal in (("Wrap lines", "Turn on Wrap lines"), ("Fast", "Choose Fast in Options")):
         r = select(word, goal)
         check(f"already checked: {word} stays checked without running its command",
@@ -177,21 +266,28 @@ def menu_checks(t, L, run, where):
     check("the tick disappeared while planning: no stale success or press",
           r["status"] == "ask" and not r["asked"] and not r["S"]["wrap"] and unchanged(), r)
     t.menu("settings")
-    r = select("Wrap lines", "Turn off Wrap lines", yes=False)
-    check("a checked setting still needs approval to clear", r["status"] == "declined" and len(r["asked"]) == 1
+    once = "Activate Wrap lines once in Options"
+    def warned(r):
+        return len(r["asked"]) == 1 and all(s in r["asked"][0] for s in ("Wrap lines", "Options", "already selected", "once"))
+
+    r = select("Wrap lines", once, yes=False)
+    check("No to activating a selected item", r["status"] == "declined" and warned(r)
           and r["S"]["wrap"] and unchanged(), r)
-    r = select("Wrap lines", "Turn off Wrap lines")
+    r, reads = interrupted("stop", "Wrap lines", once)
+    check("Stop after approval before Enter", r["status"] == "stopped" and warned(r)
+          and reads == 3 and r["S"]["wrap"] and unchanged(), r)
+    r = select("Wrap lines", once)
     count += 1
-    check("uncheck once with a fresh menu read", r["status"] == "done" and len(r["asked"]) == 1
-          and not r["S"]["wrap"] and unchanged(), r)
+    check("activate once with a fresh menu read", r["status"] == "done" and warned(r)
+          and r["S"]["menu"] == "Wrap lines" and not r["S"]["wrap"] and unchanged(), r)
     r = select("Wrap lines", "Turn off Wrap lines")
     check("no check mark does not authorize another press", r["status"] == "ask"
           and not r["asked"] and not r["S"]["wrap"] and unchanged(), r)
     t.menu("locked")
-    r = select("Wrap lines", "Turn off Wrap lines")
+    r = select("Wrap lines", once)
     count += 1
     check("callback changed the picture but not the setting: no retry or success",
-          r["status"] == "unproven" and len(r["asked"]) == 1 and r["S"]["wrap"] and unchanged(), r)
+          r["status"] == "unproven" and warned(r) and r["S"]["wrap"] and unchanged(), r)
     t.menu("normal")
     for word in ("Slow", "Fast"):
         r = select(word)
@@ -205,6 +301,7 @@ def menu_checks(t, L, run, where):
 def main():
     desk.aside.unseen()
     launch_checks()
+    popup_checks()
     h, eyes, asked, says = Hands("tklab"), Eyes(Reader()), [], [True]; h.call("set_agent_cursor_enabled", enabled=False)
     L = TerpPilot(h, None, lambda what, chosen: asked.append(what) or says[0], lambda k, **f: "-v" in sys.argv and print("     ", k, str(f)[:300], flush=True))
     def run(t, goal, *answers, yes=True):

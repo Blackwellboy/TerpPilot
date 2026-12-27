@@ -1100,6 +1100,26 @@ def changes(before, now):
 
 
 LOCAL_TURNS = object()         # the local caller can continue while the work advances
+MENU_DIALOG = object()         # read the same window again before planning anything for its dialog
+
+
+def menu_dialog(menu):
+    """A modal opened by this choice can leave the Tk client picture unchanged.
+    None means the window is blocked but we can't attribute the popup.
+    popups() alone can include unowned windows on the same thread."""
+    hwnd = menu.hwnd
+    if native.u.IsWindowEnabled(hwnd) or not native.u.IsWindow(hwnd):
+        return False
+    boxes = native.popups(hwnd)
+    if not menu.sent or hwnd not in menu.before or len(boxes) != 1 or boxes[0] in menu.before:
+        return None
+    box = boxes[0]
+    if (native.home(box) == hwnd and native.kind(box) in ("#32770", tk.KIND)
+            and native.kind(hwnd) == tk.KIND and native.u.IsWindowEnabled(box)
+            and all(native.u.IsWindowVisible(h) and gaming.owner(h) == menu.pid and tkmenu.thread(h) == menu.tid
+                    for h in (hwnd, box)) and not native.u.IsWindowEnabled(hwnd)):
+        return True
+    return None
 
 
 class TerpPilot:
@@ -1852,9 +1872,11 @@ class TerpPilot:
                 return window.read().signature(step), has() and window.look().painted and window.sight.around(window)
             return (window.look if has() else window.read)().describe(), window.text, [(r.get("selected"), r.get("enabled")) for r in window.rows.values()]       # the last: of a very full window not every line is described
         what = None if flow else self.risk(step, window) or self.struck(step, window) or step.get("careful")     # careful: an add-on knows that this one needs a yes
-        if menu_offer and not what:
-            verb = "Uncheck" if setting == "clear" else "Choose"
-            what = f'{verb} "{step["path"][0]}" in "{row["label"]}"'
+        if menu_offer and setting == "activate":
+            action = f'Activate "{step["path"][0]}" once in "{row["label"]}"? It is already selected. This may run its command without clearing the selection.'
+            what = f"{what} {action}" if what else action
+        elif menu_offer and not what:
+            what = f'Choose "{step["path"][0]}" in "{row["label"]}"'
         if anew and not what:                       # it asked before, so by now it is about something else
             raise Stop("the window changed while waiting for approval, so the approval was dropped")
         if what and page and do == "click" and not painted:
@@ -1994,8 +2016,8 @@ class TerpPilot:
         if menu_offer or discover:
             # No foreground fallback for a Tk menu. This also covers stale
             # painted rows, a changed offer and indeterminate key delivery.
-            r = self.knob(tkmenu.Menu(window, row, lambda: check(final=True), menu_offer, choice,
-                                      clear=setting == "clear").press)
+            menu = tkmenu.Menu(window, row, lambda: check(final=True), menu_offer, choice, activate=setting == "activate")
+            r = self.knob(menu.press)
             if isinstance(r["back"], tkmenu.Offer):
                 stir()
                 done(None)
@@ -2046,6 +2068,10 @@ class TerpPilot:
                 self.led, self.offers = True, r["back"]
                 self.told.append("In that menu: " + ", ".join(p[-1] + " (on)" * (p[-1] in window.ticks) for p in r["back"]))
         elif do == "menu":
+            # A native menu bar could already handle the exact path above.
+            # A missed painted opener must not become a foreground command.
+            if native.kind(window.at["window_id"]) == tk.KIND:
+                raise tkmenu.Unconfirmed("I couldn't read that menu. Please show me the menu button again.")
             menus = {e.get("label") for e in window.rows.values() if e["role"] == "MenuItem"}
             with native.keep_focus(window.at["window_id"], lambda **at: self.hands.call("bring_to_front", **at)) as focus:
                 r = self.hands.call("invoke_menu", **window.at, path=step["path"])
@@ -2122,9 +2148,20 @@ class TerpPilot:
         self.served += do == "scroll" and bool(page or slid)      # it was seen to move
         if do == "click" and page and row and (row.get("role") in proof.OPENS or row.get("role") == "Button" and not envelope.commits(str(name or ""))):       # whether it opened is seen by the address, see arrived()
             self.leads = press
+        dialog = False
         if watch:                                   # the picture has to change, or nothing came of it
             box = do == "click" and row["role"] == "Edit"       # the cursor may have been in it already; whether typing works is seen then
+            if menu_offer:
+                check(final=True)
             saw = watch.after(window, before, row["box"] if painted else None, .4 if box else 1.2)
+            if menu_offer:
+                check(final=True)
+                dialog = menu_dialog(menu)
+                check(final=True)
+                if dialog is None:
+                    raise tkmenu.Unconfirmed("I tried that menu item once but couldn't confirm what opened.")
+                if dialog:
+                    saw = "elsewhere"
             self.served += saw == "here" and do != "set"        # what was written still has to be read
             if press:
                 press.sure = bool(saw)
@@ -2136,6 +2173,8 @@ class TerpPilot:
             self.first = self.first or round(1000 * (time.perf_counter() - self.began - self.waited))
         if press:
             self.follow(save, press)
+        if dialog:
+            return MENU_DIALOG
 
     def redrawn(self, step):
         """Filling in one box can make a site draw its whole form anew. The step with the number that its control has now, if that is certain, or the step as it is."""
@@ -3526,6 +3565,8 @@ class TerpPilot:
                             pin["discover"] = True
                         try:
                             revealed = self.act(step, self.window, meant, **pin)
+                            if revealed is MENU_DIALOG:
+                                ending = dict(do="look")    # don't run old steps in a newly opened dialog
                             if isinstance(revealed, tkmenu.Receipt):
                                 self.drop()
                                 return finish("done", revealed.text)
