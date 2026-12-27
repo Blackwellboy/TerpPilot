@@ -2717,7 +2717,16 @@ class Session:
     def called_off(self, text, began):
         """"Cancel that and go home": what is running ends now, and this gives his new words. "" if there are none, None if he takes nothing back.
         Once for each time he says it: two listeners write it down, and by the time the slower one has it the new request may be running."""
-        rest = words.called_off(text, self.active or self.his_part() or self.off[1], bool(self.pending))
+        doing = self.active or self.his_part() or self.off[1]
+        heard = text
+        # "Win this game of chess" contains no "play" for the usual same-work check.
+        # Match only the whole stop clause. "Stop playing music" still belongs to media.
+        if doing and not self.pending and (game := re.fullmatch(
+                r"(?i)(?:please\s+)?stop\s+(?:playing(?:\s+chess)?|(?:this|the)\s+game)"
+                r"(?:\s+(?:now|please))?[.,!]*\s*(?:(and|then)\s+(.+)|an\s+open\s+.+)?", text.strip())) and horizon.chess(doing, None, ()):
+            # A misheard join ("an open ...") is enough to stop, never to infer a new action.
+            heard = "Stop " + game[1] + " " + game[2] if game[1] else "Stop"
+        rest = words.called_off(heard, doing, bool(self.pending))
         done = self.off[0] > began              # the voice service's words were faster
         if rest is None or not (done or self.running(text)):
             return None

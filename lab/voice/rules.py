@@ -1475,6 +1475,22 @@ def steer_game():
     s.terppilot.live_task, s.terppilot.gone = LiveTask(s.epoch), lambda: False
     return s
 
+def stop_playing_the_active_game():
+    for text, expected in (("Stop playing.", []), ("Stop this game!", []),
+                           ("Stop playing and open Notepad.", ["open Notepad."]),
+                           ("Stop playing chess, then open Calculator.", ["open Calculator."]),
+                           ("Stop playing an open notepad.", [])):
+        s = steer_game()
+        part(s, text); hand(s, text); hear(s, text)
+        if not s.terppilot.halted or [job[1] for job in s.jobs.queue] != expected: return False
+    for text in ("Stop playing music.", "Don't stop playing.", 'Type "Stop playing."', "Stop playing after this move."):
+        s = steer_game()
+        if s.called_off(text, time.perf_counter()) is not None or s.terppilot.halted: return False
+    s = steer_game()
+    s.active = "Finish filling the form."
+    return s.called_off("Stop playing.", time.perf_counter()) is None and not s.terppilot.halted
+
+
 def live_feedback_is_not_a_job():
     s = steer_game()
     now = time.perf_counter()
@@ -2532,7 +2548,7 @@ TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, off
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
 TESTS += (pace_and_a_constraint_in_one_breath,)
-TESTS += (punctuation_only_final_finishes_its_own_direction,)
+TESTS += (punctuation_only_final_finishes_its_own_direction, stop_playing_the_active_game)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":
