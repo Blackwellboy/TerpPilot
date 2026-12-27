@@ -150,30 +150,52 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         return plan.dropLast().map { $0.action == "write" && t.first!.isNumber ? Move(action: $0.action, control: $0.control, text: end.replace($0.text, "")) : $0 } + [Move(action: "write", control: b.name, text: t), plan.last!]
     }
 
+    /// Whole labels beat a shared word such as "Project" or "pdf".
+    private static func mentions(_ label: String, in goal: String) -> Bool {
+        let name = Words.joined(label)
+        return !name.isEmpty && " \(Words.joined(goal)) ".contains(" \(name) ")
+    }
+    private static let filename = Rule(#"[\p{L}\p{N}_-]\.[a-z][a-z0-9]{0,11}\b"#, .caseInsensitive)
+
     /// A page can have hundreds of links, and reading them takes seconds. The ones that the words are about, and the first of the rest.
     static func near(_ all: [Control], _ goal: String, _ most: Int = 40) -> [Control] {
         guard all.count > most else { return all }
-        let about = marks(goal), hits = Set(all.filter { akin(marks($0.name), about) }.prefix(most * 5 / 8).map(\.id)), more = Set(all.filter { !hits.contains($0.id) }.prefix(most - hits.count).map(\.id))
-        return all.filter { hits.contains($0.id) || more.contains($0.id) }
+        let about = marks(goal)
+        let exact = all.filter { mentions($0.name, in: goal) }
+        let related = all.filter { akin(marks($0.name), about) }
+        var kept = Set(exact.prefix(most).map(\.id))
+        for item in related where kept.count < most * 5 / 8 { kept.insert(item.id) }
+        for item in all where kept.count < most { kept.insert(item.id) }
+        return all.filter { kept.contains($0.id) }
     }
     private static let there = Rule(#"^(?:(?:please|can you|could you|now|then|terp|hey|ok|okay),? )*(?:go(?: back)? to|open(?: up)?|show me|take me to|bring me to|bring up|switch(?: over)? to|get me to) (.+?)[.!]*$"#, .caseInsensitive)
     /// "Take me to my notifications", and one single thing here is called something like that: this needs no model.
     static func only(_ goal: String, _ all: [Control], _ windows: [Window]) -> [String: Any]? {
         guard !joins.has(goal), let t = there.full(goal)?[1] else { return nil }
         let want = marks(t).subtracting(["list", "section", "app", "screen", "menu", "site", "website"]).filter { Int($0) == nil }; guard !want.isEmpty, want.count < 5 else { return nil }
-        func hit(_ name: String) -> Bool { let n = marks(name); return want.allSatisfy { w in akin([w], n) } }
+        func hit(_ name: String) -> Bool {
+            let n = marks(name)
+            if filename.has(t) && filename.has(name) && !mentions(name, in: t) { return false }
+            return want.allSatisfy { w in akin([w], n) }
+        }
         let c = all.filter { ["button", "link", "tab"].contains($0.kind) && hit($0.name) }, w = windows.filter { !$0.here && hit($0.name) }
         if c.count == 1, w.isEmpty { return ["do": "click", "id": c[0].id] }
         return w.count == 1 && c.isEmpty ? ["do": "window", "window": w[0].number, "say": "Here it is."] : nil
     }
 
     /// What is wrong with a plan, before any of it runs. The small model likes to walk through a window button by button when it did not understand.
-    static func odd(_ plan: [Move], _ goal: String, _ said: String) -> String? {
+    static func odd(_ plan: [Move], _ goal: String, _ said: String, controls: [Control] = []) -> String? {
         let about = marks(goal + " " + said), whole = Words.joined(goal + " " + said).replacingOccurrences(of: " ", with: "")
         var stray = 0, fits = 0
         for m in plan {
             switch m.action {
             case "press button", "select row", "tick", "write", "choose", "switch window", "menu":
+                if (m.action == "select row" || m.action == "press button") && filename.has(goal) {
+                    let name = pick(m.control, m.action, controls)?.name ?? m.control
+                    if filename.has(name) && !mentions(name, in: goal) {
+                        return "The selected file does not match the name in the request."
+                    }
+                }
                 // A single word is no text to write somewhere, unless the box is called that.
                 if akin(marks(m.control + (m.action == "write" && Words.clean(goal).count < 3 ? "" : " " + m.text)), about) { fits += 1; continue }
                 // "Tell the warehouse ...": once the note is written, the button may have a name of its own.
@@ -252,7 +274,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     }
 
     private static let heading = Rule(#"^Window: \"((?:[^\"\\]|\\.)*)\""#, .anchorsMatchLines)
-    private static let refers = Rule(#"\b(?:it|that|this|there|one|them|those|yes|yeah|sure)\b"#, .caseInsensitive)
+    private static let refers = Rule(#"\b(?:it|its|that|this|there|one|them|their|these|those|yes|yeah|sure|repeat|previous (?:answer|reply)|last (?:answer|reply)|you (?:just )?(?:say|said|tell|told|mention|mentioned|mean|meant))\b"#, .caseInsensitive)
     /// "Yes, go to it" is about what was said last. Any other request speaks for itself.
     static func before(_ prompt: String, _ goal: String) -> String {
         guard marks(goal).isEmpty || refers.has(goal), let r = prompt.range(of: "\nRecent talk (oldest first): ") else { return "" }
@@ -291,10 +313,18 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         var lines = text.components(separatedBy: "\n")
         guard lines.count > 1 else { return text }   // never split a literal instruction
         let want = marks(goal), seen = windows(text)
-        let labels = Set(near(controls(text), goal, 14).map(\.id))
-        let named = seen.filter { akin(marks($0.name), want) }
-        let other = seen.filter { !named.contains($0) }
-        let kept = Set((named + other).prefix(3).map(\.number))
+        let offered = near(controls(text), goal, 14)
+        let labels = Set(offered.map(\.id))
+        let exact = Set(offered.filter { mentions($0.name, in: goal) }.map(\.id))
+        // A window's app often occurs in every candidate. Rank its document
+        // independently, then keep the original desktop order in the prompt.
+        let ranked = seen.enumerated().map { index, window in
+            let specific = marks(window.title).subtracting(marks(window.app))
+            let score = (mentions(window.title, in: goal) ? 1_000 : 0)
+                + 10 * specific.intersection(want).count + (akin(marks(window.name), want) ? 1 : 0)
+            return (index: index, number: window.number, score: score)
+        }.sorted { a, b in a.score == b.score ? a.index < b.index : a.score > b.score }
+        let kept = Set(ranked.prefix(3).map(\.number))
         let said = before(text, goal)
         var priorities = [[Int]](repeating: [], count: 5)
         for i in lines.indices {
@@ -303,13 +333,16 @@ public final class AppleBrain: Brain, @unchecked Sendable {
             if line.hasPrefix("Recent talk") {
                 guard !said.isEmpty else { continue }
                 lines[i] = "Recent talk (oldest first): " + said.json
-                priorities[3].append(i)
+                priorities[0].append(i)
             } else if let m = listed.find(line), let id = Int(m[1] ?? "") {
                 guard labels.contains(id) else { continue }
                 let important = akin(marks(m[3] ?? ""), want) || m[2] == "field" || m[2] == "area"
-                priorities[important ? 2 : 4].append(i)
+                priorities[exact.contains(id) ? 0 : (important ? 2 : 4)].append(i)
             } else if let m = open.find(line), let id = Int(m[1] ?? "") {
-                if kept.contains(id) { priorities[2].append(i) }
+                if kept.contains(id) { priorities[0].append(i) }
+            } else if line == "Open windows:" && !kept.isEmpty {
+                // The schema reader needs this header as well as the selected rows.
+                priorities[0].append(i)
             } else if i == 0 || Self.goal.has(line) || line.hasPrefix("This part was done")
                         || line.hasPrefix("The user explicitly asked to continue")
                         || line.hasPrefix("Selected text") || line.hasPrefix("Selected in it:") {
@@ -424,7 +457,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 // Nothing has run yet, so it may think again, once.
                 let title = Self.heading.find(q)?[1] ?? ""
                 plan = Self.told(Self.timed(plan, bare, near), bare)
-                func wrong(_ p: [Move]) -> String? { Self.odd(p, bare, said) ?? Self.left(p, bare, title).map { "it leaves out “\($0)”" } }
+                func wrong(_ p: [Move]) -> String? { Self.odd(p, bare, said, controls: all) ?? Self.left(p, bare, title).map { "it leaves out “\($0)”" } }
                 if let why = wrong(plan), Self.joins.has(bare) || why == Self.half || why.hasPrefix("it leaves out"), first.size < 4_000 {          // for a short request it is quicker to ask the user
                     plan = try await Self.fitting { less in
                         if less { return try await think(true, why).plan }
@@ -432,7 +465,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                     }
                     plan = Self.told(Self.timed(plan, bare, near), bare)
                 }
-                out = Self.odd(plan, bare, said) != nil ? [["do": "ask", "say": "I am not sure what you mean by “\(bare.cut(60))”. Can you say it another way?"]]
+                out = Self.odd(plan, bare, said, controls: all) != nil ? [["do": "ask", "say": "I am not sure what you mean by “\(bare.cut(60))”. Can you say it another way?"]]
                     : Self.left(plan, bare, title).map { [["do": "ask", "say": "I did nothing yet, because I would have left out “\($0)”. Can you say it another way, or in two parts?"]] } ?? Self.lines(plan, all, open)
             }
             let lines = out.map { Step($0).description }.joined(separator: "\n") + "\n"

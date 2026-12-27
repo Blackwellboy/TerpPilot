@@ -49,6 +49,81 @@ import Testing
         #expect(kept.count <= 14 && kept.contains { $0.id == 25 && $0.name == "Subject" })
     }
 
+    @Test func aDocumentTitleBeatsEarlierWindowsOfTheSameApp() {
+        let goal = "Go to Project Canary in Notes"
+        let open = (1...9).map { n in
+            let title = n == 8 ? "Project Canary" : "Project \(n)"
+            return "\(n). \"Notes\" \(title.json)"
+        }
+        let prompt = "Goal: \(goal.json)\nOpen windows:\n" + open.joined(separator: "\n")
+        let retry = AppleBrain.reduced(prompt, goal: goal)
+        let kept = AppleBrain.windows(retry)
+        #expect(retry.count < prompt.count && kept.count <= 3)
+        #expect(kept.contains { $0.number == 8 && $0.title == "Project Canary" })
+        #expect(kept.map(\.number) == kept.map(\.number).sorted())
+    }
+
+    @Test func aRetryCannotAnswerWhatDidYouJustSayWithoutTheAnswer() {
+        let goal = "What did you just say?"
+        let lines = ["user: What was the deadline?", "assistant: Friday at noon."].map(\.json)
+        let noise = (1...60).map { "Other text \($0)" }.joined(separator: "\n")
+        let prompt = "Goal: \(goal.json)\nRecent talk (oldest first): " + lines.joined(separator: ", ") + "\n" + noise
+        let retry = AppleBrain.reduced(prompt, goal: goal)
+        #expect(retry.count < prompt.count)
+        #expect(retry.contains("assistant: Friday at noon."))
+        #expect(AppleBrain.before(retry, goal).contains("user: What was the deadline?"))
+    }
+
+    @Test func aLateExactFilenameOutranksSiblingsOnRetry() {
+        let filename = "Project Canary.pdf", goal = "Select Project Canary.pdf"
+        var rows = (1...14).map { Row(id: $0, kind: .row, label: "Project \($0).pdf") }
+        rows.append(Row(id: 15, kind: .row, label: filename))
+        let view = Pilot.describe(Fake(rows), goal: goal, room: 6_000)
+        let prompt = "Goal: \(goal.json)\n\n\(view)\nOpen windows:\n(none)"
+        let all = AppleBrain.planningContext(prompt).controls
+        let retry = AppleBrain.reduced(prompt, goal: goal)
+        let offered = AppleBrain.controls(retry)
+        #expect(all.count == 15 && retry.count < prompt.count && offered.count <= 14)
+        #expect(offered.contains { $0.id == 15 && $0.kind == "row" && $0.name == filename })
+
+        // Resolve against the original read, as the planner does after generating a move.
+        let exact = AppleBrain.Move(action: "select row", control: filename)
+        #expect(AppleBrain.odd([exact], goal, "") == nil)
+        let step = AppleBrain.lines([exact], all).first
+        #expect(step?["do"] as? String == "click" && step?["id"] as? Int == 15)
+        let sibling = AppleBrain.Move(action: "select row", control: "Project 1.pdf")
+        #expect(AppleBrain.odd([sibling], goal, "") != nil)
+        let one = AppleBrain.Control(id: 1, kind: "row", name: "Project 1.pdf", on: false)
+        let vague = AppleBrain.Move(action: "select row", control: "Project")
+        #expect(AppleBrain.odd([vague], goal, "", controls: [one]) != nil)
+        let link = AppleBrain.Control(id: 2, kind: "link", name: "Project 1.pdf", on: false)
+        #expect(AppleBrain.only("Open Project 11.pdf", [link], []) == nil)
+    }
+
+    @Test func aPlannerFollowUpCannotRetryWithoutTheDocumentItRefersTo() async throws {
+        enum Problem: Error { case exceededContextWindowSize }
+        let goal = "What is its deadline?"
+        let talk = ["user: Summarize Project Canary.pdf", "assistant: It describes the migration."].map(\.json)
+        let rows = (1...24).map { Row(id: $0, kind: .button, label: "Option \($0)") }
+        let view = Pilot.describe(Fake(rows), goal: goal, room: 6_000)
+        let prompt = "Goal: \(goal.json)\nRecent talk (oldest first): " + talk.joined(separator: ", ")
+            + "\n\n\(view)\nOpen windows:\n(none)"
+        var seen: [String] = []
+        do {
+            _ = try await AppleBrain.answering(prompt, plans: true) { text in
+                seen.append(text)
+                if seen.count == 1 { throw Problem.exceededContextWindowSize }
+                return "No deadline is visible."
+            }
+            #expect(seen.first == prompt && seen.count == 2)
+            let retry = try #require(seen.last)
+            #expect(retry.count < prompt.count && retry.hasPrefix("Goal: \(goal.json)\n"))
+            #expect(retry.contains("user: Summarize Project Canary.pdf"))
+        } catch is Down {
+            #expect(seen == [prompt])
+        }
+    }
+
     @Test func theAnswerPromptKeepsTheQuotedQuestionAndSelection() {
         let goal = "What does \"net\" mean here?"
         let selection = "Net amount: €9.50"
