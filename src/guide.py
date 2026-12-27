@@ -167,6 +167,14 @@ TEXT_ONLY = "This guide is text-only. Open a view with named controls, or choose
 NO_PICTURE = "I couldn't place a pointer from this window. Try a view with named controls."
 
 
+def usable(row, title):
+    """A sparse window can still list an unnamed field or button by id."""
+    if row.get("label"):
+        return row["role"] != "Text" and row["label"] not in CAPTION and row["label"] != title
+    return row["role"] in {"Edit", "ComboBox", "Spinner", "Button", "SplitButton", "CheckBox", "RadioButton",
+                           "Hyperlink", "MenuItem", "TabItem", "ListItem", "DataItem", "TreeItem"}
+
+
 class Mind:
     """A brain on a thread of its own: one question at a time, and of those waiting only the newest."""
     one = dict(deep=threading.Lock(), fast=threading.Lock())        # a new guide waits until the brain has finished its answer to the last one
@@ -721,9 +729,7 @@ class Lesson:
             key, self.wanted = (self.turn, self.n, self.asks, mind.kind, mode, s), self.n
             if mind is self.mind:
                 self.asked = key
-            if not shot and (picture or v.blind and not any(
-                    r.get("label") and r["label"] not in CAPTION and r["label"] != v.title and r["role"] != "Text"
-                    for r in v.rows.values())):
+            if not shot and (picture or v.blind and not any(usable(r, v.title) for r in v.rows.values())):
                 self.post("line", (key, None))
                 return key, None, None
             what = what if at == self.n else self.what
@@ -740,10 +746,15 @@ class Lesson:
     def shot(self, size):
         return native.photo(self.host.hands, self.sight.at, size)
 
+    def no_picture(self, mode):
+        self.finish(TEXT_ONLY if mode == "text" else NO_PICTURE, False)
+
     def hear(self, key, raw):
         """Coordinates belong only to this answer's picture, never to a predicted future step."""
         if not self.open or key and key[0] != self.turn:
             return
+        if raw and raw.get("stuck") and key != self.asked:
+            return  # The fast reader can suggest a control, but only the current deep reader can give up.
         mode = key[-2] if key and len(key) == 6 else "text"
         if raw is None or raw.get("at") or raw.get("look"):
             if key != self.asked or not key or key[1] != self.n:
@@ -752,7 +763,7 @@ class Lesson:
                 if raw and raw.get("on") is not None:
                     raw = dict(raw, at=None, look=False)
                 else:
-                    return self.finish(TEXT_ONLY if mode == "text" else NO_PICTURE, False)
+                    return self.no_picture(mode)
         if isinstance(raw.get("then"), dict) and raw["then"].get("at"):
             later = raw["then"]
             raw = dict(raw, then=None if later.get("on") is None else dict(later, at=None))
@@ -986,7 +997,9 @@ class Lesson:
         if not s:
             return self.arrive(now)
         new = self.glimpse()
-        if new and self.last and self.differs(new, self.thumb) and not self.differs(new, self.last):
+        if new and self.thumb is None:           # the conversation may have been renewing when this step appeared
+            self.thumb = new
+        elif new and self.last and self.differs(new, self.thumb) and not self.differs(new, self.last):
             self.thumb = self.last = new
             self.look()
             return self.other(s, "maybe")

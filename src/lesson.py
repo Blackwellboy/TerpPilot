@@ -539,6 +539,14 @@ class Played(guide.Lesson):
         self.turn, self.tells = self.turn + 1, True
         self.think(what)
 
+    def no_picture(self, mode):
+        """Only the optional pointer is missing. He can still follow the recorded instruction."""
+        if self.i >= self.of:
+            return super().no_picture(mode)
+        self.lost = False
+        if not self.step:
+            self.cannot()
+
     def reply(self, key, raw):
         if not self.open or key and key[0] != self.turn:
             return

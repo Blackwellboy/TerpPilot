@@ -185,6 +185,78 @@ def test_guide_pictures():
             L.mind.ask(None)
 
 
+def test_guide_recovery():
+    """Deliver replies in a fixed order, including a late fast answer and a gap between providers."""
+    from types import SimpleNamespace as Bag
+    from unittest.mock import patch
+    guide, spoken, shown, captures = lesson.guide, [], [], []
+    client = Bag(real=None)
+    host = Bag(brain=lambda kind: client, s=Bag(asking=threading.Lock()), say=lambda line, **kw: spoken.append(line),
+               log=lambda *a, **kw: None, push=lambda **kw: None)
+    fast = Bag(kind="fast", target=Bag(sees=False), briefed=None)
+    deep = Bag(kind="deep", target=Bag(sees=True), briefed=None)
+
+    def start(saved=False):
+        with patch.object(threading.Thread, "start"):
+            g = lesson.Played(host, lesson.parsed(json.dumps(good())), None) if saved else guide.Lesson(host, "Save", None)
+        g.mind, g.spare, g.looked = deep, fast, g.since
+        g.sight = Bag(blind=False, title="Editor", rows={}, describe=lambda: "Editor")
+        g.shot = lambda size: captures.append(size) or "picture"
+        g.show = lambda s, r, aside="": shown.append((r, s.at))
+        spoken.clear(); shown.clear(); captures.clear()
+        return g
+
+    g = start()
+    early, _, _ = g.question(fast, "", False, 1)
+    g.hear(early, dict(stuck="Not listed."))
+    image, _, _ = g.question(deep, "", True, 1)
+    g.hear(early, dict(stuck="Not listed."))
+    g.hear(image, dict(at=[1, 2, 3, 4]))
+    ok("a fast text-only miss cannot cancel the visual answer", g.open and shown == [(None, [1, 2, 3, 4])] and not spoken)
+    g.hear(image, dict(stuck="Not visible."))
+    ok("the current deep answer can still end the guide", not g.open and spoken == ["Not visible."])
+
+    g = start()
+    s = guide.Step(dict(at=[1, 2, 3, 4]))
+    s.shown = g.looked
+    g.thumb = g.last = g.glimpse()  # host.Mind.real was cleared just after the visual answer
+    with patch.object(g, "glimpse", side_effect=[1, 1, 2, 2]), patch.object(g, "differs", side_effect=lambda a, b: a != b), \
+            patch.object(g, "look"), patch.object(g, "other") as changed:
+        for tick in range(1, 4):
+            g.watch_picture(s, s.shown + tick)
+        ok("the first restored frame is only a baseline", not captures and g.thumb == 1 and not changed.called)
+        g.watch_picture(s, s.shown + 4)
+        ok("the next settled change is checked once", changed.call_count == 1 and changed.call_args == ((s, "maybe"), {}))
+
+    g = start()
+    deep.target.sees = False
+    edit = dict(id=7, role="Edit", label="", value="Draft")
+    g.sight.blind, g.sight.rows = True, {7: edit}
+    g.sight.describe = lambda: '[7] edit "" = "Draft"'
+    key, text, picture = g.question(deep, "", False, 1)
+    if text:
+        g.hear(key, dict(on=7, act="type"))
+    ok("an unnamed edit still has a real id in a sparse window", text and "[7]" in text and not picture and not captures and shown == [(edit, None)])
+    g.sight.rows = {7: dict(edit, role="Pane"), 8: dict(id=8, role="Button", label="Close")}
+    _, text, _ = g.question(deep, "", False, 1)
+    ok("a bare pane and the window frame alone are not usable controls", not text and not captures)
+
+    for visual, command in ((True, "next"), (False, "skip"), (False, "stop")):
+        g = start(saved=True)
+        deep.target.sees = visual
+        g.lost, g.sight.blind = True, True
+        g.shot = lambda size: captures.append(size)
+        key, text, picture = g.question(deep, "", False, 1)
+        kind, payload = g.inbox.popleft()
+        g.hear(*payload)
+        ok(f"no picture leaves the saved instruction available for {command}", kind == "line" and not text and not picture
+           and captures == ([1500] if visual else []) and g.open and not shown and len(spoken) == 1
+           and 'Press "New letter"' in spoken[0] and "next" in spoken[0] and "skip" in spoken[0])
+        g.order(command)
+        g.hear(key, dict(at=[1, 2, 3, 4]))
+        ok(f"{command} wins over a late pointer", not shown and (not g.open if command == "stop" else g.open and g.i == 1))
+
+
 # ---- the whole session, with a scripted brain ----------------------------------------
 def test_session():
     import forget_test as f
@@ -225,7 +297,7 @@ if __name__ == "__main__":
         if PAGE:
             import lesson_page; lesson_page.run(ok, sys.argv)
         else:
-            for part in (test_file, test_match, test_lines, test_guide_pictures, test_session):
+            for part in (test_file, test_match, test_lines, test_guide_pictures, test_guide_recovery, test_session):
                 try: part()
                 except Exception: import traceback; traceback.print_exc(); ok(part.__name__ + " ran to its end", False)
     finally: shutil.rmtree(HOME, ignore_errors=True)
