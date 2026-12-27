@@ -43,8 +43,12 @@ class Out:
 
 def setup(role):
     """The parts in force while the spare has this role, or nothing when all is as usual."""
-    held = [r for r, o in list(OUT.items()) if o.holds()]
-    return {**parts.now(), **{r: parts.now()["spare"] for r in held}} if role in held else None
+    held = {r: o for r, o in list(OUT.items()) if o.holds()}
+    if role not in held:
+        return None
+    # A retry cannot enable pictures. Keep the restriction per role and the spare unchanged for gave_up().
+    text_only = frozenset(r for r, o in held.items() if not o.usual.get("sees", True))
+    return {**parts.now(), **{r: o.spare for r, o in held.items()}, "_text_only": text_only}
 
 
 def why(e):
