@@ -168,6 +168,7 @@ enum DoctorChecks {
         let p = t.prefs, active = t.shortcut
         var f = await Task.detached { await facts(p, shortcut: active != nil, own: true) }.value
         if let active { f.shortcutName = active }
+        f.dictation(preferred: t.prefs.penShortcut, active: t.penShortcutIndex)
         return Doctor.checks(f)
     }
     /// So that "is everything working?" can be answered.

@@ -3,6 +3,18 @@ import Testing
 @testable import TerpCore
 
 @Suite struct HandsPaneTests {
+    @Test func partialAccessDoesNotMeanThatNothingIsAllowed() {
+        let pane = HandsPane.name(27, 3)
+        #expect(HandsPane.summary(.all, pane) == "Allowed")
+        #expect(HandsPane.summary(.some, pane).contains("selected apps"))
+        #expect(HandsPane.summary(.none, pane).contains(pane))
+        #expect(HandsPane.summary(.none, HandsPane.name(26, 0)).contains("Accessibility"))
+        let limited = HandsPane.blockedDictation(.some, pane)
+        #expect(limited.contains("Choose Apps") && limited.contains(pane))
+        #expect(!limited.contains("Override System Protections"))
+        #expect(!HandsPane.blockedDictation(.none, pane).contains("Choose Apps"))
+        #expect(!HandsPane.blockedDictation(.all, pane).contains("Allow TerpPilot"))
+    }
     @Test func theNameFollowsTheSystem() {
         for v in [(26, 0), (26, 5)] { #expect(HandsPane.name(v.0, v.1) == "Accessibility") }
         for v in [(27, 0), (27, 2)] { #expect(HandsPane.name(v.0, v.1) == "Device Control and Data Access") }
