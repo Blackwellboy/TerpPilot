@@ -2,27 +2,48 @@ name: Something does not work
 description: Setup trouble, a wrong action, a crash
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Review your report before posting. Remove names, addresses, paths, keys and private text. Leave out transcripts, recordings and files from `data/`.
   - type: textarea
     id: what
     attributes:
       label: What did you say or do, and what happened?
-      description: And what should have happened. If it pressed something wrong, name the app or website.
+      description: What did you expect instead? Include the app and model if you know them.
       placeholder: |
         I said "open my notifications" on GitHub. It opened a new tab instead.
     validations: { required: true }
   - type: dropdown
+    id: platform
+    attributes:
+      label: Where are you running TerpPilot?
+      options: [Windows, macOS, Linux preview (next), Other]
+    validations: { required: true }
+  - type: dropdown
     id: brain
     attributes:
-      label: What does it run on?
-      options: [Claude plan, ChatGPT plan, A model on my PC, An API key, It is not set up yet]
+      label: Which brain did you choose?
+      options:
+        - Claude plan (Claude Code)
+        - ChatGPT plan (Codex)
+        - On this Mac (Apple Intelligence)
+        - Antigravity on Mac (Gemini and other models)
+        - A local model
+        - An API key or another model server
+        - Short commands only
+        - It is not set up yet
+        - Other or unsure
     validations: { required: true }
   - type: textarea
     id: doctor
     attributes:
-      label: The report
-      description: "In TerpPilot's folder: .venv\\Scripts\\python src\\doctor.py --report. It leaves out names, folders, addresses and keys; look it over all the same. If setup did not get that far, paste the last lines it showed."
+      label: The report (optional)
+      description: |
+        - **Windows**. In TerpPilot's folder, run `.venv\Scripts\python src\doctor.py --report`.
+        - **Mac**. In TerpPilot's **Settings**, under **Is everything working?**, choose **Copy report**.
+        - **Linux preview**. In the `linux/` folder on `next`, run `./terppilot doctor --report`.
+
+        If the Mac app won't open and it's in Applications, try `/Applications/TerpPilot.app/Contents/MacOS/TerpPilot --doctor --report` in Terminal. Terminal can't verify the app's permissions.
+
+        No report? Give your OS and TerpPilot versions if known and the last error message, with private details removed.
       render: text
-    validations: { required: true }
-  - type: markdown
-    attributes:
-      value: Please leave out keys, passwords and private text. Files in `data/` can hold what you said and what was on your screen.
