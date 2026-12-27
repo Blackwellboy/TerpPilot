@@ -81,7 +81,7 @@ def change(command: str, args: List[str], *, remove: bool = False) -> List[str]:
     except OSError as e:
         raise ConnectError(f"omp: I could not write there ({e.__class__.__name__})") from e
     if remove:
-        return ["OMP is disconnected." if there or after != before else "OMP was not connected."]
+        return ["OMP is disconnected, also in sessions that are open. The tools go from those when you open them again." if there or after != before else "OMP was not connected."]
     return [f"Messages to OMP: {'updated' if there and there != ours else 'ready' if there else 'connected'}.",
             f"TerpPilot's tools in OMP: {'ready' if after == before else 'connected'}. They stay off until you switch on \"Let other agents use this PC\" in TerpPilot's settings.",
             "Sessions that are open now join in when you open them again."]
