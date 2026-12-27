@@ -413,12 +413,19 @@ BROKEN = re.compile(rf"(?i)(?<![\w-])([a-z])-(?:\1-)*(?=(?:{VERB[3:-1]}|mute|unm
 SOUNDS = re.compile(r"(?i)(?<![\w'-])([b-hj-z])(?:\.{2,}|\u2026|[,\u2013-])\s+(?:\1(?:\.{2,}|\u2026|[,\u2013-])\s+)+(?=\1[a-z]{2})")
 
 
+DETERMINER = r"the|a|an|my"
+REPEATABLE = rf"{DETERMINER}|to|of"
+CAN_REPEAT = re.compile(rf"\b(?:{REPEATABLE})\b", re.I)
+
+
 def once(text):
     """What came out twice, said once: "open y-youtube", "p-p-pause", "volume to to thirty", "set a set a timer". Not in what is to be written, found or played: "t-test", "The The"."""
-    if tongue.code != "en" or HIS_WORDS.search(text):
+    # parts() normalizes each remaining suffix. Skip the full set of
+    # stutter checks if none of the words or hyphens they remove occurs.
+    if tongue.code != "en" or ("-" not in text and not CAN_REPEAT.search(text)) or HIS_WORDS.search(text):
         return text
-    text = re.sub(r"(?i)\b((?:set|start|make|create) (?:a|an|the|my)),? (?=\1\b)", "", BROKEN.sub("", text))
-    return re.sub(r"(?i)\b(the|a|an|my|to|of),? (?:\1,? )*(?=\1\b(?![ -]do\b))", "", text)
+    text = re.sub(rf"(?i)\b((?:set|start|make|create) (?:{DETERMINER})),? (?=\1\b)", "", BROKEN.sub("", text))
+    return re.sub(rf"(?i)\b({REPEATABLE}),? (?:\1,? )*(?=\1\b(?![ -]do\b))", "", text)
 
 
 def thanked(text):

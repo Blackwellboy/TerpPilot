@@ -396,6 +396,10 @@ for text, same in {"o-o-open YouTube": "open YouTube", "Sc- scroll down": "scrol
 for text in ("search for New York New York", "search for t-t-today", "search for you know who", "write to Sam that that is, like, fine", "remind me to buy yo-yo strings strings", 'click "the the"', "play the the", "play like like that", "click Go Go", "open Duran Duran",
              "click like", "click like on the first post", "open the e-mail", "run the t-test", "re-read it", "Bora-Bora", "press p, pause it", "open the ER chart", "uh huh", "scroll down um", "twenty twenty", "next, next", "open Twitter, I mean, YouTube", "No\u2014 notifications are off"):
     check("nothing is taken out: " + text, reflex.once(reflex.smooth(reflex.SOUNDS.sub("", text) if not reflex.HIS_WORDS.search(text) else text)) == text, reflex.once(reflex.smooth(text)))
+for text, expected in (("p-p-pause", "pause"), ("volume TO, to thirty", "volume to thirty"),
+                       ("set an set an alarm", "set an alarm"), ("top of of page", "top of page"),
+                       ("type set an set an alarm", "type set an set an alarm"), ("search for the the", "search for the the")):
+    check("stutter or literal: " + text, reflex.once(text) == expected, reflex.once(text))
 check("\"click Go Go\" does not press Go", at_once("click Go Go", Shelf) == [None], at_once("click Go Go", Shelf))
 for text in ("s-s-stop", "St- stop", "s... s... stop", "st stop", "c-cancel that", "n-never mind", "stop, um, stop it"): check("a stop that is hard to say is one: " + text, words.is_stop(text))
 for text in ("s-stop and think", "stop um the music", "don't, uh, stop", "s, settings", "Uh, hold on."): check("no stop: " + text, not words.is_stop(text))
