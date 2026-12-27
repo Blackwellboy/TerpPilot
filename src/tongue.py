@@ -849,24 +849,41 @@ def mandarin_breaks(text, w):
     # A period on its own ends a sentence. Only a chord can name that
     # key without quotes. Named keys also occur by themselves ("按 Enter").
     named = r"enter|return|回车|回車|tab|space|空格|esc|escape|backspace|delete|f[1-9]\d?|[a-z0-9]"
-    unquoted = re.compile(rf"(?:(?:{prefix})+[{endings}]|(?:{prefix})*(?:{named}))(?:[ \t]*[键鍵])?\Z", re.I)
+    chord = rf"(?:{prefix})+(?:[{endings}]|{named})"
+    key_suffix = r"(?:[ \t]*[键鍵])?\Z"
+    shortcut = re.compile(chord + key_suffix, re.I)
+    unquoted = re.compile(rf"(?:{chord}|{named}){key_suffix}", re.I)
 
-    def key_label(start, *, paused=False):
+    def key_label(start, end, *, paused=False):
         # The instruction or field names a key. The label itself can just as
         # well be a book title (书名：《Enter》), or a user-defined shortcut.
-        lead = text[max(0, start - 32):start].rstrip(" \t:：,，、;；—-")
+        before = text[max(0, start - 32):start].rstrip(" \t")
+        lead = before.rstrip(" \t:：,，、;；—-")
         if lead.endswith(("按", "按下", "按住", "按一下", "敲", "敲击", "敲擊")):
             return True
         field = lead.replace("鍵", "键").removesuffix("如下")
-        # After a pause, a shortcut field is complete. A press instruction
-        # or explicit key description can still need its verb.
-        if paused and not field.endswith(("说明", "說明", "提示", "操作")):
-            return False
+        describes = field.endswith(("说明", "說明", "提示", "操作"))
         for suffix in ("说明", "說明", "提示", "操作", "设置", "設定"):
             if field.endswith(suffix):
                 field = field[:-len(suffix)].rstrip()
                 break
-        return field.endswith(("按键", "快捷键", "热键", "熱键", "键盘", "键盤", "键位", "组合键", "組合键", "功能键"))
+        for name in ("按键", "快捷键", "热键", "熱键", "键盘", "键盤", "键位", "组合键", "組合键", "功能键"):
+            if field.endswith(name):
+                # A colon introduces a field even mid-row. Without one the
+                # heading must start a clause: 组合键 versus 用组合键.
+                prior = field[:-len(name)].rstrip(" \t")
+                heading = before.endswith((":", "：")) or not prior or prior[-1] in "\n。.!！?？…:：,，、;；"
+                return not paused or describes or not heading
+        # In running Mandarin prose a complete chord can itself take the
+        # verb (用 Shift+Enter 换行). A letter, number or book title cannot.
+        if before and "\u3400" <= before[-1] <= "\u9fff" and end - start <= 64 and text[start] != "《":
+            label = text[start:end]
+            if text[start] in ZH_QUOTES:
+                label = label[1:-1].strip()
+                if label and label[-1] in endings:
+                    return False    # a quoted sentence still ends here without an explicit key label
+            return bool(shortcut.fullmatch(label))
+        return False
 
     def letter(i):
         return 0 <= i < len(text) and text[i].isascii() and text[i].isalpha()
@@ -926,10 +943,10 @@ def mandarin_breaks(text, w):
         if text[i - 1] not in ZH_QUOTES.values():
             # In 按“Enter”键 the word for "key" is outside the quotation.
             if key_end is not None and 0 < i - key_end <= 8 and text[key_end:i].strip(" \t") in ("键", "鍵"):
-                return key_label(key_start - 1, paused=m.start(1) > i)
+                return key_label(key_start - 1, key_end, paused=m.start(1) > i)
             key = unquoted.search(text, max(0, i - 64), i)
-            return bool(key and key_label(key.start(), paused=m.start(1) > i))
-        if i == key_end and m.start(1) > i and not key_label(key_start - 1, paused=True):
+            return bool(key and key_label(key.start(), i, paused=m.start(1) > i))
+        if i == key_end and m.start(1) > i and not key_label(key_start - 1, key_end, paused=True):
             return False
         while i and text[i - 1] in ZH_QUOTES.values():
             i -= 1
@@ -976,7 +993,7 @@ def mandarin_breaks(text, w):
                     return m[0]
             if closes:
                 _, start = closing.pop()
-                if not closing and key_label(start):
+                if not closing and key_label(start, m.end()):
                     key_start, key_end = start + 1, m.end()
                 elif not closing and m[0] == "》" and text[start + 1:m.start()].strip():
                     while start and text[start - 1] in " \t":

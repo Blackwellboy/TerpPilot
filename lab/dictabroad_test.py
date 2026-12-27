@@ -124,6 +124,21 @@ def mandarin():
         "你好. 换行, 明天见": "你好.\n明天见", "他说“你好，换行，明天见。”，换行，再见": "他说“你好，换行，明天见。”\n再见",
     }
     d = dictate.Dictation(Fake(desktop=Fake(front=None)))
+    for key in ("Shift+Enter", "“Shift+Enter”", "「Shift+回車」鍵", "⌘.", "Ctrl+."):
+        for context in ("用组合键", "可以透過組合鍵 ", "按键说明：", "请使用 "):
+            label = context + key
+            cases[label + " 换行，不会发送消息。"] = None
+            cases[label + "，换行，下一项。"] = label + "\n下一项。"
+            d.old = dictate.written(label)
+            check("inside a sentence: " + label, d.all("换行，不会发送消息。"), label + " 换行，不会发送消息。")
+        for field in ("功能：保存，快捷键：", "名称：保存 組合鍵: ", "熱鍵：", "第一项。组合键 "):
+            label = field + key
+            cases[label + " 换行，下一项。"] = label + "\n下一项。"
+    for label in ("请按 Shift+Enter", "用组合键“Shift+Enter”", "可以使用 Ctrl+."):
+        cases[label + " 换行。 换行，下一项。"] = label + " 换行。\n下一项。"
+        cases[label + "。 换行，下一项。"] = label + "。\n下一项。"
+    for label in ("版本 1", "打开 Word", "示例：Shift+Enter", "书名《Ctrl+.》", "Shift+Enter"):
+        cases[label + " 换行，下一项。"] = label + "\n下一项。"
     for key in ("Enter", "Enter 鍵", "回车键", "Shift+回車", "Ctrl+S", "⌘S", "F9"):
         for instruction in ("请按 ", "按鍵說明："):
             d.old = dictate.written(instruction + key)
