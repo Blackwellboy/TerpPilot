@@ -469,6 +469,23 @@ def panel():
             js(f"{it('open skills')}.click();1"); T.until(lambda: on(key)); check("each with its switch, and whose it is", on(key) == "true" and "From the project vase" in text() and "Turns a list of changes" in text(), text()[:3000])
             js(f"{it(key)}.click();1"); T.until(lambda: "2 of 3 on" in text()); check("switched off: in the file, on the page, and his yes is gone", kept() == {key[6:]: dict(off=True)} and on(key) == "false", (kept(), on(key)))
             js(f"{it(key)}.click();1"); T.until(lambda: "3 of 3 on" in text()); check("and on again, without a yes", kept() == {} and on(key) == "true", kept())
+            from unittest.mock import patch
+            save = pc.keep
+            def full(path, *args, **kwargs):
+                if Path(path).name == "skills.json":
+                    raise pc.Trouble("the disk is full")
+                return save(path, *args, **kwargs)
+            # The warning and retry need to stay usable after the switch itself turns off.
+            retry = "retry " + key
+            with patch.object(pc, "keep", full):
+                js(f"{it(key)}.click();1")
+                T.until(lambda: "Try saving again" in text())
+                check("a failed save warns before restart", on(key) == "false" and kept() == {} and "A restart" in text(), text()[:1800])
+                check("retry is in the affected skill's alert", js(f"{it(retry)}?.closest('[role=alert]')?.contains({it(retry)})"))
+                check("the warning fits the panel", js("$('main').scrollWidth<=$('main').clientWidth"))
+            js(f"{it(retry)}.click();1")
+            T.until(lambda: "Try saving again" not in text())
+            check("retry saves off without turning the skill on", kept() == {key[6:]: dict(off=True)} and on(key) == "false", (kept(), on(key)))
             check("nothing sticks out", js("$('main').scrollWidth<=$('main').clientWidth")); trouble = [m for _, m in list(server.seen.queue) if m.get("t") in ("shell trouble", "shell crash")]; check("no trouble in the window", not trouble, trouble)
         except Exception:
             import traceback; traceback.print_exc(); check("the page test ran to its end", False)
