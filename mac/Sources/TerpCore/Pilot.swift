@@ -2688,7 +2688,6 @@ public final class Pilot: @unchecked Sendable {
         let fill = guest || waits ? nil : PlanProgress.NumberedFill(goal)
         if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
-        var pressedRadios: [Int: Set<Int>] = [:]
         func matchesForm(read: Bool = false) -> Bool {
             guard let live else { return true }
             guard let s = screen, !read || (try? s.read()) != nil else { return false }
@@ -2761,12 +2760,12 @@ public final class Pilot: @unchecked Sendable {
                     }
                     if waits, Self.actions.subtracting(["scroll", "mark"]).union(Self.reaching).union(["run", "play", "shortcut", "each"]).contains(step.act) || step.act == "pc" || step.act == "mcp" || step.act == "skill" { throw Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask") }
                     if Self.actions.contains(step.act) {
-                        let edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
+                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
                         // A selected or replaced radio may no longer produce an Edit.
                         // Never let a fresh look turn an uncertain press into a retry.
                         if step.act == "click", let s = screen, let id = step.id,
-                           (live != nil && edit == nil || pressedRadios[s.key]?.contains(id) == true),
-                           s.rows.contains(where: { $0.id == id && $0.kind == .radio }) {
+                           s.rows.contains(where: { $0.id == id && $0.kind == .radio }),
+                           live != nil && edit == nil || !progress.reserveRadio(&edit, id: id, on: s) {
                             brain.stop()
                             return finish(.ask, "I can't verify a new choice here. Which option should I select?")
                         }
@@ -2826,9 +2825,6 @@ public final class Pilot: @unchecked Sendable {
                             continue
                         }
                         if let edit {
-                            if edit.isRadio, let s = screen, let id = step.id {
-                                pressedRadios[s.key, default: []].insert(id)
-                            }
                             if live != nil {
                                 guard let s = screen, try await readEdit(edit, on: s),
                                       live?.accept(edit, on: s) == true, let live else { return changedForm() }
