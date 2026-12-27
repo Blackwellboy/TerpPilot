@@ -177,7 +177,7 @@ class ACP:
         """Queue a notification, including session/cancel during a running prompt."""
         self._send(method=method, params=params)
 
-    def rpc(self, method, params, timeout=20, *, update=None):
+    def rpc(self, method, params, timeout=20, *, update=None, cancelled=None):
         """Return one result object. update(params) runs in order on the reader thread."""
         if not isinstance(params, dict) or type(timeout) not in (int, float) or not 0 < timeout <= threading.TIMEOUT_MAX:
             raise ConnectError("Invalid Hermes request or timeout.")
@@ -187,6 +187,11 @@ class ACP:
                 raise ConnectError(_CLOSED)
             if self._call:
                 raise ConnectError("Hermes is busy with another request.")
+            # Stop queues its notification under this same condition. If it
+            # arrived first, the prompt must not follow it. Read only the
+            # turn flag here, without taking the adapter's lock.
+            if cancelled is not None and cancelled():
+                raise ConnectError("Stopped before sending to Hermes.")
             self._number += 1
             call = self._call = _Call(self._number, params.get("sessionId"), update, end)
             try:

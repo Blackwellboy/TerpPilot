@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from agent_connect.t3_tools import configure
+from agent_connect.t3_tools import configure, entry_scopes
 
 PYTHON = r"C:\A $Pilot's PC\.venv\Scripts\python.exe"
 ARGS = [r"C:\A $Pilot's PC\src\terppilot.py", "mcp"]
@@ -35,6 +35,13 @@ class Tools(unittest.TestCase):
         self.assertEqual(json.loads(proposed), json.loads(settings(dict(terppilot=SHORT))))
         self.assertEqual(plan(proposed), ("ready", proposed))
         self.assertEqual(plan(proposed, True), ("ready", "{}"))
+
+    def test_picker_shows_only_where_an_entry_exists(self):
+        text = settings({"terppilot": dict(SHORT, enabled=False)}, mcpServers={"terppilot": OTHER})
+        self.assertEqual(entry_scopes(text, ["b"]), {"b": "global"})
+        self.assertEqual(entry_scopes(text, [PROJECT, "b"]), {PROJECT: "project", "b": "global"})
+        for wrong in ('{"mcpServers":[]}', '{"mcpServers":{},"mcpServers":{"terppilot":{}}}', '{}', '[]', '{'):
+            self.assertEqual(entry_scopes(wrong, [PROJECT]), {})
 
     def test_only_selected_project_changes(self):
         original = {
@@ -85,10 +92,10 @@ class Tools(unittest.TestCase):
             self.unchanged("inherited", removed)
 
     def test_refuse_ambiguous_or_unowned_entries(self):
-        for entry in (None, {}, OTHER, True, {"enabled": True}, dict(SHORT, enabled=False),
+        for entry in (None, {}, OTHER, True, {"enabled": True}, dict(OTHER, enabled=False),
                       dict(SHORT, enabled=1), dict(SHORT, disabled=True), dict(SHORT, url="https://example.invalid"),
                       dict(SHORT, env={"PATH": "somewhere"}), dict(SHORT, args=ARGS + ["--extra"]),
-                      dict(SAVED, enabled=False), dict(SAVED, eager=True), dict(SAVED, **SHORT),
+                      dict(SAVED, enabled=0), dict(SAVED, eager=True), dict(SAVED, **SHORT),
                       dict(transport=dict(SAVED["transport"], env=[{"name": "x", "valueRedacted": True}])),
                       dict(transport=dict(SAVED["transport"], type="http"))):
             same_name = {"terppilot": entry}
@@ -96,8 +103,34 @@ class Tools(unittest.TestCase):
             self.unchanged("conflict", json.dumps({"mcpServers": same_name}))
             self.unchanged("conflict", settings({"terppilot": SHORT}, mcpServers=same_name))
         self.unchanged("conflict", settings({"TerpPilot": SHORT}))
-        self.unchanged("conflict", '{"disabledAgentMcpServers":["terppilot"]}')
-        self.unchanged("conflict", '{"eagerMcpServers":["terppilot"]}')
+
+    def test_disabled_entry_itself_stays_intact(self):
+        for entry in (dict(SHORT, enabled=False), dict(SAVED, enabled=False)):
+            disabled = {"terppilot": entry}
+            self.unchanged("disabled_manual", settings(disabled))
+            self.unchanged("disabled_inherited", json.dumps(dict(mcpServers=disabled)))
+            self.unchanged("conflict", settings({"terppilot": SHORT}, mcpServers=disabled))
+
+    def test_separate_preferences_prevent_addition_but_survive_removal(self):
+        for flag, state in (("disabledAgentMcpServers", "check_settings"), ("eagerMcpServers", "ready")):
+            for scope in ("project", "host"):
+                with self.subTest(flag=flag, scope=scope):
+                    project = {"theme": "blue"}
+                    data = {"projectSettingsOverrides": {PROJECT: project}}
+                    (project if scope == "project" else data)[flag] = ["notes", " TerpPilot "]
+                    before = json.dumps(data)
+                    self.assertEqual(plan(before), ("conflict", before))
+                    self.assertEqual(plan(before, True), ("absent", before))
+                    project["mcpServers"] = {"terppilot": SAVED}
+                    text = json.dumps(data)
+                    self.assertEqual(plan(text), (state, text))
+                    self.assertEqual(plan(text, True), (state, before))
+
+    def test_agent_switch_does_not_claim_t3_managed_tools_are_off(self):
+        config = dict(mcpServers={"terppilot": SAVED}, disabledAgentMcpServers=["terppilot"])
+        self.unchanged("check_inherited", json.dumps(config))
+        config["mcpServers"]["terppilot"] = dict(SAVED, enabled=False)
+        self.unchanged("disabled_inherited", json.dumps(config))
 
     def test_invalid_input(self):
         for text in (" ", "{", "[]", "null", "42", '{"mcpServers":null}', '{"mcpServers":[]}',

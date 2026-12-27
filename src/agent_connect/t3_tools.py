@@ -97,11 +97,44 @@ def _child(obj, name, default):
     return obj.get(name, default)
 
 
+def _listed(name, *scopes):
+    lists = [_child(scope, name, []) for scope in scopes]
+    if any(not isinstance(seq, list) or not all(isinstance(item, str) for item in seq) for seq in lists):
+        raise ValueError
+    return any(item.strip().casefold() == _NAME for seq in lists for item in seq)
+
+
+def entry_scopes(text: str, visible) -> dict:
+    """A hint for the picker, never proof of ownership, availability or access."""
+    def present(scope):
+        servers = _child(scope, "mcpServers", {})
+        if not isinstance(servers, dict):
+            raise ValueError
+        return _NAME in servers
+
+    try:
+        data = json.loads(text or "{}", object_pairs_hook=_unique, parse_constant=_invalid_number)
+        projects = _child(data, "projectSettingsOverrides", {})
+        if not isinstance(projects, dict):
+            return {}
+        common = present(data)
+        scopes = {}
+        for project in visible:
+            if present(projects.get(project, {})):
+                scopes[project] = "project"
+            elif common:
+                scopes[project] = "global"
+        return scopes
+    except (ValueError, RecursionError):
+        return {}  # The selected project still gets the full settings check.
+
+
 def configure(text: str, command: str, args: list[str], *, project: str, remove=False, keep=0) -> tuple[str, str]:
     """Return the state BEFORE the edit, plus the proposal or the untouched input.
 
-    Only absent + add or ready + remove can change text. An inherited server
-    belongs to the environment. Removing a local entry can reveal one again.
+    A separate disabled list doesn't edit the server. An explicit enabled:false
+    in the server itself is a user edit and must stay intact. Removing a local
+    entry can reveal an inherited one again.
     """
     if (not isinstance(text, str) or not isinstance(project, str) or not re.fullmatch(r"[\w:.-]{1,200}", project)
             or project in {".", "..", "__proto__", "prototype", "constructor"} or type(remove) is not bool or type(keep) is not int or not 0 <= keep <= 3
@@ -115,28 +148,43 @@ def configure(text: str, command: str, args: list[str], *, project: str, remove=
         projects = _child(data, "projectSettingsOverrides", {})
         if not isinstance(projects, dict) or any(key != project and key.strip() == project for key in projects):
             return "invalid", text
-        local = _child(projects.get(project, {}), "mcpServers", {})
+        overrides = projects.get(project, {})
+        local = _child(overrides, "mcpServers", {})
         global_servers = _child(data, "mcpServers", {})
-        disabled = _child(data, "disabledAgentMcpServers", [])
-        eager = _child(data, "eagerMcpServers", [])
-        if any(not isinstance(seq, list) or not all(isinstance(name, str) for name in seq) for seq in (disabled, eager)):
-            return "invalid", text
+        disabled = _listed("disabledAgentMcpServers", data, overrides)
+        eager = _listed("eagerMcpServers", data, overrides)
+        edited = False
         for servers in (global_servers, local):
             if not isinstance(servers, dict):
                 return "invalid", text
             if any(key != _NAME and key.strip().casefold() == _NAME for key in servers):
                 return "conflict", text
             if _NAME in servers and not _same(servers[_NAME], command, args):
-                return "conflict", text
+                entry = servers[_NAME]
+                if (not isinstance(entry, dict) or entry.get("enabled") is not False
+                        or not _same(dict(entry, enabled=True), command, args)
+                        or servers is global_servers and _NAME in local):
+                    return "conflict", text
+                edited = True
         path = ("projectSettingsOverrides", project, "mcpServers", _NAME)
         if _NAME in local:
-            return "ready", _edit(text, path, None, keep) if remove else text
+            if edited:
+                return "disabled_manual", text
+            # An agent-side preference does not disable T3's own project server.
+            # Surface the conflict without claiming the tools are off.
+            return ("check_settings" if disabled else "ready"), _edit(text, path, None, keep) if remove else text
         if _NAME in global_servers:
-            return "inherited", text
+            if edited:
+                return "disabled_inherited", text
+            return ("check_inherited" if disabled else "inherited"), text
+        # A post-removal check asks only whether the entry is gone. Keep
+        # preferences verbatim, even when they preclude a fresh installation.
+        if remove:
+            return "absent", text
         # T3 ignores a provider-wide block once ANY project defines this name.
         # An inherited eager setting would launch it with every session.
-        if any(name.strip().casefold() == _NAME for name in disabled + eager):
+        if disabled or eager:
             return "conflict", text
-        return "absent", text if remove else _edit(text or "{}", path, dict(command=command, args=args))
+        return "absent", _edit(text or "{}", path, dict(command=command, args=args))
     except (ValueError, RecursionError):
         return "invalid", text

@@ -32,7 +32,7 @@ import pc
 import privacy
 import pulls
 import reflex
-from words import HERMES_STOP
+from words import HERMES_STOP, native_address
 import silent
 import tongue
 import undo
@@ -173,6 +173,23 @@ def promises(text, asked=""):
             return False
         some = True
     return some
+
+
+def redirected(body):
+    """A mid-request correction or another command cannot safely go to the first address."""
+    # A quoted example belongs to the prompt. Keep the separate check for
+    # sensitive material over the original, including anything in quotes.
+    plain = reflex.LITERAL.sub(" ", body).lower()
+    plain = " ".join(re.sub(r"\b(?:uh|um|uhm|erm)\b", " ", plain).split())
+    if re.search(r"\b(?:scratch that|never ?mind|on second thought|(?:no|actually|wait|sorry) (?:i mean(?:t)?|ask|tell|use))\b", plain):
+        return True
+    # Keep dots in file names. “Compare a.py, actually ask Hermes” and
+    # “Check it. No, I meant Moon” both change the original instruction.
+    for part in re.split(r"[,;:!?…–—]+|\.+(?=\s|$)|\s-+\s|\b(?:and|then|but)\b", plain)[1:]:
+        if re.match(rf"(?:hey )?(?:terp ?pilot )?{KINDLY}(?:no|nope|actually|wait|sorry|instead|i mean(?:t)?|make that|"
+                    r"tell|ask|message|send|give|show|open|start)\b", part.strip()):
+            return True
+    return False
 
 
 def words(text):
@@ -1520,6 +1537,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         # clear unrelated waits with "drop", or substitute another action.
         if act not in ("status", "waiting", "doing"):
             original = getattr(self.host, "order", None) or getattr(self.host, "said", "") or ""
+            if act in ("new", "send", "ask", "compare", "brief"):
+                # A planner may have split the order after we declined the shortcut.
+                if (address := native_address(original)) and redirected(address["msg"]):
+                    raise pc.Trouble("Please name one agent and give me the message again. Nothing was sent.")
             if task := self.stop_task(original):
                 if act not in ("send", "ask") or step.get("pack") or step.get("from"):
                     raise pc.Trouble("I can only ask the matching session to stop. Nothing was sent.")
@@ -2142,7 +2163,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             # Count private duplicates too. Neither a prefix nor an unseen
             # namesake is permission to pick the remaining project.
             name = spelled(named)
-            fits = [p for p in projects if spelled(p["title"]) == name]
+            variants = [name]
+            # "in the Bridge project" can name Bridge or The Bridge. Never
+            # drop an article and send to a different project on that basis.
+            order = getattr(self.host, "order", "") or self.host.said or ""
+            if (spoken := native_address(order)) and spoken["article"] and spelled(spoken["project"]) == name:
+                variants.append(["the", *name])
+            fits = [p for p in projects if spelled(p["title"]) in variants]
             if not name or len(fits) != 1 or fits[0] not in all_ or self.private_folder("t3", str(named)):
                 raise pc.Trouble("Name one exact, visible project in T3 Code.")
         elif named:
@@ -3508,23 +3535,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if order and (len(order) > 4000 or reflex.plain(reflex.smooth(order)) != text):
             return  # The planner split a longer order. Do not dispatch a fragment.
         hermes, t3 = CALLED["hermes"], CALLED["t3"]
-        # Accept a wake word or hesitation in the address. The project and the message are literal.
-        wake = r"(?:(?:(?:hey|ok|okay),? )?terp ?pilot,? )?"
-        pause = r"(?:,? (?:uh|um|uhm|erm),?)?"
-        to = rf"(?:{hermes}(?:{pause} in {t3})?|{t3})"
-        start = rf"(?:start|open){pause} (?:an?{pause} )?(?:new{pause} )?(?P<new>{to}) (?:chat|thread|session)"
-        via = rf"(?: (?:with|using) (?P<with>{hermes})| in (?P<via>{t3}))?"
-        where = r"(?: in (?:the )?(?P<project>[\w.-]+(?: [\w.-]+){0,4}) project)?"
-        m = re.fullmatch(rf"{wake}{KINDLY}(?:(?:ask|tell){pause} (?P<to>{to})|{start}{via}{where}){pause} to (?P<msg>.+)",
-                         raw.strip(), re.I)
+        m = native_address(raw)
         if not m:
             return
         body = m["msg"].strip()
-        # Check the whole message, including quoted or hesitant "say, um, yes" and second commands.
-        guard = re.sub(r"[\W_]+", " ", re.sub(r"(?i)\b(?:uh|um|uhm|erm)\b", " ", body))
-        if (not body or privacy.scrub(body) != body or re.search(
-                r"\b(?:pass ?words?|pass ?codes?|api ?keys?|secrets?|confirm|approv\w*|permission\w*|say yes|stop|cancel|"
-                rf"(?:and|then) {wake}{KINDLY}(?:tell|ask|message|send|give|show|open|start))\b", guard, re.I)):
+        if (not body or redirected(body) or privacy.scrub(body) != body or re.search(
+                r"\b(?:pass ?words?|pass ?codes?|api ?keys?|secrets?|confirm|approv\w*|permission\w*|say yes|stop|cancel)\b",
+                re.sub(r"[\W_]+", " ", re.sub(r"(?i)\b(?:uh|um|uhm|erm)\b", " ", body)), re.I)):
             return
         if m["to"]:
             return dict(do="agent", act="ask", to=reflex.smooth(m["to"]), text=body)
@@ -3720,7 +3737,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 return "I stopped waiting here, but could not save the cancellation. The notifications may return after a restart."
         return "Not waiting for any agent any more" + (f", and the message for {' and '.join(names[:2])} does not go out" if names else "")
 
-    def forget(self, since):
+    def forget(self, since, *, held=None):
         """What was written to them and what they answered from then on is gone from here. Gives what he should know, a message that waited does not go out any more, and whether it is off the disk too."""
         self.letgo()
         with self.lock:
@@ -3741,12 +3758,16 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             done = not self.file or bool(self.save(prune=False))
             if self.file and privacy.discard((self.file.with_suffix(".new"), self.file.with_name(self.file.name + ".new")), since):
                 done = False
+        if not done and held is not None:
+            held.append("agents_open.json")
         ad = self.hub.apps.get("hermes") if isinstance(self.hub.apps, dict) else None
         if hasattr(ad, "forget"):
             try:
                 ad.forget(since)
             except ConnectError:
                 done = False
+                if held is not None:
+                    held.append("hermes_chats.json")
             self.known = [a for a in self.known if a["app"] != "hermes"]
             self.shown_hermes.clear()
             self.last.pop("hermes", None)

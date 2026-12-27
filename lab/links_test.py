@@ -188,6 +188,59 @@ class Reviews(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), original)
         self.assertFalse(list((self.data / "agent_links").glob("*.json")))
 
+    def install_previous_skill(self):
+        from agent_connect import links
+        earlier = self.root / "previous.md"
+        earlier.write_bytes(links._SKILL.read_bytes() + b"\n")
+        with patch.object(links, "_SKILL", earlier):
+            self.apply(self.review())
+        self.manager = self.new_manager()
+        return earlier.read_bytes()
+
+    def test_bundle_update_and_server_repair_keep_the_installed_skill_removable(self):
+        original = self.config.read_bytes()
+        previous = self.install_previous_skill()
+        self.assertTrue(self.request("test")["previousSkill"])
+        view = self.request()
+        self.assertEqual(view["parts"], ["server", "skill"])
+        self.assertTrue(view["previousSkill"])
+        self.config.write_bytes(original)
+        self.rejected(view["token"])
+        self.assertTrue(self.apply(self.review())["previousSkill"])
+        self.assertEqual(self.skill.read_bytes(), previous)
+        self.manager = self.new_manager()
+        self.apply(self.review("unlink"), "removed")
+        self.assertFalse(self.skill.exists())
+        self.assertEqual(self.config.read_bytes(), original)
+        self.apply(self.review())
+        self.assertEqual(self.skill.read_bytes(), (Path(ROOT) / "agent_connect/skills/terppilot/SKILL.md").read_bytes())
+
+    def test_bundle_update_never_claims_unverified_old_bytes(self):
+        previous = self.install_previous_skill()
+        token = self.review("unlink")
+        receipt, = (self.data / "agent_links").glob("*.json")
+        record = json.loads(receipt.read_bytes())
+        del record["skillDigest"]
+        receipt.write_bytes(json.dumps(record).encode())
+        self.rejected(token)
+        view = self.request()
+        self.assertTrue(view["customSkill"])
+        self.assertEqual(view["parts"], ["server"])
+        self.apply(view["token"], "removed")
+        self.assertEqual(self.skill.read_bytes(), previous)
+
+    def test_edit_after_bundle_update_invalidates_disconnect(self):
+        previous = self.install_previous_skill()
+        token = self.review("unlink")
+        edited = previous + b"My own instructions\n"
+        self.skill.write_bytes(edited)
+        self.rejected(token)
+        view = self.request()
+        self.assertTrue(view["customSkill"])
+        self.assertEqual(view["parts"], ["server"])
+        self.apply(view["token"], "removed")
+        self.assertEqual(self.skill.read_bytes(), edited)
+
     def test_missing_hermes_component_can_be_removed_without_reconnecting(self):
         original = self.config.read_bytes()
         for missing in ("server", "skill"):
@@ -250,6 +303,25 @@ class Reviews(unittest.TestCase):
         with patch("agent_connect.links.time.monotonic", return_value=float("inf")):
             self.rejected(token)
 
+    def test_t3_picker_identifies_an_entry_without_claiming_access_or_ownership(self):
+        def entries():
+            return {p["title"]: p["entry"] for p in self.select()}
+
+        self.assertEqual(entries(), {"Maps": "", "Shop": ""})
+        self.apply(self.review())
+        self.assertEqual(entries(), {"Maps": "project", "Shop": ""})
+        settings = json.loads(self.settings.read_bytes())
+        settings["mcpServers"] = {"terppilot": {"command": PRIVATE}}
+        settings["projectSettingsOverrides"]["a"]["mcpServers"]["terppilot"]["enabled"] = False
+        self.settings.write_bytes(json.dumps(settings).encode())
+        before = self.files()
+        self.assertEqual(entries(), {"Maps": "project", "Shop": "global"})
+        self.hidden.add("Shop")
+        self.assertEqual(entries(), {"Maps": "project"})
+        self.assertEqual(self.request()["state"], "blocked")
+        self.assertEqual(self.files(), before)
+        self.probe.assert_not_called()
+
     def test_t3_changes_only_the_selected_project(self):
         before = self.settings.read_bytes()
         self.select()
@@ -275,6 +347,51 @@ class Reviews(unittest.TestCase):
         inherited = self.request()
         self.assertEqual(inherited["state"], "linked")
         self.assertFalse(inherited.get("action"))
+
+    def test_t3_later_preferences_survive_reviewed_disconnect(self):
+        self.select()
+        baseline = self.settings.read_bytes()
+        for flag, state in (("disabledAgentMcpServers", "check_settings"), ("eagerMcpServers", "linked")):
+            for scope in ("host", "project"):
+                with self.subTest(flag=flag, scope=scope):
+                    self.settings.write_bytes(baseline)
+                    self.apply(self.review())
+                    old = self.review("unlink")
+                    settings = json.loads(self.settings.read_bytes())
+                    project = settings["projectSettingsOverrides"]["a"]
+                    (settings if scope == "host" else project)[flag] = ["notes", "terppilot"]
+                    self.settings.write_bytes(json.dumps(settings).encode())
+                    self.rejected(old)
+                    if state == "check_settings":
+                        self.assertEqual(self.request("test")["state"], "blocked")
+                        self.probe.assert_not_called()
+                    view = self.request()
+                    self.assertEqual((view["state"], view["action"]), (state, "unlink"))
+                    self.apply(view["token"], "removed")
+                    if scope == "host":
+                        del settings["projectSettingsOverrides"]["a"]
+                    else:
+                        del project["mcpServers"]
+                    self.assertEqual(json.loads(self.settings.read_bytes()), settings)
+                    blocked = self.request()
+                    self.assertEqual(blocked["state"], "blocked")
+                    self.assertIn("Settings → Tools", blocked["why"])
+
+    def test_t3_user_disabled_entry_is_not_an_automatic_removal(self):
+        self.select()
+        self.apply(self.review())
+        token = self.review("unlink")
+        settings = json.loads(self.settings.read_bytes())
+        settings["projectSettingsOverrides"]["a"]["mcpServers"]["terppilot"]["enabled"] = False
+        self.settings.write_bytes(json.dumps(settings).encode())
+        self.rejected(token)
+        view = self.request()
+        self.assertEqual(view["state"], "disabled")
+        self.assertTrue(view["manual"])
+        self.assertFalse(view["action"])
+        self.assertEqual(self.request("test")["state"], "blocked")
+        self.probe.assert_not_called()
+        self.assertEqual(json.loads(self.settings.read_bytes()), settings)
 
     def test_profile_installation_and_switch_are_rechecked(self):
         token = self.review()

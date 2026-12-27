@@ -423,6 +423,10 @@ snooze = ["נודניק", "(הזכר|הזכירי|תזכיר|תזכירי|להז
 "leave the call" = ["(צא|צאי|תצא|תצאי) (מהשיחה|מהפגישה)"]
 
 [he.says]
+"I asked Hermes to stop. Work already done may remain." = "ביקשתי מ-Hermes לעצור. ייתכן שמה שכבר נעשה יישאר."
+"Hermes is still working." = "Hermes עדיין עובד."
+"Hermes had already finished." = "Hermes כבר סיים."
+"There is no active Hermes turn here to stop." = "אין כאן משימה פעילה של Hermes שאפשר לעצור."
 "You have a reminder." = "יש לכם תזכורת."
 "While others saw your screen: {}" = "בזמן שאחרים ראו את המסך שלכם: {}"
 "This comes from your phone." = "זה מגיע מהטלפון שלכם."
@@ -781,6 +785,11 @@ blank = "חסר"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "הקול החי בתוכנית שלך נגמר בינתיים, ולכן השיחה הזאת משתמשת בקול של המחשב עצמו."
 
 [he.cards]
+"Send to Hermes in T3 Code" = "לשלוח ל-Hermes ב-T3 Code"
+"Send to Hermes Agent" = "לשלוח ל-Hermes Agent"
+"Start a Hermes thread in T3 Code" = "לפתוח שרשור עם Hermes ב-T3 Code"
+"Start a chat in Hermes Agent" = "להתחיל שיחה ב-Hermes Agent"
+"Stop Hermes in {}" = "לעצור את Hermes ב-{}"
 "Send excerpts from {} to your model for a summary" = "לשלוח למודל שלכם קטעים מתוך {} כדי שיסכם אותם"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "לשלוח למודל שלכם קטעים מתוך {} מאז ההודעה האחרונה שכתבתם בכל שיחה כדי שיסכם אותם"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "לשלוח למודל שלכם קטעים מכל השיחות של הסוכנים שלכם {} כדי שיסכם אותם"
@@ -1008,6 +1017,8 @@ blank = "חסר"
 "Copy a table with the formula \"{}\" in it" = "להעתיק טבלה עם הנוסחה \"{}\""
 
 [he.about]
+"Hermes can use its own tools in this folder." = "Hermes יכול להשתמש בכלים משלו בתיקייה הזו."
+"Work already done will remain" = "מה שכבר נעשה יישאר"
 "Corrections: {}" = "תיקונים: {}"
 "Quick ways: {}" = "דרכים מהירות: {}"
 "What you told me to remember stays" = "מה שביקשתם ממני לזכור נשאר"

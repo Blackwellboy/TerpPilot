@@ -352,6 +352,10 @@ snooze = ["(स्नूज़|स्नूज) [करो|कर दो|की�
 "leave the call" = ["कॉल छोड़ो", "कॉल छोड़ दो", "कॉल छोड़ें", "कॉल से निकलो", "मीटिंग छोड़ो", "मीटिंग छोड़ दो", "मीटिंग छोड़ें", "मीटिंग से निकलो", "मीटिंग काटो", "मीटिंग काट दो"]
 
 [hi.says]
+"I asked Hermes to stop. Work already done may remain." = "मैंने Hermes से रुकने को कहा है. अब तक किया गया काम रह सकता है."
+"Hermes is still working." = "Hermes अभी भी काम कर रहा है."
+"Hermes had already finished." = "Hermes का काम पहले ही पूरा हो चुका था."
+"There is no active Hermes turn here to stop." = "यहाँ Hermes का कोई काम नहीं चल रहा है जिसे रोका जा सके."
 "You have a reminder." = "आपके लिए एक रिमाइंडर है."
 "While others saw your screen: {}" = "जब दूसरे आपकी स्क्रीन देख रहे थे: {}"
 "This comes from your phone." = "यह आपके फ़ोन से आया है."
@@ -710,6 +714,11 @@ blank = "खाली जगह"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "आपके प्लान की लाइव आवाज़ फिलहाल खत्म हो गई है, इसलिए इस कॉल में इसी PC की अपनी आवाज़ है।"
 
 [hi.cards]
+"Send to Hermes in T3 Code" = "T3 Code में Hermes को भेजना"
+"Send to Hermes Agent" = "Hermes Agent को भेजना"
+"Start a Hermes thread in T3 Code" = "T3 Code में Hermes के साथ एक थ्रेड शुरू करना"
+"Start a chat in Hermes Agent" = "Hermes Agent में चैट शुरू करना"
+"Stop Hermes in {}" = "{} में Hermes को रोकना"
 "Send excerpts from {} to your model for a summary" = "सारांश बनाने के लिए {} के कुछ अंश आपके मॉडल को भेजना"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "सारांश बनाने के लिए {} से हर चैट में आपके आखिरी संदेश के बाद के अंश आपके मॉडल को भेजना"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "सारांश बनाने के लिए आपके एजेंटों की सभी चैट के कुछ अंश ({}) आपके मॉडल को भेजना"
@@ -937,6 +946,8 @@ blank = "खाली जगह"
 "Copy a table with the formula \"{}\" in it" = "\"{}\" फ़ॉर्मूले वाली तालिका कॉपी करना"
 
 [hi.about]
+"Hermes can use its own tools in this folder." = "Hermes इस फ़ोल्डर में अपने टूल इस्तेमाल कर सकता है."
+"Work already done will remain" = "अब तक किया गया काम बना रहेगा"
 "Corrections: {}" = "सुधार: {}"
 "Quick ways: {}" = "तेज़ तरीके: {}"
 "What you told me to remember stays" = "जो आपने याद रखने को कहा, वह बना रहेगा"

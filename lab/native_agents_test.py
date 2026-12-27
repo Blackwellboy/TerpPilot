@@ -230,6 +230,79 @@ class NativeAgents(unittest.TestCase):
         self.assertEqual(step, dict(do="agent", act="new", app="Hermes in T3 Code", folder="Lamp Um Shop",
                                     exact_project=True, text="read README.md."))
 
+    def test_name_repairs_stop_at_the_prompt_for_both_ears(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import ears
+
+        literal = 'compare t3-code with t3code, spell "git hub" and check OpenChrome.py.'
+        for address, target in (
+                ("Ask Hermes to ", "Hermes"),
+                (". Ask Hermes in t3-code to ", "Hermes in T3 Code"),
+                ("Terra Pilot, please tell Hermes Agent to ", "Hermes Agent"),
+                ("Hey Turp Pilot, can you ask Hermes, uh, in tee tree coat to ", "Hermes in T3 Code"),
+                ("Okay, TerpPilot, ask tea three chord, um, to ", "T3 Code")):
+            with self.subTest(address=address):
+                source = address + literal
+                segment = SimpleNamespace(text=source, no_speech_prob=0, avg_logprob=-.1, tokens=[])
+                model = SimpleNamespace(transcribe=lambda *a, **k: ([segment], None), judge=None)
+                screen = Mock()
+                screen.mend.return_value = "Ask Hermes to change the message."
+                local = ears.read(model, range(4 * ears.RATE), likely=screen)
+                screen.mend.assert_not_called()
+                self.assertEqual(local, ears.clean(source))
+                self.assertEqual(words.names(local), local)
+                self.assertEqual(words.native_address(local)["msg"], literal)
+                self.assertEqual(self.voiced(local), dict(do="agent", act="ask", to=target, text=literal))
+
+    def test_name_repairs_cannot_select_a_different_t3_project(self):
+        import ears
+
+        literal = "fix t3-code/package.json."
+        for address, project, decoy in (
+                ("Start a T3 Code thread in ", "Cloud Code", "Claude Code"),
+                ("Hey Terra Pilot, start a new tee three code thread with Hermes in the ", "Terra Pilot", "TerpPilot"),
+                ("Open a Hermes chat in tea tree coat in the ", "t3code", "T3 Code")):
+            with self.subTest(project=project):
+                self.t3.projects = lambda: [dict(id="wrong", title=decoy, folder=str(self.home)),
+                                            dict(id="right", title=project, folder=str(self.data))]
+                heard = ears.clean(address + project + " project to " + literal)
+                step = self.voiced(words.names(heard))
+                self.assertEqual((step["folder"], step["text"]), (project, literal))
+                with patch.object(self.t3, "new", wraps=self.t3.new) as create:
+                    self.service.serve(step)
+                    create.assert_called_once()
+                    self.assertEqual(create.call_args.kwargs["cwd"], "right")
+                    self.assertEqual(create.call_args.args[0], literal)
+        self.assertFalse(self.wires)
+
+    def test_whisper_can_join_the_article_to_t3_only_in_the_address(self):
+        import ears
+
+        for prefix in ("Start AT3 code thread", "Hey TerpPilot, open at3code chat"):
+            with self.subTest(prefix=prefix):
+                heard = ears.clean(prefix + " with Hermes in the AT3 project to check at3-code/file.txt.")
+                self.assertEqual(self.voiced(heard), dict(do="agent", act="new", app="Hermes in T3 Code",
+                                                         folder="AT3", exact_project=True, text="check at3-code/file.txt."))
+        plain = ears.clean("Start AT3 code thread to review my changes.")
+        self.assertEqual(self.voiced(plain), dict(do="agent", act="new", app="T3 Code", text="review my changes."))
+        literal = "explain how to start AT3 code thread to test this."
+        self.assertEqual(self.voiced(ears.clean("Ask Hermes to " + literal))["text"], literal)
+        for text in ("Start AT3 simulator.", "Open AT3 Code thread.txt", "Type start AT3 code thread to check this."):
+            self.assertIsNone(words.native_address(text, heard=True))
+
+    def test_ordinary_name_repairs_still_apply_outside_a_native_request(self):
+        for source, expected in (
+                ("Ask cloud code to check git hub.", "Ask Claude Code to check GitHub."),
+                ("Type Ask Hermes to check git hub.", "Type Ask Hermes to check GitHub."),
+                ("Ask Hermes to check git hub.\n", "Ask Hermes to check GitHub.\n"),
+                ("She told me to ask Hermes to compare git hub.", "She told me to ask Hermes to compare GitHub."),
+                ("Ask T3 Chat to review git hub.", "Ask T3 Chat to review GitHub."),
+                ("Open tea three code.", "Open T3 Code.")):
+            with self.subTest(source=source):
+                self.assertIsNone(words.native_address(source, heard=True))
+                self.assertEqual(words.names(source), expected)
+
     def test_t3_example_starts_once_in_the_resolved_project(self):
         step = self.voiced("Start a T3 Code thread to review my changes.")
         self.assertEqual(step, dict(do="agent", act="new", app="T3 Code", text="review my changes."))
@@ -291,6 +364,50 @@ class NativeAgents(unittest.TestCase):
         with patch.object(self.t3, "new", side_effect=AssertionError("private project received a request")):
             self.no_dispatch(step)
         self.assertFalse(self.host.asked)
+
+    def test_an_article_can_be_part_of_the_project_name(self):
+        plain = dict(id="plain", title="Bridge", folder=str(self.data))
+        titled = dict(id="titled", title="The Bridge", folder=str(self.home))
+        step = self.voiced("Start a T3 Code thread in The Bridge project to read package.json.")
+        self.t3.projects = lambda: [titled, plain]
+        with patch.object(self.t3, "new", wraps=self.t3.new) as create:
+            self.no_dispatch(step)
+            create.assert_not_called()
+            self.assertFalse(self.host.asked)
+            self.t3.projects = lambda: [titled]
+            self.service.serve(step)
+            create.assert_called_once()
+            self.assertEqual(create.call_args.kwargs["cwd"], "titled")
+        self.t3.projects = lambda: [titled, plain]
+        step = self.voiced("Start a T3 Code thread in Bridge project to review package.json.")
+        with patch.object(self.t3, "new", wraps=self.t3.new) as create:
+            self.service.serve(step)
+            create.assert_called_once()
+            self.assertEqual(create.call_args.kwargs["cwd"], "plain")
+
+    def test_a_correction_never_goes_to_the_first_recipient(self):
+        first = "Start a T3 Code thread in the Sun project to review package.json"
+        guess = dict(act="new", app="T3 Code", folder="Sun", text="review package.json")
+        self.t3.projects = lambda: [dict(id="sun", title="Sun", folder=str(self.data))]
+        with patch.object(self.t3, "new", wraps=self.t3.new) as create:
+            for rest in (", actually ask Hermes instead.", ", no, I meant Moon.", ", ask Hermes to test the change.",
+                         ". Uh, could you tell T3 Code to work on the tests?", " – wait, I meant a different project.",
+                         " no I meant the Moon project", ", scratch that."):
+                with self.subTest(rest=rest):
+                    self.assertIsNone(self.voiced(first + rest))
+                    # Even if the planner tries just the first clause.
+                    with self.assertRaisesRegex(pc.Trouble, "Nothing was sent"):
+                        self.service.serve(guess)
+            self.assertIsNone(self.voiced("Ask Hermes to review this. No, I meant Hermes in T3 Code."))
+            with self.assertRaisesRegex(pc.Trouble, "Nothing was sent"):
+                self.service.serve(self.ask)
+            create.assert_not_called()
+            self.assertFalse(self.wires or self.t3.sent or self.host.asked)
+
+    def test_a_quoted_example_and_file_names_are_part_of_the_message(self):
+        body = 'compare main.py and main.js with “Review it, actually ask T3 Code instead.”'
+        self.assertEqual(self.voiced("Ask Hermes to " + body), dict(do="agent", act="ask", to="Hermes", text=body))
+        self.assertIsNone(self.voiced('Ask Hermes to say "yes".'))
 
     def test_direct_voice_does_not_guess_the_recipient(self):
         for said in ("Don't ask Hermes to do that.", "Type Ask Hermes to write a poem.",
@@ -398,6 +515,16 @@ class NativeAgents(unittest.TestCase):
             self.service.find("the Hermes thread in T3 Code", digest=True)
         row = self.service.find("the Mercury Hermes thread in T3 Code", digest=True)
         self.assertEqual((row["id"], row["by"]), ("session-1", "hermes"))
+
+    def test_forget_with_agents_on_names_only_the_held_hermes_file(self):
+        self.seed()
+        refs = self.data / "hermes_chats.json"
+        held = []
+        with refs.open("rb"):
+            self.assertFalse(self.service.forget(1, held=held)[1])
+        self.assertEqual(held, [refs.name])
+        self.assertTrue(self.service.forget(1)[1])
+        self.assertFalse(refs.exists())
 
     def test_forget_with_agents_on_drops_cached_hermes_destinations(self):
         row = self.seed()

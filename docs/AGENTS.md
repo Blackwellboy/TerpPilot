@@ -22,7 +22,10 @@ Check the program name and path on the approval card. Windows may show `hermes-a
 
 Hermes gets an [MCP server](https://hermesagent.com/docs/user-guide/features/mcp) in `config.yaml` and a [skill](https://hermesagent.com/docs/user-guide/features/skills) in `skills/terppilot/SKILL.md`. [T3 Code project tools](https://github.com/pingdotgg/t3code/blob/v0.1.18/docs/user/tools.md) need version 0.1.18 or later and a provider that accepts MCP servers. The change is in your local T3 settings. It adds nothing to the repository.
 
-**Disconnect** under **Manage tools** removes only unchanged entries TerpPilot added. Open a new session afterwards. If the host manages an existing connection, edit it there. Switching off desktop access in TerpPilot blocks requests from all programs. It leaves the connection settings in place.
+**Disconnect** under **Manage tools** removes only unchanged entries TerpPilot added. Open a new session afterwards. If the host manages an existing connection, edit it there. Disconnecting leaves desktop access and saved program permissions alone.
+
+- To block new requests from every program and clear saved access, switch off **Let other agents use this PC** in TerpPilot. This leaves the connection settings in place.
+- To turn off tools for one T3 project, select that project under **Settings → Tools** in T3 Code. An agent’s disabled server list does not switch off a separate T3 project connection.
 
 If you already removed part of the Hermes setup, choose **Repair** to restore it or **Remove remaining setup** to review and remove what is left. If Hermes rewrote the settings and TerpPilot cannot safely undo the edit, remove just the `terppilot` server in Hermes first. Then use **Manage tools** to remove the command.
 
