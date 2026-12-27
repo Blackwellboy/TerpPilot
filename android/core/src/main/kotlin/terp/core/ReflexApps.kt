@@ -14,6 +14,7 @@ object ReflexApps {
     // "Inside Out" is a title. "Jazz inside Tidal" names a player.
     private val insidePlayer = pattern("""\S inside \S""")
     // A step for directions only carries a place and one way to travel.
+    private val takingTransit = pattern("""\S taking (?:(?:a|the) )?(?:public transport(?:ation)?|bus|train|subway|metro|tram|ferry)\b""")
     private val routeLimit = pattern("""\S (?:inside|within|avoid|avoiding|through|past|leaving|departing|arriving|every|fastest|quickest|shortest|scenic)\b|\b(?:walking|cycling|biking|driving|transit|now|today|tonight)$""")
     private val place = pattern("(?:show(?: me)?|find|locate) (.+?) (?:on|in) (?:(?:a|the) map|(?:google )?maps)")
     private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike) to (.+?)(?: (?:with|using|in|on) (?:google )?maps)?")
@@ -61,7 +62,8 @@ object ReflexApps {
         }
         route.matchEntire(text)?.let {
             val (mode, raw) = it.destructured
-            if (!quoted.matches(raw) && (qualifier.containsMatchIn(raw) || routeLimit.containsMatchIn(raw))) return null
+            if (!quoted.matches(raw) && (qualifier.containsMatchIn(raw) || routeLimit.containsMatchIn(raw) ||
+                    takingTransit.containsMatchIn(raw))) return null
             val how = when (mode.ifBlank { text.substringBefore(' ') }.lowercase()) {
                 "walking", "walk" -> "walk"
                 "cycling", "bike" -> "bike"

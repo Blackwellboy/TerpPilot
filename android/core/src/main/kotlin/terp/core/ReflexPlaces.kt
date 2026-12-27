@@ -35,7 +35,11 @@ internal object ReflexPlaces {
     private val last = Regex("(?:search(?: for)?|look up|look for) (.+?) (?:on|in|using) ($WHERE)", RegexOption.IGNORE_CASE)
     private val web = Regex("(?:search for|google|web search for) (.+)", RegexOption.IGNORE_CASE)
     private val googleApp = Regex("google (?:maps|play(?: store)?|docs|photos|drive|sheets|slides|calendar|home|mail|translate|assistant|chrome|meet)", RegexOption.IGNORE_CASE)
-    private val unclear = Regex("""\b(?:then|but|and|or|instead|also|if|when|before|after|unless|except|without|don't|never|not|in|inside|within(?! (?:\d|walking|driving|the|an?|one|two|three|five|ten)\b)|on|via|through|using|from|with|my|this|that|here|there|it|these|those|tell me|send me|show me|give me)\b|[,;!?]|\.\s""", RegexOption.IGNORE_CASE)
+    // "Within a mile" is part of the query. "Within a folder" changes where we may search.
+    private const val AMOUNT = """(?:\d+(?:\.\d+)?[ -]?|(?:one|two|three|four|five|six|seven|eight|nine|ten)[ -])"""
+    private const val UNIT = """(?:km|mi|m|miles?|(?:kilo)?met(?:er|re)s?|feet|yards?)"""
+    private const val DISTANCE = """(?:(?:walking|driving) distance|(?:a |(?:a )?$AMOUNT)$UNIT(?: radius)?)(?=$| of )"""
+    private val unclear = Regex("""\b(?:then|but|and|or|instead|also|if|when|before|after|unless|except|without|don't|never|not|in|inside|within(?! $DISTANCE\b)|on|via|through|using|from|with|my|this|that|here|there|it|these|those|tell me|send me|show me|give me)\b|[,;!?]|\.\s""", RegexOption.IGNORE_CASE)
     private val question = Regex("^(?:what|how|why|where|who|which|can|could|is|do|does|tell|read|find|open|show|send|for|the web for)\\b|\\b(?:for|the|a|to|of|like|some|an)$", RegexOption.IGNORE_CASE)
 
     fun search(text: String): String? {

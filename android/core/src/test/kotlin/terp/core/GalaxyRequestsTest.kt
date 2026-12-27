@@ -323,6 +323,35 @@ class GalaxyRequestsTest {
         assertEquals("Inside Out", (read("Play Inside Out", stockGalaxyApps()) as Move.Do).steps.single().string("query"))
     }
 
+    @Test fun `a private search never becomes a web search just because the scope starts with an article`() {
+        for (scope in listOf("the Gmail app", "the company intranet", "a private folder", "an email", "one account",
+            "5 folders", "the Gmail app within 5 km")) {
+            val text = "Search for invoices within $scope"
+            assertNull(text, read(text, stockGalaxyApps()))
+        }
+        for (distance in listOf("5 km", "a mile", "two miles", "10 kilometres", "walking distance", "driving distance",
+            "a 5-mile radius", "500 m of Central Station")) {
+            val text = "Search for hotels within $distance"
+            val step = (read(text, stockGalaxyApps()) as Move.Do).steps.single()
+            assertEquals(text, "https://www.google.com/search?q=hotels+within+" + distance.replace(" ", "+"), step.string("url"))
+        }
+        val title = (read("Search YouTube for \"Within the Woods\"", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals("https://www.youtube.com/results?search_query=Within+the+Woods", title.string("url"))
+    }
+
+    @Test fun `a request to take public transportation cannot silently become driving directions`() {
+        for (mode in listOf("public transportation", "public transport", "the bus", "a train", "the subway")) {
+            val text = "Navigate to Miami taking $mode"
+            assertNull(text, read(text, stockGalaxyApps()))
+        }
+        val transit = (read("Transit directions to Miami", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals(Step("do" to "navigate", "to" to "Miami", "how" to "transit"), transit)
+        for (name in listOf("Public Transportation Museum", "Taking the Bus Cafe", "\"Miami Taking the Bus\"")) {
+            val step = (read("Drive to $name", stockGalaxyApps()) as Move.Do).steps.single()
+            assertEquals(name, name.trim('"'), step.string("to"))
+        }
+    }
+
     @Test fun `a condition for the way is not part of the place`() {
         for (text in listOf("Get directions to Paris walking", "Navigate to Paris avoiding tolls", "Drive to Paris leaving now",
             "Drive to Paris tonight", "Drive to work every day", "Walk to Paris through the park", "Directions to the airport fastest route"))
