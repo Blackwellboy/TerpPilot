@@ -7,7 +7,7 @@ import re
 import shlex
 import stat
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .core import Trouble
@@ -41,6 +41,7 @@ class _Location:
     fd: int | None
     link: os.stat_result
     folder: os.stat_result
+    allow_backup: bool
 
     @property
     def name(self):
@@ -64,18 +65,18 @@ class _Location:
             return None
 
     def regular(self, info: os.stat_result) -> bool:
-        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+        return (stat.S_ISREG(info.st_mode) and (info.st_nlink == 1 or self.allow_backup and info.st_nlink > 1)
                 and info.st_uid == self.folder.st_uid and (os.name != "posix" or not info.st_mode & stat.S_IWOTH))
 
     def verify(self, before) -> None:
         now = self.info()
         if (not now or not self.regular(now) or not os.path.samestat(before, now)
-                or before.st_ctime_ns != now.st_ctime_ns):
+                or before.st_nlink != now.st_nlink or before.st_ctime_ns != now.st_ctime_ns):
             raise Trouble(f"{self.path} changed and was left alone")
 
 
 @contextmanager
-def _pin(at: Path, *, packaged=False):
+def _pin(at: Path, *, packaged=False, allow_backup=False):
     """Bind all filename operations to one verified directory descriptor."""
     try:
         link = at.parent.lstat()
@@ -93,7 +94,7 @@ def _pin(at: Path, *, packaged=False):
     try:
         if fd is not None and not os.path.samestat(folder, os.fstat(fd)):
             raise Trouble(f"{at.parent} changed and was left alone")
-        pinned = _Location(at, fd, link, folder)
+        pinned = _Location(at, fd, link, folder, allow_backup)
         pinned.check()
         yield pinned
     finally:
@@ -130,10 +131,37 @@ def _entry(at: _Location | None) -> tuple[os.stat_result, str] | None:
 
 def is_on() -> bool:
     try:
-        with _pin(file()) as dest:
+        with _pin(file(), allow_backup=True) as dest:
             return _entry(dest) is not None
     except (OSError, Trouble):
         return False
+
+
+def _publish(dest: _Location, text: str, origin: _Location, source: os.stat_result) -> None:
+    """Prepare a complete entry, then publish it only if the name is still free."""
+    pending = replace(dest, path=dest.path.with_name(".terppilot-" + os.urandom(12).hex()))
+    fd = _open_entry(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    created = os.fstat(fd)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            pending.verify(created)
+            out.write(text)
+            out.flush()
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o644)   # install.sh uses umask 077
+            ready = os.fstat(fd)
+        origin.verify(source)
+        pending.verify(ready)
+        os.link(pending.name, dest.name, src_dir_fd=dest.fd, dst_dir_fd=dest.fd, follow_symlinks=False)
+    finally:
+        # The directory link might have moved. Clean only the exact file
+        # created in the pinned directory, never a replacement at its name.
+        try:
+            now = os.stat(pending.name, dir_fd=dest.fd, follow_symlinks=False)
+            if os.path.samestat(created, now):
+                os.unlink(pending.name, dir_fd=dest.fd)
+        except FileNotFoundError:
+            pass
 
 
 def set_on(on: bool) -> None:
@@ -141,7 +169,9 @@ def set_on(on: bool) -> None:
     at = file()
     try:
         with ExitStack() as stack:
-            dest = stack.enter_context(_pin(at))
+            # Backups do not prevent launch. Only reading or unlinking this
+            # one name is safe when another name refers to the same inode.
+            dest = stack.enter_context(_pin(at, allow_backup=not on))
             old = _entry(dest)
             if not on:
                 if old:
@@ -160,20 +190,18 @@ def set_on(on: bool) -> None:
                 raise Trouble(f"{at} is there and is not an enabled TerpPilot entry")
             text = re.sub(r"(?m)^(Exec=.*?)(?: --quiet)?$", r"\1 --quiet", source[1])
             origin.verify(source[0])
+            if not old:
+                return _publish(dest, text, origin, source[0])
             # Never truncate on open. Check both the opened entry and its name.
-            flags = os.O_RDWR if old else os.O_WRONLY | os.O_CREAT | os.O_EXCL
-            out = stack.enter_context(os.fdopen(_open_entry(dest, flags), "r+" if old else "w", encoding="utf-8"))
+            out = stack.enter_context(os.fdopen(_open_entry(dest, os.O_RDWR), "r+", encoding="utf-8"))
             opened = os.fstat(out.fileno())
-            if old:
-                if not dest.regular(opened) or not os.path.samestat(opened, old[0]) or out.read() != old[1]:
-                    raise Trouble(f"{at} changed and was left alone")
-                out.seek(0)
+            if not dest.regular(opened) or not os.path.samestat(opened, old[0]) or out.read() != old[1]:
+                raise Trouble(f"{at} changed and was left alone")
+            out.seek(0)
             origin.verify(source[0])
-            dest.verify(old[0] if old else opened)
+            dest.verify(old[0])
             out.write(text)
             out.truncate()
-            if not old and hasattr(os, "fchmod"):
-                os.fchmod(out.fileno(), 0o644)   # install.sh uses umask 077
     except UnicodeError:
         raise Trouble(f"{at} changed and was left alone") from None
     except OSError as e:

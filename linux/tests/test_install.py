@@ -583,6 +583,84 @@ def test_login_rechecks_before_refresh(tmp_path, monkeypatch, swap):
 
 
 @pytest.fixture
+def plain_login(tmp_path, monkeypatch):
+    from terp import login
+    menu, dest = (tmp_path / part / login.NAME for part in ("menu", "autostart"))
+    monkeypatch.setattr(login, "menu", lambda: menu)
+    monkeypatch.setattr(login, "file", lambda: dest)
+    menu.parent.mkdir()
+    dest.parent.mkdir()
+    menu.write_text("[Desktop Entry]\nExec=terppilot\nX-TerpPilot=yes\n")
+    return menu, dest
+
+
+@pytest.mark.parametrize("failure", ["menu changed", "destination appeared", "publication failed"])
+def test_login_first_enable_can_retry(plain_login, monkeypatch, failure):
+    from terp import core, login
+    menu, dest = plain_login
+    opened = login._open_entry
+
+    def race(at, flags):
+        fd = opened(at, flags)
+        if flags & os.O_CREAT:
+            if failure == "menu changed":
+                menu.rename(menu.with_suffix(".old"))
+                menu.write_text("[Desktop Entry]\nExec=/updated/terppilot\nX-TerpPilot=yes\n")
+            elif failure == "destination appeared" and not dest.exists():
+                dest.write_text("someone else's entry")
+        return fd
+
+    def denied(*args, **kwargs):
+        raise PermissionError("cannot publish")
+
+    with monkeypatch.context() as m:
+        m.setattr(login, "_open_entry", race)
+        if failure == "publication failed":
+            m.setattr(os, "link", denied)
+        with pytest.raises(core.Trouble):
+            login.set_on(True)
+    if failure == "destination appeared":
+        assert dest.read_text() == "someone else's entry"
+        dest.unlink()
+    assert not list(dest.parent.iterdir())
+    login.set_on(True)
+    assert login.is_on() and list(dest.parent.iterdir()) == [dest]
+    assert dest.read_text() == menu.read_text().replace("terppilot", "terppilot --quiet")
+
+
+def test_login_can_disable_a_backed_up_entry_without_changing_the_backup(plain_login, tmp_path):
+    from terp import core, login
+    menu, dest = plain_login
+    old = menu.read_text().replace("terppilot", "/old/terppilot --quiet")
+    dest.write_text(old)
+    backup = tmp_path / "backup"
+    backup.hardlink_to(dest)
+    assert login.is_on()
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    assert dest.samefile(backup) and dest.read_text() == old
+    login.set_on(False)
+    assert not login.is_on() and not dest.exists() and backup.read_text() == old
+
+
+def test_login_disable_rechecks_link_count(plain_login, tmp_path, monkeypatch):
+    from terp import core, login
+    menu, dest = plain_login
+    dest.write_text(menu.read_text())
+    backup, read = tmp_path / "backup", login._entry
+
+    def link_after_read(at):
+        entry = read(at)
+        backup.hardlink_to(dest)
+        return entry
+
+    monkeypatch.setattr(login, "_entry", link_after_read)
+    with pytest.raises(core.Trouble):
+        login.set_on(False)
+    assert dest.samefile(backup) and dest.read_text() == menu.read_text()
+
+
+@pytest.fixture
 def linked_login(tmp_path, monkeypatch):
     from terp import login
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
@@ -627,12 +705,17 @@ def test_login_linked_parent_still_protects_other_files(linked_login, tmp_path, 
         at.symlink_to(other)
     else:
         at.parent.chmod(0o777)
-    assert not login.is_on()
+    backed_up = unsafe == "hardlink" and not source
+    assert login.is_on() == backed_up
     with pytest.raises(core.Trouble):
         login.set_on(True)
+    assert at.read_text() == owned
     if not source and unsafe != "world writable":
         login.set_on(False)
-    assert at.read_text() == owned and (not source or not dest.exists())
+    if backed_up:
+        assert not at.exists() and not login.is_on()
+    else:
+        assert at.read_text() == owned and (not source or not dest.exists())
     if unsafe != "world writable":
         assert other.read_text() == owned
 
@@ -675,11 +758,14 @@ def test_login_rejects_mixed_owners(linked_login, monkeypatch, mismatch):
     old = menu.read_text()
     dest.write_text(old)
     real = os.stat
+    injected = False
 
     def mixed(path, *args, **kwargs):
+        nonlocal injected
         info = real(path, *args, **kwargs)
         if ((mismatch == "entry" and path == login.NAME and kwargs.get("dir_fd") is not None)
                 or (path == dest.parent and mismatch == ("link" if stat.S_ISLNK(info.st_mode) else "directory"))):
+            injected = True
             fields = list(info)
             fields[stat.ST_UID] += 1
             return os.stat_result(fields)
@@ -687,9 +773,12 @@ def test_login_rejects_mixed_owners(linked_login, monkeypatch, mismatch):
 
     if mismatch == "link":
         monkeypatch.setattr(Path, "lstat", lambda path: mixed(path, follow_symlinks=False))
+    elif mismatch == "directory":
+        # On Python 3.10 pathlib keeps its own reference to os.stat.
+        monkeypatch.setattr(Path, "stat", mixed)
     else:
         monkeypatch.setattr(os, "stat", mixed)
-    assert not login.is_on()
+    assert not login.is_on() and injected
     with pytest.raises(core.Trouble):
         login.set_on(True)
     assert dest.read_text() == old
