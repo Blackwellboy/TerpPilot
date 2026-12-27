@@ -8,12 +8,14 @@ struct PlanProgress {
         var choice: Int?
         var occurrence = 0
         var readback: Int?
+        var restored = false
 
         // A distinct target option may be required later in the same request.
         // Credit still belongs to the control, even across a pause.
         var credit: Mark {
             var key = self
             if key.choice != nil { key.choice = 0 }
+            key.restored = false
             return key
         }
     }
@@ -24,6 +26,8 @@ struct PlanProgress {
         fileprivate var insertion: String?
         fileprivate var occurrence = 0
         fileprivate var radioBefore: Form?
+        fileprivate var clearedRadio: Int?
+        fileprivate var restoring = false
         var isRadio: Bool { radioBefore != nil }
         fileprivate let scrollOrigin: (title: Int, area: Int?)?
 
@@ -122,7 +126,7 @@ struct PlanProgress {
         fileprivate var mark: Mark {
             Mark(window: key, page: page.hashValue, control: id, label: (occurrence == 0 ? label : target).hashValue, change: change,
                  choice: kind == .popup ? expected.hashValue : nil, occurrence: occurrence,
-                 readback: occurrence == 0 ? nil : expected.hashValue)
+                 readback: occurrence == 0 ? nil : expected.hashValue, restored: restoring)
         }
 
         fileprivate var target: String { label.flat.lowercased() }
@@ -140,6 +144,7 @@ struct PlanProgress {
         fileprivate let insertions: [Mark: Int]
         fileprivate let known: [Int: Form.Field]
         fileprivate let readbacks: FillReadbacks
+        fileprivate let radios: RadioHistory
 
         func stillApplies(_ screen: Screen?, now: Date = Date()) -> Bool {
             guard now < expires, let screen else { return false }
@@ -305,6 +310,35 @@ struct PlanProgress {
             known.merge(next.fields, uniquingKeysWith: { current, _ in current })
             return true
         }
+    }
+
+    // Keep just the latest verified transition, with the same hashed controls
+    // as the radio readback. A press with no proof must never reopen a retry.
+    fileprivate struct RadioHistory {
+        var pressed: [Int: Set<Int>] = [:]
+        var last: (before: Form, id: Int, cleared: Int?)?
+    }
+    private var radios: RadioHistory
+
+    mutating func reserveRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
+        let retry = radios.pressed[s.key]?.contains(id) == true
+        guard var proposed = edit, let now = proposed.radioBefore else { return !retry }
+        if let last = radios.last, let group = now.fields[id]?.radioGroup,
+           now.fields[last.id]?.radioGroup == group, now.fields[last.id]?.selected == true,
+           last.before.agrees(with: now, except: last.id) {
+            if retry {
+                // A → B → A is one restore. It cannot authorize B again.
+                guard last.cleared == id else { return false }
+                proposed.restoring = true
+                guard !order.contains(proposed.mark) else { return false }
+            } else {
+                proposed.clearedRadio = last.id
+            }
+        } else if retry { return false }
+        radios.pressed[s.key, default: []].insert(id)
+        radios.last = nil
+        edit = proposed
+        return true
     }
 
     // A one-time insertion is spent before dispatch. A delayed read or a
@@ -527,6 +561,7 @@ struct PlanProgress {
         insertions = pause?.insertions ?? [:]
         earlier = pause?.known ?? [:]
         readbacks = pause?.readbacks ?? FillReadbacks()
+        radios = pause?.radios ?? RadioHistory()
         lastForm = pause?.form
         credits = pause?.credits ?? []
     }
@@ -542,7 +577,7 @@ struct PlanProgress {
         return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
                      expires: now.addingTimeInterval(300), form: lastForm, marks: order, credits: credits,
                      insertions: insertions, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }),
-                     readbacks: readbacks)
+                     readbacks: readbacks, radios: radios)
     }
 
     // A bounded list is enough to describe recent edits. Forgetting it
@@ -632,10 +667,13 @@ struct PlanProgress {
 
     private mutating func credit(_ edit: Edit, turn: Int) {
         let mark = edit.mark
-        if credits.insert(mark.credit).inserted {
+        if !mark.restored && credits.insert(mark.credit).inserted {
             last = turn; verified += 1
         } else {
-            guard mark.choice != nil, !order.contains(mark) else { return }
+            guard mark.choice != nil || mark.restored, !order.contains(mark) else { return }
+        }
+        if let before = edit.radioBefore {
+            radios.last = (before, mark.control, edit.clearedRadio)
         }
         checked += 1
         order.append(mark)

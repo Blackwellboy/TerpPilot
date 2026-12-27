@@ -2691,7 +2691,6 @@ public final class Pilot: @unchecked Sendable {
             ? nil : BatchProgress(goal, on: screen)
         if let fill, let s = screen { progress.observeFill(fill, on: s) }
         var live = previous.map(PlanProgress.LiveForm.init)
-        var pressedRadios: [Int: Set<Int>] = [:]
         func matchesForm(read: Bool = false) -> Bool {
             guard let live else { return true }
             guard let s = screen, !read || (try? s.read()) != nil else { return false }
@@ -2792,8 +2791,8 @@ public final class Pilot: @unchecked Sendable {
                         // A selected or replaced radio may no longer produce an Edit.
                         // Never let a fresh look turn an uncertain press into a retry.
                         if step.act == "click", let s = screen, let id = step.id,
-                           (live != nil && edit == nil || pressedRadios[s.key]?.contains(id) == true),
-                           s.rows.contains(where: { $0.id == id && $0.kind == .radio }) {
+                           s.rows.contains(where: { $0.id == id && $0.kind == .radio }),
+                           live != nil && edit == nil || !progress.reserveRadio(&edit, id: id, on: s) {
                             brain.stop()
                             return finish(.ask, "I can't verify a new choice here. Which option should I select?")
                         }
@@ -2865,9 +2864,6 @@ public final class Pilot: @unchecked Sendable {
                             continue
                         }
                         if let edit {
-                            if edit.isRadio, let s = screen, let id = step.id {
-                                pressedRadios[s.key, default: []].insert(id)
-                            }
                             if live != nil {
                                 guard let s = screen, try await readEdit(edit, on: s),
                                       live?.accept(edit, on: s) == true, let live else { return changedForm() }
