@@ -471,23 +471,34 @@ class CodexBrain(Numbered):
     fine = frozenset(FINE)                      # no tools until the constructor explicitly enables search
     CUT = "(That was cut off here, because he went on or changed his mind. Nothing more of it was carried out.)"
     PAST = "(Nobody read that answer to its end, because he went on or changed his mind. No more of it was carried out than %s.)"
+    BLOCKED = "Codex tried to use a tool outside TerpPilot. I stopped without retrying. Check what changed before repeating the request."
+    blocked = False
 
     def __init__(self, model, system, effort="low", tier=None, web=False):
         system = wording(system, self.short)
         self.name, self.effort = model, effort
         self.fine = self.FINE | ({"webSearch"} if web else set())
-        self.p = chatgpt.app_server("-c", f'web_search="{"live" if web else "disabled"}"')
+        self.p, self.disabled = chatgpt.app_server("-c", f'web_search="{"live" if web else "disabled"}"', planner=True)
         self.up()
         try:
             self.rpc("initialize", dict(clientInfo=dict(name="terppilot", title="TerpPilot", version=parts.version())))
             self.send(dict(method="initialized"))
-            chatgpt.checked(self.rpc)
+            chatgpt.subscription(self.rpc)
+            system += "\nAnswer directly. Never call MCP servers, apps, shell commands or external tools." + (" Only the built-in web search is available." if web else "")
             self.how = dict(model=model, cwd=tempfile.gettempdir(), approvalPolicy="never", sandbox="read-only", baseInstructions=system, ephemeral=True, **(dict(serviceTier=tier) if tier else {}))
-            self.sides = [Side(self.rpc("thread/start", self.how)["thread"]["id"])]
+            self.sides = [self.new_side()]
             self.several = self.hooks = chatgpt.hooked(self.rpc, self.sides[0].id)
         except Exception:
             self.kill()
             raise
+
+    def new_side(self):
+        thread = self.rpc("thread/start", self.how)["thread"]["id"]
+        self.check_thread(thread)
+        return Side(thread)
+
+    def check_thread(self, thread):
+        chatgpt.check_thread(self.rpc, thread, self.disabled)
 
     def up(self):
         self.n, self.back, self.sides, self.past, self.news = 0, {}, [], [], threading.Condition()       # sides: the one used last comes first; past: all that was said, for a new one
@@ -502,14 +513,26 @@ class CodexBrain(Numbered):
         try:
             while line := self.p.stdout.readline():
                 m = json.loads(line)
+                what, more = m.get("method"), m.get("params") or {}
                 if "id" in m and "method" in m:
                     self.send(dict(id=m["id"], error=dict(code=-32000, message="Not available.")))      # it asks for something: always no
-                    continue
-                what, more = m.get("method"), m.get("params") or {}
+                    if what != "item/tool/call":
+                        continue
                 side = next((s for s in self.sides if s.id == more.get("threadId")), None)
                 self.aside(what, more, side)
-                if side and side.news is None and what == "item/started" and (more.get("item") or {}).get("type") not in self.fine | {"hookPrompt", "contextCompaction"}:
-                    self.kill()                 # nobody reads this answer any more, and still it may not use anything
+                # The request can arrive before turn/start replies, on a dropped side,
+                # or only as a completion. Never mistake the forced exit for a disconnect.
+                items = (more.get("turn") or {}).get("items", []) if what == "turn/completed" else []
+                if what in ("item/started", "item/completed"):
+                    items = [more.get("item")]
+                allowed = self.fine if what == "item/started" and side and side.news is not None else self.fine | {"hookPrompt", "contextCompaction"}
+                if what == "item/tool/call" or not isinstance(items, list) or any(
+                        not isinstance(entry, dict) or not isinstance(entry.get("type"), str) or entry["type"] not in allowed for entry in items):
+                    with self.news:
+                        self.blocked = True
+                        self.news.notify_all()
+                    self.kill()
+                    return
                 with self.news:
                     if "id" in m:
                         self.back[m["id"]] = m
@@ -530,7 +553,9 @@ class CodexBrain(Numbered):
 
     def until(self, test):
         with self.news:
-            self.news.wait_for(lambda: test() or self.over)
+            self.news.wait_for(lambda: self.blocked or test() or self.over)
+            if self.blocked:
+                raise line.NoReplay(self.BLOCKED)
             if not test():
                 raise RuntimeError("codex exited")
 
@@ -544,6 +569,14 @@ class CodexBrain(Numbered):
             meter.book.codex([more["rateLimits"]])
 
     def rpc(self, method, params):
+        # A long-lived session can reload its configuration. Check again at
+        # each boundary that carries an actual question or earlier conversation.
+        if method in ("turn/start", "thread/inject_items"):
+            try:
+                self.check_thread(params["threadId"])
+            except line.NoReplay:
+                self.kill()
+                raise
         self.n += 1
         n = self.n
         self.send(dict(id=n, method=method, params=params))
@@ -563,9 +596,12 @@ class CodexBrain(Numbered):
                     self.rpc("thread/inject_items", dict(threadId=s.id, items=s.owed))
                     s.owed = []
             if self.several and len(self.sides) < self.MOST and not any(s.ready for s in self.sides):
-                s = Side(self.rpc("thread/start", self.how)["thread"]["id"])
+                s = self.new_side()
                 self.past and self.rpc("thread/inject_items", dict(threadId=s.id, items=self.past))
                 self.sides = [*self.sides, s]
+        except line.NoReplay:
+            self.kill()
+            raise
         except RuntimeError:                    # an older Codex cannot do that. Then the next question waits for the end of the answer, as it did before
             if self.over:
                 raise
@@ -596,6 +632,10 @@ class CodexBrain(Numbered):
         self.begin()
         try:
             return self.answer(text, on_text, picture)
+        except (OSError, ValueError, RuntimeError):
+            if self.blocked:
+                raise line.NoReplay(self.BLOCKED) from None
+            raise
         finally:
             self.asking = 0
 
@@ -644,9 +684,6 @@ class CodexBrain(Numbered):
                 elif method == "item/agentMessage/delta":
                     begun = params.get("itemId", "")
                     t.add(params["delta"])
-                elif method == "item/started" and params["item"].get("type") not in self.fine:
-                    self.kill()                 # it has nothing to work with here, so this should not happen
-                    raise RuntimeError(f"codex tried to use {params['item'].get('type')}")
                 elif method == "item/completed" and params["item"].get("type") == "agentMessage":
                     if search:
                         begun = None
