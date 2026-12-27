@@ -630,6 +630,7 @@ SUMMED = re.compile(rf"(?:read|go (?:over|through)|look (?:over|through|at)|chec
 AFTER_SEARCH = r"(?:tell|open(?! (?:late|now|all|on|till|until|\d+)\b)|click|play|read|scroll|what(?! (?:they|you|he|she|we|i|it|to|people)\b)|summarize|explain|give|(?:pick|choose|select)(?= (?:a|an|the|one|any|some|something|whatever|me|out)\b))\b"
 ITS_OWN = (r"(?:(?:open|click|play|read|tell|give|pick|choose|select|close|pause|mute|unmute|show|find|check|send|press|type|save|print|copy|download|email|refresh|reload|skip)(?: on)? (?:it|that|this|these|those|them|the|me|us|one|my)\b|"
            r"what(?:'s| is| are) the\b|summari[sz]e (?:it|that|this|them|the)\b|go (?:to|back)\b|switch (?:to|back)\b|look (?:at|up|for)\b|scroll (?:up|down|to)\b|turn (?:it|the (?:volume|sound|music)|up|down)\b|(?:add|put) (?:it|that|them) (?:to|on|in|into)\b|let me know\b)")
+HUNTS = re.compile(r"search|look|google", re.I)
 AFTER_HUNT = re.compile(rf"[\s,.;]*(?:{THEN_ON}(?={SOFTLY}(?:{AFTER_SEARCH}|{ITS_OWN}|search (?:for|up|on)\b|google\b))|\b(?:and )?then\b,?\s+(?={SOFTLY}(?:close|pause|play|open|mute|go|start|stop|make|set|put)\b)|,\s+(?={SOFTLY}{ITS_OWN}))", re.I)
 # "Show and tell", "point and click": a name, not two requests. "Stop and go back" is none.
 PAIR = re.compile(r"\b(?:show and tell|wait and see|plug and play|point and click|press and play|pause and play (?:icons?|buttons?|symbols?)|stop and (?:go|start|look|read|think)|start and stop|open and close|give and take|look and see|kiss and make up|pick and (?:choose|select)|"
@@ -694,7 +695,6 @@ def parts(text):
     if len(said) > 1 and any(FIRST.search(p) for p in said[1:]):
         return [text]
     out, at, pos, hunting, whole = [], 0, 0, bool(HUNT.match(plain(text))), [m.span() for rule in (LITERAL, TITLES, PAIR) for m in rule.finditer(text)]
-    may_hunt = re.search(r"search|look|google", text.casefold())       # without a word that starts HUNT, no need to read the whole rest after each "and"
     while m := (AFTER_HUNT if hunting else THEN).search(text, pos):
         pos = m.end()
         one = plain(text[at:m.start()])
@@ -707,7 +707,7 @@ def parts(text):
         if one not in LEAD_IN:
             out.append(text[at:m.start()])
         at = pos
-        hunting = bool(may_hunt and HUNT.match(plain(text[at:])))
+        hunting = bool(HUNTS.search(text, at, at + 160) and HUNT.match(plain(text[at:])))         # without a word that begins one, nobody needs to read the whole rest after each "and"
     if out:                                     # he takes something back behind it, or it is all for later: none of it is done before somebody has understood the whole
         rest = LITERAL.sub(" ", text if HUNT.match(plain(out[0])) else text[len(out[0]):])
         if TAKEN.search(rest) or ALL_LATER.search(LITERAL.sub(" ", text[at:])):

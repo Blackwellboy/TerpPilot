@@ -60,7 +60,7 @@ def part(which):
     texts = TEXTS if which == "en" else [(t * 20)[:LONG] for t in (ESTORY, "y ", "no ", ". ", ", ", "por favor ")] + [f"{a} {(b + ' ') * 40}!" for a, b in (("recuérdame", "cero uno"), ("no", "y luego"), ("", "me puedes"), ("despiértame", "mañana a las siete y media"))]
     for name, f, more in functions():
         say("at", name)
-        tries = texts + ["turn it up and " * 400] if which == "en" and name == "tongue.parts" else texts       # reading the whole rest after every "and" used to take four times as long at twice the length
+        tries = texts + ["turn it up and " * 400, "turn it up and " * 400 + "search for cats"] if which == "en" and name == "tongue.parts" else texts       # reading the whole rest after every "and" used to take four times as long at twice the length
         slow, text = max((took(lambda t: f(t, **more), t), t) for t in tries)
         say("took", f"{name} ({which})", slow, text[:40])
 
