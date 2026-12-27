@@ -379,6 +379,10 @@ def mix_ups():
     # these ears wrote "this" as another word, and it stands in what he said twelve seconds before
     for text, old, new in (("put this there", "put this away", "put the there"), ("open this link", "open this please", "open the link"), ("move this one there", "move this window", "move his one there")):
         first, last = said(old, 2), said(new, 14); got = pointat.matched(bare(text), first + last); check(f"{text}, heard as {new!r} after {old!r}: every word has its time from this sentence", got and min(t[0] for t in got.values()) >= 14, got)
+    for text, heard in (("delete this", "delete that"), ("copy that", "copy this"), ("copy these two", "copy those two"), ("put this there", "put that here")):
+        got = pointat.matched(bare(text), said(text, 2) + said(heard, 5)); check(f"{text} again, heard as {heard!r}: the last gesture counts", len(got) == len(bare(text)) and min(t[0] for t in got.values()) >= 5, got)
+    got = pointat.matched(bare("put this there"), said("put this there", 2) + said("put that", 5) + said("here", 9)); check("two separate sentences are no repeat", got[2][0] < 3, got)
+    got = pointat.matched(bare("delete this"), said("delete this", 2) + said("open that", 5)); check("a different request with that in it is no repeat", got[1][0] < 3, got)
     got = pointat.matched(bare("copy this"), said("copy this", 2) + said("um well", 14)); check("nothing of it was heard in the last sentence: the one where it stands", got[1][0] < 3, got)
     got = pointat.matched(bare("delete these three"), said("delete", 2) + [(x, a + .9, b + .9) for x, a, b in said("these three", 2.4)]); check("a breath in the middle of a sentence does not cut it", len(got) == 3, got)
     # several, with the mouse on something else before
@@ -394,10 +398,25 @@ def mix_ups():
     check("     he left the first late, and the third comes later still: nothing", (got := many("delete these three", 1.5, (-9, "X"), (.52, "A"), (.9, "B"), (4, "C"))) == "", got)
     check("     he was on the first already when he began to speak, and rested there: it counts", (got := many("delete these three", 2.2, (-9, "A"), (.7, "B"), (1.2, "C"))) == "ABC", got)
     check("copy these: not what the mouse was on before, nor what it only passed", (got := many("copy these", 1.6, (-9, "X"), (.1, "A"), (.7, "B"), (.82, "C"), (.94, "D"))) == "AD", got)
+    for act, first, next_, want in (("delete", "Delete", "Archive", []), ("close", "Close", "Pin", []), ("delete", "Delete", "Delete", [("click", 8)]), ("open", "Blue", "Green", [("click", 8)])):
+        text = f"{act} the one below this"; got = on(text, bit("Button", first), rows=[(7, "Button", first, LINE), (8, "Button", next_, (300, 240, 900, 264))])
+        check(f"{text}, {next_} below {first}: no unrelated press", got[0] == want, got)
     # a part of what is written has no Delete of its own
     mail = bit("Text", "see you tomorrow", (700, 300, 900, 320)), bit("Edit", "Message Body", (690, 250, 1190, 600)), bit("Group", "New Message", (690, 200, 1200, 660)); how = dict(kind="Chrome_WidgetWin_1", app="chrome.exe", tabs=(), rows=[(5, "Button", "Discard draft", (1150, 620, 1180, 650))])
     for text in ("delete this word", "delete this sentence", "delete this paragraph", "remove this link", "remove this text"): got = on(text, *mail, **how); check(f"{text}, in a mail he writes: the draft is not discarded, the brain gets it", got[0] == [] and "see you tomorrow" in got[1], got)
     got = on("delete this message", *mail, **how); check("     the message is another matter", got[0] == [("click", 5)], got)
+    # "Put this there": while he sees the outline a new box comes before it
+    did, was = [], pointat.fresh; P = pointat.Pointat(Fake(terppilot=Fake(act=lambda s, w: did.append((s["id"], s.get("add"))))), lambda: None); P.show = lambda *a: None
+    it = Fake(at=dict(window_id=77)); row = lambda name: dict(role="Edit", label=name, at=LINE, value="draft" if name == "Notes" else "")
+    to = P.thing(bit("Edit", "Notes"), it, id=7); to.top, to.point = 77, (310, 210)
+    try:
+        for names, want in ((["Recipient", "Notes"], [(8, True)]), (["Recipient"], [])):
+            did.clear(); it.rows = {7: row("Notes")}; P.read = Fake(rows={id(it): [dict(it.rows[7], id=7)]})
+            it.read = lambda: setattr(it, "rows", {n: row(x) for n, x in enumerate(names, 7)}) or it; pointat.fresh = lambda t: t if "Notes" in names else None
+            try: P.put(Fake(to=to), P.thing(bit("Button", "Blue"), None), it, "Blue")
+            except pointat.Trouble: pass
+            check(f"put this there, and the boxes are now {names}: only into Notes", did == want, did)
+    finally: pointat.fresh = was
     # "Which one?", and before he answers the window changes. The rows of a normal window have only their numbers
     P = pointat.Pointat(Fake(live=True, addons={}, terppilot=Fake(guest=None, check=lambda: None, touch=lambda r: None)), lambda: None); it = Fake(at=dict(window_id=77), title="A window", app="notes.exe", rows={}); it.read = lambda: it; P.win = lambda top, window: it; P.turn = door.me()
     place = lambda n: (100 * n, 100, 100 * n + 80, 130); name = lambda *names: {i: dict(role="Button", label=x, at=place(n)) for i, (x, n) in enumerate(names, 11)}

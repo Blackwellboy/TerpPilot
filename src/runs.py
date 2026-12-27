@@ -15,6 +15,7 @@ import re
 import secrets
 import threading
 import time
+from collections import namedtuple
 
 import abroad
 import amend
@@ -36,6 +37,20 @@ ANSWER = 60                     # seconds "which one?" stays open
 ONWARD = re.compile(r"\b(?:go|carry) on\b|\b(?:continue|resume|keep going) (?:from|where|with)\b")       # "resume" alone is the music by then
 OURS = re.compile(r"\b(?:routine|lesson|macro|teaching|steps?)\b")
 FINE = ("done", "answer", "unproven")
+Destination = namedtuple("Destination", "chain known wait_step released_before")
+Branch = namedtuple("Branch", "entry current")  # replay the condition at entry, resume its unfinished steps at current
+RELEASED = object()  # a successful app change, distinct from never having bound a window
+
+
+def current_window(saved):
+    return saved.current if isinstance(saved, Branch) else saved
+
+
+def after_condition(target):
+    """A replay only borrowed the condition's window. A wait inside it can bind that window for later steps."""
+    if isinstance(target, Destination) and target.wait_step is None:
+        return RELEASED if target.released_before else None
+    return target
 
 
 def sentence(text):
@@ -99,13 +114,14 @@ def asking(cue):
 
 
 class Runs:
+    paused_window = None        # for going on in this session only: a window number does not belong in the file
+    step_windows = None         # a completed step can also be repeated, even after a dialog or app change
     sign, which = "", None      # until begun: then none of this is on
-    known = frozenset()         # the windows there were then
-    watched = None              # the window that a "wait until" looked at: what comes next is meant for that one
 
     def begun(self):
         """From Habits.__init__, before the file is read."""
         self.state["course"] = {}
+        self.target = threading.local()         # each run stays with the window it waited for, even while another runs
         self.lesson, self.which, self.lately, self.sign = tutor.Lesson(), None, ("", 0), secrets.token_hex(8)
         self.errands = []               # what a schedule or a watcher has handed in and is not through yet
         self.pausing, self.since_run, self.own, self.at_step = False, False, False, ""        # at_step: the step of a run that is being done. since_run: he asked for something else after the run. own: this request was about a routine
@@ -251,16 +267,17 @@ class Runs:
                 course.mark(run, i, "skipped")
         with self.lock:
             self.state["course"] = run
+            self.paused_window = None
+            self.step_windows = None
             self.off(name, asks, todo, run)
 
-    def off(self, name, asks, todo, run):
+    def off(self, name, asks, todo, run, target=None, windows=None):
         self.running.add(name)
         self.runs += 1
         self.pausing = self.since_run = False
-        self.watched = None
         if name:
             self.lately = name, time.time()
-        threading.Thread(target=self.go, args=(name, asks, self.turn, todo, run, self.remote()), daemon=True).start()
+        threading.Thread(target=self.go, args=(name, asks, self.turn, todo, run, self.remote(), target, windows), daemon=True).start()
 
     # ---- running -----------------------------------------------------------
     def written(self, run):
@@ -284,12 +301,18 @@ class Runs:
             return self.host.push(t="habit", do="course", steps=[])
         self.host.push(t="habit", do="course", name=s["name"], steps=[dict(text=x, state=y or "todo") for x, y in zip(s["steps"], s["state"])], at=s["at"], how=s["how"], why=s["why"], going=going, can=course.can(run, going))
 
-    def go(self, name, asks, turn, todo, run, phone=False):
+    def go(self, name, asks, turn, todo, run, phone=False, target=None, windows=None):
         """Every step is a request of its own, so each one is read back, and asked about if it sends or deletes something. phone: it was started there, so no step of it counts as his own word."""
+        self.target.bound = target
+        windows = dict(windows or {})
         bad, start, shown, late, ask, n, ended = [], time.perf_counter(), any(seen for _, seen, _ in asks), False, "", 0, False
         title, on = sentence(name) or "Your request", lambda: self.turn == turn and not self.closed
         try:
             for at in todo:
+                self.target.step = at
+                self.target.replay = at in windows
+                saved = windows.pop(at, self.target.bound)
+                self.target.bound = current_window(saved)
                 ask, seen, cue = asks[at]
                 n, r = at + 1, {}
                 if on() and self.pausing:
@@ -299,10 +322,18 @@ class Runs:
                 if on():
                     course.mark(run, at, "")
                     self.written(run)
-                    self.host.push(t="habit", do="run", name=name, step=n, of=len(asks), text=ask)
-                    if seen:                    # one he showed by hand: teach.py does exactly that
+                    if on():
+                        self.host.push(t="habit", do="run", name=name, step=n, of=len(asks), text=ask)
+                    if seen and on() and not self.pausing:       # one he showed by hand: teach.py does exactly that
                         self.host.teach.armed, self.host.teach.rest = (ask, seen), [x for _, x, _ in asks[n:]]
-                    r = (self.cue(cue, on, phone) if cue else self.ask(ask, phone)) or {}
+                    self.target.root = cue
+                    self.target.entry = saved.entry if isinstance(saved, Branch) else self.target.bound
+                    r = self.dispatch(ask, cue, on, phone)
+                    if r.get("status") in FINE or r.get("status") == "ended":
+                        windows[at] = self.target.entry
+                        self.target.bound = after_condition(self.target.bound)
+                    elif cue and cue.get("did"):
+                        windows[at] = Branch(self.target.entry, self.target.bound)
                 if not on() and r.get("status") in FINE:        # it was through before he said stop, so it is not done again
                     course.mark(run, at, "done")
                 if not on() or r.get("status") == "stopped":
@@ -329,6 +360,8 @@ class Runs:
                     bad.append((ask, why))
                     why = "it did not work" if sent.BOOK.here() else privacy.scrub(why)         # this one is written down
                     course.mark(run, at, "failed", why)
+                    # A failed request repeats at its entry, even if it closed a dialog.
+                    windows.setdefault(at, self.target.entry)
                     late = r.get("late")
                     if shown or late or cue or not name or r.get("lost_target"):  # never continue in a different tab after his turn
                         course.stop(run, at, "late" if late else "failed", why)
@@ -345,6 +378,9 @@ class Runs:
                 self.host.teach.armed = None    # a step that never got its turn must not wait for his next words
             if self.state["course"] and self.state["course"] is not run and course.open(run) and not self.on_way():       # another one ran meanwhile. "Try again" is about the one that stopped last
                 self.state["course"] = run
+            if self.state["course"] is run:
+                self.paused_window = current_window(windows.get(run["at"], self.target.bound)) if course.open(run) else None
+                self.step_windows = {i: w for i, w in windows.items() if run["state"][i] != "skipped"}
             if len(self.running) < 2:           # else the other one has yet to see it
                 self.pausing = False
             self.running.discard(name)          # last: from here on he can have it go on, and that is another thread
@@ -368,28 +404,97 @@ class Runs:
         self.host.log("habit", ran=name, steps=len(todo), failed=len(bad))
         news(self.host, text)
 
-    def ask(self, text, phone=False):
+    def dispatch(self, text, cue, on, phone):
+        """A stop or pause can arrive during the save or the progress notice."""
+        if not on():
+            return dict(status="stopped")
+        if self.pausing:
+            return dict(status="paused")
+        return (self.cue(cue, on, phone) if cue else self.ask(text, on, phone)) or {}
+
+    def ask(self, text, on, phone=False):
         """One step, as a request of its own."""
-        self.at_step, hwnd = " ".join(words.clean(text)), self.follow()
-        before = self.standing() if hwnd else set()
-        try:                                    # he may be in another window by now, and "type hello" is not for that one
-            r = self.host.do(text, **(dict(window=hwnd) if hwnd and self.front() != hwnd else {}), **(dict(phone=True) if phone else {}))
+        try:
+            hwnd = self.follow()
+        except Trouble as e:
+            return dict(status="failed", lost_target=True, say=str(e))
+        if not on():
+            return dict(status="stopped")
+        if self.pausing:
+            return dict(status="paused")
+        self.at_step = " ".join(words.clean(text))
+        try:                                    # even the window now in front can change while the request is in line
+            bound = self.target.bound if hwnd else None   # still runs on the other thread
+            def still():
+                try:
+                    return on() and (not bound or self.destination(bound).chain == bound.chain)
+                except Trouble:
+                    return False
+            r = self.host.do(text, still=still, **(dict(window=hwnd) if hwnd else {}), **(dict(phone=True) if phone else {}))
         finally:
             self.at_step = ""
-        if hwnd:
-            now, front = self.standing(), self.front()
-            if any(isinstance(x, dict) and (x.get("do") in MOVES or x.get("do") == "pc" and x.get("app")) for x in (r or {}).get("steps") or ()) or now and hwnd not in now:
-                self.watched = None             # it went somewhere, or closed that window: from here on it is the one in front again
-            elif before and front and front not in before:
-                self.watched = front            # what this step opened, such as "Save as"
+        # Even a launch before the first wait changes where the next step goes.
+        if (r or {}).get("status") == "done" and any(
+            isinstance(x, dict) and (x.get("do") in MOVES - {"answer", "think"} or x.get("do") == "pc" and x.get("app"))
+            for x in r.get("steps") or ()
+        ):
+            self.target.bound = RELEASED
+        elif hwnd:
+            try:
+                self.follow(after=r or {})
+            except Trouble as e:
+                if (r or {}).get("status") not in FINE:
+                    return dict(r or dict(status="failed", say=str(e)), lost_target=True)
+                # Don't retry a successful step. The next one must check this same missing target.
         return r
 
-    def follow(self):
-        """The window that the steps after a "wait until" are for, or None for the one in front. A dialog that it opened since takes its place."""
-        hwnd, front = self.watched, self.front() if self.watched else None
-        if front and front != hwnd and self.known and front not in self.known and self.kin(front, hwnd):
-            self.watched = front
-        return self.watched
+    def intact(self, chain):
+        return (all(self.window_identity(w) == identity for w, identity in chain)
+                and all(self.kin(child, owner) for (owner, _), (child, _) in zip(chain, chain[1:])))
+
+    def identified(self, hwnd):
+        identity = self.window_identity(hwnd)
+        if not identity:
+            raise Trouble("I cannot find the window the routine waited for")
+        return hwnd, identity
+
+    def capture_window(self, hwnd, wait_step=None):
+        now = self.standing()
+        if hwnd not in now:
+            raise Trouble("I cannot find the window the routine waited for")
+        return Destination((self.identified(hwnd),), now, wait_step, wait_step is None and self.target.bound is RELEASED)
+
+    def destination(self, bound, *, opened=False, exact=False):
+        """Only a step just performed can introduce a dialog. The user may
+        have opened one while the routine was paused or waiting in line."""
+        chain, known = bound.chain, bound.known
+        front, now = self.front() if opened else None, self.standing()
+        if len(chain) > 1 and chain[-1][0] not in now:
+            child, owner = chain[-1][0], chain[-2][0]
+            if exact or not self.can_return(child, owner):
+                raise Trouble("I cannot find the window the routine waited for")
+            chain = chain[:-1]
+            opened = False
+        if not all(w in now for w, _ in chain) or not self.intact(chain):
+            raise Trouble("I cannot find the window the routine waited for")
+        others = now.difference(w for w, _ in chain)
+        dialogs = {w for w in others if any(self.kin(w, owner) for owner, _ in chain)}
+        if dialogs:
+            if not (opened and dialogs == {front} and front not in known and self.kin(front, chain[-1][0])):
+                raise Trouble("Another dialog is open in the window the routine waited for")
+            chain += (self.identified(front),)
+        return bound._replace(chain=chain, known=known | now)
+
+    def follow(self, *, after=None):
+        """The window the routine waited for, or None before a window was chosen."""
+        if isinstance(bound := getattr(self.target, "bound", None), Destination):
+            opened = after is not None and after.get("status") in FINE
+            self.target.bound = self.destination(bound, opened=opened, exact=self.target.replay and after is None)
+            if after is not None:
+                self.target.replay = False
+            elif self.target.entry is bound:
+                self.target.entry = self.target.bound
+            return self.target.bound.chain[-1][0]
 
     def cue(self, cue, on, phone=False):
         """A step that is no request. Gives what host.do gives."""
@@ -413,7 +518,18 @@ class Runs:
         if kind == "if":
             try:                                # did: which side, and how much of it is done. What was sent there is not sent again when he says "try again"
                 if not (did := cue.get("did")):
-                    text = "" if cue.get("open") else self.shown(self.follow())
+                    text = ""
+                    if not cue.get("open"):
+                        hwnd = self.follow()
+                        if not hwnd and self.target.root is cue:
+                            # The branch may open another app. Record the
+                            # window we actually read, before running it.
+                            hwnd = self.front()
+                            if hwnd:
+                                self.target.entry = self.capture_window(hwnd)
+                            elif self.host.desktop:
+                                raise Trouble("there is no window in front")
+                        text = self.shown(hwnd)
                     if not cue.get("open") and not text.strip():
                         raise Trouble("I can't read anything in that window")
                     did = "then" if cues.holds(cue, text, self.programs() if cue.get("open") else ()) else "other", 0
@@ -423,7 +539,7 @@ class Runs:
             for ask, inner in cue[side][n:]:
                 if not on():
                     return dict(status="stopped")
-                r = (self.cue(inner, on, phone) if inner else self.ask(ask, phone)) or {}
+                r = self.dispatch(ask, inner, on, phone)
                 if r.get("status") == "ended":
                     cue.pop("did", None)
                 if r.get("status") not in FINE:
@@ -439,14 +555,27 @@ class Runs:
         return dict(status="failed", say=f"I do not know the step {kind!r}")
 
     def until(self, cue, on):
-        end, blind, hwnd = time.monotonic() + cue["most"], 0, self.follow() or self.front()
+        end, blind = time.monotonic() + cue["most"], 0
+        try:
+            hwnd = self.follow() or self.front()
+            if hwnd and not isinstance(getattr(self.target, "bound", None), Destination):
+                self.target.bound = self.capture_window(hwnd, self.target.step)
+                if self.target.root is cue:
+                    self.target.entry = self.target.bound
+            elif hwnd and self.target.bound.wait_step is None:
+                self.target.bound = self.target.bound._replace(wait_step=self.target.step, released_before=False)
+        except Trouble as e:
+            return dict(status="failed", lost_target=True, say=str(e))
+        if not hwnd and self.host.desktop:
+            return dict(status="failed", say="There is no window in front")
         while on():
             if self.pausing:
                 return dict(status="paused")
+            if hwnd and not self.intact(self.target.bound.chain):
+                return dict(status="failed", lost_target=True, say="I cannot find the window the routine waited for")
             began = time.monotonic()
             try:
                 if began <= end and cues.holds(cue, self.shown(hwnd)) and time.monotonic() <= end:
-                    self.watched, self.known = hwnd, self.standing()
                     return dict(status="done")
                 blind = 0
             except Trouble as e:
@@ -492,11 +621,10 @@ class Runs:
                 raise Trouble("another routine ran meanwhile, so I left it")
             if json.dumps(self.state["routines"]) != was:
                 raise Trouble("a routine was changed meanwhile, so I left it")
-            run.pop("asked", None)              # that yes was for going on. The question he left open is asked again
         if how == "forget":
             self.forget_run(run)
             return self.aloud(step, "I forgot that run")
-        return self.pick_up(how, at)
+        return self.pick_up(how, at, ask_again=not sure)
 
     def same(self, r, s):
         """Would this routine do now what that run of it was to do? One that is run inside it can have been changed as well."""
@@ -530,7 +658,7 @@ class Runs:
                 raise Trouble("I could not forget that run. I couldn't change habits.json. Try again") from e
         self.followed()
 
-    def pick_up(self, how, at=None):
+    def pick_up(self, how, at=None, *, ask_again=False):
         run = self.state["course"]
         if how == "pause":
             if not self.running:
@@ -566,7 +694,45 @@ class Runs:
         else:
             had = s.get("cues") if isinstance(s.get("cues"), list) and len(s["cues"]) == len(s["steps"]) else [cue if (cue := cues.parse(x)) and cue["kind"] in ("wait", "until", "ask", "say") else None for x in s["steps"]]
             asks = [(ask, None, cue) for ask, cue in zip(s["steps"], had)]
-        if run.pop("asked", None) and how == "resume" and s["how"] == "paused" and (at_ask := asking(asks[s["at"]][2])):       # "go on" is what that step waits for
+        target = self.paused_window if how in ("resume", "skip", "again", "from") else None
+        windows = dict(self.step_windows or {})
+        verified = False
+        if how == "again" and s["how"] == "paused":
+            windows.setdefault(s["at"], target)  # redoing an earlier step must not move the paused one
+        if how == "over":
+            windows.clear()
+        elif windows or how == "from":
+            try:
+                planned = course.plan(run, how, at)
+            except ValueError as e:
+                raise trouble(e)
+            if how == "from":
+                # Only the named step is a replay. Subsequent steps follow
+                # the dialogs and app changes made during this pass.
+                windows = {i: w for i, w in windows.items() if i <= at}
+                if isinstance(windows.get(at), Branch):
+                    windows[at] = windows[at].entry
+                target = windows.get(at, target)
+                if isinstance(target, Destination) and target.wait_step is not None and at <= target.wait_step:
+                    windows.pop(at, None)
+                    target = None  # the wait itself chooses a fresh window
+            for i in planned:
+                current = current_window(windows.get(i))
+                if isinstance(current, Destination):
+                    checked = self.destination(current, exact=s["state"][i] in ("done", "failed"))
+                    windows[i] = windows[i]._replace(current=checked) if isinstance(windows[i], Branch) else checked
+                elif current is RELEASED and not asks[i][2]:
+                    # An explicit app change released the old window. Without
+                    # another wait there is no verified destination to restore.
+                    raise Trouble("I cannot tell which window that step was for. Start from the step that opens it")
+            if planned and planned[0] in windows:
+                target = current_window(windows[planned[0]])
+                verified = True
+            elif planned:
+                target = after_condition(target)  # he may have skipped a paused condition
+        if isinstance(target, Destination) and not verified:
+            target = self.destination(target)    # before marking an answer or skipping anything
+        if run.pop("asked", None) and not ask_again and how == "resume" and s["how"] == "paused" and (at_ask := asking(asks[s["at"]][2])):       # "go on" is what that step waits for
             if at_ask is True:
                 course.mark(run, s["at"], "done")
             else:                               # it stands inside an "if"
@@ -597,7 +763,7 @@ class Runs:
                 self.jot()
             self.followed()
             return f"That was the last step, so {name or 'it'} is done"
-        self.off(name, asks, todo, run)
+        self.off(name, asks, todo, run, target, windows)
 
     def partly(self, step, _=None):
         """A routine with other steps than usual, this once."""
