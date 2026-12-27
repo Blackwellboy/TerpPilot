@@ -158,6 +158,64 @@ class Quiet:
     last = property(lambda self: next(m for m in reversed(self.out) if m["t"] == "choices"))
 
 
+def screenshot_choice():
+    """Real setup file, simulated model metadata and trial. A capability is not a new preference."""
+    from unittest.mock import patch
+    import configure, sent
+    address = "http://127.0.0.1:11434/v1"
+    row = "at " + address
+    start = f'[brain]\nuse = "local"\naddress = "{address}"\nmodel = "text"\n'
+    args = types.SimpleNamespace(brain="local", model="camera", address=address, voice="local", yes=True, key="", maker="")
+    trials = []
+
+    def answer(url, body=None, **kwargs):
+        return dict(version="stub", capabilities=["vision"] if body and body.get("model") == "camera" else [])
+
+    def reload():
+        parts.NOW = None
+        return parts.now()
+
+    with patch.multiple(configure, found_at=lambda a: (address, ["text", "camera"]), ollama=lambda a: address,
+                        sizes=lambda a: {}, can=lambda root, model: ["vision"] if model == "camera" else [],
+                        roomy=lambda root, model: model, quick=lambda *a: None), \
+         patch.object(choices, "get", answer), patch.object(choices, "trial", lambda role, m, stop: trials.append(m["sees"]) or {}):
+        for value, expect in (("false", False), ("true", True), ("", True)):
+            initial = start + (f"sees = {value}\n" if value else "")
+            write(initial)
+            configure.setup(args)
+            check(f"installer keeps screenshot choice {value or 'default'} on a vision model",
+                  reload()["brain"]["sees"] is expect and choices.raw()["brain"]["model"] == "camera")
+            write(initial)
+            page = choices.Choices(Quiet())
+            page.say = lambda text: None
+            for model in ("text", "camera"):
+                page.to_mind(dict(what="brain", id=row, model=model), False)
+                allowed = expect and model == "camera"
+                check(f"{value or 'default'} on {model} survives trial, save and reload",
+                      trials[-1] is allowed and reload()["brain"]["sees"] is allowed
+                      and (value != "false" or choices.raw()["brain"].get("sees") is False))
+            # Start with no cached setup or settings page. Read the file the previous process saved.
+            probe = "import parts; print(parts.now()['brain']['sees'])"
+            fresh = subprocess.check_output([sys.executable, "-B", "-c", probe], cwd=Path(parts.__file__).parent,
+                                            env=dict(os.environ, TERPPILOT_SETUP=str(FILE)), text=True, timeout=10)
+            check(f"{value or 'default'} after restarting on a vision model", fresh.strip() == str(expect))
+        write(start + "sees = false\n")
+        page = choices.Choices(Quiet())
+        check("changing providers does not allow pictures", page.table("brain", "chatgpt").get("sees") is False)
+        check("a thinker following the brain inherits the refusal", page.table("thinker", row, "camera").get("sees") is False)
+        write(start + "sees = true\n[thinker]\nsees = false\n")
+        page.to_mind(dict(what="thinker", id="same"), False)
+        after = reload()
+        check("same provider can keep a separate refusal", after["brain"]["sees"] and not after["thinker"]["sees"])
+        for role in ("brain", "thinker"):
+            got = []
+            model = types.SimpleNamespace(ask=lambda text, on_text, picture: got.append(picture) or {})
+            with patch.object(sent, "BOOK", sent.Book()):
+                sent.watch(model, after[role], "").ask("A test", picture=b"fixture")
+            check(f"the {role} adapter receives only permitted images", got == ([b"fixture"] if role == "brain" else [None]))
+    write("")
+
+
 def signed_in_while_looking():
     """The panel asks for an ordinary look on 'signed in', even if an older one is still running."""
     from unittest.mock import patch
@@ -773,4 +831,4 @@ def window():
 if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
-    claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    screenshot_choice(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
