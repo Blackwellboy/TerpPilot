@@ -128,7 +128,7 @@ def loudness(frame: bytes) -> float:
 
 
 class Mic:
-    """on_frame(bytes) gets 20 ms at a time, on its own thread. on_trouble(kind, text): "" when it is well again, "muted" or "silent" while it goes on, and "gone", "taken" or "none" when it has given up."""
+    """on_frame(bytes) gets 20 ms at a time, on its own thread. on_trouble(kind, text): "" when it is well again, "muted", "silent" or "retrying" while it goes on, and "gone", "taken" or "none" when it has given up."""
 
     def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = ""):
         self.on_frame, self.on_trouble, self.device = on_frame, on_trouble, device
@@ -184,6 +184,8 @@ class Mic:
                 tries = 0 if time.monotonic() - began > 10 else tries
                 if tries >= len(AGAIN) or why[0] == "taken" and tries > 3:
                     return self._tell(*why)
+                if self.frame_end:                # a replacement stream cannot finish an old answer
+                    self._tell("retrying")
                 end.wait(AGAIN[tries])
                 tries += 1
         finally:
@@ -260,7 +262,7 @@ class Zeros:
     def see(self, frame: bytes) -> None:
         if frame != self.HARD:
             self.since = 0
-            if self.mic.trouble in ("muted", "silent"):
+            if self.mic.trouble in ("muted", "silent", "retrying"):
                 self.mic._tell("")
             return
         self.since += 1

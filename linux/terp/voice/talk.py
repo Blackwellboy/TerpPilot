@@ -165,6 +165,7 @@ class Talk:
         self.lock, self.turns = threading.RLock(), threading.Lock()
         self.live = self.muted = self.held = self.paused = self.cold_hold = False
         self.capture_done = False        # this call can finish its work but cannot hear a reply
+        self.capture_cutoff = time.monotonic()  # this voice cannot accept recordings from a previous one
         self._release: threading.Timer | None = None
         self.trouble, self.shown, self.doing, self.levelled = "", "off", "", 0.0
         self.echo, self.cancel, self.before = Echo(), Cancel(), collections.deque(maxlen=20)
@@ -233,7 +234,8 @@ class Talk:
 
     def _show(self) -> None:
         on = self.live or self.held or self.answers
-        s = ("speaking" if self.tongue.speaking and not self.paused else "off" if not on else "trouble" if self.trouble and self.trouble != "muted" else "muted" if self.muted or self.trouble else
+        trouble = "" if self.trouble == "retrying" else self.trouble  # a reconnect need not hang up
+        s = ("speaking" if self.tongue.speaking and not self.paused else "off" if not on else "trouble" if trouble and trouble != "muted" else "muted" if self.muted or trouble else
              "loading" if not self.ears.ready.is_set() and self.ears.up else self.doing or "listening")
         if on and self._local_failure():
             s = "trouble"
@@ -265,6 +267,12 @@ class Talk:
     def can_hear_reply(self) -> bool:
         """A held command can finish even when the call cannot hear a spoken answer."""
         return not self.capture_done and not self.ears.detector_failed
+
+    def current_reply(self, began: float) -> bool:
+        """Check at approval time. A newer utterance can already be waiting in either event queue."""
+        with self.lock:
+            return (self.live and self.can_hear_reply and not self.muted and not self.trouble
+                    and self.capture_cutoff < began and self.ears.began <= began)
 
     def warm(self) -> None:
         """Loads the models. The microphone stays closed."""
@@ -392,7 +400,9 @@ class Talk:
         new = {k for k in self.settings if self.settings[k] != old.get(k)}
         if new & {"ears", "ears_model", "ears_address", "ears_server_model", "ears_key", "language"}:
             names, was = self.ears.names, self.ears
-            self._new_ears()
+            with self.lock:
+                self.capture_cutoff = time.monotonic()
+                self._new_ears()
             self.ears.names = names
             was.close()
             if was.up or self.live:
@@ -425,10 +435,15 @@ class Talk:
                     if self.mic is stream and stream.open and self._wanted():
                         self._frame(data, getattr(stream, "frame_end", time.monotonic()))
 
+            def trouble(kind: str, text: str) -> None:
+                with self.lock:
+                    if self.mic is stream and stream.open and self._wanted():
+                        self._trouble(kind, text)
+
             with self.lock:
                 if not self._wanted():                  # released during echo setup
                     return
-                self.mic = stream = mic_.Mic(frame, self._trouble, device)
+                self.mic = stream = mic_.Mic(frame, trouble, device)
                 stream.start()
             if not self._wanted():                      # hung up meanwhile
                 stream.stop()
@@ -436,6 +451,8 @@ class Talk:
     def _shut_mic(self) -> None:
         m = self.mic
         if m:
+            with self.lock:
+                self.capture_cutoff = time.monotonic()
             m.stop()
         self.before.clear()
         self.ears.reset()
@@ -451,10 +468,16 @@ class Talk:
             self.cancel.stop()
 
     def _trouble(self, kind: str, text: str) -> None:
+        # Playback can hide the state change. Revoke before notifying the app.
         self.trouble = kind
+        if kind:
+            self.capture_cutoff = time.monotonic()
         if text:
             self._note(text)
-        self._show()
+        if kind:
+            self.discard()
+        else:
+            self._show()
 
     def _frame(self, frame: bytes, at: float | None = None) -> None:
         if at is None:

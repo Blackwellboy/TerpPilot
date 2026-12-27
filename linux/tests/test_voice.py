@@ -675,6 +675,119 @@ def test_voice_approval_dates_the_sound_kept_before_a_phrase(monkeypatch, mode):
     assert replies == ([] if old else [True])
 
 
+@pytest.mark.parametrize("change", ["delay", "muted", "recovered", "speaking", "gone", "retry", "no", "stop", "partial", "at reply"])
+def test_queued_voice_approval_requires_the_same_capture(monkeypatch, change):
+    """A real final is in the app queue. Before the app runs, capture or the answer can change."""
+    from terp import app as application
+    now = 100.
+    clock = SimpleNamespace(monotonic=lambda: now, time=lambda: now + 1000)
+    monkeypatch.setattr(application, "time", clock)
+    monkeypatch.setattr(talk, "time", clock)
+    monkeypatch.setattr(models, "have", lambda name: False)
+    voice = talk.Talk.__new__(talk.Talk)  # no audio or event threads
+    voice.live, voice.closed, voice.held, voice.paused, voice.muted = True, False, False, False, False
+    voice.capture_done, voice.capture_cutoff, voice.answers, voice.stop_at = False, 0., 0, 0.
+    voice.trouble = voice.shown = voice.doing = ""
+    voice.lock, voice.before, voice.settings = threading.RLock(), [], {"ears": "local"}
+    voice.tongue = SimpleNamespace(speaking=False, waiting=False, recent=lambda _: "")
+    voice.hush = voice.stop = lambda: None
+    voice._new_ears()
+    app = application.Assistant(SimpleNamespace(settings={}, services=None, pilot=None, voice=voice,
+                                                later=lambda *_: None, hush=lambda: None))
+    voice.tell = {"captured": app.captured, "state": app.voice_is}
+    voice._send = lambda event, *args: voice.tell.get(event) and voice.tell[event](*args)
+    app.open, app.job = True, application.Next("practice")
+    replies = []
+    app._ask("Continue the practice?", replies.append)
+
+    def speak(*answers):
+        nonlocal now
+        frames = iter(([0] * 20 + [2000] * 5 + [0] * 28) * len(answers))
+        words = iter(answers)
+        def get():
+            nonlocal now
+            if not voice.ears.sound.empty():
+                return voice.ears.sound.get_nowait()
+            now += .032
+            x = next(frames, None)
+            return now, None if x is None else np.full(ears.WINDOW, x, dtype="<i2").tobytes()
+        jobs = SimpleNamespace(idle=False, put=lambda job, final: job[1](next(words)))
+        voice.ears._listen(SimpleNamespace(get=get), jobs)
+
+    if change in ("no", "stop"):
+        speak("Yes.", "No." if change == "no" else "Stop.")
+    else:
+        speak("Yes.")
+    now += 3
+    if change == "at reply":
+        def during_echo(*_):
+            voice._trouble("muted", "")
+            voice._trouble("", "")
+            return False
+        app._echo = during_echo
+    elif change == "partial":
+        # The release timer can commit a slow preview without its final.
+        app._captured("Yes.", False, voice.ears.began)
+        voice._trouble("muted", "")
+        voice._trouble("", "")
+        app._commit(app.partial)
+    elif change == "retry":
+        monkeypatch.setattr(mic, "tool", lambda: "fake")
+        monkeypatch.setattr(mic, "AGAIN", (0,))
+        stream = mic.Mic(lambda _: None, voice._trouble)
+        def capture(end, *_):
+            if stream.frame_end:
+                mic.Zeros(stream, "").see(bytes([1]) * mic.BYTES)
+                end.set()
+            stream.frame_end = now
+            return "gone", mic.GONE
+        stream._program = capture
+        stream._loop(threading.Event())
+    elif change in ("muted", "recovered", "speaking", "gone"):
+        voice.tongue.speaking = change == "speaking"
+        voice._trouble("gone" if change == "gone" else "muted", "")
+        if change in ("recovered", "speaking"):
+            voice._trouble("", "")
+    _dispatch(app)
+    if change == "delay":
+        assert replies == [True]
+    elif change in ("no", "stop"):
+        assert replies == [False]
+    else:
+        assert not replies and app.phase == "holding"
+        if change in ("recovered", "retry"):
+            speak("Yes.")
+            _dispatch(app)
+            assert replies == [True]
+
+
+def test_only_the_current_microphone_can_interrupt_a_reply(monkeypatch):
+    class Stream:
+        open = False
+        def __init__(self, feed, trouble, device): self.report = trouble
+        def start(self): self.open = True
+        def stop(self): self.open = False
+
+    monkeypatch.setattr(mic, "Mic", Stream)
+    voice = talk.Talk(dict(ears="local", voice="off", echo="off"))
+    try:
+        voice.live = True
+        voice._open()
+        old = voice.mic
+        first = voice.capture_cutoff + .01
+        monkeypatch.setattr(talk, "time", SimpleNamespace(monotonic=lambda: first + .1))
+        voice._shut_mic()
+        voice._open()
+        assert voice.mic is not old and not voice.current_reply(first)
+        old.open = True  # stale callback crossing a replacement
+        old.report("gone", "")
+        assert voice.current_reply(first + .2)
+        voice.mic.report("muted", "")
+        assert not voice.current_reply(first + .2)
+    finally:
+        voice.close()
+
+
 def test_stop_discards_queued_speech_but_keeps_listening(monkeypatch, after_install):
     from terp import app as application
     app, _ = after_install
