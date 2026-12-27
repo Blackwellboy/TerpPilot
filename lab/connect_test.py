@@ -16,6 +16,36 @@ def check(what, ok, more=""):
     print(("  ok    " if ok else "  WRONG ") + what + ("" if ok or more == "" else f"   {more}"), flush=True); ok or bad.append(what)
 
 
+def claude_desktop():
+    """A desktop host can outlive its CLI session, including in the five-second record cache."""
+    ad = claude.ClaudeAdapter()
+    reg = dict(_pid=7, _regfile="fake", sessionId="new", hostSessionId="host", status="idle", cwd=r"C:\work\Atlas")
+    record = dict(sessionId="host", cliSessionId="new", cwd=reg["cwd"], title="Parser review",
+                  postTurnSummary=dict(needs_action=True))
+    ad._entries = lambda: claude.ThreadList([reg], 1)
+    ad._records = lambda: {"host": record}
+    row, = ad.list()
+    check("verified desktop title and waiting summary stay together",
+          row["title"] == "Parser review" and row["state"] == claude.NEEDS_YOU and row["_stop_source"] == ("host", True))
+    row = ad._conv(reg, dict(cliSessionId="new", title="Older desktop"))
+    check("a matching CLI session still identifies an older desktop record without a folder",
+          row["title"] == "Older desktop" and row["_stop_source"] == ("host", True))
+    for change in (dict(cliSessionId="old", cwd=r"C:\work\Billing"), dict(cliSessionId="old"),
+                   dict(cliSessionId=None), dict(cwd=r"D:\folder\elsewhere\Atlas"), dict(sessionId="other-host")):
+        ad._records = lambda change=change: {"host": dict(record, title="Private billing", **change)}
+        row, = ad.list()
+        check(f"unverified desktop details cannot name a live chat or create a wait: {change}",
+              row["title"] == "Atlas" and row["state"] == claude.IDLE and not row["_stop_source"])
+    row = ad._conv(dict(reg, name="Live parser", status="waiting"), dict(record, cliSessionId="old"))
+    check("a stale desktop name cannot replace a current registry name or authorize a stop",
+          row["title"] == "Live parser" and row["state"] == claude.NEEDS_YOU and not row["_stop_source"])
+    row = ad._conv(dict(reg, name="Live parser"))
+    check("a current registry name with a stable session id is verified", row["_stop_source"] == ("host", False))
+    row = ad._conv(dict(reg, sessionId=None), dict(record, cliSessionId="7"))
+    check("a fallback PID resembling a session id proves no desktop title or request",
+          row["title"] == "Atlas" and row["state"] == claude.IDLE and not row["_stop_source"])
+
+
 def chat():
     """What Claude Code writes down of a session, line by line, the way JavaScript writes JSON."""
     file, reg = HOME / "projects/C--work/s1.jsonl", HOME / "sessions/7.json"; file.parent.mkdir(parents=True); reg.parent.mkdir()
@@ -133,6 +163,135 @@ def codex_replies():
         hub.close()
 
 
+def codex_new_cancellation():
+    """Exercise the real request queue and last write before a new turn reaches Codex."""
+    from threading import Event
+    from unittest.mock import MagicMock, patch
+    with patch.object(codex, "_default_exe", return_value=None):
+        server = codex.AppServer(["fixture"])
+    ad, text = codex.CodexAdapter(), "Check the draft"
+    ad._server = lambda: server
+    ad._wait_turn = lambda *a, **k: "completed"
+    def wire(at):
+        calls, stopped = [], Event()
+
+        def acquired():
+            if at == "queue" or at == "write" and calls == ["thread/start", "thread/name/set"]:
+                stopped.set()
+
+        def write(raw):
+            message = json.loads(raw)
+            method = message["method"]
+            calls.append(method)
+            if method == at:
+                stopped.set()
+            if method in ("turn/start", "thread/queue/add"):
+                target = "fresh" if method == "turn/start" else "existing"
+                check(f"the prompt goes to the {target} Codex thread", message["params"]["threadId"] == target
+                      and message["params"]["input"][0]["text"] == text)
+            result = {"thread/start": dict(thread=dict(id="fresh")), "turn/start": dict(turn=dict(id="turn"))}
+            server._waiting[message["id"]].put(dict(result=result.get(method, {})))
+
+        server._write, server._p = MagicMock(), MagicMock()
+        server._write.__enter__.side_effect = acquired
+        server._p.stdin.write.side_effect = write
+        return calls, stopped
+
+    for at in ("thread/start", "thread/name/set", "write", None):
+        calls, stopped = wire(at)
+        try:
+            conv = ad.new(text, cwd="fixture", cancelled=stopped.is_set)
+        except ConnectError as e:
+            before = ["thread/start"] if at == "thread/start" else ["thread/start", "thread/name/set"]
+            check(f"Stop at Codex {at} releases the empty thread without sending",
+                  stopped.is_set() and "stopped" in str(e).lower() and calls == before + ["thread/unsubscribe"]
+                  and not server._waiting, calls)
+        else:
+            check("an uninterrupted Codex prompt starts once and returns its receipt",
+                  at is None and conv["id"] == "fresh" and conv["receipt"]["text"] == text
+                  and calls == ["thread/start", "thread/name/set", "turn/start", "thread/unsubscribe"] and not server._waiting, calls)
+
+    for at in ("queue", None):
+        calls, stopped = wire(at)
+        with patch.object(ad, "_drain") as drain:
+            try:
+                receipt = ad.send(dict(id="existing"), text, cancelled=stopped.is_set)
+            except ConnectError as e:
+                check("Stop while waiting for the Codex pipe leaves the queue untouched",
+                      stopped.is_set() and "stopped" in str(e).lower() and not calls and not server._waiting and not drain.called)
+            else:
+                check("an uninterrupted reply enters the existing queue once",
+                      at is None and calls == ["thread/queue/add"] and receipt["text"] == text and drain.call_count == 1)
+
+
+def agy_new_cancellation():
+    """The live app can restart or create an empty chat before the first message."""
+    from threading import Event
+    from unittest.mock import Mock, patch
+    from agent_connect.adapters import agy, agy_client
+    client = agy_client.Agy(agy_client.Hub(1, 1, "fixture"))
+    text = "Check the draft"
+    model, start, send, rename = "GetCascadeModelConfigData", "StartCascade", "SendUserCascadeMessage", "UpdateConversationAnnotations"
+    for at in ("rediscovery", model, start, send, "lost reply", "lost rename", None):
+        ad, stopped, calls = agy.AgyAdapter(), Event(), []
+
+        def discover():
+            if at == "rediscovery":
+                stopped.set()
+            return client
+
+        def rpc(method, body=None, **kwargs):
+            calls.append(method)
+            if method == at:
+                stopped.set()
+            if method == send:
+                check("the prompt goes to the new Antigravity chat",
+                      body["cascadeId"] == "fresh" and body["items"] == [dict(text=text)])
+            if (method, at) in ((send, "lost reply"), (rename, "lost rename")):
+                raise agy_client.AgyGone("restarted")
+            return dict(cascadeId="fresh") if method == start else {}
+
+        if at == "rediscovery":
+            ad._agy = Mock()
+            ad._agy.new.side_effect = agy_client.AgyGone("restarted")
+        with patch.object(agy, "Agy", side_effect=discover), patch.object(client, "rpc", rpc), \
+                patch.object(client, "summary", return_value=dict(id="fresh")):
+            try:
+                conv = ad.new(text, title="Draft", cancelled=stopped.is_set)
+            except ConnectError as e:
+                if at == "lost reply":
+                    check("a disconnect after creation never replays the prompt", calls == [model, start, send], calls)
+                else:
+                    check(f"Stop at Antigravity {at} prevents dispatch", stopped.is_set() and "stopped" in str(e).lower()
+                          and calls == {"rediscovery": [], model: [model], start: [model, start]}.get(at), calls)
+            else:
+                check(f"Antigravity keeps the receipt without replay ({at or 'uninterrupted'})",
+                      at in (send, "lost rename", None) and conv["id"] == "fresh" and conv["receipt"]["text"] == text
+                      and calls == [model, start, send] + ([] if at == send else [rename]), calls)
+
+    # Choosing a model uses the command line instead of StartCascade.
+    stopped, ident = Event(), "01234567-89ab-cdef-0123-456789abcdef"
+    def locate():
+        stopped.set()
+        return ["fixture"]
+    with patch.object(agy_client.subprocess, "run") as run, patch.object(agy_client.os, "environ", {}):
+        run.return_value = Mock(returncode=0, stdout=ident, stderr="")
+        with patch.object(client, "_agentapi_argv", locate):
+            try:
+                client.new(text, model="chosen", cancelled=stopped.is_set)
+            except agy_client.AgyError as e:
+                check("Stop during Antigravity executable lookup prevents launch",
+                      stopped.is_set() and "stopped" in str(e).lower() and not run.called)
+            else:
+                check("a stopped Antigravity command cannot return a receipt", False)
+        stopped.clear()
+        with patch.object(client, "_agentapi_argv", return_value=["fixture"]):
+            result = client.new(text, model="chosen", cancelled=stopped.is_set)
+        check("an uninterrupted Antigravity command sends the prompt once",
+              result["id"] == ident and run.call_count == 1
+              and run.call_args.args[0] == ["fixture", "agentapi", "new-conversation", "--model=chosen", "--", text])
+
+
 def codex_receipts():
     """The same prompt in a previous turn cannot acknowledge a queued follow-up."""
     from agent_connect.core import Adapter
@@ -169,6 +328,27 @@ def codex_receipts():
     check("a confirmed reply is still delivered", ad.answer(conv, receipt) == dict(seen=True, done=True, text="Done on B"))
     ad._last_turn = lambda *args: None
     check("an empty idle thread can still drain its first queued message", not ad.busy(conv))
+
+
+def codex_verification():
+    """Remember a notification without making an old turn a new approval."""
+    ad = codex.CodexAdapter()
+    r = dict(id="fixture")
+    status = dict(activeFlags=["waitingOnUserInput"])
+    ad._active_state(status, r, {})
+    initial = r["_request"]
+    ad._pending[r["id"]] = r["_pending"]
+    ad._active_state(status, r, dict(id="first", status="inProgress"))
+    request = r["_request"]
+    check("the first live summary verifies the same question without replaying it",
+          initial == request and request[0][1] and r.get("_live_turn") is not None)
+    live = r.get("_live_turn")
+    ad._pending[r["id"]] = r["_pending"]
+    ad._active_state(status, r, {})
+    check("missing summary keeps the alert, never permission to send",
+          live is not None and r["_request"] == request and "_live_turn" not in r)
+    ad._active_state(status, r, dict(id="second", status="inProgress"))
+    check("another live turn requires its own approval", r["_request"] != request and r.get("_live_turn") != live)
 
 
 def codex_cleared():
@@ -472,6 +652,174 @@ def codex_status():
               ad.list(5)[1]["state"] == "working" and len(calls) == 1, calls)
 
 
+def codex_deep_status():
+    """Several pages of desktop work. Neither the helper nor a rollout file is real."""
+    import horizon
+    from agent_connect.hub import Hub
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    now, calls, turns, cost = int(time.time()), [], {}, 0.
+    denied, secret = None, "PRIVATE_SENTINEL"
+    rows = [dict(id=str(i), updatedAt=now - i, status=dict(type="notLoaded")) for i in range(1, 201)]
+    stamps = {r["id"]: (r["updatedAt"], 1) for r in rows}
+
+    def call(method, params, timeout):
+        if method == "thread/list":
+            assert params["useStateDbOnly"]
+            start = int(params.get("cursor", 0))
+            end = start + params["limit"]
+            return dict(data=rows[start:end], nextCursor=str(end) if end < len(rows) else None)
+        if method == "thread/read":
+            assert params["threadId"] == "101" and not params["includeTurns"]
+            live_reads.append(params["threadId"])
+            return dict(thread=dict(id="101", status=dict(type="idle")))
+        assert method == "thread/turns/list" and params["itemsView"] == "summary" and params["limit"] == 1
+        tid = params["threadId"]
+        calls.append((tid, timeout))
+        if tid == denied:
+            raise codex._rpc_error(method, dict(code=403, message=secret))
+        return dict(data=[turns.get(tid, dict(status="completed"))])
+
+    def adapter():
+        ad = codex.CodexAdapter()
+        ad._server = lambda: Fake(call=call)
+        ad._stamp = lambda r: stamps.get(r["id"])
+        return ad
+
+    def bounded():
+        return len(calls) <= 100 and all(0 < t <= 1.5 - i * cost + 1e-9 for i, (_, t) in enumerate(calls))
+
+    clock = Fake(time=lambda: now, monotonic=lambda: len(calls) * cost)
+    with patch.object(codex, "time", clock), patch.object(codex, "os", Fake(path=Fake(getmtime=lambda _: now))):
+        ad = adapter()
+        first = ad.list(500)
+        verified = {tid for tid, _ in calls}
+        check("a deep scan publishes only the verified completions when the probe budget runs out",
+              bounded() and first.partial and len(first) == len(verified) == 100
+              and all(r["id"] in verified and r["state"] == "done" for r in first))
+        calls.clear()
+        panel = ad.list(80)
+        check("the interactive panel still reports its own limited coverage", bounded() and panel.partial and len(panel) == 80)
+        verified.update(tid for tid, _ in calls)
+        calls.clear()
+        second = ad.list(500)
+        check("a panel refresh does not erase deep progress or charge unchanged completions twice",
+              bounded() and not second.partial and {tid for tid, _ in calls} == stamps.keys() - verified
+              and {r["id"] for r in second} == stamps.keys() and all(r["state"] == "done" for r in second))
+
+        # The user answers in Codex before the first summary of row 101.
+        # The first page has spent the budget, so only the index saw the wait.
+        for delayed in (False, True):
+            ad, live_reads = adapter(), []
+            rows[100]["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+            calls.clear()
+            first = ad.list(500)
+            question = next((r for r in first if r["id"] == "101"), {})
+            check("row 101 can alert without a turn ID after 100 summary reads",
+                  bounded() and first.partial and [tid for tid, _ in calls] == [r["id"] for r in rows[:100]]
+                  and question.get("state") == "needs_you" and "_live_turn" not in question and not live_reads)
+            rows[100]["status"] = dict(type="idle")
+            for i, ident in enumerate((None if delayed else "old", "old", "old", "new")):
+                turns["101"] = dict(status="completed", **({"id": ident} if ident else {}))
+                calls.clear()
+                got = ad.list(500)
+                target = next((r for r in got if r["id"] == "101"), {})
+                check(f"row 101 stays idle until a distinct turn finishes (delayed ID: {delayed}, poll {i + 1})",
+                      bounded() and live_reads and not got.partial and len(got) == len(rows)
+                      and target.get("state") == ("done" if ident == "new" else "idle") and "_request" not in target)
+            del turns["101"]
+
+        # A partial status can still wake the watch for a newly indexed question.
+        # Start with an unambiguous working baseline so no old finish is an alert.
+        stamps.clear()
+        for row in rows:
+            row["status"] = dict(type="active")
+        calls.clear()
+        hub = Hub({"codex": adapter()})
+        try:
+            part = Fake(fresh=0, known=[], look=lambda wait: hub.list(limit=500, wait=wait))
+            session = Fake(host=Fake(addons={"agents": part}), terppilot=Fake(steps=[], written=[]))
+            watch = horizon.Watch(1, "Watch my sessions until I say stop", "sessions", session)
+            check("indexed active work does not use the status budget", not calls and len(watch.last["codex"]) == 200)
+            for row in rows:
+                row["status"] = dict(type="notLoaded")
+            rows[129]["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+            rows[130]["status"] = dict(type="active")
+            turns["130"] = dict(id="pending-turn", status="inProgress")
+            turns["175"] = dict(id="desktop-turn", status="inProgress")
+
+            def partial_states():
+                visible, _ = watch.portions.get("codex", ((), ()))
+                return {key: state for key, state, _ in visible}
+
+            cost = .6
+            got = watch.seen(session)
+            notice = watch.notice(got)
+            visible = partial_states()
+            check("one shared deadline leaves unprobed rows unknown and keeps the indexed work on page two",
+                  bounded() and len(calls) == 3 and watch.partial == {"codex"}
+                  and visible.get("130") == "needs_you" and visible.get("131") == "working"
+                  and set(visible) <= {"130", "131"} | {tid for tid, _ in calls} and "idle" not in visible.values())
+            check("the request on row 130 reaches the watch without a false finish",
+                  "needs you" in notice and "only check some" in notice and "finished" not in notice, notice)
+            watch.last, cost = got, 0.
+            found = False
+            for _ in range(3):
+                calls.clear()
+                got = watch.seen(session)
+                visible = partial_states()
+                check("unstamped scans stay bounded and never repeat the pending question",
+                      bounded() and watch.partial == {"codex"} and visible.get("130") == "needs_you"
+                      and set(visible) <= {"130", "131"} | {tid for tid, _ in calls}
+                      and "idle" not in visible.values() and not watch.notice(got))
+                watch.last = got
+                if visible.get("175") == "working" and "175" in {tid for tid, _ in calls}:
+                    found = True
+                    break
+            check("without stamps the watch rotates to a live desktop turn beyond row 100", found)
+        finally:
+            hub.close()
+
+        # Two to nineteen hours old: the index still requires verification,
+        # but a verified completion should now be displayed as idle.
+        rows = [dict(id=f"older-{i}", updatedAt=now - 7200 - 120 * i, status=dict(type="notLoaded"))
+                for i in range(1, 501)]
+        stamps = {r["id"]: (r["updatedAt"], 1) for r in rows}
+        ad, verified = adapter(), set()
+        for scan in range(1, 6):
+            calls.clear()
+            got = ad.list(500)
+            batch = {tid for tid, _ in calls}
+            check(f"deep pass {scan} verifies 100 new older completions",
+                  bounded() and len(batch) == 100 and not verified.intersection(batch))
+            verified.update(batch)
+            check(f"pass {scan} shows exactly the verified older rows and reports coverage honestly",
+                  got.partial == (scan < 5) and len(got) == 100 * scan and {r["id"] for r in got} == verified
+                  and all(r["state"] == "idle" for r in got))
+            if scan < 5:
+                calls.clear()
+                panel = ad.list(80)
+                check("the panel reuses verified older rows without displacing later pages",
+                      not calls and panel.partial and [r["id"] for r in panel] == [r["id"] for r in rows[:80]])
+
+        # Three changed rollouts on page four. The third reply is a denial
+        # arriving after the shared deadline, not an ordinary missed status.
+        for row in rows[370:373]:
+            stamps[row["id"]] = (row["updatedAt"], 2)
+        denied, cost = rows[372]["id"], .6
+        calls.clear()
+        hub = Hub({"codex": ad})
+        try:
+            result = hub.list(limit=500)[0]
+            check("a late denial on a deep page cannot be turned into a partial success",
+                  bounded() and [tid for tid, _ in calls] == [r["id"] for r in rows[370:373]]
+                  and clock.monotonic() > 1.5 and not result["ok"] and not result["rows"]
+                  and "permission denied" in result["why"] and secret not in result["why"])
+        finally:
+            hub.close()
+
+
 if __name__ == "__main__":
-    chat(); helper(); codex_replies(); codex_receipts(); codex_cleared(); codex_status()
+    codex_new_cancellation(); agy_new_cancellation()
+    claude_desktop(); chat(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_cleared(); codex_status(); codex_deep_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))
