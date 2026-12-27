@@ -4,6 +4,52 @@ import Foundation
 public enum DoctorMac {
     public static func selectedInput() -> Doctor.Input? { SpeakersMac.selectedInput() }
 
+    /// A new selection or retry owns a new check, even when the same account is selected again.
+    public struct AccountCheck: Equatable, Sendable {
+        public enum Provider: Sendable {
+            case chatgpt, claude, antigravity
+            public var name: String {
+                switch self { case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Antigravity" }
+            }
+            public var login: Login? {
+                switch self { case .chatgpt: nil; case .claude: ClaudeBrain.login; case .antigravity: AntigravityBrain.login }
+            }
+            public func message(_ status: Doctor.Sign) -> String {
+                switch (self, status) {
+                case (_, .yes): "\(name) sign-in confirmed."
+                case (.chatgpt, .no): "Codex is signed out. Run codex login in Terminal and choose ChatGPT."
+                case (.chatgpt, .key): "Codex reports API access. To avoid charges, run codex login in Terminal and choose ChatGPT."
+                case (.chatgpt, _): "Couldn’t verify ChatGPT sign-in. Check codex login status in Terminal."
+                case (.claude, .no): "Claude Code is signed out. Sign in here even if you already use the Claude app."
+                case (_, .no): "\(name) is signed out."
+                case (_, .key): "\(name) reports API access. Sign in with your plan to avoid API charges."
+                default: "Couldn’t verify \(name) sign-in. Check your account and try again."
+                }
+            }
+        }
+
+        public let provider: Provider, signing: Bool
+        private let id = UUID()
+        public init(_ provider: Provider, signIn: Bool = false) {
+            self.provider = provider
+            signing = signIn && provider.login != nil
+        }
+        @MainActor public func read(current: () -> Self?) async -> Doctor.Sign? {
+            await read(current: current, status: {
+                if provider == .chatgpt { return await DoctorMac.codex() }
+                return await provider.login?.status() ?? .unknown
+            }, signIn: { await provider.login?.signInStatus() ?? .unknown })
+        }
+        @MainActor func read(current: () -> Self?, status: @MainActor () async -> Doctor.Sign,
+                             signIn: @MainActor () async -> Doctor.Sign) async -> Doctor.Sign? {
+            guard !Task.isCancelled, current() == self else { return nil }
+            let answer: Doctor.Sign
+            if signing { answer = await signIn() } else { answer = await status() }
+            guard !Task.isCancelled, current() == self else { return nil }
+            return answer == .notNeeded ? .unknown : answer
+        }
+    }
+
     /// Codex says how it is signed in, in words. It gives no key away. Nothing is asked of a model.
     public static func codex() async -> Doctor.Sign {
         guard let exe = Program.find("codex") else { return .unknown }

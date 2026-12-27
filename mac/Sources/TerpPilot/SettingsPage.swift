@@ -664,6 +664,23 @@ struct ServerModels {
     func at(_ address: String) -> Self? { address == self.address ? self : nil }
 }
 
+/// A retry can see a different external account, even for the same provider.
+/// The previous check's model names must expire with its sign-in result.
+struct AccountStatus {
+    let check: DoctorMac.AccountCheck
+    var signed: Doctor.Sign?
+    private(set) var gemini: [(id: String, title: String)] = []
+
+    init(_ check: DoctorMac.AccountCheck) { self.check = check }
+
+    var offersModels: Bool { check.provider == .antigravity && signed == .yes }
+
+    mutating func receive(_ models: [(id: String, title: String)], from source: DoctorMac.AccountCheck) {
+        guard source == check, offersModels else { return }
+        gemini = models
+    }
+}
+
 struct BrainPicker: View {
     @Bindable var terp: Assistant
     var short = false
@@ -672,16 +689,18 @@ struct BrainPicker: View {
     @State private var saved = false
     @State private var testing = false
     @State private var result: (Bool, String)?
-    @State private var signed: Doctor.Sign?                // nothing while it is being looked up
-    @State private var signing = false
-    @State private var gemini: [(id: String, title: String)] = []
+    @State private var account: AccountStatus?
+    @State private var accountTask: Task<Void, Never>?
+    private var signed: Doctor.Sign? { account?.signed }
     private var slot: String { terp.prefs.brain == .anthropic ? "anthropic" : Keychain.server(terp.prefs.serverAddress) }
     private var kinds: [BrainKind] { short ? BrainKind.allCases.filter { $0 != .anthropic } : BrainKind.allCases }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Block { ForEach(kinds) { k in choice(k) } }
-            if signed == .no || signed == .key { signIn }
+            if short {
+                ScrollView { choices }.scrollBounceBehavior(.basedOnSize)
+            } else { choices }
+            if let check = currentCheck { accountRow(check) }
             if !short { details } else if terp.prefs.brain == .server { mine }
         }
         .onChange(of: terp.prefs.serverAddress) { old, new in
@@ -690,15 +709,14 @@ struct BrainPicker: View {
             if offered == nil { result = nil }
         }
         .onChange(of: terp.prefs.serverModel) { _, new in if offered?.model != new { result = nil } }
-        .onChange(of: terp.prefs.brain) { offered = nil; key = ""; result = nil }
+        .onChange(of: terp.prefs.brain) {
+            offered = nil; key = ""; result = nil
+            if account?.check.provider != terp.prefs.brain.account { checkAccount() }
+        }
         .onChange(of: terp.prefs.claudeModel) { result = nil }
         .onChange(of: terp.prefs.chatgptModel) { result = nil }
-        .task(id: terp.prefs.brain) {
-            let k = terp.prefs.brain; signed = nil
-            guard k.missing == nil, let status = await k.login?.status(), k == terp.prefs.brain else { return }
-            signed = status
-            if status == .yes, k == .antigravity, !short, gemini.isEmpty { gemini = await AntigravityBrain.models() }
-        }
+        .onAppear { checkAccount() }
+        .onDisappear { cancelAccountCheck() }
         // Not at every letter, and not while the window waits for it: the Keychain can take its time.
         .task(id: slot) {
             saved = false; let s = slot
@@ -708,9 +726,15 @@ struct BrainPicker: View {
         }
     }
 
+    private var choices: some View { Block { ForEach(kinds) { k in choice(k) } } }
+
     private func choice(_ k: BrainKind) -> some View {
         let on = terp.prefs.brain == k, no = k.missing
-        return Button { terp.prefs.brain = k } label: {
+        return Button {
+            guard terp.prefs.brain != k else { return }
+            terp.prefs.brain = k
+            checkAccount()      // invalidate immediately, even if SwiftUI combines two changes
+        } label: {
             HStack(alignment: .top, spacing: 13) {
                 ZStack { Circle().strokeBorder(on ? Look.lime : Look.off, lineWidth: 1.5); if on { Circle().fill(Look.lime).padding(4.5) } }.frame(width: 18, height: 18).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
@@ -723,34 +747,74 @@ struct BrainPicker: View {
         .buttonStyle(.plain).disabled(no != nil).opacity(no == nil ? 1 : 0.5).accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// Found, but signed out. Its own page opens in the browser, and Terp waits for it.
-    private var signIn: some View {
-        let k = terp.prefs.brain, name = k == .claude ? "Claude Code" : "Antigravity"
-        return HStack(spacing: 12) {
-            Text(signing ? "Finish in your browser. I am waiting." : signed == .key ? "Claude Code reports API access. Sign in with your Claude plan to avoid API charges." : k == .claude ? "Claude Code is signed out. Sign in here even if you already use the Claude app." : "\(name) is here, but signed out.")
-                .font(.system(size: 13.5)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(signing ? "Waiting" : "Sign in") {
-                signing = true; result = nil
-                Task {
-                    let status = await k.login?.signInStatus() ?? .unknown
-                    signing = false
-                    guard terp.prefs.brain == k else { return }
-                    signed = status; terp.renew()
-                    if status == .yes { if k == .antigravity, !short { gemini = await AntigravityBrain.models() } } else { result = (false, "\(name) didn't confirm sign-in.") }
+    private var currentCheck: DoctorMac.AccountCheck? {
+        guard let request = account?.check, request.provider == terp.prefs.brain.account else { return nil }
+        return request
+    }
+
+    private func cancelAccountCheck() {
+        accountTask?.cancel(); accountTask = nil
+        account = nil
+    }
+
+    private func checkAccount(signIn: Bool = false) {
+        cancelAccountCheck()
+        let k = terp.prefs.brain
+        guard let provider = k.account, k.missing == nil else { return }
+        let check = DoctorMac.AccountCheck(provider, signIn: signIn)
+        account = AccountStatus(check); result = nil
+        accountTask = Task { @MainActor in
+            let answer = await check.read(current: { currentCheck })
+            guard let answer, !Task.isCancelled, currentCheck == check else { return }
+            account?.signed = answer
+            if check.signing { terp.renew() }
+            if !short, account?.offersModels == true {
+                let models = await AntigravityBrain.models()
+                guard !Task.isCancelled, currentCheck == check else { return }
+                account?.receive(models, from: check)
+            }
+        }
+    }
+
+    private func accountRow(_ check: DoctorMac.AccountCheck) -> some View {
+        let provider = check.provider
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let signed {
+                    Text(provider.message(signed))
+                    if provider == .chatgpt, signed != .yes {
+                        Link("Terminal instructions", destination: URL(string: "https://github.com/OnlyTerp/TerpPilot/blob/main/mac/docs/PROBLEMS.md#the-brain")!)
+                    }
+                } else {
+                    Text(check.signing ? "Finish signing in to \(provider.name) in your browser." : "Checking \(provider.name) sign-in…")
                 }
-            }.buttonStyle(Pill(kind: .main)).disabled(signing)
+            }.font(.system(size: 13.5)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let signed {
+                Button("Check again") {
+                    if check == currentCheck { checkAccount() }
+                }.buttonStyle(Pill()).disabled(testing)
+                if signed != .yes, provider.login != nil {
+                    Button("Sign in") {
+                        if check == currentCheck { checkAccount(signIn: true) }
+                    }.buttonStyle(Pill(kind: .main)).disabled(testing)
+                }
+            }
         }
     }
     /// A model from the list the plan offers, or by name while there is no list.
     @ViewBuilder private func pick(_ t: String, _ v: Binding<String>, _ hint: String) -> some View {
-        if gemini.isEmpty { field(t, v, hint) } else {
+        if let check = currentCheck, let gemini = account?.gemini, !gemini.isEmpty {
             HStack {
                 Text(t).font(.system(size: 13.5)).foregroundStyle(Look.dim).frame(width: 170, alignment: .leading).accessibilityHidden(true)
-                Menu(gemini.first { $0.id == v.wrappedValue }?.title ?? v.wrappedValue) { ForEach(gemini, id: \.id) { m in Button(m.title) { v.wrappedValue = m.id } } }.menuStyle(.button).buttonStyle(Pill()).fixedSize().accessibilityLabel(t)
+                Menu(gemini.first { $0.id == v.wrappedValue }?.title ?? v.wrappedValue) {
+                    ForEach(gemini, id: \.id) { m in
+                        Button(m.title) { if check == currentCheck { v.wrappedValue = m.id } }
+                    }
+                }.menuStyle(.button).buttonStyle(Pill()).fixedSize().accessibilityLabel(t)
                 Spacer(minLength: 0)
             }
-        }
+        } else { field(t, v, hint) }
     }
 
     @ViewBuilder private var details: some View {
@@ -770,16 +834,17 @@ struct BrainPicker: View {
             }
             HStack(spacing: 12) {
                 Button(testing ? "Trying" : k == .claude ? "Try steps model" : "Try this brain") {
-                    let asked = terp.prefs
+                    let asked = terp.prefs, check = currentCheck
                     testing = true; result = nil
                     Task {
+                        defer { testing = false }
+                        guard !Task.isCancelled, check == currentCheck, k == terp.prefs.brain, asked.sameBrain(as: terp.prefs) else { return }
                         let no = await terp.test()
-                        testing = false
-                        guard k == terp.prefs.brain, asked.claudeModel == terp.prefs.claudeModel, asked.chatgptModel == terp.prefs.chatgptModel,
+                        guard !Task.isCancelled, check == currentCheck, k == terp.prefs.brain, asked.claudeModel == terp.prefs.claudeModel, asked.chatgptModel == terp.prefs.chatgptModel,
                               k != .server || ServerModels.current(asked, terp.prefs) else { return }
                         result = (no == nil, no ?? (k == .claude ? "The steps model answered." : "It works."))
                     }
-                }.buttonStyle(Pill()).disabled(testing || (k == .claude && (signed == nil || signed == .key || signing)))
+                }.buttonStyle(Pill()).disabled(testing || ((k == .claude || k == .chatgpt) && (signed == nil || signed == .key || signed == .no)))
                 if let result { Text(result.1).font(.system(size: 13.5)).foregroundStyle(result.0 ? Look.lime : Look.red).fixedSize(horizontal: false, vertical: true) }
             }
         }.padding(.top, 2)

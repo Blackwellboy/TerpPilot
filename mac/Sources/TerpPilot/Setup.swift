@@ -29,8 +29,11 @@ enum BrainKind: String, Codable, CaseIterable, Identifiable {
         default: nil
         }
     }
-    /// Brains whose sign-in Terp can start.
-    var login: Login? { switch self { case .claude: ClaudeBrain.login; case .antigravity: AntigravityBrain.login; default: nil } }
+    var account: DoctorMac.AccountCheck.Provider? {
+        switch self { case .chatgpt: .chatgpt; case .claude: .claude; case .antigravity: .antigravity; default: nil }
+    }
+    /// Codex can report sign-in, but only the user can start it in Terminal.
+    var login: Login? { account?.login }
     var staysHere: Bool { self == .apple }
     /// Can it look something up on the web?
     var searches: Bool { self != .apple && self != .server }
