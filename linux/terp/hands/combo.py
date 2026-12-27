@@ -173,6 +173,14 @@ def keysym(name: str) -> int:
     return keysym_of_char(n) if len(n) == 1 else _xkb().xkb_keysym_from_name(n.encode(), 0)
 
 
+def activates(text: str) -> bool:
+    """Space or Enter, including modifiers, keypad keys and XKB aliases."""
+    try:
+        return any(keysym(k) in (0x20, 0xff80, 0xff0d, 0xff8d, 0xff0a, 0xfe34) for k in keys(text))
+    except Trouble:
+        return True  # an unfamiliar spelling is no proof it is safe on a mixed box
+
+
 def keycode(name: str) -> int:
     """The evdev code, as it is on a US keyboard for letters and signs."""
     n = _known(name)

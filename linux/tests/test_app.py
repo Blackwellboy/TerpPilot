@@ -28,7 +28,7 @@ class Pilot:
 
     halted = property(lambda s: s._halted.is_set())
 
-    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True, typing=None):
+    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True, typing=None, final_correction=False):
         self.ran.append(goal)
         self.guests.append(guest)
         self.quick.append(quick)
@@ -322,6 +322,89 @@ def test_correction(terp):
     assert terp.pilot.ran[1:] == ["the blue one", "press the red button\n(Corrected by the user: no, the blue one)"]
     assert "Opened the page" in terp.pilot.talk[2][-1]                      # what was done goes along as talk, not as the user's words
     assert "Opened the page" not in terp.pilot.ran[2]
+
+
+def _correct_mixed_box(goal, label, correction, *answers):
+    from types import SimpleNamespace
+    from fake import FakeBrain, FakeServices
+    from terp.app import Next
+    from terp.pilot import Pilot as RealPilot
+
+    screen = FakeScreen([row(1, "checkbox", label, selected=None)])
+    screen.at = 1
+    screen.on_key = lambda s, _: s.swap(1, selected=True)
+    screen.row_identity = lambda i: ("box", i)
+    screen.press_mixed = screen.press
+    desk, brain = FakeDesktop(screen), FakeBrain(*answers)
+    pilot = RealPilot(desk, FakeServices(), lambda: brain, lambda web: brain)
+    pilot._settle = lambda: None
+    a = Assistant(SimpleNamespace(settings={}, voice=None, services=None, pilot=pilot, desktop=desk,
+                                  wait_pilot=lambda _: pilot, routine=lambda _: None, shut=lambda _: False,
+                                  later=lambda *_: None, remember=None, hush=lambda: None))
+    original = Next(goal, direct=True)
+    a.job, a.phase, a.open = original, "working", True
+    a.did = ["Opened the page"]
+    results = []
+
+    def begin(n):
+        a.job = n
+        pilot.arm()
+        a._work(n, False, False, tuple(a.talk_), None)
+
+    a._begin = begin
+    a._do = lambda fn, n, o, *_: results.append(o)
+    a._heard(correction, False, time.time())
+    a._half(correction)
+    assert not a.amend and not pilot.halted and not screen.did
+    a._heard(correction, True, time.time())
+    assert a.amend and pilot.halted and not screen.did
+    a._ended(original, Outcome("stopped"), False, "Notes", False)
+    assert len(results) == 1
+    assert original.goal in pilot.words and "Opened the page" not in pilot.words
+    return screen, brain, results[0]
+
+
+def test_final_correction_clicks_mixed_box_once():
+    screen, brain, result = _correct_mixed_box("Check the first two items", "Select all", "No, click Select all")
+    assert screen.pressed == [1] and not brain.asked
+    assert result.status == "done" and not result.undo
+
+
+@pytest.mark.parametrize("correction", [
+    "No, Notifications", 'No, "click Notifications"', "No, click Notifications?",
+    "No, click Notifications and scroll down", "No, click Notifications and press Enter",
+])
+def test_mixed_correction_keeps_the_question(correction):
+    from terp.core import quote
+
+    goal = "What is the status of Email Alerts?"
+    screen, brain, result = _correct_mixed_box(goal, "Notifications", correction,
+                                               '{"do":"answer","say":"Notifications are mixed."}')
+    assert not screen.did and result.status == "answer"
+    assert len(brain.asked) == 1 and quote(f"{goal}\n(Corrected by the user: {correction})") in brain.asked[0]
+
+
+@pytest.mark.parametrize("step", ['{"do":"click","id":1}', '{"do":"key","keys":"space"}'])
+def test_old_command_cannot_authorize_a_planned_mixed_click(step):
+    screen, brain, result = _correct_mixed_box("Click Notifications", "Notifications", "No, Notifications?",
+                                               step + '\n{"do":"answer","say":"Checked."}')
+    assert len(brain.asked) == 1 and not screen.did and result.status == "unproven"
+    assert screen.row(1).selected is None
+
+
+def test_quick_mixed_box_needs_a_direct_final_correction():
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    screen = FakeScreen([row(1, "checkbox", "Select all", selected=None)])
+    screen.row_identity = lambda i: ("box", i)
+    screen.press_mixed = screen.press
+    brain = FakeBrain()
+    pilot = RealPilot(FakeDesktop(screen), FakeServices(), lambda: brain, lambda web: brain)
+    for flags in (dict(direct=True), dict(direct=False, final_correction=True),
+                  dict(guest=True, final_correction=True), dict(more=True, final_correction=True)):
+        assert pilot.run("Click Select all", quick=True, **flags) is None
+        assert not screen.did and not brain.asked
 
 
 @pytest.mark.parametrize("text, is_", [("no, the blue one", True), ("actually make it four", True), ("I meant Bob", True), ("not that one", True), ("open Firefox", False), ("and then send it", False),
