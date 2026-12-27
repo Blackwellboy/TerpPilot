@@ -394,11 +394,89 @@ def test_codex_of_another_age(cx, home):
 
 
 def test_codex_takes_what_there_is(home):
+    from terp.wiring import brain_settings
     exe(home, "codex", CODEX)
-    b = codex.CodexBrain("", "r")
+    b = brains.pick(brain_settings(dict(brain="chatgpt")), rules="r")
     b.warm()
     b.close()
     assert b.name == "b"
+
+
+def codex_offers(monkeypatch, reply, account="chatgpt"):
+    """Exercise settings through thread/start, with no CLI, profile or network."""
+    calls = []
+
+    class Listing:
+        running = True
+
+        def send(self, msg, off=None):
+            calls.append(msg)
+
+        def next(self, seconds):
+            msg = calls[-1]
+            if msg["method"] == "model/list":
+                return dict(id=msg["id"], **reply)
+            result = {"initialize": {}, "account/read": dict(account=dict(type=account)),
+                      "mcpServerStatus/list": dict(data=[]), "thread/start": dict(thread=dict(id="fixture"))}
+            return dict(id=msg["id"], result=result[msg["method"]])
+
+        def kill(self):
+            self.running = False
+
+    monkeypatch.setattr(program, "find", lambda name: "codex")
+    monkeypatch.setattr(program, "nowhere", lambda: "fixture")
+    monkeypatch.setattr(codex, "servers", lambda: [])
+    monkeypatch.setattr(codex, "env", lambda exe: {})
+    monkeypatch.setattr(codex, "Program", lambda args, env: Listing())
+    return calls
+
+
+@pytest.mark.parametrize("role, chosen", [("planner", ""), ("thinker", " \t"), ("planner", " my-model "), ("thinker", "mine")])
+def test_codex_selected_account_model(monkeypatch, role, chosen):
+    from terp.wiring import brain_settings
+    settings = dict(brain="chatgpt", chatgpt_model="other-role", chatgpt_thinker="other-role")
+    settings["chatgpt_model" if role == "planner" else "chatgpt_thinker"] = chosen
+    result = dict(data=[dict(model="a"), dict(model=" b ", isDefault=True)])
+    calls = codex_offers(monkeypatch, dict(result=result))
+    b = brains.pick(brain_settings(settings), role, rules="r")
+    assert not calls
+    for expected in ("b", codex.BEST[role]):
+        b.warm()
+        b.warm()
+        b.close()
+        methods = [msg["method"] for msg in calls]
+        assert methods == ["initialize", "initialized", "account/read", "mcpServerStatus/list"] + ([] if chosen.strip() else ["model/list"]) + ["thread/start"]
+        assert calls[-1]["params"]["model"] == b.name == (chosen.strip() or expected)
+        calls.clear()
+        result["data"] += [dict(model=m) for m in codex.BEST.values()]
+
+
+@pytest.mark.parametrize("reply", [
+    dict(result={}), dict(result=[SECRET]), dict(result=dict(data={})), dict(result=dict(data=[])),
+    dict(result=dict(data=[None, SECRET, {}, dict(model=17), dict(model=" "), dict(model="private\ntext"), dict(model=SECRET, hidden=True)])),
+    dict(error=dict(message=SECRET)),
+])
+def test_codex_no_usable_model_stops_before_thread(monkeypatch, reply):
+    calls = codex_offers(monkeypatch, reply)
+    b = brains.pick(dict(brain=dict(use="chatgpt")), rules="r")
+    with pytest.raises(core.Down, match="Settings under Brain") as error:
+        b.warm()
+    assert SECRET not in str(error.value) and b.p is None and calls[-1]["method"] == "model/list"
+
+
+def test_codex_paid_account_cannot_reach_model_selection(monkeypatch):
+    calls = codex_offers(monkeypatch, dict(result=dict(data=[dict(model="offered")])), account="apiKey")
+    b = brains.pick(dict(brain=dict(use="chatgpt")), rules="r")
+    with pytest.raises(core.Down, match="would be billed"):
+        b.warm()
+    assert [msg["method"] for msg in calls] == ["initialize", "initialized", "account/read"]
+
+
+def test_codex_first_usable_model_and_private_error():
+    entries = [None, dict(model=""), dict(model="a"), dict(model="b", isDefault="false")]
+    assert codex.available_model(dict(data=entries), "planner") == "a"
+    error = codex.down("model not available " + SECRET, SECRET)
+    assert SECRET not in str(error) and "Best available" in str(error)
 
 
 # ---- over HTTP ----

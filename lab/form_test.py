@@ -9,6 +9,7 @@ from types import SimpleNamespace as Fake
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(HERE), str(HERE / "practice")]; sys.stdout.reconfigure(encoding="utf-8")
 import pilot, native, proof, small
+import across  # noqa: F401  Bind the planner's Windows imports before replacing native.u.
 good = []
 
 

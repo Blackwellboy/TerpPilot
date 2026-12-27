@@ -82,12 +82,22 @@ def state(who):
         return "unfit"
     if who == "claude":
         try:
-            MAIL[:] = [str(json.loads(r.stdout).get("email") or "")]
+            info = json.loads(r.stdout)
+            MAIL[:] = [str(info.get("email") or "")]
         except (ValueError, AttributeError):
-            MAIL[:] = MAIL or [""]
-        return "in" if r.returncode == 0 else "out"
-    said = (r.stdout + r.stderr).lower()
-    return "in" if "chatgpt" in said else "out" if "not logged in" in said else "key" if "api key" in said else "unknown"
+            MAIL[:] = [""]
+            return "out" if r.returncode else "unknown"
+        if info.get("loggedIn") is False or r.returncode:
+            return "out"
+        return "in" if info.get("loggedIn") is True else "unknown"
+    said = (r.stdout + "\n" + r.stderr).lower()
+    if "api key" in said:
+        return "key"
+    if "not logged in" in said or "signed out" in said:
+        return "out"
+    if not r.returncode and re.search(r"(?m)^\s*logged in (?:using|with|via) chatgpt\.?\s*$", said):
+        return "in"
+    return "unknown"
 
 
 def address():

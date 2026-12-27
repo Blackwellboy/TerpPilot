@@ -19,6 +19,7 @@ from .core import Halt, Outcome, Step, Trouble, cut, flat
 
 log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
+COLD_PUSH = 30              # maximum wait for the first local model and its first result
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
 BY_HAND = "Click Yes or run terppilot yes in your terminal."
@@ -473,8 +474,11 @@ class Assistant:
         self.pushing = False
         if cancel:
             return self._hang_up()              # no release timer and no final transcription
-        self._voice("release")
-        if time.monotonic() - self.pressed <= PUSH:
+        pushed = time.monotonic() - self.pressed > PUSH
+        # Only voices that distinguish a hold from a tap need a separate release.
+        held = pushed and callable(getattr(self.parts.voice, "release_hold", None))
+        self._voice("release_hold" if held else "release")
+        if not pushed:
             return
         self.end_after = self.settling = True                                  # the last word may still be on its way
         self.released = time.monotonic()
@@ -948,7 +952,11 @@ class Assistant:
             if n.typing is not None:
                 theirs["typing"] = n.typing
             if n.first and n.first != n.goal:
-                o = p.run(n.first, quick=True, armed=True, more=more, talk=talk)
+                # Try the correction locally. Unlike a microphone preview it
+                # can be final, but only the full request goes to a planner.
+                theirs["final_correction"] = not quick and n.source == "you" and n.of is None and not n.enter and not n.work
+                o = p.run(n.first, quick=True, armed=True, more=more, talk=talk, direct=n.direct,
+                          final_correction=theirs["final_correction"])
             if o is None and n.enter:
                 o = n.enter(p)
             if o is None and n.work:
@@ -1103,6 +1111,8 @@ class Assistant:
             self._reply(False)
 
     def _stop(self, *, end_watches: bool = True) -> None:
+        if self.pushing or self.settling:
+            self._hang_up()  # discard the held recording, including a queued final read
         self.chess_report = ""
         self._report_job = None
         self._forget()
@@ -1214,7 +1224,9 @@ class Assistant:
         if self.trial:
             self.trial.shown = True
         self.manual_approval = threading.Event()
-        if self._manual_saving.is_set() or self.settings.get("manual_approval"):
+        # A released hold can finish transcribing after capture has ended.
+        # Use this question's buttons even though the call is still open.
+        if self._manual_saving.is_set() or self.settings.get("manual_approval") or getattr(self.parts.voice, "capture_done", False) is True:
             self.manual_approval.set()
         self.answer_, self.phase, self.question = reply, "holding", question
         # The terminal and the bar send this timestamp back as the question's identity.
@@ -1267,7 +1279,13 @@ class Assistant:
                     self._said(text, began)
         if self.settling and self.open:
             still = not self.partial and self.voice_state not in ("hearing", "reading")
-            if now - self.released > (.38 if still else 6):
+            elapsed = now - self.released
+            if getattr(self.parts.voice, "cold_hold", False) and self.voice_state in ("loading", "hearing", "reading"):
+                if elapsed > COLD_PUSH:
+                    self._hang_up()
+                    if not self.busy:
+                        self._tell("I couldn't finish hearing that. Please try again or type it.", bad=True, aloud=False)
+            elif elapsed > (.38 if still else 6):
                 self.settling = False
                 if self.partial and not self.speaking:
                     self._commit(self.partial)

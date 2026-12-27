@@ -53,7 +53,228 @@ def helper():
     for _ in range(3):
         try: said.append(ad.list())
         except ConnectError as e: said.append(str(e))
-    ad.close(); check("the first try fails, the next one starts it anew", "update" in said[0] and said[1:] == [[], []], said)
+    ad.close(); check("the first try fails, the next one starts it anew", said == ["codex: initialize failed", [], []], said)
+
+
+def codex_replies():
+    """Use the actual response queue. No executable, transcript, or account."""
+    from io import BytesIO
+    from types import SimpleNamespace
+    import json
+    from agent_connect.hub import Hub
+    from unittest.mock import patch
+    with patch.object(codex, "_default_exe", return_value=None):
+        server = codex.AppServer(["fixture"])
+    ad = codex.CodexAdapter()
+    ad._server = lambda: server
+    replies, calls = {}, []
+    def respond(message):
+        method = message["method"]
+        calls.append(method)
+        server._waiting[message["id"]].put(replies[method])
+        if method == "turn/start":
+            stream = b"\n".join(json.dumps(dict(method="turn/completed", params=dict(threadId="fresh", turn=t))).encode()
+                                for t in events)
+            server._reader(SimpleNamespace(stdout=BytesIO(stream)), {})
+    server._send = respond
+    hub = Hub(dict(codex=ad))
+    try:
+        secret = "PRIVATE_SENTINEL"
+        for err, denied in ((dict(code=401, message=secret), True),
+                            (dict(data=dict(httpStatusCode=403), message=secret), True),
+                            (dict(message="401 authentication required: " + secret), True),
+                            (dict(message="permission denied: " + secret), True),
+                            (dict(message="busy with an update: " + secret), False),
+                            (dict(message="thread 403 failed: " + secret), False),
+                            (dict(message="Codex's helper closed"), False)):
+            replies["thread/list"] = dict(error=err)
+            result = hub.list()[0]
+            check("a refusal stays distinct from a helper failure without returning private details",
+                  not result["ok"] and secret not in result["why"] and ("permission denied" in result["why"]) == denied)
+        replies["thread/list"] = dict(result=dict(data=[dict(id="a", updatedAt=time.time(), status=dict(type="notLoaded"))]))
+        replies["thread/turns/list"] = dict(error=dict(code=403, message=secret))
+        replies["thread/read"] = dict(result=dict(thread=dict(status=dict(type="active"))))
+        calls.clear()
+        result = hub.list()[0]
+        check("a denied summary cannot become a working thread through a second read",
+              not result["ok"] and "permission denied" in result["why"] and secret not in result["why"]
+              and calls == ["thread/list", "thread/turns/list"])
+        replies.update({"thread/start": dict(result=dict(thread=dict(id="fresh"))), "thread/name/set": {},
+                        "turn/start": dict(result=dict(turn=dict(id="ours", status="inProgress"))), "thread/unsubscribe": {}})
+        for raw, status, state in (("interrupted", "interrupted", "idle"), ("failed", "failed", "idle"),
+                                   (None, "failed", "idle"), (secret, "failed", "idle"), ("completed", "completed", "done")):
+            calls.clear()
+            events = [dict(id="ours", status=raw)]
+            conv = ad.new("Check the draft", cwd="fixture")
+            check(f"a {status} turn ends without replaying it", conv["status"] == status and conv["state"] == state
+                  and calls == ["thread/start", "thread/name/set", "turn/start", "thread/unsubscribe"])
+        other = dict(id="other", status="completed")
+        events = [dict(id="ours", status="interrupted", error=dict(message=secret)), other]
+        conv = ad.new("Check the draft", cwd="fixture")
+        check("a later completion on the same thread cannot overwrite an interruption",
+              conv["status"] == "interrupted" and conv["state"] == "idle" and secret not in str(conv))
+        events = []
+        with patch.object(server, "alive", return_value=True), patch.object(server.ended, "wait", return_value=False), \
+                patch.object(ad, "_last_turn", side_effect=[other, dict(id="ours", status="failed", error=dict(message=secret))]):
+            conv = ad.new("Check the draft", cwd="fixture")
+            check("polling for a missed event requires the matching turn too",
+                  conv["status"] == "failed" and conv["state"] == "idle" and secret not in str(conv))
+        replies["turn/start"] = {}
+        events = [other]
+        calls.clear()
+        try:
+            ad.new("Check the draft", cwd="fixture")
+        except ConnectError as e:
+            check("an unidentifiable start fails without replay", "no turn id" in str(e)
+                  and calls.count("turn/start") == 1 and calls[-1] == "thread/unsubscribe")
+        else:
+            check("a missing turn ID cannot count as a completion", False)
+    finally:
+        hub.close()
+
+
+def codex_receipts():
+    """The same prompt in a previous turn cannot acknowledge a queued follow-up."""
+    from agent_connect.core import Adapter
+    from types import SimpleNamespace as Fake
+    conv, receipt = dict(id="one"), receipt_for("Please continue", id="new")
+    user = dict(type="userMessage", clientId="old", content=[dict(type="text", text=receipt["text"])])
+    turn = dict(id="A", status="completed", items=[user, dict(type="agentMessage", text="Done on A")])
+    status = dict(type="active", activeFlags=["waitingOnUserInput"])
+    def call(method, params, timeout):
+        assert params["threadId"] == "one"
+        if method == "thread/queue/list":
+            return dict(data=[dict(clientUserMessageId="new")])
+        if method == "thread/read":
+            return dict(thread=dict(id="one", status=status))
+        assert method == "thread/turns/list"
+        return dict(data=[turn])
+    ad = codex.CodexAdapter()
+    ad._server = lambda: Fake(call=call)
+    check("a conflicting receipt cannot stand in for a queued prompt",
+          ad.landed(conv, receipt) == "queued" and ad.answer(conv, receipt) == dict(seen=False, done=False, text=""))
+    user["startedAtMs"] = time.time() * 1000
+    check("even a recent timestamp cannot override another client ID", not ad.answer(conv, receipt)["seen"])
+    del user["clientId"]
+    check("a newly timestamped message can still match an older server without client IDs", ad.answer(conv, receipt)["seen"])
+    del user["startedAtMs"]
+    check("an undated echo alone cannot confirm a Codex receipt", not ad.answer(conv, receipt)["seen"])
+    check("other adapters without matching IDs retain text fallback",
+          Adapter()._mine(conv, receipt, [dict(role="user", client="other", text=receipt["text"])])[0] == 0)
+    user["clientId"] = "new"
+    turn.update(id="B", items=[user, dict(type="agentMessage", text="Done on B")])
+    check("a live question outranks a completed summary while waiting for the reply",
+          ad.landed(conv, receipt) == "landed" and not ad.answer(conv, receipt)["done"])
+    status.update(type="idle", activeFlags=[])
+    check("a confirmed reply is still delivered", ad.answer(conv, receipt) == dict(seen=True, done=True, text="Done on B"))
+    ad._last_turn = lambda *args: None
+    check("an empty idle thread can still drain its first queued message", not ad.busy(conv))
+
+
+def codex_cleared():
+    """The app can ask and clear a question between two turn summaries."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    row = dict(id="one", updatedAt=int(time.time()), status=dict(type="active", activeFlags=["waitingOnUserInput"]))
+    live, turns, sent = row["status"], [], []
+
+    def call(method, params, timeout):
+        if method == "thread/list":
+            return dict(data=[row])
+        assert params["threadId"] == "one"
+        if method == "thread/read":
+            return dict(thread=dict(id="one", status=live))
+        if method == "thread/turns/list":
+            return dict(data=turns)
+        if method == "thread/queue/add":
+            sent.append(params["clientUserMessageId"])
+            turns[:] = [dict(id="later", status="completed", items=[
+                dict(type="userMessage", clientId=sent[-1], content=params["input"]),
+                dict(type="agentMessage", text="Later reply")])]
+            return {}
+        assert method == "thread/queue/list"
+        return dict(data=[])
+
+    ad = codex.CodexAdapter(["unused"])
+    ad._server = lambda: Fake(call=call)
+    question = ad.list()[0]
+    check("an unbound question can alert but cannot identify a turn", question["state"] == "needs_you" and "_live_turn" not in question)
+    row["status"] = dict(type="idle")
+    turns[:] = [dict(id="old", status="completed")]
+    check("a stale completion cannot clear a live question", ad.list()[0]["state"] == "needs_you" and ad.busy(question))
+    live = dict(type="notLoaded")
+    check("an unloaded thread cannot prove the question cleared", ad.list().partial and ad.busy(question))
+    live = dict(type="idle")
+    turns[:] = [{}]
+    check("a broken summary cannot clear the wait", ad.list().partial)
+    turns[:] = [dict(id="late", status="inProgress")]
+    with patch.object(codex.os.path, "getmtime", return_value=0):
+        check("a running summary still conflicts with idle even for an old file", ad.list().partial and ad.busy(question))
+    turns[:] = [dict(id="old", status="completed")]
+    got = ad.list()
+    check("confirmed idle restores coverage without announcing the old completion",
+          not got.partial and len(got) == 1 and got[0]["state"] == "idle" and not ad.busy(got[0]))
+    if not got:
+        return
+    fresh = ad.list()[0]
+    check("a second list still cannot credit that completion", fresh["state"] == "idle" and "_request" not in fresh)
+    row["updatedAt"] += 1
+    turns[0]["status"] = "interrupted"
+    check("a delayed status is not a new turn", ad.list()[0]["state"] == "idle")
+    with patch.object(ad, "_threads", return_value=codex.ThreadList([], 1, partial=True)):
+        check("a short poll omits this thread", ad.list().partial)
+    turns[0]["status"] = "completed"
+    check("a partial poll and a timestamp change do not erase the baseline", ad.list()[0]["state"] == "idle")
+    turns[0]["status"] = "inProgress"
+    with patch.object(codex.os.path, "getmtime", return_value=time.time()):
+        ad.list()
+    turns[0]["status"] = "completed"
+    check("a delayed running status cannot make the same turn new", ad.list()[0]["state"] == "idle")
+    try:
+        ad.send(question, "stale answer")
+    except ConnectError:
+        pass
+    check("the old answer still has no destination", not sent)
+    receipt = ad.send(fresh, "A later message")
+    check("a later ordinary message reaches this thread and gets its own reply",
+          sent == [receipt["id"]] and ad.landed(fresh, receipt) == "landed"
+          and ad.answer(fresh, receipt) == dict(seen=True, done=True, text="Later reply"))
+    check("a distinct turn can finish entirely between polls", ad.list()[0]["state"] == "done")
+    turns[:] = [dict(id="next", status="inProgress")]
+    row["status"] = dict(type="active", activeFlags=["waitingOnApproval"])
+    check("a new question still binds its own turn", "_live_turn" in ad.list()[0])
+    row["status"] = dict(type="idle")
+    turns[:] = [dict(id="old", status="completed")]
+    check("a known turn cannot be cleared by another completion", ad.list().partial and ad.busy(fresh))
+    turns[:] = [dict(id="next", status="completed")]
+    check("only the matching new turn earns a finish", ad.list()[0]["state"] == "done")
+    row["status"] = dict(type="active", activeFlags=["waitingOnApproval"])
+    turns.clear()
+    check("an empty summary can still raise an approval alert", ad.list()[0]["state"] == "needs_you")
+    row["status"] = dict(type="idle")
+    check("live idle with an explicitly empty history also clears the wait", ad.list()[0]["state"] == "idle" and not ad.busy(fresh))
+    turns[:] = [dict(id="first", status="completed")]
+    check("the first identified completion after an empty history counts", ad.list()[0]["state"] == "done")
+
+    row["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+    turns[:] = [dict(status="completed")]
+    check("an older summary can lack an ID during a wait", ad.list()[0]["state"] == "needs_you")
+    row["status"] = dict(type="idle")
+    for ident in (None, "", 23, "delayed", "delayed"):
+        turns[0]["id"] = ident
+        check("learning a missing ID cannot prove another completion", ad.list()[0]["state"] == "idle", ident)
+    turns[0]["id"] = "distinct"
+    live = dict(type="systemError")
+    check("a failed live check cannot prove a later finish", ad.list().partial)
+    live = dict(type="idle")
+    check("a later identified turn is distinguishable from the delayed one", ad.list()[0]["state"] == "done")
+    row["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+    ad.list()
+    row["status"] = dict(type="idle")
+    ad.list()
+    turns[0]["id"] = "another"
+    live = dict(type="active", activeFlags=["waitingOnApproval"])
+    check("a later completion cannot hide a new live question", ad.list()[0]["state"] == "needs_you")
 
 
 def codex_status():
@@ -62,16 +283,17 @@ def codex_status():
     from agent_connect.hub import Hub
     from types import SimpleNamespace as Fake
     from unittest.mock import patch
-    now, calls, turns = int(time.time()), [], {}
-    rows = [dict(id=f"thread-{i}", updatedAt=now - i, status=dict(type="active")) for i in range(1, 101)]
+    now, calls, turns, live = int(time.time()), [], {}, {}
+    rows = [dict(id=f"thread-{i}", updatedAt=now - i, status=dict(type="active")) for i in range(1, 81)]
     def call(method, params, timeout):
         if method == "thread/list":
             assert params["useStateDbOnly"]
-            return dict(data=rows[:params["limit"]])
+            end = params["limit"]
+            return dict(data=rows[:end], nextCursor=str(end) if end < len(rows) else None)
         calls.append((method, params["threadId"], timeout))
         if method == "thread/read":
             assert not params["includeTurns"]
-            return dict(thread=dict(status=dict(type="notLoaded")))
+            return dict(thread=dict(status=live.get(params["threadId"], dict(type="notLoaded"))))
         assert method == "thread/turns/list" and params["itemsView"] == "summary" and params["limit"] == 1
         return turns.get(params["threadId"], dict(data=[dict(status="inProgress")]))
     ad = codex.CodexAdapter()
@@ -83,6 +305,78 @@ def codex_status():
         watch = horizon.Watch(1, "Watch my sessions until I tell you to stop", "sessions", session)
         check("80 explicitly active threads need no individual reads", len(watch.last["codex"]) == 80
               and all(r[1] == "working" for r in watch.last["codex"]) and not calls)
+        for flags in ([], ["futureFlag"], "waitingOnApproval", None):
+            rows[0]["status"]["activeFlags"] = flags
+            check("only an explicit waiting flag in an array changes activity", watch.seen(session) == watch.last)
+        for flag in ("waitingOnApproval", "waitingOnUserInput"):
+            calls.clear()
+            rows[0]["status"]["activeFlags"] = ["futureFlag", flag]
+            got = watch.seen(session)
+            check(f"{flag} changes a busy thread into one waiting for the user",
+                  watch.notice(got) == "One session needs you." and [c[:2] for c in calls] == [("thread/turns/list", "thread-1")])
+            watch.last = got
+            check("the same waiting flag produces no second alert", not watch.notice(watch.seen(session)))
+            rows[0]["status"]["activeFlags"] = []
+            watch.last = watch.seen(session)
+        rows[0]["status"]["activeFlags"] = ["waitingOnApproval"]
+        watch.last = watch.seen(session)
+        rows[0]["updatedAt"] += 1
+        check("a timestamp change cannot repeat the same approval", not watch.notice(watch.seen(session)))
+        rows[0]["status"]["activeFlags"] = ["waitingOnUserInput"]
+        got = watch.seen(session)
+        check("a request for input can replace an approval without changing the timestamp",
+              watch.notice(got) == "One session needs you.")
+        watch.last = got
+        # Learning the current ID is not itself a follow-up. A new turn
+        # with the same flag is, even if another chat is also waiting.
+        rows[1]["status"]["activeFlags"] = ["waitingOnApproval"]
+        turns["thread-1"] = dict(data=[dict(id="A", status="inProgress")])
+        turns["thread-2"] = dict(data=[dict(id="other", status="inProgress")])
+        got = watch.seen(session)
+        check("only the second session newly needs attention", watch.notice(got) == "One session needs you.")
+        watch.last = got
+        turns["thread-1"] = dict(data=[dict(id="B", status="inProgress")])
+        got = watch.seen(session)
+        check("a second input request in the next turn is announced once", watch.notice(got) == "One session needs you.")
+        watch.last = got
+        check("no replay while both questions stand", not watch.notice(watch.seen(session)))
+        rows[0]["status"] = dict(type="notLoaded")
+        turns["thread-1"] = dict(data=[dict(id="A", status="completed")])
+        live["thread-1"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+        check("a stale completion cannot clear the live follow-up", watch.seen(session) == watch.last)
+        live["thread-1"] = dict(type="idle")
+        got = watch.seen(session)
+        check("a different completed turn cannot prove the pending one finished",
+              not watch.notice(got) and watch.incomplete == {"codex"} and len(watch.portions["codex"][0]) == 79)
+        turns["thread-1"] = dict(data=[dict(id="B", status="completed")])
+        got = watch.seen(session)
+        check("the matching completion is announced once", watch.notice(got) == "One session finished." and not watch.incomplete)
+        watch.last = got
+        check("the second wait is not replayed", not watch.notice(watch.seen(session)))
+        rows[0]["status"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+        rows[1]["status"] = dict(type="active")
+        del turns["thread-1"], turns["thread-2"], live["thread-1"]
+        watch.last = watch.seen(session)
+        calls.clear()
+        rows[0]["status"] = dict(type="systemError")
+        turns["thread-1"] = dict(data=[dict(status="completed")])
+        got = watch.seen(session)
+        check("a system error does not turn an older completion into a finish or hide healthy siblings",
+              not watch.notice(got) and watch.incomplete == {"codex"} and got == watch.last
+              and len(watch.portions["codex"][0]) == 79 and not calls)
+        rows[0]["status"] = dict(type="active")
+        watch.last = watch.seen(session)
+        check("a healthy read restores coverage", not watch.incomplete)
+        rows[0]["status"] = dict(type="notLoaded", activeFlags=["waitingOnApproval"])
+        turns["thread-1"] = dict(data=[])
+        live["thread-1"] = dict(type="active", activeFlags=["waitingOnUserInput"])
+        check("a fresh thread/read also reports a live input request", watch.notice(watch.seen(session)) == "One session needs you.")
+        live["thread-1"] = dict(type="active", activeFlags=[])
+        check("a waiting thread stays active until checked and a stale flag on notLoaded is ignored",
+              watch.seen(session) == watch.last and [c[0] for c in calls] == ["thread/turns/list", "thread/read"] * 2)
+        rows[0]["status"] = dict(type="active")
+        del turns["thread-1"], live["thread-1"]
+        calls.clear()
         rows[12]["status"]["type"] = rows[79]["status"]["type"] = "notLoaded"
         check("the desktop's 13th and 80th turns are still working", watch.seen(session) == watch.last and len(calls) == 2)
         for partial in ({}, dict(data=[]), dict(data=[{}])):
@@ -101,12 +395,24 @@ def codex_status():
         hub.close()
 
     calls.clear()
+    rows.extend(dict(id=f"thread-{i}", updatedAt=now - i, status={}) for i in range(81, 101))
     for row in rows:
         row["status"]["type"] = "notLoaded"
     check("one summary per desktop thread, through the resolve limit", len(ad.list(100)) == 100 and len(calls) == 100)
     calls.clear()
     clock = Fake(time=time.time, monotonic=lambda: len(calls) * .6)
     with patch.object(codex, "time", clock):
+        for row in rows[:4]:
+            row["status"] = dict(type="active", activeFlags=["waitingOnApproval"])
+        try:
+            ad.list(4)
+        except ConnectError:
+            check("pending turn checks share the same timeout", len(calls) == 3)
+        else:
+            check("a timed-out pending scan cannot authorize action", False)
+        for row in rows[:4]:
+            row["status"] = dict(type="notLoaded")
+        calls.clear()
         try:
             ad.list(80)
         except ConnectError:
@@ -138,5 +444,5 @@ def codex_status():
 
 
 if __name__ == "__main__":
-    chat(); helper(); codex_status()
+    chat(); helper(); codex_replies(); codex_receipts(); codex_cleared(); codex_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))

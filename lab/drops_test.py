@@ -63,7 +63,7 @@ def page(many=0, behind=False):
         for way in ("a card to the other column", "and up", "and up  ", "to a row far out of sight"): drag("a page that is behind: " + way.strip(), *WAYS[way], before="once=600")
         still = lambda box: lambda js: js(f"order('{box}')") == NAMES[box]
         for way in ("a row of a long list", "a pin on the map", "one that scrolls by itself at the edge"):
-            step, right = WAYS[way]; drag("the page itself is scrolled, and stays so: " + way, step, lambda js: right(js) and js("scrollY") == 90, before="document.body.style.height='3000px',scrollTo(0,90)"); js("(document.body.style.height='',scrollTo(0,0),1)")
+            step, right = WAYS[way]; drag("the page itself is scrolled, and stays so: " + way, step, lambda js: right(js) and js("scrollY == startY && Math.abs(startY - 90) < 1"), before="document.body.style.height='3000px',scrollTo(0,90),window.startY=scrollY"); js("(document.body.style.height='',scrollTo(0,0),1)")
         drag("somewhere else, and only the place was named", {"from": "Alpha", "to": "Bravo"}, lambda js: js("order('kit')").index("Alpha") == 4, "somewhere else on the page", "mood='wrong'")
         drag("a page that puts it somewhere else: he is told where", {"from": "Alpha", "to": "Charlie", "edge": "after"}, lambda js: js("order('kit')").index("Alpha") == 4, "it is now after 'Echo'", "mood='wrong'")
         drag("a page that puts it back: never said to have moved", {"from": "Alpha", "to": "Charlie", "edge": "after"}, still("kit"), "nothing on the page", "mood='back'")

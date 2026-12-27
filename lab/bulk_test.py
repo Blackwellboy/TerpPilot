@@ -50,7 +50,7 @@ class Lab:
         s.d = Desktop(s.h, only={s.p.pid}); s.d.front = s.hwnd; s.d.front_of = lambda x: s.d.at(x)
         s.brain, s.mind, s.asked, s.bar, s.yes = Planner(), Mind(), [], [], True
         s.L = TerpPilot(s.h, s.brain, lambda what, chosen: s.approve(what, chosen), lambda k, **f: k == "repair" and (setattr(s, "why", f["why"]), print("    ", f["why"][:300])))
-        s.host = Fake(terppilot=s.L, hands=s.h, push=lambda **m: s.bar.append(m), approve=s.approve, brain=lambda kind="fast": s.mind, private=lambda: None, quick=lambda *a: None, shown=0,
+        s.host = Fake(terppilot=s.L, hands=s.h, push=lambda **m: s.bar.append(m), approve=s.approve, brain=lambda kind="fast": s.mind, private=lambda: None, quick=lambda *a: None, stop=lambda extra: extra.stop(), shown=0,
                       draw=Fake(touch=lambda *a, **k: None), system=Fake(clip=Fake(look=lambda: ("text", s.copied)), selected=lambda w: s.copied))
         s.add = bulk.Bulk(s.host); s.host.owner = lambda do: s.add if do in s.add.DO else None; s.L.host = s.host; s.copied = ""
     def approve(s, what, item="", who="", many=()):
@@ -78,22 +78,25 @@ CATS = ["Maya", "Priya", "Omar", "Rosa", "Tom"]
 
 def words(T):
     """What a form says about a row, without a page."""
-    who = "ada@example.com"; field = dict(id=1, role="Edit", label="E-mail", text=who); b = object.__new__(bulk.Bulk); b.terppilot = Fake(check=lambda: None); b.whole = lambda: [field]; b.now = lambda row, rows=None: row; b.holds = lambda row, value: True
+    who = "ada@example.com"; field = dict(id=1, role="Edit", label="E-mail", value=who)
+    b = bulk.Bulk(None); b.terppilot = Fake(check=lambda: None)
+    b.web = False                           # a native edit reports its current contents in value
+    b.whole = lambda: [field]
     def told(line): b.seen = lambda: {1: field, 9: dict(id=9, role="Text", label=line)}; return b.saved([(field, who)], dict(parts=[who]), {1: 0})
     no = [f"{who} is already registered", f"A user with {who} already exists", f"{who} has already been invited", f"Duplicate entry '{who}' for key", f"The invitation to {who} was not sent", f"{who} ist bereits registriert"]; check("a form that says it has that one already did not take it", [told(x) for x in no] == no, [told(x) for x in no])
     yes = [f"Saved: {who}", f"{who} has been added", f"{who} Graz Edit Duplicate Delete", f"{who} Invoice: not sent"]; check("and a row that it took is saved", [told(x) for x in yes] == [None] * 4, [told(x) for x in yes])
     def drawn(*rounds):
         """A form that empties itself and is drawn anew: for each row what it said before the press, and what it says after."""
-        b.holds, b.stood, out = lambda row, value: False, None, []
+        b.whole, b.stood, out = lambda: [dict(field, value="")], None, []
         for was, now in rounds: b.seen = lambda: {9: dict(id=9, role="Text", label=now)}; out.append(b.saved([(field, who)], dict(parts=[who]), {1: field, 8: dict(id=8, role="Text", label=was)}))
-        b.holds, b.stood = lambda row, value: True, None; return out
+        b.whole, b.stood = lambda: [field], None; return out
     got = [drawn((x, x), (x, x)) for x in ("Name * Pflichtfeld", "Nombre (obligatorio)", "Name * required")]; check("a mark that stood in the form all along is no refusal, in any language", got == [[None, None]] * 3, got)
     got = [drawn(("Name", x)) for x in ("Gespeichert. Keine Fehler", "Guardado. No hay errores", "Enregistr\u00e9. Aucune erreur", "Salvato. Nessun errore", "Saved. No error")]; check("nor is a line that says there was no error", got == [[None]] * 5, got)
     no = ["Fehler", "Keine Verbindung. Fehler", "Error: no hay sitio", "10 errors, invalid"]; got = [drawn(("Name", x), (x, x)) for x in no]; check("and a refusal is one, also when it stands there still from the row before", got == [[x, x] for x in no], got)
     shown = lambda cells, *said: bulk.Bulk.listed(dict(parts=cells), said); ben, al = ("2", "Ben Nair"), ("Al", "al@x.example")
     got = [shown(al, "Please enter a valid email address"), shown(ben, "step 2 of 3"), shown(ben, "2"), shown(al, "al@x.example is no address"), shown(("Max", "max@x.example"), "Max 20 letters")]; check("a short name or a number that is only a part of what is said does not show that row", not any(got), got)
     got = [shown(al, "Al", "al@x.example"), shown(al, "Al al@x.example Edit"), shown(al, "Al"), shown(ben, "2", "Ben Nair"), shown(("4711023",), "Customer 4711023 was created"), shown(("\u674e\u660e",), "\u5df2\u6dfb\u52a0\u674e\u660e")]; check("and a list that has it does", all(got), got)
-    field["text"] = who = "al"; got = told("Please enter a valid email address"), told("Hello, and welcome to step 1"); check("he hears what the form wants, or that it did not react", got == ("Please enter a valid email address", "the form did not react"), got)
+    field["value"] = who = "al"; got = told("Please enter a valid email address"), told("Hello, and welcome to step 1"); check("he hears what the form wants, or that it did not react", got == ("Please enter a valid email address", "the form did not react"), got)
 
 
 def alone(T):
@@ -118,7 +121,7 @@ def alone(T):
                 try: hand.serve(step, form)
                 except bulk.Trouble: pass                # and the planner tries once more
             said = hand.serve(step, form)
-        except Exception as e: said = f"{type(e).__name__}: {e}"
+        except bulk.Trouble as e: said = f"{type(e).__name__}: {e}"
         return form.saved, asked, said
     ada, ben, cy = ("Ada Ort", "ada@x.example", "Vegan"), ("Ben Nair", "ben@x.example", ""), ("Cy Lund", "cy@x.example", "Halal"); heads = ("Name", "Email", "Diet")
     typed, empty, bens = (lambda: dict(zip(heads, ada))), (lambda: dict(Name="", Email="", Diet="No preference")), ben[:2] + ("No preference",)
@@ -180,11 +183,14 @@ def yes(T):
     T.open("mail"); T.yes = lambda n, what, many: n == 1; T.run("unsubscribe from all of these", dict(do="each", id=T.id("Unsubscribe")))
     check("yes to the list and no to the question behind it: nothing is confirmed, and it says where it stands", T.log == [] and len(T.asked) == 2 and "0 of 7" in T.r["say"] and "Shop A" in T.r["say"], (T.log, T.r["say"]))
     import app, words; what, many = T.asked[0]; s = app.Session.__new__(app.Session); out, said = [], []
-    s.asking, s.mode, s.state, s.terppilot = threading.Lock(), "", "", None; s.push = lambda **m: out.append(m); s.log = lambda *a, **k: None; s.speak = said.append
-    got = []; t = threading.Thread(target=lambda: got.append(s.approve(what, "", many=many)), daemon=True); t.start()
-    while not said: time.sleep(.01)
-    s.pending["yes"] = True; s.pending["done"].set(); t.join(3)
-    check("in the app: every item on the card, the first three and how many more in the voice, and it is known as that question", got == [True] and out[0]["many"] and out[0]["item"].split("\n") == many and
+    def speak(question):
+        said.append(question)
+        s.answer(True, "click", s.pending)
+    # The simulated voice answers synchronously. An exception reaches the runner instead of stranding a waiting thread.
+    s.__dict__.update(asking=threading.Lock(), showing=threading.Lock(), mode="", state="idle", alone=True, worker=None,
+                      terppilot=None, pending=None, lastly="", push=lambda **m: out.append(m), log=lambda *a, **k: None, speak=speak)
+    got = s.approve(what, "", many=many)
+    check("in the app: every item on the card, the first three and how many more in the voice, and it is known as that question", got is True and out[0]["many"] and out[0]["item"].split("\n") == many and
           "Travel Club" in said[0] and "Your Bank" not in said[0] and "4 more" in said[0] and "each of these 7" in said[0] and words.puts(said[0], what), (said, out))
 
 
@@ -301,13 +307,15 @@ def claude(T):
 
 def main():
     T = Lab(); only = sys.argv[1:] or ["words", "alone", "lists", "yes", "stops", "forms", "odd", "tongues", "native"]
+    passed = False
     try:
         for part in only: print("--", part); globals()[part](T)
         print(f"{good}/{good + bad}", flush=True)
+        passed = good > 0 and not bad
     except Exception:
-        import traceback; traceback.print_exc()
+        import traceback; traceback.print_exc(); sys.stderr.flush()
     finally: T.d.watching = False; lc.stop(); T.h.close()
-    import os; os._exit(bool(bad) or not good)
+    os._exit(int(not passed))
 
 
 if __name__ == "__main__":

@@ -319,7 +319,7 @@ class Surf:
                 if now.get("no") or now.get("save"):
                     time.sleep(.2)              # it may still be sliding in
                     page.steady()
-                    found = notice() or now
+                    found = notice()
                     no = found.get("no")
                     break
         no = no or self.switched_off(page, found) or found.get("close")
@@ -340,13 +340,42 @@ class Surf:
                 break
         raise Trouble("the cookie notice is still there")
 
-    def pressed(self, page, row, more=""):
-        page.rows.setdefault(row["id"], row)    # a switch further down than one sees is asked about like any other
-        what = self.host.terppilot.risk(dict(do="click", id=row["id"]), page)
+    def pressed(self, page, row, more="", *, save=None):
+        """Presses one button of the notice, as long as it is the one that was read: while a page loads, the same button can get other words."""
+        row = dict(row)
+        place = lambda: (page.url, next((t["id"] for t in getattr(page, "tabs", ()) or () if t.get("selected")), None))
+        before = place()
+
+        def same(now):
+            if not now or not now["enabled"] or place() != before or any(now.get(k) != row.get(k) for k in ("role", "label", "value", "web", "selected", "hint")) or page.named(now) != row["label"]:
+                raise Trouble("the cookie notice changed, so I left it alone")
+            return now
+
+        further = row["id"] not in page.rows
+        try:
+            same(page.rows.setdefault(row["id"], dict(row)))    # ask about an offscreen switch like any other
+            what = self.host.terppilot.risk(dict(do="click", id=row["id"]), page)
+        finally:
+            if further:
+                page.rows.pop(row["id"], None)
         if what and not self.host.approve(what + more):
             raise Trouble("I left the cookie notice as it is")
         self.check()
-        page.click(page.steady().rows.get(row["id"]) or row)
+        page.steady()
+        rows = self.whole(page) if further or save else page.body
+        matches = [r for r in rows if r.get("id") == row["id"]]
+        now = same(matches[0] if len(matches) == 1 else None)
+        if not further:
+            same(page.rows.get(row["id"]))
+        if save:
+            if now not in (overlay.optional(rows, save) or ()):
+                raise Trouble("the optional cookie switches changed, so I left the notice open")
+        elif not any(r["id"] == row["id"] for r in (overlay.notice(rows, page.url) or {}).values()):
+            raise Trouble("the button no longer belongs to the cookie notice, so I left it alone")
+        if overlay.kind(row["label"]) == "save" and self.still_on(page, row):
+            raise Trouble("an optional cookie switch came on, so I left the notice open")
+        self.check()
+        page.click(same(now), notice=True)
 
     def whole(self, page):
         """What is on the page, also what one has to scroll to."""
@@ -366,8 +395,9 @@ class Surf:
         for _ in range(40 if save else 0):
             on = self.still_on(page, save)
             if not on:
-                return page.steady().rows.get(save["id"]) or save
-            self.pressed(page, on[0])
+                page.steady()
+                return save                # keep the words we saw, even if the page reuses the button
+            self.pressed(page, on[0], save=save)
             end = time.perf_counter() + .8
             while (still := any(r["id"] == on[0]["id"] for r in self.still_on(page, save))) and time.perf_counter() < end:
                 time.sleep(.04)

@@ -24,8 +24,8 @@ import time
 from typing import List, Optional
 from urllib.parse import quote
 
-from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, frame_text, parse_frame, receipt_for,
-                    rest_state, strip_frame, when)
+from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, ThreadList, frame_text, parse_frame,
+                    receipt_for, rest_state, strip_frame, when)
 
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _PROTOCOL = "2"
@@ -202,8 +202,17 @@ class T3Adapter(Adapter):
 
     def list(self, limit: int = 20) -> List[dict]:
         s = self._shell()
+        threads = s.get("threads") if isinstance(s, dict) else None
+        if not isinstance(threads, list):
+            raise ConnectError("t3: incomplete thread list")
+        ids = set()
+        for t in threads:
+            ident = t.get("id") if isinstance(t, dict) else None
+            if not isinstance(ident, str) or not ident or ident in ids:
+                raise ConnectError("t3: incomplete thread list")
+            ids.add(ident)
         homes = {p.get("id"): p for p in s.get("projects") or []}
-        all_ = [t for t in s.get("threads") or [] if t.get("id") and not t.get("deletedAt") and not t.get("archivedAt")]
+        all_ = [t for t in threads if not t.get("deletedAt") and not t.get("archivedAt")]
         # A helper's question belongs to its visible thread. Compare only
         # blocking request identities, independent of the shell's row order.
         stuck = {}
@@ -214,7 +223,15 @@ class T3Adapter(Adapter):
                 request = t["pendingRuntimeRequest"].get("id")
                 if isinstance(request, (str, int)) and request != "":
                     requests.add(hash((t["id"], request)))
-        rows = []
+        rows, pulls, linked = [], {}, {}        # linked: only their numbers, also of those that it has not looked at yet
+        for t in all_:                          # what its subagent opened belongs to the thread itself. "in": where it was really found, for that one can be private
+            found = [" ".join(str(x or "").split()) for x in (t.get("title"), (homes.get(t.get("projectId")) or {}).get("title"))]
+            root = (t.get("lineage") or {}).get("rootThreadId") if self._inside(t) else t["id"]
+            # Keep one number per link. A second link on a helper may still be
+            # unsynced even when the root already has a snapshot for that number.
+            linked.setdefault(root, []).extend(p["number"] for p in t.get("pullRequests") or []
+                                               if p.get("source") != "stack-dismissed" and type(p.get("number")) is int)
+            pulls.setdefault(root, []).extend(dict(p, _source=(t["id"], t.get("projectId")), **{"in": found}) for p in self._pulls(t))
         for t in all_:
             if self._inside(t):
                 continue
@@ -225,12 +242,27 @@ class T3Adapter(Adapter):
                          "status": t.get("status") or "?", "state": self._state(t, t["id"] in stuck),
                          "updated": max(when(x) for x in (said.get("updatedAt"), t.get("latestUserMessageAt"), t.get("latestRunCompletedAt"), t.get("createdAt"))),
                          "steps": t.get("visibleItemCount") or 0, "extra": t.get("worktreePath") or home.get("workspaceRoot") or "",
-                         "place": home.get("title") or "", "by": self._by(t), "seen": seen, "_project": t.get("projectId") or ""})
+                         "place": home.get("title") or "", "by": self._by(t), "seen": seen, "pulls": pulls[t["id"]], "linked": sorted(linked[t["id"]]), "_project": t.get("projectId") or ""})
             if requests := stuck.get(t["id"]):
                 # Only current blockers, never a history or the original IDs.
                 rows[-1]["_request"] = tuple(sorted(requests))
         rows.sort(key=lambda r: -r["updated"])
-        return rows[:limit]
+        return ThreadList(rows, limit)
+
+    @staticmethod
+    def _pulls(t: dict) -> List[dict]:
+        """The pull requests that are linked to it, as T3 Code last saw them: it looks at an open one every one to five minutes. One it has not looked at yet is left out."""
+        out, line = [], lambda x: " ".join(str(x or "").split())
+        for p in t.get("pullRequests") or []:
+            s = p.get("snapshot")
+            if not s or type(p.get("number")) is not int or p.get("source") == "stack-dismissed":
+                continue
+            checks = s.get("checksState")
+            out.append({"host": line(p.get("host")), "repo": line(p.get("repository")), "n": p["number"], "url": line(p.get("url")), "title": line(s.get("title")), "state": s.get("state") or "open", "draft": bool(s.get("isDraft")),
+                        "checks": checks or "", "failed": [line(x) for x in (p.get("watch") or {}).get("failedChecks") or []] if checks == "failing" else [], "review": s.get("reviewDecision") or "",
+                        "clash": s.get("mergeability") == "conflicting", "free": s.get("mergeability") == "mergeable", "behind": bool(s.get("rebaseRequired")),
+                        "merged": when(s.get("mergedAt")), "closed": when(s.get("closedAt")), "at": when(s.get("syncedAt"))})
+        return out
 
     @staticmethod
     def _by(t: dict) -> str:

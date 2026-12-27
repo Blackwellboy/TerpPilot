@@ -639,7 +639,7 @@ def ticked(menu, i):
         return False
 
 
-def bar(hwnd, path, window=None):
+def bar(hwnd, path, window=None, check=lambda: None):
     """A command of the window's own menu bar, given to it directly: the menu never opens. Gives nothing if this bar does not work that way."""
     menu, info = u.GetMenu(hwnd), (w.DWORD * 10)(40, 0x10)
     if not menu or u.GetMenuItemCount(menu) < 1 or u.GetMenuInfo(w.HMENU(menu), info) and info[2] & 0x08000000:
@@ -656,7 +656,9 @@ def bar(hwnd, path, window=None):
         if not deep:
             if n < len(path) - 1:
                 raise ValueError(f"{name!r} has no menu behind it")
-            u.PostMessageW(hwnd, 0x111, number_, 0)
+            check()
+            if not u.PostMessageW(hwnd, 0x111, number_, 0):
+                raise ValueError(f"{name!r} could not be picked in this menu")
             return []
         menu = deep
         send(hwnd, 0x117, menu, i, SLOW)
@@ -692,7 +694,7 @@ def menu(window, path, row=None, check=lambda: None):
         if row:
             raise ValueError("the right-click menus of a Java program cannot be opened from the background")
         return j.menu(top, path)
-    if row is None and (done := bar(top, path, window)) is not None:
+    if row is None and (done := bar(top, path, window, check)) is not None:
         return done
     before, shown = tops(window.at["pid"]), []
 
@@ -705,18 +707,20 @@ def menu(window, path, row=None, check=lambda: None):
                     continue
                 try:
                     if native.kind(h) == POPUP:
-                        got = entries(send(h, 0x1E1))
+                        menu = send(h, 0x1E1)
+                        got = entries(menu)
                     else:
+                        menu = None
                         got = [(e.CurrentName or "", bool(e.CurrentIsEnabled), e) for e in elements(uia()[0].ElementFromHandle(h), MENUITEM)]
                 except (ValueError, COMError):      # a tip that went away again, or it is not drawn yet
                     continue
                 if got:
                     before.append(h)
                     shown.append(h)
-                    return h, got
+                    return h, got, menu
             check()
             time.sleep(.015)
-        return None, []
+        return None, [], None
 
     def leave():
         for h in reversed(shown):
@@ -730,29 +734,32 @@ def menu(window, path, row=None, check=lambda: None):
         items = [r for r in window.rows.values() if r["role"] == "MenuItem"]
         first = [r for r in items if flat(r.get("label")) == flat(path[0])]
         el = element(window, first[0]) if len(first) == 1 else None
-        if not el or not opener(el):
+        if not el or not (expand := opener(el)):
             return None
-        opener(el).Expand()
+        check()
+        expand.Expand()
         left, said = path[1:], path[:1]
     else:
         if row["role"] in ("Button", "SplitButton") and "expand" in (row.get("actions") or []):       # the arrow is at its right end. Asking a split button to open can press it instead
             x, y = f[2] - 6, (f[1] + f[3]) / 2
-            tap(under(top, x, y), x, y)
+            target = under(top, x, y)
+            check()
+            tap(target, x, y)
         else:
+            check()
             r = window.hands.call("right_click", **window.at, element_token=f"{window.snapshot}:{row['element_index']}")
             if not r["ok"]:
                 raise ValueError(r["text"][:240])
         left, said = list(path), []
     try:
         while True:
-            h, got = popped(.8 if row is None and len(said) == 1 else 3)        # the first from a bar: there is another way for those
+            h, got, m = popped(.8 if row is None and len(said) == 1 else 3)        # the first from a bar: there is another way for those
             if not got:
                 if row is None and len(said) == 1:
                     return None
                 raise ValueError(f"no menu came up for {(row or {}).get('label') or said[-1]!r}")
             if not left:
-                own = send(h, 0x1E1) if native.kind(h) == POPUP else 0
-                window.ticks = {x[0] for k, x in enumerate(got) if ticked(own or x[2], k)}
+                window.ticks = {x[0] for k, x in enumerate(got) if ticked(m or x[2], k)}
                 leave()
                 return [said + [x[0]] for x in got if x[0]]
             name = left.pop(0)
@@ -761,28 +768,40 @@ def menu(window, path, row=None, check=lambda: None):
             if not got[i][1]:
                 raise ValueError(f"{got[i][0]!r} is greyed out right now")
             check()
-            if native.kind(h) == POPUP:             # it listens to the keys its program gets, whichever window is in front
-                deep, m = got[i][2], send(h, 0x1E1)
+            deep = got[i][2] if m else opener(got[i][2])
+            if left and not deep:
+                raise ValueError(f"{said[-1]!r} has no menu behind it")
+            if m:                                   # it listens to the keys its program gets, whichever window is in front
                 had = ticked(m, i)
+                check()
                 send(h, 0x1E5, i)
                 lit = lambda: next((k for k in range(len(got)) if (state := u.GetMenuState(m, k, 0x400)) not in (-1, 0xFFFFFFFF) and state & 0x80), None)
                 for _ in got:                       # one key at a time, and seen: a second one still on its way would move on from the right entry just before the enter
                     if (at := lit()) == i:
                         break
+                    check()
                     u.PostMessageW(h, 0x100, DOWN, 1)
                     if not until(lambda: lit() != at, 1.5):
                         break
                     check()
-                if lit() != i:
+                now = entries(m) if send(h, 0x1E1) == m else []
+                if i >= len(now) or now[i] != got[i] or one(name, [x[0] for x in now], "in this menu") != i or lit() != i:
                     raise ValueError(f"{got[i][0]!r} could not be picked in this menu")
-                u.PostMessageW(h, 0x100, RIGHT if deep else ENTER, 1)
+                check()
+                if not u.PostMessageW(h, 0x100, RIGHT if deep else ENTER, 1):
+                    raise ValueError(f"{got[i][0]!r} could not be picked in this menu")
             else:
-                p = opener(got[i][2])
-                deep, had = bool(p), None if p else ticked(got[i][2], i)
-                p.Expand() if p else pointed(h, got[i][2]) or invoke(got[i][2])
+                el = got[i][2]
+                had = None if deep else ticked(el, i)
+                if el.CurrentName != got[i][0] or not el.CurrentIsEnabled:
+                    raise ValueError(f"{got[i][0]!r} changed while the menu was open")
+                check()
+                if deep:
+                    deep.Expand()
+                elif not pointed(h, el, check):
+                    check()
+                    invoke(el)
             if not deep:
-                if left:
-                    raise ValueError(f"{said[-1]!r} has no menu behind it")
                 window.had = had
                 return []
     except BaseException:
@@ -790,7 +809,7 @@ def menu(window, path, row=None, check=lambda: None):
         raise
 
 
-def pointed(menu, el):
+def pointed(menu, el, check=lambda: None):
     """Choose it in a WinForms menu the way the mouse does. Asked through accessibility, such a program hangs in the question until a dialog that this opens is closed again,
     and nobody can read or press anything in that dialog. Says whether this was such a menu."""
     if "WindowsForms" not in native.kind(menu):
@@ -800,6 +819,7 @@ def pointed(menu, el):
     u.GetClientRect(menu, c.byref(own))
     if not (r.left <= b.left < b.right <= r.right and r.top <= b.top < b.bottom <= r.bottom and r.bottom - r.top - own.bottom < 9):       # further down in a long menu, or measured in other units: the press would hit another entry
         return False
+    check()
     tap(menu, (b.left + b.right) / 2, (b.top + b.bottom) / 2)
     if not until(lambda: not u.IsWindowVisible(menu), 1.5):
         raise ValueError("the menu stayed open after that was chosen. Look whether it was done before you try it again")
@@ -943,30 +963,45 @@ def turn(page, r, value):
         raise ValueError(f"this slider goes from {low:g} to {high:g}")
     tick = max(0, q.CurrentSmallChange or 0)        # some say "not a number"
     there = lambda: abs(q.CurrentValue - goal) <= tick / 2 + 1e-9
+    over = page.had_stop()
+    def check():
+        if not over and page.quit():
+            raise ValueError("moving the slider was stopped")
+    def stay():
+        if not r["el"].CurrentHasKeyboardFocus:
+            raise ValueError("the slider no longer has the keyboard")
+        check()
+    check()
     try:
         q.SetValue(goal)
     except COMError:
         pass
     if not until(there, .15):
+        check()
         page.point(r)                               # brings it into view
         b, far = r["el"].CurrentBoundingRectangle, (goal - low) / (high - low)
         flat_ = b.right - b.left >= b.bottom - b.top
+        if there():                                # the first request took effect while it came into view
+            return True
+        check()
         page.tap(round(b.left + far * (b.right - b.left - 1)) if flat_ else (b.left + b.right) // 2, (b.top + b.bottom) // 2 if flat_ else round(b.bottom - 1 - far * (b.bottom - b.top - 1)))
         time.sleep(.08)
         for _ in range(4):
             left, was = goal - q.CurrentValue, q.CurrentValue
             if abs(left) <= tick / 2 + 1e-9:
                 break
-            page.key("right" if left > 0 else "left")       # one press shows how far a press goes, then the rest at once
+            page.key("right" if left > 0 else "left", stay=stay)       # one press shows how far a press goes, then the rest at once
             until(lambda: q.CurrentValue != was, .25)
             step = abs(q.CurrentValue - was)
-            if not step or abs(goal - was) < step / 2:
+            if not step:
                 break
+            tick = tick or step                     # if the tap was nearer, one step back takes it there again
             for _ in range(min(400, round(abs(goal - q.CurrentValue) / step))):
-                page.key("right" if goal > q.CurrentValue else "left")
+                if there():
+                    break
+                page.key("right" if goal > q.CurrentValue else "left", stay=stay)
                 time.sleep(.004)
             until(there, .3)
-            tick = tick or step
     if not there():
         raise ValueError(f"the slider stands at {q.CurrentValue:g}, not {goal:g}")
     return True

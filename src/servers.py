@@ -84,10 +84,15 @@ class Run:
         """On a thread of its own: a server that does not read must not hold him up."""
         try:
             while (m := self.out.get()) is not None:
+                with self.lock:
+                    if self.waiting is None:
+                        return
+                    if "method" in m and "id" in m and m["id"] not in self.waiting:
+                        continue                # stopped while still behind another write
                 self.p.stdin.write(json.dumps(m).encode() + b"\n")
                 self.p.stdin.flush()
         except (OSError, ValueError):
-            pass
+            self.close()                    # a broken input need not mean an EOF on the other pipe
 
     def grumble(self):
         for line in iter(lambda: self.p.stderr.readline(4000), b""):
@@ -95,6 +100,14 @@ class Run:
                 self.last.append(line.decode("utf-8", "replace"))
 
     def read(self):
+        try:
+            self.receive()
+        except (OSError, ValueError):       # a pipe can close while readline is waiting
+            pass
+        finally:
+            self.close()
+
+    def receive(self):
         while (line := self.p.stdout.readline(LINE)) and line.endswith(b"\n"):
             try:
                 m = json.loads(line)
@@ -104,6 +117,8 @@ class Run:
                 continue
             if "method" not in m:
                 with self.lock:
+                    if self.waiting is None:
+                        return
                     box = self.waiting.pop(m.get("id"), None) if isinstance(m.get("id"), int) else None
                 if box:
                     box.put(m)
@@ -111,14 +126,10 @@ class Run:
                 self.out.put(dict(jsonrpc="2.0", id=m["id"], **(dict(result={}) if m["method"] == "ping" else dict(error=dict(code=-32601, message="not offered here")))))
             elif m["method"] == "notifications/tools/list_changed":
                 self.stale = True
-        with self.lock:                     # it ended, or wrote more than anybody can read
-            left, self.waiting = self.waiting, None
-        self.close()
-        for box in left.values():
-            box.put(None)
 
     def ask(self, method, params, wait, check):
         """The result. Raises Trouble when it says no, TimeoutError when nobody knows what became of it."""
+        check()
         box = queue.Queue()
         with self.lock:
             if self.waiting is None:
@@ -179,7 +190,13 @@ class Run:
         return self
 
     def close(self):
+        with self.lock:
+            if self.waiting is None:
+                return
+            left, self.waiting = self.waiting, None
         self.out.put(None)
+        for box in left.values():
+            box.put(None)
         self.end_job(self.job)
 
 

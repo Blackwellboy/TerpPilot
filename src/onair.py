@@ -570,6 +570,7 @@ class Onair:
             was, self.on = self.on, None
             return "Okay, I stopped reading your chat." if was else "I was not reading your chat."
         (own, site, channel, x), got = self.open_chat(step)
+        self.check()                        # Stop may have arrived while the chat was opening
         self.on = mine = Site(all=to == "all", site=site, channel=channel or self.state.get("name") or "", hwnd=x.at["window_id"], had=got)
         threading.Thread(target=self.listen, args=(mine,), daemon=True).start()
         return f"Okay, I read you {self.where(own, site, channel) if mine.all else 'what ' + self.where(own, site, channel) + ' asks'}. Say stop reading chat to end it."
@@ -583,7 +584,7 @@ class Onair:
                 new, mine.had, lost = fresh(mine.had, now), now or mine.had, 0
             except (Trouble, comtypes.COMError, OSError):
                 lost += 1
-                if lost == 5:                   # a page that only loads again is back by then
+                if lost == 5 and self.on is mine:       # never retire a replacement listener
                     self.on = None
                     self.host.say("Your chat is not showing any more, so I stopped reading it.")
                 continue
@@ -613,19 +614,36 @@ class Onair:
         site, where, hwnd = SITES[whose[1]], self.where(*whose), x.at["window_id"]
         if len(text) > site.long:
             raise Trouble(f"that has {len(text)} characters, and the chat takes {site.long}")
-        if x.value_of(self.box(x.steady())):
+        box = self.box(x.steady())
+        address, target = x.url, box["id"]
+        if talks(address) != tuple(whose[1:]):
+            raise Trouble("the chat changed, so nothing was sent. Ask me again")
+        if x.value_of(box):
             raise Trouble("there is something of yours in the box of the chat already, so I leave it alone")
         if not self.host.approve(f'Send "{text}" to {where}'):      # always, and to the letter
             raise No("you said no")
+
+        def current():
+            now = self.box(x.steady())
+            if x.url != address or now["id"] != target:
+                raise Trouble("the page or the box of the chat changed, so nothing was sent. Ask me again")
+            return now
+
         self.check()
-        if talks(x.steady().url) != tuple(whose[1:]) or x.value_of(self.box(x)):
-            raise Trouble("the page or the box of the chat changed while I asked, so nothing was sent. Ask me again")
-        box, had = self.box(x), self.seen(hwnd, whose[1])
+        if x.value_of(current()):
+            raise Trouble("the box of the chat changed while I asked, so nothing was sent. Ask me again")
+        had = self.seen(hwnd, whose[1])
+        box = current()
+        if x.value_of(box):
+            raise Trouble("the box of the chat is no longer empty, so nothing was sent")
+        self.check()
         x.set(box, text)
+        box = current()
         if bare(x.value_of(box)) != text:
             raise Trouble("the box of the chat does not say exactly that, so nothing was sent. It is still in there")
-        send = [r for r in x.steady().body if r["role"] == "Button" and r["enabled"] and SEND.fullmatch(bare(r["label"])) and r["at"][0] >= box["at"][0] and box["at"][1] - 20 <= r["at"][1] < box["at"][3] + 90]
-        x.click(send[0]) if len(send) == 1 else x.key("enter")          # once
+        send = [r for r in x.body if r["role"] == "Button" and r["enabled"] and SEND.fullmatch(bare(r["label"])) and r["at"][0] >= box["at"][0] and box["at"][1] - 20 <= r["at"][1] < box["at"][3] + 90]
+        self.check()
+        x.click(send[0]) if len(send) == 1 else x.key("enter", stay=self.check)          # once
         undo.note(self.host, "other", f"I wrote {short(text, 60)!r} in {where}")
         if not undo.until(lambda: not x.value_of(box), 4):
             raise Trouble("the chat did not take it. It still stands in its box")
@@ -705,14 +723,20 @@ class Onair:
         if (m := next((m for p in PUT if (m := p.fullmatch(said))), None)) and (m.re is not PUT[1] or self.state.get("site") or SAYS.search(said)):       # "set the title to Budget, category Finance" can be any form
             new = {k: clean(v) for k, v in (("title", m.groupdict().get("t")), ("category", m["c"])) if v}
             return None if any(LOOSE.match(x) or MORE.search(x) for x in new.values()) else go("info", more=True, **new)        # more: a title has no clear end
-        if not SAYS.search(said) and (not self.state.get("site") or str(getattr(window, "app", "") or "").casefold() in TALKS or TALKS_ON.search((getattr(window, "at", None) or {}).get("title", ""))):
+        tell = TELL.fullmatch(said)
+        where = said[:tell.start("a")] if tell and tell["a"] else said[tell.end("b"):] if tell else said         # "I might stream later" is the message, not the chat
+        if not SAYS.search(where) and (not self.state.get("site") or str(getattr(window, "app", "") or "").casefold() in TALKS or TALKS_ON.search((getattr(window, "at", None) or {}).get("title", ""))):
             return None                         # "the chat" can be any other
         if m := LISTEN.fullmatch(text):
             return go("listen", to="all" if m["all"] else "questions")
         if m := READ.fullmatch(text):
             return go("chat", **(dict(sum=True) if m["sum"] or m["gist"] else {}))
-        if (m := TELL.fullmatch(said)) and not MORE.search(said) and not LOOSE.match(m["a"] or m["b"]):
-            return go("say", text=(m["a"] or m["b"]).strip("\"\u201c\u201d "), more=True)
+        if tell and not MORE.search(said) and not LOOSE.match(tell["a"] or tell["b"]):
+            # The same word can also be the entire message. Preserve the destination separately.
+            sites = [s for s in SITES if re.search(rf"(?i)\b{s}\b", where)]
+            if len(sites) > 1:
+                return None
+            return go("say", text=(tell["a"] or tell["b"]).strip("\"\u201c\u201d "), more=True, **(dict(site=sites[0]) if sites else {}))
         return None
 
     def around(self):

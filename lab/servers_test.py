@@ -139,7 +139,37 @@ def calls_():
     check("every call is in the log, without what was in it", r.logged and {"name", "tool", "asked", "end", "ms"} == set(r.logged[-1]) and "Ada" not in str(r.logged), r.logged[-1:]); r.s.close()
 
 
+def pipes():
+    import queue
+    def broken(_): raise BrokenPipeError()
+    for side in ("input", "output"):
+        ended = []
+        run = servers.Run.__new__(servers.Run)
+        run.lock, run.job, run.end_job, run.out = threading.Lock(), "job", ended.append, queue.Queue()
+        run.p = Fake(stdin=Fake(write=broken), stdout=Fake(readline=broken), poll=lambda: None)
+        boxes = [queue.Queue(), queue.Queue()]
+        run.waiting = dict(enumerate(boxes))
+        run.out.put(dict(method="tools/call", id=1))
+        (run.write if side == "input" else run.read)()
+        check(f"broken {side}: all calls wake even without process exit", not run.alive and all(q.qsize() == 1 and q.get_nowait() is None for q in boxes))
+        run.close()
+        check(f"broken {side}: racing close is harmless", ended == ["job"])
+    sent = []
+    run.p.stdin = Fake(write=lambda line: sent.append(json.loads(line)), flush=lambda: None)
+    run.n, run.new, run.waiting, run.out = 0, False, {}, queue.Queue()
+    checks = iter([False, True])
+    def stop():
+        if next(checks): raise pilot.Halt
+    try: run.ask("tools/call", {}, 1, stop)
+    except pilot.Halt: pass
+    run.out.put(dict(id=1, result={}))    # a reply to the server's own ping, not our cancelled call
+    run.out.put(None)
+    run.write()
+    check("Stop before a queued write skips the call but not replies", sent == [dict(jsonrpc="2.0", method="notifications/cancelled", params=dict(requestId=1)), dict(id=1, result={})], sent)
+
+
 def faults():
+    pipes()
     odd = [(t, no) for t, no in (("Created issue 12: Error at the start", 0), ("Error at the start (issue 12)", 0), ('{"id":12,"title":"Error at the start","error":null}', 0), ("Sent. 0 errors", 0), ("Issue created: could not open file", 0), ("", 0), ("Error: rate limit exceeded", 1), ("Failed to create issue", 1), ('{"ok":false,"error":"not_in_channel"}', 1), ("**Permission denied**", 1), ("Can't do that", 1))
            if servers.complains(t, dict(title="Error at the start")) != bool(no)]; check("an answer is taken for a no only when it is one", not odd, odd)
     LOG.write_text(""); os.environ.update(MY_SECRET_TOKEN="a", GIVEN_TOKEN="b", SLOW="4"); r = Rig(yes=True, notes=conf("notes", keys=["Given_Token", "SLOW"])); notes = r.s.all["notes"]; env = str(r.do("show_env")); check("it gets the key that was named and no other", "GIVEN_TOKEN" in env and "MY_SECRET" not in env and "TERPPILOT" not in env and "PATH" in env, env)
@@ -151,6 +181,11 @@ def faults():
     def swap(what): notes.run.ask("tools/call", dict(name="get_note", arguments=dict(query="swap")), 9, lambda: None); until(lambda: notes.run.stale); return True
     r.yes, n = swap, len(calls("swap_save")); out = r.do("swap_save"); check("a tool that turns into another one while he reads the card is not used", says(out, "changed in the meantime") and len(calls("swap_save")) == n, out); r.yes = True
     notes.run.p.kill(); until(lambda: not notes.up); check("it died: started again by itself", "note 5" in str(r.do("get_note", dict(id="5")))); r.s.close()
+    r = Rig(yes=True, notes="notes"); notes = r.s.all["notes"]; run = notes.ready(r.check)
+    def broken(_): raise BrokenPipeError()
+    run.p.stdin.write = broken                 # its input is gone but the program is still running
+    servers.CALL, was = 2, servers.CALL; out = r.do("get_note", dict(id="5")); servers.CALL = was
+    check("a broken pipe ends the wait and the next request gets a new server", says(out, "ended before it answered") and not notes.up and "note 6" in str(r.do("get_note", dict(id="6"))), out); r.s.close()
     for kind, odd, why in ("dies", conf("dies"), "no such folder"), ("a program that is not there", dict(command="no-such-program"), "there is no program no-such-program"), ("a key that is not set", conf("notes", keys=["NOT_SET_KEY"]), "NOT_SET_KEY"): r = Rig(it=odd, notes=conf("notes")); out = r.do("x", at="it"); check(f"it cannot start: {kind}", says(out, why), out); out = str(r.do(find="note")); check("  the others work, and it says so", "create_note" in out and why in out, out); r.s.close()
     servers.BEGIN, was = 1, servers.BEGIN; r = Rig(it="silent"); out = r.do(find="x"); servers.BEGIN = was; check("one that says nothing does not hold him up", says(out, "did not answer"), out); r.s.close()
     r = Rig(yes=True, it="newest"); check("the newest kind, without a handshake", "Created note 12" in str(out := r.do("create_note", dict(title="a"))), out); r.s.close()

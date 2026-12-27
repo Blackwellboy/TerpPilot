@@ -2,9 +2,11 @@
 
     python lab/sent_test.py                                             through a real session, with a model server of its own. No window, no real model
     TERPPILOT_LAB=sent python lab/aside.py lab/sent_test.py window         the whole app: a practice page, a private window and a private site in a test Chrome, and the panel itself
+    python lab/hidden.py session_stop                                    typed requests, a mistaken finish and the real Stop button, on two practice pages
+    python lab/hidden.py session_chess                                   the same bar, a full game and Stop during a replay
     TERPPILOT_LAB=sent python lab/sent_test.py copy                        the copy button of the real panel, with a clipboard of its own: never his
 """
-from here import LAB, ROOT, SCRATCH
+from here import SCRATCH
 import json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +22,10 @@ def check(name, ok, seen=""):
     print("PASS" if ok else "FAIL", name, "" if ok else f"| {seen!r}"[:1800], flush=True)
 
 
+class AfterStop(str):
+    """Only this response may find the client already gone."""
+
+
 class Model(BaseHTTPRequestHandler):
     """A model server that writes down every question exactly as it came over the wire."""
     protocol_version, got, says, wait = "HTTP/1.1", [], [], 0
@@ -31,6 +37,12 @@ class Model(BaseHTTPRequestHandler):
         say = '{"do":"look"}'
         if not text.startswith("Warm up"): self.got.append((text, picture)); say = self.says.pop(0) if self.says else '{"do":"answer","say":"Fine."}'; say = say(text) if callable(say) else say; time.sleep(self.wait)
         if say == "DOWN": self.send_response(400); self.send_header("Content-Length", "2"); self.end_headers(); return self.wfile.write(b"{}")
+        try:
+            self.stream(say)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            if not isinstance(say, AfterStop): raise
+
+    def stream(self, say):
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers(); self.close_connection = True
         half = len(say) // 2
         for choices, more in (([dict(index=0, delta=dict(content=say[:half]), finish_reason=None)], {}), ([dict(index=0, delta=dict(content=say[half:]), finish_reason=None)], {}), ([dict(index=0, delta={}, finish_reason="stop")], {}), ([], dict(usage=dict(prompt_tokens=30000, completion_tokens=2, total_tokens=3)))):
@@ -159,6 +171,174 @@ def app_(name, only):
     server = app.Server(port=app_test.port(47690), only=only, logs=home / "data/calls"); server.run(); return home, server, stage.shell(server.port, server.key, home / "data/shell.json", "--show-in-captures=1", "--test")
 
 
+def session(chess=False):
+    """A single running session. Only the practice browser is a target, and only the bar can give orders."""
+    import aside, ctypes, tempfile
+    desk = ctypes.create_unicode_buffer(128)
+    aside.u.GetThreadDesktop.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(aside.u.GetThreadDesktop(aside.k.GetCurrentThreadId()))
+    if not (os.environ.get("TERPPILOT_LAB") and aside.u.GetUserObjectInformationW(handle, 2, desk, ctypes.sizeof(desk), None) and desk.value == aside.NAME):
+        raise RuntimeError("Run this on a separate desktop with python lab/hidden.py session_stop")
+    outside = []
+    def local_only(event, args):
+        if event in ("socket.connect", "socket.getaddrinfo", "socket.gethostbyname", "socket.sendto"):
+            at = args[1] if event in ("socket.connect", "socket.sendto") else args[0]
+            if (at[0] if isinstance(at, tuple) else at) not in ("127.0.0.1", "::1", "localhost", None, ""):
+                outside.append(event)
+                raise OSError("The practice session is local only")
+    sys.addaudithook(local_only)
+    class Practice(Site):
+        def do_GET(self):
+            if not chess or self.path not in ("/chess", "/again"): return super().do_GET()
+            import session_board
+            body = session_board.HTML.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with tempfile.TemporaryDirectory(dir=SCRATCH, prefix="session-", ignore_cleanup_errors=True) as folder, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, ThreadingHTTPServer(("127.0.0.1", 0), Practice) as site:
+        for http in (model, site):
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+        home = Path(folder)
+        setup = home / "setup.toml"
+        setup.write_text(f'[brain]\nuse = "local"\nmodel = "qwen3.8-27b"\naddress = "http://127.0.0.1:{model.server_port}/v1"\ncontext = 200000\n[voice]\nuse = "none"\n[ears]\nuse = "off"\n[addons]\nuse = ["privacy"]\n', "utf-8")
+        os.environ.update(TERPPILOT_SETUP=str(setup), TERPPILOT_DATA=folder, NO_PROXY="127.0.0.1,localhost")
+        (home / "settings.json").write_text('{"news":false,"language":"en","silent":true}', "utf-8")
+        (home / "learned").write_text("3", "utf-8")
+        import app, bar_test, lab_chrome as chrome, pc, stage
+        app.Session.rehearse = app.Session.watch_escape = lambda self: None
+        pc.player.glance, pc.volume = lambda *a: {}, lambda: None
+        chrome.HOME, chrome.PROFILE = home, str(home / "profile")
+        origin = f"http://127.0.0.1:{site.server_port}"
+        entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+        server = app.Server(port=chrome.port(), only=set(), logs=home / "calls")
+        shell = tab = None
+
+        def wait(what, test, seconds=20):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                if test(): return
+                time.sleep(.05)
+            raise AssertionError(f"Timed out waiting for {what}: {results()}, {len(Model.got)} provider requests")
+
+        def messages(kind):
+            with server.seen.mutex:
+                return [m for _, m in server.seen.queue if m.get("t") == kind]
+
+        def results():
+            return [m["status"] for m in messages("result")]
+
+        def bar(code):
+            return bar_test.ask(server, window="capsule", js=code)
+
+        def type_in(text, *answers):
+            if server.session is not s or Model.says:
+                raise AssertionError("session replaced or earlier request did not use its planned responses")
+            Model.says[:] = answers
+            s.desktop.front = hwnd
+            server.push(t="write")
+            wait("the input", lambda: bar("typing && document.activeElement === $('box')") is True)
+            bar_test.ask(server, window="capsule", keys=[dict(type="char", keyCode=c) for c in text])
+            wait("the complete typed request", lambda: bar("$('box').value") == text)
+            bar_test.ask(server, window="capsule", keys=[dict(type=k, keyCode="Enter") for k in ("keyDown", "char", "keyUp")])
+            wait("the request from the bar", lambda: any(m.get("page") and m.get("text") == text for m in messages("type")))
+
+        def button(label, start=0):
+            # A correction may only contain what changed since the previous look.
+            for text, _ in reversed(Model.got[start:]):
+                found = re.findall(r'(?:\[|"id":)(\d+)(?:\] button "|,"role":"button","name":")' + re.escape(label), text)
+                if found: return int(found[-1])
+            raise AssertionError(f"No control for {label!r} in this task")
+
+        def press(label, proof):
+            def respond(text):
+                return steps(dict(do="click", id=button(label)), dict(do="done", expect=[dict(shows=proof)], say="Done."))
+            return respond
+
+        def late(answer):
+            def respond(text):
+                reply = answer(text)
+                entered.set()
+                if not release.wait(20) or not messages("stopping"): return "DOWN"
+                returned.set()
+                return AfterStop(reply)
+            return respond
+
+        def play():
+            import session_board as board
+            from horizon_script import GAME
+            def clicks(start):
+                def square(name):
+                    return lambda text: steps(dict(do="click", id=button("Square " + name, start)), dict(do="look"))
+                return list(map(square, board.PRESSES))
+            turns = clicks(len(Model.got))
+            # The check really holds after three moves, but the game isn't over.
+            turns.insert(6, steps(dict(do="done", expect=[dict(shows="Your turn")], say="Game over.")))
+            turns.append(steps(dict(do="done", expect=[dict(shows=board.MATE)], say="White won.")))
+            type_in(GAME, *turns)
+            wait("checkmate", lambda: results() and not s.active, 90)
+            board.verify(tab, stopped=False)
+            check("34 presses and 33 plies to mate, despite a false finish", results() == ["done"] and len(Model.got) == len(turns) and "a move is not the end of the game" in Model.got[7][0], (results(), len(Model.got)))
+            tab.js("location.assign('/again')")
+            wait("a new board", lambda: heading() == "Your turn")
+            replay = clicks(len(Model.got))
+            type_in("Play chess to the end", *replay[:board.STOP], late(replay[board.STOP]))
+            return len(turns) + board.STOP + 1
+
+        try:
+            server.run()
+            chrome.PORT = chrome.port()
+            first = origin + ("/chess" if chess else "/shop")
+            browser, hwnd = chrome.start(Fake(call=lambda *a, **k: None), first)
+            if not hwnd: raise AssertionError("No practice window")
+            server.only.add(browser.pid)
+            tab = chrome.Tab(next(p["webSocketDebuggerUrl"] for p in chrome.pages() if p["url"] == first))
+            heading = lambda: tab.js("document.querySelector('h1')?.innerText")
+            server.session = s = app.Session(server.push, server.only, server.logs)
+            shell = stage.shell(server.port, server.key, home / "shell.json", "--test")
+            if shell is None: raise AssertionError("The Electron shell is missing")
+            wait("the capsule", lambda: server.socket and getattr(server, "windows", None))
+            wait("the ready bar", lambda: bar("ready") is True)
+            if chess:
+                before_next = play()
+            else:
+                if heading() != "Shop": raise AssertionError("Bad initial page")
+                type_in("water one", steps(dict(do="done", expect=[dict(shows="watered")], say="Already watered.")), press("Water Alpenrose", "watered"))
+                wait("the corrected result", lambda: results() and not s.active)
+                check("a false done is challenged, then exactly one click", results() == ["done"] and len(Model.got) == 2 and "watered" in Model.got[1][0] and "Already watered" not in messages("result")[0]["text"] and heading() == "Shop watered", (results(), heading()))
+                type_in("water another one", late(press("Water Alpenrose", "watered")))
+                before_next = 3
+            wait("the delayed provider request", entered.is_set, 45 if chess else 20)
+            wait("the active Stop button", lambda: bar("!$('main').hidden && !$('main').disabled && $('main').textContent === 'Stop'") is True)
+            bar("$('main').click();1")
+            wait("Stop from the bar", lambda: any(m.get("page") for m in messages("stop")) and messages("stopping"), 5)
+            release.set()
+            wait("the stopped result", lambda: returned.is_set() and len(results()) >= 2 and not s.active)
+            if chess:
+                import session_board
+                session_board.verify(tab, stopped=True)
+            check("the late click did not run", results() == ["done", "stopped"] and heading() == ("Your turn" if chess else "Shop watered"), (results(), heading()))
+            tab.js("location.assign('/secret')")
+            wait("the second practice page", lambda: heading() == "Garden")
+            type_in("pick one", press("Pick Arnika", "picked"))
+            wait("the next result", lambda: len(results()) >= 3 and not s.active)
+            check("the same session accepts the next task once", server.session is s and results() == ["done", "stopped", "done"] and len(messages("stop")) == 1 and len(Model.got) == before_next + 1 and not Model.says and heading() == "Garden picked", (results(), heading(), len(Model.got)))
+            check("all requests stayed on this PC and the microphone stayed off", not outside and not messages("offer") and not messages("ear"), outside)
+        finally:
+            release.set()
+            if shell and shell.poll() is None:
+                server.push(t="shell", do="quit")
+                try: shell.wait(5)
+                except subprocess.TimeoutExpired: subprocess.run(["taskkill", "/F", "/T", "/PID", str(shell.pid)], capture_output=True, timeout=10)
+            if tab: tab.close()
+            chrome.stop()
+            if server.session: server.session.close()
+            site.shutdown(); model.shutdown()
+
+
 def window():
     import app, bar_test, ctypes, hands, lab_chrome as chrome, native, privacy, sent
     web = ThreadingHTTPServer(("127.0.0.1", 0), Site); threading.Thread(target=web.serve_forever, daemon=True).start(); at = f"http://127.0.0.1:{web.server_port}"; H = hands.Hands(); p, shop = chrome.start(H, at + "/shop"); shell = None
@@ -227,7 +407,7 @@ def inner():
 
 if __name__ == "__main__":
     part = (sys.argv[1:] or ["rules"])[0]
-    try: dict(rules=rules, window=window, copy=copy, inner=inner)[part]()
+    try: dict(rules=rules, window=window, session=session, chess=lambda: session(chess=True), copy=copy, inner=inner)[part]()
     except Exception: import traceback; traceback.print_exc(); check(f"{part} ran", False)
     if "soak_test" in sys.modules:
         sys.modules["soak_test"].clear_up()

@@ -163,8 +163,9 @@ class Shop:
     """One practice window."""
     def __init__(self, exe, folder, *how, on=True, more=()):
         self.file = folder / f"java-{time.time_ns()}.json"
-        self.p = subprocess.Popen([str(exe), "-XX:-UsePerfData", f"-Duser.home={folder}", *[ON] * on, *more, str(LAB / "java_window.java"), str(self.file), *how], creationflags=0x08000000, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        self.hwnd = until(lambda: self.file.exists() and next((h for h, q, t in native.titles() if t == "Java Practice" and q == self.p.pid), None) or self.p.poll() is not None, 40)
+        title = "Java Übungsfenster" if "-Duser.language=de" in more else "Java Practice"
+        self.p = subprocess.Popen([str(exe), f"-Dpractice.title={title}", "-XX:-UsePerfData", f"-Duser.home={folder}", *[ON] * on, *more, str(LAB / "java_window.java"), str(self.file), *how], creationflags=0x08000000, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.hwnd = until(lambda: self.file.exists() and next((h for h, q, t in native.titles() if t == title and q == self.p.pid), None) or self.p.poll() is not None, 40)
         time.sleep(.6)
     def state(self): return json.loads(self.file.read_text("utf-8"))
     def close(self): self.p.kill(); self.p.wait(5)

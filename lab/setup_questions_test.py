@@ -85,6 +85,7 @@ check("only the voice is a question: only Codex is looked at", asked == ["chatgp
 
 
 # ---- the whole way, with somebody who presses Enter ----
+import welcome
 home = configure.local
 def go(*args, found=None, answer=()):
     answer, said, looked, real = list(answer), [], [], builtins.input
@@ -101,6 +102,46 @@ def go(*args, found=None, answer=()):
 
 
 def fresh(): parts.FILE.unlink(missing_ok=True)
+
+
+with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome, "choose") as picker:
+    for plan in ("both", "chatgpt", "claude"):
+        fresh()
+        picker.return_value = welcome.profile(plan)
+        go("--welcome", found=pc("in", "in"))
+        loaded = parts.read()
+        actual = (loaded["brain"]["use"], loaded["brain"]["model"], loaded["thinker"]["model"], loaded["voice"]["use"])
+        check("saved and reloaded " + plan, actual == picker.return_value, actual)
+    with patch.object(parts, "key", return_value="test-only-secret"), patch.dict(os.environ, {"ANTHROPIC_BASE_URL": ""}):
+        for provider in welcome.APIS:
+            fresh()
+            picker.return_value = (provider, "test-chat", "", "grok")
+            go("--welcome", found=pc())
+            loaded = parts.read()
+            check("provider " + provider, loaded["brain"]["key"] == provider + "_API_KEY" and
+                  loaded["brain"]["model"] == "test-chat" and
+                  loaded["brain"].get("address") == configure.preset(provider).get("address") and
+                  loaded["voice"]["engine"] == "server" and loaded["voice"]["key"] == "XAI_API_KEY" and
+                  loaded["voice"]["address"] == "https://api.grok.com/v1" and
+                  "test-only-secret" not in parts.FILE.read_text("utf-8"), loaded["brain"].get("address"))
+    check("an API model can still use a ChatGPT plan", welcome.needed("DEEPSEEK", "chatgpt") == ["chatgpt"])
+    check("the combined preset", welcome.profile("both") == ("claude", *parts.MODELS["claude"], "chatgpt"))
+    fresh()
+    picker.return_value = None
+    try:
+        go("--welcome", found=pc())
+    except SystemExit as stopped:
+        check("closing setup saves nothing", stopped.code == 1 and not parts.FILE.exists())
+    else:
+        check("closing setup must stop", False)
+    picker.reset_mock()
+    go("--welcome", "--yes")
+    go("--welcome", answer=[""])
+    check("unattended and existing installs bypass the picker", not picker.called)
+for state in ("key", "unknown", "out", "unfit", "missing", "in"):
+    check("account gate " + state, welcome.ready(welcome.needed("claude", "chatgpt"), pc("in", state)) == (state in ("in", "missing")))
+check("typing needs only Claude", welcome.needed("claude", "none") == ["claude"])
+check("one ChatGPT sign-in", welcome.needed("chatgpt", "chatgpt") == ["chatgpt"])
 
 
 for name, found, want in (("both plans", pc("in", "in"), ("claude", "chatgpt")), ("only Claude", pc("in"), ("claude", "local")), ("only ChatGPT", pc(chatgpt="in"), ("chatgpt", "chatgpt")), ("only a model at home", pc(card=24, servers=three), ("local", "local")), ("nothing found out", {}, ("claude", "chatgpt"))):
@@ -155,7 +196,8 @@ check("a card of 8 to 11 GB holds a small model, whoever made it, and that is sa
 from_where = lambda *answer: says(lambda: configure.whose(), *answer); at = configure.SERVICES
 for word, want in (("claude", ("ANTHROPIC_API_KEY", "")), ("ChatGPT", ("OPENAI_API_KEY", "")), ("google", ("GEMINI_API_KEY", at["GEMINI"])), ("openrouter", ("OPENROUTER_API_KEY", at["OPENROUTER"]))): got = from_where(word); check(f"where the key is from: {word}", got[0] == want, got)
 got = from_where("yes", "banana", "banana"); check("  a word is only taken as the name of a variable when he insists", got[:2] == (("banana", ""), 0) and "No variable called banana" in got[2] and "called yes" not in got[2], got)
-got = from_where("9", "yes", "", "3", "api.example.com", "EXAMPLE_API_KEY"); check("  another service: no address is asked again, with a word on what it wants", got[:2] == (("EXAMPLE_API_KEY", "api.example.com"), 0) and got[2].count("It needs the address") == 3, got)
+got = from_where("grok"); check("Grok has its own key", got[0] == ("XAI_API_KEY", at["XAI"]), got)
+got = from_where(str(len(at) + 3), "yes", "", "3", "api.example.com", "EXAMPLE_API_KEY"); check("  another service: no address is asked again, with a word on what it wants", got[:2] == (("EXAMPLE_API_KEY", "api.example.com"), 0) and got[2].count("It needs the address") == 3, got)
 ran = []; was = configure.subprocess; configure.subprocess = types.SimpleNamespace(run=lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=1))
 got = [says(lambda: configure.speaker("piper", False), w) for w in ("nein", "")], len(ran), says(lambda: configure.speaker("piper", False), "ja"), len(ran); configure.subprocess = was
 check("another voice: a no and Enter fetch nothing, ja does", [x[0] for x in got[0]] == ["STOP"] * 2 and (got[1], got[3]) == (0, 1), got)

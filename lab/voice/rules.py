@@ -17,7 +17,7 @@ def fresh():
     s = Session.__new__(Session)
     s.pushed, s.told = [], []
     s.push = lambda **m: s.pushed.append(m)
-    s.voice, s.terppilot = Fake(say=s.told.append, know=lambda t: None, kind="chatgpt"), Fake(coming=lambda: None, halted=False, sent=0, brain=Fake(long=10 ** 9, drop=lambda: False, slow=False), clear=threading.Event(), roll=Rolling())
+    s.voice, s.terppilot = Fake(say=s.told.append, know=lambda t: None, kind="chatgpt", sure=True), Fake(coming=lambda: None, halted=False, sent=0, brain=Fake(long=10 ** 9, drop=lambda: False, slow=False), clear=threading.Event(), roll=Rolling())
     s.jobs, s.pending, s.answered, s.active, s.state, s.epoch = queue.Queue(), None, 0.0, None, "live", 1
     s.ears = Fake(talking=False, since=0.0, level=.08, feed=lambda data: None); s.lane = threading.RLock(); s.outcome, s.asked, s.log = None, (0.0, 0.0), lambda *a, **k: None
     s.host, s.asking = Fake(stop=lambda: None, busy=lambda: False, heard=lambda t: None, noted=lambda g, r: None, shown=0, doing=lambda t: False, awaits=lambda t: False, addons={}, around=lambda: ''), threading.Lock()
@@ -169,7 +169,7 @@ def no():
     s = fresh(); t, out = asked(s); says(s, "Delete the standing mat order?"); hear(s, "No, delete the lamp order instead."); hand(s, "No, delete the lamp order instead."); t.join(2); return out == [False] and s.jobs.qsize() == 1
 def no_and_then_something_else():       # the local voice: what follows the no used to be lost
     def after(text):
-        s = fresh(); s.voice = Fake(say=s.told.append, know=lambda t: None, kind="local", hush=lambda: None, go_on=lambda: None); t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
+        s = fresh(); s.voice = Fake(say=s.told.append, know=lambda t: None, kind="local", sure=True, hush=lambda: None, go_on=lambda: None); t, out = asked(s); s.pending["put"] = time.perf_counter() - 9
         now = time.perf_counter(); s.turn_here(text, now - 1, now); t.join(2); time.sleep(2.2); return out == [False] and [s.jobs.get()[1] for _ in range(s.jobs.qsize())]
     return (after("No, just open the folder, it's on my desktop.") == ["No, just open the folder, it's on my desktop."]
             and all(after(x) == [] for x in ("No.", "No, leave it.", "No, don't open it.", "No, never open that.")))
@@ -1445,7 +1445,9 @@ def only_he_goes_on_with_a_routine():      # what a page says can reach a model,
     steps = ["open OBS", "write Sam that we are live", "open Twitch"]; h, asked_, did, yes = habits.Habits.__new__(habits.Habits), [], [], [False]
     h.state = dict(routines={"stream mode": dict(steps=list(steps))}, course=course.new("stream mode", steps)); h.running, h.sign, h.which, h.own, h.lately, h.lesson = set(), "a" * 16, None, False, ("", 0), Fake(begin=lambda name: did.append("lesson"), do=lambda edit: did.append("lesson"), state="")
     course.mark(h.state["course"], 0, "done"); course.stop(h.state["course"], 1, "failed", "it did not load"); h.host = Fake(said="go on with stream mode", addons={}, approve=lambda what, item="": asked_.append((what, item)) or yes[0])
-    h.pick_up, h.start, h.store = lambda how, at=None: did.append(how), lambda *a: did.append("long"), lambda *a, **k: did.append("edit")
+    def pick_up(how, at=None, *, ask_again):
+        did.append((how, at, ask_again))
+    h.pick_up, h.start, h.store = pick_up, lambda *a: did.append("long"), lambda *a, **k: did.append("edit")
     h.forget_run = lambda run: did.append("forget" if run is h.state["course"] else "wrong run")
     def serve(step):
         try: h.serve(dict(step, do="habit"))
@@ -1454,11 +1456,12 @@ def only_he_goes_on_with_a_routine():      # what a page says can reach a model,
     no = [serve(dict(x, **sign)) for x in ways for sign in signs]; ok = did == [] and set(no) == {pc.Declined} and len(asked_) == len(no)
     if not ok: return print("   ", no, asked_, did)
     go_on, all_ = asked_[0][1], asked_[3 * len(signs)][1]; ok = ok and steps[1] in go_on and steps[2] in go_on and steps[0] not in go_on and all(x in all_ for x in steps) and "Left out" not in go_on + all_ and "Left out: " + steps[1] in asked_[len(signs)][1]       # exactly what would be done
-    yes[0] = True; ok = ok and [serve(x) for x in ways] == [None] * 7 and did == [x["how"] for x in ways]; did.clear(); asked_.clear()
+    # Approving a model's request to resume does not answer a paused step's own question.
+    yes[0] = True; ok = ok and [serve(x) for x in ways] == [None] * 7 and did == [(x["how"], x["step"], True) for x in ways[:-1]] + ["forget"]; did.clear(); asked_.clear()
     made = [dict(act="edit", edit=dict(act="remove", name="stream mode", step=1)), dict(act="long", steps=["pay the rent"]), dict(act="lesson", start="rent"), dict(act="lesson", edit=dict(act="done"))]
     ok = ok and {serve(dict(x, **sign)) for x in made for sign in signs} == {pc.Trouble} and did == asked_ == []       # refused, also when he would say yes to anything
     guest = outside.Outside.__new__(outside.Outside); guest.s = Fake(host=Fake(owner=lambda do: h if do == "habit" else None)); ok = ok and all("no step" in str(guest.barred(dict(x, do="habit"))) for x in [*ways, *made, dict(act="run", name="stream mode")])
-    his = [serve(h.sure(x.pop("act"), **x)) for x in map(dict, [ways[0], *made[:3]])]; ok = ok and his == [None] * 4 and did == ["resume", "edit", "long", "lesson"] and not asked_       # his own words need no second yes
+    his = [serve(h.sure(x.pop("act"), **x)) for x in map(dict, [ways[0], *made[:3]])]; ok = ok and his == [None] * 4 and did == [("resume", 1, False), "edit", "long", "lesson"] and not asked_       # his own words need no second yes
     h.host.said = ""; ok = ok and serve(h.sure("long", steps=["pay the rent"])) is pc.Trouble and len(did) == 4
     return ok or print("   ", no, asked_, did, his)
 def a_file_goes_only_where_he_agreed():
@@ -1664,6 +1667,19 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
         return False
     return "weather notes" in shown(said, "weather notes") and not shown(said, "lamp-shop") and not shown(said.replace("t3 code", "t3 code in the weather notes project"), "weather notes") and "lamp-shop" in shown(said.replace("t3 code", "t3 code in the weather notes project"), "lamp-shop")
 
+def a_message_that_speaks_of_a_pull_request_is_shown_first():     # one that is only called "Fix 133" need not be the one that has pull request 133, and a number can be heard wrongly
+    import agents
+    a = agents.Agents.__new__(agents.Agents); rows = [dict(app="t3", id="a", title="Firefox menu", linked=[140]), dict(app="t3", id="b", title="Fix 133", linked=[]), dict(app="t3", id="c", title="Login page", linked=[133])]
+    a.host, a.hub, a.known = Fake(said=""), {"t3": Fake(list=lambda limit: rows)}, []
+    def direct(said, n, text="Run the tests."): a.host.said = said; return a.addressed(rows[n], text)
+    return direct("tell the firefox menu thread to run the tests", 0) and direct("tell the firefox menu thread to use two workers", 0, "Use two workers.") and not any(direct(*x) for x in (("tell the firefox menu thread to rebase pr 140", 0, "Rebase PR 140."), ("tell the firefox menu thread to review it", 0, "Review PR 133."), ("tell the firefox menu thread to review https://example.com/a/b/pull/7", 0, "Review https://example.com/a/b/pull/7"), ("tell the firefox menu thread for pr one to run the tests", 0, "Run the tests for PR 1."), ("tell the 133 thread to run the tests", 1), ("tell the one thirty three thread to run the tests", 1), ("tell the firefox menu thread for pr 133 to run the tests", 0), ("ask the firefox menu thread for pr 133 if it is ready", 0, "Is PR 133 ready?")))
+def a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app():     # a planner makes "the 133 chat" of "the PR 133 chat", and in Claude that can be the one about issue 133
+    import agents
+    a = agents.Agents.__new__(agents.Agents)
+    def shown(said, to, title=""): a.host = Fake(said=said); return a.by_pull([to], title)
+    return all(shown(*x) for x in (("tell the pr 133 chat in claude to run the tests", "the 133 chat in Claude", "Issue 133"), ("tell pull request 133 in claude to run the tests", "Claude"), ("tell the chat for that pr in claude to run the tests", "Claude"), ("send run the tests to pr 133 in claude", "Claude #133", "Issue 133"), ("run the tests", "PR 133 in Claude"), ("tell number 133 in claude to run the tests", "number 133 in Claude", "PR number 133"), ("tell claude pr133 to run the tests", "Claude", "Issue 133"), ("tell the claude chat for the new pr to run the tests", "Claude", "Issue 133"), ("tell claude to run the tests and ask pr 133 in codex to run the tests", "Codex", "Fix flaky test"), ("tell claude to run the tests and ask pr 133 in codex to run the tests", "Claude"))) \
+        and not any(shown(*x) for x in (("tell claude to check pr 133", "Claude"), ("ask claude what is new in pr 133", "Claude", "PR 133"), ("tell the invoice #42 chat in claude to add the tax", "Invoice #42 in Claude", "Invoice #42"), ("tell the phase 2 chat in claude to go on", "Phase 2 in Claude", "Phase 2")))
+
 bad = 0
 came = {}
 CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, question_after_an_order_is_what_runs, words_after_a_pause_do_not_run_the_first_ones_again, order_is_pressed_once_with_the_real_planner, cancel_reaches_the_real_planner, new_order_ends_the_old_one, cancel_and_the_new_order_in_two_breaths, order_without_a_cancel_waits_its_turn)
@@ -1676,6 +1692,7 @@ TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_i
 TESTS += (voice_new_documents_need_a_new_yes,)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
+TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)

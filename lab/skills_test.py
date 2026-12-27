@@ -133,7 +133,111 @@ t = threading.Thread(target=lambda: s.like("endless")[0].read().odd(), daemon=Tr
 s.page = "left over from one that was stopped"; s.serve(dict(do="skill", act="list")); check("nothing of a skill that was stopped is left for the next request", s.page == "")
 
 # ---- those of plugins, and of the project he has open ---------------------------------
+def editor_titles():
+    from unittest.mock import patch
+    title = "main.py - lamp - spring - Visual Studio Code"
+    def opened(*folders, caption=title, active=None, editor="Code", profiles=None):
+        state = dict(windowsState=dict(lastActiveWindow=dict(folder=active), openedWindows=[dict(folder=x) for x in folders]))
+        if profiles is not None:
+            state["userDataProfiles"] = [dict(name=p, location=str(i)) for i, p in enumerate(profiles)]
+        with patch.object(skills, "data", return_value=state):
+            return list(skills.open_in(editor, caption))
+    spring = "file:///C:/work/lamp%20-%20spring"
+    lamp, suffix = "file:///C:/work/lamp", "file:///C:/work/spring"
+    check("one dashed workspace, not also its prefix or suffix", opened(lamp, spring, suffix, caption="main.py — lamp - spring — Visual Studio Code") == ["C:/work/lamp - spring"])
+    check("a dashed workspace and its prefix", opened(lamp, spring) == ["C:/work/lamp - spring"])
+    check("a filename may itself contain a dash", not opened(lamp, spring, suffix))
+    check("a stale malformed window cannot hide a good one", opened("file://[", spring, spring) == ["C:/work/lamp - spring"])
+    check("same title in two folders: do not mix their skills", not opened(spring, "file:///C:/other/lamp%20-%20spring"))
+    backend, dashed = "file:///C:/work/backend", "file:///C:/other/notes%20-%20backend"
+    caption = "notes - backend - Visual Studio Code"
+    check("file in backend or a dashed workspace: last active is not proof",
+          not opened(dashed, active=backend, caption=caption) and not opened(backend, active=dashed, caption=caption))
+    check("omitting the editor name does not settle an ambiguity", not opened(backend, dashed, caption="notes - backend"))
+    check("a file or product name cannot stand in for the workspace",
+          not opened("file:///C:/work/notes", "file:///C:/work/Visual%20Studio%20Code", caption=caption))
+    check("a different separator identifies the short name",
+          opened(dashed, backend, caption="notes – backend – Visual Studio Code") == ["C:/work/backend"])
+    check("a displayed path separates equal folder names",
+          opened(backend, "file:///C:/other/backend", caption=r"notes - C:\work\backend - Visual Studio Code") == ["C:/work/backend"])
+    check("a displayed path separates a dashed folder from its suffix",
+          opened(backend, dashed, caption="notes - C:/other/notes - backend - Visual Studio Code") == ["C:/other/notes - backend"])
+    check("the editor edition is not a project",
+          opened(backend, "file:///C:/work/Insiders", caption="notes - backend - Visual Studio Code - Insiders", editor="Code - Insiders") == ["C:/work/backend"])
+    writing = "file:///C:/other/Writing"
+    profiled = "main.py - backend - Writing - Visual Studio Code"
+    admin = "main.py - backend - Visual Studio Code [Administrator]"
+    fileless = "backend - Writing - Visual Studio Code"
+    for profiles in (None, [], ["Writing"], ["Other"]):
+        check(f"fileless workspace and profile collide ({profiles})",
+              not opened(writing, active=backend, caption=fileless, profiles=profiles)
+              and not opened(backend, active=writing, caption=fileless + " [Administrator]", profiles=profiles))
+    check("a fileless profile can also have dashes",
+          all(not opened(backend, "file:///C:/other/Work%20-%20Writing", caption=fileless.replace("Writing", "Work - Writing"), profiles=profiles)
+              for profiles in (None, ["Work - Writing"])))
+    check("a dashed workspace or profile cannot promote the final field",
+          all(not opened(folder, writing, caption=caption, profiles=profiles)
+              for profiles in (None, [], ["Other"], ["Writing"])
+              for folder, caption in [(backend, "backend - Work - Writing - Visual Studio Code"),
+                                      ("file:///C:/work/backend%20-%20tools", "backend - tools - Writing - Visual Studio Code")]))
+    check("adjacent dashes can share a space at a profile boundary",
+          all(not opened("file:///C:/work/backend%20" + dash, writing,
+                         caption=f"main.py {dash} backend {dash} {dash} Writing {dash} Visual Studio Code",
+                         profiles=profiles)
+              for dash in ("-", "–", "—") for profiles in (None, [], ["Other"], ["Writing"])))
+    check("a fileless profile also competes with the entire workspace name",
+          not opened(backend, "file:///C:/other/backend%20-%20Writing", caption=fileless, profiles=["Writing"]))
+    work = "file:///C:/other/Work"
+    check("a shorter saved profile cannot turn part of a longer profile into a project",
+          all(not opened(backend, work, caption=lead + "backend - Work - Writing - Visual Studio Code", profiles=profiles)
+              for lead in ("", "main.py - ") for profiles in (["Writing"], ["Writing", "Work - Writing"])))
+    check("an exact path before a recorded profile resolves duplicate folder names",
+          opened(backend, "file:///D:/folder/backend", caption="notes - C:/work/backend - Writing - Visual Studio Code",
+                 profiles=["Writing"]) == ["C:/work/backend"])
+    check("a displayed full path still identifies the workspace",
+          opened(backend, writing, caption=r"backend - C:\other\Writing - Visual Studio Code") == ["C:/other/Writing"])
+    check("a lone possible filename does not prove a workspace",
+          not opened(backend, caption=fileless, profiles=["Writing"]) and not opened(backend, caption=fileless))
+    check("the folder alone still names its workspace",
+          opened(backend, writing, caption="backend - Visual Studio Code", profiles=["Writing"]) == ["C:/work/backend"])
+    with patch.object(skills, "ctypes") as native, patch.object(skills, "top", return_value=[]) as top:
+        native.windll.kernel32.GetDriveTypeW.return_value = 3
+        state = dict(windowsState=dict(lastActiveWindow=dict(folder=writing), openedWindows=[dict(folder=backend)]))
+        with patch.object(skills, "data", return_value=state):
+            for profiles in (None, [dict(name="Writing", location="work")]):
+                if profiles:
+                    state["userDataProfiles"] = profiles
+                skills.projects([dict(app_name="Code.exe", title=fileless)])
+        check("ambiguous editor titles never probe a drive or a project", not native.windll.kernel32.GetDriveTypeW.called and not top.called)
+    check("the active profile is recorded", opened(backend, caption=profiled, profiles=["Writing"]) == ["C:/work/backend"])
+    check("an unrecorded suffix cannot make a stale folder current",
+          not opened(backend, caption=profiled)
+          and not opened(backend, caption="main.py - backend - tools - Visual Studio Code")
+          and not opened(backend, caption="main.py - backend - tools - Visual Studio Code", profiles=[]))
+    check("an unused profile named for a folder leaves the default workspace visible",
+          opened(backend, caption="main.py - backend - Visual Studio Code", profiles=["Backend"]) == ["C:/work/backend"]
+          and opened(backend, caption=admin, profiles=["Backend", "Other"]) == ["C:/work/backend"])
+    check("administrator is a product decoration", opened(backend, caption=admin) == ["C:/work/backend"]
+          and not opened(backend, caption=admin.replace("Administrator", "Other")))
+    check("a recorded profile can name a window among other projects",
+          opened(backend, lamp, caption=profiled + " [Administrator]", profiles=["Writing"]) == ["C:/work/backend"])
+    check("a recorded profile may itself have dashes",
+          opened(backend, lamp, caption=profiled.replace("Writing", "Work - Writing"), profiles=["Work - Writing"]) == ["C:/work/backend"])
+    check("a workspace that matches the profile cannot win",
+          not opened(backend, writing, caption=profiled) and not opened(backend, writing, caption=profiled, profiles=["Writing"])
+          and not opened(writing, caption=profiled, profiles=["Writing"]))
+    check("a file or a stale workspace is not evidence for a profile",
+          not opened("file:///C:/work/main.py", caption=profiled, profiles=["Writing"])
+          and not opened("file:///C:/work/main.py", caption=admin)
+          and not opened(backend, caption=profiled, profiles=["Other"]))
+    check("profile decorations cannot settle a duplicate or a dashed suffix",
+          not opened(backend, "file:///D:/folder/backend", caption=profiled, profiles=["Writing"])
+          and not opened(backend, dashed, caption="main.py - notes - backend - Writing - Visual Studio Code", profiles=["Writing"])
+          and not opened(backend, dashed, caption=caption + " [Administrator]"))
+
+
 def others():
+    editor_titles()
     import subprocess, carry
     dot, plug = skills.CLAUDE, HOME / "plug"; (dot / "plugins/synced/acct-1/new~g2/.claude-plugin").mkdir(parents=True); (dot / "plugins/synced/acct-0").mkdir(parents=True); say = lambda at, x: (at.parent.mkdir(parents=True, exist_ok=True), at.write_text(json.dumps(x), "utf-8"))
     put("skills/mend-sums", "---\nname: mend-sums\ndescription: Checks the sums\n---\nAdd it up twice.", plug / "acme", {"scripts/run.py": "print(1)"}); put("skills/release-notes", "---\nname: release-notes\n---\nIn the way of Acme.", plug / "acme"); put("more/extra", "---\nname: extra\n---\nMore.", plug / "acme"); put("skills/cloudflare", (A / "cloudflare/SKILL.md").read_text("utf-8"), plug / "acme")
@@ -156,7 +260,8 @@ def others():
     keep, carry.folders = carry.folders, lambda quick=False: [(5, str(lamp), []), (6, str(HOME / "far"), []), (7, str(HOME / "me"), []), (8, "//server/share", [])]
     check("a folder window: that folder. His own folder, the network and Windows are none", at(dict(app_name="explorer.exe"))[0] == str(lamp) and not at(dict(app_name="explorer.exe", window_id=7)) and not at(dict(app_name="explorer.exe", window_id=8)) and not at(dict(app_name="chrome.exe")), at(dict(app_name="explorer.exe")))
     was, os.environ["APPDATA"] = os.environ.get("APPDATA", ""), str(HOME / "roaming"); say(HOME / "roaming/Code/User/globalStorage/storage.json", dict(windowsState=dict(lastActiveWindow=dict(folder="file:///" + str(lamp).replace("\\", "/").replace(":", "%3A", 1)), openedWindows=[dict(folder="file:///c%3A/other"), 3])))
-    got = at(dict(app_name="Code.exe", title="main.py - lamp - Visual Studio Code")); check("an editor: the folder that its title names, and no other", got and got[0].casefold() == str(lamp).casefold() and not at(dict(app_name="Code.exe", title="main.py - vase - Visual Studio Code")), got); os.environ["APPDATA"] = was
+    got = at(dict(app_name="Code.exe", title="main.py - lamp - Visual Studio Code")); check("an editor: the folder that its title names, and no other", got and got[0].casefold() == str(lamp).casefold() and not at(dict(app_name="Code.exe", title="main.py - vase - Visual Studio Code")), got)
+    spring = HOME / "work/lamp - spring"; say(HOME / "roaming/Code/User/globalStorage/storage.json", dict(windowsState=dict(lastActiveWindow=dict(folder=spring.as_uri())))); check("the folder name itself can have a dash with spaces", list(skills.open_in("Code", "main.py - lamp - spring - Visual Studio Code")) == [spring.as_posix()] and not list(skills.open_in("Code", "main.py - lamp - springtime - Visual Studio Code"))); os.environ["APPDATA"] = was
     h.desktop = Fake(windows=lambda: [dict(app_name="explorer.exe", window_id=5, title="lamp", pid=0)]); s.looked = 0; names = {x.name: x for x in s.there()}
     check("so the skills of the project he has open are there, called by it where his own has that name", names.get("house-style") and names["house-style"].of() == "the project lamp" and "lamp:release-notes" in names and "not-mine" not in names, sorted(names))
     s.serve(dict(do="skill", name="house-style")); check("with the same card before the first time", "It belongs to the project lamp" in h.asked[-1][1], h.asked[-1:]); s.using = None; h.desktop.windows = lambda: []; s.looked = 0

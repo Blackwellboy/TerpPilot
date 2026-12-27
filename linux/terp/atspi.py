@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlsplit
 
 from .core import Halt, Rect, Row, Trouble, TruncatedField, Unsure, cut, flat, quote
+from .hands.combo import activates
 
 # ---- the wire ----
 
@@ -377,6 +378,13 @@ SHOWN = re.compile(r"(?:(?:your|current|new|old|confirm|repeat|re-?enter) )*(?:p
 MASK = re.compile(r"[•●*∙◦⚫\u2022\u25cf]+")
 GOOD = ("press", "click", "activate", "dodefault", "jump", "open", "toggle", "select", "check", "uncheck", "switch", "showmenu", "expand", "listitem.select", "item.activate", "clickancestor")
 BROWSERS = re.compile(r"\b(?:firefox|librewolf|waterfox|chrom(?:e|ium)|google-chrome|brave|vivaldi|opera|microsoft-edge|msedge|edge|epiphany|gnome web|falkon|konqueror|zen|tor browser|floorp|midori|qutebrowser|thorium|ungoogled)\b", re.I)
+
+
+def _checked(role: int, states: int) -> bool | None:
+    # A mixed box can carry CHECKED as well. Neither on nor off is proved.
+    if states & INDETERMINATE:
+        return None
+    return bool(states & (CHECKED | PRESSED | (ACTIVE if role == 130 else 0)))
 
 
 class Node:
@@ -1133,7 +1141,7 @@ class AtspiScreen:
                 return
             chosen: bool | None = None
             if kind in ("checkbox", "radio"):
-                chosen = bool(n.states & (CHECKED | PRESSED)) if not (kind == "checkbox" and n.role == 130) else bool(n.states & (CHECKED | PRESSED | ACTIVE))
+                chosen = _checked(n.role, n.states)
             elif kind in ("tab", "row"):
                 chosen = True if n.states & SELECTED or kind == "row" and n.states & CHECKED else False if kind == "tab" else None
             elif kind == "button" and n.states & (PRESSED | CHECKED if n.role == 62 else PRESSED):
@@ -1464,19 +1472,37 @@ class AtspiScreen:
             time.sleep(.02)
         raise Trouble(f"I could not bring the window of {self.app} to the front")
 
-    def _never_secret(self) -> Acc | None:
+    def _never_secret(self, *, activation: bool = False, target: Acc | None = None) -> Acc | None:
         """The cursor may be in a password box without anybody having said so. Nothing is ever typed there."""
-        if self._cells:                         # a spreadsheet has none, and looking for the cursor takes it half a second. Its password questions are windows of their own
+        # Cell typing can skip the expensive search. A key sent in place of
+        # a click must always prove which control took focus, even on a sheet.
+        if target is None and self._cells and not (activation and any(r.kind == "checkbox" for r in self.rows)):
             return None
         f = self._focused()
+        if target is not None and f != target:
+            raise Unsure("the requested control didn't take focus, so I left it alone")
         if not f:
+            if activation and any(r.kind == "checkbox" and (r.selected is None or r.node == self._focus) for r in self.rows):
+                raise Unsure("I couldn't tell which checkbox would receive the key")
             return None
-        if self._role(f) == SECRET or self.gtk4 and self._masks(ask_all([(f, TEXT, "GetStringAtOffset", "iu", at, 0) for at in (0, 1)], .5)):
+        role = self._role(f)
+        if role == SECRET or self.gtk4 and self._masks(ask_all([(f, TEXT, "GetStringAtOffset", "iu", at, 0) for at in (0, 1)], .5)):
             raise Trouble(NO_SECRET)
         with self._lock:
             i = self._ids.get(f)
             if any(r.id == i and r.secret for r in self.rows):
                 raise Trouble(NO_SECRET)
+            if not activation:
+                return f
+            row = next((r for r in self.rows if r.id == i), None)
+        # Bringing the window forward can give a different control the keys.
+        # focused() alone would return the last snapshot of its check mark.
+        if KIND.get(role) == "checkbox" or row and row.kind == "checkbox":
+            st = self._state(f)
+            if (not row or row.kind != "checkbox" or row.node != f or KIND.get(role) != "checkbox"
+                    or not row.enabled or st & DEFUNCT or not st & FOCUSED or not st & (SENSITIVE | ENABLED)
+                    or row.selected is None or _checked(role, st) != row.selected):
+                raise Unsure("the focused checkbox changed or has a mixed check mark, so I left it alone")
         return f
 
     def _acts(self, a: Acc) -> list[str]:
@@ -1492,7 +1518,7 @@ class AtspiScreen:
             names = [_or(v, "") for v in ask_all([(a, ACT, "GetName", "i", i) for i in range(len(names))], .6)]
         return [n.lower().replace(" ", "").replace("_", "") for n in names]
 
-    def _do(self, a: Acc, names: Iterable[str] = GOOD) -> bool | None:
+    def _do(self, a: Acc, names: Iterable[str] = GOOD, *, before: Callable[[], None] | None = None) -> bool | None:
         """Does the first of these that it can do. False: it has none of them. None: it did not answer, which is what an app does that has opened a dialog."""
         can = self._acts(a)
         i = next((can.index(n) for n in names if n in can), None)
@@ -1500,6 +1526,8 @@ class AtspiScreen:
             i = 0
         if i is None:
             return False
+        if before:
+            before()
         got = self._acting([(a, ACT, "DoAction", "i", i)], 1.5)[0]
         return None if isinstance(got, No) and got.late else not _none(got) and bool(got)
 
@@ -1507,12 +1535,14 @@ class AtspiScreen:
         """Only the bridge that GTK 3, Firefox and LibreOffice use can get stuck in a dialog."""
         return ask_all(asks, wait) if self.gtk4 or self.qt else act_all(asks, wait)
 
-    def _select(self, n: Acc, up: Acc | None = None) -> bool:
+    def _select(self, n: Acc, up: Acc | None = None, *, before: Callable[[], None] | None = None) -> bool:
         """Chooses it in the list or the tabs around it."""
         up_, i = ask_all([_get(n, ACC, "Parent"), (n, ACC, "GetIndexInParent", "")], .5)
         up = up or (Acc(*up_) if not _none(up_) else None)
         if not up or _none(i) or i < 0:
             return False
+        if before:
+            before()
         self._acting([(up, SEL, "SelectChild", "i", i)], .8)
         end = time.monotonic() + .4
         while time.monotonic() < end:
@@ -1566,6 +1596,25 @@ class AtspiScreen:
         if not _none(result) and not result:
             raise Unsure("Chrome did not accept the New Tab command")
 
+    def _check_box(self, row: Row, n: Node, *, mixed: bool = False) -> None:
+        # The last read or approval can predate an asynchronous toggle.
+        self._check()
+        st = self._state(n.acc)
+        if not row.enabled or st & DEFUNCT or not st & (SENSITIVE | ENABLED):
+            raise Trouble(f"{quote(row.name)} is unavailable or greyed out")
+        if (row.selected is None and not mixed) or _checked(n.role, st) != row.selected:
+            raise Trouble(f"{quote(row.name)} changed or has a mixed check mark")
+
+    def press_mixed(self, row: Row) -> None:
+        """An explicit activation, never a request to set or restore a value."""
+        self._check()
+        n = self._node(row)
+        if (row.kind != "checkbox" or row.selected is not None or not n.states & INDETERMINATE
+                or n.acc != row.node or n.act != n.acc):
+            raise Trouble("that mixed checkbox is no longer available")
+        if not self._do(n.acc, before=lambda: self._check_box(row, n, mixed=True)):
+            raise Unsure("I couldn't confirm the checkbox press")
+
     def press(self, row: Row) -> None:
         self._check()
         n = self._node(row)
@@ -1598,21 +1647,25 @@ class AtspiScreen:
                 if kid and self._do(kid.acc) is not False:
                     return
                 raise Trouble(f"{quote(row.name)} can't be chosen from outside, and there is no mouse I can use here")
-        got = self._do(n.act)
+        before = (lambda: self._check_box(row, n)) if row.kind == "checkbox" else None
+        got = self._do(n.act, before=before)
         if got is None:                                                 # it is still busy with the press, for instance with a dialog
             return
         if got:
             return
-        if n.states & SELECTABLE and self._select(n.acc):
+        if n.states & SELECTABLE and self._select(n.acc, before=before):
             return
         for u in list(n.above())[:3]:                                   # the words on a button are not the button
-            if KIND.get(u.role) in ("button", "link") and self._do(u.acc) is not False:
+            if KIND.get(u.role) in ("button", "link") and self._do(u.acc, before=before) is not False:
                 return
         if self.hands and row.frame and self.frame:
             return self._click(row, n)
         if n.web or n.states & FOCUSABLE:
             if self.hands and _or(ask_all([(n.acc, COMP, "GrabFocus", "")], .5)[0], False):
                 self._front()
+                if before:
+                    before()
+                self._never_secret(activation=True, target=n.acc)
                 return self.hands.key("space" if row.kind in ("checkbox", "radio", "button") else "enter")
         raise Trouble(f"{quote(row.name)} could not be pressed. It offers no way to do it from outside" + ("" if self.hands else ", and there is no mouse I can use here"))
 
@@ -1629,6 +1682,8 @@ class AtspiScreen:
             hit = ask_all([(within, COMP, "GetAccessibleAtPoint", "iiu", round((x - self._shift[0]) / self._k), round((y - self._shift[1]) / self._k), 0)], .5)[0]
             if not _none(hit) and hit[1] != NULL and not self._leads(Acc(*hit), n.acc):
                 raise Trouble(f"something else lies over {quote(row.name)}")
+        if row.kind == "checkbox":
+            self._check_box(row, n)
         hands.click(x, y)
 
     @staticmethod
@@ -1715,12 +1770,16 @@ class AtspiScreen:
             word = value.strip().lower()
             if word not in YES | OFF:
                 raise Trouble(f"{quote(row.name)} is either on or off")
-            on, bit = word in YES, CHECKED | PRESSED | (ACTIVE if n.role == 130 else 0)
-            is_on = lambda: bool(self._state(n.acc) & bit) == on
+            on = word in YES
+            def is_on():
+                state = _checked(n.role, self._state(n.acc))
+                if state is None:
+                    raise Trouble(f"{quote(row.name)} has a mixed check mark")
+                return state == on
             if is_on() and not self._soon(lambda: not is_on(), .15):            # as in _choose
                 return
             self.press(row)
-            if not self._soon(lambda: bool(self._state(n.acc) & bit) == on, 1.0):
+            if not self._soon(is_on, 1.0):
                 raise Trouble(f"{quote(row.name)} did not change")
             return
         if row.kind == "slider" or n.role == 52:
@@ -2087,7 +2146,7 @@ class AtspiScreen:
         self._check()
         if self.hands:
             self._front()
-            f = self._never_secret()
+            f = self._never_secret(activation=True)
             single = bool(f) and "\n" in text and not self._state(f) & MULTI_LINE
             return self._typed(re.sub(r"[ \t]*[\r\n]\s*", " ", text) if single else text)
         f = self._never_secret()
@@ -2109,8 +2168,9 @@ class AtspiScreen:
         hands = self._front("there are no keys I can use on this desktop")
         last = combo.lower().replace(" ", "").split("+")[-1]
         mods = combo.lower().split("+")[:-1]
-        if last in ("space", "backspace", "delete") or len(last) == 1 and (not {"ctrl", "alt", "super", "control", "meta"} & set(mods) or last == "v"):
-            self._never_secret()
+        activation = activates(combo)
+        if activation or last in ("backspace", "delete") or len(last) == 1 and (not {"ctrl", "alt", "super", "control", "meta"} & set(mods) or last == "v"):
+            self._never_secret(activation=activation)
         hands.key(combo)
 
     # ---- what is selected ----
@@ -2128,9 +2188,9 @@ class AtspiScreen:
         role = self._role(f) if f else None
         if role == SECRET:
             return None
-        # A GTK button keeps focus after each press. Asking it for selected
-        # text trips an ATK assertion in the other app on every observation.
-        tries = [f] if f and KIND.get(role) != "button" else []
+        # GTK buttons and toggles keep focus after a press. Asking them for
+        # selected text trips an ATK assertion in the other app.
+        tries = [f] if f and KIND.get(role) not in ("button", "checkbox", "radio") else []
         with self._lock:
             if any(r.secret and self._ids.get(f) == r.id for r in self.rows if f):
                 return None
@@ -2689,8 +2749,9 @@ class AtspiScreen:
             x, y = at(place) if place else f.middle if f else (None, None)
             hands.wheel(x, y, str(act.get("way") or act.get("to") or "down"), max(1, min(50, int(act.get("clicks") or 3))))
         elif do == "hold":
-            self._never_secret()
-            hands.hold(str(act.get("keys") or act.get("key") or ""), max(.05, min(10.0, float(act.get("seconds") or 1))))
+            keys = str(act.get("keys") or act.get("key") or "")
+            self._never_secret(activation=activates(keys))
+            hands.hold(keys, max(.05, min(10.0, float(act.get("seconds") or 1))))
         else:
             raise Trouble(f"I can't do {quote(do)} with the mouse")
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import brain, host, onair, page, pc, undo
-from pilot import No
+from pilot import Halt, No
 good, WHAT = [], sys.argv[1] if len(sys.argv) > 1 else ""
 
 
@@ -49,7 +49,65 @@ def chat_of(site, rows):
     return out
 
 
+def chat_checks():
+    from unittest.mock import patch
+    o = bare(site="kick")
+    for said in ("tell Twitch chat Twitch", "say Twitch in my Twitch chat"):
+        o.host = Fake(said=said)
+        step = o.quick(said)
+        check("repeating the site's name in the message keeps the address", step and o.named(step) == "twitch" and step["text"] == "Twitch", step)
+    check("two sites are not a destination", o.quick("tell Twitch Kick chat hello") is None)
+    for case in ("send", "enter", "stop before typing", "stop after typing", "stop at Enter", "other chat", "other box", "edited"):
+        sent, typed = [], []
+        box = dict(id=1, role="Edit", enabled=True, hint="editor-input", at=(0, 0, 50, 20))
+        x = Fake(url="https://www.twitch.tv/popout/ada/chat", at=dict(window_id=1), body=[box], halted=False, value="")
+        if case not in ("enter", "stop at Enter"):
+            x.body.append(dict(role="Button", enabled=True, label="Send", at=(60, 0, 90, 20)))
+        x.called, x.steady, x.value_of = lambda r: "", lambda: x, lambda r: x.value
+        def write(r, text):
+            typed.append(text)
+            x.value = "edited" if case == "edited" else text
+            if case == "stop after typing": x.halted = True
+            if case == "other chat": x.url = "https://www.twitch.tv/popout/bob/chat"
+            if case == "other box": x.body[0] = dict(box, id=2)
+        def send(key, stay=None):
+            if case == "stop at Enter": x.halted = True
+            if stay: stay()
+            sent.append(x.value)
+            x.value = ""
+        def seen(*_):
+            if case == "stop before typing": x.halted = True
+            return [("ada", text) for text in sent]
+        def running():
+            if x.halted: raise Halt
+        x.set, x.click, x.key = write, send, send
+        o.check, o.seen, o.host = running, seen, Fake(approve=lambda _: True)
+        o.open_chat = lambda _: ((True, "twitch", "ada", x), [])
+        try: o.do_say(dict(text="hello"))
+        except (Halt, pc.Trouble): pass
+        check(f"chat send: {case}", typed == ([] if case == "stop before typing" else ["hello"]) and sent == (["hello"] if case in ("send", "enter") else []), (typed, sent))
+
+    old, replacement, warnings = Fake(hwnd=1, site="twitch"), object(), []
+    def stopped(): raise Halt
+    o.on, o.check = old, stopped
+    o.open_chat = lambda _: ((True, "twitch", "ada", Fake(at=dict(window_id=1))), [])
+    with patch.object(threading, "Thread") as worker:
+        try: o.do_listen(dict(to="all"))
+        except Halt: pass
+        check("Stop while opening a chat leaves the current listener alone", o.on is old and not worker.called)
+    attempts = []
+    o.off, o.host.say = Fake(wait=lambda _: len(attempts) >= 5), warnings.append
+    def unavailable(*_):
+        attempts.append(1)
+        if len(attempts) == 5: o.on = replacement
+        raise pc.Trouble("closed")
+    o.seen = unavailable
+    o.listen(old)
+    check("an old chat losing its window does not stop the new one", o.on is replacement and not warnings)
+
+
 def words_():
+    chat_checks()
     o, known = bare(), bare(site="twitch")
     for said, title, category in INFO:
         got = (known if said.startswith("Set the title to") else o).quick(said) or {}; check(f"{said!r}", got.get("act") == "info" and got.get("title") == title and (got.get("category") or "").casefold() == (category or "").casefold() and got.get("more"), got)
@@ -62,6 +120,9 @@ def words_():
     for said, act in ACTS: check(f"{said!r}: {act}", (known.quick(said) or {}).get("act") == act, known.quick(said))
     check("a chat he never talked about can be any chat", not any(o.quick(x) for x in ("read me chat", "tell chat I'll be right back", "tell me when chat asks a question")))
     check("in Discord, chat is Discord's", known.quick("say gg in chat", Fake(app="Discord.exe")) is None and known.quick("say gg in my twitch chat", Fake(app="Discord.exe")))
+    for said in ("tell chat I might stream later", "say thanks for the Twitch raid in chat"):
+        check(f"{said!r}: the message does not name the chat", known.quick(said, Fake(app="Discord.exe")) is None and o.quick(said) is None)
+    check("the site in the address still counts", known.quick("tell Twitch chat I might stream later", Fake(app="Discord.exe"))["text"] == "I might stream later")
     front = lambda title: Fake(app="chrome.exe", at=dict(title=title)); check("and in a browser, by its title", known.quick("say gg in chat", front("#general | Discord - Google Chrome")) is None and known.quick("read me chat", front("ChatGPT")) is None and known.quick("say gg in chat", front("terptest - Chat - Twitch")))
     for url, mine, chat in PLACES: check(f"address {url[8:70]}", (onair.key(url), onair.talks(url)) == (mine, chat), (onair.key(url), onair.talks(url)))
     check("the category for version 2.2", onair.fit("version 2.2", ["Version 2.3", "Version 22"]) is None and onair.fit("version 2.2", ["Version 2.3", "Version 2.2 Online"]) == "Version 2.2 Online")

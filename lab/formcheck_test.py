@@ -7,6 +7,7 @@ from here import LAB, ROOT
 import re, sys, time, types
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import formcheck, native, pilot, proof
+import across  # noqa: F401  Bind the planner's Windows imports before replacing native.u.
 from pc import Trouble
 bad = []
 

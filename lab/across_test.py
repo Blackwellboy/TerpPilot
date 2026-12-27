@@ -1,6 +1,7 @@
 """Work that spans windows: reading one while acting in another, whole columns from table to table, two tabs side by side. Practice windows only.
 
     python lab/aside.py lab/across_test.py                    without a model: what is read, what is written, what is refused
+    python lab/aside.py lab/across_test.py notes              only synthetic windows, no browser or model
     python lab/aside.py lab/across_test.py claude [names]     goals in plain words, scored from what the pages themselves hold
     python lab/aside.py lab/across_test.py before [names]     the same goals without across.py
 """
@@ -89,7 +90,102 @@ class Room:
 ORDERS = [f"TP-{40817 + i * 37}" for i in range(24)]; TOTALS = [f"${19.5 + i * 7.35:.2f}" for i in range(24)]
 
 
+def note_sources():
+    from across import Across, NOTE_QUESTION, defer_notes
+    def row(n, app, title):
+        return dict(window_id=n, pid=n + 100, app_name=app + ".exe", title=title, minimized=False)
+    front = row(1, "Slack", "Slack")
+    wrong = row(2, "Notepad", "Obsidian Notes - Notepad")
+    vault = row(3, "Obsidian", "Plan - Work")
+    second = row(4, "Obsidian", "Another vault")
+    spoof = row(5, "Editor", "Answer - Notes - Obsidian")
+    sheet = row(6, "Excel", "Budget.xlsx")
+    one = row(7, "OneNote", "Projects")
+    reads, visits, private, changed = [], [], set(), {}
+    def at(x):
+        n = x["window_id"]
+        def look():
+            reads.append(n)
+            return Fake(at=x, app=changed.get(n, x["app_name"]), describe=lambda: f"<body {n}>")
+        return Fake(at=x, app=x["app_name"], look=look)
+    d = Fake(seen=[wrong["title"]], windows=lambda age=2: visits.append(age) or rows, numbers={i:i for i in range(1, 8)}, at=at, shy=private.__contains__)
+    a = Across(Fake(desktop=d, terppilot=Fake(written=lambda step: "window 2")))
+    a.more = lambda *args, **kw: ""
+    def expect(text, want, first=front, ask=False, discard=False):
+        reads.clear()
+        source = {"question": NOTE_QUESTION}
+        question = a.note_question(text, at(first), source=source)
+        ready = source["question"] == question
+        source["question"] = NOTE_QUESTION
+        prompt, near = a.beside(text, at(first), source=source)
+        included = [] if discard else want
+        check(text, ready and source["question"] == (NOTE_QUESTION if ask or discard else "")
+              and reads == want and bool(question) == ask and not any(x["title"] in question for x in rows)
+              and set(near) == ({first["window_id"], *included} if included else set())
+              and {i for i in d.numbers if f"<body {i}>" in prompt} == set(included)
+              and bool(prompt) == bool(included), (reads, list(near), question))
+
+    rows = [front, wrong]
+    check("ordinary requests do not even list windows at the question gate",
+          all(not a.note_question(t, at(front)) for t in ("Open Obsidian", "How do I take notes in Obsidian?", "Write a note", "Write a note about obsidian", "Use my notes")) and not visits)
+    prefix, final = "Use my notes", "Use my notes from Obsidian"
+    check("an unfinished note source never lists or reads even the only other window",
+          all(defer_notes(t) and a.beside(t, at(front), still=True) == ("", {}) for t in (prefix, final))
+          and not visits and not reads and not defer_notes("Compare these two tabs"))
+    expect(final, [], ask=True)
+    expect(prefix, [2])
+    rows.extend([spoof, vault])
+    use = "Use my Obsidian notes to answer this"
+    visits.clear()
+    expect(use, [3])
+    check("the source is checked against fresh driver records", visits == [0, 0, 0], visits)
+    expect("Use my notes from Obsidian to answer this", [3])
+    expect("Use my Obsidian notes and answer this", [3])
+    expect("Read my Obsidian notes", [3])
+    expect("Write a note about obsidian", [])
+    expect("Use my notes", [2])
+    expect(use, [], first=vault)
+    rows.remove(vault)
+    expect(use, [], ask=True)
+    expect("Use my notes from Obsidian to answer this", [], ask=True)
+    rows.extend([vault, second])
+    expect(use, [], ask=True)
+    expect(use, [], first=vault)
+    rows.remove(second)
+    private.add(3)
+    expect(use, [], ask=True)
+    private.clear()
+    changed[3] = "Notepad.exe"
+    expect(use, [3], discard=True)
+    changed.clear()
+    reads.clear()
+    for reason, replacement in (("gone", []), ("another vault", [second]), ("same handle, new owner", [dict(vault, pid=999)])):
+        source = {}
+        a.note_question(use, at(front), source=source)
+        rows[-1:] = replacement
+        check("before reading: " + reason,
+              source == {"windows": (("obsidian.exe", 3, 103),), "question": ""}
+              and a.beside(use, at(front), source=source) == ("", {}) and source["question"] == NOTE_QUESTION and not reads)
+        rows = [front, wrong, spoof, vault]
+    rows.append(second)
+    source = {}
+    a.note_question(use, at(vault), source=source)
+    check("a different window of the same app came to the front",
+          a.beside(use, at(second), source=source) == ("", {}) and source["question"] == NOTE_QUESTION and not reads)
+    rows.remove(second)
+    private.add(3)
+    check("the current source became private between the two checks",
+          a.beside(use, at(vault), source=source) == ("", {}) and source["question"] == NOTE_QUESTION and not reads)
+    private.clear()
+    rows.extend([sheet, one])
+    expect("Compare my Obsidian notes with the spreadsheet", [3, 6])
+    expect("Compare my notes in Obsidian with OneNote", [3, 7])
+    private.add(7)
+    expect("Compare my notes in Obsidian with OneNote", [], ask=True)
+
+
 def without_model(R):
+    note_sources()
     a, clip, front = R.a, u.GetClipboardSequenceNumber(), u.GetForegroundWindow()
     name = lambda prompt, where: next(l.split()[1] for l in prompt.split("\n") if l.startswith("Table") and f"in {where}:" in l)
     J = lambda **k: json.dumps({k_.rstrip("_"): v for k_, v in k.items()})
@@ -203,6 +299,9 @@ def goals(R, names, plain):
     brain.close()
 
 
+if "notes" in sys.argv:
+    note_sources()
+    sys.exit(0 if all(good) else 1)
 R = Room("before" in sys.argv); code = 1
 if "time" in sys.argv:
     import across, collections; spent = collections.Counter(); calls = collections.Counter()

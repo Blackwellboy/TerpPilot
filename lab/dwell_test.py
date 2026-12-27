@@ -236,7 +236,7 @@ def around():
     check("undo does not count the switch", undo.QUIET["dwell"] is None)
     s = types.SimpleNamespace(host=types.SimpleNamespace(addons=dict(dwell=types.SimpleNamespace(on=None)))); rests = app.Session.dwelling
     check("a plain stop finds nothing to end while it is off", not rests(s)); s.host.addons["dwell"].on = object(); check("  and ends it while it is on", rests(s)); check("  without the part there is nothing", not rests(types.SimpleNamespace(host=types.SimpleNamespace())))
-    s = types.SimpleNamespace(standing=None, active=None, pending=None, part=lambda: "", his_part=lambda: False, terppilot=types.SimpleNamespace(roll=types.SimpleNamespace(on=False)), host=types.SimpleNamespace(addons={}), waiting=lambda: False, jobs=types.SimpleNamespace(empty=lambda: True), followed=lambda: False, routine=lambda: False, summing=lambda: False, dwelling=lambda: True)
+    s = types.SimpleNamespace(standing=None, active=None, pending=None, chess_report="", part=lambda: "", his_part=lambda: False, terppilot=types.SimpleNamespace(roll=types.SimpleNamespace(on=False)), host=types.SimpleNamespace(addons={}), waiting=lambda: False, jobs=types.SimpleNamespace(empty=lambda: True), followed=lambda: False, routine=lambda: False, summing=lambda: False, dwelling=lambda: True)
     check("  so stop is taken for one", app.Session.running(s, "stop") and not app.Session.running(s, "stop the music"))
     s.dwelling = lambda: False
     check("  with no click or other work there is nothing to stop", not app.Session.running(s, "stop"))

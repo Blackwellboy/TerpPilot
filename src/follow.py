@@ -24,7 +24,7 @@ import native
 import privacy
 import words
 from listen import Player, seconds, video_id
-from pilot import Stop
+from pilot import Stop, staying
 from pc import Trouble
 
 SPEEDS = (1, .25, .5, .75, 1.25, 1.5, 1.75, 2)
@@ -77,12 +77,26 @@ def timed(rows):
     return out
 
 
+class LessonPlayer(Player):
+    """Player.press looks up the button afresh before each try, including a retry seconds later."""
+    def __init__(self, window, check):
+        super().__init__(window)
+        self.check = check
+
+    def look(self, fully=True):
+        found = super().look(fully)
+        if fully and found:
+            self.check()
+        return found
+
+
 class Together:
     """One video that he follows, on a thread of its own."""
 
     def __init__(self, host, window):
         self.host, self.window, self.hwnd = host, window, window.at["window_id"]
-        self.key, self.player = video_id(window.url), Player(window)
+        self.key, self.tab, self.player = video_id(window.url), window.open_tab(), LessonPlayer(window, self.check_video)
+        self.origin = self.player_id()             # before a refresh can replace window.doc with another tab's page
         self.on, self.planning, self.orders, self.halt = True, True, deque(), False         # halt: he said stop, so the video does not play on either
         self.steps, self.n, self.why = [], 0, ""        # n: the step he is at, counted from 0. why: what kept the plan from being made
         self.place = self.app = None                    # his own window; the name of the program, if none is open for it
@@ -99,7 +113,9 @@ class Together:
         page.client()
         good, say = False, ""
         try:
-            self.playing = self.player.press(False)     # at once: thinking takes a while, and he must not miss the first step
+            self.playing = self.press(False)     # at once: thinking takes a while, and he must not miss the first step
+            if not self.on:
+                return
             threading.Thread(target=self.plan, daemon=True).start()
             say, good = self.lead(self.here())
         except (Stop, Trouble, comtypes.COMError) as e:
@@ -124,13 +140,15 @@ class Together:
         page.client()
         try:
             listen = self.host.listen
+            self.check_video()
             listen.halted = False
-            self.rows, windows = listen.captions(self.window, 3), self.windows()
+            self.rows = listen.captions(self.window, 3)
+            self.check_video()
+            windows = self.windows()
             self.spoken = timed(listen.captions(self.window, 0))
             listed = "\n".join(f"[{n}] {x['app_name']}: {json.dumps(page.tab_name(x['title'])[:100], ensure_ascii=False)}" for n, x in windows.items()) or "none"
             text = ASK.format(script=listen.script(self.window, 3), title=json.dumps(re.sub(r" - YouTube.*$", "", self.window.title), ensure_ascii=False), windows=listed)
-            if not self.on:
-                return
+            self.check_video()
             rest, first = "", True
 
             def feed(piece):
@@ -180,21 +198,23 @@ class Together:
         while self.on and time.perf_counter() < end:
             if self.player.look():
                 if not self.player.ad:
-                    if not self.player.playing or self.player.press(False):
+                    if not self.player.playing or self.press(False):
                         long = self.player.long         # between two adverts there is a moment when nothing says that it is one
                         time.sleep(.4)
                         if self.player.look() and not self.player.ad and self.player.long == long:
                             return self.certain()
                 elif not self.player.playing:
-                    self.player.press(True)
+                    self.press(True)
             time.sleep(.2)
         raise Stop("I can't see how far the video is, so I stopped following it.")
 
     def certain(self):
         """It stands still, so its clock is right, to the second."""
         time.sleep(.05)
-        self.player.look(False)
-        self.at, self.since, self.stood = (self.player.at or 0) + .5, None, time.perf_counter()
+        if not self.player.look(False) or self.player.at is None:
+            raise Stop("I can't see how far the video is, so I stopped following it.")
+        self.check_video()
+        self.at, self.since, self.stood = self.player.at + .5, None, time.perf_counter()
         return self.at
 
     def says(self, text, began, give=1.2):
@@ -222,15 +242,52 @@ class Together:
             raise Stop("That's another video now, so I stopped following.")
         self.lengths.add(self.player.long)
 
+    def player_id(self):
+        """Firefox can hide the whole tab strip in fullscreen. Its visible tab's container survives."""
+        try:
+            if self.window.fox:
+                part = page.holder(self.window.doc)
+                if part is not None and not page.covered(part) and (key := part.GetRuntimeId()):
+                    return "holder", tuple(key)
+            elif self.tab is None and (key := self.window.which()):
+                return "document", key             # a standalone browser window with no tabs
+        except (comtypes.COMError, ValueError, TypeError):
+            pass
+        return None
+
+    def check_video(self, stopping=False):
+        """A hidden tab can keep its old document, and the same lesson may be open twice."""
+        if not self.on and not stopping:
+            raise Stop("")
+        doc = self.window.doc
+        key, live = doc and video_id(page.address_of(doc)), video_id(page.address(self.hwnd))
+        if not key or not live:
+            raise Stop("I lost the video, so I stopped following it.")
+        if key != self.key or live != self.key:
+            raise Stop("That's another video now, so I stopped following.")
+        selected = [t["id"] for t in page.tabs(self.hwnd) or () if t["selected"]]
+        if len(selected) > 1 or selected and self.tab is not None and selected[0] != self.tab:
+            raise Stop("That's another video now, so I stopped following.")
+        # A cached Firefox strip can still report its old selection while it is being replaced.
+        if self.origin or self.tab is None or not selected:
+            if not self.origin or self.player_id() != self.origin or not self.window.still_there():
+                raise Stop("I lost the video, so I stopped following it.")
+        if not self.on and not stopping:
+            raise Stop("")
+
+    def press(self, play):
+        self.check_video()
+        return self.player.press(play)
+
     def go(self):
         """On with the video. In another tab or behind a question of the page it cannot be reached, and then he is told once."""
         end, told = time.perf_counter() + ENOUGH, False
         while self.on:
             if self.player.look(False):
                 self.same()
-            if self.player.press(True) or self.player.playing and self.player.button:
-                self.since = time.perf_counter()
-                return
+                if self.press(True) or self.player.playing and self.player.button:
+                    self.since = time.perf_counter()
+                    return
             try:
                 self.window.steady()
             except Stop:
@@ -297,7 +354,7 @@ class Together:
                 return None
             if left <= .15 or self.rate is None and t - self.since > probe and left > 1:
                 was, since = self.at, self.since
-                if not p.press(False) and p.playing:
+                if not self.press(False) and p.playing:
                     continue
                 t = time.perf_counter()
                 self.certain()
@@ -306,13 +363,18 @@ class Together:
                 self.late = was < end and self.at - was < 2.3 * (t - since) + 1       # it only plays faster than it did: he has not moved it
                 if self.at >= end - 1.2:
                     return None
-                p.press(True)                           # it only had to load for a while, or it was the look at its speed
+                self.press(True)                           # it only had to load for a while, or it was the look at its speed
                 self.since, seen = time.perf_counter(), None
         return None
 
     def jump(self, at):
-        self.player.press(False)
-        self.host.listen.seek(self.window, max(0, at))
+        self.press(False)
+        self.check_video()
+        there = staying(self.window)
+        def still():
+            there()
+            self.check_video()
+        self.host.listen.seek(self.window, max(0, at), still)
         self.certain()
 
     def front(self, hwnd):
@@ -322,11 +384,13 @@ class Together:
             end = time.perf_counter() + 5
             while hwnd == self.hwnd and self.typed and self.on and not self.orders and habits.by_hand(self.place) and time.perf_counter() < end:
                 time.sleep(.1)                          # he may only have paused in the middle of it, and his next letters would press YouTube's shortcuts
-            if x:
+            if x and self.on:
                 self.host.desktop.front_of(x)
 
     def still(self):
         try:
+            self.player.check = lambda: self.check_video(stopping=True)
+            self.player.check()
             self.player.press(False)
         except (Stop, Trouble, comtypes.COMError):
             pass                                        # it is gone already
@@ -345,11 +409,15 @@ class Together:
             time.sleep(.05)
         self.n = next((i for i, s in enumerate(self.steps) if s["to"] > here + 1), 0)
         if self.on and self.steps[self.n]["to"] <= here + 1:    # it stood at its end, so from the start
+            if self.why:
+                raise Stop(self.why)
             self.jump(0)
         while self.on:
             while self.on and self.n >= len(self.steps) and self.planning:
                 time.sleep(.05)
             if self.n >= len(self.steps):
+                if self.why:
+                    raise Stop(self.why)
                 self.go()
                 return "That was the last step.", True
             step = self.steps[self.n]
@@ -379,6 +447,9 @@ class Together:
             self.on = False
         else:
             self.n += 1
+
+        if order in ("again", "back"):
+            self.taken.clear()                  # the video will say its short orders again too
 
     def mine(self):
         """The window he does it in, if it is there. One he opens later is found by its name."""
@@ -417,6 +488,7 @@ class Together:
             if time.perf_counter() - looked > .4:
                 looked = time.perf_counter()
                 if self.player.look(False) and self.player.playing:     # he pressed play himself
+                    self.check_video()
                     self.same()
                     self.unpoint()
                     self.since = looked

@@ -56,6 +56,9 @@ NAMES = {key: re.compile(rule) for key, rule in {
 KEYS = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$|,? *\bcurrently .*$|,? *\b(?:alt|ctrl|strg|shift|maj|umschalt|cmd)\b ?\+.*$|[\s.,\u200e]+$")
 THING = dict(mic="microphone", cam="camera", hand="hand")
 IS = dict(mic=("muted", "on"), cam=("off", "on"), hand=("down", "up"))
+REJOIN = {"rejoin", "rejoin meeting", "rejoin call", "wieder teilnehmen", "volver a unirse", "rejoindre \u00e0 nouveau", "participar novamente", "partecipa di nuovo"}
+HUDDLE = {"join huddle", "join the huddle", "start huddle", "start a huddle"}
+CHANNEL = re.compile(r"https://app\.slack\.com/client/T[A-Z0-9]+/[CG][A-Z0-9]+/?(?:\?[^#]*)?")
 
 # ---- his words -------------------------------------------------------------
 IN = r"(?: (?:in|on|for|from) (?:my |the )?(?:google |microsoft )?(zoom|teams|meet|discord|slack)(?: call| meeting| huddle)?| (?:in|on|for) (?:the|this|my) (?:call|meeting|huddle))?(?: (?:now|please|right now))?"
@@ -112,36 +115,91 @@ def new(part, call, old):
     return [r for r in call.parts.get(part, []) if r[2] not in old]
 
 
+def owner(hwnd):
+    pid = w.DWORD()
+    u.GetWindowThreadProcessId(w.HWND(hwnd), c.byref(pid))
+    return pid.value
+
+
+def selected(tabs):
+    picked = [t["id"] for t in tabs if t["selected"]]
+    return picked[0] if len(picked) == 1 else None
+
+
+def same_room(before, after):
+    """Only for a receipt. A Teams route, for example, can name its meeting in the query itself."""
+    if before == after:
+        return bool(before)
+    room = r"(https://(?:meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}|(?:[\w-]+\.)*zoom\.us/wc/\d+(?:/join)?))/?(?:\?[^#]*)?"
+    old, new = re.fullmatch(room, before), re.fullmatch(room, after)
+    return bool(old and new and old[1] == new[1])
+
+
 class Call:
     """One window, or one tab, with a call in it. parts: {part: [(is it on, element, name)]}."""
 
-    def __init__(self, app, hwnd, pid, web, tab=None):
+    def __init__(self, app, hwnd, pid, web, tab=None, tab_id=None):
         self.app, self.hwnd, self.pid, self.web, self.tab, self.parts = app, hwnd, pid, web, tab, {}
+        self.url, self.tab_id, self.lost, self.after = "", tab_id, False, ""
+        self.huddle = ()
 
     def look(self):
-        a, self.parts = page.client(), {}
+        a, self.parts, self.lost, self.after = page.client(), {}, False, ""
         try:
             top = a.ElementFromHandle(self.hwnd)
             for part in [page.awake(top, self.hwnd)] if self.web else [top] + [a.ElementFromHandle(h) for h in beside(self.pid, self.hwnd)]:          # the page he sees: in Firefox those of the tabs behind are in there as well
-                found = part and part.FindAllBuildCache(4, buttons(a), a.wanted)
+                if not part:
+                    self.lost = True
+                    continue
+                found = part.FindAllBuildCache(4, buttons(a), a.wanted)
+                controls, rejoin = False, []
                 for i in range(found.Length if found else 0):
                     e = found.GetElement(i)
-                    if e.CachedIsEnabled and (hit := meant(e.CachedName, e.GetCachedPropertyValue(page.TOGGLE))):
-                        self.parts.setdefault(hit[0], []).append((hit[1], e, e.CachedName))
+                    if hit := meant(e.CachedName, e.GetCachedPropertyValue(page.TOGGLE)):
+                        controls = True         # a disabled Leave is not a receipt either
+                        if e.CachedIsEnabled:
+                            self.parts.setdefault(hit[0], []).append((hit[1], e, e.CachedName))
+                    elif self.web:
+                        name = (e.CachedName or "").strip().casefold()
+                        if name in REJOIN or self.app == "Slack" and name in HUDDLE:
+                            rejoin.append((name, e))
+                if not controls and len(rejoin) == 1:
+                    name, button = rejoin[0]
+                    if button.CachedControlType == 50000 and button.CachedIsEnabled and not button.CurrentIsOffscreen:
+                        if name in REJOIN or (self.huddle and self.huddle == tuple(button.GetCachedPropertyValue(page.RUNTIME) or ())
+                                              and button.CurrentIsEnabled and (button.CurrentName or "").strip().casefold() == name):
+                            self.after = page.address_of(part)
         except comtypes.COMError:                       # the window went away in the middle
-            self.parts = {}
+            self.parts, self.lost = {}, True
         return self
 
     joined = property(lambda self: "mic" in self.parts and bool({"leave", "end"} & set(self.parts)))
     lobby = property(lambda self: "join" in self.parts and bool({"mic", "cam"} & set(self.parts)))
 
-    def found(self):
+    def found(self, url=""):
         """Is there a call in it? A page describes itself only once somebody asks, so one without a single button gets a moment, once."""
+        self.url = url
         if not self.look().parts and page.modern(self.hwnd) and (self.hwnd, self.pid) not in woken:
             woken.add((self.hwnd, self.pid))
             page.wake(self.hwnd)
             until(lambda: self.look().parts, .5, .05)
         return self.joined or self.lobby
+
+    def check(self, leaving=False):
+        """Same window and tab. Only after a press can the URL change, and then a blank page is still pending."""
+        pid = owner(self.hwnd)
+        if leaving and not self.web and not pid:
+            return True                          # Zoom closes its own window on leaving
+        if pid == self.pid and not self.lost:
+            if not self.web:
+                return True
+            if self.tab_id is not None and selected(page.tabs(self.hwnd)) == self.tab_id:
+                url = page.address(self.hwnd)
+                if not leaving and url == self.url:
+                    return True
+                if leaving and same_room(self.url, url):
+                    return self.after == url
+        raise pc.Trouble("I lost sight of that call. Check it before you go on")
 
     def row(self, part):
         """The one button for this. A host's list of people has a "Mute" for each of them, so several are fine only where all are his own:
@@ -179,12 +237,14 @@ def beside(pid, hwnd):
     return out
 
 
-def press(el):
+def press(el, ready):
     """Works in the background: nothing comes to the front, and the pointer stays where it is."""
     for id, kind, do in ((10000, page.U.IUIAutomationInvokePattern, "Invoke"), (10015, page.U.IUIAutomationTogglePattern, "Toggle")):
         if p := el.GetCurrentPattern(id):
             try:
-                return getattr(p.QueryInterface(kind), do)()
+                invoke = getattr(p.QueryInterface(kind), do)
+                ready()
+                return invoke()
             except comtypes.COMError:
                 raise pc.Trouble("the call did not answer when I pressed the button. Look at it before you go on")
     raise pc.Trouble("that button cannot be pressed from here")
@@ -217,7 +277,8 @@ def shown(call):
         yield
     finally:
         try:
-            had and pick(had)
+            if had and owner(call.hwnd) == call.pid and selected(page.tabs(call.hwnd)) == call.tab_id:
+                pick(had)
         except comtypes.COMError:                       # he closed it
             pass
 
@@ -254,6 +315,7 @@ class Meetings:
 
     def serve(self, step, window=None):
         self.outcome = ""
+        step.pop("did", None)
         act, app = " ".join(str(step.get("act") or "").casefold().replace("_", " ").split()), str(step.get("app") or "")
         app = next((x for x, *_ in SITES if x.casefold() in app.casefold()), app)            # "google meet"
         if act in ("talk", "write", "missed"):
@@ -280,8 +342,10 @@ class Meetings:
             if len(calls) != 1:
                 return f"You are in more than one {names[0]} call. Bring the one you mean to the front and say it again."
         call, step["app"] = calls[0], names[0]          # told() names it
+        if call.tab and (owner(call.hwnd) != call.pid or self.host.terppilot.halted):
+            raise pc.Trouble("I stopped before switching tabs")
         with shown(call):
-            if call.tab and not until(lambda: any(call.app == name and re.match(rule, page.address(call.hwnd)) for name, rule, _ in SITES) and call.found(), 2, .05):      # any page can call itself Meet
+            if call.tab and not until(lambda: any(call.app == name and re.match(rule, url := page.address(call.hwnd)) and call.found(url) for name, rule, _ in SITES), 2, .05):      # any page can call itself Meet
                 return "I see no call that is on, so I changed nothing."
             text = self.leave(call) if act == "leave" else self.end(call) if act == "end for all" else self.switch(call, act, *DOES[act])
         step["did"] = not text                          # read back, so told() may say it as a fact
@@ -316,15 +380,15 @@ class Meetings:
         """Every call he is in. One in a tab that is not showing counts by its title, and is looked at once it is chosen."""
         out, tabs, fits = [], [], lambda name: not app or app.casefold() == name.casefold()
         for h, pid, title, exe in self.windows():
-            if exe in APPS and fits(name := APPS[exe]) and all(x.web or x.app != name for x in out):        # the small window of a call is no second call
+            if exe in APPS and fits(name := APPS[exe]) and all(x.pid != pid for x in out):        # beside() already included the small window of this process, but another process can have its own call
                 out += [x for x in [Call(name, h, pid, False)] if x.found()]
             elif exe in WEB:
-                url = page.address(h)
-                out += [x for name, rule, _ in SITES if fits(name) and re.match(rule, url) for x in [Call(name, h, pid, True)] if x.found()]
-                for t in page.tabs(h):
+                strip, url = page.tabs(h), page.address(h)
+                out += [x for name, rule, _ in SITES if fits(name) and re.match(rule, url) for x in [Call(name, h, pid, True, tab_id=selected(strip))] if x.found(url)]
+                for t in strip:
                     if not t["selected"] and t["label"] != "(private)":
                         uses = bool(USES.search(t["el"].CachedName or ""))
-                        tabs += [(uses, Call(name, h, pid, True, t["el"])) for name, _, rule in SITES if fits(name) and (uses or name == "Meet") and re.match(rule, t["label"])]
+                        tabs += [(uses, Call(name, h, pid, True, t["el"], t["id"])) for name, _, rule in SITES if fits(name) and (uses or name == "Meet") and re.match(rule, t["label"])]
         return out + [x for uses, x in tabs if uses or not out]
 
     def other(self):
@@ -336,20 +400,38 @@ class Meetings:
             return ""
 
     # ---- the buttons ---------------------------------------------------------
+    def press(self, call, row, state=None):
+        """Check the exact action after finding its invoke pattern, including a second Leave or End."""
+        _, el, label = row
+        expected = state or meant(label)
+        def ready():
+            call.check()
+            if not expected or not el.CurrentIsEnabled or now(el) != expected:
+                raise pc.Trouble("the button changed, so I did not press it")
+            if self.host.terppilot.halted:
+                raise pc.Trouble("stopped")
+        press(el, ready)
+
     def switch(self, call, act, part, on):
         row = call.row(part)
         if row is None:
             return f"I do not see a {THING[part]} button in {call.app}. Some calls hide their buttons until the mouse is over them."
         if on is None or row[0] == on:
+            state = now(row[1])
+            call.check()
+            if not state or state[0] != part or on is not None and state[1] != on:
+                raise pc.Trouble(f"the {THING[part]} button changed in {call.app}")
             if on is not None:
                 undo.note(self.host, "other", "", undo.gone("That was like that before you asked, so I leave it."))
-            return f"Your {THING[part]} is {IS[part][row[0]]}{'' if on is None else ' already'} in {call.app}."
+            return f"Your {THING[part]} is {IS[part][state[1]]}{'' if on is None else ' already'} in {call.app}."
         if act in OWN:                  # what lets others hear or see him needs his own words, or his yes
             self.his(call, act, f"Turn your {THING[part]} on in {call.app}")
-        self.flip(call, part, on)
+        if not self.flip(call, part, on):
+            undo.note(self.host, "other", "", undo.gone("That was like that before I pressed anything, so I leave it."))
+            return f"Your {THING[part]} is {IS[part][on]} already in {call.app}."
 
         def back():
-            again = next((x for x in self.calls(call.app) if x.hwnd == call.hwnd and not x.tab), None)
+            again = next((x for x in self.calls(call.app) if x.hwnd == call.hwnd and x.pid == call.pid and x.url == call.url and x.tab_id == call.tab_id and not x.tab), None)
             if not again:
                 raise undo.Gone("That call is not showing any more.")
             self.flip(again, part, False)
@@ -359,13 +441,16 @@ class Meetings:
     def flip(self, call, part, on):
         """Pressed once, whatever comes of it. The button is asked what it is just before and after."""
         row = call.row(part)
-        if not row or now(row[1]) != (part, row[0]):
+        state = row and now(row[1])
+        if not row or state != (part, row[0]):
             row = call.look().row(part)
-        if row is None:
+            state = row and now(row[1])          # he may have muted himself while the new button was being drawn
+        if not state or state[0] != part:
             raise pc.Trouble(f"the {THING[part]} button went away in {call.app}")
-        if row[0] == on:
-            return
-        press(row[1])
+        if state[1] == on:
+            call.check()
+            return False
+        self.press(call, row, state)
 
         def turned():
             if (at := now(row[1])) and at[0] == part:
@@ -374,20 +459,37 @@ class Meetings:
             return bool(again) and all(r[0] == on for r in again)
         if not until(turned, 1.5, .02):
             raise pc.Trouble(f"I pressed {row[2]!r}, but {call.app} still shows your {THING[part]} {IS[part][not on]}. Look at the call before you go on")
+        call.check()
+        return True
 
     def yes(self, call, what):
         """Asks him, and the yes is for this very call: while he thought about it, its window may have come to show another one."""
-        at = page.address(call.hwnd) if call.web else ""
+        call.check()
         if not self.host.approve(what):
             raise pc.Declined("the user said no, so nothing was changed")
-        if not call.look().parts or call.web and page.address(call.hwnd) != at:
+        if not call.look().parts:
             raise pc.Trouble("the call changed while I asked, so I pressed nothing")
+        call.check()
 
     def his(self, call, act, what):
         """Only this request counts: host.said holds the ones before it as well, and is empty when another program asks."""
         said = tongue.en(self.host.said and self.host.terppilot.goal).replace("\u2019", "'")
         if NOT.search(said) or not re.search(OWN[act], said, re.I | re.S):
             self.yes(call, what)
+
+    def departed(self, call):
+        """Recheck every observation, including while the page or a confirmation is loading."""
+        if self.host.terppilot.halted:
+            raise pc.Trouble("stopped")
+        gone = not call.look().joined
+        verified = call.check(leaving=gone)
+        if self.host.terppilot.halted:
+            raise pc.Trouble("stopped")
+        return gone and verified
+
+    def confirm_exit(self, call, question=None):
+        if not until(lambda: self.departed(call) or question and question(), 3, .04):
+            raise pc.Trouble(f"I could not confirm that you left the {call.app} call. Check it before you go on")
 
     def leave(self, call):
         if not call.joined:
@@ -399,14 +501,18 @@ class Meetings:
         if not call.joined:
             return f"That {call.app} call is over already."
         row, old = call.row("leave") or call.row("end"), {r[2] for rows in call.parts.values() for r in rows}
-        press(row[1])
+        # A Slack channel can also show other huddles. Only this very button switching back counts.
+        if call.web and call.app == "Slack" and CHANNEL.fullmatch(call.url) and len(call.parts.get("leave", [])) == 1:
+            _, button, name = row
+            if name.strip().casefold() == "leave huddle" and button.CachedControlType == 50000 and button.CurrentName == name:
+                call.huddle = tuple(button.GetCachedPropertyValue(page.RUNTIME) or ())
+        self.press(call, row)
         # a host is asked whether to end it as well; only the button that leaves is pressed then
         stay = lambda: new("stay", call, old) or new("leave", call, old)
-        until(lambda: not call.look().joined or stay(), 3, .04)
+        self.confirm_exit(call, stay)
         if stay():
-            press(stay()[0][1])
-        if not until(lambda: not call.look().joined, 3, .04):
-            raise pc.Trouble(f"I pressed {row[2]!r} in {call.app}, but the call is still there. It may be asking you something")
+            self.press(call, stay()[0])
+            self.confirm_exit(call)
         undo.note(self.host, "other", f"I left the {call.app} call")
 
     def end(self, call):
@@ -419,17 +525,20 @@ class Meetings:
         if not door():
             raise pc.Trouble("the call changed while I asked, so I pressed nothing")
         if "all" not in call.parts:
-            press(door()[1])
-            until(lambda: "all" in call.look().parts or not call.joined, 3, .04)
+            self.press(call, door())
+            changed = until(lambda: self.departed(call) or "all" in call.parts, 3, .04)
             if "all" not in call.parts:
-                return no if call.joined else f"{call.app} did not ask whether to end it, so you have left, and the others are still in it."
+                if not changed:
+                    if call.joined:
+                        return no
+                    raise pc.Trouble(f"I could not confirm that you left the {call.app} call. Check it before you go on")
+                return f"You left the {call.app} call. I could not confirm that it ended for everyone."
         old = {r[2] for r in call.parts.get("end", [])}
-        press(call.row("all")[1])
-        until(lambda: not call.look().joined or new("end", call, old), 3, .04)
+        self.press(call, call.row("all"))
+        self.confirm_exit(call, lambda: new("end", call, old))
         if sure := new("end", call, old):           # Teams asks once more itself, and that is what he said yes to
-            press(sure[0][1])
-        if not until(lambda: not call.look().joined, 3, .04):
-            raise pc.Trouble(f"{call.app} still shows the call. It may be asking you something")
+            self.press(call, sure[0])
+            self.confirm_exit(call)
         undo.note(self.host, "other", f"I ended the {call.app} call")
 
     # ---- is he busy with others --------------------------------------------

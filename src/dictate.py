@@ -364,11 +364,19 @@ def word_list(text):
     return out[:500]
 
 
-def words_file(path):
+def words_file(path, *, limit=None):
     """The same from data/words.txt, which he may have made himself. It is only read. A line with # in front is a remark."""
     try:
-        return word_list("\n".join(x for x in path.read_text("utf-8-sig").splitlines() if not x.lstrip().startswith("#")))
+        with path.open(encoding="utf-8-sig") as f:
+            text = f.read(limit + 1 if limit is not None else -1)
+        if limit is not None and len(text) > limit:
+            raise ValueError("word list too long to preview")
+        return word_list("\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#")))
+    except FileNotFoundError:
+        return []
     except (OSError, ValueError):
+        if limit is not None:
+            raise
         return []
 
 
@@ -376,23 +384,70 @@ def both_lists(first, more):
     """His words from the settings and from the file. What the settings say about a word counts: the file may not turn it back, or into a third one."""
     flat = lambda pair: [x.casefold() for x in pair if x]
     known = {x for pair in first for x in flat(pair)}
-    return list(first) + [pair for pair in more if flat(pair)[0] not in known and pair[1].casefold() not in {h.casefold() for h, _ in first if h}]
+    heard = {h.casefold() for h, _ in first if h}
+    return list(first) + [pair for pair in more if flat(pair)[0] not in known and pair[1].casefold() not in heard]
 
 
-def mended(text, own, ordinary):
+def for_dictation(more, ordinary=None):
+    """A single name from the file, like Will, needs ears that can tell an everyday word from a name."""
+    return [(heard, right) for heard, right in more if heard or len(right.split()) > 1 or ordinary and not ordinary(right.casefold())]
+
+
+def try_words(text, draft, path):
+    """The spelling alone, as in dictation without a model."""
+    limit = 64 * 1024
+    if not isinstance(text, str) or not isinstance(draft, str):
+        return dict(text="", note="Enter a sentence and a word list as text.")
+    if len(text) > 300 or len(draft) > limit:
+        return dict(text="", note="Try a shorter sentence or word list.")
+    if not text.strip():
+        return dict(text="", note="")
+    try:
+        first, more = word_list(draft), for_dictation(words_file(path, limit=limit))
+    except (OSError, ValueError):
+        return dict(text="", note="I couldn't read words.txt for this preview.")
+    own, seen, notes = both_lists(first, more), {}, []
+    if any(len(heard) > 300 or len(right) > 300 or not heard and len(right.split()) > 16 for heard, right in own):
+        return dict(text="", note="Try shorter spelling entries.")
+    for heard, right in own:
+        if heard and seen.setdefault(heard.casefold(), right) != right:
+            notes.append(f'Two spellings for "{heard}".')
+            break
+    if len(own) < len(first) + len(more):
+        notes.append("Your words override an entry in words.txt.")
+    try:
+        return dict(text=mended(text, own, lambda word: False, preview=True), note=" ".join(notes))
+    except Exception:                 # no sample or exception text in the logs or a later message
+        return dict(text="", note="I couldn't preview this spelling. Try a shorter example.")
+
+
+def mended(text, own, ordinary, *, preview=False):
     """Names and words of his that the listener writes the way they sound. An everyday word is never taken for one of them."""
+    # CPython's re.compile keeps the pattern (including unsaved names) across calls.
+    compile_word = re._compiler.compile if preview else re.compile
+    until = time.monotonic() + .5 if preview else None
+
+    def check_preview():
+        # Even a short sentence can double at every successive replacement.
+        if len(text) > 1200 or time.monotonic() > until:
+            raise ValueError("spelling preview too long")
+
     for heard, right in own:
         if heard and heard.casefold() in text.casefold():
             there = re.escape(right) + "|" if heard.casefold() in right.casefold() else ""         # "acme = Acme Corp": this is read again with every sentence, and must not grow each time
-            text = re.sub(rf"(?<!\w)(?:{there}{re.escape(heard)})(?!\w)", lambda _: right, text, flags=re.I)
+            text = compile_word(rf"(?<!\w)(?:{there}{re.escape(heard)})(?!\w)", re.I).sub(lambda _: right, text)
+            if preview:
+                check_preview()
     flat, heads, seen = lambda t: re.sub(r"[\W_]", "", t).casefold(), {}, None
     longest = max((len(right.split()) for heard, right in own if not heard), default=0) + 1
     for heard, right in own:
         key, size = flat(right), len(right.split())
         if heard or not key:
             continue
+        if preview:
+            check_preview()
         if key != right.casefold() and (len(key) < 2 or key.isdigit()):          # "vitamin C" is not C++, and 911 not 9/11. "c++" is
-            text = re.sub(rf"(?<!\w){re.escape(right)}(?![\w+#])", lambda _: right, text, flags=re.I)
+            text = compile_word(rf"(?<!\w){re.escape(right)}(?![\w+#])", re.I).sub(lambda _: right, text)
             continue
         if seen != text:                                                # what stands in the text is looked up once, not once for each of 500 words: this runs at every reading
             seen, heads, spots = text, {}, [m.span() for m in re.finditer(r"[\w][\w'’.-]*[\w]|\w", text)]
@@ -425,6 +480,8 @@ def mended(text, own, ordinary):
             return close * (close >= .77), len(was)
 
         while i < len(parts):
+            if preview and not i % 16:
+                check_preview()
             here = [(*sounds(i, n), n) for n in range(min(size + 1, len(parts) - i), 0, -1)]
             close, long, n = max(here, key=lambda x: x[0])
             if close and not any(sounds(i + k, m)[0] > close for k in range(1, n) for m in range(1, n - k + 1)):         # "GPT-4o a lot", "at Atlassian": the small word beside it stays
@@ -436,11 +493,15 @@ def mended(text, own, ordinary):
                 last, i = b, i + n - 1
             i += 1
         text = "".join(out) + text[last:]
+    if preview:
+        check_preview()
     for heard, right in own:                    # the same sentence is read many times: "acme = Acme Inc." may not become "Acme Inc. Inc.", nor end in two full stops
         if heard and (at := right.casefold().find(heard.casefold())) >= 0:
             text = text.replace(right[:at] + right + right[at + len(heard):], right)
         if heard and right.endswith("."):
-            text = re.sub(re.escape(right) + r"\.(?!\.)", lambda _: right, text)
+            if preview:
+                check_preview()
+            text = compile_word(re.escape(right) + r"\.(?!\.)").sub(lambda _: right, text)
     return text
 
 
@@ -1662,8 +1723,7 @@ class Dictation:
         """A model means: listen to the sound that comes in. Without one, whole phrases are handed over with add(). after: the one before it. If that is still being read and written, it comes first, and what he says meanwhile waits. more: his words from data/words.txt."""
         self.on, self.key, self.model, settings = True, key, model, settings or {}
         self.own, self.neat = word_list(settings.get("words")), settings.get("tidy") is True
-        knows = hasattr(model, "hf_tokenizer")      # that file was for calls so far, where a "Will" in it never touches "I will". Here it would, so a single everyday word is left out, and any single word when nobody can tell
-        self.own = both_lists(self.own, [(heard, right) for heard, right in more if heard or len(right.split()) > 1 or knows and not self.ordinary(right.casefold())])
+        self.own = both_lists(self.own, for_dictation(more, self.ordinary if hasattr(model, "hf_tokenizer") else None))
         styles.kept.look()                      # what they switched off a moment ago counts from the first word
         now, d, at = self.front(), self.s.desktop, time.monotonic()         # it looks five times a second, and he may have changed windows just before he pressed the key
         new = key and now and now == getattr(d, "up", None) and now not in (d.front, d.behind) and at - d.since > .5       # it came up before he pressed the key, and he had the time to see it

@@ -142,6 +142,8 @@ def used(name, began=NOON - 3 * HOUR, spoke=NOON - 20 * MINUTE, more=False):
         t = agentlog.BOOK.add("work/" + text, "", text, agentlog.Turn(text, at=x, windows=({}, {}))); t.over, t.answer = x + 1, text
         r = sent.Request(text); r.wall, r.over = x, x + 1; sent.BOOK.list.append(r)
     log = data / "calls/2025-06-18_open.jsonl"; put(log, line(old, OLD + " o1") + line(new, NEW) if spoke is None else line(spoke, NEW + " begins") + line(new, NEW)); s.file = open(log, "a", encoding="utf-8")
+    s.cleared = []
+    s.forget_chess = s.cleared.append
     s.p = privacy.Privacy(host); s.p.began, s.p.fresh = began, lambda s: s.seen.append("fresh"); s.jobs = jobs
     return s
 
@@ -164,6 +166,7 @@ def still(data):
 EVER = ["a0", "a1", "a2", "c1", "f0", "f1", "j0", "j1", "l0", "l1", "l2", "m0", "m1", "o1", "p0", "p1", "s1", "t1", "w0", "w1", "y1", "y2"]
 s = used("hour", spoke=None, more=True); before, had = still(s.data), traces(s.data); told = say(s, "Forget the last hour."); now = all_of(s.data.parent); here = {n[5:]: x for n, x in now.items() if n.startswith("data")}
 check("before, the word was in twelve places or more", len(had) >= 12, had)
+check("forgetting an hour clears pending game reports from that same hour", s.cleared == [NOON - HOUR], s.cleared)
 check("forget the last hour: the word is in no file and in no name", traces(now) == [], traces(now))
 check("everything older is there", words_of(now) == EVER, words_of(now))
 check("what has nothing to do with it is as it was, byte for byte", before == still(here) and len(before) > 45, other(before, still(here)))
