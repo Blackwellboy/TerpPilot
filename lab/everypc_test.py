@@ -756,6 +756,7 @@ def local_filenames():
     def ask(text):
         r = job.run(text, None, desktop=Fake(), talk=("user: previous request",))
         assert r["status"] == "done" and r["calls"] == 0 and len(r["steps"]) == 1 and r["steps"][0]["act"] == "filenames"
+        assert "budget" not in str(r["steps"]).casefold()
         return r["say"]
     with patch.object(files, "find", unavailable), patch.object(files, "fresh", unavailable), patch.object(app, "open", unavailable), \
             patch.object(tidy, "index", unavailable), patch.object(tidy.Reader, "look", unavailable), patch.object(os, "scandir", unavailable):
@@ -771,6 +772,40 @@ def local_filenames():
                 assert "off the web" in ask(request)
         assert "Budget 42.xlsx" in ask('Search for "Budget 42.xlsx" on my computer')
         assert "No matching filename" in ask('Search my computer for "Budget on Google"')
+        # Simulate only the first action. The real splitter, quick service
+        # and cached search must agree on the second clause.
+        run_piece, pieces = job.reflex, []
+        def first(piece, *args):
+            pieces.append(piece)
+            if piece == "Open Notepad":
+                return dict(status="done", quick=True)
+            assert piece.startswith("search ")
+            return run_piece(piece, *args)
+        with patch.object(job, "reflex", first):
+            assert "Budget 42.xlsx in Accounts" in ask("Open Notepad and then search my computer for Budget.xlsx")
+            assert pieces == ["Open Notepad", "search my computer for Budget.xlsx"]
+            with patch.object(files, "filenames", unavailable):
+                assert "off the web" in ask('Open Notepad and then search my computer for "Budget" on Google')
+        backup = ("Budget 42.xlsx.bak", "bak", 300, 1, 1)
+        with patch.object(files, "dirs", {"Accounts": [backup]}):
+            assert "No matching filename" in ask('Search for "Budget 42.xlsx" on my computer')
+            assert "No matching filename" in ask("Search my PC for Budget 42.xlsx.")
+            assert "Budget 42.xlsx.bak" in ask("Search my files for Budget 42")
+        with patch.object(files, "dirs", {"Accounts": [backup, rows[0]]}):
+            hit = ask('Search my computer for "Budget 42.XLSX"')
+            assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
+        with patch.object(files, "dirs", {"Accounts": [("Budget v2.0.xlsx", "xlsx", 300, 1, 1)]}):
+            assert "Budget v2.0.xlsx" in ask('Search my computer for "Budget v2.0"')
+        with patch.object(files, "filenames", unavailable):
+            clause = "search my computer for Private"
+            job.goal = job.spoken = "Open Notepad and then " + clause
+            step = owner.quick(clause, None)
+            assert "Ask to search" in said(lambda: app.serve(dict(step, words="Private"), None))
+            job.goal = job.spoken = 'Type "' + clause + '"'
+            assert "Ask to search" in said(lambda: app.serve(step, None))
+            job.goal = "Open Notepad and then " + clause
+            job.spoken = "Open Notepad user: " + job.goal
+            assert "Ask to search" in said(lambda: app.serve(step, None))
         assert not system.reflex.local_files('"Search my computer for Budget"')
         assert not system.reflex.local_files('Search for "music on my computer" on Google')
         files.dirty.add("changed")

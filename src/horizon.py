@@ -2397,14 +2397,21 @@ def milliseconds(text):
 def timed_position(window, button, field):
     """Only one visible pair, checked again after the click."""
     # Native reads clear old. Browser pages refresh their rows separately.
-    if getattr(window, "partial", False) or (not getattr(window, "url", "") and getattr(window, "old", False)):
+    if getattr(window, "partial", False) or not getattr(window, "read_out", True):
+        return None
+    if not getattr(window, "url", "") and getattr(window, "old", False):
         return None
     controls = {}
     for i, row in window.rows.items():
         name = batch_name(str(row.get("label") or ""))
         if name not in (button, field):
             continue
-        if name in controls or row.get("id", i) != i or not row.get("enabled") or row.get("is_password"):
+        if row.get("id", i) != i or row.get("is_password"):
+            return None
+        # UIA can expose both the static caption and the Edit it names.
+        if name == field and row.get("role") == "Text" and row.get("value") in (None, ""):
+            continue
+        if name in controls or not row.get("enabled"):
             return None
         if row.get("role") != ("Button" if name == button else "Edit"):
             return None
