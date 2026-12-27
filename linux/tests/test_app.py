@@ -127,6 +127,7 @@ def test_typed(terp):
 
 
 CHESS = "Play chess and tell me who won when I get back"
+CURRENT_GAME = "Finish this game, tell me who won, then open Notes"
 READY = "Chess report ready. Say “I’m back”."
 
 
@@ -188,7 +189,8 @@ def test_only_the_owners_next_answer_can_continue_a_chess_report(terp, before):
         assert not s.pressed and not brain.freshened and not terp.chess_report
 
 
-@pytest.mark.parametrize("mode", ["browser", "multiple windows", "stop", "unknown result", "no proof"])
+@pytest.mark.parametrize("mode", ["browser", "multiple windows", "stop", "unknown result", "no proof",
+                                  "current game", "current side", "current clear"])
 def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
     from fake import FakeBrain
     from terp.pilot import Pilot as RealPilot
@@ -210,6 +212,8 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
         return d.open(name)
 
     def emit(what, **more):
+        if what == "said" and mode == "current clear":
+            terp.clear_history()  # ahead of publication in the app's queue
         ok = terp.tell(what, **more)
         if what == "said":
             seen.append(terp.state()["line"])
@@ -220,10 +224,26 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
     d.open_focused = focused
     p = RealPilot(d, None, lambda: brain, lambda web: brain, emit=emit)
     p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    if mode == "current side":
+        play_chess(terp)  # the new game supersedes this report even before the answer
     terp.parts.desktop, terp.parts.pilot = d, p
-    terp.said(f"Play chess, tell me the result, then open {app}.")
+    if mode == "current side":
+        s.swap(2, label="White to move")
+        terp.said("Please finish this match. Tell me who won. Then open Notes.")
+        assert until(lambda: p.answering_chess_side("White")) and idle(terp)
+        assert not terp.chess_report
+        assert not s.pressed and not opened and not seen and not brain.asked
+        terp.said("White")
+    elif mode.startswith("current"):
+        terp.said(CURRENT_GAME)
+    else:
+        terp.said(f"Play chess, tell me the result, then open {app}.")
     assert until(lambda: s.pressed) and idle(terp)
     assert s.pressed == [1]
+    assert not terp.chess_report
+    if mode == "current clear":
+        assert not opened and not d.did and "White won" not in repr((seen, terp.v.said, terp.state()))
+        return
     if mode == "unknown result":
         assert not opened and not seen and "verify" in terp.state()["line"]
         return
@@ -319,6 +339,18 @@ def test_queued_return_uses_the_finished_game_without_another_plan(terp):
         release.set()
     assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
     assert terp.pilot.ran == [CHESS]
+
+
+@pytest.mark.parametrize("source", ["you", "codex"])
+def test_a_caller_cannot_claim_the_current_game(terp, source):
+    play_chess(terp)
+    got = []
+    terp.pilot.does[CURRENT_GAME] = chess_report("Black won.")
+    terp.request(CURRENT_GAME, source=source, done=got.append)
+    assert until(lambda: got) and idle(terp)
+    assert terp.chess_report == "White won." and not got[0].on_return
+    for result in ("White won", "Black won"):
+        assert result not in repr((got, terp.v.said, terp.talk_))
 
 
 @pytest.mark.parametrize("source", ["codex", "schedule", "routine"])
