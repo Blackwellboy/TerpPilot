@@ -60,13 +60,23 @@ enum AppleDiagram {
         return true
     }
 
+    private static func requestedTopic(_ goal: String) -> String? {
+        guard goal.count <= 240, goal.rangeOfCharacter(from: .newlines) == nil,
+              let topic = request.full(goal.flat)?.first?.lowercased(), subject.full(topic) != nil,
+              !other.has(topic) else { return nil }
+        return topic
+    }
+
+    static func drawsPassage(_ goal: String) -> Bool {
+        guard let topic = requestedTopic(goal) else { return false }
+        return local.full(topic) != nil
+    }
+
     static func plan(_ prompt: String, generate: (String) async throws -> Draft) async throws -> String? {
         let lines = prompt.components(separatedBy: "\n")
         guard let first = lines.first, first.hasPrefix("Goal: "), let goal = unquote(String(first.dropFirst(6))),
               lines.dropFirst().prefix(while: { !$0.isEmpty }).allSatisfy({ $0.hasPrefix("Recent talk (oldest first): ") }),
-              goal.count <= 240, goal.rangeOfCharacter(from: .newlines) == nil,
-              let topic = request.full(goal.flat)?.first?.lowercased(), subject.full(topic) != nil,
-              !other.has(topic) else { return nil }
+              let topic = requestedTopic(goal) else { return nil }
         func ask(_ text: String) -> String { Step(["do": "ask", "say": text]).description + "\n" }
         let passage: String?
         if local.full(topic) != nil {

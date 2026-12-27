@@ -11,6 +11,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
 
     public init(plans: Bool) { self.plans = plans }
 
+    func drawsPassage(_ goal: String) -> Bool { plans && AppleDiagram.drawsPassage(goal) }
+
     /// Nothing if it can be used, else why not.
     public static var trouble: String? {
         switch SystemLanguageModel.default.availability {

@@ -189,6 +189,13 @@ public final class AXScreen: Screen, @unchecked Sendable {
                                                 "AXCheckBox": .checkbox, "AXRadioButton": .radio, "AXPopUpButton": .popup, "AXMenuButton": .popup, "AXSlider": .slider, "AXIncrementor": .slider, "AXRow": .row,
                                                 "AXMenuItem": .menu, "AXImage": .image, "AXProgressIndicator": .progress, "AXDisclosureTriangle": .button, "AXColorWell": .button, "AXDockItem": .button]
 
+    /// AXHeading can supply its own label or expose it through static text
+    /// children. Only mark the text emitted while walking that subtree.
+    static func markHeading(_ role: String, in rows: inout [Row], from start: Int) {
+        guard role == "AXHeading" else { return }
+        for i in start..<rows.count where rows[i].kind == .text { rows[i].isHeading = true }
+    }
+
     private func number(_ e: AXUIElement) -> Int {
         if let n = numbers[e] { return n }
         numbers[e] = next; next += 1
@@ -255,7 +262,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
             let panel = n.role == "AXSheet" || ["AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog"].contains(n.sub)
             let start = out.count, nativePanel = panel && !web
             if panel { asking = true }
-            defer { if nativePanel { rememberPanel(e, from: start) } }
+            defer {
+                Self.markHeading(n.role, in: &out, from: start)
+                if nativePanel { rememberPanel(e, from: start) }
+            }
             var web = web, clip = clip
             if n.role == "AXWebArea" {
                 web = true
