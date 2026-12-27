@@ -611,11 +611,11 @@ class Privacy:
         import workers                          # here, because it needs more than this file does
         return workers.clear(str(self.host.data), since)
 
-    def agents(self, since):
+    def agents(self, since, *, held=None):
         """What was said to the other AI apps from then on, and what is on its way there."""
         agents = self.host.addons.get("agents")
         if agents:
-            return agents.forget(since)
+            return agents.forget(since, held=held)
         if not since:
             return "", True                     # the full wipe removes both files
         data, done = Path(self.host.data), True
@@ -633,20 +633,28 @@ class Privacy:
                 HermesAdapter(data=data).forget(since)
             except ConnectError:
                 done = False
-        path = data / "agents_open.json"
+        if not done and held is not None:
+            held.append("hermes_chats.json")
+        queued = self._forget_queue(data / "agents_open.json", since)
+        if not queued and held is not None:
+            held.append("agents_open.json")
+        return "", done and queued
+
+    @staticmethod
+    def _forget_queue(path, since):
         try:
             before = os.lstat(path)
             if before.st_file_attributes & 0x400:
-                return "", False
+                return False
             from agents import Agents
             queue = Agents.saved(path)
             if queue is None:
-                return "", False
+                return False
             left = {k: [x for x in queue[k] if x[at] < since] for k, at in (("kept", "at"), ("open", "since"), ("eyes", "at"))}
             if left != queue:
                 now = os.lstat(path)
                 if (before.st_ino, before.st_size, before.st_mtime_ns) != (now.st_ino, now.st_size, now.st_mtime_ns):
-                    return "", False
+                    return False
                 if any(left.values()):
                     pc.keep(path, json.dumps(left, ensure_ascii=False))
                 else:
@@ -654,8 +662,8 @@ class Privacy:
         except FileNotFoundError:
             pass
         except (OSError, Trouble, ImportError):
-            return "", False
-        return "", done
+            return False
+        return True
 
     def gone(self, path):
         """Deletes a file, or a folder with what is in it. Never follows a link out of the folder."""
@@ -692,8 +700,8 @@ class Privacy:
             raise Trouble("nothing was forgotten")
         s = self.host.s
         undated = since < self.began and [n for n in s.notes.all() if n not in s.notes.new]
-        held, (lost, done) = self.lately(since), self.agents(since)
-        held += [] if done else ["saved agent messages or chat references"]
+        held = self.lately(since)
+        lost, _ = self.agents(since, held=held)
         if memory := self.host.addons.get("memory"):
             memory.show()
         if held:

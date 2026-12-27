@@ -134,7 +134,14 @@ def rules():
         check("forget with Agents off keeps just the older Hermes chat", p.agents(now-600)[1] and json.loads(refs.read_bytes())["chats"] == [first])
         check("forget with Agents off removes the last local Hermes reference", p.agents(now-7200)[1] and not refs.exists())
         refs.write_text('{"chats":', "utf-8")
-        check("an unreadable local Hermes list is reported and left intact", not p.agents(now-600)[1] and refs.read_bytes() == b'{"chats":')
+        held = []
+        check("an unreadable local Hermes list is reported and left intact", not p.agents(now-600, held=held)[1] and refs.read_bytes() == b'{"chats":')
+        check("only the unreadable local Hermes list is named", held == [refs.name], held)
+        a.file.write_text('{"kept":')
+        held = []
+        check("both unreadable files are named when neither can be cleared",
+              not p.agents(now-600, held=held)[1] and set(held) == {refs.name, a.file.name}, held)
+        a.file.unlink()
         refs.unlink()
     s.chess_report, s.chess_saved = "Older game", now - 3600
     s.forget_chess(now - 600)

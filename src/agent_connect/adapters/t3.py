@@ -346,7 +346,7 @@ class T3Adapter(Adapter):
                          "status": t.get("status") or "?", "state": self._state(t, t["id"] in stuck),
                          "updated": max(when(x) for x in (said.get("updatedAt"), t.get("latestUserMessageAt"), t.get("latestRunCompletedAt"), t.get("createdAt"))),
                          "steps": t.get("visibleItemCount") or 0, "extra": t.get("worktreePath") or home.get("workspaceRoot") or "",
-                         "place": home.get("title") or "", "by": self._by(t, providers), "_binding": self._binding(t, providers, home),
+                         "place": home.get("title") or "", "by": self._by(t, providers, listing=True), "_binding": self._binding(t, providers, home),
                          "seen": seen, "pulls": pulls[t["id"]], "linked": sorted(linked[t["id"]]), "_project": t.get("projectId") or ""})
             if requests := stuck.get(t["id"]):
                 # Only current blockers, never a history or the original IDs.
@@ -374,13 +374,13 @@ class T3Adapter(Adapter):
         return providers.get((t.get("projectId"), who), providers.get(who))
 
     @staticmethod
-    def _by(t: dict, providers: dict) -> str:
-        """Whose agent works in it, by the names used here."""
+    def _by(t: dict, providers: dict, *, listing: bool = False) -> str:
+        """A disabled instance still owns its history for privacy and panel labels."""
         ident = str((t.get("modelSelection") or {}).get("instanceId") or "")
         who = ident.lower()
         if entry := T3Adapter._instance(t, providers, who):
             configured, enabled, hermes, _ = entry
-            if configured != ident or not enabled:
+            if configured != ident or (not enabled and not listing):
                 return ""
             if hermes:
                 return "hermes"
@@ -454,11 +454,51 @@ class T3Adapter(Adapter):
                 out.append(dict(m, at=it.get("completedAt") or it.get("startedAt") or it.get("updatedAt")))
         return out[-last:]
 
+    def _local_items(self, conv: dict):
+        """Forked threads also show the parent's timeline. It cannot acknowledge a delivery here."""
+        for x in self._transcript(conv):
+            if not isinstance(x, dict) or not isinstance(x.get("item"), dict):
+                raise ConnectError("t3: I could not verify the transcript")
+            item = x["item"]
+            if x.get("visibility") == "local" and x.get("sourceThreadId") == conv["id"] == item.get("threadId"):
+                yield item
+
     def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):
-        """In all of it: a long job leaves thousands of steps behind his message."""
+        """Find the local turn by native id, even after a restart or thousands of steps."""
         if not receipt.get("_destination") or (conv.get("_binding") or [None])[0] != receipt["_destination"]:
             raise ConnectError("t3: the original recipient cannot be verified")
-        return super()._mine(conv, receipt, self.read(conv, last=1_000_000, full=True) if msgs is None else msgs)
+        request, message = receipt.get("requestId"), receipt.get("id")
+        if bool(request) == bool(message):
+            raise ConnectError("t3: the original message cannot be verified")
+        if msgs is None:
+            msgs = []
+            for item in self._local_items(conv):
+                m = self._entry(item, True)
+                if not m and item.get("type") == "user_message":
+                    # Attachment-only messages also start a new turn.
+                    m = dict(role="user", text="", client=item.get("messageId"))
+                if m:
+                    msgs.append(dict(m, _run=item.get("runId"),
+                                     _question=item.get("requestId") if item["type"] == "user_input_request" else None))
+        key, ident = ("_question", request) if request else ("client", message)
+        matches = [i for i, m in enumerate(msgs) if m.get(key) == ident]
+        if not matches:
+            return -1, []  # A queued message may not be visible yet. Never fall back to its text.
+        at = matches[0]
+        run = msgs[at].get("_run")
+        if len(matches) == 1 and run is None and receipt.get("runId"):
+            return -1, []  # T3 can project a queued message before it has a run.
+        if len(matches) != 1 or not isinstance(run, str) or not run.strip() or receipt.get("runId", run) != run:
+            raise ConnectError("t3: I could not verify which run received the message")
+        # Agents.after needs the next user boundary, but nothing written in reply to it.
+        turn = [msgs[at]]
+        for m in msgs[at + 1:]:
+            if m["role"] in ("user", "inbox"):
+                turn.append(m)
+                break
+            if m.get("_run") == run and not m.get("_question"):
+                turn.append(m)
+        return 0, turn
 
     @staticmethod
     def _entry(it: dict, full: bool) -> Optional[dict]:
@@ -489,11 +529,45 @@ class T3Adapter(Adapter):
     def answer(self, conv: dict, receipt: dict) -> dict:
         a = super().answer(conv, receipt)
         t = self._thread(conv)
-        if a["done"] and not a["text"] and t.get("status") == "failed":
+        if (a["done"] and not a["text"] and t.get("status") == "failed"
+                and receipt.get("runId") and t.get("latestRunId") == receipt["runId"]):
             raise ConnectError("t3: it stopped with an error: " + str(t.get("lastError") or "it does not say which").strip()[:200].rstrip("."))
         return a
 
     # ------------------------------------------------------------------ writes
+
+    def _question(self, conv: dict, ask: dict, text: str) -> tuple:
+        """The CLI matches a fixed choice against the entire input. Only a verified choice can lose its frame."""
+        reason = "t3: answer that question in T3 Code"
+        matches = [it for it in self._local_items(conv) if it.get("requestId") == ask["id"]]
+        if len(matches) != 1 or matches[0].get("type") != "user_input_request":
+            raise ConnectError(reason)
+        item = matches[0]
+        run, questions = item.get("runId"), item.get("questions")
+        if (not isinstance(run, str) or not run.strip() or item.get("status") not in ("pending", "waiting", "running")
+                or item.get("questionAnswer") is not None or not isinstance(questions, list) or len(questions) != 1
+                or not isinstance(questions[0], dict)):
+            raise ConnectError(reason)
+        question = questions[0]
+        options = question.get("options")
+        if (not question.get("id") or not question.get("question") or not isinstance(options, list)
+                or type(question.get("allowCustomAnswer", True)) is not bool or type(question.get("multiSelect", False)) is not bool
+                or question.get("multiSelect") and question.get("minSelections", 1) != 1):
+            raise ConnectError(reason)
+        # Like T3's messageAnswer: exact provider values win over trimmed labels.
+        named = set()
+        exact = False
+        for option in options:
+            label = option.get("label") if isinstance(option, dict) else None
+            value = option.get("value", label) if isinstance(option, dict) else None
+            if not isinstance(label, str) or not isinstance(value, str):
+                raise ConnectError(reason)
+            exact = exact or text == value
+            if text.strip() in (label.strip(), value.strip()):
+                named.add(value)
+        if not text.strip() or (not exact and len(named) > 1) or (not named and question.get("allowCustomAnswer") is False):
+            raise ConnectError(reason)
+        return run, exact or bool(named)
 
     def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *,
              cancelled: Optional[Callable[[], bool]] = None) -> dict:
@@ -502,24 +576,36 @@ class T3Adapter(Adapter):
             raise ConnectError("t3: that is not the id of a thread or a project")
         # The CLI treats a pending question as the recipient of this text. Recheck it immediately before writing.
         live = self._thread(conv, writing=True)
-        ask = live.get("pendingRuntimeRequest") or {}
-        if ask.get("userOnly") or ask and not ask.get("id"):
+        ask = dict(live.get("pendingRuntimeRequest") or {})  # Keep the verified id through the transcript read and dispatch.
+        if ask.get("userOnly") or ask and (not isinstance(ask.get("id"), str) or not ask["id"].strip()):
             raise ConnectError("t3: the thread or its question changed. Check it in T3 Code")
+        if ask and ask.get("kind") != "user_input":
+            raise ConnectError("t3: handle that request in T3 Code")
         receipt = receipt_for(text, _destination=conv["_binding"][0])
         if cancelled and cancelled():
             raise ConnectError("Stopped, so nothing was sent.")
-        got = self._t3("thread", "send", conv["id"], "-", text=frame_text(text, sender, note), cancelled=cancelled)
+        wire = frame_text(text, sender, note)
+        if ask:
+            run, literal = self._question(conv, ask, text)
+            if literal:
+                wire = text
+            current = self._thread(conv, writing=True)  # The request may have changed during the transcript read.
+            if current.get("activeRunId") not in (None, run):
+                raise ConnectError("t3: the question changed. Check it in T3 Code")
+            if cancelled and cancelled():
+                raise ConnectError("Stopped, so nothing was sent.")
+        got = self._t3("thread", "send", conv["id"], "-", text=wire, cancelled=cancelled)
         self._last = 0.0, None
         if got.get("threadId") != conv["id"]:
             raise ConnectError(_UNCERTAIN)
-        if got.get("delivery") == "answered":
-            if not ask.get("id") or got.get("requestId") != ask["id"] or ask.get("kind") not in (None, "user_input"):
+        if ask:
+            if got.get("delivery") != "answered" or got.get("requestId") != ask["id"]:
                 raise ConnectError(_UNCERTAIN)
-        elif (got.get("delivery") not in (None, "queued", "started") or not isinstance(got.get("messageId"), str)
-              or not got["messageId"].strip() or ask.get("kind") == "user_input" and self._asks(live)):
+            return dict(receipt, id=None, requestId=ask["id"], runId=run)
+        if (got.get("delivery") not in ("queued", "started") or not isinstance(got.get("messageId"), str)
+                or not got["messageId"].strip() or not isinstance(got.get("runId"), str) or not got["runId"].strip()):
             raise ConnectError(_UNCERTAIN)
-        receipt["id"] = got.get("messageId")
-        return receipt
+        return dict(receipt, id=got["messageId"], runId=got["runId"])
 
     def projects(self, *, fresh: bool = False) -> List[dict]:
         """[{"id", "title", "folder"}]"""
@@ -671,16 +757,14 @@ class T3Adapter(Adapter):
                     or self._provider_key(live, providers) != provider[1]):
                 raise ConnectError(_UNCERTAIN)
             row = next(r for r in self._rows(shell, providers, len(threads)) if r["id"] == ident)
-            messages = [x["item"] for x in self._transcript(row)
-                        if x.get("visibility") == "local" and x.get("sourceThreadId") == ident
-                        and x["item"].get("type") == "user_message" and x["item"].get("runId") == run]
-            if (len(messages) != 1 or messages[0].get("threadId") != ident or messages[0].get("text") != told.strip()
+            messages = [it for it in self._local_items(row) if it.get("type") == "user_message" and it.get("runId") == run]
+            if (len(messages) != 1 or messages[0].get("text") != told.strip()
                     or not isinstance(messages[0].get("messageId"), str) or not messages[0]["messageId"].strip()):
                 raise ConnectError(_UNCERTAIN)
             check()
         except (ConnectError, StopIteration, KeyError, TypeError, AttributeError):
             raise ConnectError(_UNCERTAIN) from None
-        receipt.update(id=messages[0]["messageId"], _destination=row["_binding"][0])
+        receipt.update(id=messages[0]["messageId"], runId=run, _destination=row["_binding"][0])
         return dict(row, receipt=receipt)
 
     def _model(self, project: str, want: Optional[str], shell: dict, providers: dict, default: Optional[dict]) -> tuple:

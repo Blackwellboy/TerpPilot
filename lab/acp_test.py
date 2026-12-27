@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -47,6 +48,16 @@ def helper(mode):
     denied = False
     while True:
         req = receive()
+        if mode == "early-stop":
+            if req["method"] == "session/new":
+                sent = Path(req["params"]["cwd"]) / "prompt-sent"
+                send(id=req["id"], result=SESSION)
+            elif req["method"] == "session/prompt":
+                sent.touch()
+                send(id=req["id"], result={"stopReason": "end_turn"})
+            else:
+                assert req == dict(jsonrpc="2.0", method="session/cancel", params=SESSION)
+            continue
         number, method = req["id"], req["method"]
         if method == "session/list":
             send(id=number, result={"denialReceived": denied})
@@ -128,6 +139,37 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ConnectError, "permission"):
             wire.rpc("permission", SESSION)
         self.assertEqual(wire.rpc("session/list", {}), {"denialReceived": True})
+
+    def test_stop_that_gets_to_the_pipe_first_prevents_the_prompt(self):
+        from agent_connect.adapters.hermes import HermesAdapter
+
+        work = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH))).resolve()
+        ready, cancelled, done = threading.Event(), threading.Event(), threading.Event()
+        wire = self.start("early-stop")
+        rpc, notify = wire.rpc, wire.notify
+
+        def paused(method, *args, **kwargs):
+            if method != "session/prompt":
+                return rpc(method, *args, **kwargs)
+            ready.set()  # The adapter has checked the turn. No bytes have been queued.
+            self.assertTrue(cancelled.wait(5))
+            try:
+                return rpc(method, *args, **kwargs)
+            finally:
+                done.set()
+
+        def stop(method, params):
+            notify(method, params)
+            cancelled.set()
+            self.assertTrue(done.wait(5))  # No timeout or fallback kill to mask a late send.
+
+        wire.rpc, wire.notify = paused, stop
+        app = HermesAdapter(home=work, argv=["test"], factory=lambda *a, **k: wire)
+        self.addCleanup(app.close)
+        chat = app.new("Update the fixture", cwd=work, wait=False)
+        self.assertTrue(ready.wait(5))
+        self.assertTrue(app.cancel(chat))
+        self.assertFalse((work / "prompt-sent").exists())
 
     def test_cancel_during_prompt(self):
         wire, ready, results = self.start(), threading.Event(), []

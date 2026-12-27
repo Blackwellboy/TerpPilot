@@ -98,6 +98,12 @@ def way(at, said):
     return dict(said=said, place="notepad", worked=1, failed=0, last=at, path=[dict(role="Button", name=said, on=True)], shows=[])
 
 
+def hermes_refs(data, entries):
+    chats = [dict(id=str(i), title=title, cwd=str(data), binding=f"local-{i}", updated=at)
+             for i, (at, title) in enumerate(entries)]
+    return put(data / "hermes_chats.json", json.dumps(dict(profile=str(data / "profile"), chats=chats), indent=2))
+
+
 def used(name, began=NOON - 3 * HOUR, spoke=NOON - 20 * MINUTE, more=False):
     """Everything that is in data/: things from before, with OLD in them, and from the last half hour, with NEW. more: also what does not go by time. That says neither."""
     data = OUT / name / "data"; clock[0], old, new, yesterday = NOON, NOON - 2 * HOUR, NOON - 10 * MINUTE, NOON - 20 * HOUR
@@ -107,6 +113,8 @@ def used(name, began=NOON - 3 * HOUR, spoke=NOON - 20 * MINUTE, more=False):
         file = file.replace("*", "4f")
         if file == "agents_open.json":          # a disabled agent can still have a queue on disk
             put(data / file, json.dumps(dict(kept=[dict(at=old, app="editor", name="note", id="earlier", answer=None, text="his message")], open=[]), indent=2))
+        elif file == "hermes_chats.json":       # no recent chat here, even the formatting must survive
+            hermes_refs(data, [(old, "Earlier")])
         elif file == "habits.new":              # an unfinished save from before the cutoff must also survive byte for byte
             put(data / file, f"his {file}", old)
         elif "." in file or file in ("learned", "port"): put(data / file, f"his {file}")
@@ -183,7 +191,13 @@ s.file.write(line(NOON, "after")); s.file.flush(); check("the log that is open g
 was = all_of(s.data.parent); s.file.close(); s.file = None; clock[0] += HOUR + 1; say(s, "forget the last ten minutes"); now = all_of(s.data.parent); check("said when nothing has happened since: nothing changes", was == now, other(was, now))
 s.p.fresh = None; privacy.Privacy.fresh(s.p, s); check("the models that heard it are closed", s.host.minds["fast"].real is None and "mind" in s.seen and "renewed" in s.seen, s.seen)
 
-s = used("today"); told = say(s, "forget today"); now = all_of(s.data)
+s = used("today")
+midnight = NOON - 15 * HOUR
+refs = hermes_refs(s.data, [(midnight - 1, OLD), (midnight, NEW), (midnight + 1, NEW)])
+earlier = json.loads(refs.read_bytes())["chats"][0]
+told = say(s, "forget today"); now = all_of(s.data)
+check("with Agents off only the Hermes reference from before midnight remains",
+      json.loads(refs.read_bytes()) == dict(profile=str(s.data / "profile"), chats=[earlier]))
 check("forget today: both the word and what was before noon are gone, and yesterday is whole", traces(now) == [] and words_of(now) == ["a0", "a2", "f0", "l0", "l1", "m0", "p0", "w0", "y1", "y2"], (traces(now), words_of(now)))
 check("what it remembered before its last start has no date: that stays, and he is told", "no date" in told and OLD + " m0" in (s.data / "memory.md").read_text("utf-8"), told); s.file.close()
 put(s.data / "calls/m.jsonl", "".join(line(NOON - 15 * HOUR + x, y) for x, y in ((-1, "before"), (0, "midnight"), (1, "after")))); s.file = None; say(s, "forget today")
