@@ -227,8 +227,8 @@ def note_planner(history_only=False):
     goal = "Use my OneNote notes, not my Obsidian notes"
     secret, allowed, ordinary = "VAULT_BODY_3259", "ALLOWED_BODY_8126", "EDITOR_BODY_2754"
 
-    def case(name, first, step=None, replace=False, request=goal, expected=(), history=None, handoff=None):
-        reads = []
+    def case(name, first, step=None, replace=False, request=goal, expected=(), history=None, handoff=None, correction=None):
+        reads, peeked = [], []
 
         class Window(rig.Native):
             def read(self):
@@ -241,7 +241,7 @@ def note_planner(history_only=False):
             return Window(dict(role="Text", label=body), text=body, title=app, url="", app=row["app_name"], at=row)
 
         windows = {1: make(1, "Editor", ordinary), 2: make(2, "OneNote", allowed), 3: make(3, "Obsidian", secret)}
-        if not history and not handoff and request != "What is this?":
+        if not history and not handoff and not correction and request != "What is this?":
             windows[3].at["title"] = "Obsidian " + secret
         front = windows[first]
         by_id = {w.at["window_id"]: w for w in windows.values()}
@@ -263,6 +263,11 @@ def note_planner(history_only=False):
                 return [dict(do="think", needs="nothing")]
             if history:
                 follow.append((prompt, tuple(p.brain.prompts[:-1])))
+            if correction and peeked:
+                follow.append((p.brain, prompt))
+                if correction == "retry" and len(follow) == 1:
+                    raise RuntimeError("planner unavailable after the correction")
+                return [dict(do="ask", say="What else?")]
             if step and len(brain.prompts) == 1:
                 if replace:
                     # A near window number still exists but now belongs to a different process.
@@ -279,12 +284,37 @@ def note_planner(history_only=False):
         h.across = Across(h)
         h.across.more = lambda *args, **kw: ""
         h.owner = lambda do: h.across if do in h.across.DO else None
-        if history or handoff:
+        if history or handoff or correction:
             def renew():
                 p.brain.close()
                 p.brain, p.sent = Planner(plan), 0
                 return True
             p.renew = renew
+        if correction:
+            from across import note_apps, omitted_notes
+            def late():
+                if peeked:
+                    return None
+                if not any(secret in report for report in getattr(p, "told", ())):
+                    return ""
+                # Only change the request once the real peek has already returned its report.
+                peeked.append(secret in reads)
+                reads.clear()
+                return request
+            spare = Planner(plan)
+            p.mend = lambda error: spare
+            got = p.run("Use my notes to answer this", front, 4, d, late=late)
+            excluded = correction != "ordinary"
+            seen = [secret in text for _, text in follow]
+            carried = any(secret in report for report in p.came + p.told)
+            check(name, peeked == [True] and p.goal == request and got["status"] == "ask" and got["say"] == "What else?"
+                  and not note_apps(request) and omitted_notes(request) == ({"obsidian.exe"} if excluded else set())
+                  and seen == [not excluded] * (2 if correction == "retry" else 1) and carried == (not excluded)
+                  and all(request in text and (not excluded or planner is not brain) for planner, text in follow)
+                  and (correction != "retry" or follow[-1][0] is spare)
+                  and (not excluded or secret not in reads),
+                  dict(peeked=peeked, seen=seen, carried=carried, reads=reads, retry=len(spare.prompts), status=got["status"]))
+            return
         if handoff:
             import app
             from unittest.mock import patch
@@ -358,6 +388,11 @@ def note_planner(history_only=False):
     case("ordinary follow-up keeps the conversation", 1, request="Use my OneNote notes to answer this", history="ordinary")
     if history_only:
         return
+    corrected = "Use my notes to answer this, but not my Obsidian notes"
+    case("exclusion after peek drops the pending report", 1, dict(do="peek", window=3), request=corrected, correction="immediate")
+    case("retry after a late exclusion cannot recover the peek", 1, dict(do="peek", window=3), request=corrected, correction="retry")
+    case("a longer request without an exclusion keeps the peek", 1, dict(do="peek", window=3),
+         request="Use my notes to answer this in one sentence", correction="ordinary")
     case("ordinary OneNote peek reaches the thinker", 1, request="Use my OneNote notes to answer this", handoff="ordinary")
     case("excluding Obsidian preserves a OneNote peek", 1, handoff="excluded")
     case("a corrected source carries only the allowed note to the thinker", 1, handoff="corrected")
