@@ -49,6 +49,7 @@ struct Preferences: Codable, Equatable {
     var speechServer = SpeechServerConfig()
     var shortcut = 0
     var penShortcut: Int? = nil         // nil: first free key in Shortcut.pens (⌃⌥D first)
+    var vocabulary = DictationVocabulary()
     var bar = false                     // stays on screen while Terp is asleep
     var spot: Spot?                     // where the user dragged it
     var wake = false                    // waits for "Hey Terp", with the microphone open
@@ -75,6 +76,7 @@ struct Preferences: Codable, Equatable {
         get(.liveVoice, &liveVoice)
         get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.voiceProcessing, &voiceProcessing); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
         get(.buttonApprovals, &buttonApprovals)
+        get(.vocabulary, &vocabulary)
         // A missing preference keeps Automatic. A malformed choice must not claim a different microphone key.
         do { penShortcut = try c.decodeIfPresent(Int.self, forKey: .penShortcut) }
         catch { penShortcut = -1 }

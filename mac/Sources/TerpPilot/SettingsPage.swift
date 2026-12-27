@@ -96,6 +96,12 @@ struct SettingsPage: View {
                         ForEach(Shortcut.pens.indices, id: \.self) { Text(Shortcut.pens[$0].name).tag(Optional($0)) }
                     }.labelsHidden().fixedSize()
                 }
+                Line(title: ui("Dictation vocabulary", "Vocabulaire de dictée"), about: ui("Opt-in names and words for \(terp.prefs.language.english). Improves on-device recognition and fixes spellings in dictated text without changing commands or approvals.", "Ajoutez des noms et des mots pour la dictée. Les corrections ne modifient ni les commandes ni les approbations.")) {
+                    Toggle(ui("Dictation vocabulary", "Vocabulaire de dictée"), isOn: $terp.prefs.vocabulary.enabled).labelsHidden().toggleStyle(Switch())
+                }
+                if terp.prefs.vocabulary.enabled {
+                    DictationVocabularyEditor(terp: terp)
+                }
                 Line(title: ui("Start with a phrase", "Démarrage par phrase"), about: ui("Say “\(Wake.phrase), open YouTube”, without a key. The microphone is then open all the time, and the bar and the menu bar show it. It is closed while the screen is locked and while the Mac sleeps, and Terp does not listen while it speaks. Voices become text on this Mac only. What does not follow the phrase is forgotten within seconds, never saved and never sent. Anybody near your Mac can say it, and it takes some battery.", "Dites « \(Wake.phrase), ouvre YouTube », sans toucher au clavier. Le micro reste alors ouvert en permanence, et la barre comme la barre des menus l’indiquent. Il est fermé lorsque l’écran est verrouillé et lorsque le Mac est en veille, et Terp n’écoute pas pendant qu’il parle. Les voix ne deviennent du texte que sur ce Mac. Ce qui ne suit pas la phrase est oublié en quelques secondes, jamais enregistré ni envoyé. Toute personne proche de votre Mac peut la prononcer, et cela consomme un peu de batterie.")) {
                     Toggle(ui("Start with a phrase", "Démarrage par phrase"), isOn: Binding(get: { terp.prefs.wake }, set: { on in terp.prefs.wake = on; if on, !terp.permits.mic { terp.permits.askMic() } })).labelsHidden().toggleStyle(Switch())
                 }
@@ -606,6 +612,65 @@ private struct ReplyServerSettings: View {
                 note = ui("Could not list voices. Check the reply server address and key, or enter a voice name manually.", "Impossible de lister les voix. Vérifiez l'adresse et la clé du serveur de réponses, ou saisissez un nom de voix manuellement.")
             }
         }
+    }
+}
+
+/// Opt-in per-language words for on-device recognition hints and dictation-only spelling fixes.
+struct DictationVocabularyEditor: View {
+    var terp: Assistant
+    @State private var term = ""
+    @State private var spoken = ""
+    @State private var wrong: String?
+
+    private var language: Tongue { terp.prefs.language }
+    private var entries: [DictationVocabulary.Entry] { terp.prefs.vocabulary.entries(for: language) }
+
+    private func add() {
+        guard !term.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        wrong = terp.addVocabulary(term: term, spoken: spoken)
+        if wrong == nil { term = ""; spoken = "" }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !entries.isEmpty {
+                HStack {
+                    Text("\(language.english) list (\(entries.count))")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Look.dim)
+                    Spacer()
+                    Button("Clear") { terp.clearVocabulary(); wrong = nil }
+                        .buttonStyle(Pill(tall: 26))
+                        .accessibilityLabel("Clear \(language.english) dictation vocabulary")
+                }
+                ForEach(entries) { entry in
+                    Line(title: entry.term,
+                         about: entry.spoken.isEmpty
+                            ? "Recognition hint only"
+                            : "Replaces “\(entry.spoken)” in dictated text") {
+                        Button("Remove") { terp.removeVocabulary(entry.id) }
+                            .buttonStyle(Pill(tall: 28))
+                            .accessibilityLabel("Remove \(entry.term)")
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Box(text: $term, hint: "Word or name (e.g. BigQuery)")
+                    .accessibilityLabel("Vocabulary word or name")
+                    .onSubmit(add)
+                Box(text: $spoken, hint: "Heard as, optional (e.g. big query)")
+                    .accessibilityLabel("Optional misheard phrase to replace")
+                    .onSubmit(add)
+                Button("Add", action: add)
+                    .buttonStyle(Pill())
+                    .disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Text(wrong ?? "Saved per language and used on this Mac only. Leave “Heard as” blank to add a recognition hint without rewriting text.")
+                .font(.system(size: 13))
+                .foregroundStyle(wrong == nil ? Look.dim : Look.red)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: language) { wrong = nil }
     }
 }
 

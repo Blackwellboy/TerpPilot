@@ -175,6 +175,7 @@ public final class Ears: @unchecked Sendable {
         lock.withLock {
             guard !live else { return }
             closeLocked()
+            sessionTongue = _tongue
             live = true; failed = false; accepting = true; answering = false
             self.warming = warming
             stream = UUID()
@@ -191,7 +192,7 @@ public final class Ears: @unchecked Sendable {
         return stream
     }
     var lastObservation: Observation? { lock.withLock { observing } }
-    var recognitionHints: [String] { lock.withLock { hints } }
+    var recognitionHints: [String] { lock.withLock { combinedHintsLocked() } }
     func pretendHintSink(initial: [String], apply: @escaping @Sendable ([String]) async throws -> Void) -> Task<Void, Never>? {
         lock.withLock {
             attachHintsLocked(initial: initial, apply: apply)
@@ -266,7 +267,7 @@ public final class Ears: @unchecked Sendable {
 
     private func failLocked(_ reason: String, during id: UInt64) {
         guard sessionID == id, !failed else { return }
-        failed = true; borrowed = nil; accepting = false; answerKey = false; warming = false; restartInput = nil
+        failed = true; borrowed = nil; accepting = false; answerKey = false; warming = false; restartInput = nil; clearingVocabulary = nil
         preRoll.removeAll(); invalidateBatch()
         Task { @MainActor [weak self] in
             guard let self, self.lock.withLock({ self.sessionID == id && self.failed }) else { return }
@@ -278,8 +279,9 @@ public final class Ears: @unchecked Sendable {
     private struct Piece { let raw: String, text: String, start: CMTime, end: CMTime }          // as it was heard, and what of it was not dealt with yet
     private var kept: [Piece] = [], seen: [Piece] = [], from = CMTime.zero, hard = CMTime.zero, clock = CMTime.zero, told = CMTime.zero, _muted = false, cuts = 0, telling = Telling()
     private var line: Task<Void, Never>?, watch: NSObjectProtocol?
-    private var hints: [String] = [], hintRequest: UUID?, hintUpdate: Task<Void, Never>?
+    private var hints: [String] = [], vocabulary = DictationVocabulary(), hintRequest: UUID?, hintUpdate: Task<Void, Never>?
     private var hintSink: (@Sendable ([String]) async throws -> Void)?
+    private var clearingVocabulary: UUID?
     private var speechServer = SpeechServerConfig(), speechServerKey = ""
     private var batching = false, remoteAllowed = false, accepting = true
     private var delivered: [(end: CMTime, text: String, onset: Observation?)] = []
@@ -315,12 +317,15 @@ public final class Ears: @unchecked Sendable {
         get { lock.withLock { _muted } }
         set {
             lock.withLock {
+                guard _muted != newValue else { return }
+                let before = combinedHintsLocked()
                 _muted = newValue
                 if newValue {
                     answerKey = false; preRoll.removeAll()
                     if batching { invalidateBatch() }
                     else { forgetWindowLocked() }
                 }
+                refreshVocabularyLocked(from: before)
             }
             if newValue { levels.rest() }
         }
@@ -330,7 +335,7 @@ public final class Ears: @unchecked Sendable {
 
     /// A live wake call may already have a correction on its way to the main actor.
     private var pendingSpeechLocked: Bool {
-        !_muted && (pending?.text.isEmpty == false || transcribingLocked)
+        !_muted && (pending?.text.isEmpty == false || transcribingLocked || (clearingVocabulary != nil && !preRoll.isEmpty))
     }
     public var pendingSpeech: Bool { lock.withLock { pendingSpeechLocked } }
 
@@ -357,14 +362,30 @@ public final class Ears: @unchecked Sendable {
         self.localOverride = local
     }
 
-    private func local(_ samples: [Float]) async throws -> String {
-        if let localOverride { return try await localOverride(samples) }
-        return try await Self.recognizeOnMac(samples, tongue: tongue)
+    private func local(_ utterance: Utterance) async throws -> String {
+        if let localOverride { return try await localOverride(utterance.samples) }
+        let context = localContext(capturedWhileDictating: utterance.window != nil)
+        return try await Self.recognizeOnMac(utterance.samples, tongue: context.language, hints: context.hints)
     }
 
-    private var _tongue = Tongue.en
+    // A queued command can reach local fallback after dictation starts.
+    func localContext(capturedWhileDictating: Bool) -> (language: Tongue, hints: [String]) {
+        lock.withLock { (sessionTongue, capturedWhileDictating ? personalHintsLocked() : []) }
+    }
+
+    private var _tongue = Tongue.en, sessionTongue = Tongue.en
     /// Counts from the next time the microphone opens.
-    public var tongue: Tongue { get { lock.withLock { _tongue } } set { lock.withLock { _tongue = newValue } } }
+    public var tongue: Tongue {
+        get { lock.withLock { _tongue } }
+        set {
+            lock.withLock {
+                guard _tongue != newValue else { return }
+                let before = combinedHintsLocked()
+                _tongue = newValue
+                refreshVocabularyLocked(from: before)
+            }
+        }
+    }
 
     /// Nothing if macOS cannot hear that language here. Never another language instead.
     public static func locale(_ t: Tongue = .en) async -> Locale? {
@@ -419,14 +440,14 @@ public final class Ears: @unchecked Sendable {
     }
 
     private func listen(for sid: UInt64) async throws -> AVAudioFormat {
-        let tongue = tongue
+        guard let tongue = lock.withLock({ sid == sessionID && !failed ? sessionTongue : nil }) else { throw CancellationError() }
         try await Self.prepare(tongue)
         guard current(sid), !Task.isCancelled else { throw CancellationError() }
         guard let l = await Self.locale(tongue) else { throw Down("\(tongue.english) speech is not available on this Mac.") }
         let t = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         let a = SpeechAnalyzer(modules: [t], options: .init(priority: sieve == nil ? .userInitiated : .utility, modelRetention: .processLifetime))
         guard let f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else { throw Down("The speech model did not load.") }
-        guard let initial = lock.withLock({ sid == sessionID && !failed ? hints : nil }) else { throw CancellationError() }
+        guard let initial = lock.withLock({ sid == sessionID && !failed ? combinedHintsLocked() : nil }) else { throw CancellationError() }
         try? await a.setContext(Self.context(initial))
         do {
             try await a.prepareToAnalyze(in: f)
@@ -670,7 +691,11 @@ public final class Ears: @unchecked Sendable {
             let now = max(clock, told); from = max(from, min(place ?? now, now)); preRoll.removeAll(); invalidateBatch()
             kept = place == nil ? [] : kept.compactMap { p in left(p.raw, p.start, p.end, true).map { Piece(raw: p.raw, text: $0, start: p.start, end: p.end) } }
             if let i = seen.lastIndex(where: { $0.end <= from }), i > 0 { seen.removeFirst(i) }
-            if question || answered { hard = from; answering = question; answerKey = false }
+            if question || answered {
+                let before = combinedHintsLocked()
+                hard = from; answering = question; answerKey = false
+                refreshVocabularyLocked(from: before)
+            }
             let rest = telling.cut(kept.map(\.text).joined().flat)
             pending = rest.isEmpty ? nil : Receipt(rest, cuts, told, final: true)   // kept only contains final pieces
             return (analyzer, min(from, clock), rest, cuts)
@@ -820,8 +845,10 @@ public final class Ears: @unchecked Sendable {
 
     public func trackField(_ window: (@Sendable (Double) -> Place?)?) {
         lock.withLock {
+            let before = combinedHintsLocked()
             forgetWindowLocked()
             dictationWindow = window
+            refreshVocabularyLocked(from: before)
         }
     }
 
@@ -852,6 +879,9 @@ public final class Ears: @unchecked Sendable {
     private func drain(_ sid: UInt64, endStream: Bool) async -> Bool {
         let warm = lock.withLock { sessionID == sid ? warmTask : nil }
         await warm?.value
+        while let clearing = lock.withLock({ sessionID == sid && !failed && clearingVocabulary != nil ? hintUpdate : nil }) {
+            await clearing.value
+        }
         guard !Task.isCancelled, current(sid) else { return false }
         // Finish admission before taking this barrier. A conversion that
         // began just before key-up gets to publish its last buffer first.
@@ -946,6 +976,44 @@ public final class Ears: @unchecked Sendable {
         }
     }
 
+    /// Opt-in dictation vocabulary. Only words for the selected language reach
+    /// on-device recognition, and never on a wake-phrase listener.
+    @discardableResult public func setVocabulary(_ next: DictationVocabulary) -> Task<Void, Never>? {
+        lock.withLock {
+            guard sieve == nil, vocabulary != next else { return hintUpdate }
+            let before = combinedHintsLocked()
+            vocabulary = next
+            refreshVocabularyLocked(from: before)
+            return hintUpdate
+        }
+    }
+
+    private static func mergeHints(_ primary: [String], _ extra: [String]) -> [String] {
+        guard !extra.isEmpty else { return primary }
+        var seen = Set(primary.map { $0.lowercased() }), out = primary
+        for word in extra where seen.insert(word.lowercased()).inserted {
+            out.append(word)
+        }
+        return out
+    }
+
+    private func personalHintsLocked() -> [String] {
+        guard sieve == nil, live, !_muted, !answering, dictationWindow != nil, _tongue == sessionTongue else { return [] }
+        return vocabulary.hints(for: sessionTongue)
+    }
+
+    private func combinedHintsLocked() -> [String] {
+        Self.mergeHints(hints, personalHintsLocked())
+    }
+
+    private func refreshVocabularyLocked(from before: [String]) {
+        guard live, !failed, !batching, sieve == nil else { return }
+        let after = combinedHintsLocked()
+        guard before != after else { return }
+        let removing = !Set(before).isSubset(of: Set(after))
+        applyHintsLocked(mandatory: removing, bufferAudio: removing)
+    }
+
     /// Keep the call open, but retire the old window and any lookup still
     /// reading it. Restore the built-in words after an in-flight setContext.
     @discardableResult public func revokeHints() -> Task<Void, Never>? {
@@ -954,7 +1022,7 @@ public final class Ears: @unchecked Sendable {
             hintRequest = nil
             if !hints.isEmpty {
                 hints = []
-                applyHintsLocked()
+                applyHintsLocked(mandatory: true)
             }
             return hintUpdate
         }
@@ -963,27 +1031,53 @@ public final class Ears: @unchecked Sendable {
     /// A screen read can finish between setContext and installing the analyzer.
     private func attachHintsLocked(initial: [String], apply: @escaping @Sendable ([String]) async throws -> Void) {
         hintSink = apply
-        if initial != hints { applyHintsLocked() }
+        let current = combinedHintsLocked()
+        if initial != current {
+            let removing = !Set(initial).isSubset(of: Set(current))
+            applyHintsLocked(mandatory: removing, bufferAudio: removing)
+        }
     }
 
-    private func applyHintsLocked() {
+    private func applyHintsLocked(mandatory: Bool = false, bufferAudio: Bool = false) {
         guard let apply = hintSink else { return }
-        let previous = hintUpdate, sid = sessionID, names = hints
+        let previous = hintUpdate, sid = sessionID, names = combinedHintsLocked()
+        let clearing = bufferAudio ? UUID() : nil
+        if let clearing { clearingVocabulary = clearing }
         hintUpdate = Task { [weak self] in
             await previous?.value
-            guard let self, !Task.isCancelled, self.lock.withLock({
-                self.sessionID == sid && !self.failed && (names.isEmpty || self.hints == names)
+            guard let self, (mandatory || !Task.isCancelled), self.lock.withLock({
+                self.sessionID == sid && !self.failed && (mandatory || self.combinedHintsLocked() == names)
             }) else { return }
-            do { try await apply(names) }
-            catch {
+            do {
+                try await apply(names)
+                if let clearing { self.resumeAfterClear(clearing, session: sid) }
+            } catch {
                 // Adding names is optional. Clearing them is mandatory, even
                 // with a newer read already queued behind this one.
-                if names.isEmpty {
-                    self.failed("I couldn't clear the previous window's speech hints. Please start a new call.", during: sid)
+                if mandatory {
+                    self.failed("I couldn't clear the previous speech hints. Please start a new call.", during: sid)
                 }
             }
         }
     }
+
+    // Keep the beginning of a command or answer while Apple removes the
+    // previous dictation context. Only the latest clear can release it.
+    private func resumeAfterClear(_ clearing: UUID, session sid: UInt64) {
+        lock.withLock {
+            guard sessionID == sid, clearingVocabulary == clearing else { return }
+            clearingVocabulary = nil
+            // During warmup install() owns the unconverted pre-roll. Once
+            // installed, deliver() queues only converted, owned buffers.
+            guard !warming else { return }
+            defer { preRoll.removeAll() }
+            guard !failed, !_muted, let feed else { return }
+            for sample in preRoll where sample.age == cuts {
+                sendLocked(sample.audio, to: feed, sight: sample.sight)
+            }
+        }
+    }
+
     private static func context(_ names: [String]) -> AnalysisContext {
         let c = AnalysisContext()
         c.contextualStrings[.general] = ["Terp", "TerpPilot", "Safari", "Finder", "Xcode", "Excalidraw", "GitHub", "YouTube", "Codex", "Claude"] + names
@@ -1004,18 +1098,29 @@ public final class Ears: @unchecked Sendable {
         guard out.frameLength > 0 else { return }
         lock.withLock {
             guard sid == sessionID, !failed, !_muted, age == cuts else { return }
-            let start = clock
-            clock = clock + CMTime(value: CMTimeValue(out.frameLength), timescale: CMTimeScale(f.sampleRate))
-            if let sight, sight.id == trackingID, !chosen || partial {
-                if let last = spans.last, last.end == start, last.window == sight.window {
-                    spans[spans.count - 1].end = clock
-                } else {
-                    if spans.count == 96 { spans.removeFirst() }
-                    spans.append(Span(start: start, end: clock, window: sight.window))
+            if clearingVocabulary != nil {
+                guard preRoll.count < 300 else {
+                    return failLocked("Speech took too long to update. Please try again.", during: sid)
                 }
+                preRoll.append((out, age, sight))
+                return
             }
-            put.yield(AnalyzerInput(buffer: out))
+            sendLocked(out, to: put, sight: sight)
         }
+    }
+
+    private func sendLocked(_ out: AVAudioPCMBuffer, to put: AsyncStream<AnalyzerInput>.Continuation, sight: Sight?) {
+        let start = clock
+        clock = clock + CMTime(value: CMTimeValue(out.frameLength), timescale: CMTimeScale(out.format.sampleRate))
+        if let sight, sight.id == trackingID, !chosen || partial {
+            if let last = spans.last, last.end == start, last.window == sight.window {
+                spans[spans.count - 1].end = clock
+            } else {
+                if spans.count == 96 { spans.removeFirst() }
+                spans.append(Span(start: start, end: clock, window: sight.window))
+            }
+        }
+        put.yield(AnalyzerInput(buffer: out))
     }
 
     private func meter(_ b: AVAudioPCMBuffer, tracking: Bool) -> Float {
@@ -1172,11 +1277,11 @@ public final class Ears: @unchecked Sendable {
                         }) else { return }
                         onServerNotice("The speech server failed. Using Apple speech recognition for now.", age)
                         try Task.checkCancellation()
-                        text = try await local(samples)
+                        text = try await local(utterance)
                     }
                 } else {
                     try Task.checkCancellation()
-                    text = try await local(samples)
+                    text = try await local(utterance)
                 }
                 let clean = text.flat
                 guard !Words.clean(clean).isEmpty else {
@@ -1228,7 +1333,7 @@ public final class Ears: @unchecked Sendable {
 
     /// A finite local transcription has its own analyzer. It never installs a microphone tap,
     /// changes the streaming reader, or reports the previous call's audio to the next one.
-    private static func recognizeOnMac(_ samples: [Float], tongue: Tongue) async throws -> String {
+    private static func recognizeOnMac(_ samples: [Float], tongue: Tongue, hints: [String] = []) async throws -> String {
         try await prepare(tongue)
         try Task.checkCancellation()
         let unavailable = Down("Apple speech recognition is unavailable.")
@@ -1243,6 +1348,7 @@ public final class Ears: @unchecked Sendable {
         let t = SpeechTranscriber(locale: language, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
         let a = SpeechAnalyzer(modules: [t], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
         guard let f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else { throw unavailable }
+        if !hints.isEmpty { try? await a.setContext(Self.context(hints)) }
         var converter: AVAudioConverter?, single: AVAudioConverter?
         let converted: AVAudioPCMBuffer? = src == f ? input : fitBuffer(input, to: f, converter: &converter, single: &single)
         guard let out = converted, out.frameLength > 0 else { throw unavailable }
@@ -1310,6 +1416,7 @@ public final class Ears: @unchecked Sendable {
             // Set this before a single frame can reach the speech server.
             answering = question
             hints = initial
+            sessionTongue = _tongue
             let sid = sessionID
             live = true; failed = false; accepting = true
             return queueLocked {
@@ -1330,7 +1437,7 @@ public final class Ears: @unchecked Sendable {
     private func closeLocked() {
         sessionID &+= 1
         hintRequest = nil; hints = []; hintSink = nil
-        hintUpdate?.cancel(); hintUpdate = nil
+        hintUpdate?.cancel(); hintUpdate = nil; clearingVocabulary = nil
         pendingRestarts = 0; restartInput = nil
         live = false; borrowed = nil; accepting = false; answerKey = false; answering = false
         warming = false; preRoll.removeAll(); batching = false; invalidateBatch()
