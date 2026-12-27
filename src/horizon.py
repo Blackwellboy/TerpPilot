@@ -3100,7 +3100,8 @@ class Progress:
         full history of additions against each field's original prefix. Only
         the hashes and lengths of the additions survive dispatch."""
         checked = {target(window): window}
-        if {name for name, _ in self.field_edits} != self.requested_edits.keys():
+        if (len(self.field_edits) != len(self.requested_edits)
+                or {name for name, _ in self.field_edits} != self.requested_edits.keys()):
             return False
         for (name, where), (field, writes) in self.field_edits.items():
             if len(writes) != self.requested_edits[name]:
@@ -3127,7 +3128,12 @@ class Progress:
                 return False
         return True
 
-    def already_inserted(self, goal, step, prior, pending):
+    @staticmethod
+    def field_labels(rows):
+        # Only remember labels from screens this task already read, never values.
+        return {hash((r.get("role"), batch_name(r["label"]))) for r in rows.values() if r.get("label")}
+
+    def already_inserted(self, goal, step, prior, pending, observed=()):
         key = self.insertion(step, prior)
         if key is None or not re.search(r"\b(?:once|twice)\b", goal, re.I):
             return False
@@ -3136,13 +3142,21 @@ class Progress:
             return False
         if limit == 0:
             return True
+        field = prior[2]
+        if expected:
+            name = field.requested_name(expected)
+            # One named destination has one budget, even across windows and tabs.
+            # An exact label already seen elsewhere wins over a shorter alias.
+            if name != batch_name(field.name) and hash((field.role, name)) in observed:
+                return True
+            if any(label == name and where != prior[0] for label, where in self.field_edits):
+                return True
         # Reserve before dispatch. A selection, an intervening edit or a
         # missed readback must not grant a retry or earn progress.
-        field = prior[2]
         hwnd, pid, tab, url, app = prior[0]
         if url:
             # A temporarily unreadable tab strip cannot identify another
-            # document. Two explicitly selected tabs still get separate edits.
+            # document. A non-specific request can still distinguish two tabs.
             location = hash((hwnd, pid, app, url, field.role, field.name, key[-1]))
             if self.tab_identity.setdefault(location, tab is not None) != (tab is not None):
                 return True
@@ -3159,9 +3173,6 @@ class Progress:
             return True
         if expected:
             self.requested_edits = expected
-            name = field.requested_name(expected)
-            # Two explicit tabs may have the same label. Verify every
-            # destination, even when their row numbers are identical.
             original, writes = self.field_edits.setdefault((name, prior[0]), (field, []))
             if original.control != field.control or len(writes) >= limit:
                 return True

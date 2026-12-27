@@ -3051,8 +3051,18 @@ class TerpPilot:
                 lay[:] = len(self.steps), {int(n) for n in re.findall(r"\d+", said.rpartition(" can be: ")[2])}
             return said
 
+        counted_fields = local and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I)
+        observed_fields = set()
+        which_edit = "I left that field alone. Which window and field should I use, and how many times should I add the text?"
+        if counted_fields:
+            for previous in first_look.values():
+                if previous.snapshot is not None:
+                    observed_fields.update(horizon.Progress.field_labels(previous.rows))
+
         def met(window, here=True):
             """This is how the brain knows it now. here: this is the one it works in."""
+            if counted_fields:
+                observed_fields.update(horizon.Progress.field_labels(window.rows))
             seen = first_look.setdefault(window.at["window_id"], Window(None, 0, 0))
             if seen.snapshot is None:
                 seen.rows, seen.text, seen.ocr, seen.snapshot, seen.url = window.rows, window.text, getattr(window, "ocr", ""), True, getattr(window, "url", "")
@@ -3663,12 +3673,11 @@ class TerpPilot:
                         if guard:
                             guard.fits(step, row, self.window, self.form)
                         already_acted, acted, self.goes_on = acted, True, late
-                        counted_edit = (progress and not game and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
-                                        and re.search(r"\b(?:once|twice)\b", horizon.QUOTED.sub("text", goal), re.I))
+                        counted_edit = counted_fields and not game and (step["do"] == "type" or step["do"] == "set" and step.get("add"))
                         prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_edit else None
-                        if prior and progress.already_inserted(goal, step, prior, actions):
+                        if prior and progress.already_inserted(goal, step, prior, actions, observed_fields):
                             self.drop()
-                            return finish("ask", "I stopped before repeating that edit. Should I add the text again?")
+                            return finish("ask", which_edit)
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
                         if tapped and len(self.steps) == had:
                             source_square, before_square = tapped, horizon.board_text(self.window)
@@ -3725,8 +3734,8 @@ class TerpPilot:
                             def reserve_set(resolved):
                                 nonlocal prior
                                 prior = progress.before(self.window, resolved, goal, mode)
-                                if not prior or progress.already_inserted(goal, resolved, prior, actions):
-                                    raise small.Which("I stopped before repeating that edit. Should I add the text again?")
+                                if not prior or progress.already_inserted(goal, resolved, prior, actions, observed_fields):
+                                    raise small.Which(which_edit)
                             pin["before_setting"] = reserve_set
                         elif counted_edit:
                             # Tab and clicks can change focus after the planner's view.
@@ -3734,8 +3743,8 @@ class TerpPilot:
                             def reserve(i, focused):
                                 nonlocal prior
                                 prior = horizon.target(self.window), "type", horizon.EditTarget.read(self.window, i, focused)
-                                if progress.already_inserted(goal, step, prior, actions):
-                                    raise small.Which("I stopped before repeating that edit. Should I add the text again?")
+                                if progress.already_inserted(goal, step, prior, actions, observed_fields):
+                                    raise small.Which(which_edit)
                             pin["before_typing"] = reserve
                         try:
                             self.act(step, self.window, meant, **pin)
