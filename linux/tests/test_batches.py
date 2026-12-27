@@ -14,10 +14,16 @@ def done(label=None):
     return {"do": "done", "say": "Finished.", "expect": [{"shows": label} if label else {"changed": 0}]}
 
 
-def run(plan, label, goal=GOAL, stop_at=None, button="Adjust", controls=None):
+def run(plan, label, goal=GOAL, stop_at=None, button="Adjust", controls=None, on_touch=None):
     screen = FakeScreen([row(1, "button", button), row(2, "text", label(0))], title="Rendering")
     brain = FakeBrain(*plan)
-    pilot = Pilot(FakeDesktop(screen), None, lambda: brain, lambda web: brain, reflex=None)
+    desktop = FakeDesktop(screen)
+
+    def emit(kind, **details):
+        if kind == "touch" and on_touch:
+            on_touch(screen, desktop)
+
+    pilot = Pilot(desktop, None, lambda: brain, lambda web: brain, reflex=None, emit=emit)
     pilot._settle = lambda: None  # The fake swaps the row synchronously.
 
     def progress(s, button):
@@ -42,6 +48,20 @@ def run(plan, label, goal=GOAL, stop_at=None, button="Adjust", controls=None):
 def test_true_partial_check_cannot_finish_the_batch(initial, partial):
     result, presses, _ = run([[CLICK, LOOK], done(partial)], lambda n: partial if n else initial)
     assert presses == 1 and result.status != "done" and "Finished." not in result.say
+
+
+@pytest.mark.parametrize("label", ["Rendered layers 3/12", "Rendered layers 13/12"])
+@pytest.mark.parametrize("ending", ["done", "answer"])
+def test_incomplete_or_conflicting_count_before_any_press(label, ending):
+    reply = done(label) if ending == "done" else {"do": "answer", "say": "Finished."}
+    result, presses, _ = run([reply], lambda n: label)
+    assert presses == 0 and result.status == "unproven" and "Finished." not in result.say
+
+
+def test_a_scanning_request_checks_scanned_pages():
+    label = "Scanned pages 3/12"
+    result, presses, _ = run([done(label)], lambda n: label, "Finish scanning all 12 pages")
+    assert result.status == "unproven" and presses == 0
 
 
 def test_click_and_changed_in_one_reply_need_the_final_count():
@@ -70,6 +90,58 @@ def test_a_single_reply_cannot_overrun_a_visible_total():
     label = lambda n: f"Rendered layer {11+n} of 12"
     result, presses, _ = run([[CLICK, CLICK, LOOK], done(label(1))], label)
     assert result.status == "done" and presses == 1
+
+
+def test_first_press_reveals_the_total_before_the_second_press():
+    final = "Rendered layers 12/12"
+    result, presses, _ = run([[CLICK, CLICK, LOOK], done(final)], lambda n: final if n else "Ready")
+    assert result.status == "done" and presses == 1
+
+
+@pytest.mark.parametrize("late", ["Rendered layers 3/12", "Rendered layers 13/12", "Ready"])
+def test_the_final_evidence_read_can_withdraw_an_apparent_completion(monkeypatch, late):
+    original = Pilot._missing
+
+    def changed_at_read(self, expect, before):
+        self.screen.swap(2, label=late)
+        return original(self, expect, before)
+
+    monkeypatch.setattr(Pilot, "_missing", changed_at_read)
+    label = lambda n: f"Rendered layers {11+n}/12"
+    result, presses, _ = run([[CLICK, done()]], label)
+    assert presses == 1 and result.status == "unproven" and "Finished." not in result.say
+
+
+@pytest.mark.parametrize("change", ["count", "url", "front", "disabled", "renamed", "duplicate", "partial", "destination", "none"])
+def test_recheck_the_count_and_target_after_highlighting(change):
+    touched = []
+
+    def highlight(screen, desktop):
+        touched.append(change)
+        if change == "count":
+            screen.swap(2, label="Rendered layers 12/12")
+        elif change == "url":
+            screen.url = "fake://other"
+        elif change == "front":
+            desktop.front = FakeScreen(key=2, title="Other")
+        elif change == "disabled":
+            screen.swap(1, enabled=False)
+        elif change == "renamed":
+            screen.swap(1, label="Publish")
+        elif change == "partial":
+            screen.partial = True
+        elif change == "duplicate":
+            screen.rows.append(row(1, "button", "Adjust"))
+        elif change == "destination":
+            screen.swap(1, url="fake://other")
+
+    label = lambda n: f"Rendered layers {11+n}/12"
+    result, presses, _ = run([[CLICK, LOOK], done(label(1))], label, on_touch=highlight)
+    assert touched
+    if change == "none":
+        assert presses == 1 and result.status == "done"
+    else:
+        assert presses == 0 and result.status in ("unproven", "stopped")
 
 
 def test_a_counter_does_not_authorize_a_different_control():

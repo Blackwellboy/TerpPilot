@@ -6,7 +6,7 @@ from . import fields
 # Only direct, single jobs. A number in a title, search or quoted instruction
 # is not a request to keep working. No inference from page or selection numbers.
 _JOB = re.compile(r"(?:please )?(?:(?:can|could|would|will) you (?:please )?)?"
-                  r"(?:(?:finish|continue|keep) )?(render|scan|review)(?:ing)? "
+                  r"(?:(?:finish|continue|keep) )?(render(?:ing)?|scan(?:ning)?|review(?:ing)?) "
                   r"(?:all (?:of )?)?(?:the )?([1-9][0-9]{0,7}) (layer|frame|page|row|file|document)s?[.!?]?")
 _RESULT = {"render": "rendered", "review": "reviewed", "scan": "scanned"}
 
@@ -16,7 +16,8 @@ class Batch:
     def start(cls, goal, screen):
         match = _JOB.fullmatch(" ".join(goal.casefold().split()))
         if match and screen and not screen.partial:
-            return cls(screen, *match.groups())
+            action, number, unit = match.groups()
+            return cls(screen, "scan" if action == "scanning" else action.removesuffix("ing"), number, unit)
 
     def __init__(self, screen, action, number, unit):
         self.window, self.url = fields.target(screen), screen.url
@@ -30,6 +31,13 @@ class Batch:
 
     def same(self, screen):
         return bool(screen and fields.target(screen) == self.window and screen.url == self.url)
+
+    def target(self, screen, row):
+        if (not self.same(screen) or screen.partial or screen.dialog is not None
+                or not row or row.secret or not row.enabled or sum(r.id == row.id for r in screen.rows) != 1):
+            return None
+        identity = screen.row_identity(row.id) if hasattr(screen, "row_identity") else None
+        return row.id, row.kind, row.label, row.hint, row.value, row.url, row.selected, identity
 
     def read(self, screen):
         """None for no matching report. A conflicting report must never earn a turn."""
