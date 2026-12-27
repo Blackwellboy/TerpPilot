@@ -93,6 +93,8 @@ class GalaxyRequestsTest {
         override fun fresh() {}
     }
 
+    private fun read(phrase: String, apps: List<AppInfo>) = Reflexes.read(phrase, galaxyPhone(apps), apps)
+
     private val eightyCases = listOf(
         // 40 short requests (2 to 5 words)
         Case(1, "open My Files", true, Route.OPEN, "open My Files"),
