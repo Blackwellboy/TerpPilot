@@ -204,6 +204,52 @@ def approval_rows():
     check("two indistinguishable Adas: neither is pressed", not did and said, (did, asked, said))
 
 
+def approval_text():
+    """The program calls every row App.Person. Only unnumbered Text in the tree says whose it is."""
+    class People(Shelf):
+        def __init__(self, names, change):
+            super().__init__([r for n in range(len(names)) for r in (["ListItem", "App.Person", True, None], ["Button", "Delete", True, 2 * n])])
+            self.title, self.people, self.change, self.reads = "People", names, change, 0
+        def read(self):
+            super().read()
+            self.reads += 1
+            if self.change == "before" and self.reads == 2: self.people = ["Bo"]
+            self.labels, lines = list(self.people), ['- Window "People"']
+            for n, person in enumerate(self.labels):
+                i = 2 * n
+                self.rows[i]["depth"], self.rows[i + 1]["depth"] = 1, 2
+                lines.extend([f'  - [{i}] ListItem "App.Person" [actions=[invoke]]', f'    - Text "{person}"', f'    - [{i + 1}] Button "Delete" [actions=[invoke]]'])
+            self.tree = "\n".join(lines)
+            self.text = "\n".join([r["label"] for r in self.rows.values()] + self.labels)
+            return self
+        def call(self, tool, **a):
+            if "element_token" in a:
+                i = int(a["element_token"].partition(":")[2])
+                self.did.append((i, self.labels[i // 2]))
+            return dict(ok=True, ms=1, text="", data={})
+
+    def attempt(names, change=""):
+        w, asked, said = People(names, change), [], []
+        def approve(what, chosen):
+            asked.append((what, chosen))
+            if change == "during": w.people = ["Bo"]
+            return True
+        brain = Brain(f"click {2 * len(names) - 1}\nlook", 'fail "stop"')
+        L = pilot.TerpPilot(w, brain, approve, lambda kind, **f: kind == "repair" and said.append(f["why"]))
+        L.services = dict(pc=lambda step, w: None)
+        L.run(f"Delete {names[-1]}", w, 5)
+        return w.did, asked, said
+
+    did, asked, said = attempt(["Ada"], "before")
+    check("unnumbered Ada became Bo before the question: no approval and no press", not asked and not did and said, (did, asked, said))
+    did, asked, said = attempt(["Ada"], "during")
+    check("unnumbered Ada became Bo during approval: no second question and no press", len(asked) == 1 and not did and said, (did, asked, said))
+    did, asked, said = attempt(["Ada", "Bo"])
+    check("two unchanged App.Person rows: the question and the press both name Bo", asked == [("Delete", ["Bo"])] and did == [(3, "Bo")] and not said, (did, asked, said))
+    did, asked, said = attempt(["Ada"])
+    check("one unchanged App.Person row: the approved press still reaches Ada", len(asked) == 1 and did == [(1, "Ada")] and not said, (did, asked, said))
+
+
 def in_numbers():
     """Steps with the numbers that the brain saw, in a normal window: there a number is only a place in the list, and what stands there can be another control by then."""
     B, E, L = "Button", "Edit", "ListItem"
@@ -389,5 +435,5 @@ if __name__ == "__main__":
     if "real" in sys.argv:
         if not os.environ.get("TERPPILOT_LAB"): sys.exit("run this through lab/aside.py")
         real()
-    else: written(); table(); in_dialogs(); in_numbers(); approval_rows(); earlier_request(); on_pages()
+    else: written(); table(); in_dialogs(); in_numbers(); approval_rows(); approval_text(); earlier_request(); on_pages()
     print(f"{good} of {good + bad} right"); sys.exit(bool(bad))

@@ -834,7 +834,7 @@ def twins(window, row):
     return [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]
 
 
-def line_mate(then, now, id):
+def line_mate(then, now, id, before_tree="", after_tree=""):
     """The same button stands on every line, and in a normal window its number is only its place: after a line came or went, that is the button of another line.
     then, now: the rows as the brain saw them, and as they are. Gives the number of the one that stands with the same things as then, nothing if that does not tell them apart, and False if the one that was meant is certainly not there."""
     key = lambda r: r and (r["role"], r.get("label"))
@@ -868,7 +868,43 @@ def line_mate(then, now, id):
                 was = [i for i in was if before[i] == before[id] and parents(then, i) == mine]
                 hits = [i for i, who in names(now, hits).items() if who == before[id]]
                 # A matching amount cannot settle which of two people of the same name it was.
-                return hits[0] if len(was) == len(hits) == 1 else False
+                if len(was) != 1 or len(hits) != 1:
+                    return False
+
+            # The driver's numbered rows may only say App.Person. The name
+            # can be a plain Text child with no control number of its own.
+            if '- Text "' in (before_tree or "") or '- Text "' in (after_tree or ""):
+                def unnumbered(tree, rows, some):
+                    lines = alike.Lines(tree or "", rows)
+                    labels = {}
+                    for n, item in enumerate(lines.all):
+                        if item["role"] == "Text" and item["id"] is None and item["name"]:
+                            for up in lines.path(n):
+                                parent = lines.all[up]
+                                if parent["role"] in ROWS:
+                                    if parent["id"] is not None:
+                                        labels.setdefault(parent["id"], []).append(item["name"])
+                                    break
+                                if parent["id"] is not None:
+                                    break       # a control's own caption
+                    def owner(i):
+                        for _ in range(high):
+                            i = rows[i].get("parent_index")
+                            if i not in rows:
+                                return None
+                        return i
+                    return {i: labels.get(owner(i), []) for i in some}
+
+                first = unnumbered(before_tree, then, was)
+                last = unnumbered(after_tree, now, hits)
+                if first[id] or any(last.values()):
+                    if not first[id]:
+                        return False
+                    was = [i for i in was if first[i] == first[id] and parents(then, i) == mine]
+                    hits = [i for i in hits if last[i] == first[id]]
+                    return hits[0] if len(was) == len(hits) == 1 else False
+            if before[id]:
+                return hits[0]
     if named:
         if not hits:
             return False
@@ -1638,7 +1674,8 @@ class TerpPilot:
         if step["id"] in same and len(same) > 1 and self.names and self.names.mixed(window, meant, step):
             raise Stop(f"the dialog that came up has a {meant[1]!r} too, so it is not certain which one that number means")
         if then and step["id"] in then and same and meant == (then[step["id"]]["role"], then[step["id"]].get("label")):
-            at = line_mate(then, window.rows, step["id"])
+            tree = self.names.tree if self.names and self.names.rows is then else ""
+            at = line_mate(then, window.rows, step["id"], tree, getattr(window, "tree", ""))
             if at is False:
                 raise Stop(f"the lines moved, and it is not certain any more which {meant[1]!r} that number means")
             if at is not None:
@@ -1671,9 +1708,10 @@ class TerpPilot:
         return now
 
     @staticmethod
-    def moved(then, window, id):
+    def moved(then, window, id, tree=""):
         """A normal window was read anew. The number its control has now, or a stop if that is not certain. then: its rows before that."""
-        at, same = line_mate(then, window.rows, id), twins(window, then[id])
+        at = line_mate(then, window.rows, id, tree, getattr(window, "tree", ""))
+        same = twins(window, then[id])
         if at is None and same:                 # nothing tells them apart, so it is the only one, or the one with the same number
             at = id if id in same else same[0] if len(same) == 1 else False
         if at is None or at is False:
@@ -1886,7 +1924,7 @@ class TerpPilot:
                 tree, then = getattr(window, "tree", ""), {i: dict(r) for i, r in window.rows.items()}
             seen = shown()
             if native_row and (then != window.rows or tree != getattr(window, "tree", "")):
-                step = dict(step, id=self.moved(then, window, step["id"]))
+                step = dict(step, id=self.moved(then, window, step["id"], tree))
             chosen = [e.get("label") for e in window.rows.values() if e.get("selected") and e["role"] in ("ListItem", "DataItem", "TreeItem")]
             if page and do == "click" and effects.effect(row.get("label")) == "delete":
                 chosen = door.ask(self.host, "mailweb", "marked", window, wait=6, broke=[*chosen, "whatever else is ticked: I cannot read that just now"], right=lambda x: isinstance(x, list)) or chosen          # also the ticked mails that do not show
@@ -1931,7 +1969,7 @@ class TerpPilot:
             now, there = shown(), True
             at = None
             if asked and step["id"] in asked and (asked != window.rows or asked_tree != getattr(window, "tree", "")):
-                at = line_mate(asked, window.rows, step["id"])
+                at = line_mate(asked, window.rows, step["id"], asked_tree, getattr(window, "tree", ""))
                 if at is False:
                     raise Stop("the window changed while waiting for approval, so the approval was dropped")
                 if at is not None and at != step["id"]:
