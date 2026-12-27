@@ -64,7 +64,10 @@ def session(server):
     """The app's own session, without a voice, a microphone or a model."""
     s = app.Session.__new__(app.Session); s.told = []
     s.push, s.log, s.speak, s.mode, s.state, s.pending, s.asking, s.answered = server.push, lambda *a, **k: None, s.told.append, "", "live", None, threading.Lock(), 0.0
-    s.own, s.host, s.alone, s.traced, s.ear = set(), Fake(clicked=lambda d: None), False, [], 0.0; server.session = s
+    s.own, s.host, s.alone = set(), Fake(clicked=lambda d: None), False
+    s.head = s.begun = None
+    s.forget()          # start with the same empty voice turn as a live call
+    server.session = s
     return s
 
 
@@ -106,9 +109,15 @@ def real():
         seen, done, why = go("Send", "yes", ("Body", "Noon at the usual place?")); check("another name in the To box by the time he says yes: not sent", done == "" and why, (seen, done, why))
         # by voice
         s.voice, s.epoch, s.active = Fake(hush=lambda: None), 1, None; it.roll = Fake(on=False)
+        s.ears = Fake(sound=object(), since=0., talking=False)
         for said, what, want in [("keep it", "Delete", False), ("keep", "Delete", False), ("don't delete", "Delete", False), ("stay signed in", "Sign out", False), ("yes", "Delete", True), ("keep it on the list", "Delete", None), ("delete", "Delete", None)]:
-            it.card = effects.card(what, {}, [], label=what); out = []; t = threading.Thread(target=lambda: out.append(s.approve(what)), daemon=True); t.start(); until(lambda: s.pending); s.pending["put"] = 1.0
-            s.settled(said, 2.0); t.join(.3); got = out[0] if out else None; check(f'"{said}" to "{what}?"', got is want, got)
+            it.card = effects.card(what, {}, [], label=what); out = []; t = threading.Thread(target=lambda: out.append(s.approve(what)), daemon=True); t.start(); until(lambda: s.pending)
+            p = s.pending; p["put"] = time.perf_counter()
+            previous = s.voice_capture(); s.ears.since = p["put"] + 1
+            if want is True:
+                s.settled(said, s.ears.since, capture=previous)
+                check("a yes from the previous capture does not answer the card", not p["done"].is_set())
+            s.settled(said, s.ears.since); t.join(.3); got = out[0] if out else None; check(f'"{said}" to "{what}?"', got is want, got)
             if s.pending: s.answer(False, "test"); t.join(3)
         it.card = {}
         tab.close()
