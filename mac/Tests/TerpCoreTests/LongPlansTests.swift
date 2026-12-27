@@ -526,6 +526,95 @@ import Testing
         }
     }
 
+    private func instanceForm() -> Fake {
+        let s = Fake([Row(id: 1, kind: .field, label: "Name", web: true),
+                      Row(id: 2, kind: .radio, label: "Ubuntu", selected: false, web: true),
+                      Row(id: 3, kind: .radio, label: "Debian", selected: false, web: true),
+                      Row(id: 4, kind: .field, label: "Disk size", web: true),
+                      Row(id: 5, kind: .field, label: "Project", web: true)])
+        s.isBrowser = true; s.app = "Safari"; s.bundle = "com.apple.Safari"
+        s.title = "New instance"; s.url = "https://example.org/instances/new"
+        s.onPress = { page, row in
+            if row.id == 2 { page.rows[1].selected = true }
+        }
+        return s
+    }
+
+    @Test(arguments: [false, true])
+    func aVerifiedImageChoiceKeepsTheFormGoingAndIsNotReplayed(_ replay: Bool) async {
+        let s = instanceForm()
+        let request = "Prepare a draft instance with name demo, Ubuntu, disk size 32 and project test. Do not submit."
+        let look = #"{"do":"look"}"#
+        let name = #"{"do":"set","id":1,"value":"demo"}"# + "\n" + look
+        let image = #"{"do":"click","id":2,"on":"Ubuntu"}"# + "\n" + look
+        let disk = #"{"do":"set","id":4,"value":"32"}"# + "\n" + look
+        let project = #"{"do":"set","id":5,"value":"test"}"# + "\n" + look
+        let finish = #"{"do":"done","say":"Draft prepared.","expect":[{"id":5,"value":"test"}]}"#
+        // Without the image readback the allowance expires just before the disk edit.
+        let work = [name] + Array(repeating: look, count: 5) + [image, look, disk]
+        let pause = work + Array(repeating: look, count: 7)
+        let (p, b) = pilot(Desk(s), pause + (replay ? [image] : [project, finish]))
+        let first = await p.run(request, direct: true)
+        let checked = ["set Name=demo", "press Ubuntu", "set Disk size=32"]
+        #expect(first?.status == .unproven && p.continuesPlan("Continue"))
+        #expect(b.asked.count == pause.count && s.did == checked && s.rows[1].selected == true)
+        let next = await p.run("Continue", direct: true)
+        let prompt = b.asked.dropFirst(pause.count).first ?? ""
+        #expect(prompt.contains(request) && prompt.contains("3 edits were verified"))
+        if replay {
+            #expect(next?.status == .ask && s.did == checked)
+        } else {
+            #expect(next?.status == .done && s.did == checked + ["set Project=test"])
+        }
+        #expect(!p.continuesPlan("Continue"))
+    }
+
+    @Test func aRadioNeedsAnUnambiguousChangeOnTheSameForm() throws {
+        let s = instanceForm(), step = Step(["do": "click", "id": 2, "on": "Ubuntu"])
+        s.rows[1].enabled = false
+        #expect(PlanProgress.Edit(step, on: s) == nil)
+        s.rows[1].enabled = true
+        s.isBrowser = false
+        #expect(PlanProgress.Edit(step, on: s) == nil)
+        s.isBrowser = true
+        s.rows[1].web = false
+        #expect(PlanProgress.Edit(step, on: s) == nil)
+        s.rows[1].web = true
+        s.rows[1].selected = nil
+        #expect(PlanProgress.Edit(step, on: s) == nil)
+        s.rows[1].selected = false
+        let edit = try #require(PlanProgress.Edit(step, on: s))
+        var progress = PlanProgress()
+        progress.observe([edit], on: s, turn: 1)     // the press had no effect
+        s.rows[1].selected = true
+        s.rows.append(s.rows[1])
+        progress.observe([edit], on: s, turn: 2)
+        s.rows.removeLast()
+        let page = s.url
+        s.url += "/other"
+        progress.observe([edit], on: s, turn: 3)
+        s.url = page
+        s.title = "Another form"
+        progress.observe([edit], on: s, turn: 4)
+        s.title = "New instance"
+        s.rows[0].value = "another draft"
+        progress.observe([edit], on: s, turn: 4)
+        #expect(progress.verified == 0)
+        s.rows[0].value = ""
+        progress.observe([edit], on: s, turn: 5)
+        // Neither a fresh visit to an already selected radio nor cycling it earns time.
+        var fresh = PlanProgress()
+        if let selected = PlanProgress.Edit(step, on: s) {
+            fresh.observe([selected], on: s, turn: 1)
+        }
+        #expect(fresh.verified == 0)
+        s.rows[1].selected = false
+        let again = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[1].selected = true
+        progress.observe([again], on: s, turn: 6)
+        #expect(progress.verified == 1 && progress.last == 5)
+    }
+
     @Test func aRequestedRestoreIsNotAReplayAndDoesNotBuyMoreTime() async throws {
         let manual = #"{"do":"set","id":1,"value":"Manual"}"# + "\n" + #"{"do":"look"}"#
         let restore = #"{"do":"set","id":1,"value":"Default"}"# + "\n" + #"{"do":"look"}"#

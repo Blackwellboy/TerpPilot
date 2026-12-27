@@ -19,6 +19,7 @@ struct PlanProgress {
         private let key: Int, bundle: String, page: String, id: Int, kind: Kind, label: String
         private let expected: String, selected: Bool?, focus: Bool
         private let change: Int
+        private var radioBefore: Form?
         fileprivate let scrollOrigin: (title: Int, area: Int?)?
 
         init?(_ step: Step, on screen: Screen?) {
@@ -31,8 +32,19 @@ struct PlanProgress {
             scrollOrigin = step.act == "set" && r.kind.holdsText && !s.partial && s.dialog == nil
                 ? (s.title.hashValue, s.scrollAnchor) : nil
             if step.act == "click" {
-                guard r.kind == .checkbox, let old = r.selected else { return nil }
-                selected = !old; expected = ""; change = 0    // switching it back does not buy more turns
+                if r.kind == .radio {
+                    // Only a new, named choice on a complete page counts. A different
+                    // field changing with it could mean the form was replaced.
+                    guard s.isBrowser, r.web, !s.url.isEmpty, !r.label.flat.isEmpty,
+                          r.selected == false, s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
+                          let before = Form(s) else { return nil }
+                    radioBefore = before
+                    selected = true
+                } else {
+                    guard r.kind == .checkbox, let old = r.selected else { return nil }
+                    selected = !old
+                }
+                expected = ""; change = 0    // switching it back does not buy more turns
             } else if r.kind == .popup {
                 // AX can choose a close match. Only the exact requested value
                 // counts, and changing the same menu back earns nothing.
@@ -71,6 +83,12 @@ struct PlanProgress {
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
             if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
+            if let before = radioBefore {
+                guard s.isBrowser, row.web, row.enabled, row.selected == true,
+                      s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                      let next = Form(s) else { return false }
+                return before.agrees(with: next, except: id)
+            }
             if let selected { return row.selected == selected }
             return s.whole(row) == expected
         }

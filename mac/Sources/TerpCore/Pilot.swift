@@ -2737,6 +2737,13 @@ public final class Pilot: @unchecked Sendable {
                     if waits, Self.actions.subtracting(["scroll", "mark"]).union(Self.reaching).union(["run", "play", "shortcut", "each"]).contains(step.act) || step.act == "pc" || step.act == "mcp" || step.act == "skill" { throw Trouble("the user only wants to be told, so nothing may be pressed or written. Use watch, a timer, or ask") }
                     if Self.actions.contains(step.act) {
                         let edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
+                        // An already selected option produces no edit, so the usual
+                        // replay check below cannot protect it on Continue.
+                        if live != nil, step.act == "click", edit == nil,
+                           screen?.rows.contains(where: { $0.id == step.id && $0.kind == .radio }) == true {
+                            brain.stop()
+                            return finish(.ask, "I can't verify a new choice here. Which option should I select?")
+                        }
                         if step.act == "type", live?.canAppend(screen) == false {
                             brain.stop()
                             return finish(.ask, "I can't verify the cursor is at the end. Where should the text go?")
