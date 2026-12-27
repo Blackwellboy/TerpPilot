@@ -2948,6 +2948,47 @@ class Turns(unittest.TestCase):
                 if change in ("stop", "result"):
                     self.assertEqual(r["status"], "done" if change == "result" else "stopped")
 
+    def test_the_fourth_move_is_checked_after_the_square_is_highlighted(self):
+        for side, change, status in (("White", "White won by checkmate", "done"),
+                                     ("White", "Black won by checkmate", "fail"),
+                                     ("Black", "Black won by checkmate", "done"),
+                                     ("White", "replaced", None), ("White", "stop", "stopped"),
+                                     ("White", "unchanged", "done")):
+            with self.subTest(side=side, change=change), patch.object(pilot, "time", PageClock()):
+                w, highlighted = Stage(True), []
+                w.mark("Your turn")
+                def outline(row, **kw):
+                    if len(w.did) != 6 or kw.get("hold"):
+                        return
+                    highlighted.append(row["label"])
+                    if change == "stop":
+                        p.halted = True
+                    elif change == "replaced":
+                        row["label"] = "Square h8"     # same page, same control number
+                    elif change != "unchanged":
+                        w.mark(change)
+                def plan(text):
+                    if change == "replaced" and highlighted:
+                        return [dict(do="ask", say="Which square?")]
+                    return play(w)
+                p, d = planner(w, plan)
+                p.touch = outline
+                p.brain.max_calls = len(PLAY)
+                result = p.run(GAME.replace("White", side), w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(highlighted, ["Square b1"])
+                expected = PLAY if change == "unchanged" else PLAY[:6]
+                self.assertEqual(w.did, ["Square " + square for square in expected])
+                if change == "replaced":
+                    self.assertIn(result["status"], ("ask", "unverified", "unproven", "stopped"))
+                else:
+                    self.assertEqual(result["status"], status)
+                if change in ("replaced", "stop"):
+                    self.assertNotIn("proof", result)
+                else:
+                    score = "White won by checkmate" if change == "unchanged" else change
+                    self.assertEqual(result.get("proof"), [dict(shows=score)])
+                    self.assertEqual(len(p.brain.prompts), len(PLAY) if change == "unchanged" else 7)
+
     def test_stop_on_result_confirmation_cancels_the_queued_square(self):
         for goal in (GAME, GAME + " Tell me who won."):
             with self.subTest(goal=goal):

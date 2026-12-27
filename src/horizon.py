@@ -1622,6 +1622,14 @@ SQUARE_BUTTON = re.compile(r"square ([a-h][1-8])", re.I)
 OTHER_BOARD = re.compile(r"(?:(?:other|spectator|another|archived|recent) (?:game|match)s?|analysis|replay|scoreboard)[:.]?", re.I)
 
 
+def play_state(window, positions):
+    """What can invalidate an intended move while its square is highlighted.
+    Leave clocks and spectator counts out of it."""
+    lines, ambiguous = board_evidence(window, positions)
+    turn = tuple(t.casefold() for t in lines if current_turn(t))
+    return ambiguous, decisions(lines), move_marks(lines), table_ply(window, positions), turn
+
+
 def square_button(row):
     if row.get("role") == "Button" and not row.get("is_password"):
         if square := SQUARE_BUTTON.fullmatch((row.get("label") or "").strip()):

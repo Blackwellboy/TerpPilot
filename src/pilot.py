@@ -349,6 +349,10 @@ class Unheard(PermissionError):
     """He was asked and nobody answered, so it was left. He may only see that later."""
 
 
+class BoardChanged(Stop):
+    """The game or square moved under a pending click. Check for a result first."""
+
+
 class CountChanged(Stop):
     """The planner's batch evidence no longer permits this press."""
 
@@ -3698,6 +3702,27 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        if tapped:
+                            position = horizon.play_state(self.window, game.positions)
+                            def recheck_square(resolved):
+                                # A result can arrive after the first read. A
+                                # refreshed view can also reuse a square's ID.
+                                try:
+                                    self.window.read()
+                                except Halt:
+                                    raise
+                                except Stop as e:
+                                    raise BoardChanged("I couldn't read this board again.") from e
+                                self.check()
+                                if left_target():
+                                    raise Halt()
+                                current = self.window.rows.get(resolved["id"])
+                                if (not horizon.current_rows(self.window) or not current or current.get("enabled") is False
+                                        or horizon.square_button(current) != tapped
+                                        or horizon.play_state(self.window, game.positions) != position):
+                                    raise BoardChanged("The position or highlighted square changed before the move.")
+                                return current
+                            pin["before_press"] = recheck_square
                         activation = (batch and step["do"] == "key"
                                       and key_name(str(step.get("keys", "")), hasattr(self.window, "tap"))
                                       .casefold().split("+")[-1] in ("enter", "return", "space", "spacebar"))
@@ -3763,6 +3788,14 @@ class TerpPilot:
                             pin["before_typing"] = reserve
                         try:
                             self.act(step, self.window, meant, **pin)
+                        except BoardChanged as e:
+                            if self.halted or self.gone():
+                                return finish("stopped", "")
+                            if played and (final := board_ending()):
+                                if final["status"] != "stopped":
+                                    self.drop()
+                                return final
+                            return finish("unverified", str(e))
                         except Changed as e:
                             if "before_press" in pin:
                                 return finish("unproven", "The control changed while I was waiting for approval.")
