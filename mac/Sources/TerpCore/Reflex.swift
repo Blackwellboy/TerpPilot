@@ -388,7 +388,7 @@ public enum Reflexes {
     // Two speech segments can arrive in one receipt. Keep the entire tail for
     // verification instead of splitting "shut" out of searches or dictation.
     private static let openAndShut = Rule(
-        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;]? )((?:please )?shut it down\b.*)"#, .caseInsensitive)
+        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? | *(?:…|\.{3}|[—–]) *)(?:(?:and then|and|then),? )?((?:please )?shut it down\b.*)"#, .caseInsensitive)
     static func openThenQuit(_ text: String) -> (command: String, tail: String)? {
         guard let pair = openAndShut.full(text.flat), let command = pair[1], let tail = pair[2] else { return nil }
         return (command, tail)
@@ -542,8 +542,23 @@ public enum Reflexes {
 
     /// What to do for these words in this window, or nothing. `rows` is only asked for when the words are about something in it.
     static func isErase(_ text: String) -> Bool { fixed.contains { $0.1 == .erase && $0.0.full(plain(text)) != nil } }
-    private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to|how about) )*(?:play|put on)(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
-    static func wantsSong(_ text: String) -> Bool { anySong.full(Words.joined(text)) != nil }
+    private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to) )*(?:(?:how about )?(?:play|put on)|(?:how|what) about (?:playing|putting on))(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
+    // Preserve titles before normalization turns “A Song” into a request for anything.
+    // An apostrophe within a word is not a quotation mark.
+    static let songQuotes = Rule(#"["“”„‟‘‚‛«»‹›「」『』｢｣《》〈〉〝〞〟`＂]|(?<!\p{L})['’]|['’](?!\p{L})"#)
+    // Only the player can lose its quotes. A title may itself be called “Music”.
+    private static let player = Rule(#"(?i)\b((?:on|in|from|with|using|resume|unpause|continue)\s+(?:the\s+)?)(\S)(apple music|spotify|music app|music)(\S)(?=\s|[.,!?]|$)"#)
+    private static let playerQuotes: Set<String> = ["\"\"", "''", "“”", "‘’", "„“", "‚‘", "«»", "‹›", "「」", "『』", "｢｣", "《》", "〈〉", "〝〞", "〝〟", "＂＂", "``"]
+    static func unquotePlayer(_ text: String) -> String {
+        guard songQuotes.has(text), let m = player.find(text),
+              let lead = m[1], let open = m[2], let name = m[3], let close = m[4],
+              playerQuotes.contains(open + close) else { return text }
+        return text.replacingCharacters(in: m.range, with: lead + name)
+    }
+    static func wantsSong(_ text: String) -> Bool {
+        let command = unquotePlayer(text)
+        return anySong.full(Words.joined(command)) != nil && !songQuotes.has(command)
+    }
 
     // plain() drops "in Chrome" and leading "no". Match the complete request before either is lost.
     private static let chromeTab = Rule(#"(?:(?:hey|terp ?pilot|terp|please|can you|could you|would you),?\s+)*(?:open\s+(?:a\s+)?)?new\s+(?:(?:google\s+)?chrome\s+tab|tab\s+(?:in|on)\s+(?:google\s+)?chrome)(?:,?\s+please)?[.!?]?"#, .caseInsensitive)
@@ -793,6 +808,7 @@ public enum Reflexes {
         if w.count > 9 || joinedUp.has(said) { return nil }
         if paces.full(said) != nil { return rolling ? .pace(!said.contains("slow")) : nil }
         for (rule, what) in fixed where rule.full(said) != nil {
+            if what == pc("play"), songQuotes.has(text) { return nil }
             if case .page = what, screen?.isBrowser != true { return screen.flatMap { menuMatch(said, $0) } }
             if case .scroll(let way) = what { return screen == nil ? nil : rolling && ["up", "down"].contains(way) ? .roll(way, false) : what }
             return what
@@ -805,6 +821,7 @@ public enum Reflexes {
         }
         if let m = close.full(said), let name = m[1], !itself.contains(name) {
             let app = name == "apple music" ? "music" : name
+            if app == "music", destination.has(tail) { return nil }
             if let d = desktop, d.isRunning(app) {
                 if !said.hasSuffix(" window") { return .quit(app) }
                 return screen.map { Words.joined($0.app) == app || Words.joined($0.app) == MacDesktop.plain(app) } == true ? pc("close") : nil          // one window, not the whole app
@@ -826,7 +843,10 @@ public enum Reflexes {
             let name = Rule(#" (?:app|website|site|tab)$"#).replace(want, "")
             if let s = screen, homes[name] != nil || want.hasSuffix(" tab"), s.isBrowser, case _ = look(), let t = tab(name, s.tabs) { return .click(t) }
             let local = same.contains { $0.contains(name) }
-            if let d = desktop, name == "apple music", d.has("music") { return .app("music") }
+            if desktop != nil, name == "apple music" || name == "music" {
+                guard !destination.has(tail), !want.hasSuffix(" tab"), !want.hasSuffix(" site"), !want.hasSuffix(" website") else { return nil }
+                return .app("music")
+            }
             if let d = desktop, !local, d.has(name) { return .app(name) }
             if !local, let url = homes[name] { return .go(url, name) }
         }

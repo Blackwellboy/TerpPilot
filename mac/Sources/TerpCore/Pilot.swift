@@ -238,7 +238,7 @@ public final class Pilot: @unchecked Sendable {
         return site ? .site : nil
     }
     private static let sideReply = Rule(#"(?:i(?:['’]m| am| play)(?: playing)?(?: as)? |play as )?(white|black)(?: please)?"#)
-    private static let quitLast = Rule(#"(?:(?:and|then|now|please|can you|could you|would you|go ahead and) )*(?:shut (?:it|that app|this app) down|shut down (?:that|this) app|quit (?:it|that app|this app)|close (?:that app|this app))(?: (?:now|please|for me))*"#)
+    private static let quitLast = Rule(#"(?:(?:and|then|now|please|can you|could you|would you|i want you to|go ahead and) )*(?:shut (?:it|that app|this app) down|shut down (?:that|this) app|quit (?:it|that app|this app)|close (?:that app|this app))(?: (?:now|please|for me))*"#)
     static func quitsOpenedApp(_ text: String) -> Bool { quitLast.full(Words.joined(text)) != nil }
 
     private var pauseVersion = 0, paused: PlanProgress.Pause?
@@ -833,8 +833,12 @@ public final class Pilot: @unchecked Sendable {
         let s = try desktop.open(name)
         try check()
         screen = s
-        guard !s.bundle.isEmpty, s.bundle != "com.apple.finder",
-              Words.joined(s.app) == Words.joined(name) || Words.joined(s.app) == MacDesktop.plain(name) || (name == "music" && s.bundle == "com.apple.Music") else { return nil }
+        guard !s.bundle.isEmpty, s.bundle != "com.apple.finder" else { return nil }
+        if name == "music" {
+            guard s.bundle == "com.apple.Music" else { return nil }
+        } else if Words.joined(s.app) != Words.joined(name) && Words.joined(s.app) != MacDesktop.plain(name) {
+            return nil
+        }
         return OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
     }
 
@@ -942,7 +946,13 @@ public final class Pilot: @unchecked Sendable {
                 Self.followTarget?.changedTab = true
                 note("Opened a new Chrome tab")
             case .app(let name):
+                if name == "music", desktop.named(name)?.bundle != "com.apple.Music" {
+                    return finish(.ask, "I couldn’t identify Apple Music. Which app should I open?")
+                }
                 openedHere = try openApp(name)
+                if name == "music", openedHere == nil {
+                    return finish(.ask, "I couldn’t verify the Apple Music window. Which app do you mean?")
+                }
                 guard let s = screen else { throw Trouble("I could not verify the window I opened") }
                 var destination = openedHere
                 if s.bundle == "com.apple.finder" || name == "finder" {
@@ -976,6 +986,9 @@ public final class Pilot: @unchecked Sendable {
                 guard let said = try await film(f) else { return nil }
                 if !said.isEmpty { note(said) }
             case .quit(let name):
+                if name == "music", desktop.named(name)?.bundle != "com.apple.Music" {
+                    return finish(.ask, "I couldn’t identify Apple Music. Which app should I quit?")
+                }
                 try desktop.quit(name); note("Quit \(name.capital)")
             case .erase:
                 guard let (s, id, was, mine) = draft, s.key == screen?.key else { return nil }
@@ -1031,7 +1044,8 @@ public final class Pilot: @unchecked Sendable {
         } catch {
             emit(.repair("\(error)"))
             if halted { return finish(.stopped, "", aloud: false) }
-            if Self.followTarget != nil, case .app = hit { return finish(.fail, plainly(error)) }
+            if case .app(let name) = hit, Self.followTarget != nil || name == "music" { return finish(.fail, plainly(error)) }
+            if case .quit("music") = hit { return finish(.fail, plainly(error)) }
             if own || held { return finish(.fail, plainly(error)) }          // after a yes, nobody begins again from the start
             return nil                                      // the brain may know another way
         }
