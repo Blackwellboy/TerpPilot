@@ -825,14 +825,23 @@ def _another_order(before, join, tail):
         # A level needs a complete ending. Only a sequence can add a free
         # app name here; "while volume in VLC ..." describes a symptom.
         rest = amount[m.end():]
-        if join not in ("while", "before", "after") and re.fullmatch(r"in (?:[a-z0-9]+ ){0,4}[a-z0-9]+", rest):
-            return True
         if rest.endswith(" from") and " from now" in tail:  # END strips a final "now"
             rest += " now"
-        return (not rest or rest in ("more", "or so", "temporarily", "right away") or
-                bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or re.fullmatch(rf"(?:in|after) {reflex.SPAN}(?: from now)?", rest)
-                     or split.SCHEDULE.match(rest) or reflex.ON_CLOCK.match(rest)
-                     or wants_it_done(rest) or split.VERBS.match(rest)))
+        if not rest or rest in ("more", "or so", "temporarily", "right away"):
+            return True
+        # A time must finish the level, not just start the next phrase.
+        # In particular do not mistake "in the evening still hurts" for
+        # either an evening schedule or an app called "the evening ...".
+        if timing := split.SCHEDULE.match(rest) or reflex.ON_CLOCK.match(rest) or re.match(r"at (?:night|dawn|dusk|sunrise|sunset|bedtime)\b", rest):
+            end = rest[timing.end():].strip()
+            if not end or re.fullmatch(r"(?:morning|afternoon|evening|night|from now|[ap] ?m|today|tonight)", end):
+                return True
+            return bool(split.SCHEDULE.fullmatch(end) or wants_it_done(end) or split.VERBS.match(end))
+        if join not in ("while", "before", "after") and re.fullmatch(r"in (?:[a-z0-9]+ ){0,4}[a-z0-9]+", rest):
+            return True
+        return bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or
+                    re.fullmatch(rf"(?:in|after) {reflex.SPAN}(?: from now)?", rest)
+                    or wants_it_done(rest) or split.VERBS.match(rest))
 
     setting = said.replace("-", " ")       # twenty-five, also in volume rules that expect words
     if m := reflex.BY.fullmatch(setting) or reflex.BRIGHTER.fullmatch(setting):
