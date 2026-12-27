@@ -171,6 +171,9 @@ public final class Pilot: @unchecked Sendable {
     }
     /// Asks the user. A yes counts only if it came after the question.
     public var approve: (String) async -> Bool = { _ in false }
+    public var creationJournal: CreationJournal?
+    /// A separate local click can clear a warning. It can never approve a submission.
+    public var reviewCreation: (CreationJournal.Review) async -> Bool = { _ in false }
     public var emit: (Event) -> Void = { _ in }
     /// Is there room for one more thing to wait for?
     public var room: (Watch) async -> Bool = { _ in true }
@@ -342,6 +345,7 @@ public final class Pilot: @unchecked Sendable {
     private var held = false                                // this job has asked for a yes
     private var approvalCount = 0
     private var last: Press?                                // what was pressed last, and the window before it
+    private var webCreation: WebCreation?
     private var told: [String] = [], hushed: [String] = [], served = 0, usedModel = false
     private var after: (goal: String?, used: Watch?, handoff: ChessMatch.Handoff?)?       // what the user wants once that has happened, for a brain that says how to see it
     private var vow: (watch: Watch, line: String)?          // what was waited for last
@@ -358,7 +362,35 @@ public final class Pilot: @unchecked Sendable {
     private var firstLook: [Int: Seen] = [:], shownIDs: Set<Int> = [], shownAs: [Int: String] = [:]          // and the controls the brain was shown last
     private var shownText: [Int: Row] = [:]
 
+    // A site may return to a plain Create launcher after an uncertain
+    // submission. That page can neither prove success nor clear a warning.
+    private func unresolvedLauncher(_ step: Step, _ s: Screen, seen: [String] = []) -> Bool {
+        guard creationJournal != nil || webCreation != nil,
+              Gate.webCreation(step, s, seen: seen, includingLaunchers: true) != nil,
+              Gate.webCreation(step, s, seen: seen) == nil else { return false }
+        guard webCreation == nil, let journal = creationJournal, let site = WebCreation.site(s) else { return true }
+        do { return try journal.pending(on: site) != nil }
+        catch { return true }
+    }
+
+    // Only a fresh read can settle an earlier submission.
+    private func creationConfirmed() -> Bool {
+        guard let pending = webCreation, !pending.verified else { return true }
+        guard let s = screen, desktop.current()?.key == s.key, (try? s.read()) != nil,
+              (try? pending.confirmed(on: s)) == true, desktop.current()?.key == s.key, !halted else { return false }
+        if let entry = pending.entry {
+            guard let journal = creationJournal, (try? journal.resolve(entry)) == true else { return false }
+        }
+        webCreation?.verified = true
+        return true
+    }
+
     private func finish(_ status: Status, _ say: String, aloud: Bool = true, keepingPlan: Bool = false) -> Outcome {
+        if (status == .done || status == .answer), webCreation != nil {
+            let confirmed = creationConfirmed()
+            if halted { return finish(.stopped, "", aloud: false) }
+            if !confirmed { return finish(.unproven, WebCreation.uncertain) }
+        }
         lock.withLock {
             // A quick probe can finish for a guest or return a clarification.
             // Only run() knows whether a direct shortcut actually replaced the offer.
@@ -400,6 +432,7 @@ public final class Pilot: @unchecked Sendable {
         self.fix = fix; granted = fix?.granted ?? []
         if halted { return Outcome(status: .stopped, say: "", steps: [], ms: 0, usedModel: false, aloud: false, granted: granted) }
         steps = []; ran = []; filled = []; shownAs = [:]; aged = false; started = Date(); waited = 0; typed = nil; picked = false; draft = quick || Reflexes.isErase(tongue.command(goal)) ? draft : nil; marking = nil; shownMark = false; moved = false; held = false; self.guest = guest; words = guest ? "" : goal + " " + talk.filter { $0.hasPrefix("user:") }.joined(separator: " "); told = []; hushed = []; heard = ""; served = 0; usedModel = false; firstLook = [:]; shownIDs = []; prior = [:]; last = nil; eyes = false; glance = nil; before = nil; firstGlance = [:]; playing = false; after = nil; tallies = []; bulked = []
+        webCreation = nil
         screen = desktop.current(); spoken = goal
         openedHere = nil
         startedIn = lock.withLock { conversation }
@@ -1376,6 +1409,7 @@ public final class Pilot: @unchecked Sendable {
     /// can change its default button without changing any static text.
     private struct ApprovalState: Equatable {
         let details: String
+        let review: [String]
         let focus: Row?
         let panels: [ReturnPanel]
         let panelRows: [Row]
@@ -1389,19 +1423,24 @@ public final class Pilot: @unchecked Sendable {
         let runs = Film.isOpen(s.url) ? Film.slider(s.rows)?.id : nil           // a video that plays moves its own slider
         let chosen = s.rows.filter { $0.selected == true && [.row, .tab, .radio, .checkbox].contains($0.kind) || $0.kind == .popup || $0.kind == .slider && $0.id != runs }.map { "\($0.id) \($0.label)=\($0.value)" }.joined(separator: "¦")
         let named = (s.row(step.id)?.label ?? "") + " " + step.strings("path").joined(separator: " ")
-        let buys = step.act == "key" || Pilot.buying.has(named) || Gate.label(named)         // then the sum has to be the same, too
+        let buys = step.act == "key" || Pilot.buying.has(named) || Gate.label(named) || Gate.webCreation(step, s) != nil         // then the sum has to be the same, too
         // Whom it goes to often stands there as plain words.
         let whom = s.rows.filter { $0.kind == .text && (Pilot.person.has($0.label)) }.map(\.label).joined(separator: "¦")
         let prices = buys ? s.rows.filter { Pilot.money.has($0.label) }.map(\.label).joined(separator: "¦") : ""
         let title = Pilot.counter.replace(s.title, "").flat
         let isReturn = step.act == "key" && Chord(step.string("keys") ?? "")?.key == "return"
-        let focus = isReturn ? s.focused() : nil
+        let checksFocus = isReturn || step.act == "key" && Gate.webCreation(step, s) != nil
+        let focus = checksFocus ? s.focused() : nil
         let panels = focus.map { row in s.returnPanels.filter { $0.controls.contains(row.id) } } ?? []
         let members = Set(panels.flatMap(\.controls))
         let panelRows = members.isEmpty ? [] : s.rows.filter { members.contains($0.id) }
         let details = "\(s.key)|\(title)|\(s.url)|\(prices)|\(whom)|\(s.dialog?.joined(separator: "¦") ?? "")|\(s.row(step.id).map { "\($0.kind)\($0.label)" } ?? "-")|\(boxes)|\(chosen)|\(["key", "type", "replace", "menu"].contains(step.act) ? (s.focused()?.wording ?? "-") + "|" + (s.selection ?? "") : "")"
-        return ApprovalState(details: details, focus: focus, panels: panels, panelRows: panelRows,
-                             panelWords: panels.isEmpty ? nil : s.dialog, incomplete: isReturn && s.partial)
+        // Read-only review pages have no field values to compare. Keep their
+        // document text for the duration of this question only.
+        let review = Gate.webCreation(step, s) != nil && WebCreation.isReview(s)
+            ? s.rows.filter { $0.web && $0.kind == .text }.flatMap { [$0.label, $0.value] } : []
+        return ApprovalState(details: details, review: review, focus: focus, panels: panels, panelRows: panelRows,
+                             panelWords: panels.isEmpty ? nil : s.dialog, incomplete: checksFocus && s.partial)
     }
     /// What moves on by itself in a title: "(3) Inbox", "Inbox (12)", "Inbox, 4 unread". Other numbers may mean something: "Invoice (12)", "Booking 10:30", "Delete 2 messages".
     static let counter = Rule(#"^\s*[(\[]\d[\d.,]*\+?[)\]]|(?<=\b(?:inbox|unread|chats|messages|notifications|mentions|posteingang|réception|entrada)) ?[(\[]\d[\d.,]*\+?[)\]]|(?<=^|[,|•·—–-] )\d[\d.,]*\+? (?=(?:unread|new (?:messages?|notifications?|e?mails?|chats?)|notifications?)\b)|(?<=[,|•·—–-] )\d[\d.,]*\+? (?=messages?\b)"#, .caseInsensitive)
@@ -1472,10 +1511,42 @@ public final class Pilot: @unchecked Sendable {
         } else if step.act == "menu" { try? s.read() }
         if !playing, ["click", "key", "menu"].contains(step.act) { try await notice(step, row, s) }
         if let why = Gate.ruledOut(step, s, goal: ruling) { throw Trouble(why) }
+        if unresolvedLauncher(step, s) { throw Unsure(WebCreation.uncertain) }
+        if let button = Gate.webCreation(step, s) {
+            guard webCreation == nil else {
+                throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
+            }
+            if let journal = creationJournal {
+                guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
+                if let earlier = try journal.pending(on: site, resource: WebCreation.resourceKind(button)) {
+                    try check()
+                    guard !guest, desktop.current()?.key == s.key, (try? s.readAll()) != nil, !s.partial,
+                          Gate.webCreation(step, s) == button,
+                          let tab = try? WebCreation.selectedTab(s), tab != .unavailable,
+                          WebCreation.site(s) == site, desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
+                    let kind = WebCreation.resourceKind(button) ?? WebCreation.resourceKind(s.title)
+                    let destination = WebCreation.destination(s)
+                    let question = try journal.review(earlier, on: site, context: kind, page: destination)
+                    let before = try signature(step, s)
+                    try check()
+                    let reviewed = await reviewCreation(question)
+                    try check()
+                    guard reviewed, desktop.current()?.key == s.key, (try? s.readAll()) != nil, !s.partial,
+                          (try? WebCreation.selectedTab(s)) == tab, WebCreation.site(s) == site,
+                          Gate.webCreation(step, s) == button, WebCreation.destination(s) == destination,
+                          try signature(step, s) == before, !s.partial,
+                          desktop.current()?.key == s.key else { throw Unsure(WebCreation.uncertain) }
+                    try check()
+                    guard try journal.resolve(earlier) else { throw Unsure(WebCreation.uncertain) }
+                    throw Unsure("I cleared the earlier warning. I didn't press Create. Ask again if you need another resource")
+                }
+            }
+        }
         var approved: String?
+        var submission: (state: ApprovalState, tab: WebCreation.Tab)?
         // In a game its own buttons are moves, too.
         func risk(present: (GermanText.Source) -> Void = { _ in }) -> String? {
-            if playing && step.act == "click" && !Gate.isOwn(s.bundle) {
+            if playing && step.act == "click" && !Gate.isOwn(s.bundle) && Gate.webCreation(step, s) == nil {
                 return Gate.reach([s.row(step.id)?.name ?? ""], on: "", playing: true)
             }
             return Gate.risk(step, s, typed: written(s), spoken: words, known: known, picked: picked, present: present) ?? (guest ? Guests.question(step, s) : nil)
@@ -1486,6 +1557,9 @@ public final class Pilot: @unchecked Sendable {
             if let old = row { guard let now = s.row(old.id), now.kind == old.kind else { throw Trouble("that control is gone") }; row = now }
             var source: GermanText.Source = .literal
             let seen = try signature(step, s), what = risk(present: { source = $0 }) ?? step.told(row?.name)
+            if Gate.webCreation(step, s) != nil {
+                submission = (seen, try WebCreation.selectedTab(s))
+            }
             guard try signature(step, s) == seen else { throw Trouble("the window is changing right now, so there was nothing certain to ask about") }
             try stillHere()
             // The full accessibility read may have changed the target of Return,
@@ -1507,6 +1581,43 @@ public final class Pilot: @unchecked Sendable {
         try stillHere()
         try checkFollowTarget()
         try check()
+        var reservation: CreationJournal.Hold?
+        defer { reservation?.close() }
+        if submission != nil || Gate.webCreation(step, s) != nil {
+            // The approval display and highlight may themselves outlive the form.
+            try s.readAll()
+            guard let submission, approved != nil, webCreation == nil, !s.partial,
+                  try WebCreation.selectedTab(s) == submission.tab, s.currentPage == s.url,
+                  let button = Gate.webCreation(step, s), try signature(step, s) == submission.state,
+                  !s.partial, stillValid(), desktop.current()?.key == s.key else {
+                throw Trouble("the form needs a complete review before submission")
+            }
+            if let old = row {
+                guard let now = s.row(old.id), now.enabled, now.kind == old.kind, now.url == old.url else {
+                    throw Trouble("the Create button changed before submission")
+                }
+                row = now
+            }
+            try stillHere()
+            try checkFollowTarget()
+            try check()
+            var creation = WebCreation(s, button: button, goal: spoken, tab: submission.tab)
+            if let journal = creationJournal {
+                guard let site = WebCreation.site(s) else { throw Unsure("I couldn't identify the site, so I didn't submit the form") }
+                let hold = try journal.reserve(on: site, resource: WebCreation.resourceKind(button),
+                                               context: WebCreation.resourceKind(s.title), page: WebCreation.destination(s))
+                reservation = hold
+                creation.entry = hold.entry
+                do { try check() } catch {
+                    // A local Stop before dispatch is the one certain non-submission.
+                    hold.close()
+                    reservation = nil
+                    _ = try? journal.resolve(hold.entry)
+                    throw error
+                }
+            }
+            webCreation = creation
+        }
         do {
             switch step.act {
             case "click":
@@ -1632,7 +1743,11 @@ public final class Pilot: @unchecked Sendable {
         let hands = Bulk.Hands(
             check: { [self] in try check() },
             risk: { [self] r in Gate.risk(click(r), s, typed: written(s), spoken: words, known: known, picked: picked) },
-            ruled: { [self] r in Gate.ruledOut(click(r), s, goal: ruling) },
+            ruled: { [self] r in
+                if unresolvedLauncher(click(r), s) { return WebCreation.uncertain }
+                if Gate.webCreation(click(r), s) != nil { return "submit one form at a time so I can check the result" }
+                return Gate.ruledOut(click(r), s, goal: ruling)
+            },
             ask: { [self] what, at in try await ask(what, at: at) },
             begins: { [self] r in
                 if tally.done == 0 { prior = Dictionary(s.rows.map { ($0.id, $0.looks) }, uniquingKeysWith: { a, _ in a }) }
@@ -1771,6 +1886,7 @@ public final class Pilot: @unchecked Sendable {
         // The second place of one answer was chosen before the first was pressed. By now something else may be there.
         if case .click = t, !playing, aged, let now = await picture(s), there(now) != seen { throw Trouble("something else is at that place now. Look at the window again") }
         if let why = Gate.ruledOut(step, s, goal: ruling, seen: seen) { throw Trouble(why) }
+        if unresolvedLauncher(step, s, seen: seen) { throw Unsure(WebCreation.uncertain) }
         if pressing, !playing, seen.isEmpty, on.flat.isEmpty { throw Trouble("say in \"on\" what is at that place") }
         var why = careful ?? (pressing ? Gate.reach(seen, on: on, playing: playing, dialog: s.dialog) ?? (step.string("how") == "double" && !playing ? Gate.opening(seen + [on]) : nil) : nil)
         if case .hold(let keys, _) = t { why = try keysNeed(keys, step.string("keys") ?? "", s) }
@@ -1791,6 +1907,7 @@ public final class Pilot: @unchecked Sendable {
             guard desktop.current()?.key == s.key || s is Display else { throw Trouble("another window is in front now, so the yes was dropped") }
             if !(s is Display) { try s.read() }
             if let blocked = Gate.ruledOut(step, s, goal: ruling, seen: seen) { throw Trouble(blocked) }
+            if unresolvedLauncher(step, s, seen: seen) { throw Unsure(WebCreation.uncertain) }
             let same = try was == nil || signature(Step(["do": "key"]), s) == was
             guard same, (s.place ?? s.frame) == room else { throw Trouble("the window changed while waiting for the yes, so the yes was dropped") }
             // Where no words stand, only the whole picture can tell.
@@ -2892,6 +3009,19 @@ public final class Pilot: @unchecked Sendable {
                 if step.act != "look" && step.act != "see" { scroll = nil }
                 do {
                     if guest, let no = Guests.barred(step) { throw Trouble(no) }
+                    if let pending = webCreation, !pending.verified,
+                       !Self.endings.contains(step.act) || step.act == "play" {
+                        let confirmed = creationConfirmed()
+                        try check()
+                        guard confirmed else {
+                            brain.stop()
+                            return finish(.unproven, WebCreation.uncertain)
+                        }
+                        if let s = screen, Gate.webCreation(step, s) != nil {
+                            brain.stop()
+                            return finish(.ask, "The form already confirmed creation. Did you want to create another one?")
+                        }
+                    }
                     if localSearch, !["skill", "look", "answer", "ask", "fail", "done"].contains(step.act) {
                         throw Trouble("search only the local skill index with the skill step, or ask for clarification")
                     }

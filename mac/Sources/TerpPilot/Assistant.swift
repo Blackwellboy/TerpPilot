@@ -314,6 +314,8 @@ struct MCPSession {
         pilot.approve = { [weak self] what in
             await self?.approveAction(what) ?? false
         }
+        pilot.creationJournal = CreationJournal(store: store)
+        pilot.reviewCreation = { [weak self] question in await self?.reviewEarlierCreation(question) ?? false }
         pilot.room = { [weak self] w in await MainActor.run { self.map { $0.watches.count < 12 || $0.watches.contains { $0.same(as: w) } } ?? false } }
         ears.heard = { [weak self, weak ears = self.ears] text, age in
             guard let current = ears?.latest, current.age == age, current.text == text else { return }
@@ -1777,6 +1779,21 @@ struct MCPSession {
     // MARK: asking
 
     @ObservationIgnored private var admission: UUID?
+    @ObservationIgnored private var creationQuestion: UUID?
+
+    private func reviewEarlierCreation(_ review: CreationJournal.Review) async -> Bool {
+        let list: (String, String)
+        switch review.resource {
+        case .compute: list = ("instances and servers", "Instanzen und Server")
+        case .cluster: list = ("clusters", "Cluster")
+        case .database: list = ("databases", "Datenbanken")
+        case .deployment: list = ("deployments", "Bereitstellungen")
+        case nil: list = ("resources", "Ressourcen")
+        }
+        return await ask("An earlier Create on \(review.site) is unconfirmed. Have you checked the list of \(list.0)? Click Yes to clear the warning. This won't submit a new request.",
+                         caption: "Eine frühere Erstellung auf \(review.site) ist unbestätigt. Haben Sie die Liste für \(list.1) geprüft? Mit Ja schließen Sie die Warnung. Es wird kein neuer Auftrag gesendet.",
+                         reviewingCreation: true)
+    }
     private func approveAction(_ what: String) async -> Bool {
         let skill = GermanText.approvalIsSkill
         if skill { guard case .ready = guides else { return false } }
@@ -1784,11 +1801,11 @@ struct MCPSession {
     }
 
     private func ask(_ step: String, caption: String? = nil, admissionPrompt: Bool = false,
-                     requiresClick: Bool = false, skill: Bool = false) async -> Bool {
+                     requiresClick: Bool = false, skill: Bool = false, reviewingCreation: Bool = false) async -> Bool {
         if halting { return false }
         discardCount()
-        let manual = requiresClick || skill
-        if manual && (!prefs.brain.supportsLocalTools || locked || guest != nil) { return false }
+        let manual = requiresClick || skill || reviewingCreation
+        if manual && (locked || guest != nil || !reviewingCreation && !prefs.brain.supportsLocalTools) { return false }
         cancelMCPStart()
         // An approval takes ownership of the next press even when a quick
         // selection asks before it would have been promoted on the timer.
@@ -1807,12 +1824,14 @@ struct MCPSession {
             if keepReceipt { approvalVoice = voice.replyID }
         }
         questionID = UUID(); wants = step; buttonRequired = manual || prefs.buttonApprovals || wasLive
-        mcpQuestion = manual && !skill ? questionID : nil
+        creationQuestion = reviewingCreation ? questionID : nil
+        mcpQuestion = manual && !skill && !reviewingCreation ? questionID : nil
         skillQuestion = skill ? questionID : nil
         if admissionPrompt { admission = questionID }
         let guidance = buttonRequired ? " " + answerHint + "." : ""
         let announcement: String
-        if skill { announcement = german ? "Freigabe der lokalen Anleitung auf dem Bildschirm prüfen." : "Review the local guide request on screen." }
+        if reviewingCreation { announcement = what }
+        else if skill { announcement = german ? "Freigabe der lokalen Anleitung auf dem Bildschirm prüfen." : "Review the local guide request on screen." }
         else if manual { announcement = german ? "MCP-Tool auf dem Bildschirm prüfen." : "Review the MCP tool on screen." }
         else { announcement = what.count > 300 ? what.cut(300) + more : what }
         AccessibilityNotification.Announcement((german ? "TerpPilot fragt: " : "TerpPilot asks: ") + announcement + guidance).post()
@@ -1833,7 +1852,7 @@ struct MCPSession {
     func click(_ yes: Bool, asked: UUID) { reply(yes, clicked: asked) }
     func reply(_ yes: Bool, clicked: UUID? = nil) {
         guard let a = answer else { return }
-        if yes, mcpQuestion == questionID || skillQuestion == questionID, !approvalExpired {
+        if yes, mcpQuestion == questionID || skillQuestion == questionID || creationQuestion == questionID, !approvalExpired {
             guard !locked, clicked == questionID, NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUserData) != Fingers.mark else { return }
         }
         if let clicked {
@@ -1846,7 +1865,7 @@ struct MCPSession {
         // A delayed timer tick must not leave a stale prompt open to a click or a spoken yes.
         let accepted = yes && !approvalExpired
         answerPress = nil; ears.answered(); receipt = nil; tried = ""
-        mcpQuestion = nil; skillQuestion = nil; answer = nil; question = ""; phase = .working; line = accepted ? "On it" : "Leaving it"; sub = ""
+        mcpQuestion = nil; skillQuestion = nil; creationQuestion = nil; answer = nil; question = ""; phase = .working; line = accepted ? "On it" : "Leaving it"; sub = ""
         voice.hush(); a.resume(returning: accepted)
     }
 

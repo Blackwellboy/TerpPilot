@@ -78,5 +78,125 @@ struct Press {
     }
     var isCommit: Bool { Self.commits.has(name) }
 }
+
+/// A form submission can reach the service with little visible change.
+/// Only a fresh, affirmative status on the same site can confirm it.
+struct WebCreation {
+    static let resource = #"(?:instance|resource|server|cluster|database|deployment|virtual machine|vm)"#
+    private static let noun = Rule(#"\b\#(resource)\b"#)
+    private static let created = Rule(#"(?:(?:(?:your|the) )?\#(resource)(?: was| has been)? (?:successfully )?created(?: successfully)?|created successfully|successfully created (?:the |an? )?\#(resource))"#)
+    static let uncertain = "I couldn't verify whether Create went through. Check the resource list before trying again."
+    private let key: Int
+    private let origin: String?
+    enum Tab: Equatable { case unavailable, standalone, selected(Int) }
+    private let tab: Tab
+    private let expected: String?
+    private let earlier: Set<String>
+    var entry: CreationJournal.Entry?
+    var verified = false
+
+    // Only a specific button can separate two kinds of resources. A generic
+    // Create, or a different name for a VM, cannot bypass an earlier warning.
+    static func resourceKind(_ button: String) -> CreationJournal.Resource? {
+        switch subject(button) {
+        case "instance", "server", "virtual machine": return .compute
+        case "database": return .database
+        case "cluster": return .cluster
+        case "deployment": return .deployment
+        default: return nil
+        }
+    }
+
+    // Only the journal's local keyed tag survives the call. Keep the URL,
+    // including an account query, and visible scope choices. Omit transient
+    // accessibility numbers, native tabs, cursor and other unrelated text.
+    private static let scope = Rule(#"\b(?:account|tenant|project|subscription|organi[sz]ation|workspace|region|location|zone|compartment|namespace|resource group)\b"#, .caseInsensitive)
+    static func destination(_ s: Screen) -> String {
+        let choices = s.rows.compactMap { row -> String? in
+            guard row.web, row.selected == true || row.kind == .popup || scope.has(row.label) || scope.has(row.hint) else { return nil }
+            let value = row.kind.holdsText ? s.whole(row) : row.value
+            return [row.kind.rawValue, row.label, value, row.hint, row.selected == true ? "on" : "off"].map(\.json).joined(separator: ",")
+        }
+        return ([s.url.json, s.title.json] + choices.sorted()).joined(separator: "\n")
+    }
+
+    private static func subject(_ text: String) -> String? {
+        guard let word = noun.find(Words.joined(text))?[0] else { return nil }
+        return word == "vm" ? "virtual machine" : word
+    }
+
+    private static let review = Rule(#"\b(?:review|confirmation|confirm|summary|configuration)\b"#, .caseInsensitive)
+    private static let setting = Rule(#"\b(?:boot (?:disk|volume|drive)|machine type|os image|monthly cost|estimated cost|hourly rate|billing|instance shape)\b"#, .caseInsensitive)
+
+    /// Some last steps contain only a summary and one plain Create button.
+    /// A launcher on a search page or in a document chooser is still ordinary.
+    static func isReview(_ s: Screen) -> Bool {
+        let words = [s.title] + s.rows.filter { $0.web && $0.kind == .text }.map(\.label)
+        let reviewStep = words.contains { review.has($0) }
+        let configured = words.contains { setting.has($0) }
+        return reviewStep && configured || (reviewStep || configured) && words.contains { subject($0) != nil }
+    }
+
+    private static func confirmations(_ s: Screen) -> Set<String> {
+        Set(s.rows.compactMap { row in
+            guard row.web, row.kind == .text, !row.label.contains("?"), !row.label.contains("？") else { return nil }
+            let label = Words.joined(row.label)
+            return created.full(label) != nil ? label : nil
+        })
+    }
+
+    static func site(_ s: Screen) -> String? {
+        guard s.currentPage == s.url, let url = URL(string: s.url),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
+    /// A browser may expose the tab strip separately from the page.
+    /// Once it supplies an identity, neither a matching title nor a URL can replace it.
+    static func selectedTab(_ s: Screen) throws -> Tab {
+        let seen = s.tabs
+        // A failed scan is different from a complete scan of a window without tabs.
+        guard let strip = try s.readNativeTabs() else { return .unavailable }
+        if strip.isEmpty && seen.isEmpty { return .standalone }
+        let selected = strip.filter { $0.selected == true }
+        guard selected.count == 1, Set(strip.map(\.id)).count == strip.count,
+              strip.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
+              seen.allSatisfy({ row in strip.contains { $0.id == row.id && $0.selected == row.selected } })
+        else { throw Trouble("I couldn't identify the submitting tab") }
+        return .selected(selected[0].id)
+    }
+
+    init(_ s: Screen, button: String, goal: String, tab: Tab) {
+        key = s.key
+        self.tab = tab
+        origin = Self.site(s)
+        expected = Self.subject(button) ?? Self.subject(goal) ?? Self.subject(s.title)
+        earlier = Self.confirmations(s)
+    }
+
+    // A new success banner may sit beside an error. Neither a repeated
+    // model answer nor the order of the two banners settles that conflict.
+    private static let action = Rule(#"\b(?:creat(?:e|ed|ing|ion)|provision(?:ed|ing)?)\b"#)
+    private static let denied = Rule(#"\b(?:cancelled|canceled|unsuccessful|aborted|not created|no \#(resource) (?:was )?created)\b"#)
+    private static func contradicts(_ text: String, _ expected: String) -> Bool {
+        let words = Words.joined(text)
+        guard action.has(words), Press.bad(text) || denied.has(words) else { return false }
+        guard let other = subject(words) else { return true }
+        let compute = ["server", "instance", "virtual machine"]
+        return other == expected || other == "resource" || compute.contains(expected) && compute.contains(other)
+    }
+
+    func confirmed(on s: Screen) throws -> Bool {
+        guard !s.partial, s.isBrowser, s.key == key, let origin,
+              try Self.selectedTab(s) == tab, tab != .unavailable,
+              !s.partial, Self.site(s) == origin else { return false }
+        guard let expected else { return false }
+        let notices = s.rows.filter { $0.web && $0.kind == .text }.flatMap { [$0.label, $0.value] }
+        guard !(notices + (s.dialog ?? []) + [s.title]).contains(where: { Self.contradicts($0, expected) }) else { return false }
+        return Self.confirmations(s).subtracting(earlier).contains { Self.subject($0) == expected }
+    }
+}
+
 /// Something the brain has to look at before it goes on. No mistake of its own.
 struct News: Error, CustomStringConvertible { let description: String }
