@@ -940,7 +940,7 @@ class OpenBrain(Web):
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
-        self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(self.client.base_url), model=model, extra=extra)), 0, False       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
+        self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(getattr(self.client, "base_url", None) or address or ""), model=model, extra=extra)), 0, True       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
         self.room = 3 * context if context else 4 * LONG        # characters, see weigh(); a little under what fits, so an answer still does
         self.warmed = address if address and not key and parts.at_home(dict(address=address)) else None
@@ -1005,7 +1005,7 @@ class OpenBrain(Web):
             del self.talk[1:3]                  # the oldest question and its answer
             self.cut += 1
         t = Timed(on_text)
-        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), False
+        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), not self.routed
         try:
             try:
                 while self.read(t):             # once more

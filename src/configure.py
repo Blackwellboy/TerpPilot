@@ -926,7 +926,10 @@ def api(a, was=None):
         stop("Say which model as well, with -Model.") if a.yes else out.update(model=which(have or [], service(out), was["model"] if was and was.get("address") == out.get("address") and was["maker"] == maker else ""))
     if parts.routed(out):
         return routed(a, out, had)
-    return dict(out, sees=False) if had.get("sees") is False and parts.theirs(out) else out          # his no to pictures there, also when the address is written another way now
+    if parts.theirs(out) and (had.get("sees") is False or parts.routed(had)):          # his no to pictures there, also when the address is written another way now. A yes was for the verified route alone
+        print("    Pictures of your windows stay off for it. sees = true in data/setup.toml changes that")
+        return dict(out, sees=False)
+    return out
 
 
 def routed(a, out, was):
