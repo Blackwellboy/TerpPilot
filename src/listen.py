@@ -837,7 +837,8 @@ More: jump in the video, read on or from a part.'''
         best = next((x for x in map(article, main(window.doc)) if size(x) > .35 * size(best)), best)        # what the page itself calls the article, if it holds enough of it
         if size(best) < 200:
             raise Trouble("there is no article on this page to read out")
-        title = re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title))
+        best = [(head, privacy.sure(t)) for head, t in best]        # a key or a password is not said out loud, and in a call the voice would take it off this PC. Only what is one for certain: this is somebody's article
+        title = privacy.sure(re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title)))
         book = Book(title, window.url, best if best[0][0] and best[0][1].casefold() in title.casefold() else [(True, title)] + best)
         book.hwnd = window.at["window_id"]
         return book
@@ -1218,7 +1219,10 @@ More: jump in the video, read on or from a part.'''
             hit = re.fullmatch(r"(?:skip|jump|go)(?: ahead| forward| back| down)? to the (?:part|section|bit) (?:about|on|where (?:it|he|she|they) (?:talks?|says?) (?:about )?)(.{3,60})", text)
             if hit:
                 return go("read", to=hit[1].strip())
-        if window is not None and hasattr(window, "tap") and re.fullmatch(r"read (?:me |out )?(?:this|the)(?: whole| entire| full)? (?:article|page|story|blog post)(?: (?:to me|out loud|aloud|out|for me))*", text):
+        if window is not None and hasattr(window, "tap") and re.fullmatch(r"read (?:me |out |out loud |aloud )?(?:this|the)(?: whole| entire| full)? (?:article|(?:web ?)?page|story|blog post)(?: (?:to me|out loud|aloud|out|for me))*", text):
+            pieces, asked = reflex.parts(reflex.gist(reflex.smooth(getattr(self.host, "goal", "") or ""))), getattr(self.host, "asked", text)
+            if asked in pieces[:-1] or reflex.elsewhere(asked, getattr(window, "app", "")):
+                return None                     # "read this page and tell me the main point": the brain needs the whole request. "Read the page in the News tab": not the one in front
             return go("read")
         if not re.search(r"\b(?:video|part|bit|point|where|when)\b", text) or not self.tube(window):
             return None

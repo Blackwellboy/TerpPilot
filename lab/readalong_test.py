@@ -7,7 +7,7 @@ import sys, tempfile, threading, time, types
 from pathlib import Path
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
-import access, choices, gaming, listen, parts, pc, readalong, reflex, speech, words
+import access, choices, gaming, listen, parts, pc, privacy, readalong, reflex, speech, words
 bad, clock = [], time.perf_counter
 parts.FILE, parts.NOW = Path(tempfile.mkdtemp()) / "setup.toml", None            # nobody's own setup is touched
 
@@ -119,6 +119,26 @@ def opens(window): b = book(); b.hwnd, b.url = window.at["window_id"], window.ur
 L.open = opens; serve = lambda window=web, **k: L.serve(read(**k), window); said = lambda: " ".join(H.v.said); over = lambda: until(lambda: not L.reading)
 def fresh(): H.quiet = True; L.pause(); time.sleep(.15); H.quiet = False; H.v.said.clear(); H.s.speaking, H.s.playing = False, 0.0
 quick = lambda t, window=web: L.quick(plain(t), window)
+for t in ("Read this web page aloud for me.", "Can you read aloud this article?", "Read out loud the entire story.", "Read me the whole webpage."):
+    check(t, quick(t) == read() and not quick(t, Win(False)), quick(t))
+for t in ("Read this web page and tell me the main point.", "Read the article about speaking aloud."):
+    check(f"not the whole page: {t}", not quick(t), quick(t))
+H.goal = "Could you read this page and tell me the main point?"
+H.asked = reflex.parts(reflex.gist(H.goal))[0]
+check("the question needs a model, not the whole page read out", not quick(H.asked), quick(H.asked))
+H.goal = ""
+for t, app, ok in (("Read the web page in the News tab.", "chrome.exe", False), ("Read this page in the other tab.", "chrome.exe", False), ("Read the article on that page.", "chrome.exe", False), ("Read the web page in Chrome.", "msedge.exe", False),
+                   ("Read the web page in Chrome.", "chrome.exe", True), ("Read this web page, please.", "msedge.exe", True)):
+    web.app, H.asked = app, t
+    check(f"{'the page in front' if ok else 'not the page in front'}: {t} {app}", bool(quick(t)) == ok, quick(t))
+H.asked = ""; del web.app
+one = Win(); one.doc, one.title = object(), "Set up the coffee app - Example"
+key, long = "sk-proj-" + "a1B2c3D4" * 5, "The app asks for a name first, then for the shop. " * 6
+listen.whole, listen.main, was = lambda _: f"{long}\n\nThe secret one is hunter-under-test here. Then put API_KEY={key} into the file. The password is chosen by you.\n\n{long}", lambda _: [], (listen.whole, listen.main)
+privacy.typed.add("hunter-under-test")
+got = " ".join(listen.Listen.open(L, one).rows); listen.whole, listen.main = was; privacy.typed.clear()
+check("a page read aloud leaves out what he typed into a password box, and keys", "hunter" not in got and key not in got and privacy.GONE in got, got)
+check("and nothing else of it", "then for the shop." in got and "The password is chosen by you." in got, got)
 serve(); over(); check("the whole page", said() == " ".join(rows), said())
 fresh(); serve(to="last sentence"); over(); check("the last sentence, and only that", said() == rows[9], said())
 fresh(); serve(to="previous paragraph"); over(); check("the paragraph before", said() == rows[7], said())
