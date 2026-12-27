@@ -135,8 +135,8 @@ def chess_report(text="White won."):
     return Told(status="done", say=READY, aloud=False, on_return=text)
 
 
-def play_chess(terp):
-    terp.pilot.does[CHESS] = chess_report()
+def play_chess(terp, result="White won."):
+    terp.pilot.does[CHESS] = chess_report(result)
     terp.said(CHESS)
     assert until(lambda: terp.state()["line"] == READY) and idle(terp)
 
@@ -190,7 +190,7 @@ def test_only_the_owners_next_answer_can_continue_a_chess_report(terp, before):
 
 
 @pytest.mark.parametrize("mode", ["browser", "multiple windows", "stop", "unknown result", "no proof",
-                                  "current game", "current side", "current clear"])
+                                  "current game", "current replace", "current side", "current clear"])
 def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
     from fake import FakeBrain
     from terp.pilot import Pilot as RealPilot
@@ -203,6 +203,7 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
     dest.is_browser = mode == "browser"
     d = FakeDesktop(s, apps=(app,), **{app.lower(): dest})
     brain, seen, opened = FakeBrain(dict(do="click", id=1)), [], []
+    previous = []
 
     def focused(name):
         opened.append((name, terp.state()["line"], tuple(terp.v.said)))
@@ -212,6 +213,8 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
         return d.open(name)
 
     def emit(what, **more):
+        if what == "said" and mode == "current replace":
+            previous.append(terp.chess_report)
         if what == "said" and mode == "current clear":
             terp.clear_history()  # ahead of publication in the app's queue
         ok = terp.tell(what, **more)
@@ -224,8 +227,8 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
     d.open_focused = focused
     p = RealPilot(d, None, lambda: brain, lambda web: brain, emit=emit)
     p._settle, p._rest = lambda: None, lambda seconds: p._check()
-    if mode == "current side":
-        play_chess(terp)  # the new game supersedes this report even before the answer
+    if mode in ("current replace", "current side"):
+        play_chess(terp, "Black won.")
     terp.parts.desktop, terp.parts.pilot = d, p
     if mode == "current side":
         s.swap(2, label="White to move")
@@ -247,6 +250,9 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
     if mode == "unknown result":
         assert not opened and not seen and "verify" in terp.state()["line"]
         return
+    if mode == "current replace":
+        assert previous == ["Black won."]
+        assert "Black won" not in repr((opened, terp.v.said, terp.talk_))
     assert len(seen) == 1 and "White won" in seen[0]
     assert sum("White won" in line for line in terp.v.said) == 1
     if mode == "stop":
@@ -259,6 +265,44 @@ def test_chess_report_is_visible_before_the_next_app_opens(terp, mode):
         assert not d.did and "verify" in terp.state()["line"]
     else:
         assert d.did == [f"open {app}"] and f"Opened {app}" in terp.state()["line"]
+
+
+@pytest.mark.parametrize("mode", ["other game", "private", "changed", "stop", "clear_history"])
+def test_unverified_current_game_keeps_the_previous_chess_report(terp, mode):
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    play_chess(terp)
+    s = FakeScreen([row(1, "button", "Square e4"), row(2, "text", "Your turn"),
+                    row(3, "text", "Move 2")], app="Chess" if mode in ("private", "changed") else "Checkers")
+    d, brain, services = FakeDesktop(s), FakeBrain(), FakeServices()
+    if mode == "private":
+        services.closed_to.add("chess")
+
+    def reading(screen):
+        if mode == "changed" and screen.reads == 2:
+            screen.swap(3, label="Move 3")  # between initial recognition and pinning the position
+        if mode in ("stop", "clear_history"):
+            getattr(terp, mode)()
+
+    s.on_read = reading
+    p = RealPilot(d, services, lambda: brain, lambda web: brain, emit=terp.tell)
+    terp.parts.desktop, terp.parts.pilot = d, p
+    terp.said(CURRENT_GAME)
+    assert until(lambda: s.reads or "Which game" in terp.state()["line"]) and idle(terp)
+    assert not s.did and not d.did and not brain.asked
+    assert "White won" not in repr((terp.state(), terp.talk_, terp.history(), terp.v.said))
+    if mode in ("stop", "clear_history"):
+        assert not terp.chess_report
+        return
+    if mode == "private":
+        assert not s.reads
+    assert ("same chess position" if mode == "changed" else "Which game") in terp.state()["line"]
+    assert terp.chess_report == "White won."
+    d.front = FakeScreen()
+    terp.said("I'm back")
+    assert until(lambda: terp.state()["line"] == "White won.") and idle(terp)
+    assert not terp.chess_report and terp.v.said.count("White won.") == 1 and not brain.asked
 
 
 def test_chess_report_is_private_until_the_owner_returns_once(terp, caplog):
