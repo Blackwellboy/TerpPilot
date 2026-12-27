@@ -57,6 +57,8 @@ class Tool:
     """One practice window."""
     def __init__(self, *how, title="Tk Practice", of="tk_window.py"):
         desk.SCRATCH.mkdir(parents=True, exist_ok=True); self.file = desk.SCRATCH / f"tk-{time.time_ns()}.json"
+        if of == "tk_window.py" and "cover" not in how:
+            how = (*how, "menu-input")
         # The Windows venv launcher delegates to another PID. Both practice scripts use only the standard library.
         self.p = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-I", str(LAB / of), str(self.file), *how], creationflags=0x08000000)
         try:
@@ -66,14 +68,92 @@ class Tool:
             raise
         time.sleep(.5)
     def state(self): return json.loads(until(lambda: self.file.read_text("utf-8")))       # empty for the moment in which the window writes it
+    def menu(self, case):
+        if case not in ("normal", "disabled", "duplicate", "submenu", "changed", "danger"):
+            raise ValueError(case)
+        request = self.file.with_suffix(".menu")
+        new = self.file.with_suffix(".menu.new")
+        new.write_text(case, "ascii")
+        new.replace(request)
+        if not until(lambda: not request.exists()) or self.state()["menu_case"] != case:
+            raise RuntimeError(f"the practice window did not switch to {case}")
     def close(self):
         if self.p.poll() is None: self.p.kill()
         self.p.wait(5); self.file.unlink(missing_ok=True)
+        self.file.with_suffix(".menu").unlink(missing_ok=True)
+        self.file.with_suffix(".menu.new").unlink(missing_ok=True)
     def leave(self):
         """He works somewhere else: the window's own thread has no focus any more."""
         me, them = native.k.GetCurrentThreadId(), u.GetWindowThreadProcessId(self.hwnd, None)
         u.AttachThreadInput(me, them, True); u.SetFocus(None); u.AttachThreadInput(me, them, False); time.sleep(.1)
         return tk.chords.focus(self.hwnd) is None
+
+
+def menu_checks(t, L, run, where):
+    """Real Tk menus and real popup OCR. Both the planner and the user answer are scripted."""
+    import tkmenu
+    before, count = where(), t.state()["menu_calls"]
+    closed = lambda: not any(native.kind(h) == tk.knobs.POPUP for h in tk.knobs.tops(t.p.pid))
+    def select(word="Slow", **kwargs):
+        plan = json.dumps({"do": "menu", "path": ["Options", word]})
+        # This trailing press was planned without knowing what the menu
+        # contained. It must be drained even if we later approve the choice.
+        return run(t, f"Choose {word} in Options", 'click <Options>\nclick <Louder>\ndone "Wrong."',
+                   plan + f'\ndone shows "menu {word}" "Done."', 'fail "No choice was made."', **kwargs)
+    def unchanged():
+        return until(closed) and t.state()["menu_calls"] == count and t.state()["volume"] == 2
+
+    r = select(yes=False)
+    check("the actual choice needs approval and No leaves it closed", r["status"] == "declined"
+          and len(r["asked"]) == 1 and "Slow" in r["asked"][0] and unchanged(), r)
+    t.menu("danger")
+    r = select("Delete all", yes=False)
+    check("the question names the destructive leaf, not just Options", r["status"] == "declined"
+          and len(r["asked"]) == 1 and "Delete all" in r["asked"][0] and unchanged(), r)
+    t.menu("normal")
+    bind = tkmenu.Offer.bind
+    with patch.object(tkmenu.Offer, "bind", lambda offer, *a: bind(offer._replace(expires=0), *a)):
+        r = select()
+    check("an expired menu cannot be chosen", not r["asked"] and unchanged(), r)
+    r = select("Slo")
+    check("part of a name cannot choose a row", not r["asked"] and unchanged(), r)
+    for case in ("disabled", "duplicate", "submenu"):
+        t.menu(case)
+        r = select("Fast" if case == "duplicate" else "Slow")
+        check(f"no choice in a {case} menu", unchanged() and not r["asked"], r)
+    t.menu("normal")
+
+    def swap(what, chosen):
+        t.menu("changed")
+        return True
+    with patch.object(L, "approve", swap):
+        r = select()
+    check("reordered after Yes: no choice", t.state()["menu_case"] == "changed" and unchanged(), r)
+    t.menu("normal")
+    read = tkmenu.read
+    for how in ("changed", "stop"):
+        calls = []
+        def interrupt(*args):
+            items = read(*args)
+            calls.append(True)
+            if len(calls) == 3:               # discovery, reopen, final read of the highlighted item
+                if how == "stop":
+                    L.halted = True
+                else:
+                    return (items[0], ("Slower", *items[1][1:]))
+            return items
+        with patch.object(tkmenu, "read", interrupt):
+            r = select()
+        check(f"{how} during the last OCR read: no Enter and the menu closes",
+              len(calls) == 3 and unchanged() and (how != "stop" or r["status"] == "stopped"), r)
+
+    for word in ("Slow", "Fast"):
+        r = select(word)
+        count += 1
+        check(f"the exact {word} command, once with approval", unchanged() and r["status"] == "done"
+              and r["S"]["menu"] == word and len(r["asked"]) == 1 and word in r["asked"][0]
+              and len(r["steps"]) == 1 and r["steps"][0].get("path") == [word], r)
+    check("no menu kept the keyboard or moved the mouse", until(lambda: tk.chords.focus(t.hwnd) is None and where() == before))
 
 
 def main():
@@ -111,7 +191,9 @@ def main():
             if not how:
                 r = run(t, "Go into the name and press enter", 'click <Name>\nkey end\ntype "!"\nkey enter\ndone shows "entered" "Entered."'); check("enter asks, and then arrives", "!" in r["S"]["entered"] and len(r["asked"]) == 1, r)
                 r = run(t, "Open the options", 'click <Options>\ndone "Open."', 'fail "It opens a menu."')
-                check("a menu it cannot choose from does not stay open", "opens a menu" in r["heard"][-1][0] and until(lambda: not [x for x in tk.knobs.tops(t.p.pid) if native.kind(x) == "#32768"]), r["heard"][-1][0][:300])
+                check("a click discovers the menu and closes it without choosing", "opened and closed menu" in r["heard"][-1][0]
+                      and r["S"]["menu_calls"] == 0 and until(lambda: not [x for x in tk.knobs.tops(t.p.pid) if native.kind(x) == "#32768"]), r)
+                menu_checks(t, L, run, where)
                 note = max((r for r in tk.boxes(t.hwnd) if r[1] < spots["Save"][1] - 60), key=lambda r: r[3]); tk.press(t.hwnd, *mid(dict(at=note))); t.leave(); h.call("type_text", pid=t.p.pid, window_id=t.hwnd, text="one\ntwo\tüß"); h.call("press_key", pid=t.p.pid, window_id=t.hwnd, key="backspace")
                 tk.press(t.hwnd, *spots["Save"]); time.sleep(.2); check("two lines, a tab and a key", t.state()["note"] == "one\ntwo\tü", t.state())
             over = Tool("cover", f"900x700+{box.left - 20}+{box.top - 20}", title="Cover")
