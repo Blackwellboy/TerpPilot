@@ -1829,8 +1829,13 @@ def test_the_log_and_its_folder(monkeypatch, tmp_path):
     from terp import wiring
     monkeypatch.setenv("TERPPILOT_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(wiring, "log", logging.Logger("own"))
-    wiring.own_log()
-    wiring.log.info("started")
-    at = tmp_path / "home" / "cache"
-    assert at.stat().st_mode & 0o777 == 0o700
-    assert (at / "terppilot.log").stat().st_mode & 0o777 == 0o600 and "started" in (at / "terppilot.log").read_text()
+    try:
+        wiring.own_log()
+        wiring.log.info("started")
+        at = tmp_path / "home" / "cache"
+        assert at.stat().st_mode & 0o777 == 0o700
+        assert (at / "terppilot.log").stat().st_mode & 0o777 == 0o600 and "started" in (at / "terppilot.log").read_text()
+    finally:
+        for handler in wiring.log.handlers[:]:
+            wiring.log.removeHandler(handler)
+            handler.close()

@@ -204,6 +204,8 @@ _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)(?: to)?))")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
+_LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) |do (?:i|we|you|they|the|any)\b|"
+                              r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
 _POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
@@ -289,11 +291,15 @@ def stump(text: str) -> str | None:
 
 def _scheduled_subject(lead: str) -> bool:
     """A search subject with its own hours, not a time to do the search."""
-    first = lead.partition(" ")[0].partition("'")[0]
-    if first in _ANSWERS or first in {"we", "they", "he", "she", "let", "maybe"}:
-        return False
     schedule = re.search(r" (?:open|closed|available|showing|running|leaving|arriving) ", lead)
     if not schedule:
+        return False
+    # A noun phrase can have its own relative clause ("trains that are
+    # running"). A separate sentence about waiting or availability cannot.
+    subject = re.sub(r" (?:that|which)(?:'s| (?:is|are|will be))?$", "", lead[:schedule.start()])
+    if not subject or subject.partition(" ")[0] in _ANSWERS:
+        return False
+    if re.search(r"\b(?:i|we|you|they|he|she|it|let|maybe|wait|later|until|when|am|is|are|can|could|should|would|will)\b", subject):
         return False
     from . import when
     return bool(when.read(lead[schedule.end():]))
@@ -326,6 +332,10 @@ def whole(begun: str, rest: str) -> str:
         # Keep a quoted title intact even if it starts like a reply or a command.
         if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
             return first + " " + rest.strip()
+        # A separate yes/no question starts over. Keep noun phrases such
+        # as "can opener" and quoted search strings above intact.
+        if lookup and _LOOKUP_QUESTION.match(after):
+            return rest
         # "But not now" postpones the search unless it qualifies a schedule
         # like "restaurant open tomorrow". New orders and refusals still win below.
         if lookup and (delay := _POSTPONE.search(after)):

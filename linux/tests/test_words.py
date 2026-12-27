@@ -257,6 +257,7 @@ def test_a_search_still_accepts_a_separate_refusal_or_new_command():
 
 
 @pytest.mark.parametrize("tail", [
+    "Can opener with a soft grip", "Will Smith movies",
     '“Do It with Madonna”', '"No Time to Die"', '“Thanks, but Not Now”', '"Open Files"',
     "Do It with Madonna", "GPU with no fan", "All Right Now with no vocals",
     "Do It with no vocals", "Right Now without lyrics", "Today with no ads",
@@ -280,6 +281,7 @@ def test_a_polite_answer_still_ends_the_search(tail):
 @pytest.mark.parametrize("tail", [
     "restaurant open tomorrow but not tonight", "hotel with rooms available on Friday, but not today.",
     "movie showing tomorrow afternoon but not right now", "store that's open today but not tonight",
+    "trains from Miami leaving tomorrow but not tonight", "restaurants that are open tomorrow but not today",
 ])
 def test_a_time_exclusion_can_narrow_a_search(tail):
     goal = words.whole("Find a specific", tail)
@@ -289,6 +291,12 @@ def test_a_time_exclusion_can_narrow_a_search(tail):
 @pytest.mark.parametrize("tail", [
     "Maybe tomorrow but not tonight", "Do it tomorrow but not today", "Let's search tomorrow but not now",
     "I'll be available tomorrow but not tonight", "Let's open tomorrow but not tonight",
+    "Are there any restaurants open tomorrow but not tonight?",
+    "Can the restaurant be open tomorrow but not tonight?",
+    "The search can wait until I'm available tomorrow but not tonight",
+    "The search can wait until the shop is open tomorrow but not tonight",
+    "Only when we're available tomorrow but not tonight", "My coworkers are available tomorrow but not tonight",
+    "Is the restaurant open tomorrow?", "Are any restaurants open tomorrow",
     "Open Notes tomorrow but not tonight", "Restaurant. Open tomorrow but not tonight",
     "Actually, find a restaurant open tomorrow but not tonight", "Cancel that", "Stop!",
 ])
