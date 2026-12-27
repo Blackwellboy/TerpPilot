@@ -559,13 +559,23 @@ Move = tuple[int, str]
 
 @dataclass(frozen=True)
 class History:
-    """The tail of one continuous reading, never stitched from nearby labels."""
+    """One continuous reading, never stitched from nearby labels."""
     pair: tuple[Move, ...]
     preceding: tuple[Move, ...] = ()
+    earlier: tuple[Move, ...] = ()
 
     @property
     def ply(self) -> int:
         return self.pair[-1][0]
+
+    @property
+    def recent(self) -> tuple[Move, ...]:
+        """Two complete pairs plus White's move while awaiting a reply."""
+        return (self.earlier[-2:] if self.ply % 2 else ()) + self.preceding + self.pair
+
+    @property
+    def moves(self) -> tuple[Move, ...]:
+        return self.earlier + self.preceding + self.pair
 
     def retains(self, previous: dict[int, str]) -> bool:
         if not previous:
@@ -577,11 +587,12 @@ class History:
 
 
 def history(text: str) -> History | None:
-    """Validate the entire numbered SAN line. Keep only the last two pairs."""
+    """Validate the entire numbered SAN line. Only the tail proves continuity."""
     if not text or not text[0].isdigit() or len(text) > 8192 or "#" in text[:-1]:
         return None
     start = ply = 0
     current = preceding = ()
+    earlier = []
     while start < len(text):
         pair = PAIR.match(text, start)
         if not pair or (pair[2] and pair[4]):
@@ -590,13 +601,14 @@ def history(text: str) -> History | None:
         if ply and first != ply + 1:
             return None
         if first % 2:
+            earlier.extend(preceding)
             preceding, current = current, ()
         current += ((first, pair[3]),)
         if pair[4]:
             current += ((first + 1, pair[4]),)
         ply = first + int(bool(pair[4]))
         start = pair.end() + 1
-    return History(current, preceding)
+    return History(current, preceding, tuple(earlier))
 
 
 def history_ply(text: str) -> int:
@@ -630,9 +642,12 @@ def table_history(rows: list[Row]) -> list[tuple[History, Row]]:
         line = history(str(n) + ("..." if black else ".") + " ".join(cells[i + 1:i + 1 + moves]))
         if not line or (previous >= 0 and (previous != i or line.pair[0][0] != last + 1 or cells[i - 1].endswith("#"))):
             return []
-        if index[2] or previous >= 0:
-            found.append((line, rows[i]))
+        found.append((line, rows[i]))
         previous, last = i + 1 + moves, line.ply
+    # A bare digit needs a second row. Once confirmed, the first row is
+    # part of that same table when deciding which panel contains it.
+    if len(found) == 1 and not flat(found[0][1].label or found[0][1].value).endswith("."):
+        return []
     return found
 
 
@@ -787,7 +802,11 @@ class Match:
         self.aloud = True
         self._prior_ply = 0
         self._live_pair: dict[int, str] = {}
+        self._printed: tuple[Move, ...] = ()
+        self._printed_turn = ""
         self._away_moves: set[tuple[int, str]] = set()
+        self._away_pairs: set[tuple[Move, Move]] = set()
+        self._table_ply = 0
         self._saw_previous = self._rechecking = False
         self._mate: tuple[int, str, Rect | None, object] | None = None
 
@@ -871,22 +890,72 @@ class Match:
         self._rechecking = True
         return True
 
+    def _continues_table(self, board: Board, moves: tuple[Move, ...]) -> bool:
+        """A resize can expose the printed pairs as separate cells, plus
+        our move and an immediate reply. Never use this to prove a result."""
+        if not self._printed or board.partial or board.results or board.previous:
+            return False
+        turns = [at for at in board.turns if at.row is not None and self.local(at)]
+        turn = self._turn(board)
+        last = self._printed[-1][0]
+        added = moves[-1][0] - last
+        if (not turns or turn not in ("ours", "theirs") or added not in (0, 1, 2)
+                or (turn != self._printed_turn) != (added == 1)):
+            return False
+        # table_history already requires consecutive plies. Older rows may
+        # scroll past the status area, but the join and all new rows must
+        # still be visible by the live turn, not just its former location.
+        record = set(moves)
+        if not record.issuperset(self._printed):
+            return False
+        # The table may have scrolled past the start of a caption. Every
+        # shared ply must agree and the caption cannot run ahead of the
+        # native cells. A trailing list must duplicate a complete pair.
+        for line, at in board.lines:
+            if not self.local(at) or line.ply < moves[0][0] or line.ply > moves[-1][0]:
+                return False
+            shared = [move for move in line.moves if move[0] >= moves[0][0]]
+            if not record.issuperset(shared):
+                return False
+            if at in board.trailing and not any(n % 2 and n < line.ply for n, _ in shared):
+                return False
+        if not any(self._printed[0][0] <= line.ply <= last and self.local(at) for line, at in board.cells):
+            return False
+        if any(not self.local(at) or not any(at.near(turn_at) for turn_at in turns)
+               for line, at in board.cells if line.ply > last):
+            return False
+        return True
+
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
         """A responsive layout can slide a completed game into the old turn's place."""
+        if remember:
+            self._table_ply = 0
         if not self.anchors:
             return False
         if any(self.local(at) for at in board.previous):
             return True
         lines = [line for line, at in board.lines if self.local(at)]
         here = {move for line in lines for move in line.pair}
-        away = {move for line, at in board.lines + board.cells if not self.local(at) for move in line.pair}
+        outside = [line for line, at in board.lines if not self.local(at)]
+        away = {move for line in outside for move in line.pair}
+        earlier = {move for line in outside for move in line.earlier + line.preceding}
         last = max(self._live_pair, default=0)
+        # table_history parsed one continuous list. Its first and last rows
+        # cannot simultaneously prove live progress and a separate old game.
+        table = tuple(move for line, _ in board.cells for move in line.pair)
+        local_table = any(self.local(at) for _, at in board.cells)
+        continues = local_table and self._continues_table(board, table)
+        if not local_table:
+            away.update(table)
+        elif not continues and not all(self.local(at) for _, at in board.cells):
+            return True
         # A newer table can continue the text above it. Keep the complete
         # native text when both show the same move number. Stale OCR cannot
         # conceal a restart in the native cells.
-        if board.cells and not any(self.local(at) for at in board.trailing):
+        use_table = local_table and (continues or not any(self.local(at) for at in board.trailing))
+        if use_table:
             printed = max((line.ply for line, at in board.lines if at.row is not None and self.local(at)), default=0)
-            cells = [line for line, at in board.cells if self.local(at) and line.ply > printed]
+            cells = [line for line, _ in board.cells if line.ply > printed]
             if cells and cells[-1].ply < last:
                 return True
             here.update(move for line in cells for move in line.pair)
@@ -900,13 +969,29 @@ class Match:
         if (board.turns or not has_result) and len(dict(current)) != len(current):
             return True
         overlap = here | {move for line in lines for move in line.preceding}
+        if local_table and self._printed:
+            # Recheck even after the first successful layout change. Neither
+            # a duplicate caption nor stale OCR may hide a different cell.
+            known = dict(self._printed)
+            if any(n in known and known[n] != move for n, move in overlap.union(table)):
+                return True
         if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in overlap)):
             return True  # a restart or a replay can keep the same tab and turn label
-        if shifted := (here & self._away_moves) - away:
-            # The opponent can play the same reply as in the sidebar. It
-            # must extend our last move on one line, not just appear nearby.
-            if (len(shifted) != 1 or max(shifted)[0] != last + 1
-                    or not any(line.retains(self._live_pair) and shifted.intersection(line.pair) for line in lines)):
+        shifted = (here & self._away_moves) - away - earlier
+        if continues:
+            shifted.difference_update(self._printed)
+        if shifted:
+            # A reply may be shared. The entire old pair (and its caption)
+            # can travel with the sidebar, so it cannot distinguish the games.
+            if not last or len(shifted) != 1:
+                return True
+            reply, = shifted
+            if reply[0] != last + 1 or ((last, self._live_pair[last]), reply) in self._away_pairs:
+                return True
+            # A table crossing the panel boundary needs a native copy of
+            # the pair, never a stale picture of the reply.
+            if not any(self.local(at) and (not continues or at.row is not None and last % 2 == 1)
+                       and line.retains(self._live_pair) and reply in line.pair for line, at in board.lines):
                 return True
         # If both panels collapsed to a lone score, two readings of it
         # cannot establish whose score it was. The same score is fine when
@@ -923,15 +1008,52 @@ class Match:
             if (board.partial or len(dict(current)) != len(current)
                     or not any(line.ply == latest and line.retains(self._live_pair) for line in lines)):
                 return True
+        if remember and use_table:
+            self._table_ply = max(n for n, at in board.table if self.local(at))
         if remember and board.turns:
             if here:
                 # Keep only the most recent numbered pair, including the
                 # first move if a later reading shows only Black's reply.
                 self._live_pair.update(current)
                 self._live_pair = {n: move for n, move in self._live_pair.items() if (n + 1) // 2 == number}
+                if continues:
+                    # Carry the two complete pairs through later reads.
+                    # Keep a new White move too until Black replies.
+                    self._printed = table[-(4 + table[-1][0] % 2):]
+                    self._printed_turn = self._turn(board)
+                elif self._printed and self._printed[-1][0] != max(self._live_pair):
+                    self._printed = ()
+                if not board.partial and not has_result and any(turn.row is not None for turn in board.turns):
+                    latest = max(self._live_pair)
+                    width = 4 + latest % 2
+                    copies = {move for line in lines for move in line.recent if move[0] > latest - width}
+                    if local_table:
+                        copies.update(move for move in table if latest - width < move[0] <= latest)
+                    for line, at in board.lines:
+                        if (at.row is not None and self.local(at) and line.ply == latest
+                                and len(line.recent) == len(copies) == width):
+                            self._printed = line.recent
+                            self._printed_turn = self._turn(board)
                 self._away_moves.difference_update(here)
             if separate and away:
                 self._away_moves = set(sorted(away - here)[-16:])
+                # A long previous game may collapse to just its opening.
+                # Remember the next possible move and reply even when they
+                # precede the tail, without retaining the whole old game.
+                latest = max(self._live_pair, default=0)
+                self._away_moves.update(move for move in earlier if latest < move[0] <= latest + 2)
+                # Preserve the first move of each remembered reply even
+                # when it was also visible on the live board. Only pair
+                # moves that were read together in one continuous record.
+                records = [line.moves for line in outside]
+                if not local_table:
+                    records.append(table)
+                # Clipping the old panel to just the reply cannot erase
+                # the pair while that reply could still be the next move.
+                self._away_pairs = {(a, b) for a, b in self._away_pairs if latest < b[0] <= latest + 2}
+                self._away_moves.update(b for _, b in self._away_pairs)
+                self._away_pairs.update((a, b) for record in records for a, b in zip(record, record[1:])
+                                        if a[0] % 2 and b in self._away_moves)
             self._saw_previous |= separate
         return False
 
@@ -1127,11 +1249,7 @@ class Match:
         if self.opponent and not ours:
             return "wait", ""
         number = max((n for n, at in board.counters if local(at)), default=0)
-        ply = max((n for n, at in board.history if local(at)), default=0)
-        if self.anchors and not any(local(at) for at in board.trailing):
-            # Earlier full rows can stay visible above newer move buttons.
-            # A separate full score nearby below them makes ownership unclear.
-            ply = max(ply, max((n for n, at in board.table if local(at)), default=0))
+        ply = max(self._table_ply, max((n for n, at in board.history if local(at)), default=0))
         advanced = self.opponent or self.number < number or self.ply < ply
         self.opponent = False
         self.number, self.ply = max(number, self.number), max(ply, self.ply)  # no credit for replaying an earlier position
