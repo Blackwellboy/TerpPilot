@@ -280,7 +280,8 @@ usage(){const out=el('div','page',head('Usage')),u=U;if(!u)return out;
 /* the hints name the way he has: with Silent on he types it */
 settings(){const out=el('div','page',head('Settings')),P=C?parts():{},group=(title,...some)=>{some=some.filter(Boolean);if(some.length)out.append(el('h2','',title),...some)};
  const set_=(title,hint,more,right,...under)=>{const id='more '+title,o=open.has(id),b=more&&btn(o?'Less':'More',flap(id),'more');if(b){b.dataset.k=id;b.setAttribute('aria-expanded',o);b.setAttribute('aria-label',(o?'Less about ':'More about ')+title)}
-  return el('div','set',el('div','',el('div','t',title),el('p','',ty(hint),o?' '+ty(more):'',b&&' ',b)),right||el('div'),...under)},sw=(name,key,on)=>flip(name,on,on=>{set[key]=on;send({t:'set',[key]:on})});
+  return el('div','set',el('div','',el('div','t',title),el('p','',ty(hint),o?' '+ty(more):'',b&&' ',b)),right||el('div'),...under)},sw=(name,key,on)=>flip(name,on,on=>{
+   set[key]=on;if(key==='news')noticeSetting(on);send({t:'set',[key]:on})});
  const own=el('textarea','own');own.id='own';own.value=set.words||'';own.placeholder='Siobhan\ncloud code = Claude Code';own.spellcheck=false;own.setAttribute('aria-label','Your words');let before=own.value;
  const sentence=el('input'),spelling=el('output');sentence.id='sentence';sentence.readOnly=!!air;sentence.maxLength=300;sentence.spellcheck=false;sentence.autocomplete='off';sentence.placeholder='I use cloud code';sentence.setAttribute('aria-label','Try a sentence');spelling.id='spelling';spelling.setAttribute('for','sentence own');spelling.setAttribute('aria-label','Dictation preview');
  // Keep the trial only while this Settings page and its connection stay open.
@@ -645,7 +646,10 @@ const inBox=()=>['own','sentence','skip','own-phrase'].includes(document.activeE
 let later;const soon=()=>{clearTimeout(later);later=setTimeout(()=>{if(inBox())later=setTimeout(soon,1000);else if(!writing&&document.activeElement?.id!=='find')draw();else count()},60)};
 function showSettings(){if(page==='settings')inBox()?soon():draw()}
 /* Checking a version never types into an active task. Only Update asks for the usual confirmation. */
-function releaseState(text='',to='',setup=false){
+let automaticOffer=false;
+function noticeSetting(on){if(on===false&&automaticOffer)releaseState()}
+function releaseState(text='',to='',setup=false,automatic=false){
+ automaticOffer=automatic;
  const status=$('releaseStatus');status.textContent=text;status.classList.toggle('available',!!to);
  if(to)status.append(el('span','','v'+to));
  $('updateHelp').hidden=!to||!setup;$('news').hidden=!to||setup;
@@ -671,13 +675,13 @@ function on(m){if(m.t==='agent'&&m.do==='sent'&&m.ok!==false&&sent.get(m.app+'/'
   if(manual)checking(false);else if((set.news===false&&!m.requested)||$('check').disabled)break;
   if(m.failed)releaseState('Couldn’t check. Try again.');
   else if(m.unavailable)releaseState('Updater unavailable. Quit and run update.cmd.');
-  else if(m.to)releaseState('Update available',m.to,m.setup);
+  else if(m.to)releaseState('Update available',m.to,m.setup,!manual&&!m.requested);
   else releaseState(manual?'Up to date':'');
   break}
  case'history':rows=m.rows;asks=m.asks||[];preview=m.preview;clearTimeout(previewTimer);if(preview)previewTimer=setTimeout(()=>{preview=null;if(page==='history')draw()},preview.until*1000-Date.now());if(page==='history')draw();break;
  case'settings':{
   if(m.version){$('installed').textContent=m.version==='unknown'?'Version unknown':'v'+m.version;$('versions').hidden=false}
-  if(m.news===false&&set.news!==false)releaseState();
+  noticeSetting(m.news);
   set={...set,...m};const z=sized();if(z!==grown){grown=z;window.shell?.grow?.(z)}}
   showSettings();break;
  case'choices':if(!m.addons.some(x=>x.id==='skills'&&x.on))craft=null;else if(!craft&&page==='settings')send({t:'skills',do:'list'});if(!m.addons.some(x=>x.id==='agenda'&&x.on))cal=null;else if(!cal)send({t:'agenda',do:'look'});chosen(m);if(!obs&&page==='settings')send({t:'obs',do:'look'});break;case'sample':sample(m);break;case'signed in':if(page==='settings')ask();break;case'key':keyName=m.name||'Taken by another program';writeKey=m.write||'';showSettings();break;

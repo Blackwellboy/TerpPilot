@@ -4982,15 +4982,14 @@ class Server:
         part = host and host.addons.get("renew")
         reply = dict(t="checked version")
         try:
-            # The tray can open this panel before model sign-in. Only the release list works then.
-            look = part.ask if isinstance(part, renew.Renew) else None
-            if host is None and parts.addons(["renew"]):
-                look = renew.newest
+            # A panel check belongs only to this socket. A timed-out worker
+            # can still finish, so never let it cache or broadcast a result.
+            enabled = parts.addons(["renew"]) if host is None else isinstance(part, renew.Renew)
             here = parts.version()
-            if not look or not renew.number(here):
+            if not enabled or not renew.number(here):
                 reply["unavailable"] = True
             else:
-                to, _ = await asyncio.wait_for(asyncio.to_thread(look), 50)
+                to, _ = await asyncio.wait_for(asyncio.to_thread(renew.newest), 50)
                 reply.update(now=here, to=to if renew.number(to) > renew.number(here) else "")
                 if reply["to"] and self.session is None:
                     reply["setup"] = True

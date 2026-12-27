@@ -328,6 +328,41 @@ def opening():
             check("asking aloud marks the offer as requested", notices[-1].get("requested") and notices[-1]["to"] == "0.5.0")
             part.line("0.5.0")
             check("a background notice is distinct", not notices[-1].get("requested"))
+
+            # A timeout cancels the wait, not the thread. Finish A only after B
+            # has returned, with an active updater and daily notices enabled.
+            s.session = types.SimpleNamespace(host=types.SimpleNamespace(addons={"renew": part}))
+            s.settings["news"] = True
+            w, before = Panel(), notices[:]
+            started, release = threading.Event(), threading.Event()
+            late = None
+
+            def slow():
+                started.set()
+                assert release.wait(6)
+                return "0.5.0", "0" * 64
+
+            async def expire(work, timeout):
+                nonlocal late
+                late = asyncio.create_task(work)
+                assert await asyncio.to_thread(started.wait, 3)
+                raise asyncio.TimeoutError
+
+            with patch.object(part, "keep") as keep:
+                try:
+                    newest.side_effect = slow
+                    with patch.object(asyncio, "wait_for", expire):
+                        await s.check_updates(w)
+                    newest.side_effect = None
+                    newest.return_value = ("0.6.0", "0" * 64)
+                    await s.check_updates(w)
+                finally:
+                    release.set()
+                    if late:
+                        await asyncio.wait_for(late, 3)
+                check("a timed-out check cannot replace the retry or change the daily notice",
+                      w.got == [dict(t="checked version", failed=True), dict(t="checked version", now="0.4.22", to="0.6.0")]
+                      and not keep.called and notices == before, (w.got, keep.call_args_list, notices[len(before):]))
     asyncio.run(versions())
 
     async def go(hears, early=False):
