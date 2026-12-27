@@ -529,7 +529,7 @@ class Session:
                 new = self.search_brain()
             except Exception as e:              # it is tried again when it is needed
                 self.log("note", text=f"no searcher yet: {e!r}"[:200])
-            if parts.NOW is setup:              # looked at, not read anew: the file may be broken just now
+            if parts.NOW is setup and not self.gone:        # close() may have finished while this one was starting
                 self.searcher = new
             elif new:                           # he chose another one meanwhile
                 new.close()

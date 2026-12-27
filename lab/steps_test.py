@@ -3,7 +3,7 @@
 import os, shutil, subprocess, sys, threading, time
 from types import SimpleNamespace as Fake
 import soak_test as S                       # first: its stand-ins for the driver, the brain and the internet
-import app, extras, parts, reflex
+import app, extras, parts, reflex, system
 check, how, until, ask = S.check, S.how, S.until, S.ask
 SHORT = ["Done.", "smaller", "Skip the step.", "skip this step", "What was I doing?", "stop the steps"]
 STEPS = "Put one cup in the sink\nFill the sink with warm water\nWash that cup"
@@ -11,10 +11,19 @@ r = subprocess.run([sys.executable, str(S.Path(__file__).resolve().parents[1] / 
 check("the add-on's own test", r.returncode == 0, "\n".join((r.stdout + r.stderr).splitlines()[-6:]) if r.returncode else "")
 
 how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["extra"] = "none", "off", ["steps"]
+system.Clip = lambda: Fake(now=("nothing", 0), past=[], look=lambda: ("nothing", ""), close=lambda: None)          # loading all abilities must not start a clipboard listener
+system.places = lambda: {n: [S.OUT / n] for n in ("downloads", "desktop", "documents", "pictures", "music", "videos", "screenshots")}          # nor look through anybody's folders
 s = app.Session(S.push, set(), S.OUT / "data/calls"); steps = s.host.addons.get("steps"); check("the add-on is there", isinstance(steps, extras.Extra), s.host.failed)
 s.said = []; s.voice = Fake(say=s.said.append, know=lambda t: None, kind="chatgpt", hush=lambda: None, hang_up=lambda: None, sure=True, close=lambda: None, start=lambda *a: "sdp", lost=lambda e: False); s.state = "live"
 s.host.brain = lambda kind="fast", whose=None: Fake(ask=lambda text, *_: dict(text=STEPS), close=lambda: None, drop=lambda: None)          # an add-on has a conversation of its own
-who = lambda text: (s.host.quick(reflex.gist(text), None) or {}).get("do")
+
+
+def who(text):
+    late = steps.late          # asking who would take each word is not a run of real requests on a busy PC
+    try: return (s.host.quick(reflex.gist(text), None) or {}).get("do")
+    finally: steps.late = late
+
+
 check("with no steps open nobody of the others wants these words either, so none is lost", not any(map(who, SHORT)), {x: who(x) for x in SHORT})
 
 

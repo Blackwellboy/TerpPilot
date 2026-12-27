@@ -441,7 +441,8 @@ After these, end with done and no expect.'''
         self.returned = {x["id"]: "While I was closed:" for x in self.state["watchers"]}       # set before the app was last closed, or put back by "undo that", and not looked at yet
         self.wake, self.call = k.CreateEventW(None, False, False, None), EVENT(self.changed)
         self.since, self.seen, self.dark, self.zone = time.time(), time.time(), (0, 0), None        # when this began; when the waiting thread last came by; the last time that it did not, because the PC slept
-        self.late = late.Late(host, lambda: not any(x["id"] in self.returned for x in self.state["watchers"]), self.dealt)
+        self.checking = False
+        self.late = late.Late(host, lambda: not any(x["id"] in self.returned for x in self.state["watchers"]) and not self.checking, self.dealt)
         self.late.add([self.row(e["request"], e["at"], e["why"], next((x for x in self.state["schedules"] + self.state["watchers"] if x["id"] == e.get("id")), None), about=e.get("about", ""), entry=e) for e in self.state["late"]])
         self.thread = threading.Thread(target=self.loop, daemon=True, name="habits")
         self.thread.start()
@@ -1592,10 +1593,13 @@ After these, end with done and no expect.'''
                         self.host.log("habit", trouble=str(e)[:200])
                     self.deaf = str(e)
                 self.alarm.set(min([x["next"] for x in list(self.state["schedules"])], default=None))
+                self.checking = bool(self.returned)       # the last watch comes off the list before its news reaches the question
                 handles, wait = self.check_all()
             except Exception as e:                      # one broken watcher must not end the others
                 self.host.log("habit", trouble=repr(e)[:300])
                 handles, wait = [], 2.0
+            finally:
+                self.checking = False
             all_ = ([self.wake, self.alarm.handle] + handles)[:60]
             wait_any(len(all_), (w.HANDLE * len(all_))(*all_), max(0, min(30_000, int(1000 * wait) + 1)), 0x4FF, 4)
             while peek(c.byref(message), None, 0, 0, 1):        # the notices are handed out in here

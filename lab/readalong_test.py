@@ -131,7 +131,8 @@ fresh(); serve(to="previous paragraph"); over(); fresh(); L.serve(read(from_="on
 fresh(); serve(); until(lambda: len(H.v.said) == 2 and L.voice); serve(to="previous paragraph"); H.quiet = True; time.sleep(.1); H.quiet = False; n = len(H.v.said); over(); check("while it reads the page, a step back goes on to the end", H.v.said[-1].endswith(rows[9]) and len(H.v.said) > 2, H.v.said)
 def cuts(text, then=None):
     """He says something while it reads. Gives whether it read on, and what it said then."""
-    fresh(); serve(); until(lambda: len(H.v.said) == 2 and len(L.voice.split()) > 4); H.quiet = True; H.s.raw, H.s.recent, H.s.wrote = text, [("user", text)], clock(); time.sleep(.25); H.quiet = False; n, place = len(H.v.said), L.book.at
+    fresh(); serve(); until(lambda: len(H.v.said) == 2 and len(L.voice.split()) > 4); H.quiet = True; H.s.raw, H.s.recent, H.s.wrote = text, [("user", text)], clock()
+    until(lambda: L.cut and not H.s.playing); H.quiet = False; n, place = len(H.v.said), L.book.at
     out = then and then(); time.sleep(.2); until(lambda: len(H.v.said) > n or not L.reading); return out, L.reading, place, H.v.said[n:]
 out, on, place, more = cuts("Read slower.", lambda: L.serve(dict(quick("read slower")), web)); check('"read slower" in between: it says so, and goes on where he cut in', out == "Okay, slower." and on and rows[place] in more[0], (out, on, place, more)); over()
 out, on, place, more = cuts("How much is left?", lambda: L.serve(dict(quick("how much is left")), web)); check('"how much is left": told, and it goes on', "paragraph" in out and on and more, (out, on, more)); over()

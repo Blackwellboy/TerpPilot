@@ -286,6 +286,15 @@ def sliders():
 def longlist():
     """A row dragged to one that was far out of sight. When the page does nothing with it, nobody says that it is there."""
     import strokes; from types import SimpleNamespace as N
+    # Stop just after the list scrolled: the page has moved but Windows still says it is at the top.
+    top, s = [0], object.__new__(strokes.Strokes)
+    scroll = N(CurrentHorizontalScrollPercent=-1, CurrentVerticalScrollPercent=0, SetScrollPercent=lambda x, y: top.__setitem__(0, y))
+    box = N(CachedControlType=50008, GetCachedPropertyValue=lambda p: p == 30058, GetCurrentPattern=lambda p: N(QueryInterface=lambda i: scroll))
+    s.fetch = lambda r: setattr(scroll, "CurrentVerticalScrollPercent", top[0])
+    saved, strokes.pages.client = strokes.pages.client, lambda: N(CreateCacheRequest=lambda: N(AddProperty=lambda p: None), RawViewWalker=N(GetParentElementBuildCache=lambda up, ask: None if up is box else box))
+    try: rolled = s.rolled(N(doc=1), dict(el=2)); top[0] = 60; rolled.back()
+    finally: strokes.pages.client = saved
+    check("stop before the list has told Windows that it scrolled: back to the top", top[0] == 0, top)
     row = dict(id=1, role="ListItem", label="Film", value="", at=(0, 0, 100, 38))
     target = dict(row, id=2, label="Edit", at=(0, 120, 100, 158))
     s, page = object.__new__(strokes.Strokes), N(body=[row, target])

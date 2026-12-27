@@ -693,9 +693,9 @@ def tests(picked, tmp, once=False):
         try:
             # The add-on kit times a real cold load against 400 ms. Paint
             # times Stop plus a complete second drawing against two seconds.
-            # Measure each on its own. Both are strict and get no retry.
+            # The start with every add-on is timed too. Measure each on its own.
             def timed(test):
-                return name(test) == "devaddons" or test == "voice/rules.py paint"
+                return name(test) in ("devaddons", "addon_together") or test == "voice/rules.py paint"
             for test in picked:
                 if timed(test):
                     pool.submit(one, test).result()

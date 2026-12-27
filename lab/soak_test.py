@@ -152,9 +152,9 @@ def without():
 
 def handless():
     """Setup lets him leave Cua Driver out: "TerpPilot can talk, but not press"."""
-    was, hands.subprocess = hands.subprocess, Fake(PIPE=-1, DEVNULL=-3, Popen=lambda *a, **k: real([str(OUT / "no-such-driver.exe")])); s = None
+    was, app.Hands = app.Hands, lambda *a: hands.Ready(*a, driver=OUT / "no-such-driver.exe")
     try: s = session(); r = ask(s); check("without Cua Driver it starts, and a question gets its answer", r[1] == "Fine.", r); check("he is told once what is missing", len(x := [t for t in texts("note") if hands.MISSING in t]) == 1 and x[0] in s.host.unsaid, texts("note")); return s
-    finally: hands.subprocess = was
+    finally: app.Hands = was
 
 
 def disk():

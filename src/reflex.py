@@ -694,6 +694,7 @@ def parts(text):
     if len(said) > 1 and any(FIRST.search(p) for p in said[1:]):
         return [text]
     out, at, pos, hunting, whole = [], 0, 0, bool(HUNT.match(plain(text))), [m.span() for rule in (LITERAL, TITLES, PAIR) for m in rule.finditer(text)]
+    may_hunt = re.search(r"search|look|google", text.casefold())       # without a word that starts HUNT, no need to read the whole rest after each "and"
     while m := (AFTER_HUNT if hunting else THEN).search(text, pos):
         pos = m.end()
         one = plain(text[at:m.start()])
@@ -706,7 +707,7 @@ def parts(text):
         if one not in LEAD_IN:
             out.append(text[at:m.start()])
         at = pos
-        hunting = bool(HUNT.match(plain(text[at:])))
+        hunting = bool(may_hunt and HUNT.match(plain(text[at:])))
     if out:                                     # he takes something back behind it, or it is all for later: none of it is done before somebody has understood the whole
         rest = LITERAL.sub(" ", text if HUNT.match(plain(out[0])) else text[len(out[0]):])
         if TAKEN.search(rest) or ALL_LATER.search(LITERAL.sub(" ", text[at:])):

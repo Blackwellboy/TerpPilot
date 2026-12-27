@@ -1524,7 +1524,13 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
             return x, y
         stands = lambda p: (p.CurrentHorizontalScrollPercent, p.CurrentVerticalScrollPercent)
         was = [stands(p) for _, p in parts]
-        now.back = lambda: [p.SetScrollPercent(*at) for (_, p), at in zip(parts, was) if stands(p) != at]
+        def back():
+            if parts:                           # stop can come just after the list moved, before Windows knows it: ask as in now()
+                self.fetch(dict(el=window.doc))
+            for (_, p), at in zip(parts, was):
+                if stands(p) != at:
+                    p.SetScrollPercent(*at)
+        now.back = back
         return now
 
     def landed(self, window, row, target, edge, way, aim, far=False):

@@ -89,14 +89,19 @@ def night():
 
 def watches():
     clock.to(2026, 12, 23, 9, 0); f = OUT / "x.mp4"; f.write_text("x"); old = [dict(id=n, what=what, kind="file", file=str(file), where=file.name, since=1, then=then, there=True) for n, what, file, then in ((1, "the export is done", f, "upload it to the drive"), (2, "the copy is finished", OUT / "gone.zip", "open the folder"))]
-    host, h = plan("watches", ("send the report to Sam", at(2026, 12, 23, 3), {}), watchers=old); until(lambda: len(host.did) == 2, 12); rests(host)
+    host, h = plan("watches", ("send the report to Sam", at(2026, 12, 23, 3), {}), watchers=old); push_, ready = host.push, []
+    def report(**m):
+        if m.get("do") == "fired" and m.get("id") == 1: ready.append(h.late.settled())
+        push_(**m)
+    host.push = report; until(lambda: len(host.did) == 2, 12); rests(host)
+    check("the last watch is off the list but its follow-up is still to come", ready == [False], ready)
     text = " ".join(a[1] for a in host.asked); check("what a watch found after a start and what was missed: one question", len(host.asked) == 1 and "While I was closed: The export is done." in text and "stopped watching for the copy is finished" in text and "Upload it" in host.asked[-1][1], host.asked)
     check("the follow-up of a file that is there is done after the yes, the other never", sorted(host.did) == ["send the report to Sam", "upload it to the drive"], host.did); h.close()
     f2 = OUT / "y.mp4"; f2.write_text("x"); host, h = plan("quietly", watchers=[dict(old[0], file=str(f2), where="y.mp4", then="open the folder")]); until(lambda: host.asked or host.did, 12); rests(host); check("a harmless follow-up of a watch that ended who knows when is asked as well", len(host.asked) == 1 and "open the folder" in host.asked[0][2], (host.asked, host.told)); h.close()
     host, h = plan("over"); x = dict(id=5, what="the export is done", kind="file", file=str(f), then="upload it to the drive"); so = lambda: h.still_so(x); slow = host.do
     def behind(minutes, change=lambda: None):
         def do(*a, **k): clock.plus += 60 * minutes; change(); return slow(*a, **k)
-        host.do = do; host.did.clear(); host.asked.clear(); host.told.clear(); h.hand_in(x["then"], None, None, clock.time(), so); host.do = slow; rests(host); return host
+        host.do = do; host.did.clear(); host.asked.clear(); host.told.clear(); h.hand_in(x["then"], None, None, clock.time(), so); host.do = slow; until(lambda: host.did or host.told); return host
     behind(1); check("its turn comes a minute later and it is still so: done without a word", host.did == [x["then"]] and not host.told and not host.asked, (host.told, host.asked))
     behind(40); check("forty minutes behind a question: asked first", len(host.asked) == 1 and "it is" in host.asked[0][2] and host.did == [x["then"]], (host.asked, host.did))
     behind(40, f.unlink); check("the file is gone by then: not done, not asked, and said", not host.did and not host.asked and "not so any more" in " ".join(host.told), (host.did, host.told, host.asked))

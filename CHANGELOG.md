@@ -43,9 +43,13 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
+- **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
+- **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.
 - **ElevenLabs is told only names that stand on the screen now.** After you went to another tab, took a name out of Your words, or opened a private window while the line was still opening, the names from before could still go along with your next sentence.
 - **A message to an AI chat counts as sent when it stands there.** The chat says "Working..." while it answers, and TerpPilot waited until that was over, or for ten seconds. In the practice chat it says "Sent" after a little over one second now. "Sending..." and "Queued" are still waited for.
 - **"Go back" and "go forward" at once in apps that are no browser,** when the window has exactly one such button. The model had to look for it before. Explorer and the Windows settings can now use the buttons' internal names in other languages. In older Explorer, TerpPilot looks for the three Alt shortcuts together on the toolbar.
+- **Stopping a drag in a long list could still move the row.** Try saying "Stop" just as the list scrolls to the other row.
 - **"Saved" is only said when it is true.** It looks at the file on the disk or at what the window itself says. If it cannot tell, or the program refused, it says that and why.
 - **What it did is compared with what you said before "done".** Half of it done, Friday chosen when you said Monday, or a field changed that you never mentioned: it looks once more and puts it right, or tells you what is missing.
 - **It looks again before it says done.** "Turn on both spelling and grammar" is not over with one of the two boxes. "Set the seats to four, set the note to lunch and save it" is not over without a press on Save, and not while the last box you named is still empty.
