@@ -95,6 +95,19 @@ def identities(s: Screen, shell) -> dict[int, tuple] | None:
     return found
 
 
+def _edit_request(goal: str) -> str:
+    return re.sub(r",? please$", "", flat(goal).rstrip(" .!?"), flags=re.I).rstrip()
+
+
+def insert_once(goal: str) -> bool:
+    """Count the instruction, never a word inside quoted content."""
+    line = re.sub(r"""["“][^"”]*["”]|(?<!\w)['‘][^'’]*['’](?!\w)""", "text", _edit_request(goal))
+    verb = re.search(r"\b(?:append|add|insert|type|write|paste)\b", line, re.I)
+    # Before a destination the count must follow some text. In "append
+    # once to Caption 1 twice", the first word is the value instead.
+    return bool(verb and re.search(r"\bonce$|(?<=\S )once (?:to|into|in|on|at)\b", line[verb.end():], re.I))
+
+
 class AppendCounts:
     """A mixed once/twice request names both controls. A second write needs
     the first one's exact readback, including the original text."""
@@ -105,8 +118,10 @@ class AppendCounts:
 
     @classmethod
     def start(cls, goal):
+        # Normalize each count independently, keeping it tied to its label.
+        line = re.sub(r" (once|twice) to ([\w-]+ \d+)(?= and |$)", r" to \2 \1", _edit_request(goal), flags=re.I)
         m = re.fullmatch(r"(?:please )?(?:append|add) ([\w-]+) to ([\w-]+ \d+) (once|twice)"
-                         r" and to ([\w-]+ \d+) (once|twice)[.!?]?", flat(goal), re.I)
+                         r" and to ([\w-]+ \d+) (once|twice)", line, re.I)
         if m and m[2].casefold() != m[4].casefold() and m[3].lower() != m[5].lower():
             return cls(m[1], {m[i].casefold(): 2 if m[i + 1].lower() == "twice" else 1 for i in (2, 4)})
 
@@ -125,10 +140,13 @@ class AppendCounts:
             raise Unsure(CHANGED)
         if self.again and label == self.again[0] and row.value != self.again[1]:
             raise Unsure(CHANGED)
+        gap = " " if row.value and not row.value.endswith((" ", "\n")) else ""
+        expected = row.value + gap + value
+        if len(expected) > 512:  # field_text cannot verify a longer receipt
+            raise Unsure("the append would exceed the 512 characters I can verify, so I left it out")
         # A failure after dispatch must not make the allowance available again.
         self.pending = True
-        gap = " " if row.value and not row.value.endswith((" ", "\n")) else ""
-        return label, row.value + gap + value
+        return label, expected
 
     def confirm(self, s, row, receipt, shell):
         label, expected = receipt

@@ -159,6 +159,77 @@ def test_named_update_keeps_the_existing_replacement_approval():
     assert len(asked) == 1 and not s.did
 
 
+@pytest.mark.parametrize("ending", [
+    {"do": "open", "app": "calculator"}, {"do": "go", "url": "https://example.org/"},
+    {"do": "window", "window": 2}, {"do": "answer"}, {"do": "think"},
+])
+@pytest.mark.parametrize("complete", [False, True])
+def test_update_proves_all_fields_before_an_alternate_ending(ending, complete):
+    s = screen(3, "old")
+    steps = [write(i) for i in range(1, 4 if complete else 2)]
+    p, b = pilot(s, [*steps, dict(ending, say="All updated and sent.")], done(1))
+    p.desktop.others["calculator"] = FakeScreen(key=2)
+    out = p.run(goal(3))
+    assert not p.desktop.did and p.desktop.current() is s
+    assert out.status == ("done" if complete else "unproven") and len(b.asked) == 1
+    assert "sent" not in out.say and not out.voice
+    assert [r.value for r in s.rows] == (["v1", "v2", "v3"] if complete else ["v1", "old", "old"])
+
+
+@pytest.mark.parametrize("change", ["complete", "missing", "late edit", "unreadable", "private"])
+def test_update_can_prove_the_whole_list_when_the_last_check_already_held(change):
+    s = screen(3, "old")
+    s.swap(3, value="v3")
+    def finish(_):
+        if change == "late edit":
+            s.swap(1, value="different")
+        if change == "unreadable":
+            s.field_text = lambda r: None
+        if change == "private":
+            s.swap(1, secret=True)
+        return done(3)
+    steps = [write(1)] if change == "missing" else [write(1), write(2)]
+    p, b = pilot(s, [*steps, {"do": "look"}], finish, done(3))
+    out = p.run(goal(3))
+    assert out.status == ("done" if change == "complete" else "unproven")
+    assert "sent" not in out.say and len(b.asked) == 2
+    assert len(s.did) == len(steps)
+    if change == "complete":
+        assert out.say == "I verified 3 requested fields." and p.undo().status == "done"
+        assert [r.value for r in s.rows] == ["old", "old", "v3"]
+
+
+@pytest.mark.parametrize("step", [
+    write(4), dict(write(1), value="wrong"), dict(write(1), add=True),
+    {"do": "click", "id": 5}, {"do": "watch", "shows": "Saved"},
+])
+def test_named_update_does_not_grant_unrelated_actions(step):
+    s = screen(4, "old")
+    s.rows.append(row(5, "button", "Next"))
+    p, _ = pilot(s, [step, done(1)])
+    p.PROOF = (0, 0)
+    out = p.run(goal(3))
+    assert out.status == "unproven" and not s.did and not p.ran and "sent" not in out.say
+
+
+def test_named_update_requires_readable_values_before_writing():
+    s = screen(3, "old")
+    s.field_text = lambda r: None if r.id == 3 else r.value
+    p, _ = pilot(s, [write(1), done(1)])
+    out = p.run(goal(3))
+    assert out.status == "unproven" and not s.did
+
+
+def test_navigation_after_a_named_update_still_works():
+    s = screen(3, "old")
+    p, _ = pilot(s, [write(1), write(2), write(3), done(1)],
+                 {"do": "open", "app": "calculator", "say": "Opened."})
+    p.desktop.others["calculator"] = FakeScreen(key=2)
+    assert p.run(goal(3)).status == "done" and not p.desktop.did
+    out = p.run("Show me my calculator.")
+    assert out.status == "done" and p.desktop.did == ["open calculator"]
+
+
 @pytest.mark.parametrize("request_text", [
     goal(3).replace("Address 1", "Address 2"), goal(3).replace("Address 1", "Unknown"),
     goal(3, "Update all fields"), goal(3, "Set 4 fields"), goal(3) + " then submit",

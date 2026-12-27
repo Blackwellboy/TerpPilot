@@ -271,7 +271,7 @@ def captions(child=False) -> int:
     from terp.pilot import Pilot
     desk = pick()
     assert desk.name == "x11"
-    for case in ("repeat", "typed replay", "other field", "other text", "subset", "complete"):
+    for case in ("repeat", "typed replay", "other field", "other text", "subset", "complete", "already correct", "switch early"):
         brain = FakeBrain(name="scripted")
         pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain, approve=lambda _: False)
         app = subprocess.Popen([sys.executable, "-B", str(HERE), "--captions-window"])
@@ -302,6 +302,8 @@ def captions(child=False) -> int:
                 brain.answers = [[intro, dict(intro, id=first if case == "repeat" else second), done]]
             elif case in ("typed replay", "other text"):
                 text = " Intro"
+                if case == "typed replay":
+                    goal = "Append Intro once to Caption 1, please."
                 if case == "other text":
                     goal, text = "Append Intro and Outro to Caption 1 once.", " Outro"
                     expected[0] += text
@@ -309,9 +311,15 @@ def captions(child=False) -> int:
                 brain.answers = [[intro, dict(do="key", keys="end"), dict(do="look")], [dict(do="type", text=text), done]]
             else:
                 goal = "Update fields: Caption 1 = Blue; Caption 2 = Green; Caption 3 = Red"
-                expected = ["Blue", "Green" if case == "complete" else "Draft", "Red"]
+                expected = ["Blue", "Draft" if case in ("subset", "switch early") else "Green", "Red"]
+                if case == "already correct":
+                    goal = "Update fields: Caption 1 = Blue; Caption 2 = Green; Caption 3 = Draft"
+                    expected[2] = "Draft"
                 writes = [dict(do="set", id=i, value=v) for i, v in zip((first, second, third), expected) if v != "Draft"]
-                brain.answers = [[*writes, dict(do="done", expect=[dict(id=third, value="Red")], say="All updated and sent.")]]
+                finish = dict(do="done", expect=[dict(id=third, value=expected[2])], say="All updated and sent.")
+                if case == "switch early":
+                    finish = dict(do="window", window=2, say="All updated and sent.")
+                brain.answers = [[*writes, finish]]
             result = pilot.run(goal)
             assert desk.current().pid == app.pid
             s.read()
@@ -326,7 +334,7 @@ def captions(child=False) -> int:
                 assert result.status == "unproven" and changes == [[0, "Draft Intro"]]
                 assert len(brain.asked) == (2 if case == "typed replay" else 1)
             else:
-                assert result.status == ("unproven" if case == "subset" else "done")
+                assert result.status == ("unproven" if case in ("subset", "switch early") else "done")
         finally:
             pilot.halt()
             app.terminate()

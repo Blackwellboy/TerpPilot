@@ -387,8 +387,7 @@ class Pilot:
         # One request, one allowance per literal and native text box. Keep
         # nothing across requests or in the conversation log.
         self._append_counts = fields.AppendCounts.start(goal) if self._direct else None
-        self._insertions: set[tuple] | None = (set() if self._append_counts or re.search(
-            r"(?is)\b(?:append|add|insert|type|write|paste)\b.*\bonce\s*[.!?]*\s*$", goal) else None)
+        self._insertions: set[tuple] | None = set() if self._append_counts or fields.insert_once(goal) else None
         self._checklist: fields.Checklist | None = None
         self._checklist_window: tuple | None = None
         self.spoken = goal                                          # this goal, and with it what the user said before
@@ -2602,6 +2601,26 @@ class Pilot:
                 return self._finish("unproven", "I waited an hour without seeing our turn or a result.")
             self._rest(.6)                            # local readings, no planner calls or inputs
 
+    def _assignment_screen(self, proof: fields.AssignmentProof) -> Screen:
+        self._form_front(proof)
+        s = self.screen
+        if not s or isinstance(s, (Whole, Veil)) or fields.target(s) != proof.window:
+            raise Unsure(fields.CHANGED)
+        self._read(s)
+        if fields.target(s) != proof.window or fields.identities(s, proof.shell) != proof.visible:
+            raise Unsure(fields.CHANGED)
+        return s
+
+    def _assignment_result(self, proof: fields.AssignmentProof) -> Told:
+        # Prove the actual request, even if the planner checked only a value
+        # that was already right. No other effect is implied by this evidence.
+        s = self._assignment_screen(proof)
+        proof.verify(s, self._check)
+        self._read(s)
+        proof.check(s)
+        self._form_front(proof)
+        return self._finish("done", f"I verified {len(proof.values)} requested fields.")
+
     def _plan(self, goal: str, talk: list[str], already: list[str], picture: bytes | None, *, side: str | None = None) -> Told:
         game = self._game = chess_game.Match(goal, side=side) if not self.guest and chess_game.requested(goal) else None
         if self._direct and game:
@@ -2651,6 +2670,12 @@ class Pilot:
                 if proof is None:
                     return self._finish("ask", "I couldn't match the whole request to one form. "
                                         "Please give the exact number of empty fields or one Label = value for each field to update.")
+                s = self._assignment_screen(proof)
+                for r in s.rows:
+                    self._check()
+                    if r.id in proof.values and s.field_text(r) != r.value:
+                        raise Unsure("I couldn't read every requested field, so I left them alone")
+                self._form_front(proof)
         if count is not None:
             self._require_front(self._checklist_window)
             if not self.screen or isinstance(self.screen, (Whole, Veil)) or fields.target(self.screen) != self._checklist_window:
@@ -2701,6 +2726,24 @@ class Pilot:
                     continue
                 try:
                     a = step.act
+                    if proof:
+                        if a == "see":
+                            if step.get("of"):
+                                raise Unsure("I stayed on the requested form")
+                            ending = Step(do="look")
+                            continue
+                        if a == "set":
+                            if isinstance(value := step.get("value"), Flow):
+                                step["value"] = value = self._whole(value)
+                            if step.id not in proof.values or value != proof.values[step.id] or boolean(step.get("add")):
+                                raise Unsure("I can only replace the requested fields with their specified values")
+                            s = self._assignment_screen(proof)
+                            r = row_of(s, step.id)
+                            if r is None or s.field_text(r) != r.value:
+                                raise Unsure(fields.CHANGED)
+                            self._form_front(proof)
+                        elif a not in ("scroll", "wait") and a not in GOING and a not in ENDINGS:
+                            raise Unsure("I stayed on the requested fields and left other controls alone")
                     if checklist:
                         self._form_front(checklist)
                         if a == "see" and not step.get("of"):
@@ -2784,6 +2827,13 @@ class Pilot:
             self._check()
 
             kind = ending.act if ending else ""
+            if proof and ending and not trouble and not asked:
+                # The user named a complete list of edits, not a destination.
+                # Verify before a proposed navigation can leave the form.
+                if kind in GOING or kind in ("done", "answer", "think"):
+                    return self._assignment_result(proof)
+                if kind in ("ask", "fail"):
+                    return self._finish(kind, "I couldn't confirm every requested field. Please check the form.")
             if checklist and kind == "done":
                 asked = "the checklist is not complete. Continue with the unchecked boxes"
                 ending, kind = None, ""
@@ -2850,18 +2900,6 @@ class Pilot:
                     case "done":
                         end = self._done(ending, goal, already, failed, unproven)
                         if isinstance(end, Told):
-                            if proof and end.status == "done":
-                                # Named updates to existing or selected fields still use
-                                # ordinary actions and approvals. Verify the whole list.
-                                self._form_front(proof)
-                                if self.screen is None or fields.target(self.screen) != proof.window:
-                                    raise Unsure(fields.CHANGED)
-                                self._read(self.screen)
-                                proof.verify(self.screen, self._check)
-                                self._read(self.screen)
-                                proof.check(self.screen)
-                                self._form_front(proof)
-                                return self._finish("done", f"I verified {len(proof.values)} requested fields.")
                             return end
                         kind, asked, trouble, failed, unproven = end
             if asked:
@@ -2882,7 +2920,11 @@ class Pilot:
             elif self.ran and self.ran[-1].act == "pc" and self.ran[-1].get("act") == "close" and (f := self._asks_first()):
                 self.screen, self.typed, self._draft = f, None, None
             came, self.told, old = self.told, [], window
+            if proof:
+                self._form_front(proof)
             view = self._turn(goal, brain)
+            if proof:
+                self._form_front(proof)
             if isinstance(view, Told):
                 return view
             window, shot = view
