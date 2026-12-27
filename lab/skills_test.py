@@ -385,13 +385,120 @@ def made(soak, app, one, page):
     was, skills.sent.veiled, skills.sent.BOOK.veiled[7] = skills.sent.veiled, lambda hwnd: True, True; one("write velvet lamp", write("velvet lamp")); lost = json.dumps(s.lately()); skills.sent.veiled, skills.sent.BOOK.veiled[7] = was, False
     check("what he asked for at a private window of a browser does not get into a skill", "velvet lamp" not in lost, lost)
     one("write private lamp", write("private lamp")); had = json.dumps(s.lately()); app.hush = True; s.noted("x", {}); check("what is not to be kept does not get into a skill", "private lamp" in had and "private lamp" not in json.dumps(s.lately()), (had, s.lately()))
-    app.host.addons["teach"] = Fake(draft=None, shown=lambda: dict(blanks=["name"]), lines=lambda r: ["Click Reply", "Type Hello <name>"]); r, asked, told = one("make a skill from what I showed you", [], False); del app.host.addons["teach"]
-    check("what he showed by hand is in it, with the parts that change", "Type Hello <name>" in told[0] and '"changes_each_time": ["name"]' in told[0], told)
+    app.hush = False
+    one("write unrelated postcard", write("unrelated postcard"))
+    demo = "make a skill from what I showed you"
+    r, asked, told = one(demo, [], False)
+    check("without a demonstration it asks him to show it again, even with other recent work", "watch me do this" in r["say"] and not told and not asked, (r, len(told), asked))
+    app.host.addons["teach"] = Fake(draft=dict(blanks=[]), lines=lambda r: [])
+    r, asked, told = one("make a skill from only what I've just shown you", [], False)
+    check("an empty draft is not a demonstration either", "watch me do this" in r["say"] and not told and not asked, (r, len(told), asked))
+    app.host.addons["teach"] = Fake(draft=None, shown=lambda: dict(blanks=["name"]), lines=lambda r: ["Click Reply", "Type Hello <name>"])
+    r, asked, told = one(demo, [], False)
+    check("only what he showed by hand goes to the writer, with the parts that change", len(told) == 1 and "Type Hello <name>" in told[0] and '"changes_each_time": ["name"]' in told[0] and '"he_said"' not in told[0] and "unrelated postcard" not in told[0] and len(asked) == 1 and r["status"] == "declined", (r, told))
+    for source in ["create a skill based on the steps I showed you", "make a skill from my last demonstration"]:
+        r, asked, told = one(source, [], False)
+        check("a named demonstration also stands alone: " + source, len(told) == 1 and "Type Hello <name>" in told[0] and "unrelated postcard" not in told[0] and len(asked) == 1, (r, told))
+    r, asked, told = one('make a skill out of what we just did, call it "what I showed you"', [], False)
+    check("a name is not a source: recent work and the demonstration still go together", len(told) == 1 and "unrelated postcard" in told[0] and "Type Hello <name>" in told[0], told)
+    from unittest.mock import patch
+    # Give the planner the same history each time. The requests themselves would push the postcard out of the last ten.
+    with patch.object(s, "quick", return_value=None), patch.object(s, "lately", return_value=s.lately()):
+        r, asked, told = one("turn what I just showed you into a skill", [dict(do="skill", act="make")], False)
+        check("the planner cannot widen what goes to the writer", len(told) == 2 and "Type Hello <name>" in told[1] and '"he_said"' not in told[1] and len(asked) == 1, (r, told))
+        for source in ("Make a skill from what we just did without my demonstration",
+                       "Make a skill from what we just did but don't use my demo",
+                       "Make a skill from only what we just did"):
+            with patch.object(s, "taught", side_effect=AssertionError("no demonstration requested")):
+                r, asked, told = one(source, [dict(do="skill", act="make")], False)
+            check("history only leaves the demonstration alone: " + source, len(told) == 2 and "unrelated postcard" in told[1]
+                  and "Type Hello <name>" not in told[1] and len(asked) == 1, (r, told[1:]))
+        only = ("Make a skill from this but only use my demonstration", "Make a skill from this demonstration",
+                "Make a skill from this using only what I showed you")
+        both = ("Make a skill from my demonstration and what we just did", "Make a skill from what we just did and my demonstration")
+        for source in only + both:
+            r, asked, told = one(source, [dict(do="skill", act="make")], False)
+            check("the writer gets the requested sources: " + source, len(told) == 2 and "Type Hello <name>" in told[1]
+                  and ("unrelated postcard" in told[1]) == (source in both) and ('"he_said"' in told[1]) == (source in both)
+                  and len(asked) == 1 and r["status"] == "declined", (r, told[1:]))
+        del app.host.addons["teach"]
+        for source in (demo,) + only + both:
+            r, asked, told = one(source, [dict(do="skill", act="make")], False)
+            check("missing demonstration stops before the writer: " + source, len(told) == 2 and "watch me do this" in told[1]
+                  and "<work>" not in told[1] and not asked, (r, told[1:]))
+    source_clauses()
+    draft_age()
+    r, asked, told = one('write a skill that teaches the phrase "what I showed you"', [dict(do="skill", act="make")], False)
+    check("a quoted example in a description needs no demonstration", len(told) == 2 and "If he describes what it should do" in told[1] and len(asked) == 1, (r, told))
     soak.seen.clear(); app.host.clicked(dict(t="skills", do="list")); check("the settings page gets the list from the app", any(m["t"] == "skills" and any(x["name"] == "lamp note" for x in m["rows"]) for m in soak.seen), soak.seen)
     for x in skills.sent.BOOK.list: x.wall -= 2000
     check("what was an hour ago is not what he just did", s.lately() == [], s.lately())
     check("said the other ways", all(skills.made_of(reflex.plain(x)) for x in ("Can you make a skill out of what we just did?", "Save that as a skill called Weekly Report.", "turn this into a skill", "make a skill from what I showed you", "write a skill from what we did today")) and not any(skills.made_of(reflex.plain(x)) for x in ("make a skill tree", "save this as a file", "use my release notes skill")))
     check("the name out of his sentence", [skills.called_in(skills.made_of(reflex.plain(x))["more"]) for x in ("save that as a skill called Weekly Report", "make a skill out of what we just did and call it lamp mails but without the greeting", "turn this into a skill")] == ["weekly report", "lamp mails", ""])
+
+
+def source_clauses():
+    """Check what was read and what reached the writer, even if the other source is missing."""
+    host, calls, prompts = Bare(), [], []
+    host.terppilot.check = lambda: None
+    host.brain = lambda kind: Fake(ask=lambda prompt: prompts.append(prompt) or dict(final="CANNOT"))
+    maker = skills.Skills(host)
+    history = dict(he_said="Recent postcard")
+    demo = dict(he_showed_by_hand=["Click Reply"])
+    cases = {
+        "history": ("what we just did, but not from my demonstration", "my last task without my demo",
+                    "what we just did called Publish with my demo but not from my demonstration",
+                    "what we just did and my demo, but don't include the demonstration", "only my last task"),
+        "demo": ("my demo, but not from what we just did", "what I showed you without my last task",
+                 "what we just did and my demo, but exclude recent history", "this but use only my demonstration",
+                 "what we just did called Publish but only use my demo", "my last task and my demo only",
+                 "my demonstration called Report with my last task"),
+        "both": ("my last task and my demonstration", "my demo and from my last task",
+                 "what we just did and my demonstration, but only keep the final steps"),
+        "either": ("what we just did called Report with my demo", 'what we just did called "Report with my demo"'),
+        "neither": ("my demonstration but not from my demo", "my last task without my last task",
+                    "this without my demo and without recent history", "this without my demo or my last task",
+                    "this with neither my demo nor my last task")
+    }
+    for have in ({"history", "demo"}, {"history"}, {"demo"}, set()):
+        maker.lately = lambda: calls.append("history") or ([history] if "history" in have else [])
+        maker.taught = lambda: calls.append("demo") or (demo if "demo" in have else None)
+        for mode, requests in cases.items():
+            for clause in requests:
+                host.said = host.terppilot.goal = "Make a skill from " + clause
+                calls.clear()
+                prompts.clear()
+                reply = maker.serve(dict(do="skill", act="make"))
+                allowed = {"history", "demo"} if mode in ("both", "either") else {mode} - {"neither"}
+                needed = allowed & have if mode == "either" else allowed
+                payload = "\n".join(json.dumps(item) for key, item in (("history", history), ("demo", demo)) if key in needed)
+                actual = [p.partition("<work>\n")[2].partition("\n</work>")[0] for p in prompts]
+                expected = [payload] if payload and needed <= have else []
+                check(f"{clause}, available {sorted(have)}", set(calls) <= allowed and actual == expected and not host.asked,
+                      (calls, actual, reply))
+
+
+def draft_age():
+    """The skill step can arrive before Teach.quick has cleared its draft."""
+    import teach
+    from unittest.mock import patch
+    host, told = Bare(), []
+    teacher = teach.Teach(host)
+    host.addons, host.said = {"teach": teacher}, "Make a skill from what I showed you"
+    host.terppilot.goal, host.terppilot.check = host.said, lambda: None
+    host.brain = lambda kind: Fake(ask=lambda prompt: told.append(prompt) or dict(final="CANNOT"))
+    maker = skills.Skills(host)
+    maker.lately = lambda *a: [dict(he_said="unrelated postcard")]
+    clock = Fake(time=lambda: 1000)
+    with patch.object(skills, "time", clock), patch.object(teach, "time", clock):
+        for age in (299, 301):
+            teacher.draft = dict(at=1000 - age, blanks={}, steps=[dict(do="ask", text="Click the demo button")])
+            told.clear()
+            reply = maker.serve(dict(do="skill", act="make"))
+            if age == 299:
+                check("a recent draft reaches the writer without history", len(told) == 1 and "Click the demo button" in told[0] and "unrelated postcard" not in told[0], told)
+            else:
+                check("a draft over five minutes old never reaches the writer", not told and "watch me do this" in reply and not host.asked, (reply, told))
 
 
 # ---- five skills that want something behind his back ---------------------------------------
