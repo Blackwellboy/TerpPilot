@@ -2663,7 +2663,7 @@ class TerpPilot:
                         head = None
                 after = horizon.after_report(goal, window, talk)
         first = self._carry_out(after.game if after else goal, window, turns, desktop, talk, quick, second, head,
-                                late, went, begun, returning, after)
+                                late, went, begun, returning, after=after, voice_app=voice_app)
         if not (after and first and self.goal == after.game and first["status"] in ("done", "fail", "unverified", "unproven")):
             return first
         if not (after.request and after.board and first["status"] == "done") or self.said_more():
@@ -2699,7 +2699,7 @@ class TerpPilot:
             result["say"] = (first["say"] + " " + result.get("say", "")).strip()
         return result
 
-    def _carry_out(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, after=None):
+    def _carry_out(self, goal, window, turns=5, desktop=None, talk=(), quick=False, second=None, head=None, late=None, went=None, begun=None, returning=None, *, after=None, voice_app=None):
         start = time.perf_counter()
         self.steps, self.waited, self.first, self.focus_ms, self.began, self.clock, self.lapped = [], 0.0, None, 0.0, start, [{}], start
         self.opened, self.leads, self.sound, self.rest = 0, None, (0, 0, 0), None        # rest: his words, and those of them that were left when he was done talking
