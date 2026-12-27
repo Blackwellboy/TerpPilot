@@ -579,6 +579,51 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
             #expect(!Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.9, text: text), "\(text)")
         }
     }
+    @Test func aPauseInsideAnAppNameDoesNotSendTheVendorToThePlanner() {
+        let at = Date()
+        for start in ["Open Mi", "Open Micro", "Open Microsoft", "Open my", "Open my Microsoft"] {
+            var listening = Words.Beginning()
+            #expect(Words.stump(start) != nil)
+            #expect(Words.settles(start) >= 1.8)
+            let held = listening.take(start, listening: true, at: at)
+            #expect(held == nil)
+            let correction = listening.take("Open Microsoft Word", listening: true, at: at.addingTimeInterval(2))
+            #expect(correction == "Open Microsoft Word")
+        }
+        var listening = Words.Beginning()
+        let held = listening.take("Open Microsoft.", listening: true, at: at)
+        #expect(held == nil)
+        let joined = listening.take("Word", listening: true, at: at.addingTimeInterval(3))
+        #expect(joined == "Open Microsoft Word")
+        #expect(!listening.waiting())
+        #expect(Words.whole("Open Microsoft", "Microsoft Word") == "Open Microsoft Word")
+        #expect(Words.whole("Open Mi", "Microsoft Word") == "Open Microsoft Word")
+        #expect(Words.whole("Launch Microsoft", "Excel") == "Launch Microsoft Excel")
+        for fresh in ["Stop", "No", "Open Notes", "Word count", "Word and send it", "What time is it?"] {
+            #expect(Words.whole("Open Microsoft", fresh) == fresh)
+        }
+        #expect(Words.whole("Open Mi", "Word") == "Word")
+        #expect(Words.whole("Open “Microsoft”", "Microsoft Word") == "Microsoft Word")
+        #expect(Words.whole("Open Microsoft", "Microsoft") == "Open Microsoft")
+        #expect(!Words.incompleteLaunch("Open Microsoft Word"))
+        #expect(!Words.incompleteLaunch("Open Microsoft.com"))
+        #expect(Words.stump("Open Microsoft Word") == nil)
+        #expect(Words.stump("Open microsoft.com") == nil)
+        #expect(Words.stump("Type Open Microsoft") == nil)
+    }
+    @Test func anIncompleteLaunchCannotUseAFuzzyMatchOrThePlanner() async {
+        let desktop = Desk(Fake([]))
+        desktop.apps.formUnion(["microsoft", "mi", "my", "microsoft word"])
+        let (p, brain) = pilot(desktop, [])
+        for first in ["Open Microsoft", "Open my", "Open Mi"] {
+            let early = await p.run(first, quick: true)
+            #expect(early == nil)
+            let answer = await p.run(first)
+            #expect(answer?.status == .ask)
+        }
+        #expect(brain.asked.isEmpty && desktop.did.isEmpty)
+        #expect(Reflexes.find("Open Microsoft Word", screen: nil, desktop: desktop, rows: { [] }) == .app("microsoft word"))
+    }
     @Test func finishedRequestsKeepTheirTiming() {
         for text in ["open Music", "scroll down", "tell me which one is the oldest"] {
             #expect(Words.stump(text) == nil)
