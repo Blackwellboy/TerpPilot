@@ -177,6 +177,24 @@ def test_manual_approval_keeps_the_buttons(tmp_path):
     """, tmp_path)
 
 
+def test_from_many_threads_and_all_pages(tmp_path):
+    run("""
+        DATA.update(history=[dict(at=time.time() - 90000 * i, goal="g<b>%d" % i, say="s", status="done", ms=5, used_model=False, steps=["a"]) for i in range(5)],
+                    routines=[dict(name="x", goals=["a", "b"])], notes=["n & m"], private=["Slack"], health=[dict(name="Mic", ok=False, needed=True, about="", fix="Plug one in")], brains=[dict(id="claude", signed=False), dict(id="server")])
+        def many():
+            for i in range(200):
+                ui.level(i % 10 / 10); ui.words("w" * i)
+                if i % 20 == 0: ui.step("s", None); ui.show("working", text="x"); ui.numbers([(i, i, 20, 20), None]); ui.mark((5, 5, 50, 20), "m"); ui.numbers([])
+        ts = [threading.Thread(target=many) for _ in range(4)]
+        [t.start() for t in ts]; [t.join() for t in ts]; later()
+        for p in "home brain voice screen private history routines memory health about welcome nonsense".split():
+            ui.open_settings(p); later(.05)
+        ui.refresh("history"); later()
+        ui.clear(); time.sleep(1); later()
+        assert not ui._overlay.panes and not ui._bar.win.get_visible()
+    """, tmp_path)
+
+
 def test_find_models_keeps_the_choice_until_a_menu_item_is_picked(tmp_path):
     run("""
         from terp.ui.look import Gtk
@@ -253,24 +271,6 @@ def test_find_models_keeps_the_choice_until_a_menu_item_is_picked(tmp_path):
         ui.call(saved.set)
         assert saved.wait(5)
         assert [v for k, v in told if k == "server_model"] == ["models/xyz", "", "only"], told
-    """, tmp_path)
-
-
-def test_from_many_threads_and_all_pages(tmp_path):
-    run("""
-        DATA.update(history=[dict(at=time.time() - 90000 * i, goal="g<b>%d" % i, say="s", status="done", ms=5, used_model=False, steps=["a"]) for i in range(5)],
-                    routines=[dict(name="x", goals=["a", "b"])], notes=["n & m"], private=["Slack"], health=[dict(name="Mic", ok=False, needed=True, about="", fix="Plug one in")], brains=[dict(id="claude", signed=False), dict(id="server")])
-        def many():
-            for i in range(200):
-                ui.level(i % 10 / 10); ui.words("w" * i)
-                if i % 20 == 0: ui.step("s", None); ui.show("working", text="x"); ui.numbers([(i, i, 20, 20), None]); ui.mark((5, 5, 50, 20), "m"); ui.numbers([])
-        ts = [threading.Thread(target=many) for _ in range(4)]
-        [t.start() for t in ts]; [t.join() for t in ts]; later()
-        for p in "home brain voice screen private history routines memory health about welcome nonsense".split():
-            ui.open_settings(p); later(.05)
-        ui.refresh("history"); later()
-        ui.clear(); time.sleep(1); later()
-        assert not ui._overlay.panes and not ui._bar.win.get_visible()
     """, tmp_path)
 
 
