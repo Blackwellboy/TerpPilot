@@ -218,9 +218,14 @@ def quiet(t):
 Add-Type -TypeDefinition 'class P { static void Main() { System.Threading.Thread.Sleep(1500000); } }' -OutputAssembly "$d\obs64.exe" -OutputType WindowsApplication; Start-Process "$d\obs64.exe"; """ + f"Set-Content \"{log}\" '10:00:00.000: OBS'")
     t.stand("Do Not Disturb is off at the start, which it is not on these machines", loud=True)
     t.fact("Do Not Disturb before", QUIET, "off")
-    t.do("OBS goes live", f"Add-Content \"{log}\" '10:00:01.000: {live.format('Start')}'")
+    # Add-Content requests an exclusive handle. OBS writes while TerpPilot reads.
+    def mark(what, at, event):
+        line = f"10:00:0{at}.000: {live.format(event)}"
+        t.do(what, f'[IO.File]::AppendAllText("{log}", "{line}`r`n")')
+        t.fact("OBS wrote " + event, f'Get-Content -LiteralPath "{log}" -Tail 1', line.replace(".", r"\."))
+    mark("OBS goes live", 1, "Start")
     t.fact("Do Not Disturb while live", QUIET, "priority only", 60)
-    t.do("OBS stops", f"Add-Content \"{log}\" '10:00:02.000: {live.format('Stop')}'")
+    mark("OBS stops", 2, "Stop")
     t.fact("Do Not Disturb afterwards", QUIET, "off", 60)
 
 

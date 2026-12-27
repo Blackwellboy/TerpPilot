@@ -389,8 +389,14 @@ class Hands:
         if m.get("loud"):
             import gaming
             fixit.com()
-            quiet = gaming.Quiet()
-            quiet.put(quiet.OFF)
+            from comtypes import COMError
+            try:
+                gaming.Quiet().put(gaming.Quiet.OFF)
+            except COMError as e:
+                if e.hresult != -2147023170: raise  # RPC_S_CALL_FAILED during fixture setup
+                # The old server may have applied it. Read a fresh instance before writing.
+                quiet = gaming.Quiet()
+                if quiet.get() != quiet.OFF: quiet.put(quiet.OFF)
             return {}
 
         class Pc(fixit.Pc):
