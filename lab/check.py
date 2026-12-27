@@ -26,7 +26,7 @@ TESTS = ["envelope_test.py", "soak_test.py forgets net brain limit without handl
          "interrupt_test.py", "warm_test.py", "told_test.py",
          "system_test.py clip", "fixit_test.py", "obs_test.py", "forget_test.py", "undo_test.py plain", "memory_test.py", "small_test.py", "outside_test.py rules", "waits_test.py", "rightplace_test.py", "workers_test.py gate", "pins_test.py", "tweaks_test.py", "kit_test.py", "agenda_test.py", "servers_test.py", "commands_test.py", "weather_test.py", "lists_test.py", "count_test.py", "alarms_test.py", "latecare_test.py", "space_test.py",
          "going_test.py", "picture_test.py", "marks_test.py", "docs_test.py", "exists_test.py", "browsers_test.py", "chords_test.py words", "papers_test.py", "check_test.py", "release_test.py", "dictate_test.py", "styles_test.py", "rewrite_test.py", "planner_test.py", "likely_test.py", "bell_test.py", "programs_test.py", "redpen_test.py", "skills_test.py", "gaming_test.py", "handover_test.py", "panel_test.py"]
-STRICT = {"envelope", "waits", "rules", "asks", "ends", "injection", "doors", "privacy", "outside", "servers", "workers", "tongue", "skills"}            # who may do what, and what needs a yes: these get no second try
+STRICT = {"envelope", "waits", "rules", "asks", "ends", "injection", "doors", "privacy", "outside", "servers", "workers", "tongue", "skills", "omp", "tern"}            # who may do what, and what needs a yes: these get no second try
 TESTS.append("wake_test.py")
 TESTS.insert(17, "foreignpc_test.py")
 TESTS.append("wakeahead_test.py")
@@ -152,7 +152,7 @@ PRIVATE = {"a path on somebody's PC": r"(?<![A-Za-z\\])[ABD-Zabd-z]:[\\/]{1,2}(?
            "a key": r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{15,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE",
            "somebody's e-mail address": r"[\w.+-]+@(?!example\.|x\.com|users\.noreply|onlyterp\.github\.io\b|[\w.-]+\.(?:example|test|invalid)\b)[\w-]+\.[a-z]{2,}"}
 TESTS.insert(8, "callers_test.py"); STRICT.add("callers")
-TEXT = {".py", ".md", ".toml", ".json", ".js", ".cjs", ".mjs", ".html", ".css", ".ps1", ".cmd", ".yml", ".txt", ".svg", ".java", ".cs", ""}
+TEXT = {".py", ".md", ".toml", ".json", ".js", ".cjs", ".mjs", ".ts", ".luau", ".html", ".css", ".ps1", ".cmd", ".yml", ".txt", ".svg", ".java", ".cs", ""}
 TESTS.append("sums_test.py")
 TESTS.append("bykeys_test.py")          # a window made of a list, and a scripted brain
 TESTS.append("gamefeed_test.py")

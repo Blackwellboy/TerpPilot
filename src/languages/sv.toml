@@ -262,6 +262,10 @@ snooze = ["(snooza|snooze) [larmet|alarmet]", "(väck|väcka|påminn|påminna) m
 "leave the call" = ["lämna (samtalet|mötet)"]
 
 [sv.says]
+"I asked Hermes to stop. Work already done may remain." = "Jag har bett Hermes att sluta. Det som redan är gjort kan finnas kvar."
+"Hermes is still working." = "Hermes arbetar fortfarande."
+"Hermes had already finished." = "Hermes var redan klar."
+"There is no active Hermes turn here to stop." = "Det finns ingen pågående Hermes-uppgift här som jag kan stoppa."
 "You have a reminder." = "Du har en påminnelse."
 "While others saw your screen: {}" = "Medan andra såg din skärm: {}"
 "This comes from your phone." = "Det här kommer från din telefon."
@@ -620,6 +624,11 @@ blank = "lucka"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Din plans liveröst är slut för tillfället, så det här samtalet använder datorns egen röst."
 
 [sv.cards]
+"Send to Hermes in T3 Code" = "Skicka till Hermes i T3 Code"
+"Send to Hermes Agent" = "Skicka till Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Starta en tråd med Hermes i T3 Code"
+"Start a chat in Hermes Agent" = "Starta en chatt i Hermes Agent"
+"Stop Hermes in {}" = "Stoppa Hermes i {}"
 "Send excerpts from {} to your model for a summary" = "Skicka utdrag från {} till din modell för en sammanfattning"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Skicka utdrag från {} sedan ditt senaste meddelande i varje chatt till din modell för en sammanfattning"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Skicka utdrag från alla dina agenters chattar {} till din modell för en sammanfattning"
@@ -847,6 +856,8 @@ blank = "lucka"
 "Copy a table with the formula \"{}\" in it" = "Kopiera en tabell med formeln \"{}\" i"
 
 [sv.about]
+"Hermes can use its own tools in this folder." = "Hermes kan använda sina egna verktyg i den här mappen."
+"Work already done will remain" = "Det som redan är gjort finns kvar"
 "Corrections: {}" = "Rättelser: {}"
 "Quick ways: {}" = "Snabba sätt: {}"
 "What you told me to remember stays" = "Det du har bett mig komma ihåg finns kvar"

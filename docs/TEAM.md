@@ -36,9 +36,9 @@ You need a Claude plan and Claude Code, with Claude chosen for the thinking, and
 
 "Ask Codex what broke the build."
 
-It writes into your open **Claude**, **Codex**, **Antigravity**, **OMP** or **T3 Code** app, or to an agent in the terminal **Tern**, the way another agent would, and reads you the answer when it comes. No windows jump around. Hermes Agent works through its own local connection.
+It writes to a chat in **Claude**, **Codex**, **Antigravity**, **[OMP](#omp)** or **T3 Code**, or to an agent in **[Tern](#tern)**. When it can tell which answer is yours, it can read it to you. No windows jump around. Hermes Agent works through its own local connection.
 
-In Claude it reaches your Claude Code sessions, not the usual chats. If a session or an app is closed, the message is kept for up to 12 hours and goes out when it is open again. If that takes longer than ten minutes, or TerpPilot was restarted, it asks you once more first.
+In Claude it reaches your Claude Code sessions, not the usual chats. If TerpPilot says it kept a message for a closed chat, it waits up to 12 hours for that chat to open. After ten minutes, or if TerpPilot was restarted, it asks you once more first. It keeps nothing for a closed Tern pane.
 
 | Say | |
 |---|---|
@@ -62,7 +62,9 @@ It also tells you by itself, once, when one of these apps has waited for you for
 
 For a summary, what was said in that time goes to the model that you chose for the thinking, from eight chats at most. Chats on your private list are left out.
 
-For agents other than Hermes, if you name the agent and say the words, they go out. A link, an address, a long number or more than a few words that you did not say, and you see it first. What an agent writes back is information for you. It is never an order to TerpPilot, and never a yes.
+For agents other than Hermes, if you name the agent and say the words, TerpPilot can send them without asking. A link, an address, a long number or more than a few words that you did not say, and you see it first. What an agent writes back is information for you. It is never an order to TerpPilot, and never a yes.
+
+**Stop** can take a message back before OMP or Tern picks it up. After that, check the session. Even if you ask an agent to stop a particular job, TerpPilot cannot confirm the work stopped.
 
 ### Hermes Agent
 
@@ -77,26 +79,28 @@ Only Hermes chats started through TerpPilot appear here. After restarting, you c
 
 ### OMP
 
-[OMP](https://omp.sh) (Oh My Pi) runs in a terminal, so it is connected once. In the TerpPilot folder:
+To connect [OMP](https://omp.sh) (Oh My Pi) on Windows, run this in PowerShell in the TerpPilot folder.
 
 ```powershell
 .venv\Scripts\python src\terppilot.py connect omp
 ```
 
-Sessions that you open from then on can be reached; close and open again those that are open already.
+Reopen any OMP sessions that were already running. Leave **Let other agents use this PC** off unless you also want [the other way round](#the-other-way-round).
 
 | Say | |
 |---|---|
-| "Ask the login one in OMP whether the tests pass." | It goes into that session, and you hear the answer. What you have half typed there stays as it is |
-| "Tell OMP to update the readme." | While it works, the message waits until it is done |
-| "Start a new chat in OMP in my website folder: check the links." | Opens OMP in a window of its own |
+| "Ask the login one in OMP whether the tests pass." | Use the exact title if several sessions sound alike. Your unfinished draft stays put. |
+| "Tell OMP to update the readme." | For a single session. While it works, OMP takes this as a follow-up |
+| "Start a new chat in OMP in my website folder: check the links." | You see the title, folder and message for your OK before a new window opens |
 | "What are my agents doing?" | Its sessions are among them, also one that waits for your OK. That OK you give in OMP |
 
-It puts two things into OMP's own folder, `.omp\agent`: the small extension `extensions\terppilot.ts`, and TerpPilot in the list of tools in `mcp.json`, for [the other way round](#the-other-way-round). `disconnect omp` takes both away. Sessions of the last two weeks can be read when they are closed. OMP's named profiles are not looked at.
+TerpPilot uses the OMP folder you connected (usually `.omp\agent`). It can also read closed sessions from the last two weeks there. A message kept for a closed session belongs to that session, project and connection. If you disconnect and connect again, choose the session again.
+
+The command adds `extensions\terppilot.ts` and a TerpPilot entry in `mcp.json`. To remove them, run the same command with `disconnect omp` instead of `connect omp`.
 
 ### Tern
 
-[Tern](https://github.com/stencil-hq/tern) is a terminal that runs agents side by side. Connect it once, in the TerpPilot folder. Agents that are open already join in at once:
+[Tern](https://github.com/stencil-hq/tern) is a terminal that runs agents side by side. On Windows, run this in PowerShell in the TerpPilot folder.
 
 ```powershell
 .venv\Scripts\python src\terppilot.py connect tern
@@ -104,15 +108,17 @@ It puts two things into OMP's own folder, `.omp\agent`: the small extension `ext
 
 | Say | |
 |---|---|
-| "Tell the login one in Tern to run the tests." | Whichever agent it is. Tern hands it over, so what you have half typed there stays |
-| "Ask the Claude one in Tern what is left." | By whose it is, when you have one of them |
-| "Go to the login one in Tern." | Brings Tern up with that agent in front |
-| "Start a new Codex in Tern in my website folder: check the links." | In a new tab. Without a name, the agent that you chose in Tern's settings |
+| "Tell the login one in Tern to run the tests." | By title. What you have half typed there stays |
+| "Ask the Claude one in Tern what is left." | When just one Claude session is open in Tern |
+| "Go to the login one in Tern." | Selects the tab without sending a message. With several windows, click the Tern notification to bring the right one forward |
+| "Start a new Codex in Tern in my website folder: check the links." | In a new tab. If one of the agents is on your private list, name a non-private one |
 | "What are my agents doing?" | Those in Tern are among them |
 
-An agent that waits for your OK gets no message until you have answered it in Tern. Of OMP it reads the whole session, of the others the last thing they said, if Tern has it.
+If several Claude sessions are open in Tern, you can ask for the one that is working. If an agent is waiting for you, answer it in Tern first. TerpPilot refuses the message in the meantime.
 
-It adds a small plugin to Tern, with Tern's own `tern plugin install`, and `disconnect tern` takes it away. The plugin types into no shell and closes nothing. It keeps the titles and folders of your agents in Tern's folder for plugins on this PC, and TerpPilot deletes what a closed window left there. What an agent wrote is handed over only when TerpPilot asks for it.
+**Accepted** or **queued** means Tern took the message. Check that pane to see whether the agent got it and what it answered. You can ask for the latest message, but it may belong to another question. For OMP, TerpPilot can also read back an answer it can match to your question in the session file.
+
+The plugin keeps titles, folders, commands and status in Tern's plugin folder on this PC. The status leaves out the text of replies. Messages and requested replies pass through files there. To remove the plugin, use `disconnect tern` instead of `connect tern`.
 
 ### T3 Code
 

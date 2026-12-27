@@ -139,6 +139,9 @@ class Book:
                 x["turns"] = [t for t in x["turns"] if t.at < since]
                 for t in x["turns"]:
                     t.forget(since)
+                if x["turns"]:
+                    last = x["turns"][-1]
+                    x["name"], x["call"] = last.title, last.call
             self.all = {k: x for k, x in self.all.items() if x["turns"]}
 
     # ---- reading it
@@ -334,7 +337,8 @@ def told(step):
     turns = [t for t in x["turns"] if not t.calls and (not step.get("provider") or t.provider == step["provider"])] if x else []
     if not turns:
         return f"I have sent {x['call'] if x else step.get('name') or 'it'} nothing {since()}."
-    t, name = turns[-1], x["call"]
+    t = turns[-1]
+    name = t.call
     sent.BOOK.settle()
     cover = Cover(t)
     if cover.shut:
@@ -369,7 +373,7 @@ def day(rows=()):
                 return f"{sent.HIDDEN} asked you {n} thing{'s' * (n != 1)}"
             return sent.HIDDEN
         cover = Cover(t)
-        name = cover(x["call"])
+        name = cover(t.call)
         if t.calls:
             n = sum(q[0] >= midnight for q in t.asked)
             return f"{name} asked you {n} thing{'s' * (n != 1)}"

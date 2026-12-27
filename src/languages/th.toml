@@ -306,6 +306,10 @@ snooze = ["เลื่อนปลุก[ไปก่อน|ออกไป|อ
 "leave the call" = ["ออกจาก(สาย|การโทร|ห้องประชุม|การประชุม)"]
 
 [th.says]
+"I asked Hermes to stop. Work already done may remain." = "ขอให้ Hermes หยุดแล้ว งานที่ทำไปแล้วอาจยังอยู่"
+"Hermes is still working." = "Hermes ยังทำงานอยู่"
+"Hermes had already finished." = "Hermes ทำงานเสร็จไปแล้ว"
+"There is no active Hermes turn here to stop." = "ตอนนี้ไม่มีงานของ Hermes ที่กำลังทำอยู่ที่นี่ให้หยุด"
 "You have a reminder." = "คุณมีการเตือนความจำ"
 "While others saw your screen: {}" = "ระหว่างที่คนอื่นเห็นหน้าจอของคุณ: {}"
 "This comes from your phone." = "สิ่งนี้มาจากโทรศัพท์ของคุณ"
@@ -706,6 +710,11 @@ never = ["อย่า", "อย่าเพิ่ง", "ไม่", "ไม่�
 spares = ["[ยก]เลิก[การ](บล็อก|บล็อค)", "ปลด[การ](บล็อก|บล็อค)", "(บัญชี|ผู้ใช้|ผู้ติดต่อ|รายชื่อ|รายการ|หมายเลข|เบอร์|คน|ผู้ส่ง|เว็บไซต์)ที่[ถูก|คุณ]บล็อก[ไว้|แล้ว]", "รายการบล็อก", "ตัวบล็อกโฆษณา", "บล็อกโฆษณา", "บล็อก(ป๊อปอัป|ป๊อปอัพ)", "บล็อกโค้ด", "เพิ่มบล็อก", "ส่งแล้ว", "รายการที่ส่ง", "ส่งออก", "(รายการ|ข้อความ|ไฟล์|รูปภาพ|อีเมล)ที่ลบ[แล้ว|ล่าสุด]", "ที่ลบล่าสุด", "ยกเลิกการลบ", "แชร์แล้ว", "แชร์กับ(ฉัน|คุณ)", "จ่ายแล้ว", "ชำระ[เงิน]แล้ว", "ยืนยัน[ตัวตน]แล้ว"]
 
 [th.cards]
+"Send to Hermes in T3 Code" = "ส่งให้ Hermes ใน T3 Code"
+"Send to Hermes Agent" = "ส่งให้ Hermes Agent"
+"Start a Hermes thread in T3 Code" = "เริ่มเธรดกับ Hermes ใน T3 Code"
+"Start a chat in Hermes Agent" = "เริ่มแชตใน Hermes Agent"
+"Stop Hermes in {}" = "หยุด Hermes ใน {}"
 "Send excerpts from {} to your model for a summary" = "ส่งข้อความบางส่วนจาก {} ให้โมเดลของคุณสรุป"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "ส่งข้อความบางส่วนจาก {} นับจากข้อความล่าสุดที่คุณส่งในแต่ละแชต ให้โมเดลของคุณสรุป"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "ส่งข้อความบางส่วนจากทุกแชตของเอเจนต์ของคุณ {} ให้โมเดลของคุณสรุป"
@@ -933,6 +942,8 @@ spares = ["[ยก]เลิก[การ](บล็อก|บล็อค)", "�
 "Copy a table with the formula \"{}\" in it" = "คัดลอกตารางที่มีสูตร \"{}\""
 
 [th.about]
+"Hermes can use its own tools in this folder." = "Hermes ใช้เครื่องมือของตัวเองในโฟลเดอร์นี้ได้"
+"Work already done will remain" = "งานที่ทำไปแล้วจะยังอยู่"
 "Corrections: {}" = "การแก้ไข: {}"
 "Quick ways: {}" = "วิธีลัด: {}"
 "What you told me to remember stays" = "สิ่งที่คุณบอกให้จำไว้ยังอยู่"

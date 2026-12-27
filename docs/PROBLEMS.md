@@ -212,7 +212,10 @@ Open the project in T3 Code and select its default provider and model. If that m
 Open **Agents → Manage tools** in TerpPilot and check the profile or project. Choose **Test tools** and open a fresh agent session. For T3 Code use 0.1.18 or later with a provider that accepts MCP. Check that `T3CODE_HOME` points to your running installation if you use a custom folder. [Setup and permissions](AGENTS.md#hermes-agent-and-t3-code-on-windows) are separate. If a server or skill was edited, review it in the host. TerpPilot leaves your edits in place.
 
 **A message to Claude, Codex, Antigravity, OMP, T3 Code or Tern did not arrive.**
-The app has to be open. Tern is [connected once](TEAM.md#tern). OMP is [too](TEAM.md#omp), and a session that was open before that has to be opened again. Most of these apps have no official door for this, so an update of theirs can break it. Please report it with the app's version.
+Check the chat before trying again. The app has to be open, and a message may have reached it even if TerpPilot could not tell. If an update broke the connection, please report the app's version.
+
+- **OMP.** [Connect OMP](TEAM.md#omp) and reopen the session. If TerpPilot says the extension is different, it leaves it alone. Check for changes of your own before removing it. For an older TerpPilot extension, use `disconnect omp` with the version that installed it, then `connect omp` with the new one and reopen the session.
+- **Tern.** If the plugin needs updating, run the [Tern connection command](TEAM.md#tern) again. Reload any open Tern windows after you connect, update or disconnect. An older copy can keep running in an open window. If TerpPilot cannot verify the plugin, check for a local edit or another plugin with the same name. TerpPilot leaves those files alone. If a pane is waiting for your OK, answer there first. If Tern accepted or queued your message, check that pane for the reply.
 
 **Cutting a clip does not work.**
 That needs [ffmpeg](https://ffmpeg.org) on this PC. Say "install ffmpeg", or install it yourself, then quit TerpPilot and start it again so that it finds it.

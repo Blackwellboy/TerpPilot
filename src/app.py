@@ -1628,6 +1628,13 @@ class Session:
         threading.Thread(target=later, daemon=True).start()
         return True
 
+    def discard_piece(self, before=None):
+        """A service call can hold a lead even when no job is running.
+        A delayed Stop must not discard a newer phrase."""
+        with self.lane:
+            if self.piece[0] and (before is None or self.piece[1] <= before):
+                self.piece, self.owed = ("", 0.0), 0.0
+
     def waiting(self):
         """Is there a request of his that nothing is done for yet, only because he may go on with it? A stop ends that as well."""
         if self.state != "live":
@@ -1913,6 +1920,11 @@ class Session:
         quoted = self.quoting(began) or self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying))
         rest = self.called_off(text, began) if words.is_stop(text) or not quoted else None
         if rest == "":
+            return
+        if (not self.alone and not quoted and earlier and not rest and words.is_stop(text)
+                and not self.in_video(text, began, ended)):
+            self.voice_app = None
+            self.discard_piece(began)
             return
         text = rest or text
         if self.ends(text) and not (self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying))):
@@ -2984,6 +2996,9 @@ class Session:
             return
         if stale():
             return
+        if (not self.alone and not preview and self.piece[0] and words.is_stop(text)
+                and not self.quoting(began) and not self.in_video(text) and not stale()):
+            self.discard_piece(began)
         if words.is_goodbye(text):
             return self.played(text) or self.goodbye(text)
         p = self.pending
@@ -3193,8 +3208,8 @@ class Session:
             self.epoch += 1             # invalidate work in flight before accepting another job
             if not quiet:
                 self.chess_report = ""
-            if self.alone:
-                self.piece = ("", 0.0)          # what he says after Stop is not the rest of that sentence
+            if self.alone or not quiet:
+                self.piece, self.owed = ("", 0.0), 0.0
                 self.delivering = None
             self.terppilot.halted = True
             watch, self.standing = self.standing, None
@@ -3629,6 +3644,8 @@ class Session:
             if not (at_work or words.stops_all(text)):
                 if live and self.alone and not self.mode:
                     self.drop_speech()          # the ears may still be reading the first phrase
+                elif live and not self.alone:
+                    self.discard_piece()
                 return door.ask(self.host, "captions", "off") if door.ask(self.host, "captions", "on") else self.push(t="note", text="Nothing is running")
             self.stop(everybody=words.stops_all(text))
             return self.terppilot.clear.set()
