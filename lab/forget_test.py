@@ -108,7 +108,9 @@ def files(): return "\n".join(p.name + ": " + p.read_text("utf-8", "replace") fo
 def minutes():
     s = filled(); a, habits = s.host.addons["agents"], s.host.addons["habits"]; waits = lambda: (DATA / "agents_open.json").exists(); check("before: a message waits, and an answer", len(a.kept) == 1 and len(a.open) == 1 and waits(), (a.kept, a.open)); sent = len(CHAT.sent)
     tell(s, "forget that I am allergic to nuts", dict(do="forget", note="Allergic to nuts")); tell(s, "undo that")
+    s.chess_report, s.chess_saved = "A private score.", time.time()
     r = tell(s, "forget the last ten minutes"); check("done at once, without a question", not asked and not r[2] and "forgot the last ten minutes" in r[1], (r, asked))
+    check("forget also clears a pending chess score", not s.chess_report)
     check("what he said to remember since is gone, what was there before stays", s.notes.all() == ["Allergic to nuts"], s.notes.all())
     check("timers, routines and what is planned stay, on Windows' list too", len(s.timers.list) == 1 and habits.state["routines"] and habits.state["schedules"] and BELLS["plan"] and BELLS["timer"], BELLS)
     check("his own list of words stays", (DATA / "words.txt").read_text("utf-8") == "Terpstra\n"); check("the message that waited does not go out any more, and he hears that", not a.kept and "roblox" in r[1].lower(), (r, a.kept)); check("no answer is waited for", until(lambda: not a.open, 3) and not a.answers)
@@ -125,8 +127,11 @@ def minutes():
 
 def everything():
     s = filled(); a, habits = s.host.addons["agents"], s.host.addons["habits"]; yes[0] = False
+    s.chess_report, s.chess_saved = "A private score.", time.time()
     r = tell(s, "delete everything you have on me"); check("asked, he says no: all of it stays", len(asked) == 1 and "Miso" in files() and len(a.kept) == 1 and len(s.timers.list) == 1, (r, asked)); yes[0] = True; s.timers.swap(None, dict(at=time.time(), what="rice", left=900.0))
+    check("refusing the deletion keeps the pending score", s.chess_report == "A private score.")
     r = tell(s, "delete everything you have on me"); now = dict(BELLS); check("asked once, with what there is, a paused timer too", len(asked) == 1 and "2 timers" in asked[0][1] and "not finished" in asked[0][1], asked); check("and says it is done", "deleted" in r[1], r)
+    check("confirmed deletion clears the pending score", not s.chess_report)
     check("Windows has none of it left", until(lambda: not BELLS["plan"] and not BELLS["timer"], 2), (now, BELLS)); check("nothing waits, rings or is planned", not (a.kept or a.open or a.answers or s.timers.list or habits.state["schedules"] or habits.state["routines"] or s.notes.all()), (a.kept, a.open))
     time.sleep(1.5); left = sorted(p.name for p in DATA.iterdir()); check("only his own words and the log of nothing are left", set(left) <= {"words.txt", "calls", "menus", "memory", "hints.json", "learned", "agents"} and (DATA / "words.txt").read_text("utf-8") == "Terpstra\n", left)
     check("nothing of it is in any file", not [w for w in ("Miso", "nuts", "pasta", "calendar", "work mode", "Lunch", "secret") if w in files()], files()[:600])

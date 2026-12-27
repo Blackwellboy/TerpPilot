@@ -24,8 +24,8 @@ import time
 from typing import List, Optional
 from urllib.parse import quote
 
-from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, frame_text, parse_frame, receipt_for,
-                    rest_state, strip_frame, when)
+from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, ThreadList, frame_text, parse_frame,
+                    receipt_for, rest_state, strip_frame, when)
 
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _PROTOCOL = "2"
@@ -202,8 +202,17 @@ class T3Adapter(Adapter):
 
     def list(self, limit: int = 20) -> List[dict]:
         s = self._shell()
+        threads = s.get("threads") if isinstance(s, dict) else None
+        if not isinstance(threads, list):
+            raise ConnectError("t3: incomplete thread list")
+        ids = set()
+        for t in threads:
+            ident = t.get("id") if isinstance(t, dict) else None
+            if not isinstance(ident, str) or not ident or ident in ids:
+                raise ConnectError("t3: incomplete thread list")
+            ids.add(ident)
         homes = {p.get("id"): p for p in s.get("projects") or []}
-        all_ = [t for t in s.get("threads") or [] if t.get("id") and not t.get("deletedAt") and not t.get("archivedAt")]
+        all_ = [t for t in threads if not t.get("deletedAt") and not t.get("archivedAt")]
         # A helper's question belongs to its visible thread. Compare only
         # blocking request identities, independent of the shell's row order.
         stuck = {}
@@ -238,7 +247,7 @@ class T3Adapter(Adapter):
                 # Only current blockers, never a history or the original IDs.
                 rows[-1]["_request"] = tuple(sorted(requests))
         rows.sort(key=lambda r: -r["updated"])
-        return rows[:limit] + [r for r in rows[limit:] if any(p["state"] == "open" or max(p["merged"], p["closed"]) > time.time() - 8 * 86400 for p in r["pulls"])]      # what was merged just now may be waited for
+        return ThreadList(rows, limit)
 
     @staticmethod
     def _pulls(t: dict) -> List[dict]:

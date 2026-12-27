@@ -247,6 +247,7 @@ class Errand(queue.Queue):
     begun, late, over = False, False, False                 # it has begun; it was ended because it took too long; whoever waited was told that it is over
     held = None                                             # does it wait for the model that was not there at the start, see offline.py; False: it has
     off = False                                             # whoever asked for it ended it, and it alone: see call_off
+    here = False                                            # typed into this window, never a routine or another program
     phone = False                                           # it came from his phone: its words are never his yes, or his "done", to something that waits at the PC
 
     def begin(self):
@@ -276,6 +277,8 @@ class Session:
     """Everything behind one call window."""
     waking, gone = None, False              # the thread that fetches the thinker; is all of this over
     standing = None                # an explicit request to watch until Stop, in this session only
+    chess_report = ""              # one requested follow-up, kept in memory until return or Stop
+    chess_saved = chess_revision = 0
     wake, idle, soon = None, 0, -99         # see wake.py; the seconds of silence for this call if it is a short one, and when one was begun that is not up yet
     speech_cut = 0                          # Stop or a call ending, also when the work itself goes on
     lastly, rest = "", None         # the last thing it was given to say, for "say that again"; what he did not hear of it because he cut in
@@ -1313,6 +1316,8 @@ class Session:
                 if left:                        # with what it was saying when he asked for a moment
                     self.rest = None
                     self.speak(left)
+                elif source in ("here", "typed") and self.chess_report and horizon.back_for_game(tongue.en(text)):
+                    return False                    # speak the result through the ordinary request queue
                 elif source == "here" and (more := words.since(text, short)):       # the voice service was cut off and heard none of it
                     threading.Thread(target=self.written, args=(more,), daemon=True).start()
             return True
@@ -2706,7 +2711,7 @@ class Session:
         now, before = time.perf_counter(), seen[0]
         seen[0] = now
         rings = self.timers and self.timers.ringing
-        if .04 < now - before < .6 and (rings or self.at_work()):
+        if .04 < now - before < .6 and (rings or self.chess_report or self.at_work()):
             seen[0] = 0.0
             self.log("escape")
             rings and self.quieted()
@@ -2877,7 +2882,7 @@ class Session:
         """Is there anything that these words could end? A teammate that an add-on has at work beside the PC, and a video he follows, count only for a plain stop, and only when there is no job. So does a PC about to shut down,
         and a request that has not begun yet: the one before it is done, but for the last word about it."""
         plain = words.is_stop(text) or words.stops_all(text)
-        return bool(self.standing or self.active or self.pending or self.part() or self.his_part() or self.waiting() or plain and (self.routine() or self.summing() or not self.terppilot.roll.on and
+        return bool(self.standing or self.active or self.pending or self.part() or self.his_part() or self.waiting() or plain and (self.chess_report or self.routine() or self.summing() or not self.terppilot.roll.on and
                     (not self.jobs.empty() or extras.those(self.host, "busy") or self.followed() or "system" in self.host.addons and self.host.system.busy() or self.dwelling())))
 
     def dwelling(self):
@@ -2904,6 +2909,13 @@ class Session:
         if feed := getattr(getattr(self, "ears", None), "feed", None):
             feed(None)
 
+    def forget_chess(self, since=0):
+        """A result already in flight must not restore a forgotten report."""
+        with self.lane:
+            self.chess_revision += 1
+            if not self.chess_saved or self.chess_saved >= since:
+                self.chess_report = ""
+
     def stop(self, quiet=False, everybody=False):
         """With a job on the PC, an add-on that works by itself beside it goes on, unless he means everybody or the call is over."""
         if not quiet:                           # finish() already did this when the microphone closed
@@ -2922,6 +2934,8 @@ class Session:
             with self.jobs.mutex:                   # his requests that have not begun. Not what is only read ahead, another program's, or what started by itself
                 lined = any(j[0] == self.epoch and (j[1] or getattr(j[3], "text", "")) and not getattr(j[3], "waits", False) and not isinstance(j[3], outside.Job) for j in self.jobs.queue)
             self.epoch += 1             # invalidate work in flight before accepting another job
+            if not quiet:
+                self.chess_report = ""
             if self.alone:
                 self.piece = ("", 0.0)          # what he says after Stop is not the rest of that sentence
             self.terppilot.halted = True
@@ -3322,7 +3336,7 @@ class Session:
         if spoken and not spoken():
             return
         self.moved = self.his = time.time()
-        live, at_work = self.state == "live", words.is_stop(text) and self.at_work()       # asked before its voice is quiet: that counts as well
+        live, at_work = self.state == "live", words.is_stop(text) and (self.at_work() or self.chess_report)       # asked before its voice is quiet: that counts as well
         if self.alone:
             door.ask(self.host, *self.taker("hush")) if self.mode == "count" else self.voice.hush()         # he is doing something else now, so it does not go on talking
         if self.rung(text):
@@ -3353,7 +3367,9 @@ class Session:
             if not spoken():
                 return
             still = spoken
-        r = self.errand(text, None, still=still)
+        request = Errand()
+        request.here = True
+        r = self.errand(text, None, still=still, back=request)
         if r.get("say") and r["status"] != "done" and (self.mode or self.state != "live"):      # nobody says it aloud, so it is noted here: "the second one" has to mean something
             self.recent = (self.recent + [("assistant", r["say"])])[-8:]
 
@@ -3571,6 +3587,9 @@ class Session:
             if (fresh := self.spare.planner(e, failed, old, lambda: not (was and was[1]) or undo.same_page(window, was))) is not None:
                 return fresh
             if isinstance(e, line.Away):
+                job = getattr(self, "job", None)
+                if job and isinstance(job[-1], horizon.Watch) and job[-1].managing:
+                    return None     # the standing request can wait without occupying the worker
                 if not self.wait_for(e, end, failed):
                     return None
                 if was and was[1] and not undo.same_page(window, was):
@@ -3651,13 +3670,25 @@ class Session:
             before = ours.earlier if ours else getattr(undo.past(self.host), "last", 0)      # and its number, see offers()
             if not head and not returning:      # a watch doesn't need to announce each check
                 slow.start()
+            pickup, revision = "", self.chess_revision
             try:
                 about, went = getattr(errand, "window", None), getattr(errand, "turn", None)
                 # Only the owner at this PC can ask for open-ended work.
                 turns = 8 if early or errand and (errand.waits or getattr(errand, "phone", False)) else LOCAL_TURNS
 
+                local_command = turns is LOCAL_TURNS and not (returning or ours or went or about) and (not errand or getattr(errand, "here", False))
+                def back_for_game(text):
+                    return (local_command and self.chess_report and text and not any(q in text for q in '"“”«»')
+                            and (horizon.back_for_game(text) or horizon.back_for_game(tongue.en(text))))
+
                 def go():
-                    nonlocal goal
+                    nonlocal goal, pickup
+                    if early:
+                        # This voice shortcut has no head or late callback yet.
+                        # A source may follow "use my notes", even after a pause.
+                        import across
+                        if across.defer_notes(goal):
+                            return None
                     ahead = head
                     if head and turns is LOCAL_TURNS and not ours:
                         # This request may need neither the window nor a planner. The first
@@ -3666,7 +3697,7 @@ class Session:
                             heard = head.text
                         if heard is None:
                             return None
-                        if horizon.status_only(heard, starting=True):
+                        if horizon.status_only(heard, starting=True) or back_for_game(heard):
                             self.terppilot.halted = self.terppilot.gone()
                             while True:
                                 heard, sure = self.all_said(head, heard, slow)
@@ -3675,6 +3706,13 @@ class Session:
                                 if sure:
                                     break
                             goal, ahead = heard, None
+                    if not ahead and back_for_game(goal):
+                        with self.lane:
+                            if epoch == self.epoch and self.chess_report and not self.terppilot.gone():
+                                # Nothing private in an ordinary result, even when Stop
+                                # arrives in the cleanup or receipt callbacks below.
+                                pickup = self.chess_report
+                                return dict(status="answer", say="", steps=[], calls=0)
                     ready = getattr(about, "ready", None)       # a watch knows more than the window: which tab, and whether it is still so
                     mode = horizon.watching(goal) if turns is LOCAL_TURNS else ""
                     if returning and returning.error:
@@ -3706,6 +3744,8 @@ class Session:
                     deck.over[:] = None, []
                 try:
                     r = go()
+                    # Keep the deferred part out of add-ons, caller receipts and logs.
+                    later = r.pop("on_return", "") if r else ""
                 finally:
                     deck.alone(lambda: self.terppilot.halted)
                     with self.lane:             # what he added is a request of its own if the brain did not take it along
@@ -3728,6 +3768,12 @@ class Session:
                     continue
                 if r and r.get("broke"):
                     self.goals = FRESH          # a broken session never gets a second question
+                    if (returning and returning.managing and isinstance(r["broke"], line.Away) and epoch == self.epoch
+                            and self.standing is returning and not self.terppilot.halted and returning.agents is self.host.addons.get("agents")):
+                        if self.terppilot.session_action:
+                            r = dict(r, say="I lost the planner after trying an action. I stopped watching. Check the session before trying again.")
+                        elif returning.defer(r["broke"]):
+                            r = dict(r, status="watching", say=returning.line + ". Say Stop to finish.")
                     r = {k: v for k, v in r.items() if k not in ("broke", "untouched")}
                 if early and self.dealt is not self.job:        # else that is settled already, see under_way
                     self.tried_it(goal, upto, r)
@@ -3752,9 +3798,10 @@ class Session:
                             if epoch == self.epoch and not self.terppilot.halted:
                                 self.standing = onward
                                 r = dict(r, status="watching", say=r["say"] if returning else onward.line + ". Say Stop when you're done.")
-                if not r.get("turn"):
+                if not pickup and not r.get("turn") and not later:
                     r = door.ask(self.host, "hello", "helped", r, other=r, right=lambda x: isinstance(x, dict) and "say" in x)
             except Exception as e:
+                later = pickup = ""
                 if head and not goal:
                     with head.lock:             # it only read the window for later: nobody asked, so nobody has to hear of it, and his next words start afresh
                         if not head.text:
@@ -3774,7 +3821,7 @@ class Session:
                     self.tried_it(goal, upto, r)
                 r = door.ask(self.host, "hello", "easier", r, other=r, right=lambda x: isinstance(x, dict) and "say" in x)
             slow.cancel()
-            if returning and getattr(self, "standing", None) is returning:
+            if returning and getattr(self, "standing", None) is returning and r["status"] != "watching":
                 self.standing = None       # an error, a refusal or an unanswered question ends the watch
             if ours:
                 ours.over = ours.held = True    # its steps are among those of this request now
@@ -3787,6 +3834,17 @@ class Session:
                     stopped = True
             took = round(1000 * (time.perf_counter() - start))
             routine = bool(errand) and door.ask(self.host, "habits", "busy")
+            deferred = bool(later and r["say"] == horizon.REPORT_READY)
+            if local_command and not (stopped or routine) and (
+                    r["status"] in ("done", "unverified", "unproven") or later and r["status"] == "fail"):
+                # A newer game with board evidence supersedes the previous score.
+                if later or (self.chess_report and r.get("proof") and horizon.chess(goal, self.terppilot.window, ())):
+                    with self.lane:
+                        if epoch == self.epoch and not self.terppilot.gone():
+                            if self.chess_revision == revision:
+                                self.chess_report, self.chess_saved = later, time.time()
+                            elif deferred:
+                                r["say"] = "The chess report was cleared."
             way = self.offers(None if routine or r["status"] in ("ask", "turn") else before)      # half a routine is not taken back, nor what a question is still open about
             sent.BOOK.over(goal, "stopped" if stopped else r["status"], r["say"], took, start)
             self.log("result", status="stopped" if stopped else r["status"], say=r["say"], ms=took, first=r.get("first_action_ms"),
@@ -3816,15 +3874,28 @@ class Session:
                     self.recent = (self.recent[:at] + [("assistant", say)] + self.recent[at:])[-8:]
                 if self.state == "live" and not (routine and errand.late):      # the routine says it itself
                     self.speak(say)
+            elif pickup:
+                # Only the owner here may collect it, once. Recheck after the
+                # receipt, which can itself end this job. Never schedule a replay.
+                with self.lane:
+                    if epoch == self.epoch and self.chess_report is pickup and not self.terppilot.gone():
+                        self.chess_report = ""
+                        self.last, self.hush = None, True
+                        self.secrets = [*self.secrets, (time.time(), set(words.clean(tongue.say(pickup))))][-4:]
+                        self.push(t="result", status="answer", text=pickup, ms=took, **way)
+                        if epoch == self.epoch and not self.terppilot.gone():
+                            self.speak(pickup)
             elif r["status"] == "ask" and not errand and self.answered_ahead(r["say"], start):
                 pass                                # he was faster than the question
             else:
                 by = dict(by=door.ask(self.host, "weather", "credit")) if any(x.get("do") == "weather" or x.get("act") == "brief" for x in r.get("steps") or []) and "weather" in self.host.addons else {}        # its licence wants that beside the answer
                 seen = r["status"] == "done" and not r.get("report") and (took < 6000 and not words.wants_words(goal) or time.time() < self.host.shown and not re.search(r"(?i)\b(?:tell|explain|say|let me know)\b", goal))
-                known = (r.get("quick") or seen or routine) and not any(s.get("do") in ("timer", "hello") or s.get("aloud") for s in r.get("steps") or [])       # a timer he may not see, and "help" wants an answer, so that is said
-                unsaid = (known and not narrates(self) or self.only_shown) and not routine and not (errand and errand.waits)      # then the bar may give a short sound. Not for what began by itself: nobody waits for that
+                known = not later and (r.get("quick") or seen or routine) and not any(s.get("do") in ("timer", "hello") or s.get("aloud") for s in r.get("steps") or [])       # a timer he may not see, and "help" wants an answer, so that is said
+                unsaid = deferred or (known and not narrates(self) or self.only_shown) and not routine and not (errand and errand.waits)      # then the bar may give a short sound. Not for what began by itself: nobody waits for that
                 self.push(t="result", status=r["status"], text=r["say"], ms=took, **by, **way, **(dict(unsaid=True) if unsaid else {}))
-                if known and not narrates(self):           # he can see it; saying it as well would only be in the way
+                if deferred:
+                    self.last = None                       # no spoken notice or automatic replay
+                elif known and not narrates(self):         # he can see it; saying it as well would only be in the way
                     self.done_quietly(goal, r["say"])
                 elif not (errand and errand.waits and self.aside() and pc.held(self.host, r["say"], self.hush and "secret")):          # what is private stays out of the log here too, and when it is said after the call
                     text = door.ask(self.host, "narrate", "result", r["say"], other=r["say"], right=lambda x: not x or door.text(x)) if known else r["say"]

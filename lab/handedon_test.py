@@ -15,7 +15,9 @@ class Planner:
     def gone(b): return False
     def drop(b): b.drops += 1; return True
     def ask(b, prompt, feed, picture=None):
-        start = time.perf_counter(); time.sleep(b.first); feed(json.dumps(b.step) + "\n"); time.sleep(b.rest / 2)
+        start = time.perf_counter(); time.sleep(b.first)
+        b.fed = time.perf_counter()
+        feed(json.dumps(b.step) + "\n"); time.sleep(b.rest / 2)
         if b.breaks: b.spans.append((start, time.perf_counter())); raise RuntimeError("it broke off")
         feed('{"do":"click","id":1}\n'); time.sleep(b.rest / 2); b.spans.append((start, time.perf_counter()))
         return dict(final="", text="")
@@ -36,7 +38,11 @@ if "slow" in sys.argv:          # the times of a real call: how long until the t
     print(f"thinker asked after {1000 * took:.0f} ms, its first word after {1000 * took + 600:.0f} ms"); sys.exit()
 
 b = Planner(); l, ask = made(b); r, took = ask()
-check("the step is handed on at once", r["status"] == "think" and took < .1 + .3 / 2, (r, took)); check("with what it needs", r["needs"] == "window", r)
+# A cold first window read precedes the planner. The handoff must still
+# beat its next line, with the original answer continuing in the background.
+handoff = time.perf_counter() - b.fed
+check("the step is handed on at once", r["status"] == "think" and handoff < b.rest / 2 and l.busy.locked(), (r, took, handoff))
+check("with what it needs", r["needs"] == "window", r)
 check("the planner is not cut off, so it remembers what it wrote", b.drops == 0, b.drops)
 r, took = ask("and a second one"); check("the next question waits until the first answer is over", len(l.did) == 0 and b.spans and took > .3, took)
 time.sleep(.5); check("two answers never run at once", len(b.spans) == 2 and b.spans[1][0] >= b.spans[0][1], b.spans); check("what stood behind the step is never done", l.did == [], l.did)

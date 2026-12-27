@@ -5,7 +5,8 @@ import os
 from typing import List, Optional
 from pathlib import Path
 
-from ..core import NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, frame_text, parse_frame, receipt_for, rest_state, strip_frame
+from ..core import (NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, ThreadList, frame_text, parse_frame, receipt_for,
+                    rest_state, strip_frame)
 from . import agy_client
 from .agy_client import Agy, AgyError, AgyGone
 
@@ -56,7 +57,8 @@ class AgyAdapter(Adapter):
                 "extra": r.get("workspace") or "", "_uri": r.get("uri") or ""}
 
     def list(self, limit: int = 20) -> List[dict]:
-        return [self._conv(r) for r in self._do(lambda a: a.conversations()) if not r.get("archived")][:limit]
+        rows = [self._conv(r) for r in self._do(lambda a: a.conversations()) if not r.get("archived")]
+        return ThreadList(rows, limit)
 
     def resolve(self, ident: str) -> dict:
         return self._conv(self._do(lambda a: a.resolve(ident)))

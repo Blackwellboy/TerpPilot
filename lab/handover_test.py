@@ -159,6 +159,7 @@ def resumed():
              host=Fake(addons={}, shown=0, noted=lambda goal, answer: noted.append(answer["steps"])),
              desktop=Fake(known=known), terppilot=Fake(run=run, halted=False), lane=threading.RLock(), goals=-100, wrote=0, only_shown=False,
              push=noop, tell=noop, rests=noop, log=noop, done_quietly=noop, aside=lambda: False, offers=lambda *a: {})
+    s.chess_revision, s.chess_report = 0, ""
     s.go_on = lambda turn, back: app.Session.go_on(s, turn, back)
     a = h.Handover(Fake(s=s, push=noop))
     a.watch = noop
