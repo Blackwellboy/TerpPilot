@@ -3237,8 +3237,8 @@ class TerpPilot:
                         first_action_ms=self.first, total_ms=round(1000 * total), focus_ms=round(self.focus_ms), **extra)
 
         def board_ending():
-            # A recap needs no further action or call. Recheck a result on
-            # this board even if another click was already in the answer.
+            # A verified result ends play even when nobody asked for a recap.
+            # Recheck before another click, including one already in the plan.
             if not self.window or left_target():
                 return finish("stopped", "")
             try:
@@ -3297,6 +3297,7 @@ class TerpPilot:
                 self.left = ""              # the brain has read that by now, also what went wrong after it, so its own words count again
             lines, trouble, ending, misheard, more, opened, fault, stale = queue.Queue(), None, None, None, None, "", True, False        # opened: the text of a skill, for the next look; stale: this answer is about a page that is gone
             glance, had, rethink = None, len(self.steps), False
+            source_square, before_square = "", None
             actions = []
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3389,7 +3390,8 @@ class TerpPilot:
                     continue
                 try:
                     step = proper(item)
-                    if game and (game.tracking or game.recap and len(self.steps) > had) and step.get("do") != "look":
+                    played = game and not game.launching and (game.played or len(self.steps) > had)
+                    if game and (game.tracking or played) and step.get("do") != "look":
                         if not self.window or left_target():
                             return finish("stopped", "")
                         self.check()
@@ -3404,16 +3406,44 @@ class TerpPilot:
                             # these control numbers could belong to a replay.
                             ending = dict(do="look")
                             continue
-                        if game.recap and len(self.steps) > had and (final := board_ending()):
+                        # A board without a prior move or turn can still use
+                        # the normal proof path, but never spend a queued click
+                        # through a new result while waiting for that proof.
+                        if (played and (game.local_finish or step["do"] not in ("done", "answer"))
+                                and (final := board_ending())):
                             if final["status"] != "stopped":
                                 self.drop()
                             return final
                     if game and len(self.steps) > had and step["do"] in ACTIONS:
-                        # The first accessibility read can still show our turn
-                        # after a winning click. Ask for the next input on a
-                        # fresh board, never execute a second predicted click.
-                        ending = dict(do="look")
-                        continue
+                        # A stale turn can still be painted after mate. Only
+                        # complete a source/destination pair on a changed,
+                        # stable board. Never carry an old plan into a new turn.
+                        # The first refresh may already have reassigned the id.
+                        # Resolve the destination from the view the planner saw.
+                        key, controls = self.saw
+                        intended = controls.get(step.get("id")) if step["do"] == "click" and key == self.window.at["window_id"] else None
+                        dest = horizon.square_button(dict(role=intended[0], label=intended[1])) if intended else ""
+                        board_labels = horizon.board_text(self.window)
+                        if (len(self.steps) != had + 1 or not source_square or not dest or dest == source_square
+                                or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest
+                                or not board_labels or board_labels == before_square or getattr(self.window, "partial", False)
+                                or any(horizon.current_turn(line) for line in board_labels)):
+                            ending = dict(do="look")
+                            continue
+                        time.sleep(.16)
+                        self.check()
+                        try:
+                            self.window.read()
+                        except Stop:
+                            return finish("unverified", "I couldn't read the final position.")
+                        self.check()
+                        if left_target():
+                            return finish("stopped", "")
+                        if (getattr(self.window, "partial", False) or game.displaced(self.window)
+                                or horizon.board_text(self.window) != board_labels
+                                or horizon.square_button(self.window.rows.get(step["id"]) or {}) != dest):
+                            ending = dict(do="look")
+                            continue
                     if game and game.followup.timed and (step.get("do") == "timer" or
                             step.get("do") == "habit" and str(step.get("act", "")).strip().lower() in ("schedule", "remind")):
                         # A planner's prediction cannot be saved as a game result.
@@ -3478,6 +3508,8 @@ class TerpPilot:
                         already_acted, acted, self.goes_on = acted, True, late
                         prior = progress.before(self.window, step, goal, mode) if progress and not game else None
                         tapped = horizon.square_button(row) if game and step["do"] == "click" else ""
+                        if tapped and len(self.steps) == had:
+                            source_square, before_square = tapped, horizon.board_text(self.window)
                         recorded = len(self.steps)
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
@@ -3894,7 +3926,7 @@ class TerpPilot:
                                 break
                         else:
                             return finish("unverified", "I can't tell the live board from a previous game.")
-                    if game.recap and (final := board_ending()):
+                    if game.local_finish and (final := board_ending()):
                         return final
             except Stop as e:
                 if not desktop:

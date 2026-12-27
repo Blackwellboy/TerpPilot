@@ -1069,9 +1069,12 @@ class Turns(unittest.TestCase):
         w.click = step
         p, d = planner(w, lambda t: [dict(do="done", expect=[dict(shows="White won")])] if len(w.did) >= horizon.MOST + 10
                        else [dict(do="click", id=1), dict(do="look")])
-        p.brain.max_calls = horizon.MOST + 11
+        # The board is conclusive after the final input. No extra model
+        # turn to say "done", even after crossing the ordinary allowance.
+        p.brain.max_calls = horizon.MOST + 10
         result = p.run(GAME, w, pilot.LOCAL_TURNS, d)
-        self.assertEqual((result["status"], len(w.did), result["calls"]), ("done", horizon.MOST + 10, horizon.MOST + 11))
+        self.assertEqual((result["status"], len(w.did), result["calls"]), ("done", horizon.MOST + 10, horizon.MOST + 10))
+        self.assertEqual(result.get("proof"), [dict(shows="White won by checkmate")])
 
     def test_result_uses_the_same_punctuation_as_the_proof(self):
         w = Stage(True)
@@ -1815,6 +1818,79 @@ class Turns(unittest.TestCase):
         self.assertEqual((r["status"], len(w.did), r["calls"]), (status, 1, 1), (task, score))
         return r
 
+    def test_plain_game_checks_the_result_before_the_next_queued_square(self):
+        for first, expected, squares in (("Black won by checkmate", "fail", ["Square b1"]),
+                                         ("White won", "done", ["Square b1"]),
+                                         ("Checkmate in 3", "done", ["Square b1", "Square c3"])):
+            with self.subTest(first=first):
+                w = Stage(True)
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(first if len(w.did) == 1 else "White won")
+                def plan(text):
+                    if w.did:
+                        return [dict(do="fail", say="Asked again after the result.")]
+                    return [dict(do="click", id=1), dict(do="click", id=2), dict(do="look")]
+                w.click = click
+                p, d = planner(w, plan)
+                r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((w.did, len(p.brain.prompts)), (squares, 1))
+                self.assertEqual((r["status"], r.get("proof")),
+                                 (expected, [dict(shows=first if len(squares) == 1 else "White won")]))
+
+    def test_a_new_hint_cannot_hide_a_delayed_result_or_changed_destination(self):
+        for change in ("result", "target", "already replaced", "stop"):
+            with self.subTest(change=change):
+                w = Stage(True)
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("Checkmate in 3")
+                    if change == "already replaced":
+                        w.rows[2]["label"] = "Square h8"
+                    reads = []
+                    def read():
+                        reads.append(True)
+                        if len(reads) == 2:
+                            if change == "target":
+                                w.rows[2]["label"] = "Square h8"
+                            elif change == "stop":
+                                p.halted = True
+                            elif change == "result":
+                                w.mark("White won")
+                        return w
+                    w.read = read
+                w.click = click
+                p, d = planner(w, lambda _: [dict(do="fail", say="Board changed")] if w.did else [
+                    dict(do="click", id=1), dict(do="click", id=2)])
+                r = p.run(GAME, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.did, ["Square b1"])
+                if change in ("stop", "result"):
+                    self.assertEqual(r["status"], "done" if change == "result" else "stopped")
+
+    def test_stop_on_result_confirmation_cancels_the_queued_square(self):
+        for goal in (GAME, GAME + " Tell me who won."):
+            with self.subTest(goal=goal):
+                w, reads = Stage(True), []
+                w.mark("Your turn")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark("White won")
+                def read():
+                    if w.did:
+                        reads.append(w.words)
+                        if len(reads) == 2:  # Stop during the independent confirmation.
+                            p.halted = True
+                    return w
+                w.click, w.read = click, read
+                p, d = planner(w, lambda t: [dict(do="click", id=1), dict(do="click", id=2), dict(do="look")])
+                p.brain.max_calls = 1
+                r = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(reads, ["White won", "White won"])
+                self.assertEqual((r["status"], w.did, len(p.brain.prompts)), ("stopped", ["Square b1"], 1))
+                self.assertNotIn("proof", r)
+
     def test_winner_report_stops_queued_play_on_a_verified_board_result(self):
         goal = "Play chess until we win or lose, whichever comes first. Tell me who won."
         for task, score, status, report in (
@@ -2032,6 +2108,55 @@ class Turns(unittest.TestCase):
         self.assertNotIn("score", now)
         self.assertEqual(later, "I can't confirm the final score.")
         self.assertEqual(horizon.report_match("White won", "Play chess", []), ("done", "The board shows White won.", ""))
+
+    def test_equivalent_live_scores_stop_before_the_queued_square(self):
+        for task, lines, status, proof in (
+                (GAME, "1-0\nScore: 1-0", "done", "1-0"),
+                (GAME, "Final score: 0-1\n0-1", "fail", "0-1"),
+                ("Play chess. Report the final score.", "Score: ½-½\n1/2-1/2", "done", "1/2-1/2"),
+                (GAME, "Score: 1-0\nFinal score: 1-0", "done", "Score: 1-0"),
+                (GAME, "1-0\nScore: 0-1", "unverified", None),
+                (GAME, "1-0\nScore: 1-0\nGame over: Black won", "unverified", None),
+                (GAME, "1-0 by timeout\nScore: 1-0 by resignation", "unverified", None),
+                (GAME, "1-0\nScore: 1-0\n½-½", "unverified", None)):
+            with self.subTest(lines=lines):
+                r = self.report_on_board(task, lines, status)
+                self.assertEqual(r.get("proof"), [dict(shows=proof)] if proof else None)
+
+    def test_numeric_draw_keeps_the_confirmed_reason(self):
+        scores = "Score: ½-½\n1/2-1/2"
+        for wanted, reason, status in (
+                ("stalemate", "Draw by stalemate", "done"),
+                ("repetition", "Draw by repetition", "done"),
+                ("stalemate", "Draw by agreement", "fail"),
+                ("stalemate", "Draw by stalemate\nDraw by agreement", "unverified")):
+            with self.subTest(wanted=wanted, reason=reason):
+                goal = "Play chess and win or draw by " + wanted + ". Tell me the final score."
+                r = self.report_on_board(goal, reason + "\n" + scores, status)
+                if status == "unverified":
+                    self.assertNotIn("proof", r)
+                else:
+                    self.assertEqual(r["proof"], [dict(shows="1/2-1/2")])
+                    self.assertIn("1/2-1/2", r["say"])
+
+    def test_draw_reason_must_survive_the_confirmation_read(self):
+        goal = "Play chess and win or draw by stalemate"
+        for first, second in (("", "Stalemate"), ("Stalemate", ""), ("Draw by agreement", "Stalemate")):
+            with self.subTest(first=first, second=second):
+                w, reads = Stage(True), []
+                w.mark("Your turn")
+                def read():
+                    if w.did:
+                        reads.append(first if not reads else second)
+                        w.mark("1/2-1/2\n" + reads[-1])
+                    return w
+                w.read = read
+                p, d = planner(w, lambda _: [dict(do="click", id=1), dict(do="click", id=2)])
+                p.brain.max_calls = 1
+                r = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((reads, w.did), ([first, second], ["Square b1"]))
+                self.assertEqual(r["status"], "unverified")
+                self.assertNotIn("proof", r)
 
     def test_a_numeric_score_cannot_override_a_loss(self):
         goal = "Win this chess game as White and tell me the final score"
@@ -2690,6 +2815,12 @@ class ChessSidebar(unittest.TestCase):
         self.assertIsNone(horizon.waiting(w, game))
 
     def test_result_wakes_before_the_opponent_label_clears(self):
+        self.check_result_wake(GAME + " Tell me who won.")
+
+    def test_plain_game_wakes_before_the_opponent_label_clears(self):
+        self.check_result_wake(GAME)
+
+    def check_result_wake(self, goal):
         for score, clears, expected in (("Black won by checkmate", True, "fail"),
                                         ("Draw by agreement", True, "fail"),
                                         ("Black timed out", True, "done"),
@@ -2732,7 +2863,7 @@ class ChessSidebar(unittest.TestCase):
                 w.click, w.read = click, read
                 p, d = planner(w, plan)
                 with patch.object(horizon, "time", clock):
-                    result = p.run(GAME + " Tell me who won.", w, pilot.LOCAL_TURNS, d)
+                    result = p.run(goal, w, pilot.LOCAL_TURNS, d)
                 self.assertEqual((w.did, len(p.brain.prompts)), (["Square g2", "Square g4"], 3))
                 self.assertTrue(2 <= len(reads) <= 20)
                 self.assertEqual(result["status"], expected)
@@ -2909,6 +3040,43 @@ class ChessSidebar(unittest.TestCase):
         self.assertEqual(game.terminal(final, True), "1-0")
         self.assertEqual(game.terminal(final, False), "1-0")
         self.assertEqual(game.result(dict(proof=[dict(shows="1-0")]), final), "1-0")
+
+    def test_duplicate_scores_stay_bound_to_fresh_live_rows(self):
+        old = self.board("Your turn\nScore: 1-0", "2. Nf3 Nc6", "0-1")
+        game = horizon.match(GAME, old, [])
+        final = self.board("1-0\nScore: 1-0", "3. Bb5", "0-1")
+        self.assertIsNone(game.terminal(final, True))
+        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), final))
+
+        game = horizon.match(GAME, self.board("Your turn", "2. Nf3 Nc6", "0-1"), [])
+        self.assertEqual(game.terminal(final, True), "1-0")
+        final.rows[1]["label"] = "Score: 1-0\n1-0"
+        self.assertEqual(game.terminal(final, False), "1-0")
+        self.assertFalse(game.result(dict(proof=[]), final))
+        self.assertFalse(game.result(dict(proof=[dict(shows="0-1")]), final))
+        moved = self.board("", "3. Bb5", "Score: 1-0\n1-0")
+        self.assertFalse(game.terminal(moved, False))
+        self.assertFalse(game.result(dict(proof=[dict(shows="1-0")]), moved))
+
+    def test_a_stale_or_sidebar_draw_reason_cannot_qualify_the_live_score(self):
+        goal = "Play chess and win or draw by stalemate"
+        game = horizon.match(goal, self.board("Your turn", "2. Nf3 Nc6", "Draw by agreement"), [])
+        w = self.board("Draw by stalemate\n1/2-1/2", "3. Bb5", "Draw by agreement")
+        self.assertEqual(game.terminal(w, True), "1/2-1/2")
+        self.assertEqual(game.evidence(w), {"1/2-1/2"})
+        self.assertEqual(game.terminal(w, False), "1/2-1/2")
+        self.assertEqual(game.evidence(w), {"1/2-1/2", "draw by stalemate"})
+        self.assertEqual(horizon.score_result("1/2-1/2", goal, [], evidence=game.evidence(w))[0], "done")
+
+        for start, live, previous in (("Your turn", "", "Draw by stalemate"),
+                                      ("Your turn\nStalemate", "Draw by stalemate", "")):
+            with self.subTest(start=start, previous=previous):
+                game = horizon.match(goal, self.board(start, "2. Nf3 Nc6", previous), [])
+                w = self.board("1/2-1/2\n" + live, "3. Bb5", previous)
+                self.assertEqual(game.terminal(w, True), "1/2-1/2")
+                self.assertEqual(game.terminal(w, False), "1/2-1/2")
+                self.assertEqual(game.evidence(w), {"1/2-1/2"})
+                self.assertNotEqual(horizon.score_result("1/2-1/2", goal, [], evidence=game.evidence(w))[0], "done")
 
     def test_a_previous_game_moving_into_the_board_column_is_not_a_result_or_progress(self):
         goal = GAME + " Tell me who won."
