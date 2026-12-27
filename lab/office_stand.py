@@ -157,6 +157,8 @@ class Cells(Thing):
             r, x, r2, x2 = new
     @property
     def EntireColumn(self): return self
+    @property
+    def EntireRow(self): return bag(Hidden=False)
     def AutoFit(self): return True
     def Select(self): self.s.book.RangeSelection = self; return True
     def Insert(self): r, x, r2, x2 = self.box; rows = x2 == 16384; self.s.shift(r if rows else x, (r2 - r if rows else x2 - x) + 1, rows)
