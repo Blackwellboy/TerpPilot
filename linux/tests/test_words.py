@@ -258,7 +258,8 @@ def test_a_search_still_accepts_a_separate_refusal_or_new_command():
 
 @pytest.mark.parametrize("tail", [
     '“Do It with Madonna”', '"No Time to Die"', '“Thanks, but Not Now”', '"Open Files"',
-    "Do It with Madonna", "GPU with no fan",
+    "Do It with Madonna", "GPU with no fan", "All Right Now with no vocals",
+    "Do It with no vocals", "Right Now without lyrics", "Today with no ads",
 ])
 def test_a_search_title_is_not_an_answer(tail):
     assert words.whole("Find a specific", tail) == "Find a specific " + tail
@@ -266,6 +267,7 @@ def test_a_search_title_is_not_an_answer(tail):
 
 @pytest.mark.parametrize("tail", [
     "Thanks, but not now.", "Thank you but not today", "OK, but not now", "No, not that one",
+    "Okay thanks, but not now", "Well, thank you, but not today", "Sure, but not now",
     "Yes, do it", "Don't do that", "No thanks, I'd rather not", "Stop!",
 ])
 def test_a_polite_answer_still_ends_the_search(tail):

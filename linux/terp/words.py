@@ -319,7 +319,9 @@ def whole(begun: str, rest: str) -> str:
             # has no subject and still ends the search. Don't turn the first
             # two words of a longer title into a positive answer.
             lead, *qualifier = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)
-            if qualifier and not only_answer(lead) and not verdict(lead):
+            # A title like "All Right Now" can consist entirely of words
+            # common in replies. Only a conversational lead lacks a subject.
+            if qualifier and set(words(lead)) - FILLER - {"ok", "okay", "alright", "sure", "fine"} and verdict(lead) != "no":
                 answer = None
         if answer or _RESTART.match(after):
             return rest
