@@ -870,11 +870,25 @@ After these, end with done and no expect.'''
         return window.at["window_id"] if window is not None else None
 
     def standing(self):
-        """The windows there are now."""
+        """Only unambiguous, live handles. A cached row can outlast a dialog."""
         try:
-            return {x["window_id"] for x in self.host.desktop.windows()} if self.host.desktop else set()
+            rows = self.host.desktop.windows(age=0) if self.host.desktop else []
+            count = collections.Counter(x["window_id"] for x in rows)
+            return {h for x in rows if count[h := x["window_id"]] == 1 and x["pid"] == owner(h)}
         except (OSError, RuntimeError, Trouble, Stop):
             return set()
+
+    @staticmethod
+    def window_identity(hwnd):
+        """Titles change during Save As. The process, UI thread and owner must not."""
+        pid = w.DWORD()
+        thread = u.GetWindowThreadProcessId(w.HWND(hwnd), c.byref(pid))
+        if thread and pid.value and (start := born(pid.value)) and (kind := native.kind(hwnd)):
+            return pid.value, start, thread, kind, native.home(hwnd)
+
+    @staticmethod
+    def can_return(child, owner):
+        return not u.IsWindow(child) and bool(u.IsWindowEnabled(w.HWND(owner)))
 
     @staticmethod
     def kin(hwnd, other):

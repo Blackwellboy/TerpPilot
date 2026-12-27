@@ -244,6 +244,19 @@ class Words:
         self.before_line = re.compile(rf"\b(?:{forms(d['the'] + d.get('before_line', []))})$", re.I)
         self.after_line = re.compile(rf" +(?:\d+|{forms(d.get('after_line', []))})\b", re.I)
         self.breaks = [(re.compile(rf"([,\u3001\uff0c\u060c]?) *+{OUTER}({forms(d[k])}){INNER}[,.\u3001\u3002\uff0c\u060c]? *", re.I), mark) for k, mark in (("paragraph", "\n\n"), ("line", "\n"))]
+        if of == "zh":
+            # The ordinary word boundaries above let 换行 match inside 自动换行功能. Require a pause
+            # on both sides of a whole run of commands. A comma belongs to the break, a sentence ending stays.
+            self.marks = {word: mark for k, mark in (("paragraph", "\n\n"), ("line", "\n")) for word in d[k]}
+            self.break_word = re.compile(forms(self.marks))
+            self.break_option = re.compile(rf"(?:{forms(ZH_NO_BREAK)})[ \t]*+({self.break_word.pattern})")
+            self.option_list = re.compile(r"(?:选项|選項|可选|可選|选择|選擇|任选|任選)(?:如下|包括|有|是)?[：:][ \t]*$")
+            self.list_item = re.compile(r"[^,，、。.!！?？;；:：\n]+、")
+            ends = re.escape("".join(ZH_QUOTES.values()))
+            quote = rf"[{re.escape(''.join(ZH_QUOTES))}{ends}]"
+            before = rf"(?:[,，、][ \t]*+|(?<![ \t])[ \t]++|(?<![^\s,，、。.!！?？;；:：…{ends}]))"
+            after = r"(?:[,，、.。!！]|(?=\s|$))[ \t]*+"
+            self.break_run = re.compile(rf"{quote}|{before}((?:{self.break_word.pattern})++){after}")
         self.many = re.compile(rf"\b(?:\d+|{either(w for w, n in self.numbers.items() if n != 1)})\b")             # without "un" and "ein": "für die Nudeln und ein Ei" is one timer
         self.does = re.compile(rf"(?:{either(d['orders'])})(?:me|mi|te|le|les|lo|la|los|las|li|nos|gli)?(?: |$)")          # "mándale" as well
         self.clock = Clock(d["when"], self.numbers) if "when" in d else None
@@ -852,12 +865,201 @@ def wrong(text):
     return bool(WENT_WRONG.search(plain(text)))
 
 
+ZH_QUOTES = dict(('""', "''", "“”", "‘’", "「」", "『』", "＂＂", "《》", "«»"))
+ZH_SINGLE = re.compile(r"['‘’]")
+ZH_NO_BREAK = ("不", "不要", "不想", "不用", "不能", "不许", "不許", "不必", "勿", "禁止", "无需", "無需", "自动", "自動")
+
+
+def mandarin_breaks(text, w):
+    closing = []
+    title_end = key_start = key_end = None
+    endings = "。.!！?？…"
+    # Ctrl+. is a shortcut. In Ctrl+S. the period ends a sentence.
+    modifier = r"(?:ctrl|control|alt|altgr|shift|win|windows|cmd|command|opt|option|fn|meta)[ \t]*[+＋-]"
+    symbol = r"[⌘⌃⌥⇧](?:[ \t]*[+＋-])?"
+    prefix = rf"(?:{modifier}|{symbol})[ \t]*"
+    punctuation_key = re.compile(rf"(?:{prefix})*[{endings}]\Z", re.I)
+    # A period on its own ends a sentence. Only a chord can name that
+    # key without quotes. Named keys also occur by themselves ("按 Enter").
+    named = r"enter|return|回车|回車|tab|space|空格|esc|escape|backspace|delete|f[1-9]\d?|[a-z0-9]"
+    chord = rf"(?:{prefix})+(?:[{endings}]|{named})"
+    key_suffix = r"(?:[ \t]*[键鍵])?\Z"
+    shortcut = re.compile(chord + key_suffix, re.I)
+    unquoted = re.compile(rf"(?:{chord}|{named}){key_suffix}", re.I)
+
+    def key_label(start, end, *, following=None):
+        # The instruction or field names a key. The label itself can just as
+        # well be a book title (书名：《Enter》), or a user-defined shortcut.
+        paused = following is not None and following.start(1) > following.start()
+        before = text[max(0, start - 32):start].rstrip(" \t")
+        lead = before.rstrip(" \t:：,，、;；—-")
+        if lead.endswith(("按", "按下", "按住", "按一下", "敲", "敲击", "敲擊")):
+            return True
+        field = lead.replace("鍵", "键").removesuffix("如下")
+        describes = field.endswith(("说明", "說明", "提示", "操作"))
+        for suffix in ("说明", "說明", "提示", "操作", "设置", "設定"):
+            if field.endswith(suffix):
+                field = field[:-len(suffix)].rstrip()
+                break
+        for name in ("按键", "快捷键", "热键", "熱键", "键盘", "键盤", "键位", "组合键", "組合键", "功能键"):
+            if field.endswith(name):
+                # A colon introduces a field even mid-row. Without one the
+                # heading must start a clause: 组合键 versus 用组合键.
+                prior = field[:-len(name)].rstrip(" \t")
+                heading = before.endswith((":", "：")) or not prior or prior[-1] in "\n。.!！?？…:：,，、;；"
+                return not paused or describes or not heading
+        # In running Mandarin prose a complete chord can itself take the
+        # verb (用 Shift+Enter 换行). A letter, number or book title cannot.
+        if before and "\u3400" <= before[-1] <= "\u9fff" and end - start <= 64 and text[start] != "《":
+            label = text[start:end]
+            if text[start] in ZH_QUOTES:
+                label = label[1:-1].strip()
+                if label and label[-1] in endings:
+                    return False    # a quoted sentence still ends here without an explicit key label
+            # A chord alone is weaker evidence than a press instruction.
+            # After a pause, a run of commands belongs to the next phrase.
+            return bool(shortcut.fullmatch(label)) and not (paused and repeated(following))
+        return False
+
+    def letter(i):
+        return 0 <= i < len(text) and text[i].isascii() and text[i].isalpha()
+
+    def possessive(m):
+        # For Kids' Day inside a quotation there must still be a closer after Day.
+        # In 'Windows' or Linux the next quote (if any) can start a separate label.
+        i = m.end()
+        if text[m.start() - 1] not in "sS":
+            return False
+        while i < len(text) and text[i] in " \t":
+            i += 1
+        later = letter(i) and ZH_SINGLE.search(text, i)
+        return later and later[0] == m[0] and text[later.start() - 1] not in " \t\n,，、:："
+
+    def refused(i):
+        # 别 by itself or after a request is "don't". In 性别 and 区别 it is part of the word.
+        while i and text[i - 1] in " \t":
+            i -= 1
+        if text.endswith(("别", "別"), 0, i):
+            # Prefer the literal reading of a possible refusal after an adverb
+            # ("最好别", "暂时别"). Field names often end in the same character.
+            return i == 1 or text[i - 2] not in "性区區级級类類差国國组組派识識辨判分个個告鉴鑑"
+        return text.endswith(ZH_NO_BREAK, 0, i)
+
+    annotations = None
+
+    def option_ends(i):
+        """An annotated choice ends after the brackets. A sentence can continue there."""
+        nonlocal annotations
+        brackets = {"(": ")", "（": "）", "[": "]", "【": "】", "［": "］", "〔": "〕"}
+        while True:
+            while i < len(text) and text[i] in " \t":
+                i += 1
+            if i == len(text) or text[i] not in brackets:
+                return i == len(text) or not (text[i].isalnum() or text[i] == "_")
+            if annotations is None:
+                # Index nested annotations once, even with many unmatched openers.
+                annotations, stack = {}, []
+                for j, ch in enumerate(text):
+                    if ch in brackets:
+                        stack.append((j, brackets[ch]))
+                    elif stack and ch == stack[-1][1]:
+                        start, _ = stack.pop()
+                        annotations[start] = j + 1
+                    elif ch == "\n":
+                        stack.clear()
+            if i not in annotations:
+                return True       # incomplete annotation: keep the literal choice
+            i = annotations[i]
+
+    def repeated(m, *, title=False):
+        # Require a complete second command, not the start of 换行符.
+        if not w.break_word.fullmatch(m[1]):
+            return True
+        if not title and text[m.end(1):m.end()].strip(" \t,，、"):
+            return False   # Only a standalone 《title》 permits a run across a sentence ending.
+        more = w.break_run.match(text, m.end())
+        return bool(more and more[1] and not literal(more))
+
+    def attached_verb(m):
+        # A separating comma ends the label's reach, even for a keyboard instruction.
+        i = m.start()
+        if m[0][0] in ",，、" or not i:
+            return False
+        if text[i - 1] not in ZH_QUOTES.values():
+            # In 按“Enter”键 the word for "key" is outside the quotation.
+            if key_end is not None and 0 < i - key_end <= 8 and text[key_end:i].strip(" \t") in ("键", "鍵"):
+                return key_label(key_start - 1, key_end, following=m)
+            key = unquoted.search(text, max(0, i - 64), i)
+            return bool(key and key_label(key.start(), i, following=m))
+        if i == key_end and m.start(1) > i and not key_label(key_start - 1, key_end, following=m):
+            return False
+        while i and text[i - 1] in ZH_QUOTES.values():
+            i -= 1
+            while i and text[i - 1] in " \t":
+                i -= 1
+        if i and text[i - 1] in endings:
+            return m.start() == key_end and bool(punctuation_key.fullmatch(text[key_start:key_end - 1].strip()))
+        if m.start() == key_end:
+            return True
+        return not repeated(m, title=m.start() == title_end)
+
+    def literal(m):
+        i = m.start()
+        if refused(i) or (m[0][0] not in ",，、" and (w.before_line.search(text, 0, i) or w.after_line.match(text, m.end(1)))):
+            return True
+        if not w.break_word.fullmatch(m[1]):
+            return False
+        # Both a contrast (换行，不换行) and an enumeration (：换行、缩进、…) name the command.
+        if m.end(1) < m.end() and text[m.end(1)] in ",，、":
+            other = w.break_option.match(text, m.end())
+            if other and other[1] == m[1]:
+                # In an explicit list the two options may share a predicate
+                # (选项：换行，不换行都可以). Otherwise a sentence can follow.
+                return bool(w.option_list.search(text, max(0, i - 32), i) or option_ends(other.end()))
+            if i and text[i - 1] in ":：" and text[m.end(1)] == "、" and w.list_item.match(text, m.end()):
+                return not w.break_word.match(text, m.end())       # repeated break commands still count
+        return False
+
+    def replace(m):
+        nonlocal title_end, key_start, key_end
+        if not m[1]:
+            closes = closing and m[0] == closing[-1][0]
+            if m[0] in "'’" and letter(m.start() - 1):
+                if not closes or letter(m.end()) or possessive(m):
+                    return m[0]
+            if closes:
+                _, start = closing.pop()
+                if not closing and key_label(start, m.end()):
+                    key_start, key_end = start + 1, m.end()
+                elif not closing and m[0] == "》" and text[start + 1:m.start()].strip():
+                    while start and text[start - 1] in " \t":
+                        start -= 1
+                    if not start or text[start - 1] in "\n。.!！?？…:：,，、;；":
+                        title_end = m.end()
+            elif m[0] in ZH_QUOTES:
+                closing.append((ZH_QUOTES[m[0]], m.start()))
+            return m[0]
+        if closing or literal(m):
+            return m[0]
+        if attached_verb(m):
+            # The first verb describes the key. Only further commands break the line.
+            first, *rest = w.break_word.findall(m[1])
+            if not rest:
+                return m[0]
+            return text[m.start():m.start(1)] + first + "".join(w.marks[word] for word in rest)
+        return "".join(w.marks[word] for word in w.break_word.findall(m[1]))
+
+    return w.break_run.sub(replace, text)
+
+
 def breaks(text):
     """"Neue Zeile" while he dictates. "Eine neue Zeile" belongs in the text, as does the
     full stop of the sentence before a break."""
     if code == "en":
         return text
     w = known(code)
+    if code == "zh":
+        return mandarin_breaks(text, w)
     def replace(m):
         if not m[1] and (w.before_line.search(m.string, 0, m.start()) or w.after_line.match(m.string, m.end(2))):
             return m[0]

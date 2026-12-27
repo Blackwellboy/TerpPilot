@@ -28,7 +28,7 @@ class Pilot:
 
     halted = property(lambda s: s._halted.is_set())
 
-    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True):
+    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True, typing=None):
         self.ran.append(goal)
         self.guests.append(guest)
         self.quick.append(quick)
@@ -42,6 +42,7 @@ class Pilot:
     def stop_rolling(self): self.rolling = False
     def chooses(self, t): return False
     def may_choose(self, t): return False
+    def typing_target(self): return ()
     def drop_choice(self): pass
     def answering_chess_side(self, goal, at=0): return False
     def drop_side(self): pass
@@ -597,6 +598,210 @@ def test_routine_ends_with_what_fails(terp):
     assert terp.pilot.ran == ["open OBS"]
 
 
+@pytest.mark.parametrize("start,rest,whole", [
+    ("Can you?", "open Spotify", "Can you open Spotify"),
+    ("I want you…", "open Spotify", "I want you to open Spotify"),
+    ("How about", "play a song", "How about play a song"),
+    ("Open", "the browser", "Open the browser"),
+    ("Type", "Can you", "Type Can you"),
+])
+def test_spoken_starter_waits_for_one_complete_request(terp, start, rest, whole):
+    call(terp)
+    terp.half(start)
+    say(terp, start)
+    assert until(lambda: terp.begun) and not terp.pilot.ran
+    assert not terp.v.said and not terp.history()
+    terp.half(rest)
+    say(terp, rest)
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == [whole] and terp.pilot.quick == [False]
+
+
+@pytest.mark.parametrize("change,prefix,final", [
+    (case, "Type", "Close the window after work")
+    for case in ("same", "long", "switch", "worker", "dispatch", "unknown", "lost", "private", "password", "terminal")
+] + [
+    ("same", "Type in", "hello world"), ("same", "Write", "Close the window"),
+    ("same", "Type", '"Quiet mode"'), ("worker", "Write", "Close the window"),
+    ("two commands", "Type", "Close the window and press Enter"),
+    ("two commands", "Write", "Close the window and press Enter"),
+    ("destination", "Write", "hello to notes.txt"), ("composition", "Write", "a poem about spring"),
+    ("composition", "Write", "like a pirate"),
+    ("composition", "Write", "down directions to the airport"),
+    ("composition", "Write", "down the steps required to reset my password"),
+    ("composition", "Write", "down instructions needed for making a cake"),
+    ("composition", "Write", "down instructions for making coffee"),
+    ("two commands", "Write", "down Meeting moved to Friday and press Enter"),
+    ("two commands", "Write", "down Meeting canceled. Hit Enter."),
+    ("two commands", "Write", "down Meeting canceled. Press Enter."),
+    ("two commands", "Write", "down Dr. Smith is running late. Tap Enter."),
+    ("two commands", "Type", "Thanks for checking please click I have read the terms"),
+    ("two commands", "Type", "Thanks! Open Firefox"),
+    ("two commands", "Type", "Thanks. Click Save changes."),
+    ("two commands", "Type", "Thanks. Please click I have read the terms."),
+    ("two commands", "Type", "Thanks, could you click I have read the terms?"),
+    ("two commands", "Write", "Press Enter and click Save changes"),
+    ("two commands", "Type", "the words hello and press Enter"),
+    ("two commands", "Type", '"hello" and send it'),
+    ("destination", "Type", "hello to notes.txt"),
+    ("destination", "Write", "hello to C++.txt."),
+    ("destination", "Type", "hello to draft(2).md!"),
+    ("destination", "Type", "hello to 12.50.csv."),
+    ("destination", "Type", "hello into @draft.txt"),
+    ("password", "Write", "down hello world"),
+    ("terminal", "Type", "the words happy birthday"),
+    ("dispatch", "Type", "Send it to team@example.com."),
+    ("switch", "Type", "Thanks! Open enrollment starts Monday"),
+    ("interrupt", "Type", "Stop"), ("interrupt", "Type", "Cancel"),
+    ("interrupt", "Type", "Start dictation"), ("interrupt", "Type", "Quiet mode"),
+])
+def test_paused_type_is_literal_and_bound_to_the_original_window(change, prefix, final):
+    _paused_type(change, prefix, final, final.strip('"'))
+
+
+@pytest.mark.parametrize("prefix,final,written", [
+    ("Type", "Send it to team@example.com.", "Send it to team@example.com."),
+    ("Type", "Send it to ada+notes@example.org.", "Send it to ada+notes@example.org."),
+    ("Type", "I live in the U.S.", "I live in the U.S."),
+    ("Type", "Thanks! Open enrollment starts Monday", "Thanks! Open enrollment starts Monday"),
+    ("Type", "Shipping comes to $12.50.", "Shipping comes to $12.50."),
+    ("Type", "Send it to @ada.team.", "Send it to @ada.team."),
+    ("Type", '"hello into @draft.txt"', "hello into @draft.txt"),
+    ("Type", '"Thanks. Please click I have read the terms."', "Thanks. Please click I have read the terms."),
+    ("Type", "Thanks for checking. Click tracking is disabled.", "Thanks for checking. Click tracking is disabled."),
+    ("Type", "I heard someone say please open the door.", "I heard someone say please open the door."),
+    ("Type in", "My friend said please open the door.", "My friend said please open the door."),
+    ("Write", "down Meeting moved to Friday", "Meeting moved to Friday"),
+    ("Write", "down Meeting moved to next Tuesday", "Meeting moved to next Tuesday"),
+    ("Write", "down Meeting moved to Tuesday, March 4", "Meeting moved to Tuesday, March 4"),
+    ("Write", "down Dr. Smith is running late", "Dr. Smith is running late"),
+    ("Write", "down The steps are complete", "The steps are complete"),
+    ("Write", "down Lunch at 12:30", "Lunch at 12:30"),
+    ("Write", "down hello world", "hello world"),
+    ("Write", "Press Enter", "Press Enter"),
+    ("Write", 'down "directions to the airport"', "directions to the airport"),
+    ("Type", '"Thanks. Click Save changes."', "Thanks. Click Save changes."),
+    ("Write", '"hello to C++.txt."', "hello to C++.txt."),
+    ("Type", "the words happy birthday", "happy birthday"),
+    ("Type", "out of stock", "out of stock"),
+    ("Write", '"like a pirate"', "like a pirate"),
+    ("Type", '"the words happy birthday"', "the words happy birthday"),
+    ("Type", '"Close the window and press Enter"', "Close the window and press Enter"),
+])
+def test_paused_type_writes_once_without_running_the_words(prefix, final, written):
+    _paused_type("same", prefix, final, written)
+
+
+def _paused_type(change, prefix, final, written):
+    from types import SimpleNamespace
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    # The compositor distinguishes the windows despite identical PID, app and title.
+    original, twin = [FakeScreen([row(1, "area", "Message"), row(2, "button", "Save changes")], key=i) for i in (1, 2)]
+    original.at = twin.at = 1
+    if change == "terminal":
+        original.app = twin.app = "Terminal"
+        original.bundle = twin.bundle = "org.gnome.terminal"
+    desk, brain, services = FakeDesktop(original, twin=twin), FakeBrain(), FakeServices()
+    pilot = RealPilot(desk, services, lambda: brain, lambda web: brain)
+    results = []
+
+    def wait_pilot(timeout):
+        if change == "worker":
+            desk.front = twin
+        return pilot
+
+    a = Assistant(SimpleNamespace(settings={}, voice=None, services=None, pilot=pilot, desktop=desk,
+                                  wait_pilot=wait_pilot, routine=lambda _: None, shut=lambda _: False,
+                                  later=lambda _: None, hush=lambda: None))
+    a.phase, a.open = "listening", True
+
+    def begin(n, quick=False):
+        # Run the real worker synchronously, recording its result before history or speech.
+        a.job = n
+        pilot.arm()
+        a._work(n, quick, False, (), None)
+
+    a._begin = begin
+    a._do = lambda fn, n, o, quick, *_: results.append((quick, o.status if o else None))
+    if change == "unknown":
+        desk.stack = lambda: []
+    a._heard(prefix, True, time.time())
+    assert a.begun and not results and not original.reads
+    desk.stack = desk.windows
+    if change == "switch":
+        desk.front = twin
+    elif change == "lost":
+        def missing():
+            raise Trouble("the window is gone")
+        desk.current = missing
+    elif change == "dispatch":
+        original.on_read = lambda _: setattr(desk, "front", twin)
+    elif change == "private":
+        services.closed_to.add("notes")
+    elif change == "password":
+        original.swap(1, secret=True)
+    preview = "Close the window" if final.startswith("Close the window") else final
+    a._heard(preview, False, time.time())
+    a._half(preview)
+    assert not results and not services.did and not original.did and not twin.did
+    if change == "long":                            # the same sentence ends after the starter timeout
+        goal, when, typed, target = a.begun
+        a.begun = goal, when - 13, typed, target
+        a.began -= 13
+    a._heard(final, True, time.time())
+    assert not a.begun and not brain.asked and not services.did and not desk.did and not twin.did
+    assert a.dictating == (final == "Start dictation") and a.quiet == (final == "Quiet mode")
+    if change in ("same", "long"):
+        assert results == [(False, "done")] and original.did == ["type " + written]
+    else:
+        assert not original.did
+        if change == "interrupt":
+            assert not results
+        else:
+            assert results == [(False, "declined" if change == "terminal" else "ask")]
+    if change in ("switch", "worker", "unknown", "lost", "private"):
+        assert not original.reads and not twin.reads
+
+
+def test_two_pauses_before_the_app_name(terp):
+    call(terp)
+    say(terp, "I want you")
+    say(terp, "open")
+    assert until(lambda: terp.begun and terp.begun[0] == "I want you to open")
+    assert not terp.pilot.ran and not terp.v.said
+    say(terp, "Notes")
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == ["I want you to open Notes"]
+
+
+@pytest.mark.parametrize("change", ["typed", "stop", "mute", "later", "new call", "other program"])
+def test_unfinished_speech_stays_in_its_call(terp, change):
+    call(terp)
+    say(terp, "Can you")
+    assert until(lambda: terp.begun) and not terp.pilot.ran
+    if change == "typed":
+        terp.said("play music")
+    elif change == "other program":
+        terp.request("play music", source="codex")
+    else:
+        if change == "stop":
+            say(terp, "Stop")
+        elif change == "new call":
+            terp.hang_up()
+            assert until(lambda: not terp.state()["open"])
+            call(terp)
+        elif change == "mute":
+            terp.mute(True)
+            terp.mute(False)
+        else:
+            terp._do(setattr, terp, "begun", ("Can you", time.monotonic() - 13, False))
+        say(terp, "play music")
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == ["play music"]
+
+
 def test_half_a_sentence_is_done_early_and_once(terp):
     terp.pilot.does["scroll down"] = Outcome("done", "Scrolled")
     call(terp)
@@ -607,6 +812,22 @@ def test_half_a_sentence_is_done_early_and_once(terp):
     terp.heard("Scroll down.", True)
     time.sleep(.1)
     assert terp.pilot.ran == ["scroll down"]
+
+
+@pytest.mark.parametrize("prefix,suffix", [
+    ("Play a song", " by Nina Simone"),
+    ("Could you play a song", " called Blue Sky"),
+    ("Play a song", ""),
+])
+def test_song_preview_never_resumes_or_strips_the_final(terp, prefix, suffix):
+    terp.pilot.does[prefix] = Outcome("done", "Playing")
+    call(terp)
+    terp.voice_is("hearing")
+    terp.heard(prefix, False)
+    terp.half(prefix)
+    terp.heard(prefix + suffix, True)
+    assert until(lambda: terp.pilot.ran) and idle(terp)
+    assert terp.pilot.ran == [prefix + suffix] and terp.pilot.quick == [False]
 
 
 def test_the_rest_after_a_short_command(terp):
