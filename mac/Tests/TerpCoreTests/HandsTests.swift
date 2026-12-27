@@ -182,6 +182,32 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
 }
 
 @Suite struct ByPicture {
+    private final class Receipt: Brain, @unchecked Sendable {
+        let name = "fixture", room = 48_000, sees: Bool
+        var words = "", image: Data?
+        init(sees: Bool) { self.sees = sees }
+        func ask(_ text: String, picture: Data?, onText: @escaping @Sendable (String) -> Void) async throws -> String {
+            words = text; image = picture
+            let answer = #"{"do":"fail","say":"No drawing tools."}"#
+            onText(answer + "\n"); return answer
+        }
+        func stop() {}
+        func fresh() {}
+    }
+
+    @Test(arguments: [false, true], [false, true]) func localWordsAndSharedPictures(_ pictures: Bool, _ sees: Bool) async {
+        let b = Receipt(sees: sees)
+        let p = Pilot(desktop: Desk(blank()), services: nil, planner: { b }, thinker: { _ in b })
+        p.sight = { _ in
+            var view = see([("Lamp off", 500, 500)])
+            if !pictures { view.image = nil }
+            return view
+        }
+        _ = await p.run("draw a cat")
+        #expect(b.words.contains("Lamp off"))
+        #expect(b.image == (pictures && sees ? Data([1]) : nil))
+    }
+
     @Test func looksPressesAndProves() async {
         let s = blank(); var on = false; s.onTouch = { _, _ in on = true }
         let (p, b) = pilot(Desk(s), [#"{"do":"point","x":500,"y":500,"on":"the lamp"}"# + "\n" + #"{"do":"done","expect":[{"shows":"Lamp on"}],"say":"The lamp is on."}"#])
@@ -230,6 +256,7 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
     }
     @Test func withoutPermission() async {
         let s = blank(), (p, b) = pilot(Desk(s), [#"{"do":"see"}"#, #"{"do":"fail","say":"Switch it on."}"#]); let o = await p.run("draw a cat"); #expect(o?.status == .fail && b.asked.last?.contains("Screen Recording") == true)
+        #expect(b.asked.last?.contains("window visibility") == true && b.asked.last?.contains("Pictures of windows") == false)
     }
     @Test func keysAreJudgedAsAlways() async {
         let s = blank(), (p, _) = pilot(Desk(s), [#"{"do":"hold","keys":"cmd+q"}"#]), n = Notes(); p.sight = { _ in see([]) }; p.approve = { n.add($0); return false }
@@ -2407,7 +2434,11 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         let s = blank(), d = Desk(s), (p, b) = pilot(d, [#"{"do":"see","of":"screen"}"#, #"{"do":"hold","keys":"cmd+v"}"#, #"{"do":"fail","say":"no"}"#]); d.all = Display(1, room, Closed()); p.sight = { _ in see([("x", 5, 5)]) }; p.approve = { _ in true }
         _ = await p.run("paste it"); #expect(s.touched.isEmpty && b.asked.last?.contains("no keys while you look") == true)
     }
-    @Test func needsEyes() async { let s = blank(), (p, _) = pilot(Desk(s), [go]); let o = await p.run("play this game for me"); #expect(o?.status == .fail && o?.say.contains("Settings") == true) }
+    @Test func needsEyes() async {
+        let s = blank(), (p, _) = pilot(Desk(s), [go]); let o = await p.run("play this game for me")
+        #expect(o?.status == .fail && o?.say.contains("Settings") == true)
+        #expect(o?.say.contains("Screen Recording") == true && o?.say.contains("Pictures of windows") == false)
+    }
     @Test(.timeLimit(.minutes(1))) func stop() async {
         let s = blank(), (p, _) = pilot(Desk(s), [go] + (0..<200).map { _ in #"{"do":"wait","seconds":10}"# }); p.sight = { _ in see([("x", 1, 1)]) }
         // Counted from the stop itself: all tests begin at once, and on a small machine this one may wait for its turn.

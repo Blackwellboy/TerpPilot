@@ -31,6 +31,7 @@ enum DoctorChecks {
         f.input = DoctorMac.selectedInput()
         f.microphone = f.input != nil || AVCaptureDevice.default(for: .audio) != nil
         f.pictures = p.pictures
+        f.windowInput = p.windowInput
 
         let available = SpeechTranscriber.isAvailable
         let locale = available ? await Ears.locale(p.language) : nil

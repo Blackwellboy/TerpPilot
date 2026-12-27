@@ -372,7 +372,56 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
             }
         }
     }
-    @Test func picturesOnlyIfWanted() { #expect(row("Pictures of windows", looked { $0.picture = .no }) == nil) }
+    @Test(arguments: [false, true]) func antigravityUsesWordsEvenWithPicturesOn(_ pictures: Bool) throws {
+        let checks = looked {
+            $0.brain = "Gemini, through Antigravity"; $0.windowInput = .antigravity
+            $0.picture = .no; $0.pictures = pictures
+        }
+        let access = try #require(row("Screen Recording", checks))
+        #expect(access.mark == "NOTE" && Doctor.code(checks) == 0)
+        #expect(access.seen.contains("reading drawn text") && access.seen.contains("text only") && access.seen.contains("Google"))
+        #expect(access.fix.contains("Screen & System Audio Recording") && !access.fix.contains("Pictures"))
+        #expect(row("Pictures of windows", checks) == nil)
+    }
+    @Test func screenAccessAndImageSharingAreSeparate() throws {
+        let name = "Screen Recording"
+        let local = try #require(row(name, looked()))
+        #expect(local.ok && local.seen.contains("on this Mac") && !local.seen.contains("send pictures"))
+        let text = looked { $0.picture = .no; $0.pictures = true; $0.windowInput = .textServer }
+        #expect(row(name, text)?.mark == "NOTE" && Doctor.code(text) == 0)
+        let off = looked { $0.picture = .no; $0.windowInput = .images }
+        #expect(row(name, off)?.seen.contains("Pictures off") == true && Doctor.code(off) == 0)
+        let on = looked { $0.picture = .no; $0.pictures = true; $0.windowInput = .images }
+        #expect(row(name, on)?.bad == true && Doctor.code(on) == 1)
+        let allowed = try #require(row(name, looked { $0.pictures = true; $0.windowInput = .images }))
+        #expect(allowed.ok && allowed.seen.contains("send pictures"))
+        let terminal = looked { $0.picture = .unknown; $0.pictures = true; $0.windowInput = .images }
+        #expect(row(name, terminal)?.fix == Doctor.elsewhere && Doctor.code(terminal) == 0)
+    }
+    @Test(arguments: [false, true])
+    func missingSpeechModelCompetesOnlyWithRequiredScreenAccess(_ pictures: Bool) {
+        let all = looked {
+            $0.picture = .no; $0.pictures = pictures; $0.windowInput = .images
+            $0.speech = true; $0.mic = .yes; $0.microphone = true; $0.model = false
+        }
+        let spoken = Doctor.spoken(all)
+        #expect(Doctor.text(all).contains(Doctor.captureFix))
+        if pictures {
+            #expect(Doctor.code(all) == 1 && spoken.hasPrefix("One thing is not right. Screen Recording:"))
+        } else {
+            #expect(Doctor.code(all) == 0 && spoken.contains("Speech recognition:"))
+            #expect(spoken.contains("Talk online to request the Apple speech model") && !spoken.contains("Screen Recording"))
+        }
+    }
+    @Test func optionalScreenAdviceYieldsOnlyToActionableNotes() {
+        let voice = looked { $0.picture = .no; $0.automation = [("Finder", .unknown)]; $0.voice = false }
+        #expect(Doctor.spoken(voice).contains("English voice:"))
+        let screen = looked { $0.picture = .no }
+        #expect(Doctor.spoken(screen).contains("Screen & System Audio Recording"))
+        let terminal = looked { $0.picture = .unknown }
+        #expect(Doctor.spoken(terminal).contains("macOS answers for the program"))
+        #expect(!Doctor.spoken(terminal).contains("Screen & System Audio Recording"))
+    }
     @Test func accessibilityAndLocationAgreeForTemporaryCopies() throws {
         for path in ["/var/folders/x/T/AppTranslocation/1234/d/Renamed.app", "/Volumes/Installer/Renamed.app"] {
             let checks = looked { $0.place = path; $0.readOnly = true; $0.hands = .no }

@@ -14,6 +14,26 @@ public enum Doctor {
 
     /// `unknown`: macOS answers for the program that started this one, such as Terminal, so the answer would be about that.
     public enum Permit: Sendable { case yes, no, unasked, unknown }
+    /// Screen Recording lets Terp read drawn text locally. Sending an image
+    /// also depends on the selected brain and the Pictures switch.
+    public enum WindowInput: Sendable {
+        case apple, antigravity, textServer, images
+
+        public func sharing(pictures: Bool) -> String {
+            switch self {
+            case .apple: "Apple Intelligence uses only the words, on this Mac"
+            case .antigravity: "Antigravity accepts text only. Words read from windows can go to Google even with Pictures off"
+            case .textServer: "Your server is set to text only. Words read from windows can go to it even with Pictures off"
+            case .images: pictures
+                ? "With screen access, Terp can send pictures and words from windows to the selected brain"
+                : "With Pictures off, the selected brain can still receive words. Turn on Pictures to share images too"
+            }
+        }
+    }
+
+    public static let captureHelp = "Optional for ordinary controls. Allows screenshots and lets Terp read text drawn in windows on this Mac, even with Pictures off."
+    public static let captureFix = "For screen access, turn on TerpPilot in System Settings → Privacy & Security → Screen & System Audio Recording, then quit and reopen TerpPilot"
+
     public enum Signature: Sendable { case none, broken, adhoc, certificate }
     /// `key`: signed in with a key that costs per use, where a plan was meant.
     public enum Sign: Sendable { case notNeeded, yes, no, key, unknown }
@@ -38,6 +58,7 @@ public enum Doctor {
         public var place = "/Applications/TerpPilot.app", home = "/Users/me", readOnly = false
         public var signature = Signature.certificate
         public var hands = Permit.yes, mic = Permit.yes, microphone = true, picture = Permit.yes, pictures = false
+        public var windowInput = WindowInput.apple
         private(set) var selectedAppsOnly = false
         public mutating func accessibility(_ reach: Trust.Reach) {
             hands = reach == .none ? .no : .yes
@@ -104,7 +125,7 @@ public enum Doctor {
         }
         all.append(permit("Microphone allowed", f.mic, fix: "System Settings, Privacy & Security, Microphone: switch TerpPilot on. Until then you can type"))
         all.append(microphone(f))
-        if f.pictures { all.append(permit("Pictures of windows", f.picture, fix: "System Settings, Privacy & Security, Screen & System Audio Recording: switch TerpPilot on, then quit it and open it again")) }
+        all.append(screenRecording(f))
         for a in f.automation {
             let what = "Controlling \(a.app)"
             switch a.permit {
@@ -163,6 +184,16 @@ public enum Doctor {
             return Check("Microphone", false, seen: "\(source) volume is zero", fix: "Raise Input volume in \(settings) or choose another microphone", needed: false)
         }
         return Check("Microphone", true, seen: "\(source) detected. Audio not tested. In \(settings), choose your microphone and watch Input level as you speak")
+    }
+
+    private static func screenRecording(_ f: Facts) -> Check {
+        let name = "Screen Recording"
+        guard f.picture != .unknown else { return Check(name, false, seen: "not known from here", fix: elsewhere, needed: false) }
+        let allowed = f.picture == .yes
+        let access = allowed ? "allowed" : "unavailable for screenshots and reading drawn text on this Mac"
+        let sharing = f.windowInput.sharing(pictures: f.pictures)
+        return Check(name, allowed, seen: "\(access). \(sharing)", fix: captureFix,
+                     needed: f.pictures && f.windowInput == .images)
     }
 
     private static func permit(_ name: String, _ p: Permit, fix: String) -> Check {
@@ -269,7 +300,13 @@ public enum Doctor {
             " For dictation, " + $0.seen.replacingOccurrences(of: "⌃⌥", with: "Control Option ") + "."
         } ?? ""
         if let summary = voiceSummary(all) { return summary.spoken + shortcut }
-        if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) + shortcut }
+        if let first = notes.first {
+            // Optional screen access should not displace a concrete setup fix.
+            let advice = first.fix == captureFix
+                ? notes.first { !$0.fix.isEmpty && $0.fix != captureFix && $0.fix != elsewhere } ?? first
+                : first
+            return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(advice) + shortcut
+        }
         return "I checked, and everything I need is here." + shortcut
     }
 
