@@ -18,6 +18,17 @@ SESSIONS = "Manage my sessions while I am away"
 MONITOR = "Watch this window until I tell you to stop"
 
 
+class PageClock:
+    # Stage changes synchronously on every click. Skip only the planner's
+    # fixed pause for a page to update, keeping the real clock for limits.
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, seconds):
+        if seconds != .06:
+            time.sleep(seconds)
+
+
 class Stage(rig.Page):
     def __init__(self, game=False):
         self.buttons = sorted(set(PLAY)) if game else ["Adjust"]
@@ -438,6 +449,252 @@ class Turns(unittest.TestCase):
                 result = p.run(goal, w, pilot.LOCAL_TURNS, d)
                 self.assertEqual((result["status"], result["calls"], len(result["steps"])), (status, 19, 18))
                 self.assertEqual(w.rows[1]["value"] if edit else w.words, "Label 18" if edit else "Rendered layer 18")
+
+    def render_layers(self, layer, max_calls, stop_at=None):
+        w = Stage()
+        w.mark("Rendered layer 0")
+        def click(row):
+            w.did.append(row["label"])
+            w.mark(f"Rendered layer {layer(len(w.did))}")
+        w.click = click
+        def plan(text):
+            if len(w.did) == stop_at:
+                p.halted = True    # Stop while the next click is being planned
+            if w.words == "Rendered layer 600":
+                return [dict(do="done", expect=[dict(shows=w.words)])]
+            return "click 1\nlook\n"
+        p, d = planner(w, plan)
+        p.brain.max_calls = max_calls
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Finish rendering all 600 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertLessEqual(len(p.brain.prompts), max_calls, (len(w.did), w.words))
+        self.assertEqual(set(w.did), {"Adjust"})
+        return result, w
+
+    def test_repeated_layers_outliving_recent_scenes_do_not_renew_turns(self):
+        result, w = self.render_layers(lambda n: n % 98, 160)
+        self.assertIn(result["status"], ("unverified", "ask"))
+        self.assertGreaterEqual(len(w.did), 98)
+        self.assertLessEqual(len(w.did), 97 + horizon.PATIENCE)
+
+    def test_one_layer_cannot_prove_the_requested_total(self):
+        for kind in ("early", "changed", "first reply", "wrong answer", "recover"):
+            with self.subTest(kind=kind):
+                w = Stage()
+                w.mark("Rendered layer 0")
+                early = False
+                def plan(text):
+                    nonlocal early
+                    n = len(w.did)
+                    if kind == "first reply" and not n:
+                        return [dict(do="click", id=1), dict(do="done", say="Finished.", expect=[dict(shows="Rendered layer 1")])]
+                    if n >= (1 if kind == "first reply" else 3) and not (kind == "recover" and early and n < 12):
+                        early = True
+                        check = dict(changed=0) if kind == "changed" else dict(shows=w.words)
+                        return [dict(do="answer" if kind == "wrong answer" else "done", say="Finished.", expect=[check])]
+                    return "click 1\nlook\n"
+                p, d = planner(w, plan)
+                p.brain.max_calls = 19
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Finish rendering all 12 layers", w, pilot.LOCAL_TURNS, d)
+                if kind == "recover":
+                    self.assertEqual((result["status"], len(w.did)), ("done", 12))
+                    self.assertIn("3 of 12", p.brain.prompts[4])
+                else:
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertEqual(len(w.did), 1 if kind == "first reply" else 3)
+                    self.assertIn(f"{len(w.did)} of 12", result["say"])
+                    self.assertNotIn("Finished", result["say"])
+
+    def test_an_unrelated_counter_does_not_block_done(self):
+        w = Stage()
+        w.mark("Rendered layer 0")
+        p, d = planner(w, lambda t: "click 1\nlook\n" if len(w.did) < 3 else
+                       [dict(do="done", expect=[dict(shows="Rendered layer 3")])])
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Click Adjust three times. Do not render 12 layers.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((result["status"], len(w.did)), ("done", 3))
+
+    def test_batch_proof_needs_a_fresh_counter_bound_to_this_job(self):
+        w, step = Stage(), dict(do="click", id=1)
+        w.url = ""  # Native rows stay stale until the next successful read.
+        w.title = "Scene B"
+        goal = "Render 12 layers"
+        w.mark("Rendered layer 2")
+        prior = horizon.Progress.before(w, step, goal, "")
+        w.mark("Rendered layer 3")
+        p = horizon.Progress(w)
+        self.assertFalse(p.incomplete_batch(w, goal))
+        p.clicked(prior)
+        self.assertFalse(p.incomplete_batch(w, goal)[0])
+        self.assertIn("3 of 12", p.incomplete_batch(w, goal)[1])
+        p.extend(1, w, [(step, prior)], goal, "")
+        self.assertTrue(p.incomplete_batch(w, goal)[0])
+        for text in ("Render 12 layers in Scene A", "Search for how to render 12 layers",
+                     "Click Adjust and type render 12 layers", "Stop rendering 12 layers",
+                     "Render 12 layers, then don't render 12 layers", 'Type "render 12 layers"'):
+            other = horizon.Progress(w)
+            w.mark("Rendered layer 2")
+            previous = other.before(w, step, text, "")
+            w.mark("Rendered layer 3")
+            if previous:
+                other.clicked(previous)
+            self.assertFalse(other.incomplete_batch(w, text), text)
+        for attr, value in (("read_out", False), ("partial", True), ("old", True)):
+            with patch.object(w, attr, value, create=True):
+                self.assertFalse(p.incomplete_batch(w, goal)[0], attr)
+                self.assertNotIn("3 of 12", p.incomplete_batch(w, goal)[1], attr)
+        w.at["window_id"] = 9
+        self.assertFalse(p.incomplete_batch(w, goal)[0])
+
+    def test_conflicting_counts_cannot_trigger_another_click(self):
+        for reason in ("different total", "two counters", "consequential action", "confirmation"):
+            with self.subTest(reason=reason):
+                w = Stage()
+                submit = reason == "consequential action"
+                verb = "Submitted order" if submit else "Rendered layer"
+                if reason == "confirmation":
+                    w.rows[1]["label"] = "Confirm"
+                w.mark(f"{verb} 0")
+                def click(row):
+                    w.did.append(row["label"])
+                    w.mark(f"{verb} 1" + (" of 1" if reason == "different total" else ""))
+                    if reason == "two counters":
+                        w.rows[3] = dict(w.rows[2], element_index=3, label="Rendered layer 2")
+                w.click = click
+                def plan(text):
+                    if len(p.brain.prompts) == 2:
+                        return [dict(do="done", say="Finished.", expect=[dict(shows=w.words)])]
+                    return "click 1\nlook\n"
+                p, d = planner(w, plan)
+                p.approve = lambda *a, **kw: True
+                p.brain.max_calls = 5
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Submit 12 orders" if submit else "Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(p.brain.prompts), len(w.did), result["status"]), (2, 1, "unproven"))
+
+    def test_misleading_layer_receipts_never_invite_a_retry(self):
+        for reason in ("late", "jump", "wrong total", "partial", "unchanged", "backward", "mixed", "slash"):
+            with self.subTest(reason=reason):
+                w = Stage()
+                if reason != "late":
+                    w.mark("Rendered layer 0")
+
+                def click(row):
+                    w.did.append(row["label"])
+                    n = len(w.did)
+                    w.mark(f"Rendered layer {n}")
+                    if n == 1:
+                        if reason == "jump":
+                            w.mark("Rendered layer 3")
+                        elif reason == "wrong total":
+                            w.mark("Rendered layer 12 of 20")
+                        elif reason == "slash":
+                            w.mark("Rendered layers 3/12")
+                        elif reason == "mixed":
+                            w.rows[3] = dict(w.rows[2], id=3, element_index=3, label="Rendered layer 0")
+                    elif reason == "partial":
+                        w.partial = True
+                    else:
+                        w.mark("Rendered layer 1" if reason == "unchanged" else "Rendered layer 0")
+
+                def plan(text):
+                    if len(w.did) == steps and len(p.brain.prompts) == steps + 1:
+                        return [dict(do="done", say="All 12 rendered.", expect=[dict(shows=w.words)])]
+                    return "click 1\nlook\n"
+
+                steps = 2 if reason in ("partial", "unchanged", "backward") else 1
+                w.click = click
+                p, d = planner(w, plan)
+                p.brain.max_calls = steps + 3
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(w.did), len(p.brain.prompts)), (steps, steps + 1))
+                self.assertIn(result["status"], ("unproven", "unverified"))
+                self.assertNotIn("All 12 rendered", result["say"])
+
+    def test_a_same_reply_completion_reads_the_last_click_before_deciding(self):
+        for outcome in ("stopped", "unproven", "done"):
+            with self.subTest(outcome=outcome):
+                w = Stage()
+                w.mark("Rendered layer 0")
+                read = w.read
+                def update(*args, **kw):
+                    if len(w.did) == 2:
+                        if outcome == "stopped":
+                            p.halted = True
+                        w.mark("Rendered layer 12")
+                    return read(*args, **kw)
+
+                def plan(text):
+                    if len(w.did) == 1:
+                        check = dict(shows="Rendered layer 12") if outcome == "done" else dict(changed=0)
+                        return [dict(do="click", id=1), dict(do="done", say="Finished.", expect=[check])]
+                    return "click 1\nlook\n"
+
+                w.read = update
+                p, d = planner(w, plan)
+                p.brain.max_calls = 4
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((len(w.did), len(p.brain.prompts)), (2, 2))
+                self.assertEqual(result["status"], outcome)
+                if outcome == "unproven":
+                    self.assertIn("12 of 12", result["say"])
+
+    def test_rendering_continues_past_a_short_redraw(self):
+        # 1..97, then 95, 96, 97 and on to 600.
+        result, w = self.render_layers(lambda n: n if n <= 97 else n - 3, 604)
+        self.assertEqual((result["status"], len(w.did), w.words), ("done", 603, "Rendered layer 600"))
+
+    def test_stop_during_a_long_render_prevents_the_next_click(self):
+        result, w = self.render_layers(lambda n: n, 162, stop_at=160)
+        self.assertEqual((result["status"], len(w.did), w.words), ("stopped", 160, "Rendered layer 160"))
+
+    def test_render_progress_belongs_to_one_window_and_batch(self):
+        goal = "Render 600 layers in Scene A, then render 600 layers in Scene B."
+        w, step = Stage(), dict(do="click", id=1)
+        progress = horizon.Progress(w)
+        calls = horizon.MOST
+        for window, title in ((7, "Scene A"), (8, "Scene A"), (8, "Scene B")):
+            w.at["window_id"], w.title = window, title
+            # 96 was never credited, but a redraw below 97 cannot earn it.
+            for first, earns in ((96, True), (95, False), (96, False), (97, True)):
+                with self.subTest(window=window, title=title, layer=first + 1):
+                    w.mark(f"Rendered layer {first}")
+                    prior = progress.before(w, step, goal, "")
+                    w.mark(f"Rendered layer {first + 1}")
+                    previous = progress.limit
+                    progress.extend(calls, w, [(step, prior)], goal, "")
+                    self.assertEqual(progress.limit, calls + horizon.PATIENCE if earns else previous)
+                    calls += 1
+
+    def test_only_distinct_revisions_can_keep_renewing_one_field(self):
+        for cycling in (True, False):
+            with self.subTest(cycling=cycling), patch.object(pilot, "time", PageClock()):
+                w = Stage()
+                w.rows[1].update(role="Edit", label="Notes")
+                def write(row, value):
+                    w.did.append(value)
+                    w.rows = {**w.rows, 1: dict(row, value=value)}
+                w.set = write
+                def plan(text):
+                    n = len(w.did) + 1
+                    if n > 320:
+                        return [dict(do="done", expect=[dict(id=1, value="Draft revision 320")])]
+                    value = f"Draft revision {n % 97 if cycling else n}"
+                    return [dict(do="set", id=1, value=value), dict(do="look")]
+                p, d = planner(w, plan)
+                p.brain.max_calls = horizon.MOST + 1 if cycling else 321
+                result = p.run("Change each label", w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(w.rows[1]["value"], w.did[-1])
+                if cycling:
+                    self.assertIn(result["status"], ("unverified", "ask"))
+                    self.assertEqual(len(set(w.did)), 97)
+                    self.assertGreater(len(w.did), 97)
+                    self.assertLessEqual(result["calls"], horizon.MOST)
+                else:
+                    self.assertEqual((result["status"], len(set(w.did)), w.did[-1]), ("done", 320, "Draft revision 320"))
 
     def test_numbered_work_must_advance_the_requested_operation(self):
         def earns(goal, first, second, title="Practice"):
@@ -1041,14 +1298,6 @@ class Turns(unittest.TestCase):
         self.assertTrue(all("Notepad was already opened" in b.prompts[0] for b in made))
 
     def test_until_i_say_stop_is_not_dictation(self):
-        # Stage changes synchronously on every click. Skip only the planner's
-        # fixed pause for a page to update, keeping the real clock for limits.
-        class PageClock:
-            def __getattr__(self, name):
-                return getattr(time, name)
-            def sleep(self, seconds):
-                if seconds != .06:
-                    time.sleep(seconds)
         self.enterContext(patch.object(pilot, "time", PageClock()))
         for goal in ("Play a full game of chess and look for good moves", "Play a full game of chess and think a few moves ahead",
                      "Play chess and take a turn whenever the opponent moves",

@@ -3166,6 +3166,18 @@ class TerpPilot:
                 return finish("done", "I scrolled. Say so if you want to go further.")      # it was seen to move, only what he looks for may be further on
             return finish("unverified", (not kept or kept.state == "asks") and self.honest() or self.unsure(missed))
 
+        def batch_gap():
+            if not progress or game or mode or not self.steps:
+                return None
+            if left := progress.incomplete_batch(self.window, goal):
+                safe, remaining = left
+                if (not safe or self.waited or any(truth.ONCE.search(d) for d in self.deeds if d)
+                        or self.pressed and proof.COMMITS.search(self.pressed.name)
+                        or any(s["do"] != "click" for s in self.steps)):
+                    return "", remaining, False
+                return (remaining + " Check whether work is still running. Continue only unfinished work. Do not repeat completed actions.",
+                        remaining, False)
+
         def more_than_done():
             """It says that it is done. Is there a part of his request with nothing to show for it? See truth.py. What the window shows gets a moment to come up."""
             end, fresh = time.perf_counter() + .6, False
@@ -3243,6 +3255,11 @@ class TerpPilot:
                 status, say = "unproven", kept.say()        # whatever the brain says: "saved" needs something that shows it
             if status == "done" and not self.guest and (press := self.pressed) and press.unconfirmed(self.window):
                 status, say = "unproven", f"I {press.did} {press.name}, and nothing shows whether it worked."       # ten seconds up is no receipt
+            if status in ("done", "answer", "unverified") and (gap := batch_gap()):
+                # Neither another answer nor a last-minute change on the page
+                # proves that a finite job reached the requested count.
+                status, say = ("unverified" if status == "unverified" else "unproven"), gap[1]
+                extra.pop("proof", None)
             if status == "done" and pending:
                 try:
                     notice = "" if later or getattr(self.window, "partial", False) else save_once(game.followup.reminder(score), score, extra)
@@ -3636,6 +3653,8 @@ class TerpPilot:
                         self.form.after(step)
                         if prior and len(self.steps) == recorded + 1:
                             actions.append((self.steps[-1], prior))
+                            if prior[1] == "click" and not mode:
+                                progress.clicked(prior)
                         self.heed.after()
                         self.stuck = None
                         self.deeds.append(truth.done(step, row, self.led))
@@ -3894,6 +3913,22 @@ class TerpPilot:
                 asked = trouble
             if kind == "done" and not trouble and (trouble := self.heed.ending(self.window, self.goal)):
                 fault, turns, asked = False, turns + 1, trouble
+            if kind == "done" and not trouble and progress and progress.batch_target and self.window:
+                # A click and a completion claim may be in the same reply.
+                # Recheck the application before considering another action.
+                try:
+                    self.window.read()
+                except Stop:
+                    return finish("unproven", "I couldn't check the final count.")
+                except Halt:
+                    return finish("stopped", "")
+                if self.halted or self.gone():
+                    return finish("stopped", "")
+            if kind == "done" and not trouble and (gap := batch_gap()):
+                if not gap[0] or gap[0] in self.warned or calls >= turns:
+                    return finish("unproven", gap[1])
+                self.warned.add(gap[0])
+                trouble, fault = gap[0], False
             if kind == "done" and not trouble and (gap := more_than_done()):
                 if gap[0] and gap[0] not in self.warned and calls < turns and not (asked and (halves and "says nothing about" in gap[0] or (about := re.findall(r'"[^"]+"', gap[0])) and all(x in asked for x in about))):        # once is enough for one thing, whoever saw it
                     self.warned.add(gap[0])
@@ -3953,6 +3988,12 @@ class TerpPilot:
                     fresh = []                  # "Rome" stands in the box where it was typed, and Create is still waiting. That something else moved meanwhile makes no proof of it
                 if expect and not missing and (fresh or right or len(self.steps) == len(self.ahead)) and not no and (right or not idle):
                     return finish("done", ending.get("say", ""), proof=expect)
+                if progress and progress.batch_target and (gap := batch_gap()):
+                    return finish("unproven", gap[1])
+                if progress and progress.shown_total:
+                    # The counter reached the target but a separate check
+                    # failed. Another click could repeat the finished work.
+                    return finish("unproven", progress.shown_total + " I couldn't confirm the other checks.")
                 if self.steps and not missing and unproven and not no:      # asked once already; do not pretend
                     if (self.arrived() and (self.only_goes(goal) or self.reads(goal, ending.get("say", ""))) or self.there(goal)) and not self.honest():
                         return finish("done", ending.get("say", ""), proof=["read back"])
@@ -4069,6 +4110,9 @@ class TerpPilot:
                 advanced = progress.update(self.window, len(self.steps) > had, told, repairs, game, departed)
                 if not (advanced or game or mode or trouble or told) and len(self.steps) == had + 1:
                     advanced = progress.checked_clock(self.window, actions)
+                if (advanced and not (game or mode or trouble or told) and len(self.steps) == had + 1
+                        and progress.repeated_count(self.window, actions, goal)):
+                    advanced = False
                 if advanced and actions and not (game or trouble):
                     if progress.repeated_insertions(self.window, actions) and len(actions) == len(self.steps) - had:
                         advanced = False
