@@ -1520,10 +1520,17 @@ def pace_and_a_constraint_in_one_breath():
             if not all(task.hints) or task.fast != fast or task.switched or s.terppilot.halted: return False
             if not s.jobs.empty() or not s.going or s.going.added: return False
     for text in ("Play Faster by someone", "Faster and open Notes", "Faster and slower",
-                 "Don't play faster", "Without cheating then go faster", "Faster but"):
+                 "Don't play faster", "Without cheating then go faster", "Faster but",
+                 "Play Fair and Square by someone", "Keep playing but don't go faster"):
         s = steer_game()
         task = s.terppilot.live_task
         if s.steer(text, time.perf_counter()) or task.fast or any(task.hints): return False
+    for text, fair in (("Play fair and square.", True), ("Play fairly.", True),
+                       ("Keep playing, but do it faster.", False), ("You can go faster.", False)):
+        s = steer_game()
+        part(s, text); hand(s, text); hear(s, text)
+        task = s.terppilot.live_task
+        if task.switched or not s.jobs.empty() or not task.hints[0 if fair else 1]: return False
     return True
 
 
@@ -1599,6 +1606,7 @@ def a_final_hint_belongs_only_to_the_task_that_heard_it():
 
 def live_switches_and_side_commands():
     for command in ("Hey, I need you to pull up Calculator.", "Switch gears, summarize the quarterly report.",
+                    "One second, open Calculator.", "Quick question, what time is it?",
                     "Could you set an alarm for seven?", "Remind me to walk the dog in ten minutes."):
         s = steer_game()
         part(s, command); hand(s, command); hear(s, command)

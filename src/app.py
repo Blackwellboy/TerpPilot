@@ -219,13 +219,15 @@ class LiveTask:
     # A recognizer can join two directions or drop the punctuation between
     # them. Consume only whole, compatible directions, never a command prefix.
     _direction = re.compile(
-        r"(?:(?:hey|please|can you|could you|would you|a little(?: bit)?|a bit|much|way|just|bro) )*"
-        r"(?:(?P<fair>without cheating|no cheating|don'?t cheat|play fair|fair and square|no engine(?: help)?|no hints|don'?t use an engine)"
+        r"(?:(?:hey|please|can you|could you|would you|you can|a little(?: bit)?|a bit|much|way|just|bro) )*"
+        r"(?:(?P<fair>without cheating|no cheating|don'?t cheat|(?:play )?fair and square|play fair(?:ly)?|no engine(?: help)?|no hints|don'?t use an engine)"
         r"|(?P<fast>(?:(?:do (?:that|it)|go|move|work|play|be) )?(?:(?:a bit|a little(?: bit)?|much|way) )?(?:faster|quicker|more quickly)|speed (?:it |things )?up|hurry(?: up)?|pick up the pace)"
         r"|(?P<slow>slower|go slower|slow down|slow it down|take your time|play slower))"
         r"(?: (?:please|bro|man|dude|buddy|thanks|now))*(?= |$)")
 
     def adjust(self, text):
+        # “Keep playing, but go faster” doesn't start a new game.
+        text = re.sub(r"^keep (?:playing|going|working) (?:but |and )?(?:just )?", "", text)
         first = self._direction.match(text)
         if not first:
             return ""
@@ -2149,7 +2151,7 @@ class Session:
                 return False
             # A fresh command takes the hands. Never turn a correction like
             # "no, use the blue one" into an unrelated job with new authority.
-            new = re.sub(r"^(?:(?:actually|instead|now|please|hey|just|ok|okay|can you|could you|would you|will you|i (?:need|want) you to|i'd like you to|go ahead and|switch gears|new task|real quick) )+", "", line)
+            new = re.sub(r"^(?:(?:actually|instead|now|please|hey|just|ok|okay|can you|could you|would you|will you|i (?:need|want) you to|i'd like you to|go ahead and|switch gears|new task|real quick|one second|quick question) )+", "", line)
             change = re.match(r"^(?:open|launch|switch (?:over )?to|go to|bring up|pull up|show me|look up|search for|google|find me|start|play|pause|resume|set (?:a|an) (?:timer|alarm|reminder)|remind me|scroll|turn (?:up|down)|mute|unmute|take a screenshot|what time is it)\b", new)
             # Quoted or incomplete reminders can mention cancelling the
             # current job. Only a complete timer is independently actionable.
