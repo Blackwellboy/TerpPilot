@@ -1408,6 +1408,16 @@ def face(terp):
     return Face(terp, True, Ui())
 
 
+def test_find_models_only_offers_an_address_to_the_page(terp, face, monkeypatch):
+    from terp import brains
+    from terp.brains import keys
+    monkeypatch.setattr(keys, "key_where", lambda slot: "")
+    monkeypatch.setattr(brains, "models", lambda address, key: ("https://example.invalid/v1", [dict(id="models/xyz")]))
+    before = terp.settings.get("server_address")
+    assert face.do("find_models", address="example.invalid") == dict(address="https://example.invalid/v1", names=["models/xyz"])
+    assert terp.settings.get("server_address") == before
+
+
 def test_window_shows_a_job(terp, face):
     terp.pilot.does["long"] = lambda p, g: time.sleep(.15) or Outcome("done", "Over", ms=1500)
     terp.said("long")
