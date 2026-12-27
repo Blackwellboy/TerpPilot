@@ -54,6 +54,57 @@ import Testing
 }
 
 @Suite struct RecognitionHints {
+    @Test(arguments: ["ready", "private", "vault", "empty", "window", "title", "trust", "rules", "no access", "already private"])
+    func chromiumMustExposeASafePageBeforeReadingAnyControls(_ change: String) {
+        let closed = Closed([Shut(name: "private.example")]), bundle = "org.chromium.Chromium"
+        let page = Locked(wrappedValue: change == "already private" ? "https://private.example" : "")
+        let title = Locked(wrappedValue: "Practice  Page"), key = Locked(wrappedValue: 1)
+        let access = Locked(wrappedValue: change != "no access"), reads = Locked(wrappedValue: 0)
+        let wake = SpeechHints.Wake()
+        var attempts = 0
+        func hints() -> SpeechHints? {
+            SpeechHints.read(app: "Chromium", bundle: bundle, routines: ["Daily"], closed: closed,
+                             trusted: { access.wrappedValue }, window: {
+                let s = Fake([Row(id: 1, kind: .button, label: "Continue")])
+                s.bundle = bundle; s.isBrowser = true; s.title = title.wrappedValue
+                s.key = key.wrappedValue; s.url = page.wrappedValue
+                s.onRead = {
+                    reads.wrappedValue += 1
+                    $0.title = $0.title.flat; $0.url = page.wrappedValue
+                }
+                return s
+            }, apps: { [] }, wake: { _ in
+                guard wake.claim() else { return false }
+                attempts += 1
+                page.wrappedValue = "https://example.org"
+                switch change {
+                case "private": page.wrappedValue = "https://private.example"
+                case "vault": page.wrappedValue = "https://vault.bitwarden.com"
+                case "empty": page.wrappedValue = ""
+                case "window": key.wrappedValue += 1
+                case "title": title.wrappedValue = "Practice Page"
+                case "trust": access.wrappedValue = false
+                case "rules": closed.all = [Shut(name: "Chromium")]
+                default: break
+                }
+                return true
+            })
+        }
+        let result = hints()
+        if change == "ready" {
+            #expect(result?.names == ["Daily", "Continue"] && result?.current() == true)
+            page.wrappedValue = "https://example.org/next"
+            #expect(result?.current() == false)
+        } else if change == "no access" {
+            #expect(result?.names == ["Daily"])
+        } else {
+            #expect(result == nil)
+            if change == "empty" { #expect(hints() == nil) }
+        }
+        #expect(reads.wrappedValue == (change == "ready" ? 1 : 0))
+        #expect(attempts == (["already private", "no access"].contains(change) ? 0 : 1))
+    }
+
     @Test func missingAccessKeepsFilteredLocalNamesWithoutLookingAtTheWindow() throws {
         let trust = Locked(wrappedValue: false), closed = Closed([Shut(name: "Vault", bundle: "test.vault")])
         func read(_ bundle: String) -> SpeechHints? {
