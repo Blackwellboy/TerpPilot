@@ -35,6 +35,43 @@ def says():
         accounts.subprocess.run = lambda *a, code=code, said=text, **k: Fake(returncode=code, stdout=said, stderr="")
         check(f"{who} says {text[:28]!r}: {want}", accounts.state(who) == want, accounts.state(who))
 
+    for text, want in [('{"loggedIn": true}', "in"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "extra": 7}', "in"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "pro", "orgName": "Console"}', "in"),
+                       ('{"loggedIn": true, "authMethod": "api_key"}', "key"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "apiKeySource": "ANTHROPIC_API_KEY"}', "key"),
+                       ('{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "Console"}', "key"),
+                       ('{"loggedIn": true, "authMethod": "oauth", "subscriptionType": "metered"}', "key"),
+                       ('{"loggedIn": true, "subscriptionType": "pay_as_you_go"}', "key"),
+                       ('{"loggedIn": true, "subscriptionType": ["max"]}', "unknown"),
+                       ('{"loggedIn": true, "apiProvider": "bedrock"}', "unknown"),
+                       ('{"loggedIn": false, "apiKeySource": "ANTHROPIC_API_KEY"}', "out")]:
+        accounts.subprocess.run = lambda *a, said=text, **k: Fake(returncode=0, stdout=said, stderr="")
+        check("the picker verifies plan access separately from CLI login", accounts.state("claude", plan=True) == want)
+        check("an intentional CLI setup still works", accounts.state("claude") == ("out" if want == "out" else "in"))
+    check("the Claude warning names the API key instead of the plan",
+          accounts.words("claude", "key") == ("Sign in with Claude", accounts.BILLED, True))
+
+    import disguise
+    previous, asked = accounts.MAIL[:], accounts.ASKED[0]
+    def protected(mail):
+        return disguise.address("send to " + mail, "look up the weather", accounts.address())
+    try:
+        accounts.MAIL.clear()
+        for text, want in [('{"email":"first.user@example.invalid"}', "unknown"),
+                           ('{"loggedIn":true,"subscriptionType":"max","email":"first.user@example.invalid"}', "in"),
+                           ('unreadable', "unknown"), ('[]', "unknown"), ('{}', "unknown"),
+                           ('{"loggedIn":"true","email":"other@example.invalid"}', "unknown"),
+                           ('{"loggedIn":true,"email":{}}', "in"), ('{"loggedIn":true}', "in")]:
+            accounts.subprocess.run = lambda *a, said=text, **k: Fake(returncode=0, stdout=said, stderr="")
+            check("only the current response decides plan access", accounts.state("claude", plan=True) == want)
+            check("a missing or unverified address never removes outbound protection", protected("first.user@example.invalid"))
+        accounts.subprocess.run = lambda *a, **k: Fake(returncode=0, stdout='{"loggedIn":true,"authMethod":"api_key","email":"another.person@example.invalid"}', stderr="")
+        check("a confirmed account switch updates privacy even when the new account is metered",
+              accounts.state("claude", plan=True) == "key" and accounts.address() == "another.person@example.invalid" and protected("another.person@example.invalid"))
+    finally:
+        accounts.MAIL[:], accounts.ASKED[0] = previous, asked
+
     def slow(*a, **k):
         raise accounts.subprocess.TimeoutExpired("x", 20)
     accounts.subprocess.run = slow

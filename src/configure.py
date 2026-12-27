@@ -194,7 +194,7 @@ def choose(question, choices, yes, at=0):
         print(f"    A number from 1 to {len(choices)}, please. Enter alone takes the one in brackets")
 
 
-def look(brain=True, wait=6):
+def look(brain=True, wait=6, *, welcome=False):
     """What is on this PC already, everything asked at once, and what has not answered in time is left. Only the names of keys, never what is in them.
     Nothing in here may stop the setup: what could not be found out is not in the answer, and the question is asked without it."""
     found, answers = {}, {}
@@ -203,7 +203,7 @@ def look(brain=True, wait=6):
         import accounts                         # not at the top: it needs Windows, and starts Claude Code or Codex
         found[who] = "unknown" if accounts.program(who) else "missing"
         if found[who] == "unknown":
-            how = accounts.state(who)
+            how = accounts.state(who, plan=True) if welcome and who == "claude" else accounts.state(who)
             alone = dict(brain=dict(use="claude"), thinker=dict(use="claude"), voice=dict(use="none"), addons={})
             found[who] = "key" if who == "claude" and how in ("in", "unknown") and accounts.billed(alone) else how
 
@@ -220,7 +220,10 @@ def look(brain=True, wait=6):
         found.update(card=card())
         if not found["card"] and (more := others()):
             found["other"] = more[0]
-    keys = [k for n in ("ANTHROPIC", "OPENAI", *SERVICES) for k in (f"{n}_API_KEY", *ALSO.get(n, [])) if parts.key(k)] if brain else []         # before the sign-ins: Claude Code bills one that this window does not know yet, too
+    # The picker must be able to tell a removed Windows key from a key
+    # inherited by this process. Do not copy keys into its environment.
+    present = parts.has if welcome else parts.key
+    keys = [k for n in ("ANTHROPIC", "OPENAI", *SERVICES) for k in (f"{n}_API_KEY", *ALSO.get(n, [])) if present(k)] if brain else []
     jobs = [(plan, "chatgpt")] + ([(plan, "claude"), (graphics,), *((server, name, port) for name, port in SERVERS)] if brain else [])
     threads, until = [threading.Thread(target=quietly, args=job, daemon=True) for job in jobs], time.monotonic() + wait
     [t.start() for t in threads]
@@ -725,11 +728,11 @@ def host_of(address):
         return ""
 
 
-def tried(m):
+def tried(m, *, token=None):
     """Do this key and this address work together? Asks only for the list of models, which costs nothing. Returns (the models or None, what is wrong):
     "" nothing, "open" the list is there for everybody, so it says nothing about the key, "key", "address", "silent" nobody answers, "unsure"."""
     at = asked_at(m)
-    key, maker = parts.key(m["key"]), m["maker"]
+    key, maker = parts.key(m["key"]) if token is None else token, m["maker"]
     if not re.fullmatch("[!-~]+", key):         # a space or a letter that no key has
         return None, "key"
     try:
@@ -1084,27 +1087,30 @@ def setup(a):
             return print("    data/setup.toml stays as it is")
     asked = not a.brain and not (had and (a.voice or more))
     talk = not a.voice and (asked or bool(a.brain) or not had)              # is the voice a question as well?
+    first = (getattr(a, "welcome", False) and not (a.yes or had or more or a.voice or a.brain)
+             and not parts.FILE.exists() and sys.stdin.isatty())
     if (asked or talk) and not a.yes:
         print("\n    Looking at what is on this PC already. That takes a few seconds", flush=True)
-        found = look(asked)
-    chosen = picked = replies = None
-    if (getattr(a, "welcome", False) and not (a.yes or had or more or a.voice or a.brain)
-            and not parts.FILE.exists() and sys.stdin.isatty()):
+        found = look(asked, welcome=True) if first else look(asked)
+    chosen = picked = replies = verify = None
+    if first:
         import welcome
         choice = welcome.choose(found)
         if choice is None:
             stop("Setup cancelled. Nothing was saved.")
         if choice != "manual":
             a = argparse.Namespace(**vars(a))
-            a.brain, a.model, hard, a.voice = choice
+            a.brain, a.model, hard, a.voice, checks = choice
+            verify = lambda: welcome.problem(choice[0], choice[3], checks)
+            if why := verify():
+                stop(why)
             if a.brain in (*SERVICES, "ANTHROPIC", "OPENAI"):
                 picked = dict(preset(a.brain), model=a.model)
+                chosen = dict(picked)    # one API model was shown and selected for both jobs
                 a.brain = "api"
             else:
                 chosen = dict(use=a.brain, model=hard)
             if a.voice == "grok":
-                if not parts.key("XAI_API_KEY", fresh=True):
-                    stop("Set XAI_API_KEY for Grok spoken replies.")
                 a.voice = "local"
                 replies = dict(use="local", engine="server", address=SERVICES["XAI"], key="XAI_API_KEY", speaker="eve")
     named = dict(vars(a), back=asked and not a.yes)
@@ -1134,6 +1140,8 @@ def setup(a):
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
     thinker = chosen or (had.get("thinker", {}) if brain == source else {})
+    if verify and (why := verify()):
+        stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
     if had.get("thinker") and brain != source:
         print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")

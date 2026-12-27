@@ -197,6 +197,67 @@ def signed_in_while_looking():
         check("the next ordinary look still runs once", seen == ["out", "in", "in"], seen)
 
 
+def claude_plan():
+    """Switch from a paid API to a plan. No CLI, real environment, file, or provider."""
+    from unittest.mock import patch
+    import welcome
+    page = choices.Choices.__new__(choices.Choices)
+    page.server, page.one, page.tried = types.SimpleNamespace(session=None, stuck=None), threading.Lock(), {}
+    page.found, page.lists, page.known = dict(claude="in", chatgpt="in", places={}), {}, {}
+    page.at_key, page.show, page.say = lambda k: "", lambda **kw: None, lambda text: None
+    page.slipped = lambda *a: False
+    api = dict(use="api", maker="anthropic", key="ANTHROPIC_API_KEY", model="test-model")
+    page.said = lambda: dict(brain=dict(api), thinker=dict(api), voice=dict(use="none"))
+    saved, registry, process = [], {}, types.SimpleNamespace(environ={})
+    page.starts = threading.Lock()
+    page.replace = lambda new, said, redo: saved.append(said)
+
+    def request(role, action, source="claude"):
+        page.change(action, dict(what=role, id=source))
+        return page.tried[f"{role} {source}"].get("wrong", "")
+
+    with patch.object(parts, "os", process), patch.object(welcome, "os", process), \
+            patch.object(parts, "looked_up", side_effect=lambda k: registry.get(k, "")), \
+            patch.object(accounts, "state", return_value="in") as login, \
+            patch.object(choices, "trial", return_value=dict(said="ready")) as trial:
+        for where in (registry, process.environ):
+            for name, value in (("ANTHROPIC_API_KEY", SECRET), ("ANTHROPIC_AUTH_TOKEN", SECRET),
+                                ("ANTHROPIC_BASE_URL", "https://gateway.example"), ("CLAUDE_CODE_USE_VERTEX", "1")):
+                with patch.dict(where, {name: value}):
+                    row = next(r for r in page.rows(page.said()) if r["id"] == "claude")
+                    assert row["fix"] and SECRET not in str(row) and "gateway.example" not in str(row)
+                    for role in ("brain", "thinker"):
+                        for action in ("try", "use"):
+                            assert "advanced setup" in request(role, action)
+        assert not login.called and not trial.called and not saved
+        for how in ("key", "out", "unknown", "missing", "unfit"):
+            login.return_value = how
+            for role in ("brain", "thinker"):
+                for action in ("try", "use"):
+                    assert "subscription" in request(role, action)
+        login.assert_called_with("claude", plan=True)
+        login.side_effect = lambda *a, **kw: page.halt.set() or "in"
+        assert "Stopped" in request("brain", "use")
+        login.side_effect = lambda *a, **kw: registry.update(ANTHROPIC_API_KEY=SECRET) or "in"
+        assert "advanced setup" in request("thinker", "try")
+        check("neither Try nor Use can bill a key or gateway as a Claude plan", not trial.called and not saved)
+
+        login.reset_mock()
+        login.side_effect, login.return_value = None, "in"
+        assert not request("brain", "try", "key ANTHROPIC_API_KEY") and not login.called
+        assert trial.call_args.args[1]["use"] == "api"
+        registry.clear()
+        trial.reset_mock()
+        for role in ("brain", "thinker"):
+            assert not request(role, "try") and not saved
+        assert trial.call_count == 2
+        assert not request("thinker", "use") and len(saved) == 1
+        assert saved[0]["thinker"]["use"] == "claude" and saved[0]["brain"] == api
+        login.side_effect = lambda *a, **kw: "key" if page.starts.locked() else "in"
+        check("explicit API and clean plan still work, a changed login cannot be saved",
+              "API billing" in request("brain", "use") and len(saved) == 1)
+
+
 def stopped_speech():
     """A warm-up can finish just after Stop. No second request, sample or saved choice can follow it."""
     from unittest.mock import patch
@@ -546,4 +607,4 @@ def window():
 if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
-    signed_in_while_looking(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    claude_plan(); signed_in_while_looking(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

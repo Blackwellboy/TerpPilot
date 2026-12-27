@@ -18,7 +18,7 @@ import silent
 
 NAMES = dict(claude="Claude", chatgpt="ChatGPT")
 PROGRAMS = dict(claude="Claude Code", chatgpt="Codex")
-MAIL, ASKED, ASKING = [], [0.0], threading.Lock()     # the address of the Claude account, "" if there is none, and when that was asked. Empty until it is known
+MAIL, ASKED, ASKING = [], [0.0], threading.Lock()     # last known Claude address for outbound privacy only, and when it was asked for
 GET = dict(claude=("winget", "install", "-e", "--source", "winget", "--id", "Anthropic.ClaudeCode"), chatgpt=("npm.cmd", "install", "-g", "@openai/codex"))          # as in install.ps1, but whoever has terms asks him himself. Without a source winget asks the Microsoft Store as well, and stops when that one fails
 
 
@@ -66,8 +66,8 @@ HOW = "Windows has a key in ANTHROPIC_API_KEY, and Claude Code takes that first.
 UNFIT = re.compile(r"(?i)lacks AVX|illegal instruction")           # what Claude Code writes on a processor without AVX, before it crashes: PCs from before about 2012, cheap ones until 2020 (Celeron, Pentium), some virtual machines
 
 
-def state(who):
-    """in, out, key (Codex with an API key, which would be billed), missing, unfit (it cannot run on this processor), or unknown when the program itself does not say."""
+def state(who, *, plan=False):
+    """in, out, key (API billing), missing, unfit (it cannot run on this processor), or unknown when the program itself does not say."""
     exe = program(who)
     if not exe:
         return "missing"
@@ -83,12 +83,37 @@ def state(who):
     if who == "claude":
         try:
             info = json.loads(r.stdout)
-            MAIL[:] = [str(info.get("email") or "")]
-        except (ValueError, AttributeError):
-            MAIL[:] = [""]
+        except ValueError:
+            info = None
+        if not isinstance(info, dict):
             return "out" if r.returncode else "unknown"
+        # A failed status check cannot undo what Claude already knows. Replace
+        # a protected address only when the account switch is confirmed.
+        mail = info.get("email")
+        if isinstance(mail, str) and re.fullmatch(r"[^@\s]+@[^@\s]+", mail.strip()):
+            if not MAIL or (not r.returncode and info.get("loggedIn") is True):
+                MAIL[:] = [mail.strip()]
         if info.get("loggedIn") is False or r.returncode:
             return "out"
+        if plan and info.get("loggedIn") is True:
+            # Older versions report just loggedIn. Respect explicit contrary
+            # evidence without changing intentional CLI setups outside the picker.
+            def label(field):
+                value = info.get(field)
+                if value is None:
+                    return ""
+                if not isinstance(value, str):
+                    return "unknown"
+                return re.sub(r"[._ -]", "", value.lower()) or "unknown"
+            method, subscription = label("authMethod"), label("subscriptionType")
+            source = str(info.get("apiKeySource") or "").strip().lower()
+            metered = {"api", "apikey", "authtoken", "console", "anthropicconsole", "metered", "payasyougo"}
+            if source not in ("", "none") or method in metered or subscription in metered:
+                return "key"
+            if (method not in ("", "claudeai", "claudeaioauth", "oauth") or
+                    subscription not in ("", "pro", "max", "team", "enterprise", "edu") or
+                    str(info.get("apiProvider") or "").lower() not in ("", "firstparty", "anthropic")):
+                return "unknown"
         return "in" if info.get("loggedIn") is True else "unknown"
     said = (r.stdout + "\n" + r.stderr).lower()
     if "api key" in said:
@@ -137,6 +162,8 @@ def words(who, how):
     if how == "unfit":
         return f"{PROGRAMS[who]} cannot run here", "This PC's processor lacks AVX, which it needs. Choose another model in the settings", False
     if how == "key":
+        if who == "claude":
+            return "Sign in with Claude", BILLED, True
         return f"Sign in with {NAMES[who]}", "Codex has an API key now, which costs per use", True
     return f"Sign in to {NAMES[who]}", "Once, in its own window. Then I start", True
 
