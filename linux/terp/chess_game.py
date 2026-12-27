@@ -866,6 +866,12 @@ class Match:
     def local_result(self, spot: Spot) -> bool:
         return not self.anchors or any(spot.same_status(at) for at in self.anchors)
 
+    def _counter(self, board: Board) -> int:
+        # A stale picture must not hide a reset in the live accessible text.
+        local = [(n, at) for n, at in board.counters if self.local(at)]
+        native = [n for n, at in local if at.row is not None]
+        return max(native or [n for n, _ in local], default=0)
+
     def _locate_results(self, board: Board) -> tuple[str, str] | None:
         """A new status without a rectangle may be our result or a sidebar.
         Wait one reading for its location, never use it as proof by itself."""
@@ -968,6 +974,10 @@ class Match:
         if not self.anchors:
             return False
         if any(self.local(at) for at in board.previous):
+            return True
+        # A rematch or replay can reuse the tab and turn caption without
+        # showing notation. A result may legitimately replace the counter.
+        if 0 < self._counter(board) < self.number:
             return True
         lines = [line for line, at in board.lines if self.local(at)]
         here = {move for line in lines for move in line.pair}
@@ -1358,12 +1368,13 @@ class Match:
             self.turns = board.turns
         if self._track_mate:
             self._prior_ply = max(self._prior_ply, max((n for n, at in board.history + board.table if local(at)), default=0))
+        number = self._counter(board)
         if theirs:
+            self.number = max(self.number, number)
             self.opponent = True
             return "wait", ""
         if self.opponent and not ours:
             return "wait", ""
-        number = max((n for n, at in board.counters if local(at)), default=0)
         ply = max(self._table_ply, max((n for n, at in board.history if local(at)), default=0))
         advanced = self.opponent or self.number < number or self.ply < ply
         self.opponent = False

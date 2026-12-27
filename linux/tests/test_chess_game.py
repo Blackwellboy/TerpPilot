@@ -544,6 +544,18 @@ def test_same_tab_reset_does_not_inherit_another_move(restart):
     assert match.ply == 4 and match.pending and not match.result_verified and not match.on_return
 
 
+def test_counter_established_during_opponent_turn_survives_a_stale_picture():
+    match = game.Match("Play chess as White")
+    s = FakeScreen([row(1, "text", "Opponent is thinking"), row(2, "text", "Move 18")], app="Chess")
+    assert match.read(game.Board(s, None))[0] == "wait"
+    s.swap(1, label="Your turn")
+    s.swap(2, label="Move 1")
+    reset = game.Board(s, None)
+    reset.line("Move 18", game.Spot(None, s.row(2).frame))
+    assert match.displaced(reset)
+    assert [match.read(reset)[0] for _ in range(2)] == ["wait", "unproven"]
+
+
 def split_moves(cells, kind="text"):
     rows = [row(1, "text", "White to move", frame=Rect(190, 100, 160, 20))]
     rows.extend(row(i + 2, "text" if cell.endswith(".") else kind, cell, frame=Rect(190 + i * 50, 130, 44, 20))

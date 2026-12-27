@@ -2668,6 +2668,50 @@ def test_chess_result_at_opponent_wait_limit(monkeypatch, mode, status, evidence
     assert elapsed[0] > 3600 and evidence in o.say
 
 
+@pytest.mark.parametrize("mode", ["review", "rematch", "stop", "recover", "advance", "timeout", "final check"])
+def test_chess_move_counter_after_a_long_wait(monkeypatch, mode):
+    s, elapsed = chessboard(), [0]
+    s.swap(3, label="Move 18")
+    s.rows.extend([row(5, "button", "Square f5"), row(6, "button", "Rematch"),
+                   row(7, "text", "Move 1", frame=Rect(900, 80, 100, 25))])
+    p, b = make(s, CLICK(1), CLICK(5), CLICK(6))
+    monkeypatch.setattr(P, "time", type("Clock", (), {"monotonic": lambda: elapsed[0]}))
+    def press(s, r):
+        s.swap(2, label="Opponent is thinking" if r.id == 1 else "Black resigned")
+    def wait(seconds):
+        if not elapsed[0]:
+            elapsed[0] = 3300
+            s.swap(2, label="Your turn" if mode in ("rematch", "advance") else "White won on time")
+            if mode == "timeout":
+                s.rows.remove(s.row(3))  # a real result can replace the entire move display
+            elif mode == "advance":
+                s.swap(3, label="Move 19")
+            elif mode != "final check":
+                s.swap(3, label="Move 1")
+        else:
+            elapsed[0] += seconds
+            assert elapsed[0] < 3305
+            if mode == "recover" and len(s.pressed) == 1:
+                s.swap(2, label="Your turn")
+                s.swap(3, label="Move 19")
+            if mode == "stop":
+                p.halt()
+        p._check()
+    def twin():
+        if mode == "final check" and elapsed[0]:
+            s.swap(3, label="Move 1")
+        return s
+    s.on_press, s.twin, p._settle, p._rest = press, twin, lambda: None, wait
+    out = p.run("Play chess as White. Tell me who won when I get back.")
+    again = mode in ("advance", "recover")
+    assert s.pressed == ([1, 5] if again else [1]) and len(b.asked) == len(s.pressed)
+    if again or mode == "timeout":
+        assert out.status == "done" and ("Black resigned" if again else "White won on time") in out.on_return
+    else:
+        assert out.status == ("stopped" if mode == "stop" else "unproven")
+        assert not out.on_return and "White won" not in out.say
+
+
 def test_chess_opponent_wait_limit_is_per_turn(monkeypatch):
     s, elapsed = chessboard(), [0]
     s.on_press = lambda s, r: s.swap(2, label="White won" if len(s.pressed) == 3 else "Opponent is thinking")
