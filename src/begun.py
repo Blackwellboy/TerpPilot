@@ -23,7 +23,8 @@ OPENS = re.compile(r"(?:open(?: up)?|launch|start(?: up)?|fire up|boot up|pull u
 # Names that do more than come up, or that are about something that never begins early. "Open that" waits as well: what it is may still come
 NEVER = re.compile(r"\b(?:settings?|control panel|registry|\w*install\w*|setup|updat\w*|repair|reset|recovery|remov\w*|delet\w*|eras\w*|clean\w*|format\w*|shut ?down|restart|reboot|(?:log|sign) ?(?:off|out|in|up)|timers?|alarms?|reminders?|calls?|agents?|codex|"
                    r"wallet|banks?|first|second|third|last|results?|links?|files?|folders?|documents?|banking|pay\w*|checkout|cart|orders?|it|this|that|these|those|one|here|there)\b")
-JOINT = re.compile(rf"[\s,.;]*{reflex.THEN_ON}|[,.;]+\s+", re.I)
+JOINT = re.compile(rf"[\s,.;]*+{reflex.THEN_ON}|(?P<marks>[\s,.;]++)", re.I)
+SOFTLY = re.compile(reflex.SOFTLY, re.I)
 QUOTE = re.compile(r"[\"\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a?\u00bf]")          # somebody else's words, or a question
 UNSURE = re.compile(r"\b(?:maybe|perhaps|might|kidding|should i|which)\b", re.I)
 LONG, WAITS = 400, 12           # letters: nobody opens apps for that long, it is a story. Seconds after his last word until nobody asks for the rest of it any more
@@ -38,7 +39,13 @@ def cut(text, over=False):
         at = split.LEAD.match(text).end()
         for m in JOINT.finditer(text, at):
             a, b = m.span()
-            b += re.compile(reflex.SOFTLY, re.I).match(text, b).end() - b
+            if marks := m["marks"]:
+                # Without "and" or "then", only the last punctuation followed
+                # by space can introduce a verb. Scan the whole run just once.
+                if not marks[-1].isspace() or marks.isspace():
+                    continue
+                a += len(marks.rstrip().rstrip(",.;"))
+            b = SOFTLY.match(text, b).end()
             verb = split.VERBS.match(text, b) and not split.NOUNS.match(text, b) and re.compile(more).match(text, b)
             then = "then" in m[0].casefold() and re.compile(r"[\w']+\W+\w").match(text, b)
             if a > at and (verb or then) and not any(x < a < y for x, y in one):
