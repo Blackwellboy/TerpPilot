@@ -363,6 +363,7 @@ class Pilot:
         self._draft: tuple[Screen, int, str, str] | None = None     # the last thing done, if that was writing in a box. Only that can be erased without a model
         self._marked = False
         self._last_goal = ""
+        self._open_question = self._replying = False                # the last job ended with a question of ours, and this one may be the answer
         self._last_open: tuple[float, Opened, object] | None = None
         self._open_epoch = 0
         self._side_question: tuple[float, float, bytes] | None = None
@@ -488,6 +489,8 @@ class Pilot:
 
     def _finish(self, status: str, say: str = "", aloud: bool = True, voice: str | None = None) -> Told:
         undo = self._undoable()
+        if not self.guest and status != "stopped":                  # numbers on the screen are chosen by number, or not at all
+            self._open_question = status == "ask" and not self._choice
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
         return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice)
 
@@ -519,6 +522,7 @@ class Pilot:
                 self._guests.add(self._job)
                 self._draft = None                                  # what the user dictated is not for another program to erase
         talk, draft = [] if guest else list(talk), None if guest else self._draft
+        self._replying = self._open_question and bool(talk)      # without the talk no brain knows what was asked
         current = chess_game.current_report(goal) if self._direct and not typing else None
         after = chess_game.after_report(current or goal) if self._direct and not typing else None
         if (after or current) and quick:
@@ -954,6 +958,8 @@ class Pilot:
         found = [s if isinstance(s, Step) else Step(s) for s in found]
         if any(s.act == "run routine" for s in found[:-1]):         # what follows it would run before it: _run gives that along
             return None
+        if self._replying and any(s.act in ("click", "choose", "menu") for s in found) and not self.reflex.orders(text):
+            return None                                             # "Kim Osei" after "Which Kim?" is no row to press: what was asked for is still to be done
         for s in found:                                             # "stay out of trouble" names no app
             if s.act == "private" and not boolean(s.get("list")) and not boolean(s.get("sure")):
                 name = str(s.get("name") or "")

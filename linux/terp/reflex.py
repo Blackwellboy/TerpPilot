@@ -1351,6 +1351,12 @@ def _complete(said: str) -> bool:
     return bool(film(said)) and not _SOME.fullmatch(said) and not re.search(r"\b(?:hours?|minutes?|mins?)$", said)
 
 
+def orders(text: str) -> bool:
+    """Do these words say what to do with the name in them? "Open Notes" does, "Notes" does not, and "open the second one" leaves open the second what."""
+    said = plain(text)
+    return bool(_AIM.fullmatch(said) or _CLOSE.fullmatch(said) or _TICK.fullmatch(said)) and not _NTH.fullmatch(said)
+
+
 def shaped(text: str) -> bool:
     """Do these words look like a finished short command? Then it can be tried without waiting for a longer pause."""
     said = plain(text)
