@@ -2658,7 +2658,8 @@ def counted(window, goal, standing):
 def batch_reports(window, goal, standing, *, include_conflicts=False):
     """An app reporting 'Processed row 34' for 'process 200 rows'. Only
     a standing job may have no total, and its words must still match."""
-    if not current_rows(window):
+    # A partial read can disprove completion. It must never earn credit.
+    if not current_rows(window) and not (include_conflicts and getattr(window, "partial", False)):
         return
     # Preserve offsets so a quoted scene name can be read back without
     # interpreting a quoted example as a command or joining a negation.
@@ -2909,6 +2910,7 @@ class Progress:
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
         self.counts, self.edits = {}, set()
         self.batch_target, self.initial_counts, self.last_credit = None, {}, None
+        self.bound_goal = None
         self.shown_total = ""
 
     @staticmethod
@@ -2930,6 +2932,12 @@ class Progress:
             if counts or not mode and re.match(rf"{BATCH_START}[a-z]+ {BATCH_AMOUNT}", order(goal), re.I):
                 return target(window), "click", counts
 
+    def bind_batch(self, view, goal):
+        """Only a report matching the requested job can pin it to a window."""
+        if view and view[1] and self.bound_goal != goal:
+            self.bound_goal, self.batch_target = goal, view[0]
+            self.initial_counts = {key: n for key, n, _ in view[1]}
+
     def clicked(self, prior):
         # A new click needs its own evidence before a retry. The counter
         # may appear for the first time on the next read.
@@ -2948,8 +2956,10 @@ class Progress:
                 return False, "I couldn't check the latest count in the original window."
             return None
         view = batch_view(window, goal)
+        if view and not current_rows(window):
+            return False, "I couldn't check the latest count in the original window."
         if not view or not view[1]:
-            if self.initial_counts and view:
+            if self.initial_counts and (view or self.bound_goal == goal):
                 return False, "I couldn't check the latest count in the original window."
             return None
         if len(view[1]) != 1:
@@ -2993,15 +3003,16 @@ class Progress:
                 # point, even after a cycle longer than the scene history.
                 receipt = None
                 for key, n in counted(window, goal, mode):
-                    if before.get(key) != n - 1:
+                    high = max(self.counts.get((where, key), -1), before.get(key, -1))
+                    # The initial value and a jump set a floor, even when no turn
+                    # was earned. Recovering from a redraw is not new progress.
+                    if not mode:
+                        self.counts[where, key] = max(high, n)
+                    if before.get(key) != n - 1 or not mode and n <= high or receipt is not None:
                         continue
                     if not mode:
-                        if n <= self.counts.get((where, key), -1):
-                            continue
-                        self.counts[where, key] = n
                         self.last_credit = key, n
                     receipt = where, key, n
-                    break
             else:
                 if action == "set" and before.index != step.get("id"):
                     continue

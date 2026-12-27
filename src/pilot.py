@@ -3459,6 +3459,8 @@ class TerpPilot:
             source_square, before_square = "", None
             actions = []
             batch = horizon.batch_view(self.window, goal) if progress and not (game or mode) else None
+            if batch:
+                progress.bind_batch(batch, goal)
             departed = None
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3699,12 +3701,14 @@ class TerpPilot:
                         activation = (batch and step["do"] == "key"
                                       and key_name(str(step.get("keys", "")), hasattr(self.window, "tap"))
                                       .casefold().split("+")[-1] in ("enter", "return", "space", "spacebar"))
-                        if batch and (step["do"] == "click" or activation):
+                        if batch and (step["do"] in ("click", "point") or activation):
                             if len(self.steps) > had:
                                 ending = dict(do="look")  # Read the result of the first press before another.
                                 continue
                             if reason := horizon.batch_blocked(batch):
                                 return finish("unproven", reason)
+                            if step["do"] == "point":
+                                return finish("unproven", "I need a numbered control to verify that press against the count.")
                             pin["bound"] = batch[0]
                             # The driver may update rows in place. Compare with the copy made before highlighting.
                             def focused():
@@ -3812,6 +3816,16 @@ class TerpPilot:
                     elif step.get("do") == "window" and not step.get("say") and step.get("window") in self.near:      # read already, so the brain goes straight on there
                         self.check()
                         destination = self.near[step["window"]]
+                        if batch and destination is not self.window:
+                            # Across can switch windows inside one reply, bypassing
+                            # the usual end-of-turn navigation check.
+                            try:
+                                self.window.read()
+                            except Stop:
+                                return finish("unproven", "I couldn't check the count before switching windows.")
+                            self.check()
+                            if gap := batch_gap():
+                                return finish("unproven", gap[1])
                         if progress and actions and not (game or mode) and destination is not self.window:
                             # The last window of a turn may be the transcript
                             # again. Check the actual editor before leaving it.
@@ -3829,6 +3843,12 @@ class TerpPilot:
                         acted = True
                         self.steps.append(dict(step, ms=0))
                         self.served += 1
+                        if progress and not (game or mode):
+                            batch = horizon.batch_view(self.window, goal)
+                            if batch:
+                                # The rest of the reply predates this window's count.
+                                progress.bind_batch(batch, goal)
+                                ending = dict(do="look")
                     elif step.get("do") in ("look", "done", "ask", "fail") or desktop and (step.get("do") in MOVES or step.get("do") == "more"):
                         ending = step
                     else:

@@ -613,6 +613,63 @@ class Turns(unittest.TestCase):
                 self.assertIn(result["status"], ("unproven", "unverified"))
                 self.assertNotIn("All 12 rendered", result["say"])
 
+    def test_a_jump_then_a_rebound_cannot_invite_another_press(self):
+        w = Stage()
+        w.mark("Rendered layers 0/12")
+
+        def click(row):
+            w.did.append(row["label"])
+            n = len(w.did)
+            w.mark(f"Rendered layers {8 if n != 2 else 7}/12")
+            w.title = f"Preview {n}"  # A different scene even on the second visit to 8.
+
+        def plan(text):
+            if len(p.brain.prompts) == 4:
+                return [dict(do="done", say="Finished.", expect=[dict(shows=w.words)])]
+            if len(w.did) > 3:
+                return [dict(do="fail", say="An extra press was dispatched.")]
+            return "click 1\nlook\n"
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 6
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((len(w.did), len(p.brain.prompts), w.words), (3, 4, "Rendered layers 8/12"))
+        self.assertIn(result["status"], ("unproven", "unverified"))
+        self.assertNotIn("Finished", result["say"])
+
+    def test_the_initial_count_is_a_floor_for_renewal(self):
+        w, step, goal = Stage(), dict(do="click", id=1), "Render 12 layers"
+        w.mark("Rendered layers 8/12")
+        progress = horizon.Progress(w)
+        for calls, n in enumerate((7, 8, 9), horizon.MOST):
+            prior = progress.before(w, step, goal, "")
+            progress.clicked(prior)
+            w.mark(f"Rendered layers {n}/12")
+            progress.extend(calls, w, [(step, prior)], goal, "")
+            self.assertEqual(progress.limit, calls + horizon.PATIENCE if n == 9 else horizon.MOST, n)
+            self.assertEqual(progress.incomplete_batch(w, goal)[0], n == 9, n)
+
+    def test_a_partial_count_and_an_unrelated_change_cannot_prove_completion(self):
+        w = Stage()
+        w.mark("Rendered layers 3/12")
+        w.partial = True
+        w.rows[3] = dict(w.rows[2], id=3, label="Preview pending")
+
+        def plan(text):
+            w.rows = {**w.rows, 3: dict(w.rows[3], label="Preview ready")}
+            return [dict(do="done", say="All 12 rendered.", expect=[dict(shows="Preview ready")])]
+
+        p, d = planner(w, plan)
+        p.brain.max_calls = 3
+        with patch.object(pilot, "time", PageClock()):
+            result = p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertIn(result["status"], ("unproven", "unverified"))
+        self.assertNotIn("All 12 rendered", result["say"])
+        self.assertFalse(result.get("proof"))
+        self.assertFalse(w.did)
+
     def test_a_same_reply_completion_reads_the_last_click_before_deciding(self):
         for outcome in ("stopped", "unproven", "done"):
             with self.subTest(outcome=outcome):
@@ -678,6 +735,63 @@ class Turns(unittest.TestCase):
                 self.assertIn(result["status"], ("unproven", "unverified"))
                 self.assertNotIn("Finished", result["say"])
                 self.assertFalse(result.get("proof"))
+
+    def test_batch_checks_follow_windows_read_together(self):
+        from across import Across
+
+        for case in ("already finished", "leave unfinished", "wrong renderer", "finish normally"):
+            with self.subTest(case=case):
+                source, other = Stage(), Stage()
+                leaving = case in ("leave unfinished", "wrong renderer")
+                source.title = "Renderer A" if leaving else "Transcript"
+                if leaving:
+                    source.mark("Rendered layers 3/12")
+                other.title = "Transcript" if case == "leave unfinished" else "Renderer B"
+                other.at, other.url = dict(window_id=9, pid=2), "https://practice.invalid/other"
+                start = 12 if case == "already finished" else 11
+                if case != "leave unfinished":
+                    other.mark(f"Rendered layers {start}/12")
+
+                def click(row):
+                    other.did.append(row["label"])
+                    other.mark(f"Rendered layers {start + len(other.did)}/12")
+
+                def plan(text):
+                    if len(p.brain.prompts) == 1:
+                        switch = dict(do="window", window=2)
+                        if case == "leave unfinished":
+                            return [switch, dict(do="done", say="Finished.")]
+                        if case == "already finished":
+                            return [switch, dict(do="click", id=1), dict(do="look")]
+                        return [switch, dict(do="look")]
+                    if len(p.brain.prompts) == 2 and case in ("wrong renderer", "finish normally"):
+                        return [dict(do="click", id=1), dict(do="look")]
+                    return [dict(do="done", say="Finished.", expect=[dict(shows=other.words)])]
+
+                other.click, other.look = click, other.read
+                p, d = planner(source, plan)
+                p.brain.max_calls = 4
+                d.seen, d.numbers = [], {7: 1, 9: 2}
+                d.windows = lambda: [dict(w.at, app_name="Practice.exe", title=w.title, minimized=False)
+                                     for w in (source, other)]
+                d.at = lambda info: {7: source, 9: other}[info["window_id"]]
+                p.host = Fake(desktop=d, terppilot=p, owner=lambda do: None)
+                p.host.across = Across(p.host)
+                p.host.across.more = lambda *a, **kw: ""  # No native table lookup on synthetic windows.
+                with patch.object(pilot, "time", PageClock()):
+                    result = p.run("Render 12 layers and check the other window.", source, pilot.LOCAL_TURNS, d)
+                self.assertIs(p.near.get(2), other)
+                self.assertFalse(source.did)
+                self.assertEqual(other.did, ["Adjust"] if case == "finish normally" else [])
+                if leaving:
+                    self.assertIs(p.window, source)
+                    self.assertIn(result["status"], ("unproven", "unverified"))
+                    self.assertNotIn("Finished", result["say"])
+                    self.assertFalse(result.get("proof"))
+                else:
+                    self.assertEqual(other.words, "Rendered layers 12/12")
+                    if case == "finish normally":
+                        self.assertEqual(result["status"], "done")
 
     def test_an_unrelated_render_count_still_allows_opening_an_app(self):
         w, other = Stage(), Stage()
@@ -778,6 +892,31 @@ class Turns(unittest.TestCase):
         self.assertIn(result["status"], ("done", "unproven", "unverified"))
         if result["status"] != "done":
             self.assertIn("12 of 12", result["say"])
+
+    def test_a_finished_batch_discards_a_queued_point(self):
+        w = Stage()
+        w.mark("Rendered layers 11/12")
+        icon = dict(id=3, role="Icon", label="Advance", at=(220, 40, 250, 70), box=(220, 40, 250, 70))
+        w.painted, w.covers = {3: icon}, list
+        w.sight = Fake(sent=1, spot=lambda *args: icon, ready=lambda window, row: (row, None),
+                       press=Mock(return_value=dict(ok=True, ms=1, text="")), after=lambda *args: "here")
+
+        def click(row):
+            w.did.append(row["label"])
+            w.mark("Rendered layers 12/12")
+
+        def plan(text):
+            if len(p.brain.prompts) == 1:
+                return [dict(do="click", id=1), dict(do="point", id=3, target="Advance"), dict(do="look")]
+            return [dict(do="done", expect=[dict(shows=w.words)])]
+
+        w.click = click
+        p, d = planner(w, plan)
+        p.brain.max_calls = 3
+        with patch.object(pilot, "time", PageClock()):
+            p.run("Render 12 layers", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((w.did, w.words), (["Adjust"], "Rendered layers 12/12"))
+        w.sight.press.assert_not_called()
 
     def test_batch_click_rechecks_the_total_after_planning(self):
         for change in ("while planning", "on read", "unchanged"):
