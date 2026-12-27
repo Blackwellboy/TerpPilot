@@ -168,6 +168,11 @@ def screenshot_choice():
     args = types.SimpleNamespace(brain="local", model="camera", address=address, voice="local", yes=True, key="", maker="")
     trials = []
 
+    def seed(value):
+        parts.FILE.parent.mkdir(parents=True, exist_ok=True)
+        parts.FILE.write_text(value, "utf-8")
+        parts.NOW = None
+
     def answer(url, body=None, **kwargs):
         return dict(version="stub", capabilities=["vision"] if body and body.get("model") == "camera" else [])
 
@@ -175,17 +180,19 @@ def screenshot_choice():
         parts.NOW = None
         return parts.now()
 
-    with patch.multiple(configure, found_at=lambda a: (address, ["text", "camera"]), ollama=lambda a: address,
+    # Keep the remembered server (choices.json) out of the later discovery tests.
+    with patch.object(parts, "FILE", HOME / "consent" / "setup.toml"), patch.object(parts, "NOW", None), \
+         patch.multiple(configure, found_at=lambda a: (address, ["text", "camera"]), ollama=lambda a: address,
                         sizes=lambda a: {}, can=lambda root, model: ["vision"] if model == "camera" else [],
                         roomy=lambda root, model: model, quick=lambda *a: None), \
          patch.object(choices, "get", answer), patch.object(choices, "trial", lambda role, m, stop: trials.append(m["sees"]) or {}):
         for value, expect in (("false", False), ("true", True), ("", True)):
             initial = start + (f"sees = {value}\n" if value else "")
-            write(initial)
+            seed(initial)
             configure.setup(args)
             check(f"installer keeps screenshot choice {value or 'default'} on a vision model",
                   reload()["brain"]["sees"] is expect and choices.raw()["brain"]["model"] == "camera")
-            write(initial)
+            seed(initial)
             page = choices.Choices(Quiet())
             page.say = lambda text: None
             for model in ("text", "camera"):
@@ -197,13 +204,13 @@ def screenshot_choice():
             # Start with no cached setup or settings page. Read the file the previous process saved.
             probe = "import parts; print(parts.now()['brain']['sees'])"
             fresh = subprocess.check_output([sys.executable, "-B", "-c", probe], cwd=Path(parts.__file__).parent,
-                                            env=dict(os.environ, TERPPILOT_SETUP=str(FILE)), text=True, timeout=10)
+                                            env=dict(os.environ, TERPPILOT_SETUP=str(parts.FILE)), text=True, timeout=10)
             check(f"{value or 'default'} after restarting on a vision model", fresh.strip() == str(expect))
-        write(start + "sees = false\n")
+        seed(start + "sees = false\n")
         page = choices.Choices(Quiet())
         check("changing providers does not allow pictures", page.table("brain", "chatgpt").get("sees") is False)
         check("a thinker following the brain inherits the refusal", page.table("thinker", row, "camera").get("sees") is False)
-        write(start + "sees = true\n[thinker]\nsees = false\n")
+        seed(start + "sees = true\n[thinker]\nsees = false\n")
         page.to_mind(dict(what="thinker", id="same"), False)
         after = reload()
         check("same provider can keep a separate refusal", after["brain"]["sees"] and not after["thinker"]["sees"])
@@ -213,7 +220,6 @@ def screenshot_choice():
             with patch.object(sent, "BOOK", sent.Book()):
                 sent.watch(model, after[role], "").ask("A test", picture=b"fixture")
             check(f"the {role} adapter receives only permitted images", got == ([b"fixture"] if role == "brain" else [None]))
-    write("")
 
 
 def signed_in_while_looking():
