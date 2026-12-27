@@ -1596,6 +1596,80 @@ def test_chess_open_never_translates_a_condition_or_second_action(suffix):
     assert out.status == "unproven" and not d.did and not p.asked and len(brain.asked) == 1
 
 
+@pytest.mark.parametrize("mode", ["app", "title", "host", "my notes", "named app", "other game", "no position",
+                                  "old score", "two turns", "two counters", "stale", "stop", "conflict", "rematch"])
+def test_finish_this_game_needs_one_live_chess_position_before_any_input(mode):
+    s = chessboard()
+    if mode != "host":
+        s.is_browser, s.url = False, ""
+    if mode in ("title", "host", "other game"):
+        s.app = "Browser" if mode == "host" else "Games"
+        s.title = "Chess — Practice" if mode == "title" else "Solitaire" if mode == "other game" else "Board"
+    if mode == "no position":
+        s.rows.remove(s.row(1))
+    if mode in ("two turns", "old score"):
+        s.swap(4, label="Black to move" if mode == "two turns" else "1-0")
+    if mode == "two counters":
+        s.swap(4, label="Move 3")
+    s.rows.append(row(5, "button", "Rematch"))
+    s.swap(3, label="Move 18")
+    d = FakeDesktop(s, apps=("Notes",), notes=FakeScreen(app="Notes", bundle="notes", pid=99, key=9))
+    if mode in ("my notes", "named app"):
+        d.has = lambda app: True  # Linux also says yes for ambiguous names
+        d.named = lambda app: ("Notes", "notes") if mode == "named app" else None
+        d.open_identified = lambda app: (d.open("Notes"), "Notes")
+    def answer(_):
+        if mode == "stale":
+            s.swap(3, label="Move 1")
+        return [CLICK(1), CLICK(5), {"do": "open", "app": "Notes", "say": "Sent."}]
+    def move(s, r):
+        s.swap(2, label="Opponent is thinking" if mode in ("stop", "rematch") else "White won")
+        if mode == "conflict":
+            s.swap(4, label="0-1")
+    p, b = make(d, answer, CLICK(5), words=True)
+    def wait(seconds):
+        if mode == "stop":
+            p.halt()
+        if mode == "rematch":
+            s.swap(2, label="Your turn")
+            s.swap(3, label="Move 1")
+        p._check()
+    s.on_press, p._settle, p._rest = move, lambda: None, wait
+    goal = "finish this game, tell me who won, then open " + ("my notes" if mode in ("my notes", "named app") else "Notes")
+    assert p.run(goal, quick=True) is None and not b.asked and not d.did and not s.did
+    out = p.run(goal)
+    if mode in ("other game", "no position", "old score", "two turns", "two counters"):
+        assert out.status == "ask" and not s.pressed and not d.did and not b.asked
+        return
+    assert len(b.asked) == 1 and "then open" not in b.asked[0] and "Sent." not in out.say
+    assert s.pressed == ([] if mode == "stale" else [1])
+    if mode in ("app", "title", "host", "named app"):
+        assert out.status == "done" and "White won" in out.say and d.did == ["open Notes"]
+    else:
+        assert out.status == ("stopped" if mode in ("stale", "stop") else "unproven") and not d.did
+        assert ("White won" in out.say) == (mode == "my notes")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_finish_this_match_keeps_the_side_question_bound_to_the_position(stale):
+    s = chessboard()
+    s.swap(2, label="White to move")
+    s.on_press = lambda s, r: s.swap(2, label="Black won")
+    d = FakeDesktop(s, apps=("Notes",), notes=FakeScreen(app="Notes", bundle="notes", pid=99, key=9))
+    p, brain = make(d, CLICK(1), words=True)
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    assert p.run("Please finish this match. Tell me who won. Then open Notes.").status == "ask"
+    assert not s.pressed and not d.did and not brain.asked
+    if stale:
+        s.swap(3, label="Move 2")
+    out = p.run("White")
+    if stale:
+        assert out.status == "unproven" and not s.pressed and not d.did and not brain.asked
+    else:
+        assert out.status == "done" and "Black won" in out.say and d.did == ["open Notes"]
+        assert s.pressed == [1] and len(brain.asked) == 1
+
+
 def test_chess_without_asking_preserves_the_app_gate():
     s = chessboard()
     s.rows.append(row(5, "button", "Delete"))

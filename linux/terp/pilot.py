@@ -509,8 +509,9 @@ class Pilot:
                 self._guests.add(self._job)
                 self._draft = None                                  # what the user dictated is not for another program to erase
         talk, draft = [] if guest else list(talk), None if guest else self._draft
-        after = chess_game.after_report(goal) if self._direct and not typing else None
-        if after and quick:
+        current = chess_game.current_report(goal) if self._direct and not typing else None
+        after = chess_game.after_report(current or goal) if self._direct and not typing else None
+        if (after or current) and quick:
             return None
         self._reset(after[0] if after else goal, talk, more)
         if self.halted:
@@ -522,6 +523,17 @@ class Pilot:
                 return None if quick else self._paused_type(*typing)
             if shut:
                 return self._close_opened(opened if self._direct else None, epoch)
+            if current:
+                # “This game” grants no permission to find or launch a game.
+                # Bind the native position through the first input or side reply.
+                s = self._front()
+                if (after and s and not isinstance(s, (Whole, Veil)) and not hasattr(s, "bare")
+                        and self._reads(s) and self._in_front(s)):
+                    self._side_board = self._chess_stamp(s, chess_game.Board(s, None))
+                self._check()
+                if not self._side_board:
+                    return self._finish("ask", "Which game do you mean? I couldn't verify a live chess position.")
+                goal = current
             if (not work and (reply := SIDE_REPLY.fullmatch(flat(goal)))
                     and (question or self._side_context or self._chess_advice or not self._direct
                          or not (self._last_goal or talk)
@@ -579,6 +591,12 @@ class Pilot:
         self._check()
         if not self._game or not self._game.result_verified or self._game.target is None:
             return self._finish("unproven", "I couldn't verify the result. I left the next app alone.")
+        # “My notes” can also mean a folder or several apps. has() alone
+        # accepts both, so require a named app before attempting to open it.
+        if app.casefold().startswith("my "):
+            named = getattr(self.desktop, "named", None)
+            if not named or not named(app):
+                return self._finish("unproven", result.say + " Which app did you want me to open?")
         if not app or not self.desktop.has(app):
             return self._finish("unproven", result.say + " I couldn't verify which app to open.")
         self._opened_app = None
@@ -2370,12 +2388,12 @@ class Pilot:
 
     @staticmethod
     def _chess_stamp(s: Screen, board: chess_game.Board) -> bytes | None:
-        """A single visible color turn and the position it belongs to. Keep no window text."""
+        """One live turn and the position it belongs to. Keep no window text."""
         if (s.partial or s.dialog is not None or s.is_browser and not s.url or board.results
-                or board.ours or board.theirs or len(board.colors) != 1
+                or len(board.turns) != 1 or len({n for n, _ in board.counters}) > 1
                 or not chess_game.CHESS.search(f"{s.title} {s.host} {s.app}")):
             return None
-        color, turn = board.colors[0]
+        color, turn = board.colors[0] if board.colors else ("ours" if board.ours else "theirs", board.turns[0])
         if any(not at.near(turn) for _, at in board.counters + board.history + board.table):
             return None
         # The read-only AT-SPI twin allocates its own row numbers. Bind the
@@ -2626,17 +2644,17 @@ class Pilot:
             board = chess_game.Board(s, None) if native and self._reads(s) else None
             self._check()
             stamp = self._chess_stamp(s, board) if board and self._in_front(s) else None
-            if side:
+            if side or self._side_board:
                 if not stamp or stamp != self._side_board:
                     return self._finish("unproven", "I couldn't confirm the same chess position. Please ask again with the side.")
                 game.pin(s)
-            elif stamp:
+            if not side and stamp and board.colors:
                 with self.lock:
                     self._check()
                     self._side_question = time.time(), time.monotonic() + 30, stamp
                 self.screen = None
                 return self._finish("ask", SIDE_PROMPT)
-            elif board and board.colors and not (board.ours or board.theirs):
+            elif not side and board and board.colors and not (board.ours or board.theirs):
                 return self._finish("unproven", "I couldn't verify one live position. Please ask again with the side.")
         count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
         if count is not None:

@@ -461,6 +461,15 @@ def proposed_move(reply: str) -> str:
 
 REPORT_OPEN = re.compile(rf"(?P<game>.+?{JOIN}(?:please )?{REPORT}(?: now)?)[.!?;,]? "
                          r"(?:and )?then (?:please )?(?:open|launch) (?P<app>.+?)\.?", re.I)
+CURRENT = re.compile(rf"^(?:(?:please|can you|could you|would you|i want you to) )*finish this (?:game|match)"
+                     rf"(?={JOIN}(?:please )?{REPORT}\b)", re.I)
+
+
+def current_report(goal: str) -> str | None:
+    """A candidate only. The caller must independently verify a live chess position."""
+    line = flat(goal)
+    if len(line) <= 1200 and (lead := CURRENT.match(line)) and REPORT_OPEN.fullmatch(line):
+        return line[:lead.end()] + " of chess" + line[lead.end():]
 
 
 def after_report(goal: str) -> tuple[str, str] | None:
