@@ -33,6 +33,9 @@ import Testing
         "Search for Project Canary in File Explorer",
         "Search for Project Canary in my OneDrive folder",
         "Search for rent in my notes on Google",
+        "Search in the search box for Project Canary in my notebooks",
+        "Search for songs from my notebook on YouTube",
+        "Search for songs from the Project Canary notebook on YouTube",
         "Search for 'Project Canary' in my notes",
         "Search for ‘Project Canary’ in Finder on Google",
         "Search for rent in our databases on YouTube",
@@ -82,7 +85,7 @@ import Testing
         #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
     }
 
-    @Test(arguments: ["indexing in databases", "lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
+    @Test(arguments: ["songs from The Notebook", "indexing in databases", "lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
     func anOrdinaryTopicCanStillChooseADestinationAtTheEnd(_ words: String) async {
         let goal = "Search for " + words + " on YouTube"
         let url = "https://www.youtube.com/results?search_query=" + Reflexes.query(words)
@@ -92,6 +95,14 @@ import Testing
         let result = await p.run(goal, direct: true)
         #expect(result?.status == .done && desk.did == ["go " + url])
         #expect(b.asked.isEmpty && s.did.isEmpty)
+    }
+
+    @Test func aNamedSearchBoxCanReceiveABareCategory() {
+        let goal = "Search in the search box for notebooks"
+        let s = page("box")
+        #expect(reflex(goal, s) == .search(s.rows[0], "notebooks", "https://www.youtube.com/results?search_query=notebooks"))
+        #expect(reflex(goal, page("site")) == nil)
+        #expect(reflex(goal, page("default")) == nil)
     }
 
     @Test(arguments: ["history of Rome", "saved notes"])
