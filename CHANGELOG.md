@@ -8,20 +8,15 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### New
 
-- **The window in front.** Try this without a model: "Maximise the current window" or "Minimize the active window."
-- **Windows folders without a model.** Try this: "Open my Downloads folder" or "Show me my Pictures folder."
-- **Screen brightness without a model.** Try this: "Make my screen a little brighter" or "Make the screen a bit dimmer."
-- **Reading aloud.** "Read this web page aloud" and "Read out loud the whole article" work without a model.
+- **More short commands that need no model.** For your Windows folders, for the brightness of the screen, to make the current window bigger or smaller, and to have a web page read aloud. With a calendar connected, also for whether you are free. Try this: "Open my Downloads folder."
 - **Point while you talk.** "This", "these three" and "there" mean what your mouse was on at that word. It outlines what it understood first, and asks when two things are equally near. Try this: "Put this there."
 - **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
 - **Captions on anything that plays.** Small white lines at the bottom of the screen, made on your PC, also translated into English. They stay until you stop them or it goes quiet. "Hear what the PC plays" has to be on in Settings. Try this: "Put captions on this video."
 - **Your own names for apps, and the apps you prefer.** Tell it once, and "my editor" or "my music app" opens without a model. Try this: "Remember that when I say the studio I mean OBS."
-- **Checking your calendar.** With your calendar connected, it needs no model any more when you ask it to check whether you are free tomorrow.
 - **Try your own spellings on a sentence.** In the settings, under Your words, before you save them. Try this: "Open your settings."
 - **It notices what you ask for again and again,** such as the same app at nine on four days, and has a routine or a time for it ready when you ask. It never brings it up and never does it by itself. It keeps counts on your PC for 30 days, and "stop noticing" deletes them. Try this: "What have you noticed?"
 - **Ask about one thing it knows, or erase just that.** One question shows every note that would go. The Memory page has a search. Try this: "What do you know about my dog?"
 - **It presses what moves.** One target after another as they appear, without a model. Try this: "Press the green ones, not the red ones."
-- **Things to try.** Ask "What can you help me with?" and it gives examples for the window in front without a model.
 - **Firefox, and browsers made from it.** From about version 143 on. Tabs, pages, forms, web mail, dragging, videos and reading along work much as they do in Chrome, also while Firefox lies behind another window. What is missing there is under Known gaps. Try this: "Go to the tab with my mail."
 - **Your terminals.** It types into Git Bash and into the Windows Terminal tab you see while you work in another window, and shows you the text first. Never into vim, less or a question for a password. Try this: "Paste that into the terminal."
 - **Drag and drop that arrives.** It holds on until the page shows the thing over its target, also when that is far down the list, and tells you where it really ended up. Try this: "Put the film card under Doing."
