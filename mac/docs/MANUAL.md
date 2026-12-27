@@ -197,8 +197,9 @@ Terp does not dictate into password fields, terminals or private windows.
 
 ## Other languages
 
-Settings, **Language**: English, German, Spanish, French, Portuguese or Italian. Terp then listens in that language, understands the everyday commands in it ("Öffne YouTube", "Pon un temporizador de diez minutos"), and the brain
-answers in it. A yes counts only in that language; "stop" works in all of them. Most of the tables above, the questions and the Settings window are in English only.
+In Settings under **Language**, choose English, German, Spanish, French, Portuguese, Italian or Mandarin (Simplified Chinese). Terp listens for everyday commands in that language ("Öffne YouTube", "Pon un temporizador de diez minutos") and the brain answers in it. A yes counts only in that language. "Stop" works in all of them. Most of the tables above, the questions and the Settings window are in English only.
+
+For Mandarin, choose **普通话（简体中文）**. Apple speech recognition needs the Mandarin speech model on your Mac. Try **打开计算器** to open Calculator. When Terp asks for confirmation, review the action, then say **确认** to approve or **取消** to decline.
 
 ## Other agents and links
 

@@ -43,6 +43,32 @@ public enum Words {
         let said = joined(text)
         return (said.hasPrefix("and ") && joined(repeatedAnd.replace(text, "")) == "and stop") || stop.full(said) != nil
     }
+    /// Clear requests to stop, without matching a negation or a sentence that only mentions stopping.
+    private static let stopLead = #"(?:(?:oh|no|wait|okay|ok|hey|terp(?: ?pilot)?|please|just|whoa|yo) )*"#
+    private static let stopRequest = Rule(
+        #"^"# + stopLead + #"(?:"# +
+        #"(?:that(?:'?s| is| was) )?(?:the )?wrong (?:window|one|thing|app|tab|screen|field|button|page|file|item|place) (?:and |just |please |so )*stop"# +
+        #"|(?:i (?:said|told you|asked you)(?: to)?|i (?:wanted|needed|want|need) you to|i(?:'?ve| have) told you to|did(?:n'?t i| i not) (?:tell|told|ask|asked) you to|(?:can|could|would|will) you|you can)(?: (?:please|just|now))* stop"# +
+        #")"# +
+        #"(?: (?:it|that|this|please|now|right now|right away|at once|immediately|for now|already|thanks|thank you|terp(?: ?pilot)?))*$"#,
+        .caseInsensitive
+    )
+    private static let stopStatement = Rule(
+        #"^"# + stopLead + #"(?:that(?:'?ll| will) do(?: (?:please|thanks|thank you|terp(?: ?pilot)?))*|scrap (?:that|this|it)(?: (?:please|now|already|for now|thanks|thank you|terp(?: ?pilot)?))*)$"#,
+        .caseInsensitive
+    )
+    // Keep apostrophes within contractions such as “that’ll” and “didn't”.
+    // Joining the words first would lose the distinction between a request and a quotation.
+    private static let quotedStop = Rule(#"["“”„‟«»‹›「」『』＂`]|(?<!\p{L})['‘’]|['‘’](?!\p{L})"#)
+    /// A stop or a clear request to stop while a job is running. `spoken` is Terp's own speech, so its echo does not interrupt it.
+    public static func isStopRequest(_ text: String, hearing spoken: String? = nil) -> Bool {
+        if isStop(text) { return true }
+        let said = joined(text)
+        guard !quotedStop.has(text),
+              stopRequest.full(said) != nil || (!text.contains("?") && !text.contains("？") && stopStatement.full(said) != nil) else { return false }
+        if let spoken, !spoken.isEmpty, joined(spoken).contains(said) { return false }
+        return true
+    }
 
     private static let enough = Rule(#"(?:(?:ok|okay|alright|all right|yeah|yep|terp ?pilot|terp|right|perfect|nice|cool|and|just|you can|please) )*(?:stop (?:the )?scroll(?:ing)?|stop there|(?:right )?there|that's (?:good|enough|fine|it|perfect)|enough|hold it|hold up|pause|pause it|pause (?:the )?scroll(?:ing)?|wait|good|quit scrolling|don't scroll)(?: (?:please|now|there|terp ?pilot|terp|for now|thanks|thank you))*"#)
     /// While a page scrolls by itself, more words end it.
@@ -178,11 +204,13 @@ public enum Words {
     private static let tiny: Set<String> = ["hi", "no", "ok", "up", "go", "on", "in", "so", "do", "yo", "ya", "me", "we", "it", "ai", "tv", "pc", "hm", "x"]
     private static let hums = Rule(#"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+"#)
     // Use the same boundaries as the complete shortcuts. "Write play a" is dictation.
-    private enum Missing { case down, song, artist }
+    private enum Missing { case down, music, song, artist, duration }
     private static func missing(_ t: String) -> Missing? {
         if t.hasSuffix("shut it"), Pilot.quitsOpenedApp(t + " down") { return .down }
+        if t.hasSuffix(" me"), Reflexes.wantsSong(t + " a song") { return .music }
         if t.hasSuffix(" a"), Reflexes.wantsSong(t + " song") { return .song }
         if t.hasSuffix(" by"), Reflexes.wantsSong(String(t.dropLast(3))) { return .artist }
+        if t.contains("timer "), Reflexes.awaitingDuration(t), verdict(t) != false { return .duration }
         return nil
     }
 
@@ -240,20 +268,20 @@ public enum Words {
     /// Keep the last “and” with its punctuation. Never eat a quoted word.
     private static let repeatedAnd = Rule(#"^\s*(?:and"# + joinGap + #"+)+(?=and\b)"#, .caseInsensitive)
     private static let connector = Rule(#"^\W*(?:and|to)\W+"#, .caseInsensitive)
-    private static func once(_ begun: String, _ rest: String) -> String? {
+    private static func once(_ begun: String, _ rest: String, duration: Bool = false) -> String? {
         let trim = begun.trimmingCharacters(in: CharacterSet(charactersIn: " .,;:…!?"))
         let first = joined(begun)
+        guard let word = first.split(separator: " ").last.map(String.init),
+              duration || first.hasSuffix(" and") || first.hasSuffix(" to") else { return nil }
         let next = first.hasSuffix(" and") ? repeatedAnd.replace(rest, "") : rest
         let cleanRest = joined(next)
-        for word in ["to", "and"] where first.hasSuffix(" " + word) {
-            if cleanRest == word { return trim }
-            if cleanRest.hasPrefix(word + " ") {
-                // Keep punctuation inside the new segment for separatedRequest.
-                if startsOver(next, after: first, repeated: true) { return rest }
-                return String(trim.dropLast(word.count)) + next.flat
-            }
-        }
-        return nil
+        if cleanRest == word { return trim }
+        guard cleanRest.hasPrefix(word + " ") else { return nil }
+        if duration {
+            guard Reflexes.startsDuration(String(cleanRest.dropFirst(word.count + 1))) else { return rest }
+        } else if startsOver(next, after: first, repeated: true) { return rest }
+        // Keep punctuation inside the new segment for separatedRequest.
+        return String(trim.dropLast(word.count)) + next.flat
     }
     /// "Open", a pause, "the browser": one request. "I want you to", a pause, "open Excel": one request too. What begins anew stands by itself.
     public static func whole(_ begun: String, _ rest: String) -> String {
@@ -262,11 +290,30 @@ public enum Words {
         if let part = missing(first) {
             // Keep the whole tail, including any condition or different destination.
             let word = cleanRest.split(separator: " ").first
+            var namedTitle = false
             switch part {
             case .down: guard word == "down" else { return rest }
             case .song: guard word == "song" || word == "track" else { return rest }
+            case .duration:
+                // “Ten minute timer for pasta” is already a request, not just a duration.
+                if Reflexes.clock(Reflexes.plain(rest)) != nil { return rest }
+                if let joined = once(begun, rest, duration: true) { return joined }
+                guard Reflexes.startsDuration(cleanRest) else { return rest }
+            case .music:
+                let subject = cleanRest.split(separator: " ").prefix(2).joined(separator: " ")
+                if subject == "a" || Reflexes.wantsSong(first + " " + subject) { break }
+                let music = MusicKnack(), request = trim + " " + rest.flat
+                guard let song = music.asked(Reflexes.plain(request), request), song["act"] == "play",
+                      music.asked(Reflexes.plain(rest), rest) == nil else { return rest }
+                // A named artist or service can disambiguate a question-shaped
+                // title. A standalone music command above always takes priority.
+                namedTitle = explicitTitle(song, in: rest)
+                fallthrough       // a title, like an artist, must not take over a new command
             case .artist:
-                guard !cleanRest.isEmpty, anew.start(cleanRest) == nil, restartsLeadIn.start(cleanRest) == nil,
+                // “Recommend some jazz” can look like a title when prefixed with “play me”.
+                let tail = Reflexes.civil(rest)
+                guard !cleanRest.isEmpty, restartsLeadIn.start(cleanRest) == nil, advice.start(tail) == nil,
+                      namedTitle || (anew.start(cleanRest) == nil && asks.start(tail) == nil),
                       verdict(rest) == nil, !isGoodbye(rest), !Pilot.quitsOpenedApp(rest),
                       !Reflexes.wantsSong(rest), !Reflexes.shaped(rest) else { return rest }
             }
@@ -352,6 +399,20 @@ public enum Words {
     // MARK: does it ask for an answer
 
     private static let polite = Rule(#"^\W*(?:(?:hey|terp|ok|okay|and|so)\W+)*(?:can|could|would|will) you\b"#, .caseInsensitive)
+    // An artist or service alone is not evidence of a title. “How much
+    // does Premium cost on Spotify” is still a question without punctuation.
+    // In an ambiguous continuation require an actual title in the transcript.
+    private static let titleQuestion = Rule(#"^(?:do i|did|is there|are there|what|which|who|where|when|why|how)\b"#)
+    private static func explicitTitle(_ song: [String: String], in text: String) -> Bool {
+        guard song["by"] != nil || song["on"] != nil, let name = song["what"],
+              titleQuestion.start(joined(text)) != nil, !text.flat.hasSuffix("?") else { return false }
+        let title = name.split(whereSeparator: \.isWhitespace)
+        guard title.count > 1, title.last?.first?.isUppercase == true else { return false }
+        return title.dropFirst().allSatisfy { word in
+            word.first?.isUppercase == true || ["a", "an", "the", "of", "to", "and", "in", "on", "for"].contains(String(word))
+        }
+    }
+    private static let advice = Rule(#"(?:recommend|suggest|propose)\b"#)
     private static let asks = Rule(#"\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"#, .caseInsensitive)
     /// Is part of the request something to be told, or only something to be done?
     public static func wantsWords(_ text: String) -> Bool { text.contains("?") && !polite.has(text) || asks.has(text) }

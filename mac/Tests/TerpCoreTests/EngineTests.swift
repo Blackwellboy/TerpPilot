@@ -6,6 +6,7 @@ import Testing
 // A window of plain values, a desktop with that one window, and a brain that writes what the test gives it.
 
 final class Fake: Screen {
+    var ownerPID: pid_t? = 1
     var app = "Notes", bundle = "test.notes", title = "Draft", url = "", key = 1, rows: [Row], isBrowser = false, frame = CGRect(x: 0, y: 0, width: 800, height: 600)
     var did: [String] = [], at: Int?, menus: [[String]] = [], commands: [String: String] = [:], dialog: [String]?, partial = false
     func command(_ c: Chord) -> [String]? { commands.first { Chord($0.key) == c }?.value.components(separatedBy: "/") }
@@ -15,6 +16,10 @@ final class Fake: Screen {
     var cover: Shut?
     var onRead: (Fake) -> Void = { _ in }
     func read() throws { if isClosed { throw Closed.no }; onRead(self) }
+    var onNativeTabs: (Fake) throws -> [Row]? = { _ in nil }
+    func readNativeTabs() throws -> [Row]? { try onNativeTabs(self) }
+    var onReadAll: (Fake) -> Void = { _ in }
+    func readAll() throws { try read(); onReadAll(self) }
     var pressed: [Int] = [], failing: Error?
     func press(_ r: Row) throws { if let failing { throw failing }; did.append("press \(r.label)"); pressed.append(r.id); onPress(self, r) }
     // A row may still show the prefix from the scan while a live AX read already sees another value.
@@ -54,7 +59,7 @@ final class Fake: Screen {
     func focused() -> Row? { row(at) }
     func window(_ a: String) throws { did.append("window \(a)"); if stuck { throw Trouble("this window stays where it is") }; place = CGRect(x: a.hasPrefix("left") ? 0 : 500, y: 0, width: 500, height: 600) }
 }
-final class Desk: Desktop {
+final class Desk: WatchDesktop {
     let s: Fake?; var apps: Set<String> = ["calculator", "music"], did: [String] = []
     var others: [String: Fake] = [:], front: Fake?
     init(_ s: Fake?) { self.s = s }
@@ -62,9 +67,34 @@ final class Desk: Desktop {
     var all: Screen?
     func whole(_ n: Int) throws -> Screen { guard let all else { throw Trouble("no") }; return all }
     func current() -> Screen? { front ?? s }
-    func windows() -> [WindowInfo] { [] }
-    func view(_ n: Int) throws -> Screen { s! }
-    func open(_ a: String) throws -> Screen { did.append("open \(a)"); return s! }
+    var possible: [Fake] = []
+    func windows() -> [WindowInfo] {
+        possible.map { WindowInfo(number: $0.key, app: $0.app, title: $0.title, current: $0.key == current()?.key) }
+    }
+    func peek(_ n: Int) throws -> Screen {
+        guard let target = possible.first(where: { $0.key == n }) else { throw Trouble("no such window") }
+        return target
+    }
+    func view(_ n: Int) throws -> Screen {
+        if possible.isEmpty { return s! }
+        guard let target = possible.first(where: { $0.key == n }) else { throw Trouble("no such window") }
+        did.append("window \(n)"); front = target
+        return target
+    }
+    var onOpen: ((String) throws -> Screen)?
+    var invalidWindows = Set<Int>(), exactApps: [String: (bundle: String, pid: pid_t)] = [:]
+    func confirmedClosed(_ screen: Screen) -> Bool { invalidWindows.contains(screen.key) }
+    func owner(of screen: Screen) -> pid_t? { (screen as? Fake)?.ownerPID }
+    func openExact(_ name: String) throws -> ExactLaunch {
+        guard let exact = exactApps[name] else { throw Trouble("no unique match") }
+        return ExactLaunch(window: try open(name), bundle: exact.bundle, pid: exact.pid)
+    }
+    var failsToOpen = false
+    func open(_ a: String) throws -> Screen {
+        did.append("open \(a)")
+        if failsToOpen { throw Trouble("could not open \(a)") }
+        return try onOpen?(a) ?? s!
+    }
     func openChrome() throws -> Screen {
         did.append("open Chrome")
         guard let chrome = others["chrome"] else { throw Trouble("Chrome is unavailable") }
@@ -73,7 +103,22 @@ final class Desk: Desktop {
     }
     func go(_ u: String, from: Screen?) throws -> Screen { did.append("go \(u)"); return s! }
     func has(_ a: String) -> Bool { apps.contains(a) }
-    func isRunning(_ a: String) -> Bool { a == "music" || (apps.contains("chrome") && ["chrome", "google chrome"].contains(a)) }
+    func named(_ name: String) -> (name: String, bundle: String)? {
+        guard apps.contains(name) else { return nil }
+        switch name {
+        case "music": return ("Music", "com.apple.Music")
+        case "chrome": return ("Google Chrome", "com.google.Chrome")
+        case "settings": return ("System Settings", "com.apple.systempreferences")
+        case "home": return ("Home", "com.apple.Home")
+        case "music now": return ("Music Now", "test.music.now")
+        case "apple music": return ("Apple Music", "test.web.music")
+        default: return nil
+        }
+    }
+    func isRunning(_ a: String) -> Bool {
+        a == "music" || (apps.contains("chrome") && ["chrome", "google chrome"].contains(a))
+            || (apps.contains("home") && a == "home")
+    }
     func quit(_ a: String) throws { did.append("quit \(a)") }
 }
 final class Script: Brain, @unchecked Sendable {
@@ -96,6 +141,136 @@ func calm() async {
 func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory.appendingPathComponent("terp-test-\(UUID().uuidString)")) }
 
 @Suite struct PausesAndFollowUps {
+    private final class Requests: Services {
+        var steps: [Step] = []
+        func serve(_ step: Step, _ screen: Screen?) throws -> String { steps.append(step); return "" }
+        func facts() -> String { "" }
+    }
+
+    @Test func twoPausesBeforeASongOrADuration() async throws {
+        let at = Date()
+        for (lead, middle, tail, whole, action, key, value) in [
+            ("Can you?", "play me", "a song", "Can you play me a song", "pc", "act", "play song"),
+            ("Can you", "play me", "Blue Train by John Coltrane", "Can you play me Blue Train by John Coltrane", "music", "what", "Blue Train"),
+            ("Can you", "make a timer for", "ten minutes", "Can you make a timer for ten minutes", "timer", "seconds", "600"),
+            ("How about", "a timer for", "ten minutes", "How about a timer for ten minutes", "timer", "seconds", "600"),
+            ("I want you", "to set a timer for", "half an hour", "I want you to set a timer for half an hour", "timer", "seconds", "1800")
+        ] {
+            var pending = Words.Beginning()
+            let start = pending.take(lead, listening: true, at: at)
+            let next = pending.take(middle, listening: true, at: at.addingTimeInterval(3))
+            #expect(start == nil && next == nil && pending.waiting(at: at.addingTimeInterval(6)))
+            let result = pending.take(tail, listening: true, at: at.addingTimeInterval(6))
+            let command = try #require(result)
+            #expect(command == whole && !pending.waiting(at: at.addingTimeInterval(6)))
+            let services = Requests(), (p, brain) = pilot(Desk(Fake([])), [], services)
+            let outcome = await p.run(command)
+            #expect(outcome?.status == .done && brain.asked.isEmpty)
+            #expect(services.steps.count == 1 && services.steps.first?.act == action && services.steps.first?.string(key) == value)
+            if action == "music" {
+                #expect(services.steps.first?.string("by") == "John Coltrane")
+                #expect(services.steps.first?.string("act") == "play")
+                #expect(!Reflexes.shaped(command))
+            }
+        }
+    }
+
+    @Test func aPauseBeforeTheDurationKeepsTheEntireTimer() throws {
+        for verb in ["Set", "Start", "Make", "Put on", "Give me", "Add", "Create"] {
+            let head = verb + " a timer for", tail = "ten minutes for Minute Rice"
+            var pending = Words.Beginning()
+            let held = pending.take(head, listening: true)
+            let result = pending.take(tail, listening: true)
+            let whole = try #require(result)
+            #expect(held == nil && whole == head + " " + tail)
+            let timer = try #require(Reflexes.clock(Reflexes.plain(whole)))
+            #expect(timer.seconds == 600 && timer.what == "minute rice")
+        }
+        for tail in ["ten minutes in two hours", "ten minutes tomorrow", "ten minutes at seven", "ten minutes if I leave"] {
+            let whole = Words.whole("Set a timer for", tail)
+            #expect(whole == "Set a timer for " + tail)
+            #expect(Reflexes.clock(Reflexes.plain(whole)) == nil)
+        }
+    }
+
+    @Test func aRepeatedTimerLinkOrAReplacement() throws {
+        for (head, tail, expected, label) in [
+            ("Set a timer to", "to ten minutes", "Set a timer to ten minutes", ""),
+            ("Set a timer for", "for ten minutes for Minute Rice", "Set a timer for ten minutes for Minute Rice", "minute rice"),
+            ("Start a timer of", "of ten minutes", "Start a timer of ten minutes", ""),
+            ("Make a timer for", "Ten minute timer for pasta", "Ten minute timer for pasta", "pasta"),
+            ("Set a timer to", "A ten minute timer named tea", "A ten minute timer named tea", "tea")
+        ] {
+            var pending = Words.Beginning()
+            let held = pending.take(head, listening: true)
+            let result = pending.take(tail, listening: true)
+            let request = try #require(result)
+            #expect(held == nil && request == expected && !pending.waiting())
+            let timer = try #require(Reflexes.clock(Reflexes.plain(request)))
+            #expect(timer.seconds == 600 && timer.what == label)
+        }
+        let later = Words.whole("Set a timer to", "to ten minutes tomorrow")
+        #expect(later == "Set a timer to ten minutes tomorrow" && Reflexes.clock(Reflexes.plain(later)) == nil)
+        #expect(Words.whole("Set a timer to", "to open Notes") == "to open Notes")
+    }
+
+    @Test func aSongTitleCanStartLikeAQuestion() throws {
+        for (tail, title) in [("Do I Wanna Know on Spotify", "Do I Wanna Know"),
+                              ("What Is Love by Haddaway", "What Is Love")] {
+            var pending = Words.Beginning()
+            let head = pending.take("Can you play me", listening: true)
+            let result = pending.take(tail, listening: true)
+            let request = try #require(result)
+            #expect(head == nil && request == "Can you play me " + tail)
+            let song = try #require(MusicKnack().asked(Reflexes.plain(request), request))
+            #expect(song["act"] == "play" && song["what"] == title)
+        }
+        for next in ["What's playing on Spotify", "Recommend some jazz on Spotify", "Stop",
+                     "How do I find podcasts on Spotify", "Do I need a subscription on Spotify?",
+                     "What songs were written by Taylor Swift?", "How much does Premium cost on Spotify",
+                     "What songs were written by Taylor Swift", "Where do I find my playlists on Spotify",
+                     "Explain Spotify", "What time is it", "Open Notes", "Play a song on Spotify"] {
+            #expect(Words.whole("Can you play me", next) == next)
+        }
+    }
+
+    @Test func musicAdviceIsNotATitleOrArtist() {
+        for head in ["Can you play me", "Play a song by"] {
+            for rest in ["Recommend some jazz", "Please suggest some blues", "Propose a song", "Explain jazz"] {
+                var pending = Words.Beginning()
+                let held = pending.take(head, listening: true)
+                let result = pending.take(rest, listening: true)
+                #expect(held == nil && result == rest && !pending.waiting(), "\(head) / \(rest)")
+                #expect(reflex(result ?? "") == nil)
+            }
+        }
+        #expect(Words.whole("Can you play me", "some jazz") == "Can you play me some jazz")
+        #expect(Words.whole("Play a song by", "The Who") == "Play a song by The Who")
+    }
+
+    @Test func aMissingObjectCannotTakeOverANewIntent() {
+        for head in ["Can you play me", "How about a timer for"] {
+            for next in ["Stop", "Cancel", "Open Notes", "Play a song", "Set a timer for two minutes", "Type ten minutes"] {
+                var pending = Words.Beginning()
+                let held = pending.take(head, listening: true)
+                let result = pending.take(next, listening: true)
+                #expect(held == nil && result == next && !pending.waiting(), "\(head) / \(next)")
+            }
+        }
+        for text in ["Play", "Click Play", "Type play me", "Write set a timer for", "Write a timer for",
+                     "Stop the timer for", "Cancel a timer for", "Don't make a timer for", "What is the timer for?"] {
+            #expect(Words.stump(text) == nil, "\(text)")
+        }
+        for text in ["Type Blue Train by John Coltrane", "Play Blue Train by John Coltrane", "Listen to Blue Train by John Coltrane",
+                     "Cancel", "Stop", "Never mind"] {
+            #expect(Words.whole("Can you play me", text) == text)
+        }
+        let song = Words.whole("Can you play me", "a song by Alice")
+        #expect(song == "Can you play me a song by Alice" && !Reflexes.wantsSong(song))
+        let later = Words.whole("How about a timer for", "ten minutes when I get back")
+        #expect(later == "How about a timer for ten minutes when I get back" && Reflexes.clock(Reflexes.plain(later)) == nil)
+    }
+
     @Test func multiplePausesStillUseTheLocalCommands() async throws {
         var pending = Words.Beginning()
         let lead = pending.take("I want you", listening: true)
@@ -259,6 +434,128 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(b.asked.isEmpty)
     }
 
+    @Test func oneReceiptCanOpenAndQuitOnlyTheNamedApp() async {
+        for goal in ["Go to Apple Music and shut it down", "Go to Apple Music. And shut it down.",
+                     "Go to Apple Music Shut it down", "Open the Apple Music app and shut it down",
+                     "Please open Music, then shut it down!", "Launch Apple Music. Shut it down.",
+                     "Open Music and shut it down", "Open the Music app and shut it down",
+                     "Open Music please, then shut it down", "Go to Apple Music thanks and shut it down",
+                     "Open the Music app for me and shut it down"] {
+            let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+            let d = Desk(s), (p, brain) = pilot(d, [])
+            let preview = await p.run(goal, quick: true, direct: true)
+            #expect(preview == nil && d.did.isEmpty)
+            let done = await p.run(goal, direct: true)
+            #expect(done?.status == .done && done?.usedModel == false)
+            #expect(done?.plannerCalls == 0 && done?.modelCalls == 0)
+            #expect(d.did == ["open music", "quit music"])
+            let again = await p.run("and shut it down")
+            #expect(again?.status == .ask && d.did.count == 2 && brain.asked.isEmpty)
+        }
+        let s = Fake([]); s.app = "Google Chrome"; s.bundle = "com.google.Chrome"
+        let d = Desk(s), (p, brain) = pilot(d, []); d.apps.insert("chrome")
+        let done = await p.run("Open Chrome and then shut it down", direct: true)
+        #expect(done?.status == .done && d.did == ["open chrome", "quit google chrome"] && brain.asked.isEmpty)
+    }
+
+    @Test func joinedQuitCannotTurnAControlIntoAnApp() async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Settings", web: true)])
+        s.isBrowser = true; s.app = "Safari"; s.bundle = "com.apple.Safari"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        d.apps.insert("settings")
+        let single = Reflexes.find("Open Settings", screen: s, desktop: d) { s.rows }
+        #expect(single == .click(s.rows[0]))
+        for request in ["Open Settings and shut it down", "Open Settings Shut it down"] {
+            let result = await p.run(request, direct: true)
+            #expect(result?.status == .ask)
+        }
+        #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func joinedQuitCannotDiscardPartOfTheOpeningCommand() async {
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        for goal in ["Open Apple Music in Chrome and shut it down", "Open Music in Safari and shut it down",
+                     "Open Safari open Music and shut it down", "Go to Safari go to Music and shut it down",
+                     "Open Music tab and shut it down", "Open Apple Music website and shut it down",
+                     "Open Music in Safari please, then shut it down", "Open Safari open Music please and shut it down"] {
+            let preview = await p.run(goal, quick: true, direct: true)
+            #expect(preview == nil)
+            let answer = await p.run(goal, direct: true)
+            #expect(answer?.status == .ask && answer?.usedModel == false)
+        }
+        #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func aLongerInstalledNameCannotBeDiscardedAsPoliteness() async {
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        d.apps.formUnion(["music now", "apple music"])
+        for goal in ["Open Music Now and shut it down", "Open Music Now please, then shut it down",
+                     "Open Apple Music and shut it down"] {
+            let result = await p.run(goal, direct: true)
+            #expect(result?.status == .ask && d.did.isEmpty && brain.asked.isEmpty)
+        }
+        let result = await p.run("Open Music please, then shut it down", direct: true)
+        #expect(result?.status == .done && d.did == ["open music", "quit music"])
+    }
+
+    @Test func joinedQuitNeedsAnExplicitInstalledAppForAControlName() async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Home")])
+        s.app = "Home"; s.bundle = "com.apple.Home"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        let goal = "Open the Home app and shut it down"
+        let missing = await p.run(goal, direct: true)
+        #expect(missing?.status == .ask)
+        d.apps.insert("home")
+        let bare = await p.run("Open Home and shut it down", direct: true)
+        #expect(bare?.status == .ask && d.did.isEmpty)
+        let done = await p.run(goal, direct: true)
+        #expect(done?.status == .done && done?.usedModel == false)
+        #expect(d.did == ["open home", "quit home"] && s.pressed.isEmpty && brain.asked.isEmpty)
+    }
+
+    @Test func combinedQuitNeedsFreshEvidence() async {
+        let goal = "Go to Apple Music and shut it down"
+        for change in ["focus", "bundle", "stop", "end", "failed"] {
+            let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+            let d = Desk(s), (p, brain) = pilot(d, [])
+            _ = await p.run("Open Music")
+            d.failsToOpen = change == "failed"
+            if change == "bundle" { s.bundle = "unrelated.music" }
+            p.emit = { [weak p] event in
+                guard case .step = event else { return }
+                if change == "focus" { let other = Fake([]); other.key = 2; d.front = other }
+                if change == "stop" { p?.halt() }
+                if change == "end" { p?.forgetOpenedApp() }
+            }
+            let answer = await p.run(goal, direct: true)
+            let expected: Pilot.Status = change == "stop" ? .stopped : change == "failed" ? .fail : .ask
+            #expect(answer?.status == expected)
+            let again = await p.run("shut it down")
+            #expect(again?.status == .ask)
+            #expect(d.did == ["open music", "open music"] && brain.asked.isEmpty)
+        }
+    }
+
+    @Test func combinedQuitDoesNotExpandScope() async {
+        let goal = "Go to Apple Music and shut it down"
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        for request in [goal + " when the song ends", goal + " and restart the Mac", goal + "?",
+                        "Open Missing and shut it down", "Open it and shut it down"] {
+            let result = await p.run(request, direct: true)
+            #expect(result?.status == .ask)
+        }
+        _ = await p.run(goal, guest: true, direct: true)
+        _ = await p.run(goal, more: true, direct: true)
+        #expect(d.did.isEmpty && brain.asked.isEmpty)
+        for text in ["Search for " + goal, "Type " + goal, "Don't " + goal,
+                     "Open Music and shut down my Mac", "Open Music and don’t shut it down"] {
+            #expect(Reflexes.openThenQuit(text) == nil)
+        }
+    }
+
     @Test func appContextIsNotTheForegroundWindow() async {
         for change in ["window", "app", "end", "stop", "other command"] {
             let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
@@ -316,6 +613,38 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
 @Suite struct TheWords {
     @Test(arguments: ["stop", "Stop!", "okay stop", "stop it", "Oh no, stop!", "Oh stop", "Oh, please cancel"]) func stops(_ t: String) { #expect(Words.isStop(t)) }
     @Test(arguments: ["stop the timer in ten minutes and open mail", "don't stop believing", "nonstop flights", "oh don’t stop", "oh stop the timer tomorrow"]) func isNoStop(_ t: String) { #expect(!Words.isStop(t)) }
+    @Test(arguments: ["That's the wrong window, stop", "I said stop", "Can you stop", "Didn't I tell you to stop?", "That'll do", "Scrap that"]) func clearStopRequests(_ t: String) {
+        #expect(!Words.isStop(t)); #expect(!Tongue.en.isStop(t)); #expect(Words.isStopRequest(t)); #expect(Tongue.en.isStopRequest(t))
+    }
+    @Test(arguments: ["Don't stop", "until I tell you to stop"]) func theseAreNotStops(_ t: String) { #expect(!Words.isStop(t) && !Words.isStopRequest(t)) }
+    @Test(arguments: ["“Can you stop?”", "\"Scrap that\"", "I said “stop”", "‘That’ll do’",
+                      "`I told you to stop`", "I said `stop`", "«Can you stop»", "「Scrap that」"])
+    func quotedRequestsAreNotInterruptions(_ t: String) {
+        #expect(!Words.isStopRequest(t))
+        #expect(!Tongue.en.isStopRequest(t))
+    }
+    @Test func ownSpeechEchoIsNotAStopRequest() {
+        #expect(!Words.isStopRequest("Can you stop", hearing: "I heard you say, Can you stop, before."))
+        #expect(!Words.isStopRequest("Scrap that", hearing: "I will scrap that plan."))
+        #expect(!Words.isStopRequest("That'll do", hearing: "They said that’ll do it."))
+        #expect(!Tongue.en.isStopRequest("Scrap that", hearing: "I will scrap that plan."))
+        #expect(Words.isStopRequest("Can you stop", hearing: "I am working on the files."))
+        #expect(Words.isStopRequest("Scrap that", hearing: "I will open that plan."))
+        #expect(Words.isStopRequest("That'll do", hearing: "I am still working."))
+        #expect(Words.isStopRequest("stop", hearing: "Please stop everything."))          // legacy Stop still gets through
+        #expect(Words.isStop("And stop!"))
+        #expect(Tongue.en.isStopRequest("And stop!", hearing: "And stop!"))
+        #expect(!Words.isStopRequest("And stop the timer"))
+    }
+    @Test(arguments: ["That's the wrong window — stop!", "That is the wrong window, so stop please.", "Wrong window, stop now.", "I said stop!", "I said, please stop.", "I told you to stop", "I asked you to stop",
+                      "I want you to stop", "I need you to stop", "Could you stop?", "Would you stop now?", "Will you please stop?", "You can stop now.", "Did I not tell you to stop?", "Didn't I tell you to just stop?",
+                      "I wanted you to stop.", "I needed you to stop.", "I've told you to stop.", "Didn't I ask you to stop?", "That'll do.", "That will do.", "That’ll do.", "That’ll do, thanks.", "That'll do, thanks.", "That will do, thank you.",
+                      "Thatll do.", "Thats the wrong window, stop.", "Didnt I tell you to stop?", "Oh, that'll do.", "No, that's the wrong window, stop.", "Please scrap that.", "Just scrap that.", "Terp, scrap that.", "Scrap that.", "Scrap this, please.", "Scrap it now."]) func clearStopVariants(_ t: String) { #expect(Words.isStopRequest(t)) }
+    @Test(arguments: ["Don't stop", "Do not stop", "Please don't stop", "Don't you dare stop", "I don't want you to stop", "I don't need you to stop", "I didn't say stop", "I never said stop", "I didn't tell you to stop",
+                      "I never told you to stop", "Didn't I tell you not to stop?", "until I tell you to stop", "Keep going until I tell you to stop", "Don't stop until I say stop", "When I say stop", "If I tell you to stop",
+                      "Can you stop the timer?", "Can you stop the music?", "Could you stop listening?", "I said stop the timer", "I told you to stop the music", "That's the wrong window, stop the music", "I said don't stop",
+                      "I told you not to stop", "That will do the job", "That'll do nicely", "Scrap that idea", "Scrap that plan", "Scrapping that", "Will that do?", "That'll do it quickly", "Scrap that and open Mail",
+                      "That'll do that.", "That'll do this.", "That'll do it immediately.", "That'll do it right away.", "That'll do it now.", "That'll do it at once.", "That'll do?", "That'll do it?", "Scrap that?", "That'll do now?"]) func nearbyWordsAreNotStops(_ t: String) { #expect(!Words.isStop(t) && !Words.isStopRequest(t)) }
     @Test(arguments: ["yes", "Yes, do it.", "yeah go ahead", "sure"]) func yes(_ t: String) { #expect(Words.verdict(t) == true) }
     @Test(arguments: ["no", "No, don't.", "don't send it", "wait", "yes no wait"]) func no(_ t: String) { #expect(Words.verdict(t) != true) }
     @Test(arguments: ["what is this about?", "the yesterday report"]) func unclear(_ t: String) { #expect(Words.verdict(t) == nil) }
@@ -386,6 +715,274 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
     @Test func neverCutsSilently() { #expect(Gate.whole(String(repeating: "a", count: 700)).contains("100 more characters")) }
     @Test func enterSends() { let s = Fake(form); s.rows[0].value = "Hello"; s.at = 1; #expect(Gate.risk(Step(["do": "key", "keys": "return"]), s, typed: nil)?.contains("Hello") == true) }
     @Test func ruledOut() { #expect(Gate.ruledOut(Step(["do": "click", "id": 2]), Fake(form), goal: "write hello but don't send it") != nil) }
+    @Test func openingMailArchiveDoesNotPermitArchivingTheMessage() {
+        let goal = "Open the Archive mailbox, but don’t archive the selected email"
+        var folder = Row(id: 1, kind: .row, label: "Archive")
+        folder.nativeOutline = true
+        let s = Fake([folder, Row(id: 2, kind: .button, label: "Archive"), Row(id: 3, kind: .row, label: "Archive"),
+                      Row(id: 4, kind: .link, label: "Archive", web: true)])
+        s.bundle = "com.apple.mail"
+        let choose = Step(["do": "click", "id": 1])
+        #expect(Gate.ruledOut(choose, s, goal: goal) == nil)
+        for id in 2...4 {
+            #expect(Gate.ruledOut(Step(["do": "click", "id": id]), s, goal: goal) != nil)
+        }
+        #expect(Gate.ruledOut(choose, s, goal: "Read the email but don't archive it") != nil)
+        #expect(Gate.ruledOut(choose, s, goal: "Don't open the Archive folder and don't archive it") != nil)
+        #expect(Gate.ruledOut(choose, s, goal: goal, seen: ["Archive"]) != nil)
+        s.rows[0].web = true
+        #expect(Gate.ruledOut(choose, s, goal: goal) != nil)
+        s.rows[0].web = false
+        s.bundle = "test.mail"
+        #expect(Gate.ruledOut(choose, s, goal: goal) != nil)
+    }
+    private func refused(_ button: String, _ goal: String) -> Bool { Gate.ruledOut(Step(["do": "click", "id": 1]), Fake([Row(id: 1, kind: .button, label: button)]), goal: goal) != nil }
+    @Test(arguments: [("Archive", "read me the message but don't archive it"), ("Forward", "open the last mail, do not forward it"), ("Remove", "show me the list without removing anything"), ("Install Now", "download it but never install it"),
+        ("Send", "read the draft but don't forward or send it"), ("Forward", "read the draft but don't forward or send it"), ("Forward", "read the draft but don't send or forward it"), ("Delete", "don't archive or delete it"), ("Archive", "don't archive or remove it"), ("Remove", "don't archive or remove it"),
+        ("Archive", "I don't want to archive it"), ("Install", "DON’T EVER INSTALL IT"), ("Delete", "don't forget or delete this network"), ("Send", "write the draft, never mind sending it"), ("Send", "don't forget to save it, but don't send it yet"), ("Remove", "don't you remove it"), ("Send", "tell me why without sending a reply"), ("Forward", "read it, but don't even forward it")])
+    func ruledOutByName(_ button: String, _ goal: String) { #expect(refused(button, goal)) }
+    /// "Don't forget to send it" is a wish to send it, and a button is not the act because its name begins like one.
+    @Test(arguments: [("Send", "write hello and don't forget to send it"), ("Save", "fill it in, and don't forget to save"), ("Send", "don't hesitate to send it"), ("Archive", "read it and do not forget to archive it"), ("Archive", "archive it, but don't send anything"), ("Archive", "don't delete but archive it"), ("Archive", "don't delete it just archive it"), ("Archive", "continue without sending and archive the draft"), ("Archive", "why don't you archive it"), ("Send", "why don't you send it"), ("Install Now", "I never managed to install it, do it for me"),
+        ("Installed Apps", "show me the installed apps but don't install anything"), ("Install Now", "install the update but don't show installed apps"), ("Removable Drives", "show the drives but don't remove anything"), ("Archived Messages", "show the old ones but don't archive this one"), ("Installation History", "open the history but don't install anything")])
+    func notRuledOut(_ button: String, _ goal: String) { #expect(!refused(button, goal)) }
+    @Test(arguments: ["Why don't you stop sending it", "Why don’t we avoid sending it", "why dont we skip sending it",
+                      "don't let it send", "don't you dare send this", "Don't forward the draft or click the Send button",
+                      "don’t tap Send", "Do not tap on the “Send” button", "Read it without tapping Send",
+                      "Don't forward it or just tap Send", "Why don't we stop tapping Send?",
+                      "don't delete it or send it", "don't archive this or send it"])
+    func anIndirectRefusalStillBlocksSendAndReturn(_ goal: String) {
+        #expect(refused("Send", goal))
+        #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), Fake(form), goal: goal) != nil)
+    }
+    @Test func refusalFollowsObjectsAndModifiersToTheLastVerb() {
+        let pair = "Read the latest email, but don’t forward the email or archive it"
+        #expect(refused("Forward", pair) && refused("Archive", pair))
+        #expect(refused("Archive", "Read the message, but don’t automatically archive it"))
+        for goal in ["Never forward the invoice to Ada, automatically archive the email, or send it",
+                     "Don't forward “Q4 figures” or archive the email or immediately send a copy",
+                     "Read it without forwarding the message, archiving it, or sending a reply"] {
+            #expect(refused("Forward", goal) && refused("Archive", goal) && refused("Send", goal))
+            #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), Fake(form), goal: goal) != nil)
+        }
+        #expect(refused("Löschen", "Don’t permanently remove the file or delete it"))
+        #expect(refused("Send", "写一封邮件，但不要发送" + Tongue.zh.withheld("写一封邮件，但不要发送")))
+    }
+    @Test func anAlternativeIsNotAnotherRefusedAction() {
+        for goal in ["Don’t forward it, just archive it or send it instead",
+                     "Don't forward it, please just archive it or send it", "Don't forward it just archive it or send it"] {
+            #expect(refused("Forward", goal))
+            #expect(!refused("Archive", goal) && !refused("Send", goal))
+            #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), Fake(form), goal: goal) == nil)
+        }
+        let list = "Don't forward it, or just archive it or send it"
+        #expect(refused("Forward", list) && refused("Archive", list) && refused("Send", list))
+        #expect(refused("Archive", "Don't forward just the invoice or archive it"))
+    }
+    @Test func aNounFollowingJustIsStillTheObjectOfTheFirstVerb() {
+        for goal in ["Don’t forward just order confirmations or archive them",
+                     "Don't forward just reply notifications or archive them"] {
+            #expect(refused("Forward", goal) && refused("Archive", goal))
+            #expect(!refused("Order", goal) && !refused("Reply", goal))
+        }
+        let command = "Don't forward the email just archive it or send it"
+        #expect(refused("Forward", command) && !refused("Archive", command) && !refused("Send", command))
+    }
+    @Test func aNamedSendLaterControlDoesNotVetoImmediateSendOrApproveIt() {
+        let s = Fake(form), enter = Step(["do": "key", "keys": "return"])
+        s.at = 1; s.rows[0].value = "Hello"
+        for goal in ["Don’t tap Send Later; send it now", "Do not click on the “Send Later” button. Send now.",
+                     "Don't archive it or press Send Later", "Please don’t tap “Send Later…”"] {
+            #expect(refused("Send Later…", goal) && Gate.forbids("Send Later", goal))
+            #expect(!refused("Send", goal) && !Gate.forbids("Send Now", goal))
+            #expect(Gate.ruledOut(enter, s, goal: goal) == nil)
+            #expect(Gate.ruledOut(Step(["do": "point", "on": "Send"]), s, goal: goal, seen: ["Send Later"]) != nil)
+            #expect(Gate.risk(Step(["do": "click", "id": 2]), s, typed: nil) != nil)
+            #expect(Gate.risk(enter, s, typed: nil) != nil)
+        }
+        let later = "Don't tap Send Later; send it now"
+        s.commands["return"] = "Message/Send Later"
+        #expect(Gate.ruledOut(enter, s, goal: later) != nil)
+        s.commands.removeAll()
+        for goal in ["Don't send", "Don't send later", "Don't tap ‘Send’ later", "Don't tap Send later today",
+                     "Don't tap Send Later or press Send", "Don't tap Send Later. Do not send it at all."] {
+            #expect(refused("Send", goal) && refused("Send Later", goal))
+            #expect(Gate.ruledOut(enter, s, goal: goal) != nil)
+        }
+    }
+    @Test func aRefusalToSendAtAnyTimeIncludesImmediateSend() {
+        let s = Fake(form)
+        s.at = 1
+        for goal in ["Don’t click Send later or at all. Leave it in drafts.", "Don't tap Send later or tomorrow",
+                     "Never press Send later, or ever", "Don’t click Send later. Just keep the message in drafts.",
+                     "Don’t tap Send Later. Keep it as a draft so I can review it when I get home.",
+                     "Don't press Send Later. Leave it in drafts so I can check if anything is missing.",
+                     "Don't tap Send Later. Keep it as a draft for me to review when I return.",
+                     "Don't tap Send Later. Keep it in drafts for me and tell me if anything changes.",
+                     "Don't tap Send Later. If sending fails, keep it as a draft, but leave it unsent.",
+                     "Don't tap Send Later. If you try but it fails, keep it in drafts, but leave it unsent.",
+                     "Don’t tap Send Later. If the attachment is ready, add it, but either way, leave it unsent.",
+                     "Don't tap Send Later. If delivery fails, notify me, but either way keep it in drafts.",
+                     "Don't tap Send Later. If the client confirms, notify me, either way, leave it unsent.",
+                     "Don't tap Send Later. If the client confirms, notify me. Either way leave it unsent.",
+                     "Don't tap Send Later. If the client confirms, notify me, however, either way, keep it in drafts.",
+                     "Don't tap Send Later. Keep it as a draft for now, just in case.",
+                     "Don't tap Send Later. Keep it as a draft just in case, please, until I get back.",
+                     "Don't tap Send Later. Leave it unsent just in case for the next hour.",
+                     "Don't tap Send Later. Keep it in drafts just in case, for now, please.",
+                     "Don't tap Send Later. Keep it as a draft just in case, then tell me if anything changes.",
+                     "Don't tap Send Later. Leave it in drafts just in case, and tell me when it's ready.",
+                     "Don't click Send Later, or at all for that matter.",
+                     "Don't click Send Later or at all without me here.",
+                     "Don't tap Send Later. If sending fails, for any reason, keep it in drafts. Never send it.",
+                     "Don’t tap Send Later or even now", "Don't press Send Later, or even tomorrow.",
+                     "Don't press Send Later or tomorrow morning, either.",
+                     "Don't tap Send Later or tomorrow because I need to review it.",
+                     "Don't archive the draft or tap Send later or at any time"] {
+            #expect(refused("Send", goal) && refused("Send Later", goal))
+            #expect(Gate.ruledOut(Step(["do": "key", "keys": "return"]), s, goal: goal) != nil)
+            #expect(Gate.ruledOut(Step(["do": "hold", "keys": "enter"]), s, goal: goal) != nil)
+        }
+        let now = "Don't tap Send Later or archive it. Send it now."
+        #expect(!refused("Send", now) && refused("Send Later", now) && refused("Archive", now))
+        #expect(!refused("Send", "Don't tap Send Later. Don't leave it in drafts. Send now."))
+    }
+    @Test func anExplanationOrFallbackLeavesImmediateSendSubjectToApproval() {
+        let s = Fake(form), enter = Step(["do": "key", "keys": "return"])
+        s.at = 1; s.rows[0].value = "Hello"
+        for goal in ["Don’t tap Send Later or it will schedule the message. Send it now.",
+                     "Don’t tap Send Later, or even tomorrow’s deadline could be missed. Send it now.",
+                     "Don't press Send Later or tomorrow morning will be too late. Send now.",
+                     "Don’t tap Send Later. Send it now. Keep it as a draft if sending fails.",
+                     "Don't tap Send Later. Send it now. If you try but it doesn’t go through, keep it as a draft.",
+                     "Don't tap Send Later. If you try, but it fails, keep it in drafts. Send it now.",
+                     "Don't tap Send Later. If the client hasn't confirmed either way, leave it unsent. Otherwise send it now.",
+                     "Don't tap Send Later. Unless they respond either way, keep it in drafts. Otherwise send it now.",
+                     "Don't tap Send Later. Send it now. Keep it as a draft just in case delivery fails.",
+                     "Don't tap Send Later. Keep it as a draft just in case, despite retries, it fails.",
+                     "Don't tap Send Later. In case sending fails, keep it as a draft. Send it now.",
+                     "Don’t tap Send Later. Send it now. In case, for any reason, delivery fails, keep it as a draft.",
+                     "Don't tap Send Later. Keep it as a draft in case, despite retries, delivery fails.",
+                     "Don't tap Send Later. Send it now. Keep it in drafts in case delivery, for whatever reason, fails.",
+                     "Don't tap Send Later. In case delivery, despite retries, fails, keep it in drafts. Send now.",
+                     "Don't tap Send Later. In case (for any reason) delivery fails, save it as a draft.",
+                     "Don't tap Send Later. If the attachment is ready, add it, but either way, leave it unsent if delivery fails.",
+                     "Don’t tap Send Later. Send it now. If sending fails, for any reason, keep it as a draft.",
+                     "Don’t tap Send Later. Send it now. Keep it as a draft for me if sending fails.",
+                     "Don't click Send Later. If sending fails (e.g. timeout), leave it in drafts. Send now.",
+                     "Don't click Send Later. Send now. If sending fails — for any reason — keep it as a draft.",
+                     "Don't tap Send Later or archive it. If delivery fails, for any reason, save it as a draft.",
+                     "Don't tap Send Later or even the reminder will be delayed. Send now.",
+                     "Don't tap Send Later. Send now. If sending fails, keep it as a draft so I can review it when I return.",
+                     "Don't tap Send Later. Send now. Keep it as a draft only if delivery fails.",
+                     "Don't click Send Later. If sending fails, leave it in drafts. Send it now.",
+                     "Don't click Send Later. Keep it unsent unless I approve sending now."] {
+            #expect(refused("Send Later", goal) && !refused("Send", goal))
+            #expect(Gate.ruledOut(enter, s, goal: goal) == nil)
+            #expect(Gate.risk(enter, s, typed: nil) != nil)
+            #expect(Gate.risk(Step(["do": "click", "id": 2]), s, typed: nil) != nil)
+        }
+        for goal in ["Don't tap Send Later or at all. If I ask, save it as a draft.",
+                     "Don't tap Send Later or tonight.", "Don't tap Send Later. Keep it as a draft."] {
+            #expect(refused("Send", goal) && Gate.ruledOut(enter, s, goal: goal) != nil)
+        }
+    }
+    @Test func pressingTheFocusedControlHonorsItsName() {
+        let s = Fake([Row(id: 1, kind: .button, label: "Send Later…"), Row(id: 2, kind: .area, label: "Send Later"),
+                      Row(id: 3, kind: .button, label: "Send"), Row(id: 4, kind: .button, label: "Archive")])
+        let goal = "Don’t tap Send Later; send it now"
+        for (act, keys) in [("key", "return"), ("key", "shift+enter"), ("key", "space"), ("key", "option+space"),
+                            ("hold", "spacebar"), ("hold", "return"), ("hold", "shift,enter")] {
+            let action = Step(["do": act, "keys": keys])
+            s.at = 1
+            #expect(Gate.ruledOut(action, s, goal: goal) != nil)
+            s.at = 2
+            #expect(Gate.ruledOut(action, s, goal: goal) == nil)
+            s.at = 3
+            #expect(Gate.ruledOut(action, s, goal: goal) == nil)
+            s.at = 4
+            #expect(Gate.ruledOut(action, s, goal: "Don't archive it") != nil)
+        }
+        s.at = 1
+        #expect(Gate.ruledOut(Step(["do": "key", "keys": "tab"]), s, goal: goal) == nil)
+        s.at = 2
+        s.commands["shift+return"] = "Message/Send Later"
+        #expect(Gate.ruledOut(Step(["do": "hold", "keys": "shift,enter"]), s, goal: goal) != nil)
+    }
+    @Test func aFocusedSendLaterIsRejectedBeforeAsking() async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Send Later")])
+        s.at = 1
+        let (p, brain) = pilot(Desk(s), [#"{"do":"key","keys":"return"}"#])
+        var asked = false
+        p.approve = { _ in asked = true; return true }
+        _ = await p.run("Don’t tap Send Later; send it now")
+        #expect(!brain.asked.isEmpty && !asked && s.did.isEmpty)
+    }
+    @Test func theApprovalReadCanRevealARefusedTarget() async {
+        for change in [true, false] {
+            let s = Fake([Row(id: 1, kind: .button, label: "Send"), Row(id: 2, kind: .button, label: "Send Later")])
+            s.at = 1
+            var refreshed = false, asked = false
+            s.onReadAll = { screen in
+                refreshed = true
+                if change { screen.at = 2 }
+            }
+            let (p, _) = pilot(Desk(s), [#"{"do":"key","keys":"return"}"#])
+            p.approve = { _ in asked = true; return false }
+            _ = await p.run("Don’t tap Send Later; send it now")
+            #expect(refreshed && asked != change && s.did.isEmpty)
+        }
+    }
+    @Test func aShortcutCannotAcquireARefusedCommandDuringApproval() async {
+        let s = Fake(form)
+        s.at = 1
+        s.commands["cmd+return"] = "Message/Send"
+        var asked = false
+        let (p, _) = pilot(Desk(s), [#"{"do":"key","keys":"cmd+return"}"#])
+        p.approve = { _ in
+            asked = true
+            s.commands["cmd+return"] = "Message/Send Later"
+            return true
+        }
+        _ = await p.run("Don’t tap Send Later; send it now")
+        #expect(asked && s.did.isEmpty)
+    }
+    @Test func skippingAnActionReversesTheSuggestion() {
+        for verb in ["skip", "avoid", "stop"] {
+            #expect(!refused("Archive", "Don’t \(verb) archiving this message"))
+            #expect(refused("Archive", "Why don’t you \(verb) archiving it?"))
+        }
+        let mixed = "Don’t skip archiving this message, but don't tap Send"
+        #expect(!refused("Archive", mixed) && refused("Send", mixed))
+        #expect(!refused("Send", "Why don’t we tap Send?"))
+        #expect(!refused("Send", "Type “don’t tap Send” in the note"))
+        #expect(!refused("Send", "Don’t tap Sender details"))
+    }
+    @Test func refusalEndsAtASeparateInstruction() {
+        for goal in ["Don't forward it, archive the email", "Don't forward it but archive it or send a copy",
+                     "Don't forward it. Archive it or send it", "Don't forward it and then archive it",
+                     "Don't forget to automatically archive it", "Why don’t we automatically archive it?",
+                     "Type “don't forward it or archive the email”", "Find 'don’t archive this' in the message",
+                     "Don't forward archived messages or archives"] {
+            #expect(!refused("Archive", goal) && !refused("Send", goal))
+        }
+        let quoted = #"Write "don't send or archive it", but don't forward the draft"#
+        #expect(!refused("Send", quoted) && !refused("Archive", quoted) && refused("Forward", quoted))
+        #expect(!refused("Send", "Don't show sender details or resend the message"))
+    }
+    @Test func preserveBothPartsOfARefusal() {
+        #expect(refused("Delete", "don't send or delete it"))
+        #expect(refused("Archive", "don't remove this or archive it"))
+        #expect(refused("Install Now", "why don't we avoid installing it"))
+        #expect(!refused("Install Now", "why don't we install it"))
+        #expect(!refused("Send", "why don’t you send it"))
+        #expect(!refused("Delete", "don't send it but delete it"))
+    }
+
+    @Test func saysWhatWasRuledOut() {
+        for (button, goal, why) in [("Archive", "don't archive it", "archive"), ("Remove", "don't remove it", "remove"), ("Install", "don't install it", "install"), ("Forward", "don't forward it", "forward"), ("Close", "don't close it", "close")] {
+            #expect(Gate.ruledOut(Step(["do": "click", "id": 1]), Fake([Row(id: 1, kind: .button, label: button)]), goal: goal)?.hasPrefix("the user said not to \(why) it.") == true)
+        }
+    }
     @Test func shutItDownDoesNotShutDownMac() {
         let s = Fake(form); s.app = "Music"
         let shut = Step(["do": "pc", "act": "shut down"])

@@ -221,6 +221,44 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// Reads the window again. A control keeps its number for as long as it is the same control.
     public func read() throws { try read(isBrowser ? 1.6 : 1.1, 900) }
     public func readAll() throws { try read(5, 4000) }
+
+    /// Retry only the browser's own controls, without walking the page or
+    /// replacing its rows. Use the same AX element numbers on both reads.
+    public func readNativeTabs() throws -> [Row]? {
+        lock.lock(); defer { lock.unlock() }
+        guard isBrowser else { return nil }
+        try check()
+        let end = Date().addingTimeInterval(0.8)
+        var result: [Row] = [], visits = 0
+        func walk(_ e: AXUIElement, _ depth: Int) throws -> Bool {
+            if stopped() { throw Halt() }
+            visits += 1
+            guard depth < 60, visits <= 1500, Date() < end,
+                  let v = AX.many(e, [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute]),
+                  v.count == 3, let role = v[0] as? String else { return false }
+            if ["AXWebArea", "AXMenuBar", "AXMenu", "AXSecureTextField"].contains(role) { return true }
+            if v[1] as? String == "AXTabButton" {
+                guard let n = node(e), n.sub == "AXTabButton", let f = n.frame,
+                      f.width > 1, f.height > 1, frame.intersects(f) else { return false }
+                let name = !n.title.isEmpty ? n.title : !n.about.isEmpty ? n.about : n.help
+                let selected = (n.value as? NSNumber).map { $0.intValue != 0 } ?? n.selected
+                result.append(Row(id: number(e), kind: .tab, label: closed.names(name) ? "private tab" : name,
+                                  selected: selected, enabled: n.enabled, frame: f))
+                return true
+            }
+            // A missing container may hide more tabs. Only known leaves can lack children.
+            guard let children = v[2] as? [AXUIElement] else { return Self.kinds[role] != nil }
+            for child in children {
+                guard try walk(child, depth + 1) else { return false }
+            }
+            return true
+        }
+        guard try walk(window, 0), Date() < end else { return nil }
+        covered.at = .distantPast
+        try check()
+        return result
+    }
+
     private func read(_ seconds: Double, _ most: Int) throws {
         lock.lock(); defer { lock.unlock() }
         covered.at = .distantPast
@@ -348,6 +386,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 let id = number(e)
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
+                if !web && !asking && !topDialog && n.sub == "AXOutlineRow" { out[out.count - 1].nativeOutline = true }
                 if kind == .text { out[out.count - 1].passageGroup = group }
                 if kind.holdsText { out[out.count - 1].clipField() }
                 if let rowName { out[out.count - 1].nameParts = rowName }
@@ -402,6 +441,34 @@ public final class AXScreen: Screen, @unchecked Sendable {
             guard !Task.isCancelled, Trust.covers(bundle), CFEqual(field, held.element), !Self.secret(field) else { return nil }
         }
         return field
+    }
+
+    /// A row number belongs to one reading. Keep the actual AX object for
+    /// dictation edits without fetching its value or selected text.
+    struct Writable: @unchecked Sendable, Equatable {
+        let element: AXUIElement
+        static func == (a: Self, b: Self) -> Bool { CFEqual(a.element, b.element) }
+    }
+
+    func writableFocus() -> (id: Int, field: Writable)? {
+        guard !vault, !isClosed, let f = liveField(), !Self.secret(f),
+              let role = AX.string(f, kAXRoleAttribute), Self.kinds[role]?.holdsText == true,
+              AX.get(f, kAXEnabledAttribute) as? Bool == true,
+              AX.settable(f, kAXValueAttribute) || AX.settable(f, kAXSelectedTextAttribute),
+              let w = AX.element(root, kAXFocusedWindowAttribute), CFEqual(w, window),
+              let now = liveField(), CFEqual(now, f) else { return nil }
+        return (lock.withLock { number(f) }, Writable(element: f))
+    }
+
+    // A delayed lookup or a nearby observation reused for several buffers
+    // cannot prove the onset field across a click or a focus-changing key.
+    static func undisturbed(since start: Double) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let click = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].map {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+        }.min() ?? 0
+        return MacDesktop.samePress(start, now: now,
+            keyAge: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown), clickAge: click)
     }
 
     func heldSource(_ field: AXUIElement, current: () -> Bool) -> (safe: Bool, source: (target: Dictation.Target, text: String?)?) {
@@ -665,7 +732,8 @@ public final class AXScreen: Screen, @unchecked Sendable {
         var field: AXUIElement?
         if let target {
             guard target.matches(self), let f = AX.element(root, kAXFocusedUIElementAttribute),
-                  lock.withLock({ numbers[f] }) == target.field, !Self.secret(f) else {
+                  lock.withLock({ numbers[f] }) == target.field, !Self.secret(f),
+                  target.focus?.native.map({ CFEqual($0.element, f) }) != false else {
                 throw Trouble("the text box changed before I could write")
             }
             field = f
@@ -676,19 +744,42 @@ public final class AXScreen: Screen, @unchecked Sendable {
         copy.stopped = { !permit.wrappedValue || stop() }
         return copy
     }
+    // A planner may type in an approved editor that doesn't support
+    // dictation. Use the same isolated, per-chunk AX checks in either case.
+    private var plannedPage: String?
+    func type(_ text: String, into id: Int, on page: String) throws {
+        guard let field = AX.element(root, kAXFocusedUIElementAttribute),
+              lock.withLock({ numbers[field] }) == id, !Self.secret(field) else {
+            throw Trouble("the text box changed before I could type")
+        }
+        let copy = try writer(for: nil, permit: Locked(wrappedValue: true))
+        copy.writing?.field = field
+        copy.plannedPage = page
+        try copy.type(text)
+    }
+
+    // The live box has already passed editorBox. Planned typing pins the
+    // approved field and page, but has no dictation target. Only dictation
+    // may rely on a placeholder, with a separate selection check below.
+    static func acceptsEditorWrite(_ box: Row, on screen: Screen, dictation target: Dictation.Target?) -> Bool {
+        guard let target else { return !Gate.isShell(screen, box) }
+        return target.acceptsEditor(box) && (!target.allowsRewrite || !Gate.isShell(screen, box))
+    }
+
     private func checkWriting() throws {
         guard let writing else { return }
+        if let plannedPage, plannedPage != currentPage { throw Trouble("the page changed while I was typing") }
         if let field = writing.field {
             if Gate.isEditor(self) {
                 guard Trust.covers(bundle), let box = editorBox(field, id: 0),
-                      writing.target?.allowsRewrite == false || !Gate.isShell(self, box) else {
+                      Self.acceptsEditorWrite(box, on: self, dictation: writing.target) else {
                     throw Trouble("I couldn't verify the editor's text box")
                 }
             }
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                   let here = AX.element(root, kAXFocusedWindowAttribute), CFEqual(here, window),
                   let now = AX.element(root, kAXFocusedUIElementAttribute), CFEqual(now, field), !Self.secret(now) else {
-                throw Trouble("the text box changed while I was dictating")
+                throw Trouble("the text box changed while I was writing")
             }
             if let target = writing.target, !target.allowsRewrite {
                 try target.validateMutation(selection: range(now))
@@ -727,14 +818,20 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// In a page, a new line in a box of one line would send the form.
     static func oneLine(_ t: String) -> String { breaks.replace(t, " ") }
     private static let breaks = Rule(#"[ \t]*[\r\n]\s*"#)
+    /// Planned typing also pins a field. Only dictation has a Target
+    /// and must reject the raw insertion before any controls are normalized.
+    static func typingLines(_ text: String, dictation: Dictation.Target?, single: Bool, tabs: Bool) throws -> [String] {
+        try dictation?.validateInsertion(text)
+        let typed = Lay.typed(text, tabs: tabs)
+        return (single ? oneLine(typed) : typed).components(separatedBy: "\n")
+    }
     public func type(_ text: String) throws {
         try check(); try mine(); try neverSecret()
-        if writing?.field != nil, Gate.isEditor(self) { try Dictation.Target.checkEditorText(text) }
         let single = text.contains(where: \.isNewline) && inPage && ["AXTextField", "AXComboBox"].contains(AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } ?? "")
         let tabs = text.contains("\t") && !inPage && AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } == kAXTextAreaRole
-        let text = Lay.typed(single ? Self.oneLine(text) : text, tabs: tabs)
-        let newLine = text.contains("\n") ? inPage ? "shift+return" : "alt+return" : ""
-        for (n, line) in text.components(separatedBy: "\n").enumerated() {
+        let lines = try Self.typingLines(text, dictation: writing?.target, single: single, tabs: tabs)
+        let newLine = lines.count > 1 ? inPage ? "shift+return" : "alt+return" : ""
+        for (n, line) in lines.enumerated() {
             if n > 0 { try key(newLine); try neverSecret() }        // a new line, never "send"
             var rest = Array(line.utf16)[...]
             while !rest.isEmpty {
@@ -845,6 +942,23 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// A page in a browser, or in an app made of one. `off`: what is in it, but not in sight.
     private struct Page { let element: AXUIElement; var area: CGRect, off: [(e: AXUIElement, at: CGRect)] }
     private var page: Page?
+
+    // A watch can compare the identities from two readers of one window,
+    // but cannot use them to read or act on the underlying control.
+    struct WatchIdentity: Equatable {
+        fileprivate let element: AXUIElement
+        static func == (a: Self, b: Self) -> Bool { CFEqual(a.element, b.element) }
+    }
+
+    func watchIdentity(selected: Int?) -> WatchIdentity? {
+        lock.withLock {
+            guard let selected else { return page.map { WatchIdentity(element: $0.element) } }
+            // A native strip read assigns numbers without replacing the page rows.
+            let tab = elements[selected] ?? numbers.first(where: { $0.value == selected })?.key
+            return tab.map { WatchIdentity(element: $0) }
+        }
+    }
+
     public var scrollAnchor: Int? {
         lock.withLock { (scroller ?? page?.element).map { number($0) } }
     }
@@ -1011,14 +1125,14 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     // A shortcut is evidence for a localized command, never a key to send.
     // A remapped shortcut, a page title in History or a submenu cannot qualify.
-    private static let chromeTabMenus = [
+    static let newTabMenus = [
         ["File", "New Tab"], ["Ablage", "Neuer Tab"], ["Datei", "Neuer Tab"],
         ["Fichier", "Nouvel onglet"], ["Archivo", "Nueva pestaña"], ["File", "Nuova scheda"],
         ["Arquivo", "Nova guia"], ["Ficheiro", "Novo separador"], ["文件", "打开新的标签页"]
     ]
     static func chromeTabPath(_ s: Screen) -> [String]? {
         guard s.bundle == "com.google.Chrome", s.isBrowser, !s.isClosed else { return nil }
-        let paths = s.menuCommands().filter { chromeTabMenus.contains($0) }
+        let paths = s.menuCommands().filter { newTabMenus.contains($0) }
         guard paths.count == 1, let path = paths.first else { return nil }
         let command = s.command(Chord([.cmd], "t"))
         return command == path || (command == nil && path == ["File", "New Tab"]) ? path : nil
@@ -1049,7 +1163,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     public func pressChromeNewTab(_ path: [String]) throws {
         try check()
-        guard bundle == "com.google.Chrome", Self.chromeTabMenus.contains(path) else {
+        guard bundle == "com.google.Chrome", Self.newTabMenus.contains(path) else {
             throw Trouble("I could not verify Chrome's New Tab command")
         }
         try Self.prepareChrome(pid, window: window, home: getpid(), front: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
