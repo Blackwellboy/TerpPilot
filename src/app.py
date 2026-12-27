@@ -1522,7 +1522,7 @@ class Session:
                 self.recent = (self.recent + [("user", data["text"])])[-8:]
             self.hear(words.clean(data["text"]), data["final"], revision)
             try:
-                self.sooner(data["text"], data["final"])
+                self.sooner(data["text"], data["final"], revision)
             except Exception as e:              # it is only a head start
                 self.survive("sooner", e)
             if data["final"]:
@@ -1764,16 +1764,18 @@ class Session:
         kept = "(not kept)" if private else text
         self.log("here", text=kept, best=best, **details)
         return kept
-    def sooner(self, text, final):
+    def sooner(self, text, final, revision):
         """"Open Notepad, open Spotify, and then write my list": Notepad can be there before he is done saying it. See begun.py for which parts, and when one is over.
         Only the live voice writes his words down while he talks. This PC's own ears and the speech services have a phrase when he pauses, and then here() is as fast."""
+        if not self.current_transcript(revision):
+            return
         b, key = self.begun, (self.turns - final, self.taken)
         if final:                               # what he asked for is on its way now, with all of it
             if b and b.key[0] == key[0]:
                 b.hears(words.tail(text, len(words.clean(text)) - b.key[1]))
                 b.held, b.next = True, None
                 if b.busy and begun.stops(text)[1]:
-                    self.stop()
+                    self.stop(revision=revision)
             return
         if self.alone or self.state != "live" or (far := getattr(self.ears, "far", None)) and not far.failed:
             return
@@ -1792,8 +1794,21 @@ class Session:
                 else:
                     self.jobs.put((self.epoch, "", self.recent[-8:], b.begins()))
         if b.busy and begun.stops(text)[1]:     # as in hear(): freeze first, it may still become "stop the music"
-            self.terppilot.clear.clear()
-            t = threading.Timer(.35, lambda: b.busy and b.text == text and (self.stop(), self.terppilot.clear.set()))
+            with self.showing:
+                if not self.current_transcript(revision) or self.begun is not b or not b.busy:
+                    return
+                self.terppilot.clear.clear()
+
+            def settled_stop():
+                # "stop" can become "stop the music" and then "stop" again.
+                # Only the latest pause owns the hold, even with identical text.
+                try:
+                    if self.begun is b and b.busy and b.text == text:
+                        self.stop(revision=revision)
+                finally:
+                    self.release_transcript(revision)
+
+            t = threading.Timer(.35, settled_stop)
             t.daemon = True
             t.start()
 

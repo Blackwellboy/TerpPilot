@@ -606,12 +606,14 @@ def a_half_heard_stop_holds_up_nothing_later():
 def frozen_then_stopped():
     s = fresh(); s.active = "job"; s.on_voice("heard", dict(text="Stop", final=False)); settle(.6); return s.terppilot.halted and s.terppilot.clear.is_set()
 
-def partial_timer(s, text):
+def partial_timer(s, text, *, sooner=False):
     """Keep the callback so we can deliver it after cancel() lost the race with its timer."""
     from unittest.mock import patch
-    here, start = threading.current_thread(), threading.Timer.start
-    with patch.object(threading.Timer, "start", lambda timer: None if threading.current_thread() is here else start(timer)):
+    here, start, timers = threading.current_thread(), threading.Timer.start, []
+    with patch.object(threading.Timer, "start", lambda timer: timers.append(timer) if threading.current_thread() is here else start(timer)):
         part(s, text)
+    if sooner:  # A busy first part has its own Stop timer besides the ordinary pause.
+        return next((t for t in timers if t is not s.quiet and t.interval == .35), None)
     return s.quiet
 
 def longer_words_replace_a_possible_stop():
@@ -635,6 +637,46 @@ def only_the_latest_stop_timer_counts():
     held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
     current.function(*current.args, **current.kwargs)
     return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set() and s.jobs.empty()
+
+def dictation_and_a_withheld_final_retire_an_early_stop():
+    import begun
+    s = fresh()
+    s.begun = begun.Begun((s.turns, s.taken))
+    s.begun.next = "Open Notepad"
+    s.begun.begins()
+    epoch, text = s.epoch, "Open Notepad and stop"
+    old = partial_timer(s, text, sooner=True)
+    if not old or s.terppilot.clear.is_set():
+        return False
+    # The correction belongs to dictation. Its final arrives after leaving
+    # that mode. Neither event should let a pending command fire.
+    s.mode = "dictate"
+    partial_timer(s, text + " the music")
+    s.mode = ""
+    s.on_voice("heard", dict(text=text + " the music", final=True))
+    old.function(*old.args, **old.kwargs)
+    return s.epoch == epoch and not s.terppilot.halted and s.terppilot.clear.is_set() and not s.recent
+
+def only_the_latest_stop_timer_counts_during_a_first_part():
+    import begun
+    s = fresh()
+    s.begun = begun.Begun((s.turns, s.taken))
+    s.begun.next = "Open Notepad"
+    s.begun.begins()  # leave the first part busy without running it
+    epoch, text = s.epoch, "Open Notepad and stop"
+    old = partial_timer(s, text, sooner=True)
+    if not old or s.terppilot.clear.is_set():
+        return False
+    partial_timer(s, text + " the music")
+    if not s.terppilot.clear.is_set():
+        return False
+    current = partial_timer(s, text, sooner=True)
+    if not current or s.terppilot.clear.is_set():
+        return False
+    old.function(*old.args, **old.kwargs)  # same words again, but the new pause has only just begun
+    held = s.epoch == epoch and not s.terppilot.halted and not s.terppilot.clear.is_set()
+    current.function(*current.args, **current.kwargs)
+    return held and s.epoch == epoch + 1 and s.terppilot.halted and s.terppilot.clear.is_set()
 
 def a_replacement_during_playback_check_retires_stop():
     for replace in (False, True):
@@ -1805,6 +1847,7 @@ TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_n
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (only_the_latest_stop_timer_counts_during_a_first_part, dictation_and_a_withheld_final_retire_an_early_stop)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 side = [threading.Thread(target=lambda f=f: came.update({f: f()}), daemon=True) for f in CALLS if f in TESTS]; [t.start() for t in side]; [t.join(90) for t in side]        # mostly waiting, so side by side
