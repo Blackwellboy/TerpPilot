@@ -268,7 +268,13 @@ public enum Doctor {
         func one(_ c: Check) -> String { "\(c.name): \(c.fix.prefix(1).lowercased() + c.fix.dropFirst())." }
         if let first = bad.first { return bad.count == 1 ? "One thing is not right. " + one(first) : "\(bad.count) things are not right. The first is \(one(first)) Check everything in my Settings shows the rest." }
         if let summary = voiceSummary(all) { return summary.spoken }
-        if let first = notes.first { return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(first) }
+        if let first = notes.first {
+            // Optional screen access should not displace a concrete setup fix.
+            let advice = first.fix == captureFix
+                ? notes.first { !$0.fix.isEmpty && $0.fix != captureFix && $0.fix != elsewhere } ?? first
+                : first
+            return "Everything I need is here. " + (notes.count == 1 ? "One thing could be better. " : "\(notes.count) things could be better. ") + one(advice)
+        }
         return "I checked, and everything I need is here."
     }
 

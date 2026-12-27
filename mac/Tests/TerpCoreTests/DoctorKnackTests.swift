@@ -343,6 +343,30 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
         let terminal = looked { $0.picture = .unknown; $0.pictures = true; $0.windowInput = .images }
         #expect(row(name, terminal)?.fix == Doctor.elsewhere && Doctor.code(terminal) == 0)
     }
+    @Test(arguments: [false, true])
+    func missingSpeechModelCompetesOnlyWithRequiredScreenAccess(_ pictures: Bool) {
+        let all = looked {
+            $0.picture = .no; $0.pictures = pictures; $0.windowInput = .images
+            $0.speech = true; $0.mic = .yes; $0.microphone = true; $0.model = false
+        }
+        let spoken = Doctor.spoken(all)
+        #expect(Doctor.text(all).contains(Doctor.captureFix))
+        if pictures {
+            #expect(Doctor.code(all) == 1 && spoken.hasPrefix("One thing is not right. Screen Recording:"))
+        } else {
+            #expect(Doctor.code(all) == 0 && spoken.contains("Speech recognition:"))
+            #expect(spoken.contains("Talk online to request the Apple speech model") && !spoken.contains("Screen Recording"))
+        }
+    }
+    @Test func optionalScreenAdviceYieldsOnlyToActionableNotes() {
+        let voice = looked { $0.picture = .no; $0.automation = [("Finder", .unknown)]; $0.voice = false }
+        #expect(Doctor.spoken(voice).contains("English voice:"))
+        let screen = looked { $0.picture = .no }
+        #expect(Doctor.spoken(screen).contains("Screen & System Audio Recording"))
+        let terminal = looked { $0.picture = .unknown }
+        #expect(Doctor.spoken(terminal).contains("macOS answers for the program"))
+        #expect(!Doctor.spoken(terminal).contains("Screen & System Audio Recording"))
+    }
     @Test func accessibilityAndLocationAgreeForTemporaryCopies() throws {
         for path in ["/var/folders/x/T/AppTranslocation/1234/d/Renamed.app", "/Volumes/Installer/Renamed.app"] {
             let checks = looked { $0.place = path; $0.readOnly = true; $0.hands = .no }
