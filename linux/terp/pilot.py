@@ -2673,8 +2673,8 @@ class Pilot:
                 s = self._assignment_screen(proof)
                 for r in s.rows:
                     self._check()
-                    if r.id in proof.values and s.field_text(r) != r.value:
-                        raise Unsure("I couldn't read every requested field, so I left them alone")
+                    if r.id in proof.values:
+                        proof.original(s, r)
                 self._form_front(proof)
         if count is not None:
             self._require_front(self._checklist_window)
@@ -2747,8 +2747,9 @@ class Pilot:
                                 raise Unsure("I can only replace the requested fields with their specified values")
                             s = self._assignment_screen(proof)
                             r = row_of(s, step.id)
-                            if r is None or s.field_text(r) != r.value:
+                            if r is None:
                                 raise Unsure(fields.CHANGED)
+                            proof.original(s, r)
                             self._form_front(proof)
                             if r.value == proof.values[r.id]:
                                 continue  # already correct, including a planner retry

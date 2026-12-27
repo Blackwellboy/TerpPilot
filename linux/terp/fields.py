@@ -201,6 +201,15 @@ class AssignmentProof:
             return None
         return cls(s, controls, values, shell)
 
+    @staticmethod
+    def original(s: Screen, row: Row) -> None:
+        # Even an accessible single-line control can contain a newline. Normal
+        # set (and therefore Undo) must flatten it to avoid submitting a form.
+        if "\n" in row.value or "\r" in row.value:
+            raise Unsure("I can't restore line breaks in a single-line field, so I left it alone")
+        if s.field_text(row) != row.value:
+            raise Unsure("I couldn't read the original text of a requested field")
+
     def before_scroll(self, s: Screen, check) -> None:
         """Only an exact native observation can survive a deliberate scroll."""
         if target(s) != self.window or identities(s, self.shell) != self.visible:

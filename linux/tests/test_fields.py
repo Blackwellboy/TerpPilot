@@ -215,6 +215,24 @@ def test_repeated_assignment_leaves_a_newer_manual_edit_alone():
     assert s.did == ["set Address 1=v1"] and s.row(1).value == "changed by hand"
 
 
+@pytest.mark.parametrize("last", ["one\rtwo", "head\ntail", "draft" * 302 + "\r\ntail", "  two\t words  "],
+                         ids=["CR", "LF", "long CRLF", "spaces and tab"])
+def test_named_update_preflights_only_requested_originals(last):
+    s = screen(4, "old")
+    s.swap(3, value=last)
+    s.swap(4, value="unrequested\noriginal")
+    originals = [r.value for r in s.rows]
+    p, _ = pilot(s, [write(1), write(2), write(3), done(3)])
+    p.approve = lambda question: pytest.fail("unsafe originals must be caught before approval")
+    out = p.run(goal(3))
+    if "\r" in last or "\n" in last:
+        assert out.status == "unproven" and not s.did and not out.undo
+    else:
+        assert out.status == "done" and [r.value for r in s.rows] == ["v1", "v2", "v3", originals[3]]
+        assert out.undo and p.undo().status == "done"
+    assert [r.value for r in s.rows] == originals
+
+
 def test_a_verified_long_original_is_restored_after_the_replacement():
     s = screen(2, "old")
     original = "draft" * 302

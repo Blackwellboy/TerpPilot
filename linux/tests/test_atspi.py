@@ -154,6 +154,39 @@ def test_existing_field_requires_an_exact_bounded_snapshot(monkeypatch, length):
         assert s.field_text(r) is None
 
 
+@pytest.mark.parametrize("length", [5, 1510])
+@pytest.mark.parametrize("separator", ["\r", "\n", "\r\n", "  \t "])
+def test_named_update_needs_a_lossless_single_line_undo(monkeypatch, length, separator):
+    from fake import FakeBrain, FakeDesktop
+    from terp.pilot import Pilot
+    old = "x" * length + separator + "tail"
+    state = ON | S.EDITABLE | S.FOCUSABLE
+    first = Thing(61, "First", (10, 50, 120, 20), text="old", states=state | S.FOCUSED)
+    last = Thing(61, "Last", (10, 90, 120, 20), text=old, states=state)
+    board = window(first, last)
+    bus = Bus(monkeypatch, board)
+    monkeypatch.setattr(S, "_pid", lambda _: 42)
+    monkeypatch.setattr(S.AtspiScreen, "_program", lambda self, name: "shop")
+    s = S.AtspiScreen(board.acc)
+    fields = rows(s)
+    assert fields["Last"].kind == "field" and fields["Last"].value == old
+    brain = FakeBrain([dict(do="set", id=fields["First"].id, value="A"),
+                       dict(do="set", id=fields["Last"].id, value="B"), dict(do="done")])
+    p = Pilot(FakeDesktop(s), None, lambda: brain, lambda web: brain)
+    p._settle = lambda: None
+    asked = []
+    p.approve = lambda question: asked.append(question) or True
+    out = p.run("Update the following fields: First = A, Last = B")
+    if "\n" in old or "\r" in old:
+        assert out.status == "unproven" and not asked and not out.undo
+        assert not any(iface == S.EDIT for _, iface, _ in bus.asked)
+    else:
+        assert out.status == "done" and (first.text, last.text) == ("A", "B")
+        assert len(asked) == (1 if length > 1500 else 0)
+        assert out.undo and p.undo().status == "done"
+    assert (first.text, last.text) == ("old", old)
+
+
 @pytest.mark.parametrize("expected, replacement, changed", [("", "Ann", "Personal"), ("Ann", "", "Ann Smith")])
 @pytest.mark.parametrize("when", ["during_guard", "during_read", "after_guard"])
 def test_form_progress_user_edit_wins_even_when_undo_saw_our_prefix(monkeypatch, expected, replacement, changed, when):
