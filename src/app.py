@@ -216,23 +216,43 @@ class LiveTask:
         self.hints = ("", "")
         self.fast = False
 
+    # A recognizer can join two directions or drop the punctuation between
+    # them. Consume only whole, compatible directions, never a command prefix.
+    _direction = re.compile(
+        r"(?:(?:hey|please|can you|could you|would you|a little(?: bit)?|a bit|much|way|just|bro) )*"
+        r"(?:(?P<fair>without cheating|no cheating|don'?t cheat|play fair|fair and square|no engine(?: help)?|no hints|don'?t use an engine)"
+        r"|(?P<fast>(?:(?:do (?:that|it)|go|move|work|play|be) )?(?:(?:a bit|a little(?: bit)?|much|way) )?(?:faster|quicker|more quickly)|speed (?:it |things )?up|hurry(?: up)?|pick up the pace)"
+        r"|(?P<slow>slower|go slower|slow down|slow it down|take your time|play slower))"
+        r"(?: (?:please|bro|man|dude|buddy|thanks|now))*(?= |$)")
+
     def adjust(self, text):
+        first = self._direction.match(text)
+        if not first:
+            return ""
+        directions = {first.lastgroup}
+        if first.end() < len(text):
+            rest = re.sub(r"^(?:and|but) ", "", text[first.end() + 1:])
+            second = self._direction.fullmatch(rest)
+            if not second:
+                return ""
+            directions.add(second.lastgroup)
+            if len(directions) != 2 or "fair" not in directions:
+                return ""
+
         rule, pace = self.hints
-        if text in ("without cheating", "no cheating", "don't cheat", "dont cheat", "play fair", "fair and square", "no engine", "no engine help", "no hints", "don't use an engine"):
+        if "fair" in directions:
             rule = "Play fairly. No engines, hints, move suggestions or outside assistance. Use only the visible board."
             note = "Playing fair · no outside help"
-        elif re.fullmatch(r"(?:(?:do (?:that|it)|go|move|work|play|be) )?(?:(?:a bit|a little|much|way) )?(?:faster|quicker|more quickly)|speed (?:it |things )?up|hurry(?: up)?|pick up the pace", text):
+        if "fast" in directions:
             pace = "Act promptly. Give the next safe action directly. Skip commentary and redundant looks. Keep every approval and verification."
             self.fast = True
             note = "Picking up the pace"
-        elif text in ("slower", "go slower", "slow down", "slow it down", "take your time", "play slower"):
+        elif "slow" in directions:
             pace = "Take your time. Work one step at a time."
             self.fast = False
             note = "Taking it slower"
-        else:
-            return ""
         self.hints = rule, pace
-        return note
+        return note + (" · no outside help" if len(directions) == 2 else "")
 
 
 class Head:
@@ -2116,10 +2136,8 @@ class Session:
             # Some services repeat the entire task before the follow-up.
             # Strip it only to recognize a direction, never to authorize an action.
             tail = line.removeprefix(active + " ") if active else line
-            simple = re.sub(r"^(?:(?:hey|please|can you|could you|would you|a little|a bit|much|way|just|bro) )+", "", tail)
-            simple = re.sub(r"(?: (?:please|bro|man|dude|buddy|thanks|now))+$", "", simple)
             before = task.hints
-            if note := task.adjust(simple):
+            if note := task.adjust(tail):
                 if task.hints != before:
                     self.log("steer", text=text)
                     self.push(t="saying", text=note, quiet=True)

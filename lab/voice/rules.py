@@ -1499,6 +1499,34 @@ def live_feedback_without_a_local_preview():
         part(s, text); hand(s, text); hear(s, text)
     return all(s.terppilot.live_task.hints) and s.jobs.empty() and not s.going.added
 
+def pace_and_a_constraint_in_one_breath():
+    for text, fast in (("Without cheating. Faster, bro.", True),
+                       ("Can you play faster without cheating?", True),
+                       ("Faster, but don't cheat.", True),
+                       ("No engine help and go a little bit faster.", True),
+                       ("Please slow down and play fair.", False)):
+        for route in ("local", "service", "offline"):
+            s = steer_game()
+            task = s.terppilot.live_task
+            if route == "offline":
+                s.alone, s.onset = True, time.perf_counter()
+                s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                if route == "local":
+                    now = time.perf_counter()
+                    s.here(text, now - .5, now)
+                    if not all(task.hints): return False
+                part(s, text); hand(s, text); hear(s, text)
+            if not all(task.hints) or task.fast != fast or task.switched or s.terppilot.halted: return False
+            if not s.jobs.empty() or not s.going or s.going.added: return False
+    for text in ("Play Faster by someone", "Faster and open Notes", "Faster and slower",
+                 "Don't play faster", "Without cheating then go faster", "Faster but"):
+        s = steer_game()
+        task = s.terppilot.live_task
+        if s.steer(text, time.perf_counter()) or task.fast or any(task.hints): return False
+    return True
+
+
 def offline_steering_does_not_widen_consent():
     s = steer_game()
     s.alone = True
@@ -2446,6 +2474,7 @@ TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
+TESTS += (pace_and_a_constraint_in_one_breath,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":
