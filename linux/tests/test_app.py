@@ -1009,6 +1009,69 @@ def test_reminder_spoken_in_three_parts(paused_call):
     assert sent == ["Remind me tomorrow to stop talking"] and not a.quiet
 
 
+@pytest.mark.parametrize("tail", ["delete the text", "stop the timer"])
+@pytest.mark.parametrize("case", ["soft", "continuous", "guest", "timeout"])
+def test_reminder_through_delayed_hearing(paused_call, monkeypatch, tail, case):
+    from types import SimpleNamespace
+    from terp.voice import ears
+
+    np = pytest.importorskip("numpy")
+    a, clock, sent = paused_call
+    monkeypatch.setattr(ears.models, "have", lambda name: False)
+    monkeypatch.setattr(ears, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    hearing, heard = [], []
+
+    def begins():
+        hearing.append(clock.now)
+        a.voice_is("hearing")
+
+    def capture(text, final):
+        heard.append((final, e.began))
+        a.captured(text, final, e.began)
+
+    e = ears.Ears(capture, begins=begins, reading=lambda: a.voice_is("reading"))
+    a.parts.voice.ears = e
+    # Establish the noise floor before the first retained 32 ms speech window.
+    voice = [1, 0, 1, 0, 1, 1] + [0, 1] * 5 + [1] * 19 if case == "soft" else [1] * 35
+    frames = iter(enumerate([0] * 20 + voice + [0] * 65, start=-19))
+
+    def get():
+        if not e.sound.empty():
+            return e.sound.get_nowait()
+        i, loud = next(frames, (None, None))
+        if i is None:
+            return clock.now, None
+        if i == 33 and case == "guest":
+            clock.now = 113.
+            a.request("read the time", source="codex")
+        at = 111.96 + i * ears.WINDOW / ears.RATE
+        clock.now = max(clock.now, at)
+        if i == 14:  # 112.408, before the soft phrase reaches seven loud windows
+            a._tick()
+        return at, np.full(ears.WINDOW, loud * 5000, dtype="<i2").tobytes()
+
+    def read(job, final):
+        _, done = job
+        if case == "timeout":
+            clock.now = 142.01
+            a._tick()
+        done(tail)
+
+    e._listen(SimpleNamespace(get=get), SimpleNamespace(idle=False, put=read))
+    assert not getattr(e, "failed_to_tell", "")
+    assert hearing == pytest.approx([112.472 if case == "soft" else 112.184])
+    assert [final for final, _ in heard] == [False, True]
+    assert all(start == pytest.approx(111.96) for _, start in heard)
+    expected = {"guest": ["read the time"], "timeout": []}.get(case, ["Remind me tomorrow to " + tail])
+    assert sent == expected and not a.begun
+    a.voice_is("listening")
+    clock.now += 1
+    a.captured("What time is it?", True, clock.now)
+    assert sent == expected + ["What time is it?"]
+
+
 @pytest.mark.parametrize("onset, change", [(11.8, ""), (12., ""), (12.01, ""), (11.8, "clear"),
                                              (11.8, "cancel"), (11.8, "timeout"), (11.8, "silent")])
 def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, change):
@@ -1024,7 +1087,10 @@ def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, 
     clock.now += 1
     a._tick()
     if change == "silent":
-        assert not a.begun
+        assert not sent
+        clock.now = 100 + CONTINUE + COLD_PUSH
+        a._tick()
+        assert not a.begun and not sent
         return
     if change == "clear":
         a.clear_history()
@@ -1035,8 +1101,35 @@ def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, 
         a._tick()
         assert not a.begun
     a.captured("RAM", True, 100 + onset)
+    if change:
+        assert not sent and not a.begun
+        clock.now += 1
+        a.captured("RAM", True, clock.now)
     expected = "Find a specific RAM" if onset < CONTINUE and not change else "RAM"
-    assert sent == ([] if change == "cancel" else [expected]) and not a.begun
+    assert sent == [expected] and not a.begun
+
+
+@pytest.mark.parametrize("change", ["clear", "type", "brain", "recognizer"])
+def test_a_late_reminder_tail_cannot_turn_into_a_fresh_command(paused_call, change):
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    clock.now = 111.99
+    a.captured("delete the text", False, 111.95)
+    assert not sent
+    if change == "clear":
+        a.clear_history()
+    elif change == "type":
+        a._said("What time is it?", typed=True)
+        assert sent.pop() == "What time is it?"
+    elif change == "brain":
+        a.changed({"brain"})
+    else:
+        clock.now = 142.0  # the recognizer wins the race with _tick
+    a.captured("delete the text", True, 111.95)
+    assert not sent and not a.partial and not a.begun
+    clock.now += 1
+    a.captured("What time is it?", True, clock.now)
+    assert sent == ["What time is it?"]
 
 
 @pytest.fixture
