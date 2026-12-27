@@ -1764,20 +1764,36 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         }
     }
 
-    @Test(arguments: ["winner", "missing winner", "cancelled", "replaced window"])
+    @Test(arguments: ["winner", "missing winner", "cancelled", "replaced window",
+                      "same tab", "switch at click", "switch at result"])
     func aDownloadMustFinishBeforeTheGameAndItsFollowUp(_ mode: String) async throws {
         let s = blank(), desk = Desk(s), app = Fake([]), other = blank()
         app.app = "Calculator"; app.bundle = "test.calc"; app.key = 2; app.ownerPID = 24
         desk.exactApps["calculator"] = (app.bundle, 24)
         desk.onOpen = { [weak desk] _ in desk?.front = app; return app }
         other.bundle = "test.other" // The same window number is not the same target.
-        s.rows = [Row(id: 1, kind: .progress, label: "Download", value: "50%")]
-        let (p, brain) = pilot(desk, [go, #"{"do":"key","keys":"left"}"#])
+        let browser = ["same tab", "switch at click", "switch at result"].contains(mode)
+        let page = "https://lichess.org/first"
+        s.rows = [Row(id: 1, kind: .progress, label: "Download", value: "50%", web: browser)]
+        if browser {
+            s.app = "Safari"; s.bundle = "com.apple.Safari"; s.isBrowser = true; s.url = page
+            s.rows += [Row(id: 2, kind: .tab, label: "Game", selected: true),
+                       Row(id: 3, kind: .tab, label: "Game", selected: false)]
+            s.onNativeTabs = { $0.tabs }
+        }
+        // Same browser, window, title and URL. Only the selected tab changes.
+        func switchTab() { s.rows[1].selected = false; s.rows[2].selected = true }
+        let move = browser ? #"{"do":"point","x":500,"y":500,"on":"Knight"}"# : #"{"do":"key","keys":"left"}"#
+        let (p, brain) = pilot(desk, [go, move])
         var watches: [Watch] = [], reads = 0
-        p.emit = { if case .watch(let w) = $0 { watches.append(w) } }
+        p.emit = {
+            if case .watch(let w) = $0 { watches.append(w) }
+            if case .touch(_, false) = $0, mode == "switch at click" { switchTab() }
+        }
         p.sight = { _ in
             if s.touched.isEmpty && other.touched.isEmpty { return see([("Your turn", 300, 100)]) }
             reads += 1
+            if reads == 2 && mode == "switch at result" { switchTab() }
             if reads > 4 { p.halt() }
             return see([(mode == "missing winner" ? "Game over" : "White won", 300, 100)], 160)
         }
@@ -1800,9 +1816,17 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
             #expect(brain.asked.isEmpty && s.touched.isEmpty && desk.did.isEmpty)
             return
         }
-        #expect(s.touched.count == 1 && reads == 2 && brain.asked.count == 2)
         #expect(!brain.asked.contains { $0.lowercased().contains("then open calculator") })
-        if mode == "winner" {
+        if mode == "switch at click" || mode == "switch at result" {
+            #expect(s.currentPage == page && s.tabs.last?.selected == true)
+            #expect(follow?.status == .stopped && desk.did.isEmpty && s.did.isEmpty)
+            #expect(brain.asked.count == 2)
+            #expect(s.touched.count == (mode == "switch at click" ? 0 : 1))
+            #expect(reads == (mode == "switch at click" ? 0 : 2))
+            return
+        }
+        #expect(s.touched.count == 1 && reads == 2 && brain.asked.count == 2)
+        if mode == "winner" || mode == "same tab" {
             #expect(follow?.status == .done && follow?.say.contains("White won") == true)
             #expect(follow?.say.contains("Opened Calculator") == true && desk.did == ["open calculator"])
         } else {

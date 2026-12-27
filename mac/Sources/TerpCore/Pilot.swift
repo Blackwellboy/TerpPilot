@@ -1950,7 +1950,14 @@ public final class Pilot: @unchecked Sendable {
         func sameGame(_ window: Screen) -> Bool {
             guard !window.isClosed else { return false }
             if chess && desktop.current()?.key != window.key { return false }
-            if chess, Self.followTarget != nil, (try? checkFollowTarget()) == nil { return false }
+            if chess, let follow = Self.followTarget {
+                // Two tabs can show the same URL. Use the watch's original
+                // selection for captures, the last input check and handoff.
+                do {
+                    try follow.watch.requireTabSource()
+                    try checkFollowTarget()
+                } catch { return false }
+            }
             if chess && window.isBrowser { return !page.isEmpty && page == window.currentPage }
             return window.host == home
         }
