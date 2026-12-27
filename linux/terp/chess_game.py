@@ -595,9 +595,12 @@ def table_history(rows: list[Row]) -> list[tuple[History, Row]]:
         line = history(str(n) + ("..." if black else ".") + " ".join(cells[i + 1:i + 1 + moves]))
         if not line or (previous >= 0 and (previous != i or line.pair[0][0] != last + 1 or cells[i - 1].endswith("#"))):
             return []
-        if index[2] or previous >= 0:
-            found.append((line, rows[i]))
+        found.append((line, rows[i]))
         previous, last = i + 1 + moves, line.ply
+    # A bare digit needs a second row. Once confirmed, the first row is
+    # part of that same table when deciding which panel contains it.
+    if len(found) == 1 and not flat(found[0][1].label or found[0][1].value).endswith("."):
+        return []
     return found
 
 
@@ -752,6 +755,8 @@ class Match:
         self.aloud = True
         self._prior_ply = 0
         self._live_pair: dict[int, str] = {}
+        self._printed: tuple[Move, ...] = ()
+        self._printed_turn = ""
         self._away_moves: set[tuple[int, str]] = set()
         self._saw_previous = self._rechecking = False
         self._mate: tuple[int, str, Rect | None, object] | None = None
@@ -836,6 +841,20 @@ class Match:
         self._rechecking = True
         return True
 
+    def _same_table(self, board: Board, moves: tuple[Move, ...]) -> bool:
+        """A resize can expose the same two printed pairs as separate cells.
+        Require native evidence on both readings. Never use this to accept
+        a result, another move, or an OCR copy covering different cells."""
+        if (not self._printed or moves[-len(self._printed):] != self._printed
+                or board.partial or board.results or board.previous or board.trailing
+                or not any(turn.row is not None and self.local(turn) for turn in board.turns)
+                or self._turn(board) != self._printed_turn):
+            return False
+        if not any(line.ply >= self._printed[0][0] and self.local(at) for line, at in board.cells):
+            return False
+        record = set(moves)
+        return all(self.local(at) and set(line.preceding + line.pair) <= record for line, at in board.lines)
+
     def displaced(self, board: Board, *, remember: bool = False) -> bool:
         """A responsive layout can slide a completed game into the old turn's place."""
         if not self.anchors:
@@ -844,14 +863,23 @@ class Match:
             return True
         lines = [line for line, at in board.lines if self.local(at)]
         here = {move for line in lines for move in line.pair}
-        away = {move for line, at in board.lines + board.cells if not self.local(at) for move in line.pair}
+        away = {move for line, at in board.lines if not self.local(at) for move in line.pair}
         last = max(self._live_pair, default=0)
+        # table_history parsed one continuous list. Its first and last rows
+        # cannot simultaneously prove live progress and a separate old game.
+        table = tuple(move for line, _ in board.cells for move in line.pair)
+        local_table = any(self.local(at) for _, at in board.cells)
+        same = local_table and self._same_table(board, table)
+        if not local_table:
+            away.update(table)
+        elif not same and not all(self.local(at) for _, at in board.cells):
+            return True
         # A newer table can continue the text above it. Keep the complete
         # native text when both show the same move number. Stale OCR cannot
         # conceal a restart in the native cells.
-        if board.cells and not any(self.local(at) for at in board.trailing):
+        if local_table and not any(self.local(at) for at in board.trailing):
             printed = max((line.ply for line, at in board.lines if at.row is not None and self.local(at)), default=0)
-            cells = [line for line, at in board.cells if self.local(at) and line.ply > printed]
+            cells = [line for line, _ in board.cells if line.ply > printed]
             if cells and cells[-1].ply < last:
                 return True
             here.update(move for line in cells for move in line.pair)
@@ -865,9 +893,18 @@ class Match:
         if (board.turns or not has_result) and len(dict(current)) != len(current):
             return True
         overlap = here | {move for line in lines for move in line.preceding}
+        if local_table and self._printed:
+            # Recheck even after the first successful layout change. Neither
+            # a duplicate caption nor stale OCR may hide a different cell.
+            known = dict(self._printed)
+            if any(n in known and known[n] != move for n, move in overlap.union(table)):
+                return True
         if here and (max(here)[0] < last or any(n in self._live_pair and self._live_pair[n] != move for n, move in overlap)):
             return True  # a restart or a replay can keep the same tab and turn label
-        if shifted := (here & self._away_moves) - away:
+        shifted = (here & self._away_moves) - away
+        if same:
+            shifted.difference_update(self._printed)
+        if shifted:
             # The opponent can play the same reply as in the sidebar. It
             # must extend our last move on one line, not just appear nearby.
             if (len(shifted) != 1 or max(shifted)[0] != last + 1
@@ -894,6 +931,16 @@ class Match:
                 # first move if a later reading shows only Black's reply.
                 self._live_pair.update(current)
                 self._live_pair = {n: move for n, move in self._live_pair.items() if (n + 1) // 2 == number}
+                if self._printed and self._printed[-1][0] != max(self._live_pair):
+                    self._printed = ()
+                if not board.partial and not has_result and any(turn.row is not None for turn in board.turns):
+                    for line, at in board.lines:
+                        if (at.row is not None and self.local(at) and line.ply == max(self._live_pair)
+                                and len(line.preceding) == len(line.pair) == 2):
+                            record = line.preceding + line.pair
+                            if len({move for move in overlap if move[0] >= record[0][0]}) == len(record):
+                                self._printed = record
+                                self._printed_turn = self._turn(board)
                 self._away_moves.difference_update(here)
             if separate and away:
                 self._away_moves = set(sorted(away - here)[-16:])
