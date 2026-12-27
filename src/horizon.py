@@ -2,6 +2,7 @@
 confers permission to act or proves an outcome. All comparisons are in memory.
 """
 from collections import Counter, deque
+from typing import NamedTuple
 import json
 import queue
 import re
@@ -684,7 +685,11 @@ class Watch:
     def defer(self, error):
         """After a read-only pass, keep observing even if one session
         just finished. Only a pending question needs a fresh planner call."""
-        if not self.managing or self.resumed or not (self.alerts or self.no_alerts()):
+        if not self.managing or self.resumed:
+            return False
+        # An unchanged approval still blocks an all-clear, but pending_alerts
+        # already excluded it from the work owed by this particular pass.
+        if not self.alerts and (self.due or self.retry or self.review_pending):
             return False
         self.reconnected = False
         self.outage = error.host, error.port
@@ -2474,6 +2479,49 @@ def timed_position(window, button, field):
             return controls[button], controls[field], milliseconds(value)
 
 
+class EditTarget(NamedTuple):
+    index: int
+    role: str
+    name: str
+    old: int
+    control: tuple
+    unique: bool
+
+    @staticmethod
+    def identity(i, row):
+        # A UIA index belongs to one enumeration. Inserting a status line
+        # can change it; scrolling a different edit into view can reuse it.
+        if "element_index" not in row:
+            return "row", i, row.get("label")
+        code = row.get("automation_id")
+        if isinstance(code, str) and code.strip():
+            return "uia", code
+        return "label", row.get("label")
+
+    @classmethod
+    def read(cls, window, i, row):
+        role, control = row.get("role"), cls.identity(i, row)
+        unique = control[0] == "row" or sum(
+            r.get("role") == role and cls.identity(j, r) == control for j, r in window.rows.items()) == 1
+        return cls(i, role, row.get("label"), hash(str(row.get("value") or "")), control, unique)
+
+    def verified_row(self, window):
+        if not self.unique:
+            return None
+        if self.control[0] == "row":
+            row = window.rows.get(self.index)
+            if not row or self.identity(self.index, row) != self.control:
+                return None
+        else:
+            matches = [r for j, r in window.rows.items()
+                       if r.get("role") == self.role and self.identity(j, r) == self.control]
+            if len(matches) != 1:
+                return None
+            row = matches[0]
+        if not row.get("is_password") and row.get("role") == self.role and row.get("label") == self.name:
+            return row
+
+
 class Progress:
     def __init__(self, window):
         self.last = scene(window)
@@ -2483,6 +2531,7 @@ class Progress:
         self.questioned = -2
         self.clock_fields = set()
         self.insertions, self.attempts = set(), Counter()
+        self.native_labels = {}
         self.timecodes = {}
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
 
@@ -2493,8 +2542,7 @@ class Progress:
             i = step.get("id") if step["do"] == "set" else next((i for i, r in window.rows.items() if r.get("focused")), None)
             row = window.rows.get(i)
             if row and not row.get("is_password"):
-                field = i, row.get("role"), row.get("label"), hash(str(row.get("value") or ""))
-                return target(window), step["do"], field
+                return target(window), step["do"], EditTarget.read(window, i, row)
         elif step["do"] == "click" and (mode or re.search(r"\d", goal)):
             if not mode and ":" in goal and (m := TIMED_CLICK.fullmatch(batch_name(goal))):
                 button, direction, _, field, end = m.groups()
@@ -2514,11 +2562,10 @@ class Progress:
             if action == "click":
                 receipt = next(((key, n) for key, n in counted(window, goal, mode) if before.get(key) == n - 1), None)
             else:
-                i, role, name, old = before
-                if action == "set" and i != step.get("id"):
+                if action == "set" and before.index != step.get("id"):
                     continue
-                row = window.rows.get(i)
-                if not row or row.get("role") != role or row.get("label") != name or row.get("is_password"):
+                row = before.verified_row(window)
+                if not row:
                     continue
                 if action == "type" and not row.get("focused"):
                     continue
@@ -2526,9 +2573,9 @@ class Progress:
                 wanted = step.get("value", step.get("text"))
                 if not isinstance(wanted, str):
                     continue
-                if hash(got) == old or not (got == wanted or (step["do"] == "type" or step.get("add")) and wanted and got.endswith(wanted)):
+                if hash(got) == before.old or not (got == wanted or (step["do"] == "type" or step.get("add")) and wanted and got.endswith(wanted)):
                     continue
-                receipt = window.at["window_id"], i, name, hash(wanted)
+                receipt = hash((where, before.role, before.control)), hash(wanted)
             if receipt and receipt not in self.receipts:
                 self.receipts.append(receipt)
                 self.limit = max(self.limit, calls + PATIENCE)
@@ -2540,10 +2587,9 @@ class Progress:
         where, action, field = prior
         if action != step.get("do") or not (action == "type" or action == "set" and step.get("add")):
             return None
-        i, role, name, _ = field
         text = step.get("text" if action == "type" else "value")
-        if isinstance(text, str) and text and (action == "type" or step.get("id") == i):
-            return hash((where, i, role, name, text))
+        if isinstance(text, str) and text and (action == "type" or step.get("id") == field.index):
+            return hash((where, field.role, field.control)), hash(text)
 
     @staticmethod
     def insertion_limit(goal, step, prior):
@@ -2551,7 +2597,7 @@ class Progress:
         to this exact field and these words: 'to row 1 twice and to row 2 once'."""
         request = batch_name(goal).rstrip(".!?")
         default = 1 if re.search(r"\bonce$", request) else None
-        field = batch_name(prior[2][2] or "")
+        field = batch_name(prior[2].name or "")
         if field and " twice" in request and (verb := re.match(r"(?:please )?(?:append|add|insert|type) ", request)):
             text = batch_name(step["text" if prior[1] == "type" else "value"])
             body, *targets = re.split(r",? (?:and |then )?(?:to|into|in) (?:the )?", request[verb.end():])
@@ -2571,6 +2617,13 @@ class Progress:
             return False
         # Reserve before dispatch. A selection, an intervening edit or a
         # missed readback must not grant a retry or earn progress.
+        field = prior[2]
+        if field.control[0] != "row":
+            # A provider can drop or gain AutomationId on refresh. A switch
+            # to or from a label alone cannot identify a new destination.
+            label = hash((prior[0], field.role, field.name, key[-1]))
+            if self.native_labels.setdefault(label, field.control[0]) != field.control[0]:
+                return True
         count = max(self.attempts[key], int(key in self.insertions),
                     sum(self.insertion(action, at) == key for action, at in pending))
         if count >= limit:
@@ -2585,13 +2638,12 @@ class Progress:
             key = self.insertion(step, prior)
             if key is None or prior[0] != target(window):
                 continue
-            i, role, name, old = prior[2]
-            row = window.rows.get(i)
-            if (not row or row.get("is_password") or row.get("role") != role or row.get("label") != name
-                    or prior[1] == "type" and not row.get("focused")):
+            row = prior[2].verified_row(window)
+            if not row or prior[1] == "type" and not row.get("focused"):
                 continue
             got = row.get("value")
             text = step["text" if prior[1] == "type" else "value"]
+            old = prior[2].old
             if not isinstance(got, str) or hash(got) == old or not got.endswith(text):
                 continue
             if got != text and hash(got[:-len(text)]) != old:
@@ -2624,15 +2676,14 @@ class Progress:
             return True
         if getattr(window, "url", "") or action != "set" or step.get("do") != "set" or step.get("add"):
             return False
-        i, role, label, old = prior
-        row = window.rows.get(i)
-        if (step.get("id") != i or role != "Edit" or not label or not row or row.get("is_password")
-                or row.get("label") != label or row.get("role") != role or not row.get("enabled")):
+        row = prior.verified_row(window)
+        if (step.get("id") != prior.index or prior.role != "Edit" or not prior.name
+                or not row or not row.get("enabled")):
             return False
         actual = row.get("value")
-        if not isinstance(actual, str) or actual != step.get("value") or hash(actual) == old or not CLOCK.search(actual):
+        if not isinstance(actual, str) or actual != step.get("value") or hash(actual) == prior.old or not CLOCK.search(actual):
             return False
-        key = where, i, hash(label)
+        key = where, hash(prior.control)
         if key in self.clock_fields:
             return False
         self.clock_fields.add(key)

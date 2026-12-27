@@ -705,6 +705,80 @@ class Turns(unittest.TestCase):
                     self.assertEqual(len(w.did), 3)
                     self.assertEqual(r["status"], "ask" if extra else "done", r["say"])
 
+    def test_renumbering_a_native_edit_does_not_renew_once(self):
+        goal = "Append OK to Résumé once."
+        for identity in (dict(automation_id="docSummary"), {}):
+            with self.subTest(identity=identity):
+                w = rig.Native(dict(role="Edit", label="Résumé", element_index=1, value="Draft ", **identity),
+                               title="Editor", app="practice.exe", url="")
+                progress = horizon.Progress(w)
+                step = dict(do="set", id=1, add=True, value="OK")
+                prior = progress.before(w, step, goal, "")
+                self.assertFalse(progress.already_inserted(goal, step, prior, []))
+                w.set(w.rows[1], "Draft OK")
+                progress.repeated_insertions(w, [(step, prior)])
+                self.assertTrue(progress.insertions)
+                # A status line appeared above the same edit on the next UIA read.
+                w.rows = {1: dict(id=1, element_index=1, role="Text", label="Changes pending"),
+                          2: dict(w.rows[1], id=2, element_index=2)}
+                retry = dict(step, id=2)
+                self.assertTrue(progress.already_inserted(goal, retry, progress.before(w, retry, goal, ""), []))
+
+    def test_two_native_edits_can_share_a_label_and_reuse_a_number(self):
+        goal = "Append OK to each Résumé once."
+        w = rig.Native(*(dict(role="Edit", label="Résumé", value="Draft ", element_index=i, automation_id=key)
+                         for i, key in enumerate(("firstSummary", "secondSummary"), 1)),
+                       title="Editor", app="practice.exe", url="")
+        progress = horizon.Progress(w)
+        step = dict(do="set", id=1, add=True, value="OK")
+        prior = progress.before(w, step, goal, "")
+        self.assertFalse(progress.already_inserted(goal, step, prior, []))
+        w.set(w.rows[1], "Draft OK")
+        progress.repeated_insertions(w, [(step, prior)])
+        # Scroll past the first field. The second takes its number.
+        w.rows = {1: dict(w.rows[2], id=1, element_index=1)}
+        self.assertFalse(progress.already_inserted(goal, step, progress.before(w, step, goal, ""), []))
+
+    def test_changing_native_identity_never_supplies_a_new_allowance(self):
+        goal = "Append OK to Résumé once."
+        for initial, later in (("summary", ""), ("", "summary")):
+            with self.subTest(initial=initial):
+                w = rig.Native(dict(role="Edit", label="Résumé", value="Draft ", element_index=1, automation_id=initial))
+                p = horizon.Progress(w)
+                step = dict(do="set", id=1, add=True, value="OK")
+                prior = p.before(w, step, goal, "")
+                self.assertFalse(p.already_inserted(goal, step, prior, []))
+                w.rows = {2: dict(w.rows[1], id=2, element_index=2, value="Draft OK", automation_id=later)}
+                p.repeated_insertions(w, [(step, prior)])
+                self.assertFalse(p.insertions)
+                retry = dict(step, id=2)
+                self.assertTrue(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []))
+
+    def test_a_renumbered_control_can_earn_one_receipt_but_a_duplicate_cannot(self):
+        goal = "Append OK to Résumé twice."
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                w = rig.Native(dict(role="Edit", label="Résumé", value="Draft ", element_index=1, automation_id="summary"))
+                p = horizon.Progress(w)
+                step = dict(do="set", id=1, add=True, value="OK")
+                prior = p.before(w, step, goal, "")
+                self.assertFalse(p.already_inserted(goal, step, prior, []))
+                old = w.rows[1]
+                w.rows = {2: dict(old, id=2, element_index=2, value="Draft OK")}
+                if duplicate:
+                    w.rows[1] = old
+                p.repeated_insertions(w, [(step, prior)])
+                p.extend(horizon.MOST, w, [(step, prior)], goal, "")
+                self.assertEqual((len(p.insertions), len(p.receipts)), (0, 0) if duplicate else (1, 1))
+                if not duplicate:
+                    retry = dict(step, id=2)
+                    before = p.before(w, retry, goal, "")
+                    self.assertFalse(p.already_inserted(goal, retry, before, []))
+                    w.rows[2]["value"] = "Draft OKOK"
+                    p.extend(horizon.MOST + 1, w, [(retry, before)], goal, "")
+                    self.assertEqual(p.limit, horizon.MOST + horizon.PATIENCE)
+                    self.assertTrue(p.already_inserted(goal, retry, p.before(w, retry, goal, ""), []))
+
     def test_uncertain_selection_or_replacement_does_not_renew_once(self):
         goal = "Append Ada to row 1 once."
         for observed in ("Draft", "Draft Ada", "Draft Ada!", "Ada"):
@@ -4315,8 +4389,8 @@ class SessionCoverage(unittest.TestCase):
         self.adapter.send.assert_not_called()
 
     def test_a_partial_question_during_an_outage_is_announced_before_recovery(self):
-        for keep in (False, True):
-            with self.subTest(keep=keep):
+        for keep, back in ((False, False), (True, False), (False, True)):
+            with self.subTest(keep=keep, back=back):
                 self.s.terppilot = Fake(steps=[], written=[])
                 self.start(501)
                 extra = self.rows.pop()
@@ -4331,12 +4405,17 @@ class SessionCoverage(unittest.TestCase):
                 self.rows.append(extra)
                 self.assertIsNone(self.poll())
                 self.rows[0]["_request"] = (1, 2) if keep else (2,)
+                watch.reachable = lambda: back
                 self.assertIsNotNone(self.poll())
                 after = self.after_local_notice()
-                self.assertEqual(bool(after.outage), keep)
-                if keep:
+                # An old question disappearing cancels its retry. It does
+                # not mean that a connection probe succeeded.
+                self.assertEqual(after.alerts, {("t3", ("1", 1))} if keep else set())
+                if back:
+                    self.assertEqual(bool(after.outage), keep)
+                else:
+                    self.assertEqual(after.outage, ("test.invalid", 443))
                     self.assertEqual((after.interval, after.probe_at), (watch.interval, watch.probe_at))
-                    self.assertEqual(after.alerts, {("t3", ("1", 1))})
                 after.reachable = lambda: False
                 self.assertIsNone(self.poll())
                 self.rows.pop()
@@ -4900,14 +4979,17 @@ class Calls(unittest.TestCase):
                 self.assertFalse(s.standing)
                 self.assertEqual((len(x.cards), x.sent), (1, []))
 
-    def disconnected_watch(self, action="", lost=False, retry_fails=False, *, completing=False):
+    def disconnected_watch(self, action="", lost=False, retry_fails=False, *, completing=False, approval=False):
         """A real returning management job. Only its planner, agent and clock are synthetic."""
         x = Fake(now=1000., up=False, probes=[], waits=[], calls=[], actions=[], local=[], hold=threading.Event())
         x.row = dict(app="codex", id="editor", state="working", updated=0)
         rows = [x.row]
-        if completing:
+        if completing or approval:
             x.other = dict(x.row, id="reviewer")
             rows.append(x.other)
+        if approval:
+            x.other.update(state="needs_you", _request=(("waitingOnApproval", "first"),))
+        failure_call = 3 if approval else 2  # let the planner see the initial status first
         part = Fake(known=[], fresh=0., DO={"agent"})
         part.look = lambda wait: [dict(app="codex", ok=True, rows=[dict(r) for r in rows])]
         def serve(step, window):
@@ -4929,19 +5011,20 @@ class Calls(unittest.TestCase):
         class Planner(Script):
             def ask(self, text, on_text=None, picture=None):
                 x.calls.append(text)
-                if len(x.calls) == 2:
+                if len(x.calls) == failure_call:
                     if not x.hold.wait(4):
                         raise AssertionError("the test never released the planner")
                     if action:
                         on_text(json.dumps(dict(do="agent", act=action, to="Editor", text="Continue")) + "\n")
                     raise Away(("test", "test.invalid", 443))
-                if retry_fails and len(x.calls) > 2:
+                if retry_fails and len(x.calls) > failure_call:
                     raise Away(("test", "test.invalid", 443))
                 return super().ask(text, on_text, picture)
             def kill(self):
                 self.close()
         def brain():
-            return Planner(lambda _: "look wait\n")
+            return Planner(lambda _: [dict(do="agent", act="status"), dict(do="look")]
+                           if approval and len(x.calls) == 1 else "look wait\n")
         self.enterContext(patch.object(app.line, "reaches", probe))
         self.enterContext(patch.object(horizon, "time", Fake(time=time.time, monotonic=lambda: x.now, sleep=time.sleep)))
         s = x.s = self.begin(Stage(), None)
@@ -4964,8 +5047,32 @@ class Calls(unittest.TestCase):
         s.jobs.put((s.epoch, SESSIONS, [], None))
         self.until(s, lambda: s.standing)
         x.row.update(state="done" if completing else "needs_you", updated=1)
-        self.until(s, lambda: len(x.calls) == 2)
+        self.until(s, lambda: len(x.calls) == failure_call)
         return x
+
+    def test_completion_outage_with_an_already_reported_approval(self):
+        x = self.disconnected_watch(completing=True, approval=True)
+        s = x.s
+        x.hold.set()
+        self.until(s, lambda: not s.standing or len(x.probes) >= 2)
+        self.assertTrue(s.standing)
+        self.assertIn("One waiting.", x.calls[1])
+        self.assertFalse(s.standing.no_alerts())  # still not an all-clear
+        self.assertFalse(s.standing.alerts or s.standing.due)
+        x.up = True
+        back = x.now
+        self.until(s, lambda: not s.standing or x.now >= back + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 3)
+        x.other.update(_request=(("waitingOnApproval", "second"),))
+        self.until(s, lambda: not s.standing or len(x.calls) >= 4)
+        asked = x.now
+        self.until(s, lambda: not s.standing or x.now >= asked + 120)
+        self.assertTrue(s.standing)
+        self.assertEqual(len(x.calls), 4)
+        self.assertEqual(x.actions, ["status"])
+        s.stop()
+        self.assertFalse(s.standing)
 
     def test_management_outage_on_completion_keeps_watching_other_sessions(self):
         x = self.disconnected_watch(completing=True)
