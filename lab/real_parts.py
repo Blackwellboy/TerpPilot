@@ -319,7 +319,7 @@ def tour(t, name, line, private, tools=None):
     t.do("gives the browser a moment: right after its start Vivaldi puts another tab in front by itself", "Start-Sleep 4; 'done'")
     t.ask("switch to the tab Practice Notes", steps=[[dict(do="tab", id="Practice Notes", say="Here it is.")]]); t.saw("the page", "Notes: shown")
     t.ask("go to the tab with Practice Shop"); t.saw("the page", "Shop: shown")
-    t.ask("which page is this and what does it say", steps=told); t.knew("Shop")
+    t.ask("which page is this and what does it say", steps=told, expect="answer"); t.knew("Shop")
     t.ask("press Order", steps=does(dict(do="click", id="Order"), dict(shows="Order received")), expect="done"); t.saw("the page", "Shop: pressed Order")
     t.ask("put the word into Your name", steps=does(dict(do="set", id="Your name", value=text), dict(shows=text)), expect="done"); t.saw("the field", f"Shop: name is {text}")
     t.ask("write two lines into the letter", steps=does(dict(do="set", id="Letter", value=f"Dear {text}\nthank you"), dict(shows=f"Dear {text}\nthank you")), expect="done"); t.saw("the editor", f"(Shop: letter is .* and )?Shop: letter is Dear {text} / thank you")
@@ -341,7 +341,7 @@ def tour(t, name, line, private, tools=None):
     if tools:
         t.start("a window with the developer tools open", [*tools, t.page("Tools")], title="Practice Tools"); t.saw("the page has come up", "(.* and )?Tools: shown")
         t.do("gives the tools a moment: Firefox moves the page about while they come up", "Start-Sleep 3; 'done'")
-        t.ask("which page is this and what does it say", steps=told); t.knew("Tools")
+        t.ask("which page is this and what does it say", steps=told, expect="answer"); t.knew("Tools")
         t.ask("press Order", steps=does(dict(do="click", id="Order"), dict(shows="Order received")), expect="done"); t.saw("the page beside the tools", "Tools: pressed Order")
     t.untried("tabs in a group", "pinned tabs", "tabs that are asleep", "a split view", "an address in a new tab, because this browser is not the usual one of that machine")
 

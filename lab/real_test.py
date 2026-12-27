@@ -296,6 +296,8 @@ class Script(http.server.BaseHTTPRequestHandler):
         return out
 
     def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            return self.send_error(404)  # metadata probes such as /api/show have no messages
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"]
         asked = asked if isinstance(asked, str) else asked[-1]["text"]
         said = "\n".join(map(json.dumps, self.steps(asked))) + "\n"
@@ -347,7 +349,8 @@ class Hands:
                 if m["leave"]: over.set()
 
     def ask(self, m):
-        Script.left, got, questions, over = m["steps"], {}, [], threading.Event()
+        # The in-process tour reuses its page-reading script. Pop only from this request's copy.
+        Script.left, got, questions, over = list(m["steps"]), {}, [], threading.Event()
         threading.Thread(target=self.cards, args=(m, over, questions), daemon=True).start()
         def errand():
             try: got.update(self.s.errand(m["text"], 240))
