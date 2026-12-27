@@ -731,15 +731,32 @@ def under(path, folder):
 
 
 NOTE_LOOKUP = re.compile(r"(?:please )?(?:find|locate|look for|where is) (?:the |my |a )?(?:obsidian|markdown) note\b", re.I)
+VAULT_WORDS = re.compile(r'[\w-]+(?: [\w-]+)*(?:\.(?:md|markdown))?', re.I)
+VAULT_JOIN = re.compile(r'\b(?:and|or|then|on|in|using|via|with|from|to|for|across|through)\b', re.I)
 
 
 def named_note(text):
     """Only a request to locate a named Markdown file, never to read or act on it."""
     if not isinstance(text, str) or len(text) > 600:
         return None
+    text = text.strip().replace("“", '"').replace("”", '"')
+    if vault := reflex.VAULT_SEARCH.match(text):
+        # Only one named folder and one filename. "My Obsidian vault" is
+        # not permission to guess which folder, even if one is named Obsidian.
+        folder = vault[1].strip()
+        tail = re.fullmatch(r'\s+for\s+("[^"]+"|[^"]+?)[?.!]?', text[vault.end():], re.I)
+        if not tail or vault[0].lower().endswith("vaults") or folder.casefold() in ("", "obsidian", "markdown"):
+            return None
+        title = tail[1].strip()
+        if any(not VAULT_WORDS.fullmatch(x) or VAULT_JOIN.search(x) for x in (folder, title) if not re.fullmatch(r'"[^"]+"', x)):
+            return None
+        title, folder = (x.strip('"').strip() for x in (title, folder))
+        if title and folder and not title.startswith(".") and not re.search(r'[\\/:*?<>|]', title + folder):
+            return title, folder
+        return None
     m = re.fullmatch(NOTE_LOOKUP.pattern + ' '
                      r'(?:(?:named|called|titled) )?("[^"]+"|[^"\\/]+?) in (?:the |my )?(?:(?:obsidian )?(?:vault|folder) )?'
-                     r'("[^"]+"|[^"]+?)(?: (vault|folder))?[?.!]?', text.strip().replace("“", '"').replace("”", '"'), re.I)
+                     r'("[^"]+"|[^"]+?)(?: (vault|folder))?[?.!]?', text, re.I)
     if m:
         title, folder = (x.strip().strip('"') for x in (m[1], m[2]))
         if m[3] and not m[2].startswith('"') and re.search(r"[\\/]", folder):
@@ -1067,6 +1084,47 @@ class Files:
             todo += [os.path.join(d, r[0]) for r in out[-1][1] if self.inside(r[0], r[1])]
         return out
 
+    def refresh_vault_folders(self, local_entries, check):
+        """A file save need not invalidate a vault name. Leave tree changes for fresh()."""
+        changed = tuple(itertools.islice(self.dirty, 5))
+        if len(changed) > 4:
+            return
+        left, end = 2_048, time.perf_counter() + .25
+        for d in changed:
+            check()
+            if d not in self.dirs or not any(under(d, r) for r in self.ready):
+                return
+            old, rows = self.dirs[d], []
+            left -= len(old)
+            if left < 0 or time.perf_counter() >= end:
+                return
+            # Take the notification first so a new change during the scan survives.
+            self.dirty.discard(d)
+            try:
+                with local_entries(Path(d)) as entries:
+                    for e in entries:
+                        check()
+                        left -= 1
+                        if left < 0 or time.perf_counter() >= end:
+                            return
+                        s = e.stat(follow_symlinks=False)
+                        if s.st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+                            continue
+                        if s.st_file_attributes & 0x441400:
+                            return
+                        kind = "folder" if s.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY else os.path.splitext(e.name)[1][1:].casefold()
+                        rows.append((e.name, kind, s.st_size, s.st_ctime, s.st_mtime))
+                check()
+                if time.perf_counter() >= end or {r for r in old if r[1] == "folder"} != {r for r in rows if r[1] == "folder"}:
+                    return
+                self.dirs[d] = rows
+            except (OSError, Trouble):
+                check()                         # Stop and the lookup deadline still take priority
+                return
+            finally:
+                if self.dirs.get(d) is not rows:
+                    self.dirty.add(d)
+
     def markdown(self, title, where):
         """A named note in one local folder. Never ask the content index, recent files or Reader."""
         todo, found, left, end = collections.deque(), [], 20_000, time.perf_counter() + 1.5
@@ -1076,6 +1134,20 @@ class Files:
                 raise Trouble("Stopped looking for the note.")
             if left < 0 or time.perf_counter() >= end:
                 raise Trouble("I could not check the whole vault in time. Name a smaller folder.")
+
+        def local_entries(folder):
+            # realpath and isdir can follow a junction to a server. Check every
+            # component before listing, including queued and changed folders.
+            if not re.match(r"^[A-Za-z]:\\", str(folder)) or folder.parent == folder or ".." in folder.parts or k.GetDriveTypeW(folder.anchor) not in (2, 3):
+                raise Trouble("Name one local folder without links for the note.")
+            at = Path(folder.anchor)
+            for part in folder.parts[1:]:
+                check()
+                at /= part
+                if os.lstat(at).st_file_attributes & 0x441400:
+                    raise Trouble("Name one local folder without links for the note.")
+            check()
+            return os.scandir(folder)
 
         check()
         scope = where.replace("\\", "/")
@@ -1088,15 +1160,24 @@ class Files:
             roots = [Path(scope)]
         elif ":" in scope:
             raise Trouble("Name one local folder or vault for the note.")
-        elif first.casefold() in self.places:
+        elif rest and first.casefold() in self.places:
             roots = [p / rest for p in self.places[first.casefold()]]
         else:
-            roots = []
+            # A short name needs an unambiguous folder. A usual folder
+            # (Documents, for example) can share its name with another vault.
+            roots = list(self.places.get(scope.casefold(), ()))
             with self.lock:
+                if self.rest or any(not ready.is_set() for ready in self.ready.values()):
+                    raise Trouble("The folder list is incomplete. Give the full path of one local vault.")
+                if self.dirty:
+                    self.refresh_vault_folders(local_entries, check)
+                    check()
+                if self.dirty or self.rest:
+                    raise Trouble("The folder list is incomplete. Give the full path of one local vault.")
                 for d in self.dirs:
                     left -= 1
                     check()
-                    if os.path.basename(d).casefold() == scope.casefold():
+                    if os.path.basename(d).casefold() == scope.casefold() and Path(d) not in roots:
                         roots.append(Path(d))
                         if len(roots) > 1:
                             break
@@ -1105,8 +1186,6 @@ class Files:
         if len(roots) != 1:
             raise Trouble("There is more than one folder with that name. Give the full path of the vault.")
         root = Path(roots[0])
-        if not re.match(r"^[A-Za-z]:\\", str(root)) or root.parent == root or k.GetDriveTypeW(root.anchor) not in (2, 3):
-            raise Trouble("Name one local folder without links for the note.")
         title = title.casefold()
         names = {title} if title.endswith((".md", ".markdown")) else {title + ".md", title + ".markdown"}
         todo.append(root)
@@ -1114,20 +1193,22 @@ class Files:
             check()
             folder = todo.popleft()
             try:
-                # realpath and isdir follow a junction, even one to a server.
-                # Inspect each component before descending, including queued folders.
-                at = Path(folder.anchor)
-                for part in folder.parts[1:]:
-                    check()
-                    at /= part
-                    if os.lstat(at).st_file_attributes & 0x441400:
-                        raise Trouble("Name one local folder without links for the note.")
-                with os.scandir(folder) as entries:
+                with local_entries(folder) as entries:
                     for e in entries:
                         left -= 1
                         check()
-                        if e.name.startswith(".") or e.stat(follow_symlinks=False).st_file_attributes & 0x441402:
-                            continue               # hidden, links and online-only files
+                        if e.name.startswith("."):
+                            continue
+                        attributes = e.stat(follow_symlinks=False).st_file_attributes
+                        check()
+                        if attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+                            continue
+                        if attributes & 0x441400:
+                            # An inaccessible subtree or exact match prevents
+                            # both a negative result and a claim of uniqueness.
+                            if attributes & stat.FILE_ATTRIBUTE_DIRECTORY or e.name.casefold() in names:
+                                raise Trouble("I could not check the whole vault. Name a local folder without links or online-only notes.")
+                            continue
                         if e.is_dir(follow_symlinks=False):
                             if self.inside(e.name, "folder"):
                                 todo.append(Path(e.path))
@@ -1895,12 +1976,6 @@ TURN = re.compile(r"(?:turn|bring(?! .*\bup(?! to\b))) (.+?) (up|down)(?: (?:a (
 USES = re.compile(r"what(?:'s| is) (?:using|eating|hogging|taking(?: up)?)(?: up)?(?: all)?(?: of)?(?: (?:my|the|so much|that much))? (cpu|processor|memory|ram|gpu|graphics card|graphics|disk)(?: (?:usage|power|space))?|"
                   r"(?:what(?:'s| is)|how(?:'s| is|'s)) (?:my|the) (cpu|processor|memory|ram|gpu)(?: (?:usage|use|load|doing|at|temperature|temp))*|how much (memory|ram|cpu|gpu)(?: (?:am i|is|do i|are we))?(?: (?:using|used|in use|being used|have left|left|free))?")
 OUTPUT = re.compile(r"(?:switch|change|set|move|put|send) (?:the |my )?(?:sound|audio|output|speakers?)(?: output| device)? (?:over )?(?:to|through|on) (?:the |my )?(.+)|(?:use|switch to) (?:the |my )?((?:\w+ )?(?:headphones|headset|speakers|earbuds|airpods))")
-LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
-SOME = rf"(?: {reflex.LITTLE})?"
-BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten(?: up)?) (?:the |my )?(?:screens?|monitors?|displays?|brightness){SOME}|"
-                    rf"make (?:the|my) (?:screen|monitor|display){SOME} (?P<look>brighter|dimmer|darker|less bright)|"
-                    rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
-BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
 # "Set the sound to thirty" is how loud it is, and "to something nicer" no loudspeaker either
 NO_SPEAKER = re.compile(r"(?:mute|pause|hold|silent|silence|off|on|normal|(?:a )?(?:bit |little |lot )*(?:low|high|loud|soft|quiet|lower|higher|louder|softer|quieter|medium|minimum|maximum|max)(?: (?:level|volume))?|(?:some|any)thing.*|a (?:third|quarter)|three quarters)")
 SETTING = re.compile(r"(?:(?:open|go to|show me|show|take me to|bring up|pull up) )?(?:up )?(?:the |my )?(windows )?(.+?) settings?(?: (?:page|menu))?")
@@ -2485,13 +2560,16 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         kind, where = str(step.get("kind") or ""), step.get("in")
         goal = getattr(getattr(self.host, "terppilot", None), "goal", "")
         note = named_note(goal)
-        if note or kind.casefold() == "markdown note":
+        vault = isinstance(goal, str) and reflex.VAULT_SEARCH.match(goal.strip())
+        if note or vault or kind.casefold() == "markdown note":
             # Only the user's current request can supply a title and scope, never a planner step.
-            if not note or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
+            if not (note or vault) or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
                 raise Trouble("Ask for the Markdown note by name and say which folder to look in.")
             self.found, self.every, self.files.stopped = [], [], False
             if getattr(self.host.terppilot, "halted", False):
                 raise Trouble("Stopped looking for the note.")
+            if not note:
+                return 'Name one local folder and the exact note title. Try “Search my Work vault for Roadmap 42”.'
             hits = self.files.markdown(*note)
             if not hits:
                 return "I found no local Markdown note with that exact name in that folder."
@@ -3651,6 +3729,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             clause = raw if raw and reflex.plain(raw) == t else t
             if reflex.local_files(clause):
                 return FilenameSearch(clause)
+            if reflex.VAULT_SEARCH.match(t):
+                return dict(do="sys", act="find", kind="markdown note")
         if not t or len(t) > 110:
             return None
         if done := self.kept["done"]:
@@ -3705,16 +3785,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return dict(do="sys", act="pc", about={"processor": "cpu", "ram": "memory", "graphics card": "gpu", "graphics": "gpu"}.get(x := m[1] or m[2] or m[3], x))
         if (m := OUTPUT.fullmatch(t)) and not (NO_SPEAKER.fullmatch(to := m[1] or m[2]) or reflex.loudness(t) or reflex.number(to.removesuffix(" percent")) is not None):
             return dict(do="sys", act="output", to=to)
-        ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
-        if m := BRIGHT.fullmatch(t):
-            if m["look"]:                       # "... in the photo tab" is about what is shown there
-                return None if reflex.elsewhere(getattr(self.host, "asked", "")) else dict(do="sys", act="brightness", to="up" if m["look"] == "brighter" else "down")
-            way, exact = ways.get(m[1] or (m[3] or "").removesuffix(" up") or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
-            by, to = reflex.number(m["by"] or ""), reflex.number(exact) if exact else way
-            if to is not None and (by or not m["by"]):
-                return dict(do="sys", act="brightness", to=to, **(dict(by=by) if by else {}))
-        if (m := BRIGHTER.fullmatch(t)) and (by := reflex.number(m["by"])) and m["by"] not in ("half", "halfway") and (by <= 30 or " by " in t):       # "down seventy" would be nearly black
-            return dict(do="sys", act="brightness", to=m["way"], by=by)
+        if (level := reflex.brightness(t)) and not (t.startswith("make ") and reflex.elsewhere(getattr(self.host, "asked", ""))):         # "make the screen brighter in the photo tab": what is shown there
+            return dict(do="sys", **level)
         if (m := SETTING.fullmatch(t)) and (name := next((x for x in (m[2], m[2].removesuffix("s")) if x in PAGES), None)) and (m[1] or name in PLAIN):
             return dict(do="sys", act="settings", to=m[2])
         if t in ("open windows settings", "windows settings"):
