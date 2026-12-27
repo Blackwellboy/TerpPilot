@@ -106,6 +106,11 @@ import Testing
         #expect(WebBrain.failure(.anthropic, "missing", status: 401).description.contains("key"))
         #expect(WebBrain.why(URLError(.notConnectedToInternet), "api.anthropic.com", "m").contains("internet connection"))
         #expect(WebBrain.why(URLError(.cannotConnectToHost), "localhost", "m").contains("port"))
+        let blocked = URLError(.appTransportSecurityRequiresSecureConnection)
+        let tip = WebBrain.why(blocked, "model.example.TS.NET", "m")
+        #expect(tip.contains("App Transport Security") && tip.contains("Tailscale Serve"))
+        #expect(!WebBrain.why(blocked, "model.ts.net.example.org", "m").contains("Tailscale"))
+        #expect(!WebBrain.why(URLError(.timedOut), "model.example.ts.net", "m").contains("Tailscale"))
         #expect(WebBrain.read(#"data: {"choices":[{"delta":{"content":"insufficient_quota"}}]}"#, .openai) == .text("insufficient_quota"))
     }
     @Test func claudeStatusIsNotJustAnExitCode() async throws {

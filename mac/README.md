@@ -179,6 +179,8 @@ If you stop after "Open…", Terp asks "Open what?" and does not guess. The [man
 
 ## Choose the brain
 
+**Using a model over Tailscale?** A browser may reach an HTTP address ending in `.ts.net` while [App Transport Security](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking) blocks it in TerpPilot. The tunnel can still be working. If your model already has an HTTPS endpoint, use that URL. Otherwise, the server owner can set up [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) for the model and restrict access to the intended devices. Paste the HTTPS address it reports, keeping the API path (for example, `/v1`), then choose **Test Model**. Changing just the scheme on a plain HTTP port won’t enable TLS.
+
 Short commands need none. For everything else, you choose who plans the steps.
 
 | Brain | Needs | Where your window's text goes | Good for |
