@@ -54,7 +54,8 @@ public enum Reflexes {
     // "How about …" can be a question. Only these complete, reversible
     // shortcuts get the same local route as the bare command.
     private static let suggested = Rule(#"(?:how|what) about (scroll (?:up|down)|(?:go to|open) apple music)"#)
-    private static let suggestedTimer = Rule(#"(?:how|what) about ((?:set |start )?a timer for .+)"#)
+    private static let suggest = "(?:how|what) about ", timerSuggestion = "(?:set |start )?a timer for"
+    private static let suggestedTimer = Rule(suggest + "(" + timerSuggestion + " .+)")
 
     /// The command without the politeness around it, and without a false start.
     public static func plain(_ text: String) -> String { shortened(text).0 }
@@ -139,10 +140,23 @@ public enum Reflexes {
     private static let span = #"(?:[\w.]+(?: [\w.]+)? and a half (?:hours?|minutes?|mins?)|(?:half an|an?|[\d.]+|\w+(?: \w+)?) (?:hours?|minutes?|mins?|seconds?|secs?)(?: and a half)?)"#
     static let spans = "(\(span)(?:(?: and)? \(span)){0,2})"
     private static let oneSpan = Rule(span), allSpans = Rule(spans), dashed = Rule(#"(?<=\w)-(?=(?:hour|minute|min|second|sec))"#)
-    private static let begin = "(?:(?:set|start|make|put on|give me|add|create) )?(?:me )?", named = "(?: (?:for|called|named|labeled) (?:the |my |an? )?(.+))?"
+    private static let timerVerb = "(?:set|start|make|put on|give me|add|create) "
+    private static let begin = "(?:" + timerVerb + ")?(?:me )?", named = "(?: (?:for|called|named|labeled) (?:the |my |an? )?(.+))?"
+    private static let timerObject = "(?:(?:an?|another|the|my) )?(?:([a-z]+(?: [a-z]+)?) )?timer (?:for|of|to)"
+    // A pause needs an explicit request. Without the verb, the optional label could be “write a”.
+    private static let timerHead = Rule(timerVerb + "(?:me )?" + timerObject + "|" + suggest + timerSuggestion)
+    static func awaitingDuration(_ text: String) -> Bool { timerHead.full(civil(text)) != nil }
+
+    // Only the first span decides whether to join. The whole request still has to pass clock().
+    // Otherwise “for Minute” in “ten minutes for Minute Rice” looks like a second span.
+    static func startsDuration(_ text: String) -> Bool {
+        guard let first = oneSpan.start(text), first.range.upperBound == text.endIndex || text[first.range.upperBound] == " " else { return false }
+        return seconds(String(text[first.range])) != nil
+    }
+
     /// Each with the time, and before or after it what it is for.
     private static let clocks = [
-        begin + "(?:(?:an?|another|the|my) )?(?:([a-z]+(?: [a-z]+)?) )?timer (?:for|of|to) " + spans + named,
+        begin + timerObject + " " + spans + named,
         begin + "(?:(?:an?|another) )?" + spans + " timer" + named,
         begin + "(?:(?:an?|another) )?timer " + spans + named,
         "remind me in " + spans + " ((?:to|about|that) .+)", "remind me ((?:to|about) .+) in " + spans,
