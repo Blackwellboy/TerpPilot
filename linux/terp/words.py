@@ -81,7 +81,7 @@ def is_stop(text: str) -> bool:
         return False
     # A pause can leave both sentences in one transcript. "Can you cancel"
     # without a break may still be the beginning of "Can you cancel the timer?".
-    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:stop|cancel|never ?mind)[.!… ]*$", text):
+    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:please\s+)?(?:stop|cancel(?:\s+(?:it|that))?|never ?mind)[.!… ]*$", text):
         if waiting_for_more(text[:m.start()]):
             return True
     if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
@@ -199,13 +199,19 @@ _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
 _FRAME = r"(?:(?:can|could|would|will) you|are you able to|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
 _QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
-_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|are you (?:still )?there$|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)(?: to)?))")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
+_LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) |do (?:i|we|you|they|the|any)\b|"
+                              r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
-_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
+_POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
+# After an unfinished search these can begin a noun phrase. A standalone
+# Copy or an explicit change of mind still starts a separate request.
+_SEARCH_TERM = re.compile(r"(?:copy|print|open)$|(?:copy|print) (?:shops?|cent(?:er|re)s?|stores?|services?|paper|machines?)\b|open source\b")
+_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|shut (?:it )?down|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel", "stop", "type", "write"}
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
@@ -236,6 +242,9 @@ def search_fragment(text: str) -> bool:
     lookup = _LOOKUP.match(line)
     if _QUOTE.search(text):
         return False
+    # A third speech segment may supply the noun in “find … copy … shops”.
+    if lookup:
+        line = re.sub(r" (?:copy|print|open)$", "", line)
     if lookup and line[lookup.end():] in ("", " a", " an", " the"):
         return True
     missing = _NEEDS_NOUN.search(line)
@@ -286,6 +295,22 @@ def stump(text: str) -> str | None:
     return None
 
 
+def _scheduled_subject(lead: str) -> bool:
+    """A search subject with its own hours, not a time to do the search."""
+    schedule = re.search(r" (?:open|closed|available|showing|running|leaving|arriving) ", lead)
+    if not schedule:
+        return False
+    # A noun phrase can have its own relative clause ("trains that are
+    # running"). A separate sentence about waiting or availability cannot.
+    subject = re.sub(r" (?:that|which)(?:'s| (?:is|are|will be))?$", "", lead[:schedule.start()])
+    if not subject or subject.partition(" ")[0] in _ANSWERS:
+        return False
+    if re.search(r"\b(?:i|we|you|they|he|she|it|let|maybe|wait|later|until|when|am|is|are|can|could|should|would|will)\b", subject):
+        return False
+    from . import when
+    return bool(when.read(lead[schedule.end():]))
+
+
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
     before, after = clean(begun), clean(rest)
@@ -293,6 +318,8 @@ def whole(begun: str, rest: str) -> str:
     if waiting_for_more(begun):
         lookup = search_fragment(begun)
         missing = _MISSING.fullmatch(before)
+        if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
+            return first + " " + rest.strip()       # a title can start with "What" or "No"
         if not after or is_stop(rest) or is_goodbye(rest):
             return rest
         # A future action can sound like an answer ("send it") or a new
@@ -310,20 +337,30 @@ def whole(begun: str, rest: str) -> str:
                     return rest
             if verb in _REMINDER_ACTIONS:
                 return first + link + rest.strip()
-        # Keep a quoted title intact even if it starts like a reply or a command.
-        if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
-            return first + " " + rest.strip()
+        # A separate yes/no question starts over. Keep noun phrases such
+        # as "can opener" and quoted search strings above intact.
+        if lookup and _LOOKUP_QUESTION.match(after):
+            return rest
+        # "But not now" postpones the search unless it qualifies a schedule
+        # like "restaurant open tomorrow". New orders and refusals still win below.
+        if lookup and (delay := _POSTPONE.search(after)):
+            if re.search(r"[.!?;]\s+", rest.strip()) or not _scheduled_subject(after[:delay.start()].rstrip()):
+                return rest
         answer = verdict(rest)
         if lookup and answer == "no":
             # "GPU with no fan" qualifies a subject. "Thanks, but not now"
             # has no subject and still ends the search. Don't turn the first
             # two words of a longer title into a positive answer.
             lead, *qualifier = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)
-            if qualifier and not only_answer(lead) and not verdict(lead):
-                answer = None
+            # A title like "All Right Now" can consist entirely of words
+            # common in replies. Only a conversational lead lacks a subject.
+            if qualifier and set(words(lead)) - FILLER - {"ok", "okay", "alright", "sure", "fine"}:
+                reply = verdict(lead)
+                if not reply or (reply == "yes" and not re.search(r"\bbut not\b", after)):
+                    answer = None
         if answer or _RESTART.match(after):
             return rest
-        if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
+        if lookup and (_SEARCH_TERM.match(after) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
             return first + " " + rest.strip()
         modifier = lookup and _NEEDS_NOUN.search(before)
         # "Doing a basic search on ..." uses search as a noun. An explicit

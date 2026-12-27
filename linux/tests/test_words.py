@@ -135,6 +135,17 @@ def test_whole():
     assert words.whole("Open", "Open Brave") == "Open Brave" and words.whole("Open", "never mind") == "never mind" and words.whole("Homepage", "the browser") == "the browser"
 
 
+def test_commands_as_search_terms():
+    lead = "Are you able to find"
+    for text in ("copy shops near me", "print shops near me", "open source editor", "download speeds"):
+        assert words.whole(lead, text) == lead + " " + text
+    more = words.whole(lead, "copy")
+    assert more == lead + " copy" and words.continuable(more) and words.stump(more)
+    assert words.whole(more, "shops near me") == lead + " copy shops near me"
+    for order in ("Actually, copy the selection", "Open Files", "Stop."):
+        assert words.whole(lead, order) == order
+
+
 def test_paused_type_keeps_command_words_literal():
     for prefix in ("Type", "Please type in", "Write", "Can you type"):
         for text in ("Close the window", "Open", "Press enter", "Can you", "Delete the file."):
@@ -165,10 +176,20 @@ def test_unfinished_requests_keep_listening(lead):
     assert not words.continuable(f"“{lead}”")
 
 
-@pytest.mark.parametrize("action", ["call Ada", "send the invoice", "delete the draft", "write the report", "lock the PC"])
+@pytest.mark.parametrize("action", ["call Ada", "send the invoice", "delete the draft", "write the report", "lock the PC",
+                                    "send it", "Please send it.", "delete it", "Please just delete it.", "pay the bill", "cancel my subscription", "shut it down"])
 def test_a_reminder_does_not_become_an_immediate_command(action):
     assert words.whole("Remind me tomorrow.", action) == "Remind me tomorrow to " + action
     assert words.whole("Remind me tomorrow.", "Actually, " + action) == "Actually, " + action
+
+
+def test_a_reminder_still_accepts_resets_and_distinct_answers():
+    for rest in ("Please stop!", "Cancel that.", "Never mind.", "No, send it", "Don't send it", "yes", "What time is it?"):
+        assert words.whole("Remind me tomorrow", rest) == rest
+    for action in ("to send it", "to cancel the order", "to not send it"):
+        assert words.whole("Remind me tonight", action) == "Remind me tonight " + action
+    assert words.whole("Type", "send it") == "Type send it"
+    assert words.verdict("send it", "Send this message?") == "yes"
 
 
 @pytest.mark.parametrize("action", [
@@ -230,9 +251,9 @@ def test_finished_or_unrelated_search(text):
 
 def test_search_continuations_are_distinct_from_new_orders():
     for lead in ("Find a specific", "Can you find"):
-        for description in ('“Open Files”', 'Open-source GPU driver', 'GPU instead of a laptop'):
+        for description in ('“Open Files”', '"What is Love?"', '“What is Love?”', 'Open-source GPU driver', 'GPU instead of a laptop'):
             assert words.whole(lead, description) == lead + " " + description
-        for order in ("Search for tickets", "Open Files", "Stop", "No, open Notes instead of Files"):
+        for order in ("Search for tickets", "Open Files", "Stop", "No, open Notes instead of Files", "Are you there?", "Hey, are you still there?", "Shut it down"):
             assert words.whole(lead, order) == order
     for title in ("Find a file named The Basic.", "Find a book called A Simple", "Look up the article titled The Specific"):
         assert not words.continuable(title)
@@ -257,8 +278,11 @@ def test_a_search_still_accepts_a_separate_refusal_or_new_command():
 
 
 @pytest.mark.parametrize("tail", [
+    "Can opener with a soft grip", "Will Smith movies",
     '“Do It with Madonna”', '"No Time to Die"', '“Thanks, but Not Now”', '"Open Files"',
-    "Do It with Madonna", "GPU with no fan",
+    "Do It with Madonna", "GPU with no fan", "All Right Now with no vocals",
+    "Do It with no vocals", "Right Now without lyrics", "Today with no ads",
+    "laptop but not a tablet", "a book but not a new one", '“Yeah, but Not Now”',
 ])
 def test_a_search_title_is_not_an_answer(tail):
     assert words.whole("Find a specific", tail) == "Find a specific " + tail
@@ -266,9 +290,38 @@ def test_a_search_title_is_not_an_answer(tail):
 
 @pytest.mark.parametrize("tail", [
     "Thanks, but not now.", "Thank you but not today", "OK, but not now", "No, not that one",
+    "Okay thanks, but not now", "Well, thank you, but not today", "Sure, but not now",
+    "Yeah, but not now", "Yup, but not this time.", "Absolutely, but not that one",
+    "Thank you for asking, but not right now", "Sounds good, but not today thanks",
     "Yes, do it", "Don't do that", "No thanks, I'd rather not", "Stop!",
 ])
 def test_a_polite_answer_still_ends_the_search(tail):
+    assert words.whole("Find a specific", tail) == tail
+
+
+@pytest.mark.parametrize("tail", [
+    "restaurant open tomorrow but not tonight", "hotel with rooms available on Friday, but not today.",
+    "movie showing tomorrow afternoon but not right now", "store that's open today but not tonight",
+    "trains from Miami leaving tomorrow but not tonight", "restaurants that are open tomorrow but not today",
+])
+def test_a_time_exclusion_can_narrow_a_search(tail):
+    goal = words.whole("Find a specific", tail)
+    assert goal == "Find a specific " + tail and not words.continuable(goal)
+
+
+@pytest.mark.parametrize("tail", [
+    "Maybe tomorrow but not tonight", "Do it tomorrow but not today", "Let's search tomorrow but not now",
+    "I'll be available tomorrow but not tonight", "Let's open tomorrow but not tonight",
+    "Are there any restaurants open tomorrow but not tonight?",
+    "Can the restaurant be open tomorrow but not tonight?",
+    "The search can wait until I'm available tomorrow but not tonight",
+    "The search can wait until the shop is open tomorrow but not tonight",
+    "Only when we're available tomorrow but not tonight", "My coworkers are available tomorrow but not tonight",
+    "Is the restaurant open tomorrow?", "Are any restaurants open tomorrow",
+    "Open Notes tomorrow but not tonight", "Restaurant. Open tomorrow but not tonight",
+    "Actually, find a restaurant open tomorrow but not tonight", "Cancel that", "Stop!",
+])
+def test_a_postponement_or_new_order_is_not_a_time_qualifier(tail):
     assert words.whole("Find a specific", tail) == tail
 
 
@@ -318,6 +371,15 @@ def test_stop_can_be_heard_with_the_lead_in():
         assert words.is_stop(t)
     for t in ("How about stop the music?", "I want you to type stop", "Can you cancel", "Can you cancel the meeting?", "How about 'stop'?", "How about “stop”"):
         assert not words.is_stop(t)
+
+
+@pytest.mark.parametrize("lead", ["Find a specific", "Play a song by", "Remind me tomorrow", "Would you mind"])
+def test_explicit_stop_after_a_pause(lead):
+    for end in ("Please stop!", "Cancel that.", "Please cancel it!"):
+        assert words.is_stop(f"{lead}. {end}")
+        assert not words.is_stop(f'Type {lead}. {end}')
+        assert not words.is_stop(f'{lead}. "{end}"')
+    assert not words.is_stop(f"{lead}. Cancel that meeting.")
 
 
 @pytest.mark.parametrize("t", ["Can you", "I want you", "How about"])

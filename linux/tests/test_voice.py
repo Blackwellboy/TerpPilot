@@ -1109,10 +1109,14 @@ def server():
 
         def log_message(self, *a):
             pass
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=s.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{s.server_port}/v1", seen
-    s.shutdown()
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), H) as s:
+        thread = threading.Thread(target=s.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{s.server_port}/v1", seen
+        finally:
+            s.shutdown()
+            thread.join(timeout=2)
 
 
 def test_server(server, monkeypatch):
