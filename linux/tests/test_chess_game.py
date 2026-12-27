@@ -669,6 +669,173 @@ def test_old_compact_game_cannot_reappear_as_a_shorter_table(caption):
     assert not match.result_verified and not match.on_return
 
 
+@pytest.mark.parametrize("mode,ok", [
+    ("native", True), ("two different", True), ("one indistinguishable", False),
+    ("old", False), ("pair only", False), ("no prior context", False),
+    ("OCR only", False), ("OCR turn", False), ("partial", False), ("score", False),
+    ("duplicate OCR", True), ("different location", False), ("different opening", False), ("different reply", False),
+])
+def test_shared_pair_needs_an_earlier_native_difference_from_each_old_game(mode, ok):
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4"
+    current = live + " Nf6"
+    old = current.replace("Nc6", "h6")
+    match = game.Match("Play chess as White")
+    start = two_games("Black to move", live, "1-0", previous="4.Ba4 Nf6" if mode == "no prior context" else old)
+    if mode in ("one indistinguishable", "two different"):
+        second = current if mode == "one indistinguishable" else current.replace("e5", "c5")
+        start.line(second, game.Spot(9, Rect(1020, 160, 160, 20)))
+    if mode in ("duplicate OCR", "different location", "different opening", "different reply"):
+        text = {"different opening": old.replace("h6", "d6"), "different reply": old.replace("Nf6", "d6")}.get(mode, old)
+        start.line(text, game.Spot(None, Rect(1020, 140 if mode == "different location" else 100, 160, 20)))
+    assert match.read(start)[0] == "wait"
+    match.pending = match.moved = True
+    match.tries = 2
+
+    def reading(moves, status="White to move", picture=None):
+        screen = FakeScreen([row(1, "text", status, frame=Rect(190, 100, 160, 20)),
+                             row(2, "text", moves, frame=Rect(190, 130, 160, 20))], app="Chess")
+        return game.Board(screen, picture)
+
+    moves = {"old": old, "pair only": "4.Ba4 Nf6", "OCR only": ""}.get(mode, current)
+    status = {"OCR turn": "", "score": "1-0"}.get(mode, "White to move")
+    picture = None
+    if mode == "OCR only":
+        picture = SimpleNamespace(lines=[(current, Rect(190, 130, 160, 20))])
+    if mode == "OCR turn":
+        picture = SimpleNamespace(lines=[("White to move", Rect(190, 100, 160, 20))])
+    board = reading(moves, status, picture)
+    board.partial = mode == "partial"
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.tries, match.pending) == ((8, 0, False) if ok else (0, 2, True))
+    assert not match.result_verified
+    if ok:
+        assert match.displaced(reading("4.Ba4 Nf6"))
+        assert match.displaced(reading(old))
+        assert not match.displaced(reading(current))
+        assert match.read(reading(current + " 5.O-O Be7"))[0] == "play"
+        assert match.ply == 10
+
+
+@pytest.mark.parametrize("mode,ok", [
+    ("caption", True), ("cells", True), ("two differences", True), ("one hidden", False),
+    ("common tail", False), ("OCR difference", False), ("old game", False),
+])
+def test_shared_pair_scroll_rechecks_each_difference_without_shortening_terminal_proof(mode, ok):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4"
+    current = live + " Nf6"
+    old = current.replace("Nc6", "h6")
+    start = two_games("Black to move", live, "1-0", previous=old)
+    if mode in ("two differences", "one hidden"):
+        second = current.replace("a6", "d6") if mode == "two differences" else current.replace("e5", "c5")
+        start.line(second, game.Spot(9, Rect(1020, 160, 160, 20)))
+    assert match.read(start)[0] == "wait"
+    match.pending = match.moved = True
+    assert match.read(resized_table("White to move", [], [], caption=current))[0] == "play"
+    match.pending, match.tries = True, 2
+    clipped = "2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6"
+    if mode == "cells":
+        board = resized_table("White to move", ["2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6"], [40, 70, 130])
+    else:
+        caption = clipped.replace("Nc6", "h6") if mode == "old game" else clipped
+        picture = None
+        if mode in ("common tail", "OCR difference"):
+            caption = "3.Bb5 a6 4.Ba4 Nf6"
+        if mode == "OCR difference":
+            picture = SimpleNamespace(lines=[(clipped, Rect(190, 150, 160, 20))])
+        board = resized_table("White to move", [], [], caption=caption, picture=picture)
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.pending, match.tries) == (8, True, 2)
+    if ok:
+        assert match.displaced(resized_table("White to move", [], [], caption=current.replace("e5", "c5")))
+        assert match.displaced(resized_table("White timed out", [], [], caption=clipped))
+        assert not match.displaced(resized_table("White to move", [], [], caption=current))
+        end = resized_table("White timed out", [], [], caption=current)
+        assert [match.read(end)[0] for _ in range(2)] == ["wait", "done"]
+        assert match.result_verified
+
+
+@pytest.mark.parametrize("mode", [
+    "unchanged", "same OCR", "clipped", "changed opening", "other game", "extra move", "OCR history",
+    "OCR result", "misplaced", "changed result", "partial", "competing result",
+])
+def test_shared_pair_timeout_still_needs_the_same_native_game_on_both_reads(mode):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4"
+    current = live + " Nf6"
+    old = current.replace("Nc6", "h6")
+    assert match.read(two_games("Black to move", live, "1-0", previous=old))[0] == "wait"
+    match.pending = match.moved = True
+    turn, moves = Rect(190, 100, 160, 20), Rect(190, 130, 160, 20)
+
+    def reading(status, text=current, where=turn, picture=None):
+        return game.Board(FakeScreen([row(1, "text", status, frame=where),
+                                      row(2, "text", text, frame=moves)], app="Chess"), picture)
+
+    assert match.read(reading("White to move"))[0] == "play"
+    result = "White timed out"
+    assert match.read(reading(result))[0] == "wait"
+    assert not match.result_verified
+    text = {"clipped": current.split(" ", 2)[2], "changed opening": current.replace("e5", "c5"),
+            "extra move": current + " 5.O-O",
+            "other game": old, "OCR history": ""}.get(mode, current)
+    status = {"OCR result": "", "changed result": "Black timed out"}.get(mode, result)
+    picture = None
+    if mode in ("same OCR", "OCR result", "OCR history"):
+        picture = SimpleNamespace(lines=[(result, turn), (current, moves)])
+    board = reading(status, text, Rect(190, 155, 160, 20) if mode == "misplaced" else turn, picture)
+    board.partial = mode == "partial"
+    if mode == "competing result":
+        board.line("Black timed out", game.Spot(3, Rect(190, 160, 160, 20)))
+    ok = mode in ("unchanged", "same OCR")
+    assert match.read(board)[0] == ("done" if ok else "unproven")
+    assert match.result_verified == ok
+
+
+@pytest.mark.parametrize("mode,ok", [
+    ("old OCR", True), ("old native", False), ("recent OCR", False),
+    ("new OCR", False), ("only OCR advances", False), ("local OCR", False),
+    ("changed table", False), ("after OCR", False), ("agrees with OCR", False), ("after clip", False),
+])
+def test_resized_table_uses_native_rows_over_old_distant_ocr(mode, ok):
+    match = game.Match("Play chess as White")
+    live = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6"
+    assert match.read(two_games("White to move", live, "1-0"))[0] == "play"
+    match.pending = match.moved = True
+    match.tries = 2
+    pairs = ["1. e4 e5", "2. Nf3 Nc6", "3. Bb5 a6", "4. Ba4 Nf6", "5. O-O Be7"]
+    ys = [0, 40, 70, 130, 160]
+    current = live + " 5.O-O Be7"
+    caption = current.replace("e5", "c5")
+    if mode in ("changed table", "after OCR", "agrees with OCR", "after clip"):
+        pairs[0] = "1. e4 c5"
+        if mode == "after OCR":
+            picture = SimpleNamespace(lines=[(live.replace("e5", "c5"), Rect(190, 130, 160, 20))])
+            assert match.read(resized_table("White to move", [], [], picture=picture))[0] == "play"
+        if mode == "after clip":
+            assert match.read(resized_table("White to move", pairs[2:4], ys[2:4]))[0] == "play"
+        if mode != "agrees with OCR":
+            caption = live
+    if mode == "recent OCR":
+        caption = current.replace("a6", "d6")
+    if mode == "new OCR":
+        caption = current.replace("Be7", "Bc5")
+    if mode == "only OCR advances":
+        pairs.pop()
+        ys.pop()
+    if mode == "local OCR":
+        ys[0] = 30
+    native = mode == "old native"
+    picture = None if native else SimpleNamespace(lines=[(caption, Rect(190, 130, 160, 20))])
+    board = resized_table("White to move", pairs, ys, picture=picture, caption=caption if native else "")
+    assert match.displaced(board) == (not ok)
+    assert [match.read(board)[0] for _ in range(2)] == (["play", "play"] if ok else ["wait", "unproven"])
+    assert (match.ply, match.tries, match.pending) == ((10, 0, False) if ok else (8, 2, True))
+    assert not match.result_verified
+
+
 @pytest.mark.parametrize("clipped", [False, True])
 @pytest.mark.parametrize("old", ["4.Ba4 Nf6", "4.Ba4 Nf6 5.O-O Be7 6.Re1 b5"])
 def test_resized_table_cannot_use_the_previous_games_entire_pair(old, clipped):
