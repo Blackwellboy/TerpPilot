@@ -175,25 +175,28 @@ struct PlanProgress {
         let key: Int, bundle: String, page: Int, title: Int, area: Int?
         let focus: Int?, selection: Int?, range: NSRange?
         let fields: [Int: Field]
+        private let actions: [Int: Field]
 
         init?(_ s: Screen, readingFill: Bool = false, checkingRadio: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
             key = s.key; bundle = s.bundle; page = s.url.hashValue; title = s.title.hashValue
             area = s.scrollAnchor
             focus = s.focused()?.id; selection = s.selection?.hashValue; range = s.textRange
-            var visible: [Int: Field] = [:]
+            var visible: [Int: Field] = [:], buttons: [Int: Field] = [:]
             // A choice can enable Continue or change a link's destination. These
             // actions must not count as fields or overlapping rows after a scroll.
+            let checkActions = checkingRadio || (!readingFill && s.isBrowser && s.rows.contains { $0.web && $0.kind == .radio })
             for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind)
-                || (checkingRadio && r.web && r.kind.pressable) {
+                || (checkActions && r.web && r.kind.pressable) {
                 // Browser chrome and its address field aren't page inputs.
                 // Keep the full snapshot for continuation and pause checks.
                 if readingFill && (!r.kind.holdsText || (s.isBrowser && !r.web)) { continue }
-                guard visible[r.id] == nil else { return nil }
+                guard visible[r.id] == nil, buttons[r.id] == nil else { return nil }
+                let action = r.web && [.button, .link, .menu].contains(r.kind)
                 var shape = Hasher(), value = Hasher()
                 shape.combine(r.kind.rawValue); shape.combine(r.hint)
                 shape.combine(r.web)
-                if checkingRadio { shape.combine(r.url) }
+                if checkingRadio || action { shape.combine(r.url) }
                 if r.kind == .radio {
                     shape.combine(r.radioGroup)
                     shape.combine(r.value) // only the selection may change
@@ -204,10 +207,13 @@ struct PlanProgress {
                 value.combine(r.selected)
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
                 let group = r.kind == .radio && r.web && !r.label.flat.isEmpty ? r.radioGroup : nil
-                visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
-                                      nameParts: r.nameParts, radioGroup: group, selected: r.selected)
+                let field = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
+                                  nameParts: r.nameParts, radioGroup: group, selected: r.selected)
+                if action && !checkingRadio { buttons[r.id] = field }
+                else { visible[r.id] = field }
             }
             fields = visible
+            actions = buttons
         }
 
         func sameWindow(_ next: Form) -> Bool {
@@ -575,8 +581,10 @@ struct PlanProgress {
 
     // No unchecked edit, tool call, send, navigation or ambiguous click.
     func onlyCheckedEdits(_ ran: [Step]) -> Bool {
-        ran.allSatisfy { ["set", "type", "click", "focus", "scroll"].contains($0.act) } &&
-            ran.filter { ["set", "type", "click"].contains($0.act) }.count == checked
+        checkedDefaults.allSatisfy { index, id in
+            ran.indices.contains(index) && ran[index].act == "click" && ran[index].id == id
+        } && ran.allSatisfy { ["set", "type", "click", "focus", "scroll"].contains($0.act) } &&
+            ran.filter { ["set", "type", "click"].contains($0.act) }.count == checked + checkedDefaults.count
     }
 
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
@@ -591,6 +599,9 @@ struct PlanProgress {
     private var order: [Mark] = []
     // A verified restore is part of the edit history. It never buys time.
     private var checked = 0
+    // A verified default covers only its own click in this run. It never
+    // appears in the edit count or carries an allowance into the next run.
+    private var checkedDefaults: [Int: Int] = [:]
     private(set) var verified = 0
     private(set) var last = 0
     private var refreshed = 0
@@ -639,12 +650,16 @@ struct PlanProgress {
         }
     }
 
-    mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false, scroll: Scroll? = nil) {
+    mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false,
+                          scroll: Scroll? = nil, clickIndex: Int? = nil) {
         guard let screen else { return }
         let before = checked
         var visible: [Edit] = []
         for edit in edits {
             if edit.matches(screen) {
+                if edit.alreadySelected, let clickIndex, radios.pressed[screen.key]?.contains(edit.mark.control) == true {
+                    checkedDefaults[clickIndex] = edit.mark.control
+                }
                 credit(edit, turn: turn)
                 if resumable { visible.append(edit) }
             } else if let scroll, scroll.confirms(edit, on: screen) {

@@ -259,6 +259,12 @@ public final class Pilot: @unchecked Sendable {
             pauseVersion += 1
         }
     }
+
+    // A resume consumes the pause before reading the form. If the check
+    // fails, a repeated “Continue” must still not press a page button.
+    private func stalePlan() {
+        lock.withLock { if paused == nil { lostOffer = true } }
+    }
     public func forgetOpenedApp(keepPlan: Bool = false) {
         lock.withLock {
             lastApp = nil; conversation += 1
@@ -444,6 +450,7 @@ public final class Pilot: @unchecked Sendable {
             guard let previous, let s = screen, (try? s.read()) != nil, !halted,
                   previous.stillApplies(s), desktop.current()?.key == s.key,
                   lock.withLock({ version == pauseVersion }) else {
+                if previous != nil { stalePlan() }
                 if halted { return finish(.stopped, "", aloud: false) }
                 return finish(.ask, "I don't have a matching unfinished checklist here. What should I do next?")
             }
@@ -2659,6 +2666,7 @@ public final class Pilot: @unchecked Sendable {
         let recent = talk.isEmpty ? "" : "\nRecent talk (oldest first): " + talk.suffix(8).map { $0.cut(400).json }.joined(separator: ", ")
         var (window, shot) = await view(goal, brain)
         if let previous, !previous.stillApplies(screen) || desktop.current()?.key != screen?.key || lock.withLock({ pauseVersion != version }) {
+            stalePlan()
             return finish(.ask, "The window changed. Please tell me what to do here.")
         }
         // The job cannot inherit a newly started server between turns.
@@ -2699,6 +2707,7 @@ public final class Pilot: @unchecked Sendable {
         }
         func changedForm() -> Outcome {
             brain.stop()
+            if previous != nil { stalePlan() }
             return halted ? finish(.stopped, "", aloud: false) : finish(.ask, "The form changed. Please tell me what to do here.")
         }
         // Same allowance for a stalled plan. Only a new edit read back in
@@ -2854,7 +2863,8 @@ public final class Pilot: @unchecked Sendable {
                                 guard let s = screen, try await readEdit(edit, on: s),
                                       desktop.current()?.key == s.key else { return changedForm() }
                                 if edit.matches(s) {
-                                    progress.observe([edit], on: s, turn: turn + 1, resumable: resumable || counted)
+                                    progress.observe([edit], on: s, turn: turn + 1, resumable: resumable || counted,
+                                                     clickIndex: ran.count - 1)
                                 } else if counted {
                                     return changedForm()
                                 } else {
