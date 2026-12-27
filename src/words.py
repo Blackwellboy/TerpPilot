@@ -1376,7 +1376,10 @@ HANGS = re.compile(r"^(?!.*\b(?:(?:you|i) c(?:an|ould)$|what|where|who|how|which
                    r"^(?:(?:hey|um|uh|so|and|okay|ok) )*(?:(?:can|could|would|will) you(?: (?:please|just|maybe|mind))+|(?:can|could) you|(?:what|where|when|(?:what|which) \w+) (?:do|does|did|can|could|should|would|will) (?:i|you|we|he|she|it|they)|(?:how|why) (?:do|does|did) (?:i|you|we|he|she|it|they)|why don't (?:you|we)))$")
 UNTIL = re.compile(r"^(?:(?:and|then|but|so) )*(?:if|unless|once|after|before|whenever|while|until|as (?:soon|long) as|when (?!do|does|did|is|are|was|were|will|can|could|should|would|has|have))\b")      # and what then?
 # In these questions the missing artist, deadline or sort key is what he asked for.
-BY_QUESTION = re.compile(r"(?:who(?:'s| is| was| are| were) (?:it|this|that|these|those|they|the) (?:\w+ ){0,4}|"
+# A pronoun, work or credit can end the subject. "The person sitting by" still needs a place.
+BY_QUESTION = re.compile(r"(?:who(?:'s| is| was| are| were) (?:(?:it|this|that|these|those|they) |"
+                         r"(?:this|that|these|those|the) (?:(?!\w+ing )\w+ )?(?:(?:song|track|album|piece|painting|picture|book|poem|film|video|work)s?|music|art) |"
+                         r"(?:it|this|that|these|those|they|the) (?:\w+ ){0,3}(?:written|made|painted|composed|performed|sung|directed|produced|created) )|"
                          r"when(?:'s| is| was| are| were) (?:\w+ ){1,4}due |when (?:do|did) (?:you|we|they) need (?:\w+ ){1,4}|"
                          r"what (?:should|can|do|would) (?:i|we|you) (?:sort|group|order|filter) (?:\w+ ){0,3})by")
 

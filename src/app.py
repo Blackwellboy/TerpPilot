@@ -183,6 +183,21 @@ def rest_of(text):
     return wait + 1.2 * words.breaks_off(text) if wait >= 1.8 else 0.0
 
 
+def shortcut_ended(text):
+    """Only for a recognized shortcut. A trailing comma or a cut-off phrase still wins."""
+    if words.trails(text):
+        return False
+    if not words.unfinished(text):
+        return True
+    if text.rstrip().endswith(","):
+        return False
+    # Check the whole request, not just its gist. "Turn it op" and "back to the page before"
+    # are fixed commands after normalization. An open-ended label like "open the page before" isn't.
+    said = reflex.plain(text)
+    return any((kind == "page" or kind == "pc" and value in reflex.SAFE) and rule.fullmatch(said)
+               for rule, kind, value in reflex.FIXED)
+
+
 class Head:
     """A request that is being thought about before it is certain that he is done talking. Nothing is done for it until then."""
 
@@ -2227,7 +2242,7 @@ class Session:
             self.head = Head(text)              # it can think while it waits to see whether that was all of it
             self.asked = (ended, time.perf_counter())
             self.jobs.put((epoch, text, self.recent[-7:] + self.onto(text, ended) + [("user", text)], self.head))
-        immediate = short and not words.trails(text) and not words.unfinished(text)
+        immediate = short and shortcut_ended(text)
         wait = .05 if immediate else max(words.patience(text, getattr(self.ears, "sure", None)), words.settles(text), self.slowly())
         self.later(wait + words.extra())        # at the latest: see rested()
         return True
