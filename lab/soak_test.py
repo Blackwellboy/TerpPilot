@@ -18,6 +18,7 @@ def popen(cmd, *a, **k):
 subprocess.Popen = popen
 accounts.program = lambda who: "fake-" + dict(claude="claude", chatgpt="codex")[who]
 chatgpt.shutil = Fake(which=lambda n: "fake-codex"); chatgpt.servers = lambda: []
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 pc.playing, pc.volume = lambda: {}, lambda: None
 LOCKED = [False]; native.locked = lambda: LOCKED[0]
 

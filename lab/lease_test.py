@@ -24,7 +24,7 @@ def program(kind):
             do, p, id = m.get("method"), m.get("params") or {}, m.get("id")
             if id is None: continue
             if do == "turn/interrupt": stop.set(); continue
-            if do != "turn/start": out(id=id, result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[dict(hooks=[], errors=[])])}.get(do, {})); continue
+            if do != "turn/start": out(id=id, result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[dict(hooks=[], errors=[])])}.get(do, {})); continue
             word = p["input"][-1]["text"].split("\n")[0].split()[-1]; mute = word == "mute"; out(id=id, result=dict(turn=dict(id="n")))
             end = lambda w=word: (out(method="item/completed", params=dict(threadId="t", item=dict(type="agentMessage", text=w))), out(method="turn/completed", params=dict(threadId="t", turn=dict(status="completed"))))
         if mute: continue
@@ -136,7 +136,7 @@ def planner():
 
 
 subprocess.Popen, accounts.program = popen, lambda who: "fake-codex" if who == "chatgpt" else "fake-claude"
-chatgpt.app_server = lambda *a: popen(["fake-codex"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+chatgpt.app_server = lambda *a, **kw: (popen(["fake-codex"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), frozenset())
 line.reaches = lambda *a, **k: True
 chatgpt.HOME = Path(__file__).resolve().parent / "no such folder"        # the settings of whoever runs this can name a program for Codex to call, and that counts as a hook
 for part in (rules, lambda: brains("Claude"), first, ending, planner, without, lambda: brains("ChatGPT")): part()

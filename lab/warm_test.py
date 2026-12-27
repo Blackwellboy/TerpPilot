@@ -55,7 +55,7 @@ def codex(how):
             if t["on"]: note(wrong="told while at work")
             t["knows"] = [*t["knows"], *([i["role"], i["content"][-1]["text"]] for i in p["items"])]
         if do == "turn/interrupt": t["stop"] = t["on"] == p["turnId"]; note(stop=1)
-        out(id=id, result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{id}")), "hooks/list": dict(data=[dict(hooks=[dict(eventName="stop", enabled=True)] if "hooks" in how else [], errors=[])])}.get(do, {}))
+        out(id=id, result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{id}")), "hooks/list": dict(data=[dict(hooks=[dict(eventName="stop", enabled=True)] if "hooks" in how else [], errors=[])])}.get(do, {}))
     os._exit(0)
 
 
@@ -95,6 +95,7 @@ def popen(cmd, *a, **k):
     kind = {"fake-claude": "claude", "fake-codex": "codex"}.get(str(cmd[0])) if isinstance(cmd, list) else None
     return real([sys.executable, __file__, kind, *HOW], *a, **{**k, "cwd": os.getcwd(), "env": dict(os.environ)}) if kind else real(cmd, *a, **k)
 if not {"real", "window"} & set(sys.argv): subprocess.Popen, accounts.program, chatgpt.servers, chatgpt.HOME = popen, lambda who: "fake-codex" if who == "chatgpt" else "fake-claude", lambda: [], OUT
+if not {"real", "window"} & set(sys.argv): chatgpt.planner_overrides = lambda *a: ([], frozenset())
 def check(name, ok, more=""): print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else f"   {more!r}"[:1200]), flush=True); ok or failed.append(name)
 def until(test, wait=8):
     end = time.time() + wait

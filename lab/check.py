@@ -666,6 +666,8 @@ def run(test, tmp, limit=170):
 
 TESTS.append("speechguards_test.py")
 STRICT.add("speechguards")
+TESTS.append("codex_planner_test.py")
+STRICT.add("codex_planner")
 TESTS.append("pc_kbd_test.py")
 TESTS.append("pc_mic_test.py")
 TESTS.append("delivery_test.py")
