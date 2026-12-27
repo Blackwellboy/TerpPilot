@@ -1427,7 +1427,7 @@ def hunt(text, page, look, tabs, recent, desktop):
         site, what = "google", web[1]               # "busca en internet un fontanero"
     if not site and (STORE_SCOPE.fullmatch(said) or PRIVATE.fullmatch(what) or tongue.code != "en" and THEIRS.search(what) or said.startswith("look for my ")):
         return None                                 # that is for who can look there: "search my files for the lease", "search Discord for the address"
-    if not exact and (not site and ELSE_SITE.fullmatch(what) and not re.match(rf"(?:search|look) for (?:{NAMES}) for ", said) or (not site or m[8]) and ADDRESSED.search(text)):
+    if not exact and (not site and not lesson and ELSE_SITE.fullmatch(what) and not re.match(rf"(?:search|look) for (?:{NAMES}) for ", said) or (not site or m[8]) and ADDRESSED.search(text)):
         return None
     address = ENGINES[site] + quote_plus(what) if site else None
     tab = tab_for(site, tabs, recent) if site and site in SITES else None
