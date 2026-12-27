@@ -1420,7 +1420,7 @@ def test_unfinished_setup_resumes_before_listening(terp, face, action):
     elif action == "tray":
         face.ui.on_open()
     elif action == "fallback":
-        terp.show("settings")
+        terp.show("unknown-page")
     else:
         face.ui.on_talk()
     assert until(lambda: face.ui.named("first_start") or face.ui.named("open_settings"))
@@ -1468,6 +1468,24 @@ def test_setup_must_be_done_when_pressing_talk_and_when_listening(terp, face, ac
     terp.settings["ready"] = True
     press()
     assert until(lambda: terp.state()["open"]) and terp.v.did.count("start") == 1
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_settings_command_opens_the_tray_page(terp, face, monkeypatch, ready):
+    from terp import __main__ as cli
+
+    def deliver(message):
+        assert message["cmd"] == "show"
+        terp.show(message["page"])
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "ask", deliver)  # replace only the trip through the socket
+    terp.parts.tests = False
+    terp.settings["ready"] = ready
+    assert cli.main(["settings"]) == 0
+    assert until(lambda: face.ui.named("open_settings") or face.ui.named("first_start"))
+    assert face.ui.named("open_settings") == [(("brain",), {})] and not face.ui.named("first_start")
+    assert terp.settings["ready"] is ready and not terp.state()["open"] and not terp.v.did
 
 
 def test_setup_keeps_settings_and_typing_available(terp, face):

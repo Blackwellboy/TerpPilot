@@ -70,6 +70,8 @@ class Face:
             if self.app.state()["phase"] == "holding" and self.app.manual_approval.is_set():
                 return                                    # keep the approval buttons available
             self.ui.show("typing")
+        elif page == "settings":
+            self.ui.open_settings("brain")              # the tray's Settings entry, even before Done
         elif page in ("brain", "voice", "screen", "private", "history", "routines", "memory", "health", "about"):
             self.ui.open_settings(page)
         elif self.app.needs_setup:
