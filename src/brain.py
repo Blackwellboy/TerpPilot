@@ -819,7 +819,7 @@ def kept_open(lib, **way):
     def whole(response):
         response.stream = ToTheEnd(response.stream, response.extensions.get("network_stream"))
     return Client(limits=type(usual)(max_connections=usual.max_connections, max_keepalive_connections=usual.max_keepalive_connections, keepalive_expiry=60),
-                  event_hooks=dict(response=[whole]), **way)
+                  event_hooks=dict(request=[watch_request], response=[watch_response, whole]), **way)
 
 
 class Web(Warm):
@@ -977,14 +977,62 @@ def circles(text):
 ENDS = set()                    # the servers and models that say how an answer ended. Not all do
 
 
-def interruptible(slots, request, cancelled):
+# Each reader runs exactly one SDK call. HTTP/1.1 lends it one connection until
+# response_closed, even if the SDK is still decoding the last event afterwards.
+reading = threading.local()
+
+
+class PendingReply:
+    def __init__(self):
+        self.stop, self.lock, self.wire = threading.Event(), threading.Lock(), None
+
+    def trace(self, name, info):
+        if name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            self.using(info.get("return_value"))
+        elif name == "http11.response_closed.started":
+            self.using(None)                    # before this connection can go back into the pool
+
+    def using(self, wire):
+        with self.lock:
+            self.wire = wire
+            if self.stop.is_set():
+                self.wake()
+
+    def wake(self):
+        if self.wire is not None:
+            try:
+                self.wire.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+            self.wire = None
+
+    def cancel(self):
+        with self.lock:
+            self.stop.set()
+            self.wake()
+
+
+def watch_request(request):
+    pending = getattr(reading, "reply", None)
+    if pending:
+        request.extensions["trace"] = pending.trace
+
+
+def watch_response(response):
+    pending = getattr(reading, "reply", None)
+    if pending and response.http_version == "HTTP/1.1":
+        pending.using(response.extensions.get("network_stream"))  # also a reused connection
+
+
+def interruptible(slots, request, cancelled, dispatch=None):
     """Only the HTTP reader can block on a server. Keep callbacks and the conversation
     on the asking thread. A cancelled reader owns only its old stream and mailbox."""
     if cancelled():
         return
     if not slots.acquire(blocking=False):
         raise Down("The model server is still busy with interrupted requests. Please try again shortly.")
-    inbox, stop = queue.Queue(16), threading.Event()
+    inbox, pending = queue.Queue(16), PendingReply()
+    stop = pending.stop
 
     def send(item):
         while not stop.is_set():
@@ -999,12 +1047,21 @@ def interruptible(slots, request, cancelled):
         stream = None
         error = None
         try:
-            if not stop.is_set():
+            with pending.lock:
+                if stop.is_set() or cancelled():
+                    return
+                if dispatch:
+                    dispatch()
+            reading.reply = pending
+            try:
                 stream = request()
                 if not stop.is_set() and send(("opened", stream)):
                     for part in stream:
                         if not send(("data", part)):
                             break
+            finally:
+                del reading.reply
+                pending.using(None)
         except BaseException as e:
             error = e
         finally:
@@ -1035,7 +1092,7 @@ def interruptible(slots, request, cancelled):
                 return
             yield kind, value
     finally:
-        stop.set()
+        pending.cancel()
 
 
 class OpenBrain(Web):
@@ -1050,7 +1107,7 @@ class OpenBrain(Web):
         self.called, self.kept = whynot.at(address), key or ""          # how he hears of it, and which variable has the key
         self.near = not key or self.called in ("Ollama", "LM Studio", whynot.HOME)
         self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
-                                              http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
+                                              http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(event_hooks=dict(request=[watch_request], response=[watch_response]), verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
         if not client and address and not re.search(r"(?:^|\.)api\.openai\.com$", parts.urlsplit(address).hostname or ""):       # eu.api.openai.com is OpenAI too
             self.client.organization = self.client.project = None       # the library takes them from Windows' variables and would tell every service, not only OpenAI
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
@@ -1122,7 +1179,7 @@ class OpenBrain(Web):
             del self.talk[1:3]                  # the oldest question and its answer
             self.cut += 1
         t = Timed(on_text)
-        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), not self.routed
+        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), False
         try:
             try:
                 while self.read(t):             # once more
@@ -1139,7 +1196,7 @@ class OpenBrain(Web):
             raise
         finally:
             self.asking = False
-        if self.routed and self.dropped and not t.out:
+        if self.dropped and not t.out and (self.routed or not self.went):
             self.unseen(self.talk[-1:])         # he took it back before anything came: that picture goes there with no later question either
         self.talk.append(dict(role="assistant", content="".join(t.out) or "..."))        # cut short, the question stays: what was read once is not read again
         self.warmed and busy.awake(self.warmed, self.name)
@@ -1220,14 +1277,16 @@ class OpenBrain(Web):
         o, sent, used, why = self.lib, sum(self.size(m, 0) for m in self.talk), None, None
         hidden = Hidden(lambda text: None if self.cancelled() else t.add(text))
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
-        before, self.went = self.went, True
+        before = self.went
+        def dispatched():
+            self.went = True
         reply = None
         try:
             create = self.client.chat.completions.create
             request = dict(model=self.name, messages=copy.deepcopy(self.talk), stream=True,
                            **(dict(stream_options=dict(include_usage=True)) if self.counts else {}),
                            **self.more, **(dict(response_format=self.form) if self.form else {}))
-            reply = interruptible(self.readers, lambda: create(**request), self.cancelled)
+            reply = interruptible(self.readers, lambda: create(**request), self.cancelled, dispatched)
             for kind, chunk in reply:
                 if kind == "opened":
                     self.stream = chunk

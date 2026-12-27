@@ -118,6 +118,54 @@ def switch(after_headers):
             release.set(); t.join(2); b.kill(); s.shutdown()
 
 
+def abandoned():
+    """A server can send comments indefinitely without a single SDK chunk.
+    More cancellations than the number of slots must leave room for another ask."""
+    waits = [threading.Event() for _ in range(5)]
+    gone = [threading.Event() for _ in waits]
+    errors = []
+
+    class Silent(Service):
+        def do_POST(self):
+            n = self.server.asked
+            if n >= len(waits):
+                return super().do_POST()
+            self.server.asked += 1
+            self.rfile.read(int(self.headers["Content-Length"]))
+            if n % 2:
+                self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                self.wfile.write(b": keepalive\n\n")
+            waits[n].set()
+            self.connection.settimeout(4)
+            try:
+                if not self.connection.recv(1):
+                    gone[n].set()
+            except ConnectionResetError:
+                gone[n].set()
+            self.close_connection = True
+
+    with Server(("127.0.0.1", 0), Silent) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = brain.OpenBrain("x", "rules", f"http://127.0.0.1:{s.server_port}/v1")
+        def ask():
+            try:
+                b.ask("play")
+            except Exception as e:
+                errors.append(str(e))
+        try:
+            for waiting, ended in zip(waits, gone):
+                t = threading.Thread(target=ask, daemon=True)
+                t.start()
+                if not waiting.wait(3):
+                    return False
+                b.drop(); t.join(1)
+                if t.is_alive() or errors or not ended.wait(1):
+                    return False
+            return b.ask("again")["text"] == "look\n" and s.asked == len(waits) + 1
+        finally:
+            b.kill(); s.shutdown()
+
+
 def buffered():
     """Dropping from a callback also cuts off the remainder of that same chunk."""
     class Burst(Service):
@@ -158,6 +206,8 @@ for name in ("claude", "others"):
     ok = got.get(name) == (1, 2, ["look\n", "look\n"]); bad += not ok; print("ok   " if ok else "WRONG", name, "(calls, requests, answers):", got.get(name))
 ended = cut(); bad += not ended; print("ok   " if ended else "WRONG", "an answer that is given up is cut off at the service too")
 for closed in (True, False): ended = endless(closed); bad += not ended; print("ok   " if ended else "WRONG", "a service that never ends its answer holds neither a thread nor a line,", "once the brain is closed" if closed else "after a moment")
+ok = abandoned(); bad += not ok
+print("ok   " if ok else "WRONG", "five dropped HTTP waits release their connections and allow a sixth request")
 ok = buffered(); bad += not ok
 print("ok   " if ok else "WRONG", "no stale callback even in the same chunk")
 for headers in (False, True):
