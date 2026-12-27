@@ -1398,7 +1398,8 @@ public final class Pilot: @unchecked Sendable {
         }
     }
 
-    private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, checkingTab: String? = nil, stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}) async throws {
+    private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, checkingTab: String? = nil,
+                     stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}, willPress: (Screen, Row) -> Void = { _, _ in }) async throws {
         try check()
         guard let s = screen else { throw Trouble("there is no window in front; open an app first") }
         if let need = ["set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"][step.act], need == "path" ? step.strings(need).isEmpty : step.string(need) == nil { throw Trouble("\(step.act) needs \(need.json)") }          // null is no empty text
@@ -1463,6 +1464,7 @@ public final class Pilot: @unchecked Sendable {
         do {
             switch step.act {
             case "click":
+                willPress(s, row!)
                 try s.press(row!)
                 if row!.kind == .checkbox, approved == nil { let r = row!; keep { try s.read(); guard let now = s.row(r.id) else { throw Trouble("that box is not in the window any more") }; if now.selected != r.selected { try s.press(now) } } }
                 if !row!.kind.holdsText && !(typed != nil && row!.web) { typed = nil }
@@ -2787,12 +2789,12 @@ public final class Pilot: @unchecked Sendable {
                             guard let s = screen, (try? s.read()) != nil, desktop.current()?.key == s.key else { return changedForm() }
                             try check()
                         }
-                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen)
+                        var edit = guest || waits ? nil : PlanProgress.Edit(step, on: screen, trackingDefault: live == nil)
                         // A selected or replaced radio may no longer produce an Edit.
                         // Never let a fresh look turn an uncertain press into a retry.
                         if step.act == "click", let s = screen, let id = step.id,
                            s.rows.contains(where: { $0.id == id && $0.kind == .radio }),
-                           live != nil && edit == nil || !progress.reserveRadio(&edit, id: id, on: s) {
+                           live != nil && edit == nil || !progress.prepareRadio(&edit, id: id, on: s) {
                             brain.stop()
                             return finish(.ask, "I can't verify a new choice here. Which option should I select?")
                         }
@@ -2841,8 +2843,10 @@ public final class Pilot: @unchecked Sendable {
                                 }
                                 guard let edit, edit.isRadio else { return true }
                                 guard let s = self.screen else { return false }
-                                return edit.awaitingRadio(s) && s.currentPage == s.url
-                            }, stillHere: stillThere)
+                                return edit.unchangedRadio(s) && s.currentPage == s.url
+                            }, stillHere: stillThere, willPress: { s, row in
+                                if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
+                            })
                         } catch {
                             if step.act == "type" { lostCursor = true }
                             throw error
@@ -3206,7 +3210,7 @@ public final class Pilot: @unchecked Sendable {
                   front.key == s.key, front.bundle == s.bundle, !front.isClosed,
                   s.currentPage == s.url else { return false }
             try check()
-            if !edit.awaitingRadio(s) { return true }
+            if edit.alreadySelected || !edit.unchangedRadio(s) { return true }
         }
         throw Unsure("I couldn't verify the selection, so I didn't press it again")
     }
