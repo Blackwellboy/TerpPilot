@@ -1078,7 +1078,7 @@ def project_sessions():
     send = dict(act="send", to=title, text=text)
 
     def attempt(step=send, *, listed=True, change=None, duplicate=False, working=False, decline=False, success=False,
-                service="codex", before=None, partial=None, withheld=False):
+                service="codex", before=None, partial=None, withheld=False, restart=None):
         scope = horizon.project_scope(goal)
         assert scope is not None
         target = dict(app="codex", id="x1", title=title, extra=atlas, state=NEEDS_YOU, status="active",
@@ -1110,8 +1110,20 @@ def project_sessions():
         a.private = lambda *args: False
         a.session_rules = lambda: (1, 1)
 
+        if restart:
+            h.s = SimpleNamespace(epoch=1)
+            original = app.send
+
+            def dispatch(*args, **options):
+                if restart == "dispatch":
+                    h.s.epoch += 1  # Stop and a fresh call cleared the short-lived halted flag
+                return original(*args, **options)
+            app.send = dispatch
+
         def approve(what, item="", **options):
             h.asked.append(what)
+            if restart == "approval":
+                h.s.epoch += 1
             if change:
                 target.update(change)  # same Codex id, different destination or question
             return not decline
@@ -1161,7 +1173,7 @@ def project_sessions():
                 else:
                     fails(lambda: call(step))
                     assert not app.sent, (step, change, app.sent)
-                assert len(h.asked) == int(success or decline or bool(change) or partial == "after approval"), (step, change, h.asked)
+                assert len(h.asked) == int(success or decline or bool(change) or bool(restart) or partial == "after approval"), (step, change, h.asked)
                 if h.asked:
                     assert title in h.asked[0] and text in h.asked[0] and other["title"] not in h.asked[0], h.asked
                 assert all(c.args[0]["id"] == "x1" for c in read.call_args_list), read.call_args_list
@@ -1175,8 +1187,11 @@ def project_sessions():
     attempt(success=True)
     for partial in ("empty", "visible", "read", "after approval"):
         attempt(partial=partial)
-    for source in ("t3", "claude"):
-        attempt(service=source, success=True)
+    for source in ("codex", "t3", "claude"):
+        attempt(service=source, restart="approval")
+        attempt(service=source, restart="dispatch")
+        if source != "codex":
+            attempt(service=source, success=True)
     attempt(service="t3", change=dict(_project="another"))
     attempt(service="t3", change=dict(_request=(8,)))
     attempt(service="claude", change=dict(_pid=15))
@@ -1603,6 +1618,7 @@ def first_words():
 
 def long_work():
     """After its message an agent works for an hour. By then the message stands before the part that was read, so the answer never counted as one and he waited for ever."""
+    from unittest.mock import patch
     from agent_connect.adapters.agy import AgyAdapter
     from agent_connect.adapters.agy_client import Agy
     step = lambda kind, **more: dict(type="CORTEX_STEP_TYPE_" + kind, **more)
@@ -1616,9 +1632,27 @@ def long_work():
         assert got["seen"] and got["done"] and got["text"] == "All 41 passed.", got
     assert reads and set(reads) == {"a1"}
 
+    selected = ad.resolve("Build")
+    stopped = threading.Event()
+    # The summary lookup can block after approval. A later Stop, inside
+    # SendAgentMessage itself, must not discard a receipt or trigger a retry.
+    with patch.object(client, "rpc", side_effect=lambda *args, **kw: stopped.set()) as rpc:
+        with patch.object(client, "conversations", side_effect=lambda: stopped.set() or [dict(selected, steps=9)]):
+            try:
+                ad.send(selected, "Run tests.", cancelled=stopped.is_set)
+            except ConnectError as e:
+                assert "Stopped" in str(e) and stopped.is_set() and not rpc.called
+            else:
+                raise AssertionError("Stop during the summary lookup did not prevent a send")
+        with patch.object(client, "conversations", return_value=[dict(selected, steps=9)]):
+            stopped.clear()
+            sent = ad.send(selected, "Run tests.", cancelled=stopped.is_set)
+            assert sent["base"] == 9 and stopped.is_set() and rpc.call_count == 1
+            assert rpc.call_args.args[0] == "SendAgentMessage" and rpc.call_args.args[1]["recipient"] == "a1"
+            assert ad.send(selected, "Background check.")["base"] == 9 and rpc.call_count == 2
+
     # The selected conversation vanishes between listing it and reading it.
     # Its ID can still be a useful search term, never permission to read a sibling.
-    selected = ad.resolve("Build")
     for sibling in (dict(id="a10", title="Other"), dict(id="b2", title="Report about a1")):
         client.conversations = lambda: [sibling]
         assert ad.resolve("a1")["id"] == sibling["id"]

@@ -1285,12 +1285,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         turn, hub, rules = self.turn, self.hub, self.session_rules()
         pilot = getattr(self.host, "terppilot", None)
         gone = getattr(pilot, "gone", None)   # belongs to this call, even if a new one starts
+        local_cancelled = self.local_cancellation()
 
         def stopped():
             addons = getattr(self.host, "addons", None)
             return (self.off.is_set() or turn != self.turn or hub is not self.hub
                     or addons is not None and addons.get("agents") is not self
-                    or getattr(self.host, "terppilot", None) is not pilot or getattr(pilot, "halted", False)
+                    or getattr(self.host, "terppilot", None) is not pilot or local_cancelled()
                     or getattr(pilot, "session_scope", scope) is not scope or (gone is not None and gone())
                     or self.session_rules() != rules)
 
@@ -1414,9 +1415,9 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         try:
             if cancelled():
                 raise pc.Trouble("I stopped before sending to this project.")
-            # Codex reads the live question again. Recheck permission after
-            # that blocking read, immediately before it submits the message.
-            options = {"cancelled": cancelled} if app == "codex" else {}
+            # Question reads and command lookup can block inside an adapter.
+            # Check again there, just before submitting the approved message.
+            options = {"cancelled": cancelled} if app in ("codex", "claude", "t3", "agy") else {}
             adapter.send(now, text, sender=ME, note=NOTE, wait=False, **options)
         except ConnectError:
             raise pc.Trouble("I couldn't confirm the reply. Check the session before trying again.") from None
@@ -1802,7 +1803,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
                 raise NotOpen("that session is closed")
             options = {}
             if (conv["app"] == "codex" and conv.get("_request")
-                    or cancelled and conv["app"] in ("codex", "claude")):
+                    or cancelled and conv["app"] in ("codex", "claude", "t3", "agy")):
                 options["cancelled"] = lambda: stopped() or self.veiled(conv)
             outgoing = dict(conv, _targeted_stop=True) if targeted_stop and conv["app"] == "claude" else conv
             receipt = ad.send(outgoing, text, sender=ME, note=ASKED if answer else NOTE, wait=False, **options)

@@ -76,7 +76,7 @@ class T3Adapter(Adapter):
             raise NotOpen("t3: T3 Code is not open")
         return {"port": port, "pid": pid, "version": str(d.get("serverVersion") or "")}
 
-    def _t3(self, *args: str, text: Optional[str] = None, timeout: float = 30.0) -> dict:
+    def _t3(self, *args: str, text: Optional[str] = None, timeout: float = 30.0, cancelled=None) -> dict:
         """Its own command. Only ids, fixed words and a title of plain letters may stand on the line: a .cmd file reads % and & in it as orders."""
         self._check_access()
         if not self.available():
@@ -85,8 +85,12 @@ class T3Adapter(Adapter):
             raise ConnectError("t3: that is not the id of a thread or a project")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ELECTRON_", "T3CODE_"))}
         env["T3CODE_HOME"] = self._home
+        command = [self._command(), *args, "--json"]
+        data = (text or "").encode("utf-8", "replace")       # bytes keep every newline intact
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         try:
-            r = subprocess.run([self._command(), *args, "--json"], input=(text or "").encode("utf-8", "replace"), capture_output=True,       # as bytes, or every new line becomes two
+            r = subprocess.run(command, input=data, capture_output=True,
                                env=env, cwd=self._home, timeout=timeout, creationflags=_NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise ConnectError("t3: its command did not answer in time")
@@ -332,10 +336,10 @@ class T3Adapter(Adapter):
 
     # ------------------------------------------------------------------ writes
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         self._runtime()                             # not open: said at once, and by its right name
         receipt = receipt_for(text)
-        got = self._t3("thread", "send", conv["id"], "-", text=frame_text(text, sender, note))
+        got = self._t3("thread", "send", conv["id"], "-", text=frame_text(text, sender, note), cancelled=cancelled)
         receipt["id"], self._last = got.get("messageId"), (0.0, None)
         return receipt
 

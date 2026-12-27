@@ -417,6 +417,34 @@ def watch_simultaneous():
         check(f"{goal}: wake for A, B and C, not when A clears or B stays", wakes == [True, True, False, False, True], wakes)
 
 
+def send_cancellation():
+    """Stop can arrive after approval, even while finding the local command."""
+    from unittest.mock import patch
+
+    a = T.T3Adapter(str(HOME))
+    row, text = dict(id="mcp:d4"), "Review the café notes & report back."
+    stopped = threading.Event()
+    command = a._command()
+
+    def lookup():
+        stopped.set()
+        return command
+
+    with patch.object(a, "_runtime"), patch.object(a, "available", return_value=True), patch.object(T, "subprocess") as process:
+        process.run.return_value = SimpleNamespace(returncode=0, stdout=b'{"messageId":"m1"}')
+        with patch.object(a, "_command", lookup):
+            result = says(lambda: a.send(row, text, cancelled=stopped.is_set))
+        check("Stop during command lookup prevents starting T3",
+              stopped.is_set() and result == "ConnectError: Stopped, so nothing was sent." and not process.run.called)
+        stopped.clear()
+        receipt = a.send(row, text, cancelled=stopped.is_set)
+        args, options = process.run.call_args
+        check("an uninterrupted reply goes once through stdin and returns its receipt",
+              process.run.call_count == 1 and receipt["id"] == "m1"
+              and args == ([command, "thread", "send", row["id"], "-", "--json"],)
+              and options["input"] == text.encode() and text not in options["env"].values())
+
+
 def connection():
     a = T.T3Adapter(str(HOME)); rows = {r["id"]: r for r in a.list()}
     check("a helper within a thread and one that is put away are not in the list", set(rows) == {"a1", "b2", "c3", "mcp:d4", "e5"}, list(rows))
@@ -780,6 +808,7 @@ def last_hour():
 
 
 if __name__ == "__main__":
+    send_cancellation()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
     thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

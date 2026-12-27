@@ -91,10 +91,18 @@ class AgyAdapter(Adapter):
         s = self._do(lambda a: a.summary(conv["id"]))
         return s.get("status") != "IDLE" or s.get("working", False)
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         steps = self._do(lambda a: a.summary(conv["id"]))["steps"]
         receipt = receipt_for(text, base=steps)         # only what comes after this counts as the answer
-        self._do(lambda a: a.send(conv, frame_text(text, sender, note), sender))
+        message = frame_text(text, sender, note)
+
+        def dispatch(client):
+            # Both the summary and rediscovery after a restart can outlast Stop.
+            if cancelled and cancelled():
+                raise ConnectError("Stopped, so nothing was sent.")
+            return client.send(conv, message, sender)
+
+        self._do(dispatch)
         return receipt
 
     def _mine(self, conv: dict, receipt: dict):
