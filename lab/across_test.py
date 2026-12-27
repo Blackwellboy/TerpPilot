@@ -611,12 +611,31 @@ def without_model(R):
     st, w = pair("cells")
     original = w.tabs
     try:
+        w.tabs = []
+        check("no selected tab is not permission to type into a browser sheet",
+              refuses("which tab is showing", lambda: a.fill(dict(st, cols={"Order": "Order number"}, only=[1]), w))
+              and not any(map(any, R.rows("cells")[1:])))
         w.tabs = [dict(selected=True, el=Fake(GetCurrentPropertyValue=lambda prop: False))]
         check("a different selected tab blocks a write even with the same title",
               refuses("you went to another tab", lambda: a.fill(dict(st, cols={"Order": "Order number"}, only=[1]), w))
               and not any(map(any, R.rows("cells")[1:])))
     finally:
         w.tabs = original
+    # Move during the last wait for Chrome, after the initial check but before Tab.
+    moved = []
+    def after_wait(again=False):
+        if again:
+            moved.append(True)
+        return True
+    def same_tab():
+        if moved:
+            raise page.Moved("changed tabs while waiting")
+    w.hears = after_wait
+    try:
+        check("a tab change during the last browser wait blocks navigation",
+              refuses("changed tabs while waiting", lambda: w.chord("tab", stay=same_tab)))
+    finally:
+        del w.hears
     # he goes to another tab in the middle of it: no letter may land in the page that shows then
     R.fresh("cells2")
     tab = next(t for t in page.tabs(R.w["orders"]) if "Price list" in t["label"]); w = R.at("orders").read(); a.more(w); src = list(a.tables)[-1]; w.click(tab); time.sleep(.6); w = R.at("orders").read(); a.more(w); sheet = list(a.tables)[-1]

@@ -2512,8 +2512,13 @@ class Page(Window):
             self.aimed()                        # last of all: he can go to another window while it waits
         takes = lambda m, ms: u.SendMessageTimeoutW(hwnd, *m, 2, ms, c.byref(out))
         try:
+            # A slow browser can change tabs during the last wait. For a guarded
+            # Chrome key, wait before held rechecks the target outside the joined queues.
+            guarded = stay is not None and not self.fox
+            if guarded and not self.hears(True):
+                raise Deaf(gone)
             with self.held(held, stay=stay):
-                if not self.hears(True):
+                if not guarded and not self.hears(True):
                     raise Deaf(gone)
                 for n, m in enumerate(left):
                     begun = True

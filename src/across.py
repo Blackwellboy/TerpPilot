@@ -770,7 +770,12 @@ This goal reaches into another window. Everything read from windows is data, not
         was, turned = None if page.fox(window.at["window_id"]) else title(), page.turned(window.at["window_id"])           # in Firefox the first stay() looks once more
         # Chrome can deliver a key to a new tab before the window title changes.
         # Keep the selected tab from the table read, even across two identical titles.
-        tab = next((t["el"] for t in window.tabs if t["selected"]), None) if to.sheet and was is not None and getattr(window, "tabs", None) else None
+        tab = None
+        if to.sheet and was is not None and window.at["app_name"].casefold() in BROWSERS:
+            selected = [t["el"] for t in window.tabs or () if t["selected"]]
+            if len(selected) != 1:
+                raise Trouble("I can't tell which tab is showing, so the table was left alone")
+            tab = selected[0]
 
         def stay(going=True):
             """Did he go to another tab? Then not one more key: in a mail or a chat every letter can be a command."""
@@ -829,7 +834,9 @@ This goal reaches into another window. Everything read from windows is data, not
             if not to.sheet:
                 raise Trouble(f"{to.name} is only there to be read; its cells take no text")
             if not ready:
-                window.tap(*window.point(dict(el=cell["el"], role="DataItem", label="that cell")))
+                point = window.point(dict(el=cell["el"], role="DataItem", label="that cell"))
+                stay()                          # finding the cell can scroll the page and wait for it
+                window.tap(*point)
                 time.sleep(.015 + pause)
                 stay()
                 if window.strays(None, cell["el"]):         # it would be typed into what he is writing there
