@@ -15,11 +15,13 @@ def check(name, ok, seen=""):
     print("PASS" if ok else "FAIL", name, "" if ok else f"| {seen!r}"[:900], flush=True)
 
 
-def run(had, *args):
+def run(had, *args, base_url=None):
     """What it says, and the file afterwards."""
     FILE.write_text(had, "utf-8")
     # Never discover real keys or check them against the example services.
     env = {k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ}
+    if base_url:
+        env["OPENAI_BASE_URL"] = base_url
     r = subprocess.run([sys.executable, str(SRC / "configure.py"), *args], env=dict(env, TERPPILOT_LAB="configure", TERPPILOT_SETUP=str(FILE)), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
     return r.stdout + r.stderr, tomllib.loads(FILE.read_text("utf-8"))
 
@@ -74,6 +76,18 @@ check("  another brain begins anew", now["brain"] == dict(use="chatgpt"), (said,
 
 # ---- Changing the provider does not grant permission to send screenshots.
 old = '[thinker]\nkey = "OLD_THINKER_KEY"\nmodel = "old"\nextra = { temperature = 1 }\nsees = false\n'
+implicit = '[brain]\nuse = "api"\nmaker = "openai"\nmodel = "planner"\nextra = { temperature = 0.3 }\n' + old
+default = "https://api.openai.com/v1"
+for base_url in (None, "https://models.example/team/v1/"):
+    explicit = (base_url or default).rstrip("/")
+    said, now = run(implicit, "--address", explicit, "--yes", base_url=base_url)
+    check("naming the active API address preserves both models and their options",
+          now["brain"] == dict(tomllib.loads(implicit)["brain"], key="OPENAI_API_KEY", address=explicit)
+          and now.get("thinker") == tomllib.loads(old)["thinker"], (said, now))
+said, now = run(implicit, "--address", default, "--model", "new", "--yes", base_url="https://api.openai.com/other/v1")
+check("a different path on the same host is still a new service",
+      now["brain"] == dict(use="api", maker="openai", key="OPENAI_API_KEY", address=default, model="new")
+      and now.get("thinker") == dict(sees=False), (said, now))
 said, now = run(had.replace("sees = false", "sees = true") + old, "--address", "https://new.example/v1", "--key", "NEW_KEY", "--model", "new", "--yes")
 check("an inherited thinker keeps its own opt-out without forwarding old credentials or options",
       now["brain"] == dict(use="api", maker="openai", address="https://new.example/v1", key="NEW_KEY", model="new", rules="full")

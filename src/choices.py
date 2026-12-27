@@ -398,7 +398,7 @@ def copy_of(model):
     return OWN + re.sub(r"[^a-z0-9._-]+", "-", model.lower().removesuffix(":latest")).strip("-")
 
 
-def fitted(m, plans=True, halt=None):
+def fitted(m, plans=True, halt=None, detected=None):
     """What this local model needs to plan well, or to think about hard questions. Ollama gives a model 4,000 tokens on most cards and silently cuts off the rest, so there it gets a
     second name with enough room: the same files, no more space. And a few models plan better with less thinking first."""
     def ask(url, body=None, wait=2):
@@ -409,16 +409,23 @@ def fitted(m, plans=True, halt=None):
         return given(lambda: get(url, body, wait=wait), None, halt, wait + 1)
 
     root, m = m["address"].removesuffix("/v1"), dict(m)
+    def vision(model):
+        return "vision" in (ask(root + "/api/show", dict(model=model)).get("capabilities") or [])
+
     try:
         if "version" in ask(root + "/api/version"):
+            model = m["model"]
             if m.get("sees") is not False:
-                if "vision" in (ask(root + "/api/show", dict(model=m["model"])).get("capabilities") or []):
+                if vision(model):
                     m["sees"] = True
                 else:
                     m.pop("sees", None)          # local defaults to off. Only an explicit false should follow him to another model
             if not m["model"].startswith(OWN):
                 ask(root + "/api/create", dict(model=copy_of(m["model"]), **{"from": m["model"]}, parameters=dict(num_ctx=ROOM), stream=False), wait=120)
                 m["model"] = copy_of(m["model"])
+            # A saved restriction stays in force. Missing metadata must not block text-only setup.
+            if m.get("sees") is False and detected is not None and vision(model):
+                detected.add("vision")
     except configure.ODD:
         pass                                    # another server: its owner sets the room there, and the planner notices if it is too small
     if plans and "effort" not in m and (effort := parts.less(m["model"], lambda body: ask(m["address"] + "/chat/completions", body, wait=180))):
@@ -1230,6 +1237,8 @@ class Choices:
             got = getattr(self, "to_" + dict(brain="mind", thinker="mind", voice="voice", ears="ears", addons="addons")[what])(d, do == "try")
             if got:
                 self.tried[mark] = dict(got, of=of)
+                if what in ("brain", "thinker") and got.get("note"):
+                    more = dict(note=got["note"], at=what)
         except Exception as e:
             self.tried[mark] = dict(wrong=why(e), of=of, field=getattr(e, "field", ""))
             s = self.server.session
@@ -1315,8 +1324,9 @@ class Choices:
                 said.pop("thinker", None)
             return self.put(said)
         m = self.table(role, id, str(d.get("model") or "").strip()[:200], said)
+        detected = set()
         if m["use"] == "local" and not only_try:
-            m = fitted(m, role == "brain", self.halt)
+            m = fitted(m, role == "brain", self.halt, detected)
         claude_plan = m["use"] == "claude"
         if claude_plan:
             self.claude_plan()
@@ -1332,6 +1342,8 @@ class Choices:
             raise No("Your setup changed while I was trying that model. Choose it once more.")
         said[role] = m
         self.put(said, claude_plan=claude_plan)
+        if "vision" in detected and m.get("sees") is False:
+            return dict(r, note=configure.vision_note(role))
         return r
 
     def to_voice(self, d, only_try):

@@ -562,6 +562,36 @@ def key_routes():
                 page.to_mind(routed, False)
                 check("a local model's capabilities do not change a new API model's defaults", trials[-1]["sees"] is True)
 
+                # Older installers wrote false for text-only models. It is indistinguishable
+                # from a refusal. Show the detected capability without granting permission.
+                legacy = dict(use="local", address=address, model="text", context=choices.ROOM, sees=False)
+                said["brain"] = legacy
+                notices = []
+                page.one, page.offers = threading.Lock(), {}
+                page.show = lambda **kw: notices.append(kw)
+                page.change("use", at)
+                reloaded = tomllib.loads(choices.edited("", saved[-1]))
+                check("an upgraded local model reports vision but stays text only until he opts in",
+                      notices[-1].get("at") == "brain" and "sees = true under [brain]" in notices[-1]["note"]
+                      and trials[-1]["model"] == choices.copy_of("camera") and not trials[-1]["sees"]
+                      and reloaded["brain"]["sees"] is False and not parts.read(said=reloaded)["brain"]["sees"], notices)
+                page.known[at["id"]] = legacy
+                said["brain"] = dict(reloaded["brain"], sees=True)
+                page.change("use", at)
+                check("an explicit opt-in for this model takes precedence over the remembered text model",
+                      "note" not in notices[-1] and trials[-1]["sees"] and saved[-1]["brain"]["sees"]
+                      and parts.read(said=saved[-1])["brain"]["sees"], notices)
+                def no_metadata(url, body, wait):
+                    if url.endswith("/api/show"):
+                        raise OSError("no model metadata")
+                    return discovery(url, body, wait)
+                said["brain"] = legacy
+                with patch.object(choices, "get", no_metadata):
+                    page.change("use", at)
+                check("missing metadata does not prevent text-only setup or promise pictures",
+                      "note" not in notices[-1] and not trials[-1]["sees"] and saved[-1]["brain"]["sees"] is False
+                      and trials[-1]["model"] == choices.copy_of("camera"), notices)
+
 
 def rules():
     A, a = serve("Anna", "small-one", "big-one", "text-embed"); B, b = serve("Bert", "only-one"); C, c = serve("Cloud", "maker/model-x")
