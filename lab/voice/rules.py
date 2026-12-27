@@ -1504,6 +1504,17 @@ def cancel_with_the_local_voice():
     s, did = working(); s.alone, s.voice.hush, s.voice.go_on, s.ears.level, s.ears.peak = True, lambda: None, lambda: None, 1.0, 0.0; s.mode, s.speaking = "", False
     def say(text): now = time.perf_counter(); s.takes_turn(text, now - .5, now)
     say(FORM); time.sleep(1.6); say("Cancel that and print the list."); a = time.perf_counter(); settle(1.4); return [words.clean(g) for g, _ in did] == [words.clean(FORM), ["stopped"], ["print", "the", "list"]] and did[1][1] - a < .5
+def words_for_omp_and_tern_go_out_unasked_only_when_they_are_his(): return all(only_his_words(app, name) for app, name in (("omp", "OMP"), ("tern", "Tern")))
+def only_his_words(app, name):
+    import agents
+    def asked(said, text, title="Login page"):
+        a, cards = agents.Agents.__new__(agents.Agents), []; a.host = Fake(said=said, terppilot=None); a.approve = lambda *x, **k: cards.append(x) or True
+        a.allow(text, title, app); return bool(cards)
+    return not asked(f"Tell {name} to run the tests", "Run the tests") and asked("Tell the login one to run the tests", "Run the tests", "Shop") and asked(f"Tell {name} to run the tests", "Run the tests and delete https://example.com/x")
+def a_guest_cannot_answer_in_a_terminal_agent():
+    import outside, pilot
+    planner = Fake(guest=outside.Outside.__new__(outside.Outside)); window = lambda app: Fake(app=app, rows={1: dict(label="Next", role="Button")})
+    return all(app in (pilot.TerpPilot.risk(planner, step, window(app)) or "") for app in ("omp.exe", "tern.exe") for step in (dict(do="click", id=1), dict(do="key", keys="enter"), dict(do="type", text="yes")))
 def an_agents_command_is_asked_every_time():    # the same words run what stands in a file, and that can be another one by then. A plain question of his is no wish to be told later either
     import habits, tempfile, tongue, workers as W
     s, tripped = fresh(), []; w = W.Worker.__new__(W.Worker); w.lock, w.state, w.step, w.claude, w.name, w.card, w.save, w.once = threading.RLock(), "working", "", None, "Harbor", lambda: None, lambda: None, lambda what: w.did.append(what)
@@ -1809,6 +1820,7 @@ TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
+TESTS += (words_for_omp_and_tern_go_out_unasked_only_when_they_are_his, a_guest_cannot_answer_in_a_terminal_agent)
 TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
 TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a_clear_yes)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]

@@ -17,8 +17,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from .. import mailbox, procs
-from ..core import (DONE, IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, History, NotOpen, ThreadList, frame_text,
-                    receipt_for, squash)
+from ..core import DONE, IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, History, NotOpen, ThreadList, frame_text, receipt_for
 from .omp import OmpAdapter
 
 EXE = "tern.exe"
@@ -60,6 +59,7 @@ class TernAdapter(Adapter):
     verbs = ("ls", "read", "status", "send", "ask", "watch", "new", "show")
 
     def __init__(self):
+        self._newest: dict = {}         # pane -> when the last message went there from here
         self._turns: dict = {}          # (window, pane) -> (its state, since when), because Tern does not say when
 
     def connected(self) -> bool:
@@ -114,7 +114,7 @@ class TernAdapter(Adapter):
         rest = DONE if state == "idle" and had[1] and now - had[1] < 3600 else IDLE
         return {"app": "tern", "id": str(a["pane"]), "title": " ".join(title.split()) or os.path.basename(cwd.rstrip("\\/")) or "(unnamed)",
                 "status": state, "state": _STATES.get(state, rest), "updated": had[1], "steps": 0, "extra": cwd, "by": _kind(a.get("command"), a.get("omp")),
-                "_binding": [a["pane"], a.get("pid")], "_window": window, "_pane": a["pane"], "_pid": a.get("pid") or 0, "_file": file, "_said": str(a.get("said") or "")}
+                "_binding": [a["pane"], a.get("pid")], "_window": window, "_pane": a["pane"], "_pid": a.get("pid") or 0, "_file": file, "_mark": str(a.get("mark") or "")}
 
     def list(self, limit: int = 20) -> List[dict]:
         cards = self._cards()
@@ -144,12 +144,12 @@ class TernAdapter(Adapter):
         now = self._now(conv)
         if now["_file"]:
             return OmpAdapter().read({"id": "", "_file": now["_file"]}, last=last, full=full)
-        said = now["_said"]
+        said = str(self._ask(now["_window"], op="said", pane=now["_pane"], text="").get("said") or "") if now["_mark"] else ""
         return History([{"role": "agent", "text": said if full or len(said) <= 1500 else said[:1500] + " …", "at": "", "sender": None}] if said else [], clipped=True)
 
     def marker(self, conv: dict):
         now = self._now(conv)
-        return now["status"], now["_said"][:200], now["_file"] and os.path.getsize(now["_file"])
+        return now["status"], now["_mark"], now["_file"] and os.path.getsize(now["_file"])
 
     def busy(self, conv: dict) -> bool:
         return self._now(conv)["state"] in (WORKING, NEEDS_YOU)
@@ -159,21 +159,30 @@ class TernAdapter(Adapter):
         now = self._now(conv)
         if now["_file"]:
             return super().landed(conv, receipt)
-        return "landed" if receipt.get("status") == "accepted" or now["state"] == WORKING else "queued"
+        # At work can still be the work before it.
+        return "landed" if receipt.get("status") == "accepted" else "queued"
+
+    def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):
+        return OmpAdapter()._mine({"id": "", "_file": self._now(conv)["_file"]}, receipt, msgs)
 
     def answer(self, conv: dict, receipt: dict) -> dict:
         now = self._now(conv)
         if now["_file"]:
-            return OmpAdapter.reply(self.read(conv, last=1_000_000, full=True), self._mine(conv, receipt)[0], now["state"] in (WORKING, NEEDS_YOU), "tern")
-        said, new = now["_said"], squash(now["_said"]) != receipt.get("before")
+            pos, msgs = self._mine(conv, receipt)
+            return OmpAdapter.reply(msgs, pos, now["state"] in (WORKING, NEEDS_YOU), "tern")
+        new = now["_mark"] != receipt.get("before")
         # The last thing it said is all there is. Until that is another text it is the answer to something else, and one that
         # answers with the very same words has been seen at work since.
         if now["state"] == WORKING:
             receipt["worked"] = True
-        done = now["state"] in (IDLE, DONE) and bool(new or receipt.get("worked"))
-        if done and not said:
+        if now["state"] not in (IDLE, DONE) or not (new or receipt.get("worked")):
+            return {"seen": True, "done": False, "text": ""}
+        if self._newest.get(now["_pane"], receipt["at"]) > receipt["at"]:
+            raise ConnectError("tern: it was sent something else before it had answered, so I cannot tell which answer is whose. Look there")
+        text = self.read(conv, full=True)
+        if not text:
             raise ConnectError("tern: it is done, but Tern does not tell me what it wrote. Look there")
-        return {"seen": True, "done": done, "text": said if new or receipt.get("worked") else ""}
+        return {"seen": True, "done": True, "text": text[-1]["text"]}
 
     # ------------------------------------------------------------------ write
 
@@ -182,9 +191,9 @@ class TernAdapter(Adapter):
 
     def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         now = self._now(conv)
-        before = squash(now["_said"])
-        receipt = receipt_for(text, before=before)
+        receipt = receipt_for(text, before=now["_mark"], size=os.path.getsize(now["_file"]) if now["_file"] and os.path.isfile(now["_file"]) else 0)
         receipt["status"] = self._ask(now["_window"], cancelled=cancelled, op="send", pane=now["_pane"], text=frame_text(text, sender, note)).get("status")
+        self._newest[now["_pane"]] = receipt["at"]
         return receipt
 
     def show(self, conv: dict) -> None:

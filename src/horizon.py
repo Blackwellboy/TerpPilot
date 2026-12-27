@@ -303,7 +303,8 @@ INTENT = re.compile(r"\b(?:keep (?:on )?(?:an eye|track|watching|going|monitorin
 LITERAL = re.compile(r"\b(?:type|write|dictate|say the words|insert|paste|translate|search for|look up|remind me|note down|"
                      r"tell (?!you )\w+ (?:to|that)|reads?|send|message|spell|quote|repeat|explain|how (?:do|to|can|would)|what does|why|"
                      r"can i|should i|if i|don't|do not|never)\b", re.I)
-SESSIONS = re.compile(r"\b(?:(?:my|all|the|claude|codex|t3(?: code)?|antigravity|omp|tern|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|claude|codex|antigravity|omp|tern)\b", re.I)
+SESSIONS = re.compile(r"\b(?:(?:my|all|the|claude|codex|t3(?: code)?|antigravity|omp|tern|ai|agent) (?:sessions?|agents?|chats?|threads?)|sessions|agents|claude|codex|antigravity)\b", re.I)
+
 WATCH = re.compile(r"\b(?:watch(?:ing)?|monitor(?:ing)?|keep (?:an eye|track|checking)|check(?:ing)? on|follow)\b", re.I)
 # A button name or "waiting for a reply" is not a second instruction. Look
 # for a command of its own, not for a verb anywhere in the name of the job.
@@ -350,7 +351,7 @@ SESSION_NOUN = r"(?:sessions|threads|chats)\b"
 SESSION_HEAD = SESSION_PREFIX + SESSION_NOUN
 PROJECT_NAME = r"""("[^"]{1,80}"|'[^']{1,80}'|«[^»]{1,80}»|[\w][\w.-]*(?: [\w][\w.-]*){0,6})"""
 NAMED_SESSIONS = SESSION_PREFIX + PROJECT_NAME + " " + SESSION_NOUN
-SESSION_DESCRIPTION = re.compile(rf"(?:(?:active|open|running|working|waiting|idle|other|ai|agent)\b ?)*(?:{SESSION_APP}|antigravity|chatgpt)?", re.I)
+SESSION_DESCRIPTION = re.compile(rf"(?:(?:active|open|running|working|waiting|idle|other|ai|agent)\b ?)*(?:{SESSION_APP}|antigravity|omp|tern|chatgpt)?", re.I)
 
 
 def session_lead(text):

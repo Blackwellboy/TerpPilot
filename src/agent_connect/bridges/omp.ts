@@ -3,7 +3,7 @@
 // It tells TerpPilot which sessions are open and whether they work or wait for you, and hands over the messages
 // you ask TerpPilot to send. It never answers an approval or a question, reads no keys, and opens no port:
 // both sides only use the folder "terppilot" beside this one.
-import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const DIR = join(import.meta.dir, "..", "terppilot");
@@ -98,12 +98,19 @@ export default function terppilot(pi: any): void {
 	pi.on("session_start", (_event: any, ctx: any) => {
 		if (!mine(ctx)) return;
 		publish(ctx);
-		ctx.setInterval(async () => {
+		const timer = ctx.setInterval(async () => {
+			// "disconnect omp" takes this file away, and that counts for sessions that are open too.
+			if (!existsSync(import.meta.path)) {
+				ctx.clearTimer(timer);
+				gone(card());
+				id = "";
+				return;
+			}
 			publish(ctx);
 			await collect(ctx);
 		}, 250);
 	});
-	pi.on("session_switch", (_event: any, ctx: any) => mine(ctx) && publish(ctx));
+	pi.on("session_switch", (_event: any, ctx: any) => mine(ctx) && id && publish(ctx));
 	pi.on("agent_start", (_event: any, ctx: any) => mark(ctx, () => { working = true; }));
 	pi.on("agent_end", (event: any, ctx: any) => mark(ctx, () => {
 		if (event.willContinue) return;

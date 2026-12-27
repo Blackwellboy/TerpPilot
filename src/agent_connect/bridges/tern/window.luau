@@ -20,7 +20,8 @@ local function rows(cx)
 			model = a.model,
 			cwd = a.cwd,
 			state = a.state,
-			said = a.last_message and string.sub(a.last_message, 1, 20000),
+			-- Only whether it is another text than before. The text itself goes out when it is asked for, and stays in no file.
+			mark = a.last_message and string.sub(tern.sha256(a.last_message), 1, 16),
 			pid = a.pid,
 			omp = a.omp_session_file,
 		})
@@ -61,6 +62,15 @@ function does.send(m, cx)
 		error("that agent is closed", 0)
 	end
 	return { status = got.status }
+end
+
+function does.said(m, cx)
+	for _, a in cx.agents:list() do
+		if a.pane == m.pane then
+			return { said = string.sub(a.last_message or "", 1, 100000) }
+		end
+	end
+	error("that agent is closed", 0)
 end
 
 function does.show(m, cx)

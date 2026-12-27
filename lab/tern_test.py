@@ -2,7 +2,7 @@
 
     python lab/tern_test.py
 """
-import json, os, shutil, sys, tempfile, threading, time
+import hashlib, json, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -30,8 +30,12 @@ def card(*agents, window=W, at=None):
     (BOX / f"{window}.json").write_text(json.dumps(dict(v=1, window=window, at=at or time.time(), agents=agents)), "utf-8")
 
 
+said = {}
+
+
 def agent(pane, title, state="idle", command="claude", said="", **more):
-    return dict(dict(pane=pane, title=title, state=state, command=command, said=said, pid=pane * 10, cwd="C:\\work\\shop"), **more)
+    globals()["said"][pane] = said
+    return dict(dict(pane=pane, title=title, state=state, command=command, mark=hashlib.sha256(said.encode()).hexdigest()[:16] if said else "", pid=pane * 10, cwd="C:\\work\\shop"), **more)
 
 
 def plugin(does, off):
@@ -41,7 +45,7 @@ def plugin(does, off):
             for f in BOX.glob("*.msg"):
                 try: m = json.loads(f.read_text("utf-8")); f.unlink()
                 except OSError: continue
-                try: back, name = does(m), ".yes"
+                try: back, name = dict(said=said[m["pane"]]) if m["op"] == "said" else does(m), ".yes"
                 except ValueError as e: back, name = dict(why=str(e)), ".no"
                 if back is not None: f.with_suffix(name).write_text(json.dumps(back), "utf-8")
             time.sleep(.01)
@@ -70,6 +74,7 @@ def writes():
         if says.get("why"): raise ValueError(says["why"])
         return says
     t = plugin(does, off); conv = ad.list()[0]; r = ad.send(conv, "run the tests", sender="TerpPilot", note="for him")
+    check("what it wrote stands in no file", "Old answer" not in "".join(f.read_text("utf-8") for f in BOX.iterdir()))
     check("it goes to that window and that agent, with who it is from", (got[0]["op"], got[0]["window"], got[0]["pane"]) == ("send", W, 1) and got[0]["text"].startswith("[From TerpPilot, for him]"), got)
     a = ad.answer(conv, r); check("what it said before is no answer", not a["done"] and not a["text"] and ad.landed(conv, r) == "landed", a)
     card(agent(1, "Login", "working", said="Old answer")); check("at work", ad.busy(conv) and not ad.answer(conv, r)["done"])
@@ -78,6 +83,9 @@ def writes():
     check("the very same words are an answer too, after it was at work", ad.answer(conv, r)["text"] == "All passed")
     n = len(got); check("a Stop before it is taken", "Stopped" in refused(lambda: ad.send(conv, "x", cancelled=lambda: True)) and len(got) == n)
     r = ad.send(conv, "more"); card(agent(1, "Login", "working")); ad.answer(conv, r); card(agent(1, "Login")); check("done, and Tern does not say with what words: said, and nothing made up", "does not tell me what it wrote" in refused(lambda: ad.answer(conv, r)))
+    first = ad.send(conv, "one"); time.sleep(.01); second = ad.send(conv, "two"); card(agent(1, "Login", "working")); ad.answer(conv, first); ad.answer(conv, second); card(agent(1, "Login", said="For the second"))
+    check("one answer is not given to two questions", "whose" in refused(lambda: ad.answer(conv, first)) and ad.answer(conv, second)["text"] == "For the second")
+    says.update(status="queued"); r = ad.send(conv, "later"); card(agent(1, "Login", "working")); check("in line behind other work is not there yet", ad.landed(conv, r) == "queued"); says.update(status="accepted")
     says.update(why="it waits for you there. Answer that in Tern first"); check("one that waits for his OK takes no message for it", "waits for you" in refused(lambda: ad.send(conv, "yes"))); says.pop("why")
     says.update(shown=True); n = len(got); ad.show(conv); check("brought up", got[-1]["op"] == "show" and len(got) == n + 1); says.update(shown=False); check("or said that it was not", "did not come up" in refused(lambda: ad.show(conv)))
     n = len(got); card(agent(1, "Login", pid=77)); check("another program in the same place is not it", "changed" in refused(lambda: ad.send(conv, "x")) and len(got) == n)
@@ -108,7 +116,7 @@ def by_voice():
     row = lambda i, title, by, **more: dict(dict(id=i, title=title, by=by, _pid=0, _file="", _said=""), **more)
     apps = dict(codex=App("codex"), agy=App("agy"), omp=App("omp", dict(id=session, title="Login"), dict(id="far", title="Prices")), claude=App("claude", dict(id="c1", title="Shop", _pid=os.getpid()), dict(id="c2", title="Garden", _pid=1 << 30)),
                 tern=App("tern", row("1", "Login", "omp", _file=f"C:\\x\\2026_{session}.jsonl"), row("2", "shop", "claude", _pid=os.getppid()), row("3", "Prices", "codex")))
-    opened = []; host = SimpleNamespace(said="", data=HOME, order="", log=lambda *a, **k: None, push=lambda **k: None, desktop=SimpleNamespace(open=opened.append))
+    opened, tops = [], []; host = SimpleNamespace(said="", data=HOME, order="", log=lambda *a, **k: None, push=lambda **k: None, desktop=SimpleNamespace(open=opened.append, windows=lambda: tops, front_of=lambda w: opened.append(w["title"])))
     with patch.object(agents.parts, "stays", return_value=True): a = agents.Agents(host, Hub(apps))
     a.session_rules, a.private, a.allow = lambda: (), lambda *x: False, lambda *x, **k: None
     who = lambda name, **k: (lambda r: (r["app"], r["id"]))(a.find(name, **k))
@@ -118,9 +126,16 @@ def by_voice():
     check("by whose it is", who("the claude one in tern") == ("claude", "c1") and who("codex in tern") == ("tern", "3") and "no Antigravity" in trouble(lambda: a.find("antigravity in tern")))
     check("two of one name are a question", "Which one" in trouble(lambda: a.find("prices", reach=True)))
     a.go(dict(to="the login one in tern")); a.go(dict(to="the codex one in tern")); check("brought up: its tab, then the window", apps["tern"].shown == ["1", "3"] and opened == ["Tern", "Tern"], (apps["tern"].shown, opened))
+    tops[:] = [dict(app_name="tern.exe", title="Login"), dict(app_name="tern.exe", title="Other")]; a.go(dict(to="the login one in tern")); check("of two windows the one that shows it", opened[-1] == "Login")
+    tops[1]["title"] = "login 2"; check("or none at all", "several" in trouble(lambda: a.go(dict(to="the login one in tern")))); tops.clear()
+    apps["claude"].rows = (*apps["claude"].rows, dict(id="c3", title="Elsewhere", state="needs_you")); apps["tern"].rows[2]["state"] = "needs_you"
+    check("how it stands counts for those in Tern only", who("the one that is waiting in tern", first=True) == ("tern", "3") and "none like that" in trouble(lambda: a.find("the claude agent that is waiting in tern")))
+    apps["t3"] = a.hub.apps["t3"] = App("t3", dict(id="t1", title="Tern migration", by="claude", seen=0, pulls=[], linked=[])); check("a thread that is called Tern", who("the tern migration thread in t3 code") == ("t3", "t1")); del a.hub.apps["t3"]
     check("a chat elsewhere is not looked for in Tern", "not in Claude" in trouble(lambda: a.go(dict(to="garden in claude"))))
     for said, more, model in (("Codex in Tern", {}, "codex"), ("Tern", {"with": "Claude"}, "claude"), ("Tern", {}, None)):
         trouble(lambda: a.new(dict(app=said, text="hi", **more))); check(f"a new one: {said} {more}", apps["tern"].made[-1].get("model") == model, apps["tern"].made)
+    a.t3s, a.hub.apps["t3"] = lambda w: True, App("t3"); trouble(lambda: a.new(dict(app="Codex in Tern", text="hi"))); check("also with T3 Code in front of him", apps["tern"].made[-1].get("model") == "codex"); del a.hub.apps["t3"], a.t3s
+    n, a.private = len(apps["tern"].made), lambda x, *_: "Codex" if x == "codex" else ""; check("one on his private list gets no words, also when Tern would choose it", "Codex" in trouble(lambda: a.new(dict(app="Codex in Tern", text="hi"))) and "private list" in trouble(lambda: a.new(dict(app="Tern", text="hi"))) and len(apps["tern"].made) == n); a.private = lambda *x: False
     check("one that cannot be started there", "in Tern" in trouble(lambda: a.new(dict(app="Grok in Tern", text="hi"))))
     apps["tern"].list = lambda limit=20: (_ for _ in ()).throw(NotOpen("tern: " + N.MISSING)); check("Tern that is not connected keeps nothing else from working", who("garden", reach=True) == ("claude", "c2"))
 

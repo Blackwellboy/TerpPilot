@@ -566,6 +566,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         apps = [a for a in named if a in self.hub.apps] or list(only or [])
         if named and not apps:                  # never look for it elsewhere: a chat in another app may have a title like it
             raise pc.Trouble(f"I cannot send messages to {APPS[named[0]]} in this version")
+        if "tern" in named and len(named) > 1 and not re.search(rf"\b(?:in|on|from) (?:the |my )?(?:{CALLED['tern']})\b", text):
+            apps = [a for a in apps if a != "tern"]         # "the Tern migration thread in T3 Code" is only called that
         turn = self.turn
         route = pull if not apps or "t3" in apps else None
         prior = self.pull if route == "it" else None
@@ -580,8 +582,21 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         got = [dict(a, rows=[]) if not a["ok"] and (digest or a["app"] == "t3") else a for a in got]
         if digest and not apps and any(self.missing_source(a) for a in got):
             raise pc.Trouble("I could not check every app. Which app and session do you mean?")
-        if not digest or any(rule.fullmatch(text) for rule in (THIS, OTHER, THAT, STANDS)):
-            if there := self.placed(text, pull, got, named, window, newest or first and not pull):      # not by its name: "the other thread"
+        inside = None
+        if "tern" in apps:                      # "the Claude one in Tern": whatever works there, however it is reached
+            whose = [a for a in apps if a != "tern"]
+            inside = [r for a in got for r in a["rows"] if (r["app"] == "tern" or r.get("_tern")) and (not whose or (r.get("by") if r["app"] == "tern" else r["app"]) in whose)]
+            if how := STANDS.fullmatch(self.without(text).replace("agent", "one")):
+                state = state_of(how["how"] or how["how2"])
+                there = sorted((r for r in inside if r["state"] == state), key=lambda r: -when(r.get("updated")))
+                if there and (len(there) == 1 or newest or first):
+                    return there[0]
+                if there:
+                    raise self.unclear(there, ["tern"])
+                if inside:
+                    raise pc.Trouble("there is none like that in Tern")
+        elif not digest or any(rule.fullmatch(text) for rule in (THIS, OTHER, THAT, STANDS)):
+            if there := self.placed(text, pull, got, [a for a in named if a in apps] if "tern" in named else named, window, newest or first and not pull):      # not by its name: "the other thread"
                 if route and (there["app"] == "t3" or reach):
                     return self.pull_target(there, route, name, only, turn)
                 return there
@@ -594,9 +609,8 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         want = [w for w in original if w not in FILLER]
         shut = [a for a in got if not a["ok"] and (a["app"] in apps or not apps)]
         rows = [r for a in got if a["app"] in apps or not apps for r in a["rows"]]
-        if "tern" in apps:                      # "the Claude one in Tern": whatever works there, however it is reached
-            whose, apps, shut = [a for a in apps if a != "tern"], ["tern"], [a for a in shut if a["app"] == "tern"]
-            rows = [r for a in got for r in a["rows"] if (r["app"] == "tern" or r.get("_tern")) and (not whose or (r.get("by") if r["app"] == "tern" else r["app"]) in whose)]
+        if inside is not None:
+            apps, shut, rows = ["tern"], [a for a in shut if a["app"] == "tern"], inside
             if whose and not rows and not shut:
                 raise pc.Trouble(f"there is no {' or '.join(APPS[a] for a in whose)} in Tern")
         if "t3" in apps and len(apps) > 1:      # "the Claude thread in T3 Code": one of T3 Code in any case, where Claude works or that has it in its name
@@ -1134,7 +1148,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         """Brings a thread up in the window of its app, as a click on it there does. conv: this one, whatever the step says."""
         if not conv:
             to = " ".join(map(str, step["to"])) if isinstance(step.get("to"), list) else str(step.get("to") or "")
-            if re.search(rf"\b(?:{CALLED['tern']})\b", to.lower()):
+            if re.search(rf"\b(?:{CALLED['tern']})\b", to.lower()) and not re.search(rf"\b(?:in|on|from) (?:the |my )?(?:{CALLED['t3']})\b", to.lower()):
                 return self.bring_up(self.find(to, window=window, first=True), step)
             other = next((a for a, how in CALLED.items() if a != "t3" and re.search(rf"\b(?:{how})\b", to.lower())), None)
             if other and not re.search(rf"\b(?:{CALLED['t3']})\b", to.lower()):
@@ -1188,7 +1202,17 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         except ConnectError as e:
             raise pc.Trouble(f"{APPS['tern']}: {plain(e)}")
         try:
-            self.host.desktop.open(APPS["tern"])
+            desktop, name = self.host.desktop, (conv.get("_tern") or conv)["title"].casefold()
+            windows = [w for w in desktop.windows() if str(w["app_name"]).casefold().removesuffix(".exe") == "tern"]
+            if len(windows) > 1:                # only one of them shows it, and that one has its name on top
+                windows = [w for w in windows if name in str(w["title"]).casefold()]
+                if len(windows) != 1:
+                    raise pc.Trouble("it is in front in its own Tern window, but there are several and I cannot tell which one that is")
+                desktop.front_of(windows[0])
+            else:
+                desktop.open(APPS["tern"])
+        except pc.Trouble:
+            raise
         except Exception as e:
             raise pc.Trouble(plain(e))
         step["to"] = self.name(conv)            # so that he hears which one it was
@@ -1945,12 +1969,15 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
 
         text, name = str(step.get("text") or "").strip(), str(step.get("app") or step.get("to") or "")
         app, model = next((a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name.lower())), None), str(step.get("with") or "").strip()
-        if app in ("claude", "codex", "agy") and (re.search(rf"\b(?:{CALLED['t3']})\b", name.lower()) or self.t3s(window)) and "t3" in self.hub.apps:
+        if app in ("claude", "codex", "agy") and (re.search(rf"\b(?:{CALLED['t3']})\b", name.lower()) or self.t3s(window)) and "t3" in self.hub.apps and not re.search(rf"\b(?:{CALLED['tern']})\b", name.lower()):
             app, model = "t3", model or APPS[app]       # "start a new Claude thread" with T3 Code in front of him
         if re.search(rf"\b(?:{CALLED['tern']})\b", name.lower()):         # "a new Codex in Tern". Without a name it is the one that he chose there
             who = app if app != "tern" else next((a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", model.lower())), None)
             if who not in (None, "claude", "codex", "agy", "omp") or model and not who:
                 raise pc.Trouble("I can start Claude, Codex, Antigravity or OMP in Tern")
+            for x in [who] if who else ("claude", "codex", "agy", "omp"):
+                if hidden := self.private(x):
+                    raise pc.Trouble(f"{APPS[x]}: {privacy.CLOSED.format(hidden)}" if who else "which agent should I start in Tern? One of them is on your private list, and I cannot see which one Tern would take")
             app, model = "tern", who or ""
         if app not in ("codex", "agy", "omp", "t3", "tern"):
             raise pc.Trouble(f"I can start a new chat in Codex, Antigravity, OMP, T3 Code or Tern, not in {APPS.get(app, name or 'that app')}")

@@ -101,7 +101,7 @@ It puts two things into OMP's own folder, `.omp\agent`: the small extension `ext
 
 An agent that waits for your OK gets no message until you have answered it in Tern. Of OMP it reads the whole session, of the others the last thing they said, if Tern has it.
 
-It adds a small plugin to Tern, with Tern's own `tern plugin install`, and `disconnect tern` takes it away. The plugin types into no shell and closes nothing. It keeps the titles, folders and last answers of your agents in Tern's folder for plugins on this PC, and TerpPilot deletes what a closed window left there.
+It adds a small plugin to Tern, with Tern's own `tern plugin install`, and `disconnect tern` takes it away. The plugin types into no shell and closes nothing. It keeps the titles and folders of your agents in Tern's folder for plugins on this PC, and TerpPilot deletes what a closed window left there. What an agent wrote is handed over only when TerpPilot asks for it.
 
 ### T3 Code
 

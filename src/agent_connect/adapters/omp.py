@@ -50,20 +50,22 @@ def _alive(pid, began) -> bool:
         return False
 
 
-def _entries(path: str, most: int) -> History:
+def _entries(path: str, most: int, since: int = 0) -> History:
+    """The last part of the file, or all that was added to it after it had this size."""
     with open(path, "rb") as f:
         size = f.seek(0, 2)
-        f.seek(max(0, size - most))
+        start = since if 0 < since <= size else max(0, size - most)
+        f.seek(start)
         lines = f.read().decode("utf-8", "replace").split("\n")
     out = []
-    for line in lines[1:] if size > most else lines:
+    for line in lines:
         try:
             d = json.loads(line)
         except ValueError:
-            continue                                # the last line can be half written
+            continue                                # the first one can be cut, and the last one half written
         if isinstance(d, dict):
             out.append(d)
-    return History(out, clipped=size > most)
+    return History(out, clipped=start > 0)
 
 
 def _branch(entries: List[dict]) -> List[dict]:
@@ -227,12 +229,12 @@ class OmpAdapter(Adapter):
             return conv["_file"]
         return self._files().get(conv["id"], ("", 0))[0]
 
-    def read(self, conv: dict, last: int = 20, full: bool = False, most: int = _TAIL) -> List[dict]:
+    def read(self, conv: dict, last: int = 20, full: bool = False, since: int = 0) -> List[dict]:
         path, out = self._path(conv), []
         if not path:                                # nothing is written down before the first answer
             return History([], clipped=False)
         try:
-            entries = _entries(path, most)
+            entries = _entries(path, _TAIL, since)
         except OSError as e:
             raise ConnectError(f"omp: could not read that session ({e.__class__.__name__})") from e
         for e in _branch(entries):
@@ -260,9 +262,8 @@ class OmpAdapter(Adapter):
             return 0
 
     def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):
-        """All that was written since, however much work came in between."""
-        more = max(_TAIL, self._size(conv) - receipt.get("size", 0) + 100_000)
-        return super()._mine(conv, receipt, self.read(conv, last=1_000_000, full=True, most=more) if msgs is None else msgs)
+        """Only in what was written since, and in all of that: the same question asked a moment ago has an answer of its own."""
+        return super()._mine(conv, receipt, self.read(conv, last=1_000_000, full=True, since=receipt.get("size", 0)) if msgs is None else msgs)
 
     def marker(self, conv: dict):
         try:
@@ -285,11 +286,11 @@ class OmpAdapter(Adapter):
         if pos < 0:
             return {"seen": False, "done": False, "text": ""}
         end = next((i for i in range(pos + 1, len(msgs)) if msgs[i]["role"] in ("user", "inbox")), len(msgs))
-        said = {k: [m["text"] for m in msgs[pos + 1:end] if m["role"] == k] for k in ("agent", "event")}
-        done = not busy or end < len(msgs) and bool(said["agent"])
-        if done and not said["agent"] and said["event"]:
-            raise ConnectError(f"{app}: " + said["event"][-1])
-        return {"seen": True, "done": done, "text": said["agent"][-1] if said["agent"] else ""}
+        said = [m for m in msgs[pos + 1:end] if m["role"] in ("agent", "event")]
+        done = not busy or end < len(msgs) and bool(said)
+        if done and said and said[-1]["role"] == "event":           # also behind half an answer
+            raise ConnectError(f"{app}: " + said[-1]["text"])
+        return {"seen": True, "done": done, "text": next((m["text"] for m in reversed(said) if m["role"] == "agent"), "")}
 
     # ------------------------------------------------------------------ write
 

@@ -107,6 +107,8 @@ def writes():
     check("each message has its own answer", (ad.answer(conv, r)["text"], ad.answer(conv, r2)["text"]) == ("First answer", "Second answer"))
     r3 = ad.send(conv, "the third"); add(file, "6", "5", "user", "the third"); add(file, "7", "6", "assistant", "", stopReason="error", errorMessage="no credit left")
     check("an error is told, not waited for", "no credit left" in refused(lambda: ad.answer(conv, r3)))
+    r4 = ad.send(conv, "the third"); check("the same words again: what came the first time is no answer to it", not ad.answer(conv, r4)["seen"])
+    add(file, "8", "7", "user", "the third"); add(file, "9", "8", "assistant", "Half of it", stopReason="error", errorMessage="cut off"); check("an error behind half an answer is told too", "cut off" in refused(lambda: ad.answer(conv, r4)))
     n = len(got); card(A, 71, 2500)
     with patch.object(O, "_alive", lambda *_: True): check("another start of the same number gets nothing", "changed" in refused(lambda: ad.send(conv, "x")) and len(got) == n)
     (BOX / f"{A}.71.json").unlink(); check("closed meanwhile: that is what it says, so that the message can wait", "closed" in refused(lambda: ad.send(conv, "x"), NotOpen) and len(got) == n)
@@ -143,6 +145,12 @@ def connects():
     omp_tools.change("py", ours, remove=True); check("and gone again", not own.exists() and tools.read_bytes() == first.encode())
 
 
+def watched():
+    import horizon
+    check("a watch over his OMP sessions is over sessions, and OMP is no project", horizon.watching("Watch my OMP sessions until I say stop") == "sessions" and horizon.project_scope("Watch my OMP sessions until I say stop") is None)
+    check("and one over its window is over the window", horizon.watching("Watch the OMP window until I say stop") == "window")
+
+
 def by_voice():
     """How he says it, through agents.py."""
     import agents
@@ -152,5 +160,5 @@ def by_voice():
 
 
 with patch.object(O, "_alive", lambda pid, began: (pid, began) in alive), patch.object(O.procs, "pids", return_value=set()):
-    for f in (who_there_is, reads, writes, starts, connects, by_voice): print(f.__name__); f()
+    for f in (who_there_is, reads, writes, starts, connects, watched, by_voice): print(f.__name__); f()
 print(f"{len(bad)} wrong" if bad else "all good"); sys.exit(bool(bad))
