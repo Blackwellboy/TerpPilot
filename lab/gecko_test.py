@@ -413,7 +413,12 @@ def leaves():
         def chars(x, sure=False, stay=None):
             P.bits += 1; next(e for e in (mine, his) if e.CurrentHasKeyboardFocus).text += x
             if P.bits == after: mine.CurrentHasKeyboardFocus, his.CurrentHasKeyboardFocus = False, True
-        P.chars, P.chord, P.tap, P.writes_in = chars, lambda keys: chars({"shift+enter": "\n"}.get(keys, f"[{keys}]")), lambda *_, **__: None, lambda: next(e for e in (mine, his) if e.CurrentHasKeyboardFocus); return P, mine, his
+        def chord(keys, stay=None):
+            if stay:
+                stay()
+            chars({"shift+enter": "\n"}.get(keys, f"[{keys}]"))
+        P.chars, P.chord, P.tap, P.writes_in = chars, chord, lambda *_, **__: None, lambda: next(e for e in (mine, his) if e.CurrentHasKeyboardFocus)
+        return P, mine, his
     def said(f):
         try: f(); return ""
         except (pilot.Stop, mailweb.Trouble) as e: return str(e)

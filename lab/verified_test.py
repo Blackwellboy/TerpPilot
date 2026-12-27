@@ -99,6 +99,14 @@ s = Service(row(takes=["text"])); b = s.brain(); ask(b); s.rows = [row()]; said 
 check("a no counts for that one question", said == "Blue." and s.pictures == 1, (said, s.pictures))
 
 # ---- he said no, or stop
+for route in (parts.ROUTE, "other"):
+    s = Service(row()); b = s.brain(model=route)
+    with patch.object(brain, "copy") as snapshot:
+        snapshot.deepcopy.side_effect = lambda messages: b.drop() and list(messages)
+        dropped = ask(b)
+    check("cancelled while preparing a picture stays local", dropped == "" and not s.sent and not b.went, (route, dropped))
+    said = ask(b, "And now?", None)
+    check("the next request cannot carry that unsent picture", said == "Blue." and len(s.sent) == 1 and s.pictures == 0, route)
 s = Service(row()); said = ask(s.brain(sees=False))
 check("pictures are off: none goes, and nobody is asked about it", said == "Blue." and (s.pictures, s.looks) == (0, 0) and "you cannot see pictures" in json.dumps(s.sent), (said, s.pictures, s.looks))
 s = Service(row()); b = s.brain(); s.on_list = b.drop; said = ask(b)
