@@ -342,7 +342,7 @@ public final class Pilot: @unchecked Sendable {
     private func creationConfirmed() -> Bool {
         guard let pending = webCreation, !pending.verified else { return true }
         guard let s = screen, desktop.current()?.key == s.key, (try? s.read()) != nil,
-              pending.confirmed(on: s) else { return false }
+              (try? pending.confirmed(on: s)) == true, desktop.current()?.key == s.key else { return false }
         webCreation?.verified = true
         return true
     }
@@ -1421,6 +1421,7 @@ public final class Pilot: @unchecked Sendable {
             throw Trouble("Create was already pressed in this request. Check the result instead of submitting again")
         }
         var approved: String?
+        var submission: (state: ApprovalState, tab: Int?)?
         // In a game its own buttons are moves, too.
         func risk(present: (GermanText.Source) -> Void = { _ in }) -> String? {
             if playing && step.act == "click" && !Gate.isOwn(s.bundle) && Gate.webCreation(step, s) == nil {
@@ -1434,6 +1435,9 @@ public final class Pilot: @unchecked Sendable {
             if let old = row { guard let now = s.row(old.id), now.kind == old.kind else { throw Trouble("that control is gone") }; row = now }
             var source: GermanText.Source = .literal
             let seen = try signature(step, s), what = risk(present: { source = $0 }) ?? step.told(row?.name)
+            if Gate.webCreation(step, s) != nil {
+                submission = (seen, try WebCreation.selectedTab(s))
+            }
             guard try signature(step, s) == seen else { throw Trouble("the window is changing right now, so there was nothing certain to ask about") }
             try stillHere()
             // The full accessibility read may have changed the target of Return,
@@ -1454,11 +1458,25 @@ public final class Pilot: @unchecked Sendable {
         try stillHere()
         try checkFollowTarget()
         try check()
-        if let button = Gate.webCreation(step, s) {
-            guard approved != nil, webCreation == nil, !s.partial else {
+        if submission != nil || Gate.webCreation(step, s) != nil {
+            // The approval display and highlight may themselves outlive the form.
+            try s.readAll()
+            guard let submission, approved != nil, webCreation == nil, !s.partial,
+                  try WebCreation.selectedTab(s) == submission.tab, s.currentPage == s.url,
+                  let button = Gate.webCreation(step, s), try signature(step, s) == submission.state,
+                  !s.partial, stillValid(), desktop.current()?.key == s.key else {
                 throw Trouble("the form needs a complete review before submission")
             }
-            webCreation = WebCreation(s, button: button, goal: spoken)
+            if let old = row {
+                guard let now = s.row(old.id), now.enabled, now.kind == old.kind, now.url == old.url else {
+                    throw Trouble("the Create button changed before submission")
+                }
+                row = now
+            }
+            try stillHere()
+            try checkFollowTarget()
+            try check()
+            webCreation = WebCreation(s, button: button, goal: spoken, tab: submission.tab)
         }
         do {
             switch step.act {
@@ -1584,7 +1602,10 @@ public final class Pilot: @unchecked Sendable {
         let hands = Bulk.Hands(
             check: { [self] in try check() },
             risk: { [self] r in Gate.risk(click(r), s, typed: written(s), spoken: words, known: known, picked: picked) },
-            ruled: { [self] r in Gate.ruledOut(click(r), s, goal: ruling) },
+            ruled: { [self] r in
+                if Gate.webCreation(click(r), s) != nil { return "submit one form at a time so I can check the result" }
+                return Gate.ruledOut(click(r), s, goal: ruling)
+            },
             ask: { [self] what, at in try await ask(what, at: at) },
             begins: { [self] r in
                 if tally.done == 0 { prior = Dictionary(s.rows.map { ($0.id, $0.looks) }, uniquingKeysWith: { a, _ in a }) }

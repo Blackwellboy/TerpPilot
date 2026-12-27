@@ -87,7 +87,8 @@ struct WebCreation {
     private static let created = Rule(#"(?:(?:(?:your|the) )?\#(resource)(?: was| has been)? (?:successfully )?created(?: successfully)?|created successfully|successfully created (?:the |an? )?\#(resource))"#)
     static let uncertain = "I couldn't verify whether Create went through. Check the resource list before trying again."
     private let key: Int
-    private let host: String?
+    private let origin: String?
+    private let tab: Int?
     private let expected: String?
     private let earlier: Set<String>
     var verified = false
@@ -105,16 +106,38 @@ struct WebCreation {
         })
     }
 
-    init(_ s: Screen, button: String, goal: String) {
+    private static func site(_ s: Screen) -> String? {
+        guard s.currentPage == s.url, let url = URL(string: s.url),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
+    /// A browser may expose the tab strip separately from the page.
+    /// Once it supplies an identity, neither a matching title nor a URL can replace it.
+    static func selectedTab(_ s: Screen) throws -> Int? {
+        let seen = s.tabs
+        let strip = try s.readNativeTabs() ?? seen
+        if strip.isEmpty && seen.isEmpty { return nil }
+        let selected = strip.filter { $0.selected == true }
+        guard selected.count == 1, Set(strip.map(\.id)).count == strip.count,
+              strip.allSatisfy({ $0.kind == .tab && !$0.web && $0.selected != nil }),
+              seen.allSatisfy({ row in strip.contains { $0.id == row.id && $0.selected == row.selected } })
+        else { throw Trouble("I couldn't identify the submitting tab") }
+        return selected[0].id
+    }
+
+    init(_ s: Screen, button: String, goal: String, tab: Int?) {
         key = s.key
-        host = URL(string: s.url)?.host?.lowercased()
+        self.tab = tab
+        origin = Self.site(s)
         expected = Self.subject(button) ?? Self.subject(goal) ?? Self.subject(s.title)
         earlier = Self.confirmations(s)
     }
 
-    func confirmed(on s: Screen) -> Bool {
-        guard !s.partial, s.isBrowser, s.key == key, let host, !host.isEmpty,
-              URL(string: s.url)?.host?.lowercased() == host else { return false }
+    func confirmed(on s: Screen) throws -> Bool {
+        guard !s.partial, s.isBrowser, s.key == key, let origin,
+              try Self.selectedTab(s) == tab, !s.partial, Self.site(s) == origin else { return false }
         return Self.confirmations(s).subtracting(earlier).contains {
             expected == nil || Self.subject($0) == expected
         }

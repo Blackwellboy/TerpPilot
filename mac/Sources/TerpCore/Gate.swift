@@ -196,7 +196,7 @@ public enum Gate {
             let label = Words.joined(name)
             guard createButton.full(label) != nil else { return false }
             return s.partial || label != "create" || s.rows.contains {
-                $0.kind == .radio || $0.kind == .popup || $0.kind.holdsText && !searches($0.name, $0.hint)
+                [.radio, .popup, .checkbox, .slider].contains($0.kind) || $0.kind.holdsText && !searches($0.name, $0.hint)
             }
         }
         if step.act == "point" && step.string("how") != "hover" || step.act == "drag" {

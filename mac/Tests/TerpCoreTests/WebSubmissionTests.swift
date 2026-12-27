@@ -36,6 +36,32 @@ import Testing
         #expect(s.did.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func aCheckboxAloneCanConfigureAWebSubmission(_ approve: Bool) async {
+        let s = wizard()
+        s.rows = [
+            Row(id: 1, kind: .checkbox, label: "Use default image", selected: false, web: true),
+            Row(id: 3, kind: .button, label: "Create", web: true),
+            Row(id: 4, kind: .text, label: "Clock 12:00", web: true)
+        ]
+        s.onPress = { s, row in
+            if row.id == 1 { s.rows[0].selected = true }
+            if row.id == 3 { s.rows[2].label = "Clock 12:01" }
+        }
+        let choose = #"{"do":"click","id":1}"# + "\n" + look
+        let (p, _) = pilot(Desk(s), [choose, click + "\n" + changed, changed, changed])
+        var questions: [String] = []
+        p.approve = { questions.append($0); return approve }
+        let result = await p.run("Create one instance using the default image.", direct: true)
+        #expect(questions.count == 1 && questions.first?.contains("Create") == true)
+        if approve {
+            #expect(s.pressed == [1, 3])
+            #expect(result?.status == .unproven || result?.status == .ask)
+        } else {
+            #expect(s.pressed == [1] && result?.status == .declined)
+        }
+    }
+
     @Test(arguments: ["submit", "create"])
     func aRefusalBlocksCreateBeforeApproval(_ verb: String) async {
         let s = wizard(), (p, b) = pilot(Desk(s), [click + "\n" + changed])
@@ -158,6 +184,62 @@ import Testing
         let result = await p.run(goal, direct: true)
         #expect(s.pressed == [3])
         #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test(arguments: [false, true])
+    func aReplacementPageMustConfirmInTheSubmittingTab(_ switched: Bool) async {
+        let s = wizard()
+        s.rows += [Row(id: 11, kind: .tab, label: "Compute console", selected: true),
+                   Row(id: 12, kind: .tab, label: "Compute console", selected: false)]
+        s.onNativeTabs = { $0.tabs }
+        s.onPress = { s, _ in
+            // Same window, URL and captions. Only native selection distinguishes the tabs.
+            var tabs = s.tabs
+            tabs[0].selected = !switched
+            tabs[1].selected = switched
+            s.rows = tabs + [Row(id: 21, kind: .text, label: "Instance created", web: true)]
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + look, confirmed, confirmed])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        if switched { #expect(result?.status == .unproven || result?.status == .ask) }
+        else { #expect(result?.status == .done) }
+    }
+
+    @Test(arguments: ["switched", "lost", "ambiguous", "same"])
+    func aNativeStripOutsideTheDocumentAlsoBindsTheReceipt(_ change: String) async {
+        let s = wizard()
+        s.onNativeTabs = { page in
+            let submitted = !page.pressed.isEmpty
+            if submitted && change == "lost" { return nil }
+            return [Row(id: 11, kind: .tab, label: "Console", selected: !submitted || change != "switched"),
+                    Row(id: 12, kind: .tab, label: "Console", selected: submitted && ["switched", "ambiguous"].contains(change))]
+        }
+        s.onPress = { s, _ in s.rows = [Row(id: 21, kind: .text, label: "Instance created", web: true)] }
+        let (p, _) = pilot(Desk(s), [click + "\n" + look, confirmed, confirmed])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        if change == "same" { #expect(result?.status == .done) }
+        else { #expect(result?.status == .unproven || result?.status == .ask) }
+    }
+
+    @Test(arguments: ["image", "disabled", "stop"])
+    func theSubmissionHighlightCanOutlastApproval(_ change: String) async {
+        let s = wizard()
+        let (p, _) = pilot(Desk(s), [click + "\n" + changed, changed, changed])
+        var approved = false
+        p.approve = { _ in approved = true; return true }
+        p.emit = { [weak p] e in
+            if case .touch = e, approved {
+                if change == "stop" { p?.halt() }
+                else if change == "image" { s.rows[0].value = "Fedora" }
+                else { s.rows[2].enabled = false }
+            }
+        }
+        _ = await p.run(goal, direct: true)
+        #expect(approved && s.pressed.isEmpty)
     }
 
     @Test func anIndirectPressNeedsANumberedButton() {
