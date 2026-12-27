@@ -111,6 +111,29 @@ import TerpCore
 
     /// No connection or Keychain access. Exercise the same decisions as Settings and Doctor.
     private static func modelChoices(_ check: (String, Bool) -> Void) {
+        let first = DoctorMac.AccountCheck(.antigravity), retry = DoctorMac.AccountCheck(.antigravity)
+        var account = AccountStatus(first)
+        account.signed = .yes
+        account.receive([("old", "Previous plan")], from: first)
+        check("a confirmed Antigravity plan offers its models", account.gemini.map(\.id) == ["old"])
+        account = AccountStatus(retry)
+        check("Check again clears both the sign-in and the previous plan immediately",
+              account.signed == nil && account.gemini.isEmpty && !account.offersModels)
+        account.signed = .yes
+        check("a status-only retry requests a fresh list", !retry.signing && account.offersModels)
+        account.receive([("new", "Current plan")], from: retry)
+        account.receive([("old", "Late answer")], from: first)
+        check("a late list from the previous account is ignored", account.gemini.map(\.id) == ["new"])
+        account.receive([], from: retry)
+        check("an unsuccessful model lookup leaves no choices", account.gemini.isEmpty)
+        for status in [Doctor.Sign.no, .unknown, .key] {
+            let unconfirmed = DoctorMac.AccountCheck(.antigravity)
+            account = AccountStatus(unconfirmed)
+            account.signed = status
+            account.receive([("old", "Previous plan")], from: unconfirmed)
+            check("an unconfirmed sign-in offers no previous choices", !account.offersModels && account.gemini.isEmpty)
+        }
+
         let root = "http://127.0.0.1:1234"
         var asked = Preferences()
         asked.brain = .server; asked.serverAddress = root + "/"; asked.serverModel = "second"

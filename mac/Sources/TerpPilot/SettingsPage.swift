@@ -664,6 +664,23 @@ struct ServerModels {
     func at(_ address: String) -> Self? { address == self.address ? self : nil }
 }
 
+/// A retry can see a different external account, even for the same provider.
+/// The previous check's model names must expire with its sign-in result.
+struct AccountStatus {
+    let check: DoctorMac.AccountCheck
+    var signed: Doctor.Sign?
+    private(set) var gemini: [(id: String, title: String)] = []
+
+    init(_ check: DoctorMac.AccountCheck) { self.check = check }
+
+    var offersModels: Bool { check.provider == .antigravity && signed == .yes }
+
+    mutating func receive(_ models: [(id: String, title: String)], from source: DoctorMac.AccountCheck) {
+        guard source == check, offersModels else { return }
+        gemini = models
+    }
+}
+
 struct BrainPicker: View {
     @Bindable var terp: Assistant
     var short = false
@@ -672,10 +689,9 @@ struct BrainPicker: View {
     @State private var saved = false
     @State private var testing = false
     @State private var result: (Bool, String)?
-    @State private var signed: Doctor.Sign?                // nothing while it is being looked up
-    @State private var request: DoctorMac.AccountCheck?
+    @State private var account: AccountStatus?
     @State private var accountTask: Task<Void, Never>?
-    @State private var gemini: [(id: String, title: String)] = []
+    private var signed: Doctor.Sign? { account?.signed }
     private var slot: String { terp.prefs.brain == .anthropic ? "anthropic" : Keychain.server(terp.prefs.serverAddress) }
     private var kinds: [BrainKind] { short ? BrainKind.allCases.filter { $0 != .anthropic } : BrainKind.allCases }
 
@@ -695,7 +711,7 @@ struct BrainPicker: View {
         .onChange(of: terp.prefs.serverModel) { _, new in if offered?.model != new { result = nil } }
         .onChange(of: terp.prefs.brain) {
             offered = nil; key = ""; result = nil
-            if request?.provider != terp.prefs.brain.account { checkAccount() }
+            if account?.check.provider != terp.prefs.brain.account { checkAccount() }
         }
         .onChange(of: terp.prefs.claudeModel) { result = nil }
         .onChange(of: terp.prefs.chatgptModel) { result = nil }
@@ -732,13 +748,13 @@ struct BrainPicker: View {
     }
 
     private var currentCheck: DoctorMac.AccountCheck? {
-        guard let request, request.provider == terp.prefs.brain.account else { return nil }
+        guard let request = account?.check, request.provider == terp.prefs.brain.account else { return nil }
         return request
     }
 
     private func cancelAccountCheck() {
         accountTask?.cancel(); accountTask = nil
-        request = nil; signed = nil
+        account = nil
     }
 
     private func checkAccount(signIn: Bool = false) {
@@ -746,16 +762,16 @@ struct BrainPicker: View {
         let k = terp.prefs.brain
         guard let provider = k.account, k.missing == nil else { return }
         let check = DoctorMac.AccountCheck(provider, signIn: signIn)
-        request = check; result = nil
+        account = AccountStatus(check); result = nil
         accountTask = Task { @MainActor in
             let answer = await check.read(current: { currentCheck })
             guard let answer, !Task.isCancelled, currentCheck == check else { return }
-            signed = answer
+            account?.signed = answer
             if check.signing { terp.renew() }
-            if answer == .yes, provider == .antigravity, !short, check.signing || gemini.isEmpty {
+            if !short, account?.offersModels == true {
                 let models = await AntigravityBrain.models()
                 guard !Task.isCancelled, currentCheck == check else { return }
-                gemini = models
+                account?.receive(models, from: check)
             }
         }
     }
@@ -788,13 +804,17 @@ struct BrainPicker: View {
     }
     /// A model from the list the plan offers, or by name while there is no list.
     @ViewBuilder private func pick(_ t: String, _ v: Binding<String>, _ hint: String) -> some View {
-        if gemini.isEmpty { field(t, v, hint) } else {
+        if let check = currentCheck, let gemini = account?.gemini, !gemini.isEmpty {
             HStack {
                 Text(t).font(.system(size: 13.5)).foregroundStyle(Look.dim).frame(width: 170, alignment: .leading).accessibilityHidden(true)
-                Menu(gemini.first { $0.id == v.wrappedValue }?.title ?? v.wrappedValue) { ForEach(gemini, id: \.id) { m in Button(m.title) { v.wrappedValue = m.id } } }.menuStyle(.button).buttonStyle(Pill()).fixedSize().accessibilityLabel(t)
+                Menu(gemini.first { $0.id == v.wrappedValue }?.title ?? v.wrappedValue) {
+                    ForEach(gemini, id: \.id) { m in
+                        Button(m.title) { if check == currentCheck { v.wrappedValue = m.id } }
+                    }
+                }.menuStyle(.button).buttonStyle(Pill()).fixedSize().accessibilityLabel(t)
                 Spacer(minLength: 0)
             }
-        }
+        } else { field(t, v, hint) }
     }
 
     @ViewBuilder private var details: some View {
