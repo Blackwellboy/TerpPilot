@@ -387,6 +387,47 @@ check("and whatever it asks for meanwhile gets a no", sent[1]["id"] == 9 and "er
 time.sleep(.05); check("an older Codex that does not say which message is the last still works", not b.p.stdout.lines and not b.late, b.p.stdout.lines)
 
 
+def provider_pictures():
+    """Use the real request writers with stand-ins for both pipes and the API."""
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    picture = "eA=="        # one synthetic byte
+    def ask(use, b, sees):
+        m = brain.parts.read(said=dict(brain=dict(use=use, **({} if sees else dict(sees=False)))))["brain"]
+        with patch.object(brain, type(b).__name__, return_value=b):
+            client = brain.made(m, "rules", False)
+        check(f"{use} explicitly tells the planner whether it sees pictures: {sees}", getattr(client, "sees", None) is sees)
+        client.ask("look", picture=picture)
+
+    for sees in (True, False):
+        image = [dict(type="image", source=dict(type="base64", media_type="image/png", data=picture))] if sees else []
+        expected = [*image, dict(type="text", text="look")]
+        b = claude(*message(["ok"]))
+        ask("claude", b, sees)
+        check(f"Claude Code picture on the wire: {sees}", json.loads(b.p.stdin.getvalue())["message"]["content"] == expected)
+
+        b = codex(dict(id=1, result={}), item("ok", "final_answer"), over)
+        b.several = True
+        ask("chatgpt", b, sees)
+        url = "data:image/png;base64," + picture
+        inputs = json.loads(b.p.stdin.getvalue())["params"]["input"]
+        check(f"Codex picture on the wire: {sees}", inputs == ([dict(type="image", url=url)] if sees else []) + [dict(type="text", text="look")])
+        history = [dict(type="input_image", image_url=url, detail="high")] if sees else []
+        check(f"Codex picture in other threads' history: {sees}", b.past[0]["content"] == [*history, dict(type="input_text", text="look")])
+
+        b = brain.AnthropicBrain.__new__(brain.AnthropicBrain)
+        b.lib, b.name, b.effort, b.talk, b.system, b.tools = Fake(), "model", "low", [], [], {}
+        answer = Fake(stop_reason="end_turn", content=[Fake(type="text", text="ok")])
+        stream = Fake(text_stream=["ok"], get_final_message=lambda: answer)
+        got = []
+        b.client = Fake(messages=Fake(stream=lambda **kw: got.append(kw["messages"][0]["content"]) or nullcontext(stream)))
+        ask("api", b, sees)
+        check(f"Anthropic API picture on the wire: {sees}", got == [expected])
+
+
+provider_pictures()
+
+
 # ---- no thinking first ----------------------------------------------------------
 class Asked:
     long, short = 10 ** 9, True

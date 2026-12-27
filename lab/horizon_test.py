@@ -112,7 +112,28 @@ class CanvasFrames(unittest.TestCase):
         def capture(window):
             return image.copy(), (0, 0), 1, 1
 
-        p = pilot.TerpPilot(rig.Driver(w), Player(plan), lambda *a, **k: False)
+        questions = []
+
+        def approve(what, chosen):
+            questions.append(what)
+            if case in ("changed during approval", "changed back"):
+                image[10, 10] = 0
+                if case == "changed back":
+                    w.look()
+                    image[:] = original
+            if case == "lost during approval":
+                shot.side_effect = OSError("capture unavailable")
+                try:
+                    w.look()
+                except pilot.Stop:
+                    pass
+                shot.side_effect = capture
+            return case != "declined"
+
+        p = pilot.TerpPilot(rig.Driver(w), Player(plan), approve)
+        approval = case in ("approved", "declined", "changed during approval", "changed back", "lost during approval")
+        if approval:
+            p.risk = lambda step, window: "Clear the red tile?" if step["do"] == "point" else None
         with patch.object(sight.Sight, "windows", {}), patch.object(sight, "capture", side_effect=capture) as shot, \
                 patch.object(sight, "lines_in", return_value=[]), patch.object(sight.tk, "boxes", return_value=[]):
             if case in ("failed", "no opt-in", "no vision"):
@@ -124,6 +145,8 @@ class CanvasFrames(unittest.TestCase):
                     w.eyes = None
             result = p.run("Click the red tile", w, pilot.LOCAL_TURNS)
         self.assertFalse(w.rows or w.painted)
+        if approval:
+            self.assertEqual(questions, ["Clear the red tile?"])
         if case in ("failed", "no opt-in", "no vision"):
             self.assertFalse(any(pictures))
         else:
@@ -136,6 +159,13 @@ class CanvasFrames(unittest.TestCase):
         taps, result = self.play("current")
         self.assertEqual(taps, [(360, 360)], result["say"])
         self.assertEqual(result["status"], "done", result["say"])
+
+    def test_approval_must_still_match_the_same_visible_canvas(self):
+        for case in ("approved", "declined", "changed during approval", "changed back", "lost during approval"):
+            with self.subTest(case=case):
+                taps, result = self.play(case)
+                self.assertEqual(taps, [(360, 360)] if case == "approved" else [], result)
+                self.assertEqual(result["status"] == "done", case == "approved", result)
 
     def test_a_bare_frame_permits_only_one_coordinate(self):
         taps, result = self.play("twice")

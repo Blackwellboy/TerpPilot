@@ -162,6 +162,7 @@ NOT_THAT = "\nThe user's email address, which stands in front of this conversati
 
 class ClaudeBrain(Numbered):
     """One long-lived `claude -p` process per conversation, all tools removed."""
+    sees = True
     knows = property(lambda self: accounts.address())
     paper = None                                # the file with its instructions, until it has read them
     long, hurry, patience, cut = LONG, HURRY, 10, 0         # patience: seconds for it to say that it heard a stop; cut: how often the program put a summary in place of the talk so far
@@ -238,7 +239,7 @@ class ClaudeBrain(Numbered):
     def answer(self, text, on_text, picture):
         t, fresh, self.asked = Timed(on_text), not self.asked, True
         content = [dict(type="text", text=text)]
-        if picture:                 # base64 png
+        if picture and self.sees:                 # base64 png
             content.insert(0, dict(type="image", source=dict(type="base64", media_type="image/png", data=picture)))
         message = dict(type="user", message=dict(role="user", content=content))
         line, why, said, whole = json.dumps(message).encode() + b"\n", None, 0, 0
@@ -361,6 +362,7 @@ class CodexBrain(Numbered):
     """`codex app-server` over stdio, read-only sandbox, no tools, one thread per conversation.
     To cut an answer off would skip the hooks he has set up in Codex, and they belong to its end. So with hooks there are up to three threads that are told the same: while one writes
     to its end unseen, or his hooks run behind its answer, another one takes the next question. Telling costs no question, only that each of them reads what is new for itself."""
+    sees = True
     long, hooks, several, turn, over, sides = LONG, True, False, (0, None, ""), False, ()     # hooks: are there any of his own; several: may there be more than one thread; turn: which question is asked, where, and what Codex calls it; over: Codex has ended
     patience = property(lambda self: None if self.hooks else 10)       # with hooks a dropped answer is let go at once, or runs to its end so that they do too, and that may take long
     FINE, MOST = {"userMessage", "agentMessage", "reasoning"}, 3
@@ -496,7 +498,7 @@ class CodexBrain(Numbered):
 
     def answer(self, text, on_text, picture):
         t, last, begun, given_up = Timed(on_text), "", None, lambda: self.several and self.dropped        # begun: the piece of its answer that is still being written
-        picture = picture and "data:image/png;base64," + picture
+        picture = "data:image/png;base64," + picture if picture and self.sees else None
         asked = [*([dict(type="input_image", image_url=picture, detail="high")] if picture else []), dict(type="input_text", text=text)]
         while not (side := next((s for s in self.sides if s.ready), None)):
             self.tidy()
@@ -714,6 +716,7 @@ def outward(lib, address, way):
 
 class AnthropicBrain(Web):
     """Claude with an API key, through Anthropic's own library."""
+    sees = True
     long, hurry, keeps = LONG, HURRY, False # half an answer cannot stay in its conversation, so the question goes as well
 
     def __init__(self, model, system, key="ANTHROPIC_API_KEY", effort="low", web=False, client=None):
@@ -727,7 +730,7 @@ class AnthropicBrain(Web):
     def ask(self, text, on_text=None, picture=None):
         t = Timed(on_text)
         content = [dict(type="text", text=text)]
-        if picture:
+        if picture and self.sees:
             content.insert(0, dict(type="image", source=dict(type="base64", media_type="image/png", data=picture)))
         before, tries, a = len(self.talk), busy.Tries(self, "Anthropic"), self.lib
         self.asking, self.dropped = True, False
@@ -1074,13 +1077,18 @@ def holds(m):
 
 def made(m, system, web):
     use = m["use"]
+    def configured(b):
+        if not m.get("sees", True):
+            b.sees = False
+        return b
+
     if use == "claude":
-        return ClaudeBrain(m["model"], system, m["effort"], "WebSearch" if web else "")
+        return configured(ClaudeBrain(m["model"], system, m["effort"], "WebSearch" if web else ""))
     if use == "chatgpt":
-        return CodexBrain(m["model"], system, m["effort"], "priority", web)
+        return configured(CodexBrain(m["model"], system, m["effort"], "priority", web))
     if use == "api" and m["maker"] == "anthropic":
         parts.check_address(m["maker"], m.get("address"))
-        return AnthropicBrain(m["model"], system, m["key"], m["effort"], web)
+        return configured(AnthropicBrain(m["model"], system, m["key"], m["effort"], web))
     if use == "local":
         m = dict(m, address=parts.nearest(m["address"]))
     plans = use == "local" and "⟦" in system           # only the planner's instructions have the two ways to write a step

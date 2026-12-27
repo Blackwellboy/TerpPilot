@@ -481,12 +481,16 @@ class Window(Fresh):
 
     def look(self):
         """Read it, and where it paints itself, read its picture as well. That takes a fifth of a second, or nothing if it is still the same picture."""
-        self.read()
+        try:
+            self.read()
+        except Exception:
+            self.unmarked = None
+            raise
         return self.see()
 
     def see(self):
         """The second half of look: what its picture shows."""
-        self.unmarked = None         # a previous capture never stands in for a failed one
+        previous, self.unmarked = getattr(self, "unmarked", None), None
         if self.eyes and (self.blind or self.canvas):
             import sight
             try:
@@ -498,7 +502,11 @@ class Window(Fresh):
             else:
                 self.painted, self.ocr = self.sight.free([b for b, _ in self.covers()]), self.sight.words
                 if not self.painted and not self.sight.rows and not any(r.get("is_password") for r in self.rows.values()):
-                    self.unmarked = horizon.target(self), self.eyes, self.sight, self.sight.reads, self.sight.place
+                    frame = horizon.target(self), self.eyes, self.sight, self.sight.reads, self.sight.place
+                    # Approval reads the window twice. Sight.look keeps the read number
+                    # only for identical pixels and geometry. A failed read breaks the chain.
+                    same = previous and previous[1] is self.eyes and previous[2] is self.sight and previous == frame
+                    self.unmarked = previous if same else frame
             self.rows = {**{i: r for i, r in self.rows.items() if not r.get("seen")}, **self.painted}       # what was there before is not there any more
         elif self.painted:
             self.painted, self.ocr = {}, ""

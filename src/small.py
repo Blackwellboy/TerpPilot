@@ -187,7 +187,7 @@ def rules(system, m):
 
 
 # ---- the form of an answer -------------------------------------------------
-def schema(system):
+def schema(system, *, sees=False):
     """The steps that these instructions know, as a JSON schema. Those of the add-ons may hold anything.
     It does not say which ids there are: a model that is kept to those ends up at a wrong one where it would now name one that is not there, and that is noticed."""
     text, whole, yes = dict(type="string"), dict(type="integer"), dict(type="boolean")
@@ -196,16 +196,25 @@ def schema(system):
         return dict(type="object", properties={**must, **dict(may)}, required=list(must), additionalProperties=False)
     do = lambda name: dict(const=name)
     named, say = dict(name=text) if system.startswith(RULES) else {}, dict(say=text)
+    # Sight.drawn caps the longer side. Pilot checks the actual frame size and freshness.
+    pixel = dict(type="number", minimum=0, exclusiveMaximum=1400)
+    pair = dict(type="array", minItems=2, maxItems=2, items=pixel)
+    target = dict(type="string", minLength=1)
     check = dict(anyOf=[thing(shows=text), thing(gone=text), thing(id=whole, selected=yes), thing(id=whole, value=text), thing(changed=whole), thing(address=text)])
     own = dict(click=thing(do=do("click"), **named, id=whole), set=thing(dict(add=yes), do=do("set"), **named, id=whole, value=text),
-               menu=thing(do=do("menu"), path=dict(type="array", items=text, minItems=1)), key=thing(do=do("key"), keys=text), point=thing(do=do("point"), target=text), look=thing(dict(wait=yes), do=do("look")),
+               menu=thing(do=do("menu"), path=dict(type="array", items=text, minItems=1)), key=thing(do=do("key"), keys=text),
+               point=thing(dict(at=pair), do=do("point"), target=target), look=thing(dict(wait=yes), do=do("look")),
                done=thing(dict(expect=dict(type="array", items=check), say=text), do=do("done")), ask=thing(do=do("ask"), say=text), fail=thing(do=do("fail"), say=text),
                scroll=thing(do=do("scroll"), way=dict(enum=["up", "down", "top", "bottom"])), type=thing(do=do("type"), text=text), answer=thing(do=do("answer"), say=text),
                think=thing(do=do("think"), needs=dict(enum=["nothing", "window", "picture", "web"])), go=thing(say, do=do("go"), url=text), open=thing(say, do=do("open"), app=text),
                tab=dict(thing(do=do("tab"), window=whole, id=whole, say=text), required=["do", "id"]), window=thing(say, do=do("window"), window=whole))
     known = list(dict.fromkeys(re.findall(r'"do":"(\w+)"', system)))
+    if sees and "click" in known and "point" not in known:
+        known.append("point")      # the full rules introduce it with the picture, in Window.about_painted
     other = [n for n in known if n not in own]
     kinds = [own[n] for n in known if n in own] + ([dict(type="object", properties=dict(do=dict(enum=other)), required=["do"], additionalProperties=True)] if other else [])
+    if "point" in known:
+        kinds.append(thing(do=do("point"), target=target, id=whole))    # a numbered icon cannot also name a place
     return dict(type="array", minItems=1, items=dict(anyOf=kinds))      # a list, because servers keep an answer to one JSON value. Steps reads each step out of it as it comes
 
 
@@ -216,7 +225,7 @@ FORM = {}               # by server and model: True once a small one gave an ans
 def form(brain):
     """What to send along so that the server only lets steps through, or nothing. Only a model that has slipped or ignored the request not to think gets it: a 27B model writes 2.7 times slower with it, and hardly ever slips."""
     if FORM.get((brain.where, brain.name)):
-        return dict(type="json_schema", json_schema=dict(name="steps", strict=True, schema=schema(brain.rules)))
+        return dict(type="json_schema", json_schema=dict(name="steps", strict=True, schema=schema(brain.rules, sees=brain.sees)))
 
 
 # ---- a step that is almost right -------------------------------------------
