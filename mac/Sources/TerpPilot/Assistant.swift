@@ -338,6 +338,7 @@ struct MCPSession {
                 self.put(GermanText.speechNotice(note, language: self.tongue).text)
             }
         }
+        ears.voiceProcessing = prefs.voiceProcessing
         applySpeechServer()
         voice.changed = { [weak self] on in self?.sounding(on) }
         voice.queuedText = { [weak self] words in
@@ -444,6 +445,7 @@ struct MCPSession {
         if prefs.shortcut != old.shortcut { retryShortcut() }
         if prefs.penShortcut != old.penShortcut { retryDictation() }
         if prefs.language != old.language || prefs.speechServer != old.speechServer { warmSpeech() }
+        if prefs.voiceProcessing != old.voiceProcessing { ears.voiceProcessing = prefs.voiceProcessing }
         if prefs.speechServer != old.speechServer { applySpeechServer() }
         overlay.pointer = prefs.pointer; overlay.recorded = prefs.recorded; DiagramWindow.shared.recorded = prefs.recorded
         brains.use(prefs)

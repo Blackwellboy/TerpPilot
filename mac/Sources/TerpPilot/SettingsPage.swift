@@ -383,6 +383,12 @@ struct SpeechServerSettings: View {
     var body: some View {
         Block {
             Line(
+                title: ui("Echo cancellation", "Annulation de l’écho"),
+                about: ui("Uses macOS voice processing during calls to filter out music and speaker audio. Slightly lowers other audio while listening. Applies on your next call.", "Utilise le traitement vocal de macOS pour filtrer la musique et le son des haut-parleurs pendant les appels. Le volume des autres sons baisse légèrement pendant l’écoute. La modification prendra effet au prochain appel.")
+            ) {
+                Toggle(ui("Echo cancellation", "Annulation de l’écho"), isOn: $terp.prefs.voiceProcessing).labelsHidden().toggleStyle(Switch())
+            }
+            Line(
                 title: ui("Use your own speech server", "Utiliser votre propre serveur de reconnaissance vocale"),
                 about: ui("Apple transcribes speech on this Mac by default. Turn this on to send audio to an OpenAI-compatible speech server. Apple handles spoken approvals on this Mac.", "Apple transcrit la parole sur ce Mac par défaut. Activez cette option pour envoyer l’audio à un serveur de reconnaissance vocale compatible OpenAI. Apple gère les approbations vocales sur ce Mac.")
             ) {
