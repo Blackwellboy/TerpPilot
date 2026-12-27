@@ -187,6 +187,19 @@ private final class FlowServices: Services {
             #expect(!AppleDiagram.headingsMatch(divided))
         }
 
+        // AX flattens both the value and the fallback title before
+        // presenting a row. A stack of bullets is still content.
+        for separator in [" ", "\t", "\n", "\r\n", "\u{2028}"] {
+            let raw = ["*", "*", "*"].joined(separator: separator)
+            for value in [raw, "", "  "] {
+                let (label, multiline) = AXScreen.passageText(value, fallback: raw)
+                #expect(label == "* * *")
+                divided[3] = Row(id: 4, kind: .text, label: label, web: true)
+                divided[3].wasMultiline = multiline
+                #expect(AppleDiagram.headingsMatch(divided) == (separator == " " || separator == "\t"))
+            }
+        }
+
         // Neither other goals nor other models get new row kinds.
         let normal = Pilot.describe(page, goal: explainPost, room: apple.room)
         #expect(normal.contains(rows[0].line()) && rows[0].kind == .text)

@@ -84,7 +84,7 @@ enum AppleDiagram {
             // Three spaced asterisks form a section break. A lone bullet,
             // a rating or the start of a list item still needs a selection.
             if row.label.contains("*") {
-                return row.hint.isEmpty && row.url.isEmpty &&
+                return !row.wasMultiline && row.hint.isEmpty && row.url.isEmpty &&
                     row.label.split(whereSeparator: { $0 == " " || $0 == "\t" }) == ["*", "*", "*"]
             }
             return row.label.allSatisfy {

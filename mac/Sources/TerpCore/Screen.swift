@@ -14,6 +14,8 @@ public struct Row: Sendable, Equatable {
     public var kind: Kind
     /// Structural metadata for this read. A heading is still a text row.
     var isHeading = false
+    /// Flattening a text label for the planner loses the original line breaks.
+    var wasMultiline = false
     /// Visit of the enclosing article or region in this scan only. Never serialized.
     var passageGroup: Int?
     public var label: String

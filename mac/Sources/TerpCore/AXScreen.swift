@@ -196,6 +196,12 @@ public final class AXScreen: Screen, @unchecked Sendable {
         for i in start..<rows.count where rows[i].kind == .text { rows[i].isHeading = true }
     }
 
+    static func passageText(_ value: String?, fallback: String) -> (label: String, multiline: Bool) {
+        let text = value?.flat ?? ""
+        if let value, !text.isEmpty { return (text, value.contains(where: \.isNewline)) }
+        return (fallback.flat, fallback.contains(where: \.isNewline))
+    }
+
     /// Only an explicit article or region establishes a scope. Plain groups
     /// can pass it down, but a web root, sidebar or other landmark cannot.
     static func passageGroup(_ role: String, _ subrole: String, parent: Int?, visit: Int) -> Int? {
@@ -352,10 +358,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 return
             }
             var label = !n.title.isEmpty ? n.title : n.about, value = "", chosen = n.selected
+            var multiline = false
             switch kind {
             case .text:
-                label = (n.value as? String)?.flat ?? label
-                if label.isEmpty { label = n.title.isEmpty ? n.about : n.title }
+                (label, multiline) = Self.passageText(n.value as? String, fallback: n.original)
                 if label.isEmpty { for k in n.kids where more() { if let c = node(k) { walk(k, c, web: web, depth: depth + 1, clip: clip, parent: group) } }; return }
                 chosen = nil
             case .field, .area:
@@ -387,7 +393,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
                 if !web && !asking && !topDialog && n.sub == "AXOutlineRow" { out[out.count - 1].nativeOutline = true }
-                if kind == .text { out[out.count - 1].passageGroup = group }
+                if kind == .text {
+                    out[out.count - 1].passageGroup = group
+                    out[out.count - 1].wasMultiline = multiline
+                }
                 if kind.holdsText { out[out.count - 1].clipField() }
                 if let rowName { out[out.count - 1].nameParts = rowName }
                 if chosenFolder { out[out.count - 1].completion = completion?.joined(separator: ", ") ?? n.original }
