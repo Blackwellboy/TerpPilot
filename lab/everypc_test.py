@@ -798,13 +798,19 @@ def local_filenames():
         with patch.object(files, "dirs", {"Accounts": [backup, rows[0]]}):
             hit = ask('Search my computer for "Budget 42.XLSX"')
             assert "Budget 42.xlsx in Accounts" in hit and ".bak" not in hit
-        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1"):
+        for version in ("v2.0", "v2.0-beta", "v1.2.3rc1", "v1.2.3alpha2", "v2.0b3"):
             with patch.object(files, "dirs", {"Accounts": [(f"Budget {version}.xlsx", "xlsx", 300, 1, 1)]}):
                 assert f"Budget {version}.xlsx" in ask(f'Search my computer for "Budget {version}"')
-        for name in ("Budget 42.7z", "Clip 42.3gp", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
+        for name in ("Budget 42.7z", "Clip 42.3gp", "Clip 42.3g2", "Budget (42).xlsx", "Budget v2.0-beta.xlsx"):
             with patch.object(files, "dirs", {"Accounts": [(name + ".bak", "bak", 300, 1, 1)]}):
                 assert "No matching filename" in ask(f'Search my computer for "{name}"')
                 assert "No matching filename" in ask(f"Search my computer for {name}")
+        for title in ("Invoice.pdf, original PDF", "Poster.jpg revised JPG"):
+            actual = title + ".zip"
+            with patch.object(files, "dirs", {"Accounts": [(actual, "zip", 300, 1, 1)]}):
+                assert actual in ask(f'Search my computer for "{title}"')
+                assert actual in ask(f'Search my computer for {title}')
+                assert actual in ask(f'Look for {title} on my computer')
         with patch.object(files, "filenames", unavailable):
             clause = "search my computer for Private"
             job.goal = job.spoken = "Open Notepad and then " + clause
